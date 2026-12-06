@@ -200,10 +200,10 @@ impl Pool {
     }
 
     pub(crate) fn issue(self, message: impl Into<String>) -> SceneIssue {
-        SceneIssue::Surface {
+        SceneIssue::effect(SceneIssue::Surface {
             face: self.face,
             message: message.into(),
-        }
+        })
     }
 
     pub(crate) fn captures(

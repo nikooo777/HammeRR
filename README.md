@@ -166,9 +166,9 @@ Menus, a tool rail, a selection-driven Inspector and a live Agent feed. See [Edi
 | ![Custom brick walls restored from one shared VMF](docs/images/portable-map-assets.png) | ![An indoor map cutaway with corridors and raised steps](docs/images/radar-overview.png) |
 | Share one VMF with compressed custom assets that mount on Open. | Generate and pack a CS:S minimap during compilation. |
 
-| [Particle previews](docs/particles.md#preview-in-the-viewport) |
-| --- |
-| ![A ripple ring and a patch of froth in a lit basin](docs/images/particle-preview.jpg) |
-| Step through supported particle effects in the viewport. |
+| [Particle previews](docs/particles.md#preview-in-the-viewport) | |
+| --- | --- |
+| ![A ripple ring and a patch of froth in a lit basin](docs/images/particle-preview.jpg) | |
+| Step through supported particle effects in the viewport. | |
 
 Counter-Strike: Source and its assets are not included.

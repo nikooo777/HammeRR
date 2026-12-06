@@ -658,19 +658,19 @@ export component ColorWindow inherits Window {
                 HorizontalLayout {
                     spacing: 10px;
                     Text { width: 110px; text: "Red"; color: Theme.text-muted; vertical-alignment: center; }
-                    Slider { minimum: 0; maximum: 255; value: root.red; changed(value) => { root.red = round(value); root.rgb-changed(); } }
+                    Slider { minimum: 0; maximum: 255; property <float> source: root.red; changed source => { self.value = self.source; } value: self.source; changed(value) => { root.red = round(value); root.rgb-changed(); } }
                     SpinBox { width: 90px; minimum: 0; maximum: 255; value <=> root.red; edited => { root.rgb-changed(); } }
                 }
                 HorizontalLayout {
                     spacing: 10px;
                     Text { width: 110px; text: "Green"; color: Theme.text-muted; vertical-alignment: center; }
-                    Slider { minimum: 0; maximum: 255; value: root.green; changed(value) => { root.green = round(value); root.rgb-changed(); } }
+                    Slider { minimum: 0; maximum: 255; property <float> source: root.green; changed source => { self.value = self.source; } value: self.source; changed(value) => { root.green = round(value); root.rgb-changed(); } }
                     SpinBox { width: 90px; minimum: 0; maximum: 255; value <=> root.green; edited => { root.rgb-changed(); } }
                 }
                 HorizontalLayout {
                     spacing: 10px;
                     Text { width: 110px; text: "Blue"; color: Theme.text-muted; vertical-alignment: center; }
-                    Slider { minimum: 0; maximum: 255; value: root.blue; changed(value) => { root.blue = round(value); root.rgb-changed(); } }
+                    Slider { minimum: 0; maximum: 255; property <float> source: root.blue; changed source => { self.value = self.source; } value: self.source; changed(value) => { root.blue = round(value); root.rgb-changed(); } }
                     SpinBox { width: 90px; minimum: 0; maximum: 255; value <=> root.blue; edited => { root.rgb-changed(); } }
                 }
             }
@@ -679,19 +679,19 @@ export component ColorWindow inherits Window {
                 HorizontalLayout {
                     spacing: 10px;
                     Text { width: 110px; text: "Hue (degrees)"; color: Theme.text-muted; vertical-alignment: center; }
-                    Slider { minimum: 0; maximum: 360; value: root.hue-value; changed(value) => { root.hue = "\{value}"; root.components-changed(); } }
+                    Slider { minimum: 0; maximum: 360; value <=> root.hue-value; changed(value) => { root.hue = "\{round(value)}"; root.components-changed(); } }
                     LineEdit { width: 110px; text <=> root.hue; input-type: decimal; accessible-label: "Hue in degrees"; edited => { root.components-changed(); } }
                 }
                 HorizontalLayout {
                     spacing: 10px;
                     Text { width: 110px; text: "Saturation (%)"; color: Theme.text-muted; vertical-alignment: center; }
-                    Slider { minimum: 0; maximum: 100; value: root.saturation-value; changed(value) => { root.saturation = "\{value}"; root.components-changed(); } }
+                    Slider { minimum: 0; maximum: 100; value <=> root.saturation-value; changed(value) => { root.saturation = "\{round(value)}"; root.components-changed(); } }
                     LineEdit { width: 110px; text <=> root.saturation; input-type: decimal; accessible-label: "Saturation in percent"; edited => { root.components-changed(); } }
                 }
                 HorizontalLayout {
                     spacing: 10px;
                     Text { width: 110px; text: root.model-index == 1 ? "Value (%)" : "Lightness (%)"; color: Theme.text-muted; vertical-alignment: center; }
-                    Slider { minimum: 0; maximum: 100; value: root.level-value; changed(value) => { root.level = "\{value}"; root.components-changed(); } }
+                    Slider { minimum: 0; maximum: 100; value <=> root.level-value; changed(value) => { root.level = "\{round(value)}"; root.components-changed(); } }
                     LineEdit { width: 110px; text <=> root.level; input-type: decimal; accessible-label: root.model-index == 1 ? "Value in percent" : "Lightness in percent"; edited => { root.components-changed(); } }
                 }
                 Text { text: "Hue 360° equals 0°. Achromatic conversions use hue 0°."; wrap: word-wrap; color: Theme.text-muted; }
@@ -701,8 +701,8 @@ export component ColorWindow inherits Window {
                 HorizontalLayout {
                     spacing: 10px;
                     Text { width: 110px; text: "Brightness"; color: Theme.text-muted; vertical-alignment: center; }
-                    Slider { minimum: 0; maximum: max(1000, root.brightness); value: root.brightness; released(value) => { root.brightness = value; root.intensity = "\{value}"; } }
-                    LineEdit { width: 100px; text <=> root.intensity; input-type: decimal; }
+                    Slider { minimum: 0; maximum: max(1000, root.brightness); value <=> root.brightness; accessible-label: "Brightness"; changed(value) => { root.intensity = "\{round(value)}"; } }
+                    LineEdit { width: 100px; text <=> root.intensity; input-type: decimal; accessible-label: "Brightness"; edited(text) => { if text.is-float() { root.brightness = text.to-float(); } } }
                 }
             }
             VerticalLayout {
@@ -1527,7 +1527,7 @@ component PropertyField inherits VerticalLayout {
         maximum: max(1000, root.field.intensity-value);
         value: root.field.intensity-value;
         enabled: !root.field.read-only;
-        released(value) => { root.component-edited(3, "\{value}"); }
+        released(value) => { root.component-edited(3, "\{round(value)}"); }
     }
     if root.advanced && (root.field.control == "color" || root.field.control == "vector" || root.field.control == "flags"): LineEdit {
         text: root.field.value;
@@ -2360,6 +2360,7 @@ export component AppWindow inherits Window {
     in property <string> message;
     in property <string> stats;
     in property <string> preview-error;
+    in property <string> material-effect-status;
     in property <string> camera;
     in property <string> mcp-status;
     in property <bool> flying;
@@ -2507,6 +2508,7 @@ export component AppWindow inherits Window {
     in-out property <string> material-animation-time: "0";
     in-out property <int> particle-preview-scope: 0;
     in-out property <string> particle-time: "0";
+    in-out property <float> particle-time-seconds: 0;
     in property <bool> legacy-exposure-enabled: true;
     in property <string> scene-exposure-context;
     in property <string> lighting-status: "Authored lighting preview is off";
@@ -3809,6 +3811,8 @@ export component AppWindow inherits Window {
                                         OverlaySwitch { text: "Entity images"; checked <=> root.entity-images; toggled => { root.options-changed(); } }
                                         OverlaySwitch { text: "Additive sprite guides"; enabled: root.sprite-resources; checked <=> root.additive-sprite-guides; toggled => { root.options-changed(); } }
                                         OverlaySwitch { text: "Entity model guides"; checked <=> root.entity-model-guides; toggled => { root.options-changed(); } }
+                                        OverlayNote { text: "Static editor resources · hidden guides keep picking and bounds"; }
+                                        if root.helper-presentation-status != "": OverlayNote { text: root.helper-presentation-status; text-color: Theme.warning; }
                                         FieldRow {
                                             label: "Particles";
                                             Segmented {
@@ -3824,10 +3828,11 @@ export component AppWindow inherits Window {
                                                 minimum: 0;
                                                 maximum: 20;
                                                 step: 0.05;
-                                                value: root.particle-time.to-float();
+                                                value <=> root.particle-time-seconds;
                                                 accessible-label: "Particle time (s)";
+                                                changed(value) => { root.particle-time = value.to-fixed(2); }
                                                 released(value) => {
-                                                    root.particle-time = "\{value}";
+                                                    root.particle-time = value.to-fixed(2);
                                                     root.particle-preview-changed();
                                                 }
                                             }
@@ -3841,8 +3846,6 @@ export component AppWindow inherits Window {
                                             }
                                             Text { text: "s"; color: Theme.text-faint; vertical-alignment: center; }
                                         }
-                                        OverlayNote { text: "Static editor resources · hidden guides keep picking and bounds"; }
-                                        if root.helper-presentation-status != "": OverlayNote { text: root.helper-presentation-status; text-color: Theme.warning; }
                                         SectionHeader { text: "SURFACES"; collapsible: false; }
                                         OverlaySwitch { text: "Normal map preview"; checked <=> root.normal-maps; toggled => { root.options-changed(); } }
                                         if root.normal-maps: OverlayNote { text: root.normal-map-status; }
@@ -3864,6 +3867,7 @@ export component AppWindow inherits Window {
                                             Text { text: "s"; color: Theme.text-faint; vertical-alignment: center; }
                                         }
                                         if root.surface-view >= 3: OverlayNote { text: "Authored settings · baked lighting is pending"; }
+                                        if root.material-effect-status != "": OverlayNote { text: root.material-effect-status; }
                                         SectionHeader { text: "LIGHTING"; collapsible: false; }
                                         OverlaySwitch { text: "Unshadowed authored lighting"; checked <=> root.lighting-preview; toggled => { root.options-changed(); } }
                                         FieldRow {

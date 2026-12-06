@@ -101,11 +101,16 @@ fn display(window: &ColorWindow, color: &Converted) {
     } else {
         color.hsv
     };
-    window.set_hue(channels[0].to_string().into());
-    window.set_saturation(channels[1].to_string().into());
-    window.set_level(channels[2].to_string().into());
+    let [hue, saturation, level] = channels.map(component_text);
+    window.set_hue(hue.into());
+    window.set_saturation(saturation.into());
+    window.set_level(level.into());
     sliders(window, channels);
     window.set_component_source(component_stamp(window).into());
+}
+
+fn component_text(value: f64) -> String {
+    ((value * 100.0).round() / 100.0 + 0.0).to_string()
 }
 
 fn sliders(window: &ColorWindow, channels: [f64; 3]) {

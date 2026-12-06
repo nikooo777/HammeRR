@@ -54,8 +54,8 @@ See [material source](material-source.md#inspect-image-layers-and-alpha) to insp
    `$basetexturetransform` to `center U V scale U V rotate degrees translate U V`.
 3. For a detail layer, use opaque `LightmappedGeneric` on a brush or world or
    `func_detail` terrain. Try `carpet/offflrb` or `de_dust/dutile9`.
-4. Click **Reload material assets** after editing a VMT or VTF. Check the
-   viewport status if a declared effect is unavailable.
+4. Click **Reload material assets** after editing a VMT or VTF. If a declared
+   effect is unavailable, open **Overlays** and read the note under **Surfaces**.
 
 Base transforms act on the material UVs. They leave face texture axes and
 model UVs as authored. The **Source…** window still shows the source image.
@@ -243,6 +243,7 @@ Editor-only `%tooltexture` images can use only their stored levels.
 - Tool and untextured materials can be valid without a display image.
 - Materials can use an intentional editor image that differs from the native shader.
 - The viewport does not simulate every shader effect. See [normal maps](normal-maps.md) and [material source](material-source.md).
+- Surfaces and models keep their base display when an effect cannot be previewed. **Overlays → Surfaces** counts these effects and names the first. MCP `render_view.preview_issues` lists each one.
 - Reload ends affected paint, area and volume selection gestures. Start a new gesture afterward.
 - Favorites are limited to 512 entries. Recent materials last for the current session.
 

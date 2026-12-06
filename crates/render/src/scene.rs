@@ -191,11 +191,22 @@ pub enum SceneIssue {
         entity: Option<u32>,
         message: String,
     },
+    /// A valid surface or model shown without one optional material effect.
+    Effect(Box<SceneIssue>),
 }
 
 impl SceneIssue {
+    pub fn effect(issue: SceneIssue) -> Self {
+        Self::Effect(Box::new(issue))
+    }
+
+    pub fn is_effect(&self) -> bool {
+        matches!(self, Self::Effect(_))
+    }
+
     pub fn solid(&self) -> Option<u32> {
         match self {
+            Self::Effect(issue) => issue.solid(),
             Self::Brush { solid, .. } => Some(*solid),
             Self::Surface { face, .. } => Some(face.solid),
             Self::Terrain(issue) => Some(issue.face.solid),
@@ -208,6 +219,7 @@ impl SceneIssue {
             Self::Model { entity, .. }
             | Self::Overlay { entity, .. }
             | Self::Particle { entity, .. } => *entity,
+            Self::Effect(issue) => issue.entity(),
             _ => None,
         }
     }
@@ -220,11 +232,13 @@ impl SceneIssue {
             | Self::Particle { .. } => None,
             Self::Surface { face, .. } => Some(*face),
             Self::Terrain(issue) => Some(issue.face),
+            Self::Effect(issue) => issue.face(),
         }
     }
 
     pub fn message(&self) -> &str {
         match self {
+            Self::Effect(issue) => issue.message(),
             Self::Brush { message, .. } => message,
             Self::Surface { message, .. } => message,
             Self::Terrain(issue) => &issue.message,
@@ -236,6 +250,7 @@ impl SceneIssue {
 
     pub fn description(&self) -> String {
         match self {
+            Self::Effect(issue) => issue.description(),
             Self::Brush { solid, message } => format!("Brush {solid}: {message}"),
             Self::Surface { face, message } => {
                 format!("Face {} on brush {}: {message}", face.side, face.solid)
@@ -246,7 +261,7 @@ impl SceneIssue {
             ),
             Self::Particle { entity, message } => match entity {
                 Some(id) => format!("Particle entity {id}: {message}"),
-                None => format!("Particle preview: {message}"),
+                None => message.clone(),
             },
             Self::Model { entity, message } => match entity {
                 Some(id) => format!("Model {id} preview: {message}"),
@@ -264,35 +279,81 @@ impl SceneIssue {
 pub struct SceneIssues {
     pub entries: Vec<SceneIssue>,
     pub omitted: usize,
+    omitted_effects: usize,
+    effect_messages: std::collections::BTreeSet<String>,
 }
 
 impl SceneIssues {
     pub fn prepend(&mut self, issue: SceneIssue) {
+        self.note_effect(&issue);
         let retained = MAX_PREVIEW_ISSUES - 1;
         if self.entries.len() > retained {
-            self.omitted += self.entries.len() - retained;
-            self.entries.truncate(retained);
+            for dropped in self.entries.drain(retained..) {
+                self.omitted += 1;
+                self.omitted_effects += usize::from(dropped.is_effect());
+            }
         }
         self.entries.insert(0, issue);
     }
 
     pub fn push(&mut self, issue: SceneIssue) {
+        self.note_effect(&issue);
+        if self.entries.len() == MAX_PREVIEW_ISSUES
+            && !issue.is_effect()
+            && let Some(index) = self.entries.iter().rposition(SceneIssue::is_effect)
+        {
+            self.entries.remove(index);
+            self.omitted += 1;
+            self.omitted_effects += 1;
+        }
         if self.entries.len() < MAX_PREVIEW_ISSUES {
             self.entries.push(issue);
         } else {
             self.omitted += 1;
+            self.omitted_effects += usize::from(issue.is_effect());
         }
     }
 
     pub fn summary(&self) -> String {
-        self.entries.first().map_or_else(String::new, |issue| {
-            let mut summary = issue.description();
-            let remaining = self.entries.len() - 1 + self.omitted;
-            if remaining > 0 {
-                summary.push_str(&format!(" ({remaining} more preview issues)"));
-            }
-            summary
-        })
+        let mut failures = self.entries.iter().filter(|issue| !issue.is_effect());
+        let first = failures.next();
+        let total =
+            usize::from(first.is_some()) + failures.count() + self.omitted - self.omitted_effects;
+        let Some(first) = first else {
+            return match total {
+                0 => String::new(),
+                1 => "1 preview issue".into(),
+                n => format!("{n} preview issues"),
+            };
+        };
+        let mut summary = first.description();
+        let remaining = total - 1;
+        if remaining > 0 {
+            let noun = if remaining == 1 { "issue" } else { "issues" };
+            summary.push_str(&format!(" ({remaining} more preview {noun})"));
+        }
+        summary
+    }
+
+    fn note_effect(&mut self, issue: &SceneIssue) {
+        if issue.is_effect() && !self.effect_messages.contains(issue.message()) {
+            self.effect_messages.insert(issue.message().to_owned());
+        }
+    }
+
+    pub fn effect_summary(&self) -> String {
+        let total = self.effect_messages.len();
+        let Some(first) = self
+            .entries
+            .iter()
+            .find(|issue| issue.is_effect())
+            .map(SceneIssue::message)
+            .or_else(|| self.effect_messages.first().map(String::as_str))
+        else {
+            return String::new();
+        };
+        let noun = if total == 1 { "effect" } else { "effects" };
+        format!("{total} material {noun} not previewed · {first}")
     }
 }
 
@@ -416,13 +477,13 @@ impl Builder<'_> {
             return 0;
         }
         if !supported {
-            self.issues.push(SceneIssue::Surface {
+            self.issues.push(SceneIssue::effect(SceneIssue::Surface {
                 face,
                 message: format!(
                     "{}: Terrain base frame preview requires world or func_detail terrain",
                     info.name
                 ),
-            });
+            }));
             return 0;
         }
         self.library.prepare_animation(material);
@@ -431,7 +492,8 @@ impl Builder<'_> {
             Layer::Ready(_) => FLAG,
             Layer::Unavailable(reason) => {
                 let message = format!("{}: {reason}", info.name);
-                self.issues.push(SceneIssue::Surface { face, message });
+                self.issues
+                    .push(SceneIssue::effect(SceneIssue::Surface { face, message }));
                 0
             }
             _ => 0,
@@ -447,7 +509,8 @@ impl Builder<'_> {
         match self.base_transform(material, false, coordinates) {
             Ok(flags) => flags,
             Err(message) => {
-                self.issues.push(SceneIssue::Surface { face, message });
+                self.issues
+                    .push(SceneIssue::effect(SceneIssue::Surface { face, message }));
                 0
             }
         }
@@ -464,7 +527,8 @@ impl Builder<'_> {
         match emission {
             Ok(flags) => flags,
             Err(message) => {
-                self.issues.push(SceneIssue::Surface { face, message });
+                self.issues
+                    .push(SceneIssue::effect(SceneIssue::Surface { face, message }));
                 0
             }
         }
@@ -512,7 +576,8 @@ impl Builder<'_> {
                 _ => return 0,
             }
         };
-        self.issues.push(SceneIssue::Surface { face, message });
+        self.issues
+            .push(SceneIssue::effect(SceneIssue::Surface { face, message }));
         0
     }
 
@@ -535,10 +600,10 @@ impl Builder<'_> {
             Layer::Unavailable(reason) => reason,
             _ => "Environment preview requires a flat authored brush face",
         };
-        self.issues.push(SceneIssue::Surface {
+        self.issues.push(SceneIssue::effect(SceneIssue::Surface {
             face,
             message: format!("{}: {reason}", info.name),
-        });
+        }));
         0
     }
 
@@ -791,10 +856,10 @@ impl Builder<'_> {
             if let Some(pool) = self.water.take() {
                 self.issues.push(pool.issue(reason));
             }
-            self.issues.push(SceneIssue::Surface {
+            self.issues.push(SceneIssue::effect(SceneIssue::Surface {
                 face: id,
                 message: reason.into(),
-            });
+            }));
             return;
         }
         let result = (|| {
@@ -822,10 +887,10 @@ impl Builder<'_> {
         })();
         match result {
             Ok(pool) => self.water = Some(pool),
-            Err(message) => self.issues.push(SceneIssue::Surface {
+            Err(message) => self.issues.push(SceneIssue::effect(SceneIssue::Surface {
                 face: id,
                 message: format!("{}: {message}", side.material),
-            }),
+            })),
         }
     }
 
@@ -1517,12 +1582,12 @@ impl Builder<'_> {
                             ObjectId::Entity(id) => Some(id),
                             _ => None,
                         };
-                        self.issues.push(SceneIssue::Model {
+                        self.issues.push(SceneIssue::effect(SceneIssue::Model {
                             entity,
                             message: format!(
                                 "{message}. All base transforms on this model are unavailable."
                             ),
-                        });
+                        }));
                     }
                 }
                 let info = self.library.get(material);
@@ -1533,13 +1598,13 @@ impl Builder<'_> {
                         ObjectId::Entity(id) => Some(id),
                         _ => None,
                     };
-                    self.issues.push(SceneIssue::Model {
+                    self.issues.push(SceneIssue::effect(SceneIssue::Model {
                         entity,
                         message: format!(
                             "{}: Base frame preview requires a brush or terrain surface",
                             info.name
                         ),
-                    });
+                    }));
                 }
                 if self.textured && !matches!(info.detail, crate::materials::detail::Layer::Absent)
                 {
@@ -1547,13 +1612,13 @@ impl Builder<'_> {
                         ObjectId::Entity(id) => Some(id),
                         _ => None,
                     };
-                    self.issues.push(SceneIssue::Model {
+                    self.issues.push(SceneIssue::effect(SceneIssue::Model {
                         entity,
                         message: format!(
                             "{}: Detail layers require a brush or terrain surface",
                             info.name
                         ),
-                    });
+                    }));
                 }
                 if self.textured
                     && !matches!(
@@ -1570,10 +1635,10 @@ impl Builder<'_> {
                         crate::materials::environment::Layer::Unavailable(reason) => reason,
                         _ => "Environment preview requires a flat authored brush face",
                     };
-                    self.issues.push(SceneIssue::Model {
+                    self.issues.push(SceneIssue::effect(SceneIssue::Model {
                         entity,
                         message: format!("{}: {reason}", info.name),
-                    });
+                    }));
                 }
                 match self.material_emission(material, true) {
                     Ok(0) => {}
@@ -1596,7 +1661,8 @@ impl Builder<'_> {
                             ObjectId::Entity(id) => Some(id),
                             _ => None,
                         };
-                        self.issues.push(SceneIssue::Model { entity, message });
+                        self.issues
+                            .push(SceneIssue::effect(SceneIssue::Model { entity, message }));
                     }
                 }
             }
@@ -2538,6 +2604,10 @@ impl SceneMesh {
 
     pub fn issue_summary(&self) -> String {
         self.issues.summary()
+    }
+
+    pub fn effect_summary(&self) -> String {
+        self.issues.effect_summary()
     }
 
     pub fn guide_line_ranges(&self) -> Vec<std::ops::Range<u32>> {

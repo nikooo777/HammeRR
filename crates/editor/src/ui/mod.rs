@@ -429,6 +429,7 @@ fn refresh_view_controls(app: &AppWindow, session: &Session) {
         render::particle_preview::Scope::All => 2,
     });
     app.set_particle_time(session.view().particle_time.to_string().into());
+    app.set_particle_time_seconds(session.view().particle_time);
     app.set_additive_sprite_guides(session.view().additive_sprite_guides);
     app.set_show_tools(session.view().tool_textures);
     app.set_show_leak(session.view().leak_path);
@@ -3592,6 +3593,7 @@ fn create_document_window(
                                 .into(),
                         );
                         let mut preview_error = mesh.issue_summary();
+                        app.set_material_effect_status(mesh.effect_summary().into());
                         if let Some(report) = session.material_reload_report()
                             && report.failed > 0
                         {

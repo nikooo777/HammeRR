@@ -293,7 +293,7 @@ export component ComponentsWindow inherits Window {
                         Text { text: "Select one face or edge per brush. Its center or midpoint becomes a new corner."; wrap: word-wrap; color: Theme.text-muted; }
                         Text { text: "Raise outward · world units"; color: Theme.text-muted; }
                         LineEdit { text <=> root.split-rise; input-type: decimal; accessible-label: "Split rise"; edited => { root.edited(); } }
-                        Slider { minimum: 0.125; maximum: max(128, root.split-rise-value); value: root.split-rise-value; released(value) => { root.choose-rise(value); } }
+                        Slider { minimum: 0.125; maximum: max(128, root.split-rise-value); property <float> source: root.split-rise-value; changed source => { self.value = self.source; } value: self.source; released(value) => { root.choose-rise(max(0.125, round(value))); } }
                         Text { text: "A face rises along its normal. An edge rises between its two face normals. Existing corners stay in place."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                         CheckBox { text: "Keep textures at corners"; checked <=> root.texture-lock; toggled => { root.edited(); } }
                         Text { text: root.texture-lock ? "Each triangle keeps its original corner and center texture coordinates. Textures stretch with the raised fan." : "New faces inherit the original material and world texture projection."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
@@ -311,7 +311,7 @@ export component ComponentsWindow inherits Window {
                         }
                         Text { text: "Ridge height above the face · world units"; wrap: word-wrap; color: Theme.text-muted; }
                         LineEdit { text <=> root.split-rise; input-type: decimal; accessible-label: "Ridge rise"; edited => { root.edited(); } }
-                        Slider { minimum: 0.125; maximum: max(128, root.split-rise-value); value: root.split-rise-value; released(value) => { root.choose-rise(value); } }
+                        Slider { minimum: 0.125; maximum: max(128, root.split-rise-value); property <float> source: root.split-rise-value; changed source => { self.value = self.source; } value: self.source; released(value) => { root.choose-rise(max(0.125, round(value))); } }
                         CheckBox { text: "Keep roof texture at corners"; checked <=> root.roof-texture-lock; toggled => { root.edited(); } }
                         Text { text: root.roof-texture-lock ? "The two roof textures stretch with their pieces." : "Roof faces keep their source texture projection."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                         CheckBox { text: "Keep neighboring textures at corners"; checked <=> root.neighbor-texture-lock; toggled => { root.edited(); } }
@@ -428,7 +428,7 @@ export component ComponentsWindow inherits Window {
                                 }
                                 Text { text: root.texture-explicit-axes ? "Rotation metadata · degrees" : "Rotation · degrees"; color: Theme.text-muted; }
                                 LineEdit { text <=> root.texture-rotation; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Top texture rotation"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; edited => { root.edited(); } }
-                                if !root.texture-explicit-axes: Slider { minimum: -180; maximum: 180; value: root.texture-rotation-value; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; released(value) => { root.choose-texture-rotation(value); } }
+                                if !root.texture-explicit-axes: Slider { minimum: -180; maximum: 180; property <float> source: root.texture-rotation-value; changed source => { self.value = self.source; } value: self.source; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; released(value) => { root.choose-texture-rotation(round(value)); } }
                                 CheckBox { text: "Explicit U/V axes"; checked <=> root.texture-explicit-axes; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; toggled => { root.edited(); } }
                                 if root.texture-explicit-axes: VerticalLayout {
                                     spacing: Theme.space-sm;
@@ -473,13 +473,13 @@ export component ComponentsWindow inherits Window {
                                         spacing: 4px;
                                         Text { text: "Edge A · %"; color: Theme.text-muted; }
                                         LineEdit { min-width: 0px; preferred-width: 140px; horizontal-stretch: 1; enabled: root.partition-flat && !root.has-extrusion-preview; text <=> root.cut-first; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Partition edge A position"; edited => { root.edited(); } }
-                                        Slider { enabled: root.partition-flat && !root.has-extrusion-preview; minimum: 1; maximum: 99; value: root.cut-first-value; released(value) => { root.choose-cut-position(0,value); } }
+                                        Slider { enabled: root.partition-flat && !root.has-extrusion-preview; minimum: 1; maximum: 99; property <float> source: root.cut-first-value; changed source => { self.value = self.source; } value: self.source; released(value) => { root.choose-cut-position(0, round(value)); } }
                                     }
                                     VerticalLayout {
                                         spacing: 4px;
                                         Text { text: "Edge B · %"; color: Theme.text-muted; }
                                         LineEdit { min-width: 0px; preferred-width: 140px; horizontal-stretch: 1; enabled: root.partition-flat && !root.has-extrusion-preview; text <=> root.cut-second; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Partition edge B position"; edited => { root.edited(); } }
-                                        Slider { enabled: root.partition-flat && !root.has-extrusion-preview; minimum: 1; maximum: 99; value: root.cut-second-value; released(value) => { root.choose-cut-position(1,value); } }
+                                        Slider { enabled: root.partition-flat && !root.has-extrusion-preview; minimum: 1; maximum: 99; property <float> source: root.cut-second-value; changed source => { self.value = self.source; } value: self.source; released(value) => { root.choose-cut-position(1, round(value)); } }
                                     }
                                 }
                                 if root.cut-first == "" || root.cut-second == "": Text { text: "Saved sources have different positions. Enter both values to adjust them together."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
@@ -493,7 +493,7 @@ export component ComponentsWindow inherits Window {
                                 if !root.cut-is-midpoint: Text { text: root.cut-first == "" || root.cut-second == "" ? "Saved sources have different cut positions" : "Cut positions · A " + root.cut-first + "% · B " + root.cut-second + "%"; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                                 Text { text: "Shared ridge height · world units"; wrap: word-wrap; color: Theme.text-muted; }
                                 LineEdit { text <=> root.split-rise; input-type: decimal; accessible-label: "Partition ridge height"; edited => { root.edited(); } }
-                                Slider { minimum: 0; maximum: max(128, root.split-rise-value); value: root.split-rise-value; released(value) => { root.choose-rise(value); } }
+                                Slider { minimum: 0; maximum: max(128, root.split-rise-value); property <float> source: root.split-rise-value; changed source => { self.value = self.source; } value: self.source; released(value) => { root.choose-rise(round(value)); } }
                                 CheckBox { text: "Keep roof texture at corners"; checked <=> root.roof-texture-lock; toggled => { root.edited(); } }
                                 CheckBox { text: "Keep neighboring textures at corners"; checked <=> root.neighbor-texture-lock; toggled => { root.edited(); } }
                                 Text { text: root.neighbor-texture-lock ? "Creates convex brush pieces to attach extended neighboring textures. Review the brush count before Apply." : "Neighboring faces keep their source texture projections."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
@@ -504,7 +504,7 @@ export component ComponentsWindow inherits Window {
                                 ComboBox { model: ["Outward · add brushes", "Inward · cut source"]; current-index <=> root.extrusion-direction; accessible-label: "Extrusion direction"; selected => { root.edited(); } }
                                 Text { text: "Extrusion depth · world units"; color: Theme.text-muted; }
                                 LineEdit { text <=> root.extrusion-height; input-type: decimal; accessible-label: "Extrusion depth"; edited => { root.edited(); } }
-                                Slider { minimum: 0.125; maximum: max(128, root.extrusion-height-value); value: root.extrusion-height-value; released(value) => { root.choose-extrusion-height(value); } }
+                                Slider { minimum: 0.125; maximum: max(128, root.extrusion-height-value); property <float> source: root.extrusion-height-value; changed source => { self.value = self.source; } value: self.source; released(value) => { root.choose-extrusion-height(max(0.125, round(value))); } }
                                 if root.extrusion-direction == 1: Text { text: "Cuts into the source opposite its face normal, continuing through thinner areas. Apply replaces the source with convex fragments and consumes its saved pieces."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                                 CheckBox { text: root.extrusion-direction == 1 ? "Keep floor texture at corners" : "Keep top texture at corners"; checked <=> root.extrusion-texture-lock; toggled => { root.edited(); } }
                                 CheckBox { text: "Choose wall material"; checked <=> root.wall-override; toggled => { root.edited(); } }

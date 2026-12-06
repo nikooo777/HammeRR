@@ -87,11 +87,13 @@ export component RopePlacementWindow inherits Window {
                             minimum: 1;
                             maximum: 64;
                             step: 0.25;
-                            value: root.rope-width.to-float();
+                            property <float> source: root.rope-width.to-float();
+                            changed source => { self.value = self.source; }
+                            value: self.source;
                             enabled: root.owned;
                             accessible-label: "Rope width in units";
-                            changed(value) => { root.rope-width = "\{value}"; root.settings-edited(); }
-                            released(value) => { root.rope-width = "\{value}"; root.settings-changed(); }
+                            changed(value) => { root.rope-width = "\{round(value * 4) / 4}"; root.settings-edited(); }
+                            released(value) => { root.rope-width = "\{round(value * 4) / 4}"; root.settings-changed(); }
                         }
                         LineEdit {
                             width: 72px;

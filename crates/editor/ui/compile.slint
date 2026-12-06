@@ -309,8 +309,8 @@ export component CompileWindow inherits Window {
                 Text { text: "Diffuse bounces preserve each light style while reflecting light from world brushes and terrain into shaded world surfaces and brush entities. More bounces add work within the same build limit. Used by Direct LDR and Direct LDR + HDR."; wrap: word-wrap; color: Theme.text-muted; }
                 FieldRow {
                     label: "Brush smoothing angle"; label-width: 216px; inset: false;
-                    SpinBox { width: 110px; minimum: 0; maximum: 90; value: root.smoothing-angle; enabled: root.sky-enabled; edited => { root.change-smoothing-angle(self.value); } }
-                    Slider { minimum: 0; maximum: 90; value: root.smoothing-angle; enabled: root.sky-enabled; changed => { root.change-smoothing-angle(round(self.value)); } }
+                    SpinBox { width: 110px; minimum: 0; maximum: 90; property <int> source: root.smoothing-angle; changed source => { self.value = self.source; } value: self.source; enabled: root.sky-enabled; edited => { root.change-smoothing-angle(self.value); } }
+                    Slider { minimum: 0; maximum: 90; property <float> source: root.smoothing-angle; changed source => { self.value = self.source; } value: self.source; enabled: root.sky-enabled; accessible-label: "Brush smoothing angle"; changed => { root.change-smoothing-angle(round(self.value)); } }
                     Text { text: "°"; vertical-alignment: center; }
                 }
                 Text { text: "0 keeps unassigned faces flat. Larger angles blend neighboring brush faces. Assigned smooth/hard groups keep their rules."; wrap: word-wrap; color: Theme.text-muted; }

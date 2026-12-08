@@ -16,6 +16,7 @@ mod color_correction;
 mod detail_radiance;
 mod environment;
 mod miniature;
+mod particle_card;
 mod particles;
 mod scene_display;
 mod water;
@@ -690,6 +691,8 @@ pub struct Renderer {
     materials: Vec<Option<MaterialBinding>>,
     particle_bindings: std::collections::HashMap<u64, wgpu::BindGroup>,
     particle_vertices: Option<wgpu::Buffer>,
+    particle_card_pipeline: Option<particle_card::Pipeline>,
+    particle_card_vertices: Option<wgpu::Buffer>,
     material_generation: Option<u64>,
     white: wgpu::Texture,
     black_cube: wgpu::TextureView,
@@ -1270,6 +1273,8 @@ impl Renderer {
             materials: Vec::new(),
             particle_bindings: Default::default(),
             particle_vertices: None,
+            particle_card_pipeline: None,
+            particle_card_vertices: None,
             material_generation: None,
             white: solid_texture(ctx, [255, 255, 255, 255]),
             black_cube: environment::empty(ctx),
@@ -2230,12 +2235,47 @@ impl Renderer {
                 );
             }
         }
-        let depth = self.targets.depth(ctx, size)?;
-        let hdr_target = hdr.then(|| self.targets.hdr(ctx, size)).transpose()?;
-        let scene_target = hdr_target.as_ref().unwrap_or(target);
+        let show_particles = !hdr
+            && options.particle_preview != crate::particle_preview::Scope::Off
+            && options.particle_surfaces()
+            && options.particle_view_error(camera).is_none();
         let allocation = ctx.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let internal = ctx.device.push_error_scope(wgpu::ErrorFilter::Internal);
         let validation = ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let particle_draws = if show_particles {
+            particles::prepare(
+                ctx,
+                &scene.particles,
+                camera,
+                options.particle_time,
+                &mut self.particle_vertices,
+                &mut self.particle_card_vertices,
+            )?
+        } else {
+            Vec::new()
+        };
+        let has_cards = particle_draws
+            .iter()
+            .any(|draw| draw.pipeline == particles::Pipeline::SpriteCard);
+        if has_cards && self.particle_card_pipeline.is_none() {
+            self.particle_card_pipeline = Some(particle_card::Pipeline::new(
+                ctx,
+                &self.globals_layout,
+                &self.material_layout,
+            )?);
+        }
+        let depth = self.targets.depth(ctx, size, has_cards)?;
+        let card_depth = if has_cards {
+            let pipeline = self
+                .particle_card_pipeline
+                .as_ref()
+                .ok_or("SpriteCard pipeline is unavailable")?;
+            Some(pipeline.depth_binding(&ctx.device, &depth))
+        } else {
+            None
+        };
+        let hdr_target = hdr.then(|| self.targets.hdr(ctx, size)).transpose()?;
+        let scene_target = hdr_target.as_ref().unwrap_or(target);
         let aspect = size.0 as f32 / size.1.max(1) as f32;
         let light = glam::Vec3::new(0.35, 0.55, 0.75).normalize();
         let fog = crate::fog::for_color(options.fog, camera, options.surface);
@@ -2306,22 +2346,6 @@ impl Renderer {
             ctx.queue
                 .write_buffer(&self.overlay, 0, bytemuck::cast_slice(&overlay));
         }
-
-        let particle_draws = if !hdr
-            && options.particle_preview != crate::particle_preview::Scope::Off
-            && options.particle_surfaces()
-            && options.particle_view_error(camera).is_none()
-        {
-            particles::prepare(
-                ctx,
-                &scene.particles,
-                camera,
-                options.particle_time,
-                &mut self.particle_vertices,
-            )?
-        } else {
-            Vec::new()
-        };
 
         if options.surface == SurfaceView::Wireframe
             && let Some(buffer) = &scene.detail_billboard_lines
@@ -2395,7 +2419,7 @@ impl Renderer {
                     view: &depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0.0),
-                        store: if hdr {
+                        store: if hdr || card_depth.is_some() {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -2424,22 +2448,33 @@ impl Renderer {
                 hdr.then_some(false),
                 water_draw.as_ref(),
             );
-            if !hdr {
-                if let Some(vertices) = &self.particle_vertices
-                    && !particle_draws.is_empty()
-                {
-                    pass.set_vertex_buffer(0, vertices.slice(..));
-                    for draw in particle_draws {
-                        pass.set_pipeline(match draw.blend {
-                            crate::icons::Blend::Alpha => &self.culled_icon_pipeline,
-                            crate::icons::Blend::Additive => &self.additive_icon_pipeline,
-                        });
-                        pass.set_bind_group(1, draw.binding, &[]);
-                        pass.draw(draw.vertices, 0..1);
-                    }
-                }
+            if !hdr && card_depth.is_none() {
+                self.draw_particles(&mut pass, &particle_draws, None)?;
                 self.draw_overlays(&mut pass, scene, camera, options, overlay.len(), grid_count);
             }
+        }
+        if let Some(card_depth) = &card_depth {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("SpriteCard and editor overlays"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth,
+                    depth_ops: None,
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &scene.globals_binding, &[]);
+            self.draw_particles(&mut pass, &particle_draws, Some(card_depth))?;
+            self.draw_overlays(&mut pass, scene, camera, options, overlay.len(), grid_count);
         }
         if hdr && sky3d_error.is_none() {
             self.targets.present(
@@ -2815,6 +2850,43 @@ impl Renderer {
                 );
             }
         }
+    }
+
+    fn draw_particles<'pass>(
+        &'pass self,
+        pass: &mut wgpu::RenderPass<'pass>,
+        draws: &[particles::Draw<'pass>],
+        card_depth: Option<&'pass wgpu::BindGroup>,
+    ) -> Result<(), String> {
+        for draw in draws {
+            let (pipeline, vertices) = match draw.pipeline {
+                particles::Pipeline::Unlit(blend) => (
+                    match blend {
+                        crate::icons::Blend::Alpha => &self.culled_icon_pipeline,
+                        crate::icons::Blend::Additive => &self.additive_icon_pipeline,
+                    },
+                    self.particle_vertices.as_ref(),
+                ),
+                particles::Pipeline::SpriteCard => {
+                    let pipeline = self
+                        .particle_card_pipeline
+                        .as_ref()
+                        .ok_or("SpriteCard pipeline is unavailable")?;
+                    pass.set_bind_group(
+                        2,
+                        card_depth.ok_or("SpriteCard depth is unavailable")?,
+                        &[],
+                    );
+                    (&pipeline.render, self.particle_card_vertices.as_ref())
+                }
+            };
+            let vertices = vertices.ok_or("Particle vertices are unavailable")?;
+            pass.set_pipeline(pipeline);
+            pass.set_vertex_buffer(0, vertices.slice(..));
+            pass.set_bind_group(1, draw.binding, &[]);
+            pass.draw(draw.vertices.clone(), 0..1);
+        }
+        Ok(())
     }
 
     fn draw_overlays<'pass>(

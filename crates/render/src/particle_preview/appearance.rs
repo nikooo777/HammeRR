@@ -1,22 +1,37 @@
 use source_formats::gamefs::{AssetOrigin, GameFs, asset_relative};
 use source_formats::keyvalues;
 use source_formats::vmt::{Material, material_path, texture_path};
-use source_formats::vtf::Vtf;
+use source_formats::vtf::{ImageFormat, ParticleSheet, Vtf};
 
 use crate::icons::Blend;
 use crate::materials::{MaterialInfo, validate_static_color_texture};
 
 const MAX_PATH_BYTES: usize = 256;
-const VTF_RESOURCE_TABLE: usize = 80;
-const SHEET_RESOURCE: [u8; 3] = [0x10, 0, 0];
 const REQUIRED_FLAGS: [&str; 3] = ["$vertexcolor", "$vertexalpha", "$translucent"];
 const ADDITIVE_FLAGS: [&str; 2] = ["$additive", "$nocull"];
+const SPRITE_CARD_SIZE: [u32; 2] = [1024, 512];
+const VTF_SRGB: u32 = 0x0040;
+const VTF_EIGHT_BIT_ALPHA: u32 = 0x2000;
+const DIRECT_MATERIAL_REQUIRED: &str = "Requires one direct UnlitGeneric or SpriteCard block";
+
+enum MaterialProfile {
+    Unlit(Blend),
+    SpriteCard { add_self: f32, overbright: f32 },
+}
+
+#[derive(Debug)]
+pub(crate) struct SpriteCard {
+    pub(crate) sheet: ParticleSheet,
+    pub(crate) add_self: f32,
+    pub(crate) overbright: f32,
+}
 
 #[derive(Debug)]
 pub(crate) struct Appearance {
     pub(crate) material: MaterialInfo,
     pub(crate) blend: Blend,
     pub(crate) clamp_edges: bool,
+    pub(crate) sprite_card: Option<SpriteCard>,
 }
 
 impl Appearance {
@@ -31,7 +46,7 @@ impl Appearance {
         let material_source = mounted_source(&path, &mounted.origin);
         let text = std::str::from_utf8(&mounted.data)
             .map_err(|error| format!("Particle material {material_source}: {error}"))?;
-        let (material, blend) = parse_material(text)
+        let (material, profile) = parse_material(text)
             .map_err(|error| format!("Particle material {material_source}: {error}"))?;
         let texture_name = material.get("$basetexture").unwrap_or_default();
         let texture_name = bounded_asset_name(texture_name).map_err(|error| {
@@ -52,22 +67,40 @@ impl Appearance {
             .map_err(|error| format!("Particle texture {texture_path}: {error}"))?
             .ok_or_else(|| format!("Particle texture {texture_path} was not found"))?;
         let texture_source = mounted_source(&texture_path, &mounted.origin);
-        let sheet = has_sheet_resource(&mounted.data);
         let texture = Vtf::parse(mounted.data)
             .map_err(|error| format!("Particle texture {texture_source}: {error}"))?;
-        if sheet {
-            return Err(format!(
-                "Particle texture {texture_source} has an unsupported VTF sprite sheet"
-            ));
-        }
-        let clamp_edges = validate_static_color_texture(&texture, crate::icons::MAX_AXIS, true)
-            .and_then(|clamp_edges| {
-                texture
-                    .validate_native_mips()
-                    .map(|()| clamp_edges)
-                    .map_err(|error| error.to_string())
-            })
-            .map_err(|error| format!("Particle texture {texture_source}: {error}"))?;
+        let (maximum_axis, blend, sprite_card) = match profile {
+            MaterialProfile::Unlit(blend) => {
+                if texture.has_particle_sheet() {
+                    return Err(format!(
+                        "Particle texture {texture_source} has an unsupported VTF sprite sheet"
+                    ));
+                }
+                (crate::icons::MAX_AXIS, blend, None)
+            }
+            MaterialProfile::SpriteCard {
+                add_self,
+                overbright,
+            } => {
+                let sheet = sprite_card_sheet(&texture)
+                    .map_err(|error| format!("Particle texture {texture_source}: {error}"))?;
+                let sprite_card = SpriteCard {
+                    sheet,
+                    add_self,
+                    overbright,
+                };
+                (SPRITE_CARD_SIZE[0], Blend::Alpha, Some(sprite_card))
+            }
+        };
+        let clamp_edges =
+            validate_static_color_texture(&texture, maximum_axis, sprite_card.is_none())
+                .and_then(|clamp_edges| {
+                    texture
+                        .validate_native_mips()
+                        .map(|()| clamp_edges)
+                        .map_err(|error| error.to_string())
+                })
+                .map_err(|error| format!("Particle texture {texture_source}: {error}"))?;
         Ok(Self {
             material: MaterialInfo::from_resolved(
                 &path,
@@ -78,32 +111,41 @@ impl Appearance {
             ),
             blend,
             clamp_edges,
+            sprite_card,
         })
     }
 }
 
-fn parse_material(text: &str) -> Result<(Material, Blend), String> {
+fn parse_material(text: &str) -> Result<(Material, MaterialProfile), String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let roots =
         keyvalues::parse_static_material_bounded(text, 2, 32).map_err(|error| error.to_string())?;
     let [root] = roots.as_slice() else {
-        return Err("Requires one direct UnlitGeneric block".into());
+        return Err(DIRECT_MATERIAL_REQUIRED.into());
     };
+    let shader = root.key.to_ascii_lowercase();
     let children = root
         .children()
-        .filter(|_| root.key.eq_ignore_ascii_case("unlitgeneric"))
-        .ok_or("Requires one direct UnlitGeneric block")?;
-    let mut params = Vec::with_capacity(REQUIRED_FLAGS.len() + ADDITIVE_FLAGS.len() + 1);
+        .filter(|_| matches!(shader.as_str(), "unlitgeneric" | "spritecard"))
+        .ok_or(DIRECT_MATERIAL_REQUIRED)?;
+    let sprite_card = shader == "spritecard";
+    let mut params = Vec::with_capacity(children.len());
     for node in children {
         let key = node.key.to_ascii_lowercase();
         let value = node
             .as_str()
             .ok_or("Particle material parameters must be scalar")?;
-        if key != "$basetexture"
-            && (value != "1"
-                || !(REQUIRED_FLAGS.contains(&key.as_str())
-                    || ADDITIVE_FLAGS.contains(&key.as_str())))
-        {
+        let supported = if sprite_card {
+            matches!(
+                key.as_str(),
+                "$addself" | "$overbrightfactor" | "$depthblend"
+            )
+        } else {
+            value == "1"
+                && (REQUIRED_FLAGS.contains(&key.as_str())
+                    || ADDITIVE_FLAGS.contains(&key.as_str()))
+        };
+        if key != "$basetexture" && !supported {
             return Err(format!(
                 "Unsupported particle material parameter {}",
                 key.chars().take(128).collect::<String>()
@@ -115,10 +157,19 @@ fn parse_material(text: &str) -> Result<(Material, Blend), String> {
         params.push((key, value.to_owned()));
     }
     let material = Material {
-        shader: "unlitgeneric".into(),
+        shader,
         params,
         blocks: Vec::new(),
     };
+    let profile = if sprite_card {
+        sprite_card_profile(&material)?
+    } else {
+        MaterialProfile::Unlit(unlit_blend(&material)?)
+    };
+    Ok((material, profile))
+}
+
+fn unlit_blend(material: &Material) -> Result<Blend, String> {
     if material.get("$basetexture").is_none()
         || REQUIRED_FLAGS.iter().any(|key| material.get(key).is_none())
     {
@@ -127,16 +178,49 @@ fn parse_material(text: &str) -> Result<(Material, Blend), String> {
                 .into(),
         );
     }
-    let blend = match (material.get("$additive"), material.get("$nocull")) {
-        (None, None) => Blend::Alpha,
-        (Some(_), Some(_)) => Blend::Additive,
-        _ => {
-            return Err(
-                "Particle additive materials require both $additive 1 and $nocull 1".into(),
-            );
-        }
+    match (material.get("$additive"), material.get("$nocull")) {
+        (None, None) => Ok(Blend::Alpha),
+        (Some(_), Some(_)) => Ok(Blend::Additive),
+        _ => Err("Particle additive materials require both $additive 1 and $nocull 1".into()),
+    }
+}
+
+fn sprite_card_profile(material: &Material) -> Result<MaterialProfile, String> {
+    const FACTOR: f32 = 1.5;
+    let factor = |key| {
+        material
+            .get(key)
+            .and_then(|value| value.parse::<f32>().ok())
     };
-    Ok((material, blend))
+    if material.get("$basetexture").is_none()
+        || factor("$addself") != Some(FACTOR)
+        || factor("$overbrightfactor") != Some(FACTOR)
+        || material.get("$depthblend") != Some("1")
+    {
+        return Err(format!(
+            "SpriteCard requires $basetexture, $addself {FACTOR}, $overbrightfactor {FACTOR} and $depthblend 1"
+        ));
+    }
+    Ok(MaterialProfile::SpriteCard {
+        add_self: FACTOR,
+        overbright: FACTOR,
+    })
+}
+
+fn sprite_card_sheet(texture: &Vtf) -> Result<ParticleSheet, String> {
+    if [texture.width, texture.height] != SPRITE_CARD_SIZE
+        || texture.format != ImageFormat::Dxt5
+        || texture.flags != (VTF_SRGB | VTF_EIGHT_BIT_ALPHA)
+    {
+        let [width, height] = SPRITE_CARD_SIZE;
+        return Err(format!(
+            "SpriteCard requires a {width}×{height} sRGB DXT5 texture with eight-bit alpha and repeat sampling"
+        ));
+    }
+    texture
+        .particle_sheet()
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "SpriteCard requires a VTF particle sheet".into())
 }
 
 fn bounded_asset_name(value: &str) -> Result<String, String> {
@@ -157,34 +241,6 @@ fn mounted_source(path: &str, origin: &AssetOrigin) -> String {
         AssetOrigin::Vpk { index, .. } => index,
     };
     format!("{path} ({})", source.display())
-}
-
-fn has_sheet_resource(data: &[u8]) -> bool {
-    let read_u32 = |offset| {
-        data.get(offset..offset + 4)
-            .and_then(|bytes| bytes.try_into().ok())
-            .map(u32::from_le_bytes)
-    };
-    let Some(((minor, header_size), count)) = read_u32(8).zip(read_u32(12)).zip(read_u32(68))
-    else {
-        return false;
-    };
-    let header_size = header_size as usize;
-    if minor < 3
-        || header_size < VTF_RESOURCE_TABLE
-        || count as usize > (header_size - VTF_RESOURCE_TABLE) / 8
-    {
-        return false;
-    }
-    data.get(VTF_RESOURCE_TABLE..header_size)
-        .is_some_and(|table| {
-            table
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .take(count as usize)
-                .any(|entry| entry.starts_with(&SHEET_RESOURCE))
-        })
 }
 
 pub(crate) fn quad(center: [f32; 3], radius: f32, rotation: f32) -> Result<[[f32; 3]; 4], String> {

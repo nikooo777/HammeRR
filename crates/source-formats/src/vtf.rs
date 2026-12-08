@@ -1,9 +1,16 @@
 //! Valve Texture Format (VTF) files, versions 7.0 to 7.5.
 
+use std::ops::Range;
+
+mod particle_sheet;
+
+pub use particle_sheet::{PARTICLE_SHEET_SAMPLE_COUNT, ParticleSheet, SheetFramePair};
+
 const SIGNATURE: &[u8; 4] = b"VTF\0";
 const FLAG_ENVMAP: u32 = 0x4000;
 pub const FLAG_NOMIP: u32 = 0x100;
 pub const FLAG_SSBUMP: u32 = 0x0800_0000;
+const RESOURCE_ENTRY_BYTES: usize = 8;
 const RESOURCE_HIGH_RES: [u8; 3] = [0x30, 0, 0];
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -18,6 +25,12 @@ pub enum Error {
     Truncated,
     #[error("invalid VTF header: {0}")]
     InvalidHeader(&'static str),
+    #[error("invalid VTF particle sheet: {0}")]
+    InvalidParticleSheet(&'static str),
+    #[error("unsupported VTF particle sheet version {0}")]
+    UnsupportedParticleSheetVersion(u32),
+    #[error("unsupported VTF particle sheet: {0}")]
+    UnsupportedParticleSheet(&'static str),
     #[error(
         "texture stores {stored} mip levels but native sampling requires {required}; provide a complete chain or set NOMIP"
     )]
@@ -136,7 +149,26 @@ pub struct Vtf {
     pub format: ImageFormat,
     pub reflectivity: [f32; 3],
     data: Vec<u8>,
-    high_res_offset: usize,
+    resource_directory: Range<usize>,
+    high_res: Range<usize>,
+}
+
+struct ResourceEntry {
+    tag: [u8; 3],
+    flags: u8,
+    value: u32,
+}
+
+fn resource_entries(directory: &[u8]) -> impl Iterator<Item = ResourceEntry> {
+    directory
+        .as_chunks::<RESOURCE_ENTRY_BYTES>()
+        .0
+        .iter()
+        .map(|&[a, b, c, flags, w, x, y, z]| ResourceEntry {
+            tag: [a, b, c],
+            flags,
+            value: u32::from_le_bytes([w, x, y, z]),
+        })
 }
 
 /// A decoded image, 8-bit RGBA, row-major from the top-left corner.
@@ -266,18 +298,20 @@ impl Vtf {
             6
         };
 
-        let high_res_offset = if version.1 >= 3 {
+        let resource_directory = if version.1 >= 3 {
             let count = u32_at(&data, 68)? as usize;
-            if count > (header_size - 80) / 8 {
+            if count > (header_size - 80) / RESOURCE_ENTRY_BYTES {
                 return Err(Error::InvalidHeader("resource count exceeds the header"));
             }
-            (0..count)
-                .find_map(|i| {
-                    let at = 80 + i * 8;
-                    let tag = data.get(at..at + 3)?;
-                    (tag == RESOURCE_HIGH_RES).then(|| u32_at(&data, at + 4).ok())?
-                })
-                .ok_or(Error::Truncated)? as usize
+            80..80 + count * RESOURCE_ENTRY_BYTES
+        } else {
+            0..0
+        };
+        let high_res_offset = if version.1 >= 3 {
+            resource_entries(&data[resource_directory.clone()])
+                .find(|entry| entry.tag == RESOURCE_HIGH_RES)
+                .ok_or(Error::Truncated)?
+                .value as usize
         } else {
             let low_res_size = if low_res_format < 0 || low_res_width == 0 {
                 0
@@ -287,7 +321,7 @@ impl Vtf {
             header_size + low_res_size
         };
 
-        let vtf = Self {
+        let mut vtf = Self {
             version,
             width,
             height,
@@ -302,7 +336,8 @@ impl Vtf {
             format,
             reflectivity,
             data,
-            high_res_offset,
+            resource_directory,
+            high_res: high_res_offset..high_res_offset,
         };
         let mut size = 0usize;
         for mip in 0..vtf.mip_count {
@@ -316,14 +351,10 @@ impl Vtf {
                 .checked_add(bytes)
                 .ok_or(Error::InvalidHeader("mip size overflow"))?;
         }
-        if vtf.high_res_offset < header_size
-            || vtf
-                .high_res_offset
-                .checked_add(size)
-                .is_none_or(|end| end > vtf.data.len())
-        {
-            return Err(Error::Truncated);
-        }
+        vtf.high_res.end = high_res_offset
+            .checked_add(size)
+            .filter(|&end| high_res_offset >= header_size && end <= vtf.data.len())
+            .ok_or(Error::Truncated)?;
         Ok(vtf)
     }
 
@@ -361,7 +392,7 @@ impl Vtf {
         if mip >= self.mip_count || frame >= self.frames || face >= self.faces {
             return Err(Error::NoSuchImage { mip, frame, face });
         }
-        let start = self.high_res_offset + self.offset_of(mip, frame, face);
+        let start = self.high_res.start + self.offset_of(mip, frame, face);
         let len = self.image_size(mip);
         self.data.get(start..start + len).ok_or(Error::Truncated)
     }

@@ -33,6 +33,7 @@ struct Depth {
     view: wgpu::TextureView,
     size: (u32, u32),
     bytes: u64,
+    sampleable: bool,
 }
 
 struct Display {
@@ -94,9 +95,14 @@ impl Targets {
         &mut self,
         ctx: &GpuContext,
         size: (u32, u32),
+        sampleable: bool,
     ) -> Result<wgpu::TextureView, String> {
         let bytes = target_bytes(ctx, size, 4)?;
-        if let Some(index) = self.depth.iter().position(|entry| entry.size == size) {
+        if let Some(index) = self
+            .depth
+            .iter()
+            .position(|entry| entry.size == size && (!sampleable || entry.sampleable))
+        {
             let entry = self.depth.remove(index).unwrap();
             let view = entry.view.clone();
             self.depth.push_back(entry);
@@ -116,13 +122,11 @@ impl Targets {
         let allocation = ctx.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let internal = ctx.device.push_error_scope(wgpu::ErrorFilter::Internal);
         let validation = ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let view = create_texture(
-            ctx,
-            "scene depth",
-            size,
-            DEPTH_FORMAT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT,
-        );
+        let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if sampleable {
+            usage |= wgpu::TextureUsages::TEXTURE_BINDING;
+        }
+        let view = create_texture(ctx, "scene depth", size, DEPTH_FORMAT, usage);
         let completion = drain(ctx);
         let validation = pollster::block_on(validation.pop());
         let internal = pollster::block_on(internal.pop());
@@ -135,6 +139,7 @@ impl Targets {
             view: view.clone(),
             size,
             bytes,
+            sampleable,
         });
         Ok(view)
     }

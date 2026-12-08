@@ -7,6 +7,10 @@ use source_formats::vmt::material_path;
 pub(crate) const MAX_SECONDS: f32 = 20.0;
 pub(crate) const MAX_PARTICLES: usize = 128;
 pub(crate) const BOUNDS_PADDING: f32 = 10.0;
+const MIN_PADDING: [f32; 3] = [-BOUNDS_PADDING; 3];
+const WATER_MAX_PADDING: [f32; 3] = [BOUNDS_PADDING; 3];
+const FIRE_MAX_PADDING: [f32; 3] = [BOUNDS_PADDING, BOUNDS_PADDING, 128.0];
+const FIRE_ANIMATION_RATE: f32 = 1.2;
 const STEPS_PER_SECOND: u32 = 20;
 const STEP: f32 = 1.0 / STEPS_PER_SECOND as f32;
 const MAX_RATE: f32 = 6.0;
@@ -20,6 +24,7 @@ type Properties = BTreeMap<String, Property>;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Sample {
     pub(crate) offset: [f32; 3],
+    pub(crate) age: f32,
     pub(crate) radius: f32,
     pub(crate) alpha: f32,
     pub(crate) rotation: f32,
@@ -37,12 +42,25 @@ pub(crate) struct Simulation {
     radius: Bounds,
     distance: Bounds,
     positive_z: bool,
-    radius_start: f32,
-    radius_end: f32,
-    radius_bias: Option<f32>,
+    radius_scale: Option<RadiusScale>,
     color: Option<ColorRandom>,
     random_rotation: bool,
     random_fades: Option<RandomFades>,
+    fire: Option<Fire>,
+}
+
+#[derive(Debug)]
+struct Fire {
+    radial_speed: Bounds,
+    local_z_speed: Bounds,
+    gravity: f32,
+}
+
+#[derive(Debug)]
+struct RadiusScale {
+    start: f32,
+    end: f32,
+    bias: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -99,6 +117,7 @@ struct Fade {
 #[derive(Debug)]
 struct Particle {
     sample: Sample,
+    previous_offset: [f32; 3],
     born: f32,
     lifetime: f32,
     initial_radius: f32,
@@ -113,6 +132,13 @@ impl Simulation {
         }
         use Property::{Bool, Color, Float, Int, Text, Vector};
 
+        let ([renderer], []) = operators(program, "renderers", ["render_animated_sprites"], [])?;
+        renderer.require("orientation_type")?;
+        let is_fire = match renderer.values.get("orientation_type") {
+            Some(Int(0)) => true,
+            Some(Int(2)) => false,
+            _ => return Err("Particle preview supports sprite orientations 0 and 2".into()),
+        };
         let definition = Fields::definition(program);
         definition.validate(
             &[
@@ -125,8 +151,15 @@ impl Simulation {
                 ("preventnamebasedlookup", Bool(false)),
                 ("initial_particles", Int(0)),
                 ("bounding_box_control_point", Int(0)),
-                ("bounding_box_min", Vector([-BOUNDS_PADDING; 3])),
-                ("bounding_box_max", Vector([BOUNDS_PADDING; 3])),
+                ("bounding_box_min", Vector(MIN_PADDING)),
+                (
+                    "bounding_box_max",
+                    Vector(if is_fire {
+                        FIRE_MAX_PADDING
+                    } else {
+                        WATER_MAX_PADDING
+                    }),
+                ),
                 ("cull_radius", Float(0.0)),
                 ("cull_cost", Float(1.0)),
                 ("cull_control_point", Int(0)),
@@ -152,6 +185,9 @@ impl Simulation {
                 ("view model effect", Bool(false)),
             ],
         )?;
+        if is_fire {
+            definition.require("bounding_box_max")?;
+        }
         let material = definition.material()?;
         let capacity = definition.integer("max_particles", 1..=1000, 1000)? as usize;
         let max_draw_distance =
@@ -170,18 +206,37 @@ impl Simulation {
         }
 
         let emission = Emission::compile(program)?;
-
-        let ([lifetime, alpha, radius, position], [color, rotation]) = operators(
-            program,
-            "initializers",
-            [
-                "Lifetime Random",
-                "Alpha Random",
-                "Radius Random",
-                "Position Within Sphere Random",
-            ],
-            ["Color Random", "Rotation Random"],
-        )?;
+        if is_fire && !matches!(emission, Emission::Continuous(_)) {
+            return Err("Fire particle preview requires continuous emission".into());
+        }
+        let (lifetime, alpha, radius, position, color, rotation) = if is_fire {
+            let ([radius, alpha, rotation, lifetime, position], []) = operators(
+                program,
+                "initializers",
+                [
+                    "Radius Random",
+                    "Alpha Random",
+                    "Rotation Random",
+                    "Lifetime Random",
+                    "Position Within Sphere Random",
+                ],
+                [],
+            )?;
+            (lifetime, alpha, radius, position, None, Some(rotation))
+        } else {
+            let ([lifetime, alpha, radius, position], [color, rotation]) = operators(
+                program,
+                "initializers",
+                [
+                    "Lifetime Random",
+                    "Alpha Random",
+                    "Radius Random",
+                    "Position Within Sphere Random",
+                ],
+                ["Color Random", "Rotation Random"],
+            )?;
+            (lifetime, alpha, radius, position, color, rotation)
+        };
         lifetime.validate(
             &["lifetime_min", "lifetime_max"],
             &[("lifetime_random_exponent", Float(1.0))],
@@ -210,7 +265,7 @@ impl Simulation {
             radius.float("radius_max", 0.01..=64.0, 1.0)?,
             radius.label,
         )?;
-        let (distance, positive_z) = sphere(position)?;
+        let (distance, positive_z) = sphere(&position, is_fire)?;
         let color = color.map(ColorRandom::compile).transpose()?;
         if let Some(rotation) = &rotation {
             rotation.validate(
@@ -224,28 +279,46 @@ impl Simulation {
             )?;
         }
 
-        let ([decay, fade_out, movement, scaling], [fade_in]) = operators(
-            program,
-            "operators",
-            [
-                "Lifespan Decay",
-                "Alpha Fade Out Random",
-                "Movement Basic",
-                "Radius Scale",
-            ],
-            ["Alpha Fade In Random"],
-        )?;
+        let (decay, fade_out, movement, scaling, fade_in) = if is_fire {
+            let ([movement, decay, fade_in, fade_out], []) = operators(
+                program,
+                "operators",
+                [
+                    "Movement Basic",
+                    "Lifespan Decay",
+                    "Alpha Fade In Random",
+                    "Alpha Fade Out Random",
+                ],
+                [],
+            )?;
+            (decay, fade_out, movement, None, Some(fade_in))
+        } else {
+            let ([decay, fade_out, movement, scaling], [fade_in]) = operators(
+                program,
+                "operators",
+                [
+                    "Lifespan Decay",
+                    "Alpha Fade Out Random",
+                    "Movement Basic",
+                    "Radius Scale",
+                ],
+                ["Alpha Fade In Random"],
+            )?;
+            (decay, fade_out, movement, Some(scaling), fade_in)
+        };
         movement.validate(
-            &[],
-            &[
-                ("gravity", Vector([0.0; 3])),
-                ("drag", Float(0.0)),
-                ("max constraint passes", Int(3)),
-            ],
+            &["gravity"],
+            &[("drag", Float(0.0)), ("max constraint passes", Int(3))],
         )?;
+        let fire = if is_fire {
+            Some(Fire::compile(&position, &movement)?)
+        } else {
+            movement.vertical("gravity", 0.0..=0.0)?;
+            None
+        };
         decay.validate(&[], &[])?;
         match emission {
-            Emission::Continuous(_) if color.is_some() != fade_in.is_some() => {
+            Emission::Continuous(_) if !is_fire && color.is_some() != fade_in.is_some() => {
                 return Err(
                     "Continuous particle preview requires Color Random and Alpha Fade In Random together"
                         .into(),
@@ -271,40 +344,35 @@ impl Simulation {
             None if fade_out.min == 1.0 && fade_out.max == 1.0 => None,
             None => return Err("Fade-out without fade-in must span the whole lifetime".into()),
         };
-        scaling.validate(
-            &["radius_start_scale", "radius_end_scale", "scale_bias"],
-            &[
-                ("start_time", Float(0.0)),
-                ("end_time", Float(1.0)),
-                ("ease_in_and_out", Bool(false)),
-            ],
-        )?;
-        let radius_start = scaling.float(
-            "radius_start_scale",
-            match emission {
-                Emission::Continuous(_) => 1.0..=1.0,
-                Emission::Instantaneous => 0.0..=1.0,
-            },
-            1.0,
-        )?;
-        let radius_end = scaling.float("radius_end_scale", 0.125..=8.0, 1.0)?;
-        let bias = scaling.float("scale_bias", 0.125..=0.875, 0.5)?;
-        let radius_bias = (bias != 0.5).then(|| native_math::bias_parameter(bias));
-
-        let ([renderer], []) = operators(program, "renderers", ["render_animated_sprites"], [])?;
+        let radius_scale = scaling
+            .map(|scaling| RadiusScale::compile(scaling, emission))
+            .transpose()?;
         renderer.validate(
             &[],
             &[
-                ("orientation_type", Int(2)),
+                ("orientation_type", Int(if is_fire { 0 } else { 2 })),
                 ("orientation control point", Int(-1)),
-                ("animation rate", Float(0.1)),
+                (
+                    "animation rate",
+                    Float(if is_fire { FIRE_ANIMATION_RATE } else { 0.1 }),
+                ),
                 ("second sequence animation rate", Float(0.0)),
-                ("animation_fit_lifetime", Bool(false)),
+                ("animation_fit_lifetime", Bool(is_fire)),
                 ("use animation rate as fps", Bool(false)),
                 ("visibility proxy input control point number", Int(-1)),
+                ("visibility proxy radius", Float(1.0)),
+                ("visibility input minimum", Float(0.0)),
+                ("visibility input maximum", Float(1.0)),
+                ("visibility alpha scale minimum", Float(0.0)),
+                ("visibility alpha scale maximum", Float(1.0)),
+                ("visibility radius scale minimum", Float(1.0)),
+                ("visibility radius scale maximum", Float(1.0)),
             ],
         )?;
-        renderer.require("orientation_type")?;
+        if is_fire {
+            renderer.require("animation rate")?;
+            renderer.require("animation_fit_lifetime")?;
+        }
         Ok(Self {
             material,
             emission,
@@ -315,12 +383,11 @@ impl Simulation {
             radius,
             distance,
             positive_z,
-            radius_start,
-            radius_end,
-            radius_bias,
+            radius_scale,
             color,
             random_rotation: rotation.is_some(),
             random_fades,
+            fire,
         })
     }
 
@@ -330,6 +397,19 @@ impl Simulation {
 
     pub(crate) fn max_draw_distance_squared(&self) -> f32 {
         self.max_draw_distance_squared
+    }
+
+    pub(crate) fn sprite_card_rate(&self) -> Option<f32> {
+        self.fire.is_some().then_some(FIRE_ANIMATION_RATE)
+    }
+
+    pub(crate) fn bounds_padding(&self) -> ([f32; 3], [f32; 3]) {
+        let max = if self.fire.is_some() {
+            FIRE_MAX_PADDING
+        } else {
+            WATER_MAX_PADDING
+        };
+        (MIN_PADDING, max)
     }
 
     pub(crate) fn sample(&self, seconds: f32, seed: u32) -> Result<Vec<Sample>, String> {
@@ -345,6 +425,7 @@ impl Simulation {
             particles: Vec::new(),
             random: Random { seed, query: 0 },
             time: 0.0,
+            previous_dt: STEP,
             births: 0.0,
             emitted: 0,
             spawned: 0,
@@ -369,35 +450,49 @@ impl Simulation {
         state.time += dt;
         self.emit(state, dt);
 
-        state
-            .particles
-            .retain(|particle| state.time - particle.born < particle.lifetime);
-        for particle in &mut state.particles {
-            let life = (state.time - particle.born) * native_math::reciprocal(particle.lifetime);
-            if let Some(fade) = &particle.fade {
-                let fade_start = 1.0 - fade.fade_out;
-                if life > fade_start {
-                    let progress = spline(life - fade_start, fade.fade_out);
-                    particle.sample.alpha =
-                        (particle.initial_alpha - particle.initial_alpha * progress).max(0.0);
+        if let Some(fire) = &self.fire {
+            let dt_ratio = dt / state.previous_dt;
+            let gravity_delta = [0.0, 0.0, fire.gravity * (dt * dt)];
+            for particle in &mut state.particles {
+                for ((current, previous), gravity) in particle
+                    .sample
+                    .offset
+                    .iter_mut()
+                    .zip(&mut particle.previous_offset)
+                    .zip(gravity_delta)
+                {
+                    let next = (*current - *previous) * dt_ratio + *current + gravity;
+                    *previous = std::mem::replace(current, next);
                 }
-                let life = life.clamp(0.0, 1.0);
-                if life < fade.fade_in {
-                    particle.sample.alpha = particle.initial_alpha * spline(life, fade.fade_in);
+            }
+        }
+        state.previous_dt = dt;
+        let time = state.time;
+        state.particles.retain_mut(|particle| {
+            particle.sample.age = time - particle.born;
+            particle.sample.age < particle.lifetime
+        });
+        let is_fire = self.fire.is_some();
+        for particle in &mut state.particles {
+            let life = particle.sample.age * native_math::reciprocal(particle.lifetime);
+            if let Some(fade) = &particle.fade {
+                let alpha_in = fade.alpha_in(life, particle.initial_alpha);
+                let alpha_out = fade.alpha_out(life, particle.initial_alpha);
+                let alpha = if is_fire {
+                    alpha_out.or(alpha_in)
+                } else {
+                    alpha_in.or(alpha_out)
+                };
+                if let Some(alpha) = alpha {
+                    particle.sample.alpha = alpha;
                 }
             } else if life > 0.0 {
                 let fade = spline(life, 1.0);
                 particle.sample.alpha =
                     (particle.initial_alpha - particle.initial_alpha * fade).max(0.0);
             }
-            if (0.0..1.0).contains(&life) {
-                let t = life * native_math::reciprocal_refined(1.0);
-                let t = self.radius_bias.map_or(t, |bias| {
-                    let denominator = 1.0 + bias * (1.0 - t);
-                    t * native_math::reciprocal_refined(denominator)
-                });
-                let scale = self.radius_start + (self.radius_end - self.radius_start) * t;
-                particle.sample.radius = particle.initial_radius * scale;
+            if let Some(scaling) = &self.radius_scale {
+                scaling.apply(particle, life);
             }
         }
     }
@@ -430,35 +525,65 @@ impl Simulation {
     fn spawn(&self, state: &mut Timeline, born: f32) {
         let random = &mut state.random;
         let sequence = state.spawned;
-        let lifetime = self.lifetime.at(random.next());
-        let alpha = self.alpha.at(random.next());
-        let radius = self.radius.at(random.next());
-        let offset = random.sphere(self.distance, self.positive_z);
+        let is_fire = self.fire.is_some();
+        let (lifetime, alpha, radius, mut rotation) = if is_fire {
+            let radius = self.radius.at(random.next());
+            let alpha = self.alpha.at(random.next());
+            let rotation = random.rotation();
+            let lifetime = self.lifetime.at(random.next());
+            (lifetime, alpha, radius, rotation)
+        } else {
+            let lifetime = self.lifetime.at(random.next());
+            let alpha = self.alpha.at(random.next());
+            let radius = self.radius.at(random.next());
+            (lifetime, alpha, radius, 0.0)
+        };
+        let (offset, direction) = random.sphere(self.distance, self.positive_z, is_fire);
+        let previous_offset = if let Some(fire) = &self.fire {
+            let radial_speed = if fire.radial_speed.max > 0.0 {
+                fire.radial_speed.at(random.next())
+            } else {
+                0.0
+            };
+            random.skip(2);
+            let local_z_speed = fire.local_z_speed.at(random.next());
+            [
+                offset[0] - direction[0] * radial_speed * state.previous_dt,
+                offset[1] - direction[1] * radial_speed * state.previous_dt,
+                offset[2] - local_z_speed * state.previous_dt,
+            ]
+        } else {
+            random.skip(3);
+            offset
+        };
         let color = self
             .color
             .as_ref()
             .map_or([255; 3], |color| color.standalone_color(random.next()));
-        let rotation = if self.random_rotation {
-            random.next() * std::f32::consts::TAU
-        } else {
-            0.0
-        };
-        let fade = self.random_fades.as_ref().map(|fades| Fade {
-            fade_out: fades
-                .fade_out
-                .at(random.for_operator(sequence, OPERATOR_RANDOM_STRIDE)),
-            fade_in: fades
-                .fade_in
-                .at(random.for_operator(sequence, 4 * OPERATOR_RANDOM_STRIDE)),
+        if !is_fire && self.random_rotation {
+            rotation = random.rotation();
+        }
+        let fade = self.random_fades.as_ref().map(|fades| {
+            let (fade_in, fade_out) = if is_fire { (2, 3) } else { (4, 1) };
+            Fade {
+                fade_in: fades
+                    .fade_in
+                    .at(random.for_operator(sequence, fade_in * OPERATOR_RANDOM_STRIDE)),
+                fade_out: fades
+                    .fade_out
+                    .at(random.for_operator(sequence, fade_out * OPERATOR_RANDOM_STRIDE)),
+            }
         });
         state.particles.push(Particle {
             sample: Sample {
                 offset,
+                age: 0.0,
                 alpha,
                 radius,
                 rotation,
                 color,
             },
+            previous_offset,
             born,
             lifetime,
             initial_radius: radius,
@@ -466,6 +591,75 @@ impl Simulation {
             fade,
         });
         state.spawned += 1;
+    }
+}
+
+impl Fire {
+    fn compile(position: &Fields<'_>, movement: &Fields<'_>) -> Result<Self, String> {
+        for key in [
+            "distance_bias",
+            "speed_min",
+            "speed_max",
+            "speed_in_local_coordinate_system_min",
+            "speed_in_local_coordinate_system_max",
+        ] {
+            position.require(key)?;
+        }
+        movement.require("gravity")?;
+        let radial_speed = Bounds::new(
+            position.float("speed_min", 0.0..=10.0, 0.0)?,
+            position.float("speed_max", 0.0..=10.0, 0.0)?,
+            position.label,
+        )?;
+        let local_z_speed = Bounds::new(
+            position.vertical("speed_in_local_coordinate_system_min", 0.0..=30.0)?,
+            position.vertical("speed_in_local_coordinate_system_max", 0.0..=30.0)?,
+            position.label,
+        )?;
+        let gravity = movement.vertical("gravity", 0.0..=90.0)?;
+        Ok(Self {
+            radial_speed,
+            local_z_speed,
+            gravity,
+        })
+    }
+}
+
+impl RadiusScale {
+    fn compile(scaling: Fields<'_>, emission: Emission) -> Result<Self, String> {
+        use Property::{Bool, Float};
+        scaling.validate(
+            &["radius_start_scale", "radius_end_scale", "scale_bias"],
+            &[
+                ("start_time", Float(0.0)),
+                ("end_time", Float(1.0)),
+                ("ease_in_and_out", Bool(false)),
+            ],
+        )?;
+        let start = scaling.float(
+            "radius_start_scale",
+            match emission {
+                Emission::Continuous(_) => 1.0..=1.0,
+                Emission::Instantaneous => 0.0..=1.0,
+            },
+            1.0,
+        )?;
+        let end = scaling.float("radius_end_scale", 0.125..=8.0, 1.0)?;
+        let bias = scaling.float("scale_bias", 0.125..=0.875, 0.5)?;
+        let bias = (bias != 0.5).then(|| native_math::bias_parameter(bias));
+        Ok(Self { start, end, bias })
+    }
+
+    fn apply(&self, particle: &mut Particle, life: f32) {
+        if (0.0..1.0).contains(&life) {
+            let t = life * native_math::reciprocal_refined(1.0);
+            let t = self.bias.map_or(t, |bias| {
+                let denominator = 1.0 + bias * (1.0 - t);
+                t * native_math::reciprocal_refined(denominator)
+            });
+            let scale = self.start + (self.end - self.start) * t;
+            particle.sample.radius = particle.initial_radius * scale;
+        }
     }
 }
 
@@ -587,10 +781,26 @@ impl RandomFades {
     }
 }
 
+impl Fade {
+    fn alpha_in(&self, life: f32, initial_alpha: f32) -> Option<f32> {
+        let life = life.clamp(0.0, 1.0);
+        (life < self.fade_in).then(|| initial_alpha * spline(life, self.fade_in))
+    }
+
+    fn alpha_out(&self, life: f32, initial_alpha: f32) -> Option<f32> {
+        let fade_start = 1.0 - self.fade_out;
+        (life > fade_start).then(|| {
+            let progress = spline(life - fade_start, self.fade_out);
+            (initial_alpha - initial_alpha * progress).max(0.0)
+        })
+    }
+}
+
 struct Timeline {
     particles: Vec<Particle>,
     random: Random,
     time: f32,
+    previous_dt: f32,
     births: f32,
     emitted: u32,
     spawned: u32,
@@ -624,35 +834,48 @@ impl Random {
 
     fn next(&mut self) -> f32 {
         let value = self.at(0);
-        self.query = self.query.wrapping_add(1);
+        self.skip(1);
         value
     }
 
-    fn sphere(&mut self, distance: Bounds, positive_z: bool) -> [f32; 3] {
+    fn skip(&mut self, samples: u32) {
+        self.query = self.query.wrapping_add(samples);
+    }
+
+    fn rotation(&mut self) -> f32 {
+        self.next() * std::f32::consts::TAU
+    }
+
+    fn sphere(&mut self, distance: Bounds, positive_z: bool, planar: bool) -> ([f32; 3], [f32; 2]) {
         let polar = (1.0 - 2.0 * (self.at(0) * 0.9999 + 0.0001)).acos();
         let azimuth = (f64::from(self.at(1) * 0.9999 + 0.0001) * std::f64::consts::TAU) as f32;
         let radius = (self.at(2) * 0.9999 + 0.0001).cbrt();
-        self.query = self.query.wrapping_add(1);
+        self.skip(1);
         let (sin_polar, cos_polar) = polar.sin_cos();
         let (sin_azimuth, cos_azimuth) = azimuth.sin_cos();
         let xy = radius * sin_polar;
         let [x, y, mut z] = [xy * cos_azimuth, xy * sin_azimuth, radius * cos_polar];
-        if positive_z {
+        if planar {
+            z = 0.0;
+        } else if positive_z {
             z = z.abs();
         }
         let length_squared = (z * z + 1e-10) + x * x + y * y;
         let direction_scale = native_math::inverse_sqrt_refined(length_squared);
         let distance = distance.at(radius);
-        self.query = self.query.wrapping_add(3);
-        [
-            x * direction_scale * distance,
-            y * direction_scale * distance,
-            distance * z * direction_scale,
-        ]
+        let direction = [x * direction_scale, y * direction_scale];
+        (
+            [
+                direction[0] * distance,
+                direction[1] * distance,
+                distance * z * direction_scale,
+            ],
+            direction,
+        )
     }
 }
 
-fn sphere(position: Fields<'_>) -> Result<(Bounds, bool), String> {
+fn sphere(position: &Fields<'_>, is_fire: bool) -> Result<(Bounds, bool), String> {
     use Property::{Bool, Float, Int, Vector};
 
     position.validate(
@@ -660,27 +883,36 @@ fn sphere(position: Fields<'_>) -> Result<(Bounds, bool), String> {
             "distance_min",
             "distance_max",
             "distance_bias_absolute_value",
+            "speed_min",
+            "speed_max",
+            "speed_in_local_coordinate_system_min",
+            "speed_in_local_coordinate_system_max",
         ],
         &[
             ("control_point_number", Int(0)),
             ("create in model", Int(0)),
             ("bias in local system", Bool(false)),
-            ("distance_bias", Vector([1.0; 3])),
+            (
+                "distance_bias",
+                Vector(if is_fire { [1.0, 1.0, 0.0] } else { [1.0; 3] }),
+            ),
             (
                 "randomly distribute to highest supplied control point",
                 Bool(false),
             ),
             ("randomly distribution growth time", Float(0.0)),
-            ("speed_min", Float(0.0)),
-            ("speed_max", Float(0.0)),
             ("speed_random_exponent", Float(1.0)),
-            ("speed_in_local_coordinate_system_min", Vector([0.0; 3])),
-            ("speed_in_local_coordinate_system_max", Vector([0.0; 3])),
         ],
     )?;
+    if !is_fire {
+        position.float("speed_min", 0.0..=0.0, 0.0)?;
+        position.float("speed_max", 0.0..=0.0, 0.0)?;
+        position.vertical("speed_in_local_coordinate_system_min", 0.0..=0.0)?;
+        position.vertical("speed_in_local_coordinate_system_max", 0.0..=0.0)?;
+    }
     let positive_z = match position.values.get("distance_bias_absolute_value") {
         None | Some(Vector([0.0, 0.0, 0.0])) => false,
-        Some(Vector([0.0, 0.0, 1.0])) => true,
+        Some(Vector([0.0, 0.0, 1.0])) if !is_fire => true,
         _ => return Err("Position Within Sphere Random supports a Z-only absolute bias".into()),
     };
     let distance = Bounds::new(
@@ -823,6 +1055,23 @@ impl<'a> Fields<'a> {
             ));
         }
         Ok(value)
+    }
+
+    fn vertical(&self, key: &str, range: std::ops::RangeInclusive<f32>) -> Result<f32, String> {
+        let z = match self.values.get(key) {
+            None => 0.0,
+            Some(Property::Vector([0.0, 0.0, z])) => *z,
+            _ => return Err(format!("{} requires a Z-only vector for {key}", self.label)),
+        };
+        if !range.contains(&z) || z.is_subnormal() {
+            return Err(format!(
+                "{} requires {key} Z in {}..={}",
+                self.label,
+                range.start(),
+                range.end()
+            ));
+        }
+        Ok(z)
     }
 
     fn integer(

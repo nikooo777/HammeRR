@@ -2,6 +2,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use glam::Vec3;
 use map_core::ObjectId;
+use map_core::fog::{ParentContext, fixed_parent_binding};
 use render::particle_preview::{self, Asset, Emitter, Scope};
 use render::scene::SceneIssue;
 use render::{SceneMesh, ViewOptions};
@@ -72,15 +73,16 @@ fn launch_up(entity: &Entity) -> Result<Vec3, String> {
     )
 }
 
-fn source(entity: &Entity) -> Result<Source, String> {
+fn source<'a>(
+    vmf: &'a Vmf,
+    entity: &Entity,
+    parents: &mut Option<Result<ParentContext<'a>, String>>,
+) -> Result<Source, String> {
     validate_particle_entity(entity)?;
     if entity.properties.iter().any(|(key, value)| {
         let value = value.trim();
         if value.is_empty() {
             return false;
-        }
-        if key.eq_ignore_ascii_case("parentname") {
-            return true;
         }
         let key = key.to_ascii_lowercase();
         let Some(control_point) = key.strip_prefix("cpoint") else {
@@ -91,9 +93,7 @@ fn source(entity: &Entity) -> Result<Source, String> {
                 && value.parse::<u8>() == Ok(0)
         })
     }) {
-        return Err(
-            "Particle preview requires an unparented source with only control point 0".into(),
-        );
+        return Err("Particle preview supports only control point 0".into());
     }
     if entity
         .properties
@@ -114,6 +114,13 @@ fn source(entity: &Entity) -> Result<Source, String> {
                 && origin.abs().max_element() <= map_core::checks::SOURCE_COORDINATE_LIMIT
         })
         .ok_or("Particle preview needs an origin within Source map coordinates")?;
+    if fixed_parent_binding(entity)?.is_some() {
+        let context = parents
+            .get_or_insert_with(|| ParentContext::new(vmf))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        context.fixed_parent_chain(entity)?;
+    }
     Ok(Source {
         effect: effect.to_owned(),
         origin: origin.as_vec3().to_array(),
@@ -134,6 +141,7 @@ pub(crate) fn targets(
         return Err("Particle preview requires Legacy Textured view".into());
     }
     let mut targets = Vec::new();
+    let mut parents = None;
     for entity in &vmf.entities {
         let id = ObjectId::Entity(entity.id);
         if entity.hidden
@@ -151,7 +159,7 @@ pub(crate) fn targets(
         }
         targets.push(Target {
             id: entity.id,
-            source: source(entity),
+            source: source(vmf, entity, &mut parents),
         });
     }
     Ok(targets)

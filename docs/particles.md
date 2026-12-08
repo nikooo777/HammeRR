@@ -18,7 +18,7 @@ Use **Reload particles** after changing assets. Reopen the browser afterward.
 
 ## Preview in the viewport
 
-1. Choose **Perspective** and **Textured**. Use **Legacy** [display mode](fog.md#use-hdr-scene-display) and clear **Enable fog preview**.
+1. Choose **Perspective** and **Textured**. Use **Legacy** [display mode](fog.md#use-hdr-scene-display).
 2. Open **Overlays**. Under **Particles**, choose **Selected** or **All**.
 3. Move the **Particle time** slider or enter a value from 0 to 20 seconds.
 4. Choose **Off** to hide the preview.
@@ -27,14 +27,19 @@ Change the time to step through the effect. This does not change **Start Active*
 Set **Pitch Yaw Roll (Y Z X)** in **Inspector** to aim fire that has a local
 launch direction. Gravity stays aligned with the map.
 
+Set **Parent** to a unique fixed `info_target` to preview an attached source
+at its authored world pose.
+
 ![A ripple ring and a patch of froth in a lit basin](images/particle-preview.jpg)
 
 ## Limits
 
 - Up to 64 compatible whole entities per captured choice. Apply rechecks the current manifest and PCF definition before writing any entity.
-- Preview up to 16 visible, unparented sources. Supported water effects include `water_trail_medium_b`, `water_splash_01_surface4` and `water_splash_02_froth`.
+- Preview up to 16 visible sources. Supported water effects include `water_trail_medium_b`, `water_splash_01_surface4` and `water_splash_02_froth`.
 - `fire_medium_burst` and `fire_small_02` use animated, camera-facing sprites. `fire_small_02` includes its `fire_small_flameouts` child. Fire fades near opaque surfaces and is hidden behind them. These effects require GPU support for reading scene depth.
 - `burning_gib_01b` previews its pull toward the emitter and its position oscillation.
+- Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Underwater fog and authored `farz` exclude particle preview.
+- Fixed parents need unique visible `info_target` names. Preview supports up to 16 parents in a chain. Moving parents and model attachments are unavailable.
 - The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state.
 - Other child graphs, force operators, sprite sheet layouts, in-game lighting and external control points are unavailable.
 - Discovery uses the active `particles/particles_manifest.txt` and mounted content order.

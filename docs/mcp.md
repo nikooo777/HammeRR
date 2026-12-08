@@ -653,7 +653,8 @@ See [Water and slime](water.md#preview-water-reflections-and-refraction).
 
 ## Preview particles
 
-1. Use a Perspective camera in Legacy Textured view with world fog off.
+1. Use a Perspective camera in Legacy Textured view. Dry controller fog works
+   with the default far plane.
 2. Set `particle_preview` to `selected` or `all` and `particle_time` to a time
    from 0 to 20 seconds. Use `set_view` for the shared view or `render_view`
    for temporary overrides. `get_view` returns the shared settings.
@@ -662,7 +663,8 @@ See [Water and slime](water.md#preview-water-reflections-and-refraction).
 
 Set `particle_preview` to `off` to hide the preview. See [Particle effects](particles.md#preview-in-the-viewport).
 Use `set_entity_properties` with `set: {"angles": "90 0 0"}` to pitch the
-launch direction of a supported fire emitter.
+launch direction of a supported fire emitter. Set `parentname` to a unique
+fixed `info_target` to preview the emitter at its authored world pose.
 
 ## Preview normal maps
 

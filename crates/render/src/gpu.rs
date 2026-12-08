@@ -386,8 +386,10 @@ impl ViewOptions {
     fn particle_view_error(&self, camera: &Camera) -> Option<&'static str> {
         if camera.projection != crate::Projection::Perspective {
             Some("Particle preview needs a Perspective camera")
-        } else if crate::fog::for_color(self.fog, camera, self.surface).is_some() {
-            Some("Turn off world fog to preview these particles")
+        } else if self.fog.is_some_and(|fog| fog.water_settings().is_some()) {
+            Some("Particle preview is unavailable with underwater fog")
+        } else if crate::fog::far_z(self.fog, camera).is_some() {
+            Some("Particle preview is unavailable with an authored fog far-Z")
         } else {
             None
         }
@@ -679,7 +681,8 @@ pub struct Renderer {
     icon_sampler: wgpu::Sampler,
     icon_pipeline: wgpu::RenderPipeline,
     additive_icon_pipeline: wgpu::RenderPipeline,
-    culled_icon_pipeline: wgpu::RenderPipeline,
+    translucent_particle_pipeline: wgpu::RenderPipeline,
+    additive_particle_pipeline: wgpu::RenderPipeline,
     icon_bindings: std::collections::HashMap<u64, wgpu::BindGroup>,
     reference_image_bindings: std::collections::HashMap<String, wgpu::BindGroup>,
     line_pipeline: wgpu::RenderPipeline,
@@ -1139,7 +1142,7 @@ impl Renderer {
         };
 
         let icon_shader = scene_shader(device, "icon shader", include_str!("icons.wgsl"));
-        let icon_pipeline = |label, blend, cull_mode| {
+        let icon_pipeline = |label, blend, cull_mode, entry_point, constants: &[(&str, f64)]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(&layout),
@@ -1164,8 +1167,11 @@ impl Renderer {
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &icon_shader,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
+                entry_point: Some(entry_point),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants,
+                    ..Default::default()
+                },
                 targets: &[Some(wgpu::ColorTargetState {
                     format: COLOR_FORMAT,
                     blend: Some(blend),
@@ -1176,29 +1182,50 @@ impl Renderer {
             cache: None,
         })
         };
+        let additive_blend = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        };
+        let particle_fog_constants = [
+            ("source_near", f64::from(crate::scene::water::NATIVE_NEAR)),
+            ("source_far", f64::from(crate::scene::water::NATIVE_FAR)),
+        ];
         let additive_icon_pipeline = icon_pipeline(
             "Authored Additive Sprite guides",
-            wgpu::BlendState {
-                color: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::SrcAlpha,
-                    dst_factor: wgpu::BlendFactor::One,
-                    operation: wgpu::BlendOperation::Add,
-                },
-                alpha: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::Zero,
-                    dst_factor: wgpu::BlendFactor::One,
-                    operation: wgpu::BlendOperation::Add,
-                },
-            },
+            additive_blend,
             None,
+            "fs_main",
+            &[],
         );
-        let culled_icon_pipeline = icon_pipeline(
+        let translucent_particle_pipeline = icon_pipeline(
             "Oriented translucent particles",
             wgpu::BlendState::ALPHA_BLENDING,
             Some(wgpu::Face::Back),
+            "fs_translucent_particle",
+            &particle_fog_constants,
         );
-        let icon_pipeline =
-            icon_pipeline("FGD editor icons", wgpu::BlendState::ALPHA_BLENDING, None);
+        let additive_particle_pipeline = icon_pipeline(
+            "Oriented additive particles",
+            additive_blend,
+            None,
+            "fs_additive_particle",
+            &particle_fog_constants,
+        );
+        let icon_pipeline = icon_pipeline(
+            "FGD editor icons",
+            wgpu::BlendState::ALPHA_BLENDING,
+            None,
+            "fs_main",
+            &[],
+        );
 
         let line_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("lines"),
@@ -1263,7 +1290,8 @@ impl Renderer {
             icon_sampler,
             icon_pipeline,
             additive_icon_pipeline,
-            culled_icon_pipeline,
+            translucent_particle_pipeline,
+            additive_particle_pipeline,
             icon_bindings: std::collections::HashMap::new(),
             reference_image_bindings: std::collections::HashMap::new(),
             line_pipeline,
@@ -2862,8 +2890,8 @@ impl Renderer {
             let (pipeline, vertices) = match draw.pipeline {
                 particles::Pipeline::Unlit(blend) => (
                     match blend {
-                        crate::icons::Blend::Alpha => &self.culled_icon_pipeline,
-                        crate::icons::Blend::Additive => &self.additive_icon_pipeline,
+                        crate::icons::Blend::Alpha => &self.translucent_particle_pipeline,
+                        crate::icons::Blend::Additive => &self.additive_particle_pipeline,
                     },
                     self.particle_vertices.as_ref(),
                 ),

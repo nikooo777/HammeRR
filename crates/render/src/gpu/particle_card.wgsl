@@ -3,8 +3,6 @@
 @group(2) @binding(0) var scene_depth: texture_depth_2d;
 
 override viewport_near: f32;
-override source_near: f32;
-override source_far: f32;
 
 const SOURCE_DEPTH_RANGE: f32 = 192.0;
 const DEPTH_BLEND_SCALE: f32 = 50.0;
@@ -43,8 +41,7 @@ fn vs_main(
 }
 
 fn source_depth_alpha(view_depth: f32) -> f32 {
-    let clip_z = (view_depth - source_near) * (source_far / (source_far - source_near));
-    return clip_z / SOURCE_DEPTH_RANGE;
+    return source_clip_z(view_depth) / SOURCE_DEPTH_RANGE;
 }
 
 fn scene_depth_alpha(reverse_z: f32) -> f32 {

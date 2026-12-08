@@ -9,13 +9,14 @@ use source_formats::vtf::{PARTICLE_SHEET_SAMPLE_COUNT, SheetFramePair};
 
 mod appearance;
 mod simulation;
-use simulation::Simulation;
+use simulation::{Sample, Simulation};
 
 pub const MAX_TIME: f64 = simulation::MAX_SECONDS as f64;
 pub const MAX_ENTITIES: usize = 16;
 pub(crate) const MAX_QUADS: usize = MAX_ENTITIES * simulation::MAX_PARTICLES;
 const SPRITE_CARD_SIZE_FADE: f32 = 10.0;
 const SPRITE_CARD_SIZE_LIMIT: f32 = 20.0;
+const CHILD_SEED_OFFSET: u64 = 129;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Scope {
@@ -56,6 +57,7 @@ pub fn checked_time(seconds: f64) -> Result<f32, String> {
 #[derive(Debug)]
 pub struct Asset {
     simulation: Simulation,
+    child: Option<Simulation>,
     appearance: appearance::Appearance,
     bytes: usize,
     pub(crate) id: u64,
@@ -74,18 +76,44 @@ impl Asset {
     ) -> Result<Arc<Self>, String> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         let simulation = Simulation::compile(program)?;
-        let appearance = appearance::Appearance::load(fs, simulation.material())?;
-        if appearance.sprite_card.is_some() != simulation.sprite_card_rate().is_some() {
+        let child = program
+            .child
+            .as_deref()
+            .map(|program| {
+                if program.child.is_some() {
+                    return Err("Particle preview excludes nested child systems".into());
+                }
+                Simulation::compile(program)
+                    .map_err(|error| format!("Child system {}: {error}", program.name))
+            })
+            .transpose()?;
+        let sequences = [&simulation]
+            .into_iter()
+            .chain(child.as_ref())
+            .filter_map(|simulation| {
+                simulation
+                    .sprite_card_animation()
+                    .map(|(sequence, _)| sequence)
+            })
+            .collect::<Vec<_>>();
+        if child
+            .as_ref()
+            .is_some_and(|child| sequences != [2, 1] || child.material() != simulation.material())
+        {
             return Err(
-                "Particle renderer and mounted material use different sprite profiles".into(),
+                "Particle preview requires a small-fire parent and child using the same material"
+                    .into(),
             );
         }
+        let appearance = appearance::Appearance::load(fs, simulation.material(), &sequences)?;
         let texture = appearance
             .material
             .base
             .as_ref()
             .ok_or("Particle preview has no base texture")?;
         let bytes = size_of::<Self>()
+            + simulation.material().len()
+            + child.as_ref().map_or(0, |child| child.material().len())
             + texture.encoded_size()
             + (0..texture.mip_count)
                 .map(|mip| {
@@ -95,6 +123,7 @@ impl Asset {
                 .sum::<usize>();
         Ok(Arc::new(Self {
             simulation,
+            child,
             appearance,
             bytes,
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
@@ -137,35 +166,59 @@ pub struct Emitter {
 
 impl Emitter {
     pub(crate) fn sample(&self, camera: &crate::Camera, seconds: f32) -> Result<Vec<Quad>, String> {
-        let samples = self.asset.simulation.sample(seconds, self.seed)?;
-        if samples.is_empty() {
+        let origin = Vec3::from_array(self.origin);
+        let root = Collection::sample(&self.asset.simulation, origin, seconds, self.seed)?;
+        let child = self
+            .asset
+            .child
+            .as_ref()
+            .map(|simulation| {
+                let seed = (u64::from(self.seed) - 1 + CHILD_SEED_OFFSET) % u64::from(u32::MAX);
+                Collection::sample(simulation, origin, seconds, seed as u32 + 1)
+            })
+            .transpose()?;
+        let count = root.samples.len() + child.as_ref().map_or(0, |child| child.samples.len());
+        if count == 0 {
             return Ok(Vec::new());
         }
-        let origin = Vec3::from_array(self.origin);
-        let (mins, maxs) = samples
-            .iter()
-            .map(|particle| origin + Vec3::from_array(particle.offset))
-            .fold((Vec3::MAX, Vec3::MIN), |(mins, maxs), center| {
-                (mins.min(center), maxs.max(center))
-            });
-        let (min_padding, max_padding) = self.asset.simulation.bounds_padding();
-        let mins = mins + Vec3::from_array(min_padding);
-        let maxs = maxs + Vec3::from_array(max_padding);
+        if count > simulation::MAX_PARTICLES {
+            return Err("Particle preview exceeds its per-source particle budget".into());
+        }
+        let (mins, maxs) = child.as_ref().map_or((root.mins, root.maxs), |child| {
+            (root.mins.min(child.mins), root.maxs.max(child.maxs))
+        });
         let eye = camera.position;
         let nearest = eye.clamp(mins, maxs);
         if eye.distance_squared(nearest) > self.asset.simulation.max_draw_distance_squared() {
             return Ok(Vec::new());
         }
-        let inside_bounds = eye == nearest;
+        let mut quads = self.collection_quads(root, camera, eye == nearest)?;
+        if let Some(child) = child
+            && !child.samples.is_empty()
+        {
+            let inside = eye == eye.clamp(child.mins, child.maxs);
+            quads.extend(self.collection_quads(child, camera, inside)?);
+        }
+        Ok(quads)
+    }
+
+    fn collection_quads(
+        &self,
+        collection: Collection,
+        camera: &crate::Camera,
+        inside_bounds: bool,
+    ) -> Result<Vec<Quad>, String> {
+        let eye = camera.position;
         let forward = camera.forward();
+        let origin = Vec3::from_array(self.origin);
         let card = self
             .asset
             .appearance
             .sprite_card
             .as_ref()
-            .zip(self.asset.simulation.sprite_card_rate());
-        let mut quads = Vec::with_capacity(samples.len());
-        for particle in samples {
+            .zip(collection.animation_rate);
+        let mut quads = Vec::with_capacity(collection.samples.len());
+        for particle in collection.samples {
             let center = origin + Vec3::from_array(particle.offset);
             let alpha = (particle.alpha * 255.0).round_ties_even();
             if alpha <= 0.0
@@ -215,7 +268,51 @@ impl Emitter {
                 card_tint,
             });
         }
+        if self.asset.blend() != crate::icons::Blend::Additive {
+            let distance = |quad: &Quad| eye.distance_squared(quad.center.into());
+            quads.sort_by(|a, b| distance(b).total_cmp(&distance(a)));
+        }
         Ok(quads)
+    }
+}
+
+struct Collection {
+    samples: Vec<Sample>,
+    mins: Vec3,
+    maxs: Vec3,
+    animation_rate: Option<f32>,
+}
+
+impl Collection {
+    fn sample(
+        simulation: &Simulation,
+        origin: Vec3,
+        seconds: f32,
+        seed: u32,
+    ) -> Result<Self, String> {
+        let samples = simulation.sample(seconds, seed)?;
+        let animation_rate = simulation.sprite_card_animation().map(|(_, rate)| rate);
+        let (mut mins, mut maxs) = samples
+            .iter()
+            .map(|particle| origin + Vec3::from_array(particle.offset))
+            .fold((Vec3::MAX, Vec3::MIN), |(mins, maxs), center| {
+                (mins.min(center), maxs.max(center))
+            });
+        if !samples.is_empty() {
+            let (min_padding, max_padding) = simulation.bounds_padding();
+            mins += Vec3::from_array(min_padding);
+            maxs += Vec3::from_array(max_padding);
+        }
+        if animation_rate.is_some() && seconds > 2.0 * simulation::STEP {
+            mins = mins.min(origin);
+            maxs = maxs.max(origin);
+        }
+        Ok(Self {
+            samples,
+            mins,
+            maxs,
+            animation_rate,
+        })
     }
 }
 

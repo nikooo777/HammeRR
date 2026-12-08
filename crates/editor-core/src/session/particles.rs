@@ -192,15 +192,13 @@ impl Session {
             return Err("Choose a listed particle system name up to 255 bytes".into());
         }
         let catalog = self.particle_catalog()?;
-        let key = name.to_ascii_lowercase();
-        if catalog.ambiguous.contains(&key) {
-            return Err("This particle name has multiple definitions in the active manifest; resolve the duplicate definitions before choosing it".into());
-        }
         catalog
-            .aliases
-            .get(&key)
-            .map(|index| catalog.entries[*index].clone())
-            .ok_or_else(|| "Particle system was not found in the global active manifest".into())
+            .unique_entry(&name.to_ascii_lowercase())
+            .cloned()
+            .map_err(|error| match error {
+                catalog::LookupError::Ambiguous => "This particle name has multiple definitions in the active manifest; resolve the duplicate definitions before choosing it".into(),
+                catalog::LookupError::Missing => "Particle system was not found in the global active manifest".into(),
+            })
     }
 
     fn particle_report(entry: &catalog::Entry) -> Value {
@@ -431,17 +429,17 @@ impl Session {
         let name = choice["name"].as_str().unwrap().to_owned();
         let changes = self.checked_particle_changes(&entities, &name)?;
         let fresh = catalog::load(&self.game)?;
-        let key = name.to_ascii_lowercase();
-        if fresh.ambiguous.contains(&key) {
-            return Err(
-                "Particle name became ambiguous; reload particles and reopen the choice".into(),
-            );
-        }
-        let entry = fresh
-            .aliases
-            .get(&key)
-            .map(|index| &fresh.entries[*index])
-            .ok_or("Particle system is no longer in the active manifest")?;
+        let entry =
+            fresh
+                .unique_entry(&name.to_ascii_lowercase())
+                .map_err(|error| match error {
+                    catalog::LookupError::Ambiguous => {
+                        "Particle name became ambiguous; reload particles and reopen the choice"
+                    }
+                    catalog::LookupError::Missing => {
+                        "Particle system is no longer in the active manifest"
+                    }
+                })?;
         if Self::particle_report(entry) != choice {
             return Err(
                 "Particle definition changed; reload particles and reopen the choice".into(),

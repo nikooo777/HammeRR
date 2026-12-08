@@ -20,9 +20,35 @@ pub(super) struct Entry {
 
 pub(super) struct Catalog {
     pub entries: Vec<Entry>,
-    pub aliases: BTreeMap<String, usize>,
+    aliases: BTreeMap<String, usize>,
     pub ambiguous: BTreeSet<String>,
     pub files: usize,
+}
+
+pub(super) enum LookupError {
+    Ambiguous,
+    Missing,
+}
+
+impl LookupError {
+    pub(super) fn preview_message(self) -> &'static str {
+        match self {
+            Self::Ambiguous => "Particle system name matches more than one mounted definition",
+            Self::Missing => "Particle system is outside the active manifest",
+        }
+    }
+}
+
+impl Catalog {
+    pub(super) fn unique_entry(&self, key: &str) -> Result<&Entry, LookupError> {
+        if self.ambiguous.contains(key) {
+            return Err(LookupError::Ambiguous);
+        }
+        self.aliases
+            .get(key)
+            .map(|&index| &self.entries[index])
+            .ok_or(LookupError::Missing)
+    }
 }
 
 pub(super) fn read(game: &GameFs, path: &str, limit: usize) -> Result<Vec<u8>, String> {

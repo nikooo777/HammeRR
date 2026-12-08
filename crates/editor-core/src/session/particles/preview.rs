@@ -159,18 +159,11 @@ impl Session {
     }
 
     fn load_particle_preview(&mut self, key: &str) -> Result<Arc<Asset>, String> {
-        let entry = {
-            let catalog = self.particle_catalog()?;
-            if catalog.ambiguous.contains(key) {
-                return Err("Particle system name matches more than one mounted definition".into());
-            }
-            catalog
-                .aliases
-                .get(key)
-                .map(|&index| &catalog.entries[index])
-                .ok_or("Particle system is outside the active manifest")?
-                .clone()
-        };
+        let entry = self
+            .particle_catalog()?
+            .unique_entry(key)
+            .map_err(catalog::LookupError::preview_message)?
+            .clone();
         let data = catalog::read(
             &self.game,
             &entry.source,
@@ -184,6 +177,20 @@ impl Session {
         }
         let program = source_formats::particle::program(&data, &entry.definition.name)
             .map_err(|error| format!("{}: {error}", entry.source))?;
+        if let Some(child) = &program.child {
+            let child_entry = self
+                .particle_catalog()?
+                .unique_entry(&child.name.to_ascii_lowercase())
+                .map_err(|error| {
+                    format!("Child system {}: {}", child.name, error.preview_message())
+                })?;
+            if child_entry.source != entry.source {
+                return Err(format!(
+                    "Child system {} must resolve to {}",
+                    child.name, entry.source
+                ));
+            }
+        }
         Asset::load(&self.game, &program)
     }
 

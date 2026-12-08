@@ -31,9 +31,9 @@ Change the time to step through the effect. This does not change **Start Active*
 
 - Up to 64 compatible whole entities per captured choice. Apply rechecks the current manifest and PCF definition before writing any entity.
 - Preview up to 16 visible, unparented sources. Supported water effects include `water_trail_medium_b`, `water_splash_01_surface4` and `water_splash_02_froth`.
-- `fire_medium_burst` uses animated, camera-facing sprites. Fire fades near opaque surfaces and is hidden behind them. This effect requires sampleable scene depth on the GPU.
+- `fire_medium_burst` and `fire_small_02` use animated, camera-facing sprites. `fire_small_02` includes its `fire_small_flameouts` child. Fire fades near opaque surfaces and is hidden behind them. These effects require GPU support for reading scene depth.
 - The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state.
-- In-game lighting, child systems, other sprite sheet layouts and runtime control points are unavailable.
+- Other child graphs, sprite sheet layouts, in-game lighting and runtime control points are unavailable.
 - Discovery uses the active `particles/particles_manifest.txt` and mounted content order.
 - Supported PCFs use DMX binary 2, format pcf 1.
 - Map-specific manifests, unlisted files, include/base directives and external references are unsupported.

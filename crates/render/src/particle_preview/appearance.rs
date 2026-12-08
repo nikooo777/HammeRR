@@ -9,14 +9,15 @@ use crate::materials::{MaterialInfo, validate_static_color_texture};
 const MAX_PATH_BYTES: usize = 256;
 const REQUIRED_FLAGS: [&str; 3] = ["$vertexcolor", "$vertexalpha", "$translucent"];
 const ADDITIVE_FLAGS: [&str; 2] = ["$additive", "$nocull"];
-const SPRITE_CARD_SIZE: [u32; 2] = [1024, 512];
 const VTF_SRGB: u32 = 0x0040;
 const VTF_EIGHT_BIT_ALPHA: u32 = 0x2000;
 const DIRECT_MATERIAL_REQUIRED: &str = "Requires one direct UnlitGeneric or SpriteCard block";
 
-enum MaterialProfile {
-    Unlit(Blend),
-    SpriteCard { add_self: f32, overbright: f32 },
+struct SpriteCardProfile {
+    size: [u32; 2],
+    texture_flags: u32,
+    add_self: f32,
+    overbright: f32,
 }
 
 #[derive(Debug)]
@@ -35,7 +36,8 @@ pub(crate) struct Appearance {
 }
 
 impl Appearance {
-    pub(crate) fn load(fs: &GameFs, material: &str) -> Result<Self, String> {
+    pub(crate) fn load(fs: &GameFs, material: &str, sequences: &[u8]) -> Result<Self, String> {
+        let profile = SpriteCardProfile::for_sequences(sequences)?;
         let name = bounded_asset_name(material)
             .map_err(|error| format!("Particle material path: {error}"))?;
         let path = material_path(&name);
@@ -46,7 +48,7 @@ impl Appearance {
         let material_source = mounted_source(&path, &mounted.origin);
         let text = std::str::from_utf8(&mounted.data)
             .map_err(|error| format!("Particle material {material_source}: {error}"))?;
-        let (material, profile) = parse_material(text)
+        let (material, blend) = parse_material(text, profile.as_ref())
             .map_err(|error| format!("Particle material {material_source}: {error}"))?;
         let texture_name = material.get("$basetexture").unwrap_or_default();
         let texture_name = bounded_asset_name(texture_name).map_err(|error| {
@@ -69,27 +71,20 @@ impl Appearance {
         let texture_source = mounted_source(&texture_path, &mounted.origin);
         let texture = Vtf::parse(mounted.data)
             .map_err(|error| format!("Particle texture {texture_source}: {error}"))?;
-        let (maximum_axis, blend, sprite_card) = match profile {
-            MaterialProfile::Unlit(blend) => {
+        let (maximum_axis, sprite_card) = match profile {
+            Some(profile) => {
+                let sprite_card = profile
+                    .load_texture(&texture, sequences)
+                    .map_err(|error| format!("Particle texture {texture_source}: {error}"))?;
+                (profile.size[0], Some(sprite_card))
+            }
+            None => {
                 if texture.has_particle_sheet() {
                     return Err(format!(
                         "Particle texture {texture_source} has an unsupported VTF sprite sheet"
                     ));
                 }
-                (crate::icons::MAX_AXIS, blend, None)
-            }
-            MaterialProfile::SpriteCard {
-                add_self,
-                overbright,
-            } => {
-                let sheet = sprite_card_sheet(&texture)
-                    .map_err(|error| format!("Particle texture {texture_source}: {error}"))?;
-                let sprite_card = SpriteCard {
-                    sheet,
-                    add_self,
-                    overbright,
-                };
-                (SPRITE_CARD_SIZE[0], Blend::Alpha, Some(sprite_card))
+                (crate::icons::MAX_AXIS, None)
             }
         };
         let clamp_edges =
@@ -116,7 +111,10 @@ impl Appearance {
     }
 }
 
-fn parse_material(text: &str) -> Result<(Material, MaterialProfile), String> {
+fn parse_material(
+    text: &str,
+    profile: Option<&SpriteCardProfile>,
+) -> Result<(Material, Blend), String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let roots =
         keyvalues::parse_static_material_bounded(text, 2, 32).map_err(|error| error.to_string())?;
@@ -129,6 +127,9 @@ fn parse_material(text: &str) -> Result<(Material, MaterialProfile), String> {
         .filter(|_| matches!(shader.as_str(), "unlitgeneric" | "spritecard"))
         .ok_or(DIRECT_MATERIAL_REQUIRED)?;
     let sprite_card = shader == "spritecard";
+    if sprite_card != profile.is_some() {
+        return Err("Particle renderer and mounted material use different sprite profiles".into());
+    }
     let mut params = Vec::with_capacity(children.len());
     for node in children {
         let key = node.key.to_ascii_lowercase();
@@ -161,12 +162,13 @@ fn parse_material(text: &str) -> Result<(Material, MaterialProfile), String> {
         params,
         blocks: Vec::new(),
     };
-    let profile = if sprite_card {
-        sprite_card_profile(&material)?
+    let blend = if let Some(profile) = profile {
+        profile.validate_material(&material)?;
+        Blend::Alpha
     } else {
-        MaterialProfile::Unlit(unlit_blend(&material)?)
+        unlit_blend(&material)?
     };
-    Ok((material, profile))
+    Ok((material, blend))
 }
 
 fn unlit_blend(material: &Material) -> Result<Blend, String> {
@@ -185,42 +187,71 @@ fn unlit_blend(material: &Material) -> Result<Blend, String> {
     }
 }
 
-fn sprite_card_profile(material: &Material) -> Result<MaterialProfile, String> {
-    const FACTOR: f32 = 1.5;
-    let factor = |key| {
-        material
-            .get(key)
-            .and_then(|value| value.parse::<f32>().ok())
-    };
-    if material.get("$basetexture").is_none()
-        || factor("$addself") != Some(FACTOR)
-        || factor("$overbrightfactor") != Some(FACTOR)
-        || material.get("$depthblend") != Some("1")
-    {
-        return Err(format!(
-            "SpriteCard requires $basetexture, $addself {FACTOR}, $overbrightfactor {FACTOR} and $depthblend 1"
-        ));
+impl SpriteCardProfile {
+    fn for_sequences(sequences: &[u8]) -> Result<Option<Self>, String> {
+        let profile = match sequences {
+            [] => return Ok(None),
+            [0] => Self {
+                size: [1024, 512],
+                texture_flags: VTF_SRGB | VTF_EIGHT_BIT_ALPHA,
+                add_self: 1.5,
+                overbright: 1.5,
+            },
+            [1] | [2] | [2, 1] => Self {
+                size: [2048, 128],
+                texture_flags: VTF_EIGHT_BIT_ALPHA,
+                add_self: 0.75,
+                overbright: 3.5,
+            },
+            _ => return Err("Unsupported SpriteCard sequence selection".into()),
+        };
+        Ok(Some(profile))
     }
-    Ok(MaterialProfile::SpriteCard {
-        add_self: FACTOR,
-        overbright: FACTOR,
-    })
-}
 
-fn sprite_card_sheet(texture: &Vtf) -> Result<ParticleSheet, String> {
-    if [texture.width, texture.height] != SPRITE_CARD_SIZE
-        || texture.format != ImageFormat::Dxt5
-        || texture.flags != (VTF_SRGB | VTF_EIGHT_BIT_ALPHA)
-    {
-        let [width, height] = SPRITE_CARD_SIZE;
-        return Err(format!(
-            "SpriteCard requires a {width}×{height} sRGB DXT5 texture with eight-bit alpha and repeat sampling"
-        ));
+    fn validate_material(&self, material: &Material) -> Result<(), String> {
+        let factor = |key| {
+            material
+                .get(key)
+                .and_then(|value| value.parse::<f32>().ok())
+        };
+        if material.get("$basetexture").is_none()
+            || factor("$addself") != Some(self.add_self)
+            || factor("$overbrightfactor") != Some(self.overbright)
+            || material.get("$depthblend") != Some("1")
+        {
+            return Err(format!(
+                "SpriteCard requires $basetexture, $addself {}, $overbrightfactor {} and $depthblend 1",
+                self.add_self, self.overbright
+            ));
+        }
+        Ok(())
     }
-    texture
-        .particle_sheet()
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "SpriteCard requires a VTF particle sheet".into())
+
+    fn load_texture(&self, texture: &Vtf, sequences: &[u8]) -> Result<SpriteCard, String> {
+        if [texture.width, texture.height] != self.size
+            || texture.format != ImageFormat::Dxt5
+            || texture.flags != self.texture_flags
+        {
+            let [width, height] = self.size;
+            let encoding = if self.texture_flags & VTF_SRGB != 0 {
+                "sRGB DXT5"
+            } else {
+                "DXT5"
+            };
+            return Err(format!(
+                "SpriteCard requires a {width}×{height} {encoding} texture with eight-bit alpha and repeat sampling"
+            ));
+        }
+        let sheet = texture
+            .particle_sheet(sequences)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "SpriteCard requires a VTF particle sheet".to_owned())?;
+        Ok(SpriteCard {
+            sheet,
+            add_self: self.add_self,
+            overbright: self.overbright,
+        })
+    }
 }
 
 fn bounded_asset_name(value: &str) -> Result<String, String> {

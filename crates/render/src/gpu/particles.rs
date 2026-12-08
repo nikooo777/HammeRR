@@ -56,14 +56,10 @@ pub(super) fn prepare<'a>(
             None => Pipeline::Unlit(emitter.source.asset.blend()),
         };
         let seed = emitter.source.seed;
-        let mut samples = emitter
+        let samples = emitter
             .source
             .sample(camera, time)
             .map_err(|error| format!("Particle source entity {seed}: {error}"))?;
-        if pipeline != Pipeline::Unlit(Blend::Additive) {
-            let distance = |quad: &Quad| eye.distance_squared(quad.center.into());
-            samples.sort_by(|a, b| distance(b).total_cmp(&distance(a)));
-        }
         for quad in samples {
             if sprite_card.is_none()
                 && eye.distance_squared(quad.center.into()) < (quad.radius * 0.5).powi(2)
@@ -75,11 +71,6 @@ pub(super) fn prepare<'a>(
             }
             match (sprite_card, quad.frames) {
                 (Some(material), Some(frames)) => {
-                    if quad.color != [255; 3] {
-                        return Err(format!(
-                            "Particle source entity {seed}: SpriteCard requires white vertex color"
-                        ));
-                    }
                     card_vertices.extend(card_quad(
                         &quad,
                         frames,
@@ -137,6 +128,7 @@ pub(super) fn prepare<'a>(
 
 fn card_quad(quad: &Quad, frames: SheetFramePair, material_factors: [f32; 2]) -> [CardVertex; 6] {
     const UV_INDICES: [[usize; 2]; 4] = [[0, 1], [2, 1], [2, 3], [0, 3]];
+    let [red, green, blue] = quad.color;
     [0, 1, 2, 0, 2, 3].map(|index| {
         let [u, v] = UV_INDICES[index];
         CardVertex {
@@ -149,6 +141,7 @@ fn card_quad(quad: &Quad, frames: SheetFramePair, material_factors: [f32; 2]) ->
             mix: frames.blend,
             material_factors,
             tint: quad.card_tint,
+            color: [red, green, blue, 255],
         }
     })
 }

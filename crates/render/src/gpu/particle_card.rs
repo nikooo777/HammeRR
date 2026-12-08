@@ -11,6 +11,7 @@ pub(super) struct CardVertex {
     pub(super) mix: f32,
     pub(super) material_factors: [f32; 2],
     pub(super) tint: f32,
+    pub(super) color: [u8; 4],
 }
 
 pub(super) struct Pipeline {
@@ -79,7 +80,8 @@ impl Pipeline {
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &wgpu::vertex_attr_array![
                         0 => Float32x3, 1 => Float32x2, 2 => Float32x2,
-                        3 => Float32, 4 => Float32, 5 => Float32x2, 6 => Float32
+                        3 => Float32, 4 => Float32, 5 => Float32x2, 6 => Float32,
+                        7 => Unorm8x4
                     ],
                 })],
             },

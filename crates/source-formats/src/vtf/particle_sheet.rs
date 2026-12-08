@@ -11,14 +11,15 @@ const RESOURCE_INLINE: u8 = 0x02;
 const MAX_RESOURCES: usize = 32;
 const MAX_SEQUENCES: u32 = 64;
 const MAX_FRAMES: usize = 1024;
-const FRAME_COUNT: usize = 18;
+const MAX_PREVIEW_FRAMES: usize = 18;
 const RECT_BYTES: usize = 4 * size_of::<f32>();
 const FRAME_BYTES: usize = size_of::<f32>() + 4 * RECT_BYTES;
 pub const PARTICLE_SHEET_SAMPLE_COUNT: u16 = 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParticleSheet {
-    frames: [[f32; 4]; FRAME_COUNT],
+    frames: [[f32; 4]; MAX_PREVIEW_FRAMES],
+    length: u8,
 }
 
 /// Two atlas rectangles in left, top, right, bottom order and the weight of the second.
@@ -31,19 +32,20 @@ pub struct SheetFramePair {
 
 impl ParticleSheet {
     pub fn frame_pair(&self, index: u16) -> SheetFramePair {
+        let length = usize::from(self.length);
         let sample = f32::from(index.min(PARTICLE_SHEET_SAMPLE_COUNT - 1));
-        let scale = f32::from(PARTICLE_SHEET_SAMPLE_COUNT) / FRAME_COUNT as f32;
-        let (first, second, blend) =
-            match (0..FRAME_COUNT).find(|&frame| frame as f32 * scale >= sample) {
-                Some(0) => (0, 0, 1.0),
-                Some(second) => {
-                    let first = second - 1;
-                    let start = first as f32 * scale;
-                    let end = second as f32 * scale;
-                    (first, second, (sample - start) / (end - start))
-                }
-                None => (FRAME_COUNT - 1, FRAME_COUNT - 1, 1.0),
-            };
+        let scale = f32::from(PARTICLE_SHEET_SAMPLE_COUNT) / f32::from(self.length);
+        let (first, second, blend) = match (0..length).find(|&frame| frame as f32 * scale >= sample)
+        {
+            Some(0) => (0, 0, 1.0),
+            Some(second) => {
+                let first = second - 1;
+                let start = first as f32 * scale;
+                let end = second as f32 * scale;
+                (first, second, (sample - start) / (end - start))
+            }
+            None => (length - 1, length - 1, 1.0),
+        };
         SheetFramePair {
             first: self.frames[first],
             second: self.frames[second],
@@ -51,7 +53,19 @@ impl ParticleSheet {
         }
     }
 
-    fn parse(mut data: &[u8]) -> Result<Self, Error> {
+    fn parse(mut data: &[u8], sequences: &[u8]) -> Result<Self, Error> {
+        let length = match sequences {
+            [0] => 18,
+            [1] | [2] | [2, 1] => 16,
+            _ => {
+                return Err(Error::UnsupportedParticleSheet(
+                    "requires sequence 0, sequence 1 or 2, or sequences 2 and 1 in that order",
+                ));
+            }
+        };
+        let requested = sequences
+            .iter()
+            .fold(0u64, |mask, &sequence| mask | (1 << sequence));
         let header = take(&mut data, 8)?;
         let version = u32_at(header, 0)?;
         if version != 1 {
@@ -63,7 +77,8 @@ impl ParticleSheet {
         }
 
         let mut seen = 0u64;
-        let mut frames = [[0.0; 4]; FRAME_COUNT];
+        let mut frames = [[0.0; 4]; MAX_PREVIEW_FRAMES];
+        let mut shared_records = None;
         for _ in 0..count {
             let record = take(&mut data, 16)?;
             let sequence = u32_at(record, 0)?;
@@ -73,6 +88,7 @@ impl ParticleSheet {
                 ));
             }
             seen |= 1 << sequence;
+            let selected = requested & (1 << sequence) != 0;
             let clamp = u32_at(record, 4)?;
             if clamp > 1 {
                 return Err(Error::UnsupportedParticleSheet("unsupported clamp flag"));
@@ -87,14 +103,23 @@ impl ParticleSheet {
                     "sequence duration must be finite and positive",
                 ));
             }
-            if sequence == 0 && (clamp != 1 || count != FRAME_COUNT) {
+            if selected && (clamp != 1 || count != usize::from(length)) {
                 return Err(Error::UnsupportedParticleSheet(
-                    "sequence 0 must clamp and have 18 frames",
+                    "requested sequences must clamp, with 18 frames for sequence 0 or 16 for sequences 1 and 2",
                 ));
             }
 
             let mut duration = 0.0;
             let records = take(&mut data, count * FRAME_BYTES)?;
+            let store_frames = selected && shared_records.is_none();
+            if selected {
+                if shared_records.is_some_and(|shared| shared != records) {
+                    return Err(Error::UnsupportedParticleSheet(
+                        "requested sequences have different frame data",
+                    ));
+                }
+                shared_records = Some(records);
+            }
             let (frames_in_sequence, _) = records.as_chunks::<FRAME_BYTES>();
             for (index, frame) in frames_in_sequence.iter().enumerate() {
                 let dwell = f32_at(frame, 0)?;
@@ -108,18 +133,18 @@ impl ParticleSheet {
                 let rect = coordinates(&channels[0])?;
                 for channel in &channels[1..] {
                     let channel_rect = coordinates(channel)?;
-                    if sequence == 0 && channel_rect != rect {
+                    if selected && channel_rect != rect {
                         return Err(Error::UnsupportedParticleSheet(
-                            "sequence 0 must have matching texture coordinates in all four channels",
+                            "requested sequences must have matching texture coordinates in all four channels",
                         ));
                     }
                 }
-                if sequence == 0 {
-                    if dwell != 1.0 {
-                        return Err(Error::UnsupportedParticleSheet(
-                            "sequence 0 must have unit frame durations",
-                        ));
-                    }
+                if selected && dwell != 1.0 {
+                    return Err(Error::UnsupportedParticleSheet(
+                        "requested sequences must have unit frame durations",
+                    ));
+                }
+                if store_frames {
                     frames[index] = rect;
                 }
             }
@@ -134,10 +159,12 @@ impl ParticleSheet {
                 "unexpected bytes after sequences",
             ));
         }
-        if seen & 1 == 0 {
-            return Err(Error::UnsupportedParticleSheet("missing sequence 0"));
+        if seen & requested != requested {
+            return Err(Error::UnsupportedParticleSheet(
+                "missing requested sequence",
+            ));
         }
-        Ok(Self { frames })
+        Ok(Self { frames, length })
     }
 }
 
@@ -147,7 +174,7 @@ impl Vtf {
             .any(|entry| entry.tag == RESOURCE_SHEET)
     }
 
-    pub fn particle_sheet(&self) -> Result<Option<ParticleSheet>, Error> {
+    pub fn particle_sheet(&self, sequences: &[u8]) -> Result<Option<ParticleSheet>, Error> {
         if !self.has_particle_sheet() {
             return Ok(None);
         }
@@ -198,7 +225,7 @@ impl Vtf {
             }
         }
         payload
-            .map(|range| ParticleSheet::parse(&self.data[range]))
+            .map(|range| ParticleSheet::parse(&self.data[range], sequences))
             .transpose()
     }
 

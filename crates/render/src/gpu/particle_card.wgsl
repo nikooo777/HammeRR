@@ -17,7 +17,7 @@ struct CardOut {
     @location(2) @interpolate(flat) opacity: f32,
     @location(3) @interpolate(flat) blend: f32,
     @location(4) @interpolate(flat) material_factors: vec2<f32>,
-    @location(5) @interpolate(flat) tint: f32,
+    @location(5) @interpolate(flat) tint: vec3<f32>,
 }
 
 @vertex
@@ -29,6 +29,7 @@ fn vs_main(
     @location(4) blend: f32,
     @location(5) material_factors: vec2<f32>,
     @location(6) tint: f32,
+    @location(7) color: vec4<f32>,
 ) -> CardOut {
     var out: CardOut;
     out.position = globals.view_proj * vec4<f32>(position, 1.0);
@@ -37,7 +38,7 @@ fn vs_main(
     out.opacity = opacity;
     out.blend = blend;
     out.material_factors = material_factors;
-    out.tint = tint;
+    out.tint = pow(color.rgb, vec3<f32>(2.2)) * tint;
     return out;
 }
 

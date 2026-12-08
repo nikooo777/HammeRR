@@ -41,6 +41,8 @@ const SIMD_LANES: usize = 4;
 const STEPS_PER_SECOND: u32 = 20;
 pub(super) const STEP: f32 = 1.0 / STEPS_PER_SECOND as f32;
 const MAX_RATE: f32 = 6.0;
+const MAX_FINITE_WATER_RATE: f32 = 8.0;
+const MAX_FINITE_WATER_DURATION: f32 = 0.5;
 const NORMALIZE_BYTE: f32 = 1.0 / 255.0;
 const OPERATOR_RANDOM_STRIDE: u32 = 17;
 const GIB_PULL: f32 = 200.0;
@@ -164,7 +166,7 @@ struct RadiusScale {
 
 #[derive(Debug, Clone, Copy)]
 enum Emission {
-    Continuous(f32),
+    Continuous { rate: f32, duration: f32 },
     Instantaneous,
 }
 
@@ -316,7 +318,7 @@ impl Simulation {
         }
 
         let emission = Emission::compile(program, sprite)?;
-        if is_fire && !matches!(emission, Emission::Continuous(_)) {
+        if is_fire && !matches!(emission, Emission::Continuous { .. }) {
             return Err("Fire particle preview requires continuous emission".into());
         }
         let (lifetime, alpha, radius, position, color, rotation, world_offset) = if is_embers {
@@ -606,7 +608,7 @@ impl Simulation {
         };
         decay.validate(&[], &[])?;
         match emission {
-            Emission::Continuous(_) if !is_fire && color.is_some() != fade_in.is_some() => {
+            Emission::Continuous { .. } if !is_fire && color.is_some() != fade_in.is_some() => {
                 return Err(
                     "Continuous particle preview requires Color Random and Alpha Fade In Random together"
                         .into(),
@@ -885,7 +887,7 @@ impl Simulation {
     }
 
     fn emit(&self, state: &mut Timeline, dt: f32) {
-        let Emission::Continuous(rate) = self.emission else {
+        let Emission::Continuous { rate, duration } = self.emission else {
             if state.spawned == 0 {
                 self.spawn(state, 0.0);
             }
@@ -893,7 +895,15 @@ impl Simulation {
         };
 
         let previous_time = state.time - dt;
-        let elapsed = state.time - previous_time;
+        let (start, end) = if duration > 0.0 {
+            (previous_time.max(0.0), state.time.min(duration))
+        } else {
+            (previous_time, state.time)
+        };
+        let elapsed = end - start;
+        if elapsed <= 0.0 {
+            return;
+        }
         state.births += rate * elapsed;
         let total = state.births.floor() as u32;
         let emit = (total - state.emitted) as usize;
@@ -901,9 +911,9 @@ impl Simulation {
         let emit = emit.min(self.capacity - state.particles.len());
         if emit != 0 {
             let interval = elapsed / emit as f32;
-            let mut born = previous_time;
+            let mut born = start;
             for _ in 0..emit {
-                born = (born + interval).min(state.time);
+                born = (born + interval).min(end);
                 self.spawn(state, born);
             }
         }
@@ -1349,7 +1359,7 @@ impl RadiusScale {
         let start = scaling.float(
             "radius_start_scale",
             match emission {
-                Emission::Continuous(_) => 1.0..=1.0,
+                Emission::Continuous { .. } => 1.0..=1.0,
                 Emission::Instantaneous => 0.0..=1.0,
             },
             1.0,
@@ -1376,7 +1386,14 @@ impl RadiusScale {
 impl Emission {
     fn pre_decay_peak(self, lifetime: Bounds) -> usize {
         match self {
-            Self::Continuous(rate) => (rate * lifetime.min.max(lifetime.max)).ceil() as usize + 1,
+            Self::Continuous { rate, duration } => {
+                let pre_decay_peak = (rate * lifetime.min.max(lifetime.max)).ceil() as usize + 1;
+                if duration > 0.0 {
+                    pre_decay_peak.min((rate * duration).ceil() as usize)
+                } else {
+                    pre_decay_peak
+                }
+            }
             Self::Instantaneous => 1,
         }
     }
@@ -1397,10 +1414,9 @@ impl Emission {
             "emit_continuously" => {
                 let is_embers = sprite == Some(SpriteProfile::Embers);
                 emitter.validate(
-                    &["emission_rate"],
+                    &["emission_rate", "emission_duration"],
                     &[
                         ("emission_start_time", Float(0.0)),
-                        ("emission_duration", Float(0.0)),
                         (
                             "scale emission to used control points",
                             Float(if is_embers { 1.0 } else { 0.0 }),
@@ -1414,6 +1430,12 @@ impl Emission {
                 if is_embers {
                     emitter.require("scale emission to used control points")?;
                 }
+                let max_duration = if sprite.is_none() {
+                    MAX_FINITE_WATER_DURATION
+                } else {
+                    0.0
+                };
+                let duration = emitter.float("emission_duration", 0.0..=max_duration, 0.0)?;
                 let rate = emitter.float(
                     "emission_rate",
                     match sprite {
@@ -1421,6 +1443,7 @@ impl Emission {
                         Some(SpriteProfile::Flameouts) => 7.0..=7.0,
                         Some(SpriteProfile::BurningGib) => 3.0..=3.0,
                         Some(SpriteProfile::Embers) => 3.0..=8.0,
+                        None if duration > 0.0 => 0.0..=MAX_FINITE_WATER_RATE,
                         _ => 0.0..=MAX_RATE,
                     },
                     100.0,
@@ -1430,7 +1453,7 @@ impl Emission {
                         "Particle preview requires a positive continuous emission rate".into(),
                     );
                 }
-                Ok(Self::Continuous(rate))
+                Ok(Self::Continuous { rate, duration })
             }
             "emit_instantaneously" => {
                 emitter.validate(

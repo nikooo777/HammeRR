@@ -37,11 +37,12 @@ scene's exposure setting.
 
 ### Preview refractive water rings
 
-1. Assign `water_trail_medium` or `water_splash_02_surface2`.
+1. Assign `water_trail_medium`, `water_splash_01_surface2` or `water_splash_02_surface2`.
 2. Set **Display mode** to **Legacy** in **View → Fog preview… → Scene display**.
 3. Click **Apply scene display**. Use **Particle time** to see the rings distort the scene.
 
 `water_trail_medium` draws its additive child after the refractive rings.
+`water_splash_01_surface2` emits for the first half-second.
 
 ## Add a second ember point
 
@@ -58,7 +59,7 @@ pose. In CS:S, the target's transmission also depends on player visibility.
 
 - Up to 64 compatible whole entities per captured choice. Apply rechecks the current manifest and PCF definition before writing any entity.
 - Preview up to 16 visible sources. Other supported water effects include `water_trail_medium_b`, `water_splash_01_surface4`, `water_splash_02_surface4` and `water_splash_02_froth`.
-- Refractive rings require Legacy display. They cannot share a frame with live depth-blended fire or embers.
+- Refractive rings require Legacy display. Fire and embers can share the same view.
 - `fire_medium_burst` and `fire_small_02` use animated, camera-facing sprites. `fire_small_02` includes its `fire_small_flameouts` child. Fire fades near opaque surfaces and is hidden behind them. These effects require GPU support for reading scene depth.
 - `burning_gib_01b` previews its pull toward the emitter and its position oscillation.
 - Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use a default far plane or set `farz` to at least 192 units. Underwater fog is unavailable.

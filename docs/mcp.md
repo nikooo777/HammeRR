@@ -669,9 +669,8 @@ For `env_embers_tiny`, `env_embers_small`, `env_embers_medium` or
 `env_embers_large`, set `cpoint1` to a unique `info_target` with `spawnflags: "1"`
 to add a fixed spawn point.
 
-Use `scene_display: "legacy"` for `water_trail_medium` and
-`water_splash_02_surface2`. A frame with both refractive rings and live
-depth-blended SpriteCards returns an error.
+Use `scene_display: "legacy"` for the refractive water trail and splash rings.
+Fire and embers can share the same view.
 
 ## Preview normal maps
 

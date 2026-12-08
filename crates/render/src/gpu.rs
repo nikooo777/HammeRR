@@ -2374,9 +2374,6 @@ impl Renderer {
                     "Particle refraction requires a Legacy Perspective Textured view".into(),
                 );
             }
-            if has_cards {
-                return Err("Particle refraction and depth-blended SpriteCards cannot share a viewport frame".into());
-            }
             self.particle_refract.prepare(
                 ctx,
                 &self.globals_layout,
@@ -2385,25 +2382,22 @@ impl Renderer {
                 size,
             )?;
         }
-        let card_pipeline = if hdr {
-            &mut self.hdr_particle_card_pipeline
-        } else {
-            &mut self.particle_card_pipeline
-        };
-        if has_cards && card_pipeline.is_none() {
-            *card_pipeline = Some(particle_card::Pipeline::new(
-                ctx,
-                &self.globals_layout,
-                &self.material_layout,
-                hdr,
-            )?);
-        }
         let depth = self.targets.depth(ctx, size, has_cards)?;
-        let card_depth = if has_cards {
-            let pipeline = card_pipeline
-                .as_ref()
-                .ok_or("SpriteCard pipeline is unavailable")?;
-            Some(pipeline.depth_binding(&ctx.device, &depth))
+        let card = if has_cards {
+            let cache = if hdr {
+                &mut self.hdr_particle_card_pipeline
+            } else {
+                &mut self.particle_card_pipeline
+            };
+            if cache.is_none() {
+                *cache = Some(particle_card::Pipeline::new(
+                    ctx,
+                    &self.globals_layout,
+                    &self.material_layout,
+                    hdr,
+                )?);
+            }
+            Some(cache.as_ref().unwrap().depth_binding(&ctx.device, &depth))
         } else {
             None
         };
@@ -2531,11 +2525,23 @@ impl Renderer {
         } else {
             None
         };
+        let card = if hdr {
+            self.hdr_particle_card_pipeline.as_ref()
+        } else {
+            self.particle_card_pipeline.as_ref()
+        }
+        .zip(card.as_ref());
         let pipelines = if hdr {
             self.hdr_pipelines.as_ref().unwrap()
         } else {
             &self.legacy_pipelines
         };
+        let deferred_start = if card.is_some() {
+            0
+        } else {
+            first_refract.unwrap_or(particle_draws.len())
+        };
+        let mut deferred = &particle_draws[deferred_start..];
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("map"),
@@ -2552,7 +2558,7 @@ impl Renderer {
                     view: &depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0.0),
-                        store: if hdr || card_depth.is_some() || first_refract.is_some() {
+                        store: if hdr || !deferred.is_empty() {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -2581,86 +2587,43 @@ impl Renderer {
                 hdr.then_some(false),
                 water_draw.as_ref(),
             );
-            if card_depth.is_none() {
-                let end = first_refract.unwrap_or(particle_draws.len());
-                self.draw_particles(&mut pass, &particle_draws[..end], pipelines, None)?;
-                if !hdr && first_refract.is_none() {
-                    self.draw_overlays(
-                        &mut pass,
-                        scene,
-                        camera,
-                        options,
-                        overlay.len(),
-                        grid_count,
-                    );
-                }
+            self.draw_particles(
+                &mut pass,
+                &particle_draws[..deferred_start],
+                pipelines,
+                None,
+            )?;
+            if !hdr && deferred.is_empty() {
+                self.draw_overlays(&mut pass, scene, camera, options, overlay.len(), grid_count);
             }
         }
-        if let Some(first_refract) = first_refract {
-            let target_texture = scene_target.texture();
-            let frame = self.particle_refract.frame(&ctx.device, target_texture)?;
-            let vertices = self
-                .particle_vertices
-                .as_ref()
-                .ok_or("Particle vertices are unavailable")?;
-            let mut remaining = &particle_draws[first_refract..];
-            while let Some((refract, following)) = remaining.split_first() {
-                let next = following
-                    .iter()
-                    .position(|draw| draw.pipeline == particles::Pipeline::Refract)
-                    .unwrap_or(following.len());
-                remaining = &following[next..];
+        let target_texture = scene_target.texture();
+        let refraction = first_refract
+            .map(|_| self.particle_refract.frame(&ctx.device, target_texture))
+            .transpose()?;
+        while let Some((first, following)) = deferred.split_first() {
+            let refractor = if first.pipeline == particles::Pipeline::Refract {
+                let frame = refraction
+                    .as_ref()
+                    .ok_or("Particle color snapshot is unavailable")?;
+                let vertices = self
+                    .particle_vertices
+                    .as_ref()
+                    .ok_or("Particle vertices are unavailable")?;
                 frame.capture(&mut encoder, target_texture);
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Refractive particle collection"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: scene_target,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
-                pass.set_bind_group(0, &scene.globals_binding, &[]);
-                frame.draw(&mut pass, vertices, refract);
-                self.draw_particles(&mut pass, &following[..next], pipelines, None)?;
-                if remaining.is_empty() {
-                    if grid_count > 0 {
-                        pass.set_pipeline(&self.depth_grid_pipeline);
-                        pass.set_vertex_buffer(0, self.overlay.slice(..));
-                        pass.draw(0..grid_count as u32, 0..1);
-                    }
-                    self.draw_overlays(
-                        &mut pass,
-                        scene,
-                        camera,
-                        options,
-                        overlay.len(),
-                        grid_count,
-                    );
-                }
-            }
-        }
-        if let Some(card_depth) = &card_depth {
-            let card_pipeline = if hdr {
-                self.hdr_particle_card_pipeline.as_ref()
+                deferred = following;
+                Some((frame, vertices, first))
             } else {
-                self.particle_card_pipeline.as_ref()
-            }
-            .ok_or("SpriteCard pipeline is unavailable")?;
+                None
+            };
+            let next = deferred
+                .iter()
+                .position(|draw| draw.pipeline == particles::Pipeline::Refract)
+                .unwrap_or(deferred.len());
+            let (ordinary, remaining) = deferred.split_at(next);
+            deferred = remaining;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Particles with read-only scene depth"),
+                label: Some("Particle collections"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: scene_target,
                     depth_slice: None,
@@ -2672,19 +2635,25 @@ impl Renderer {
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &depth,
-                    depth_ops: None,
+                    depth_ops: card.is_none().then_some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
                     stencil_ops: None,
                 }),
                 ..Default::default()
             });
             pass.set_bind_group(0, &scene.globals_binding, &[]);
-            self.draw_particles(
-                &mut pass,
-                &particle_draws,
-                pipelines,
-                Some((card_pipeline, card_depth)),
-            )?;
-            if !hdr {
+            if let Some((frame, vertices, draw)) = refractor {
+                frame.draw(&mut pass, vertices, draw);
+            }
+            self.draw_particles(&mut pass, ordinary, pipelines, card)?;
+            if !hdr && deferred.is_empty() {
+                if first_refract.is_some() && grid_count > 0 {
+                    pass.set_pipeline(&self.depth_grid_pipeline);
+                    pass.set_vertex_buffer(0, self.overlay.slice(..));
+                    pass.draw(0..grid_count as u32, 0..1);
+                }
                 self.draw_overlays(&mut pass, scene, camera, options, overlay.len(), grid_count);
             }
         }

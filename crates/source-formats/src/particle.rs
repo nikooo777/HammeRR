@@ -527,10 +527,8 @@ impl Decoded {
     ) -> io::Result<Program> {
         let root = &self.elements[root];
         let fields = &self.fields;
-        for field in [Field::Forces, Field::Constraints] {
-            if !root.references(fields, field)?.is_empty() {
-                return Err(invalid("Particle preview excludes forces and constraints"));
-            }
+        if !root.references(fields, Field::Constraints)?.is_empty() {
+            return Err(invalid("Particle preview excludes constraints"));
         }
         let mut functions = BTreeMap::new();
         let mut seen = BTreeSet::new();

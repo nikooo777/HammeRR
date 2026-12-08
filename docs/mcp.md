@@ -661,6 +661,8 @@ See [Water and slime](water.md#preview-water-reflections-and-refraction).
    `reload_particle_assets` after changing the mounted particle assets.
 
 Set `particle_preview` to `off` to hide the preview. See [Particle effects](particles.md#preview-in-the-viewport).
+Use `set_entity_properties` with `set: {"angles": "90 0 0"}` to pitch the
+launch direction of a supported fire emitter.
 
 ## Preview normal maps
 

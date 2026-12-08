@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use glam::{DMat3, DQuat, DVec3, EulerRot};
+use glam::{DMat3, DVec3};
 use source_formats::keyvalues::Node;
 use source_formats::vmf::{Entity, Vmf, parse_vec3};
 
@@ -137,13 +137,7 @@ pub fn entity_local_pose(vmf: &Vmf, object: ObjectId) -> Result<(DVec3, DMat3), 
     }
     let angles = crate::query::point_entity_angles(entity)
         .ok_or_else(|| format!("Attached entity:{id} needs a valid finite authored orientation"))?;
-    let radians = angles.map(|angle| angle.rem_euclid(360.0).to_radians());
-    let basis = DMat3::from_quat(DQuat::from_euler(
-        EulerRot::ZYX,
-        radians.y,
-        radians.x,
-        radians.z,
-    ));
+    let basis = crate::query::source_angle_basis(angles.map(|angle| angle.rem_euclid(360.0)));
     if !basis.is_finite() {
         return Err(format!("Attached entity:{id} has an invalid orientation"));
     }

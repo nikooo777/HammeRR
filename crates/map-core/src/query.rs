@@ -3,7 +3,7 @@
 mod terrain;
 pub use terrain::intersects_box as ray_intersects_bounds;
 
-use glam::DVec3;
+use glam::{DMat3, DQuat, DVec3, EulerRot};
 use source_formats::vmf::{Entity, Solid};
 
 use crate::document::{Document, ObjectId};
@@ -454,19 +454,23 @@ pub fn point_entity_angles(entity: &Entity) -> Option<DVec3> {
     angles.is_finite().then_some(angles)
 }
 
+pub fn source_angle_basis(angles: DVec3) -> DMat3 {
+    let radians = angles.map(f64::to_radians);
+    DMat3::from_quat(DQuat::from_euler(
+        EulerRot::ZYX,
+        radians.y,
+        radians.x,
+        radians.z,
+    ))
+}
+
 pub fn local_basis(doc: &Document, id: ObjectId) -> Option<glam::DMat3> {
     let solid = match id {
         ObjectId::Solid(id) => crate::subobject::solid(doc, id).ok()?.1,
         ObjectId::Entity(id) => {
             let entity = doc.entity(id)?;
             if entity.solids.is_empty() {
-                let radians = point_entity_angles(entity)?.map(f64::to_radians);
-                return Some(glam::DMat3::from_quat(glam::DQuat::from_euler(
-                    glam::EulerRot::ZYX,
-                    radians.y,
-                    radians.x,
-                    radians.z,
-                )));
+                return point_entity_angles(entity).map(source_angle_basis);
             }
             &entity.solids[0]
         }

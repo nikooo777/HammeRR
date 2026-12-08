@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use glam::Vec3;
 use source_formats::gamefs::asset_relative;
 use source_formats::particle::{Operator, Program, Property};
 use source_formats::vmt::material_path;
@@ -10,6 +11,8 @@ pub(crate) const BOUNDS_PADDING: f32 = 10.0;
 const MIN_PADDING: [f32; 3] = [-BOUNDS_PADDING; 3];
 const WATER_MAX_PADDING: [f32; 3] = [BOUNDS_PADDING; 3];
 const FIRE_MAX_PADDING: [f32; 3] = [BOUNDS_PADDING, BOUNDS_PADDING, 128.0];
+const GIB_MIN_PADDING: [f32; 3] = [-32.0, -32.0, -24.0];
+const GIB_MAX_PADDING: [f32; 3] = [32.0, 32.0, 96.0];
 const FIRE_INITIALIZERS: [&str; 5] = [
     "Radius Random",
     "Alpha Random",
@@ -18,7 +21,7 @@ const FIRE_INITIALIZERS: [&str; 5] = [
     "Position Within Sphere Random",
 ];
 const SMALL_LIFETIME_EXPONENT: f32 = 0.3;
-const SMALL_FIRE_DRAG: f32 = 0.0005;
+const FIRE_DRAG: f32 = 0.0005;
 const FLAMEOUT_ROTATION_DEGREES: f32 = 25.0;
 const FLAMEOUT_OFFSET_MIN: [f32; 3] = [-4.0, -4.0, 4.0];
 const FLAMEOUT_OFFSET_MAX: [f32; 3] = [4.0, 4.0, 12.0];
@@ -27,6 +30,14 @@ pub(super) const STEP: f32 = 1.0 / STEPS_PER_SECOND as f32;
 const MAX_RATE: f32 = 6.0;
 const NORMALIZE_BYTE: f32 = 1.0 / 255.0;
 const OPERATOR_RANDOM_STRIDE: u32 = 17;
+const GIB_PULL: f32 = 200.0;
+const GIB_OSCILLATION_RATE: Bounds = Bounds {
+    min: 0.2,
+    max: -0.2,
+};
+const GIB_OSCILLATION_FREQUENCY: Bounds = Bounds { min: 3.0, max: 0.8 };
+const GIB_OSCILLATION_MULTIPLIER: f32 = 2.0;
+const GIB_OSCILLATION_PHASE: f32 = 0.5;
 const FADE_OUT_MIN: &str = "fade out time min";
 const FADE_OUT_MAX: &str = "fade out time max";
 
@@ -74,6 +85,7 @@ enum SpriteProfile {
     Medium,
     Small,
     Flameouts,
+    BurningGib,
 }
 
 impl SpriteProfile {
@@ -83,6 +95,7 @@ impl SpriteProfile {
             Some(Property::Float(1.2)) => Ok(Self::Medium),
             Some(Property::Float(0.9)) => Ok(Self::Small),
             Some(Property::Float(2.0)) => Ok(Self::Flameouts),
+            Some(Property::Float(1.45)) => Ok(Self::BurningGib),
             _ => Err("Particle preview has an unsupported SpriteCard animation rate".into()),
         }
     }
@@ -92,7 +105,20 @@ impl SpriteProfile {
             Self::Medium => (0, 1.2),
             Self::Small => (2, 0.9),
             Self::Flameouts => (1, 2.0),
+            Self::BurningGib => (0, 1.45),
         }
+    }
+
+    fn planar_spawn(self) -> bool {
+        matches!(self, Self::Medium | Self::BurningGib)
+    }
+}
+
+fn bounds_padding(sprite: Option<SpriteProfile>) -> ([f32; 3], [f32; 3]) {
+    match sprite {
+        Some(SpriteProfile::BurningGib) => (GIB_MIN_PADDING, GIB_MAX_PADDING),
+        Some(_) => (MIN_PADDING, FIRE_MAX_PADDING),
+        None => (MIN_PADDING, WATER_MAX_PADDING),
     }
 }
 
@@ -163,6 +189,13 @@ struct Particle {
     initial_radius: f32,
     initial_alpha: f32,
     fade: Option<Fade>,
+    oscillation: Option<Oscillation>,
+}
+
+#[derive(Debug)]
+struct Oscillation {
+    rate: [f32; 3],
+    frequency: [f32; 3],
 }
 
 impl Simulation {
@@ -182,7 +215,9 @@ impl Simulation {
         let is_fire = sprite.is_some();
         let is_small = sprite == Some(SpriteProfile::Small);
         let is_flameouts = sprite == Some(SpriteProfile::Flameouts);
+        let is_gib = sprite == Some(SpriteProfile::BurningGib);
         let is_small_fire = is_small || is_flameouts;
+        let (min_padding, max_padding) = bounds_padding(sprite);
         let definition = Fields::definition(program);
         definition.validate(
             &[
@@ -195,15 +230,8 @@ impl Simulation {
                 ("preventnamebasedlookup", Bool(false)),
                 ("initial_particles", Int(0)),
                 ("bounding_box_control_point", Int(0)),
-                ("bounding_box_min", Vector(MIN_PADDING)),
-                (
-                    "bounding_box_max",
-                    Vector(if is_fire {
-                        FIRE_MAX_PADDING
-                    } else {
-                        WATER_MAX_PADDING
-                    }),
-                ),
+                ("bounding_box_min", Vector(min_padding)),
+                ("bounding_box_max", Vector(max_padding)),
                 ("cull_radius", Float(0.0)),
                 ("cull_cost", Float(1.0)),
                 ("cull_control_point", Int(0)),
@@ -232,6 +260,9 @@ impl Simulation {
         if is_fire {
             definition.require("bounding_box_max")?;
         }
+        if is_gib {
+            definition.require("bounding_box_min")?;
+        }
         let material = definition.material()?;
         let capacity = definition.integer("max_particles", 1..=1000, 1000)? as usize;
         let max_draw_distance =
@@ -240,10 +271,10 @@ impl Simulation {
         definition.float("time to sleep when not drawn", 0.0..=f32::MAX, 8.0)?;
         for (group, operators) in &program.functions {
             if !operators.is_empty()
-                && !matches!(
+                && !(matches!(
                     group.as_str(),
                     "emitters" | "initializers" | "operators" | "renderers"
-                )
+                ) || is_gib && group == "forces")
             {
                 return Err(format!("Particle preview excludes function group {group}"));
             }
@@ -334,19 +365,28 @@ impl Simulation {
                 max: lifetime.float("lifetime_max", 0.6..=0.6, 0.0)?,
             }
         } else {
-            let limit = if is_flameouts { 0.6 } else { MAX_SECONDS };
+            let limit = if is_gib {
+                0.7
+            } else if is_flameouts {
+                0.6
+            } else {
+                MAX_SECONDS
+            };
             Bounds::new(
                 lifetime.float("lifetime_min", STEP..=limit, 0.0)?,
                 lifetime.float("lifetime_max", STEP..=limit, 0.0)?,
                 lifetime.label,
             )?
         };
-        if is_small_fire && let Emission::Continuous(rate) = emission {
+        if (is_small_fire || is_gib)
+            && let Emission::Continuous(rate) = emission
+        {
             let peak = (rate * lifetime.min.max(lifetime.max)).ceil() as usize + 1;
             if capacity.min(MAX_PARTICLES) < peak {
-                return Err(
-                    "Small fire particle preview exceeds its active particle budget".into(),
-                );
+                return Err(format!(
+                    "{} exceeds the active particle preview budget",
+                    definition.label
+                ));
             }
         }
         alpha.validate(
@@ -393,7 +433,23 @@ impl Simulation {
             }
         }
 
-        let (decay, fade_out, movement, scaling, fade_in) = if is_fire {
+        let (decay, fade_out, movement, scaling, fade_in) = if is_gib {
+            let ([movement, decay, oscillation, fade_in, fade_out], []) = operators(
+                program,
+                "operators",
+                [
+                    "Movement Basic",
+                    "Lifespan Decay",
+                    "Oscillate Vector",
+                    "Alpha Fade In Random",
+                    "Alpha Fade Out Random",
+                ],
+                [],
+            )?;
+            Oscillation::validate(&oscillation)?;
+            validate_pull(program)?;
+            (decay, fade_out, movement, None, Some(fade_in))
+        } else if is_fire {
             let ([movement, decay, fade_in, fade_out], []) = operators(
                 program,
                 "operators",
@@ -420,7 +476,11 @@ impl Simulation {
             )?;
             (decay, fade_out, movement, Some(scaling), fade_in)
         };
-        let drag = if is_small_fire { SMALL_FIRE_DRAG } else { 0.0 };
+        let drag = if is_small_fire || is_gib {
+            FIRE_DRAG
+        } else {
+            0.0
+        };
         movement.validate(
             &["gravity"],
             &[("drag", Float(drag)), ("max constraint passes", Int(3))],
@@ -444,16 +504,17 @@ impl Simulation {
             }
             _ => {}
         }
+        let proportional = !(is_small || is_gib);
         fade_out.validate(
             &[FADE_OUT_MIN, FADE_OUT_MAX],
             &[
                 ("fade out time exponent", Float(1.0)),
-                ("proportional 0/1", Bool(!is_small)),
+                ("proportional 0/1", Bool(proportional)),
                 ("ease in and out", Bool(true)),
                 ("fade bias", Float(0.5)),
             ],
         )?;
-        if is_small {
+        if !proportional {
             fade_out.require("proportional 0/1")?;
         }
         let fade_out = fade_out.fade_duration(FADE_OUT_MIN, FADE_OUT_MAX)?;
@@ -521,15 +582,21 @@ impl Simulation {
     }
 
     pub(crate) fn bounds_padding(&self) -> ([f32; 3], [f32; 3]) {
-        let max = if self.fire.is_some() {
-            FIRE_MAX_PADDING
-        } else {
-            WATER_MAX_PADDING
-        };
-        (MIN_PADDING, max)
+        bounds_padding(self.fire.as_ref().map(|fire| fire.profile))
     }
 
-    pub(crate) fn sample(&self, seconds: f32, seed: u32) -> Result<Vec<Sample>, String> {
+    pub(super) fn uses_launch_orientation(&self) -> bool {
+        self.fire
+            .as_ref()
+            .is_some_and(|fire| fire.local_z_speed.max > 0.0)
+    }
+
+    pub(crate) fn sample(
+        &self,
+        seconds: f32,
+        seed: u32,
+        launch_up: Vec3,
+    ) -> Result<Vec<Sample>, String> {
         if !(0.0..=MAX_SECONDS).contains(&seconds) {
             return Err(format!(
                 "Particle preview time must be finite and within 0–{MAX_SECONDS} seconds"
@@ -538,9 +605,13 @@ impl Simulation {
         if seed == 0 {
             return Err("Particle preview requires a nonzero seed".into());
         }
+        if !launch_up.is_normalized() {
+            return Err("Particle launch direction requires a finite unit vector".into());
+        }
         let mut state = Timeline {
             particles: Vec::new(),
             random: Random { seed, query: 0 },
+            launch_up,
             time: 0.0,
             previous_dt: STEP,
             births: 0.0,
@@ -567,18 +638,32 @@ impl Simulation {
         state.time += dt;
         self.emit(state, dt);
 
+        let sprite = self.fire.as_ref().map(|fire| fire.profile);
+        let is_gib = sprite == Some(SpriteProfile::BurningGib);
         if let Some(fire) = &self.fire {
             let dt_ratio = (dt / state.previous_dt) * (dt * 29.999998 * fire.log_drag).exp();
-            let gravity_delta = [0.0, 0.0, fire.gravity * (dt * dt)];
+            let dt_squared = dt * dt;
             for particle in &mut state.particles {
-                for ((current, previous), gravity) in particle
+                let acceleration = if is_gib {
+                    gib_acceleration(particle.sample.offset, fire.gravity)
+                } else {
+                    [0.0, 0.0, fire.gravity]
+                };
+                for ((current, previous), axis_acceleration) in particle
                     .sample
                     .offset
                     .iter_mut()
                     .zip(&mut particle.previous_offset)
-                    .zip(gravity_delta)
+                    .zip(acceleration)
                 {
-                    let next = (*current - *previous) * dt_ratio + *current + gravity;
+                    let displacement = (*current - *previous) * dt_ratio;
+                    let acceleration_delta = axis_acceleration * dt_squared;
+                    // The native force path adds acceleration to the position before displacement.
+                    let next = if is_gib {
+                        (*current + acceleration_delta) + displacement
+                    } else {
+                        (displacement + *current) + acceleration_delta
+                    };
                     *previous = std::mem::replace(current, next);
                 }
             }
@@ -589,22 +674,28 @@ impl Simulation {
             particle.sample.age = time - particle.born;
             particle.sample.age < particle.lifetime
         });
-        let is_fire = self.fire.is_some();
-        let absolute_fades = self
-            .fire
-            .as_ref()
-            .is_some_and(|fire| fire.profile == SpriteProfile::Small);
+        let absolute_fade_in = sprite == Some(SpriteProfile::Small);
+        let absolute_fade_out = absolute_fade_in || is_gib;
         for particle in &mut state.particles {
-            let life = particle.sample.age * native_math::reciprocal(particle.lifetime);
+            let age = particle.sample.age;
+            let life = age * native_math::reciprocal(particle.lifetime);
+            if let Some(oscillation) = &particle.oscillation {
+                oscillation.apply(&mut particle.sample.offset, life, dt);
+            }
             if let Some(fade) = &particle.fade {
-                let (fade_age, fade_end) = if absolute_fades {
-                    (particle.sample.age, particle.lifetime)
+                let fade_in_age = if absolute_fade_in {
+                    age
+                } else {
+                    life.clamp(0.0, 1.0)
+                };
+                let (fade_out_age, fade_end) = if absolute_fade_out {
+                    (age, particle.lifetime)
                 } else {
                     (life, 1.0)
                 };
-                let alpha_in = fade.alpha_in(fade_age.clamp(0.0, fade_end), particle.initial_alpha);
-                let alpha_out = fade.alpha_out(fade_age, fade_end, particle.initial_alpha);
-                let alpha = if is_fire {
+                let alpha_in = fade.alpha_in(fade_in_age, particle.initial_alpha);
+                let alpha_out = fade.alpha_out(fade_out_age, fade_end, particle.initial_alpha);
+                let alpha = if sprite.is_some() {
                     alpha_out.or(alpha_in)
                 } else {
                     alpha_in.or(alpha_out)
@@ -677,7 +768,7 @@ impl Simulation {
         let (mut offset, direction) = random.sphere(
             self.distance,
             self.positive_z,
-            sprite == Some(SpriteProfile::Medium),
+            sprite.is_some_and(SpriteProfile::planar_spawn),
         );
         let mut previous_offset = if let Some(fire) = &self.fire {
             let radial_speed = if fire.radial_speed.max > 0.0 {
@@ -687,11 +778,9 @@ impl Simulation {
             };
             random.skip(2);
             let local_z_speed = fire.local_z_speed.at(random.next());
-            [
-                offset[0] - direction[0] * radial_speed * state.previous_dt,
-                offset[1] - direction[1] * radial_speed * state.previous_dt,
-                offset[2] - (direction[2] * radial_speed + local_z_speed) * state.previous_dt,
-            ]
+            let velocity =
+                Vec3::from_array(direction) * radial_speed + state.launch_up * local_z_speed;
+            (Vec3::from_array(offset) - velocity * state.previous_dt).to_array()
         } else {
             random.skip(3);
             offset
@@ -719,7 +808,11 @@ impl Simulation {
             rotation = random.rotation();
         }
         let fade = self.random_fades.as_ref().map(|fades| {
-            let (fade_in, fade_out) = if sprite.is_some() { (2, 3) } else { (4, 1) };
+            let (fade_in, fade_out) = match sprite {
+                Some(SpriteProfile::BurningGib) => (3, 4),
+                Some(_) => (2, 3),
+                None => (4, 1),
+            };
             Fade {
                 fade_in: fades
                     .fade_in
@@ -729,6 +822,8 @@ impl Simulation {
                     .at(random.for_operator(sequence, fade_out * OPERATOR_RANDOM_STRIDE)),
             }
         });
+        let oscillation = (sprite == Some(SpriteProfile::BurningGib))
+            .then(|| Oscillation::sample(random, sequence));
         state.particles.push(Particle {
             sample: Sample {
                 offset,
@@ -744,6 +839,7 @@ impl Simulation {
             initial_radius: radius,
             initial_alpha: alpha,
             fade,
+            oscillation,
         });
         state.spawned += 1;
     }
@@ -769,22 +865,25 @@ impl Fire {
         if profile != SpriteProfile::Medium {
             movement.require("drag")?;
         }
+        let is_gib = profile == SpriteProfile::BurningGib;
+        let radial_min_limit = if is_gib { 0.0 } else { 10.0 };
+        let local_z_limit = if is_gib { 0.0 } else { 30.0 };
         let radial_speed = Bounds::new(
-            position.float("speed_min", 0.0..=10.0, 0.0)?,
+            position.float("speed_min", 0.0..=radial_min_limit, 0.0)?,
             position.float(
                 "speed_max",
                 match profile {
                     SpriteProfile::Medium => 0.0..=10.0,
                     SpriteProfile::Small => 0.0..=0.0,
-                    SpriteProfile::Flameouts => 8.0..=8.0,
+                    SpriteProfile::Flameouts | SpriteProfile::BurningGib => 8.0..=8.0,
                 },
                 0.0,
             )?,
             position.label,
         )?;
         let local_z_speed = Bounds::new(
-            position.vertical("speed_in_local_coordinate_system_min", 0.0..=30.0)?,
-            position.vertical("speed_in_local_coordinate_system_max", 0.0..=30.0)?,
+            position.vertical("speed_in_local_coordinate_system_min", 0.0..=local_z_limit)?,
+            position.vertical("speed_in_local_coordinate_system_max", 0.0..=local_z_limit)?,
             position.label,
         )?;
         let gravity = movement.vertical(
@@ -793,6 +892,7 @@ impl Fire {
                 SpriteProfile::Medium => 0.0..=90.0,
                 SpriteProfile::Small => 30.0..=30.0,
                 SpriteProfile::Flameouts => 40.0..=40.0,
+                SpriteProfile::BurningGib => 100.0..=100.0,
             },
         )?;
         Ok(Self {
@@ -802,6 +902,111 @@ impl Fire {
             gravity,
             log_drag: (1.0 - drag).ln(),
         })
+    }
+}
+
+fn validate_pull(program: &Program) -> Result<(), String> {
+    use Property::{Float, Int};
+
+    let ([pull], []) = operators(program, "forces", ["Pull towards control point"], [])?;
+    pull.validate(
+        &[],
+        &[
+            ("amount of force", Float(GIB_PULL)),
+            ("control point number", Int(0)),
+            ("falloff power", Float(0.0)),
+        ],
+    )?;
+    pull.require("amount of force")?;
+    pull.require("falloff power")
+}
+
+fn gib_acceleration(offset: [f32; 3], gravity: f32) -> [f32; 3] {
+    let [x, y, z] = offset;
+    let length = (x * x + y * y + z * z).sqrt();
+    if length > f32::EPSILON {
+        let pull = native_math::reciprocal_refined(length) * -GIB_PULL;
+        [x * pull, y * pull, gravity + z * pull]
+    } else {
+        [0.0, 0.0, gravity]
+    }
+}
+
+impl Oscillation {
+    fn validate(oscillation: &Fields<'_>) -> Result<(), String> {
+        use Property::{Bool, Float, Int, Vector};
+
+        oscillation.validate(
+            &[],
+            &[
+                ("oscillation field", Int(0)),
+                (
+                    "oscillation rate min",
+                    Vector([GIB_OSCILLATION_RATE.min; 3]),
+                ),
+                (
+                    "oscillation rate max",
+                    Vector([GIB_OSCILLATION_RATE.max; 3]),
+                ),
+                (
+                    "oscillation frequency min",
+                    Vector([GIB_OSCILLATION_FREQUENCY.min; 3]),
+                ),
+                (
+                    "oscillation frequency max",
+                    Vector([GIB_OSCILLATION_FREQUENCY.max; 3]),
+                ),
+                ("proportional 0/1", Bool(true)),
+                ("start time min", Float(0.0)),
+                ("start time max", Float(0.0)),
+                ("end time min", Float(1.0)),
+                ("end time max", Float(1.0)),
+                ("start/end proportional", Bool(true)),
+                ("oscillation multiplier", Float(GIB_OSCILLATION_MULTIPLIER)),
+                ("oscillation start phase", Float(GIB_OSCILLATION_PHASE)),
+            ],
+        )?;
+        for key in [
+            "oscillation rate min",
+            "oscillation rate max",
+            "oscillation frequency min",
+            "oscillation frequency max",
+        ] {
+            oscillation.require(key)?;
+        }
+        Ok(())
+    }
+
+    fn sample(random: &Random, particle: u32) -> Self {
+        let base = 2 * OPERATOR_RANDOM_STRIDE;
+        let rate = [3, 7, 9]
+            .map(|axis| GIB_OSCILLATION_RATE.at(random.for_operator(particle, base + axis)));
+        let frequency = [8, 12, 15]
+            .map(|axis| GIB_OSCILLATION_FREQUENCY.at(random.for_operator(particle, base + axis)));
+        Self { rate, frequency }
+    }
+
+    fn apply(&self, offset: &mut [f32; 3], life: f32, dt: f32) {
+        if !(0.0..1.0).contains(&life) {
+            return;
+        }
+        for (axis, current) in offset.iter_mut().enumerate() {
+            let phase =
+                self.frequency[axis] * GIB_OSCILLATION_MULTIPLIER * life + GIB_OSCILLATION_PHASE;
+            let whole_periods = (phase * 0.5).floor() * 2.0;
+            let remainder = phase - whole_periods;
+            let half_period = if remainder >= 1.0 { 1.0 } else { 0.0 };
+            let sine =
+                (whole_periods + half_period + (1.0 - phase)) * (remainder - half_period) * 4.0;
+            let sine = if half_period != 0.0 { -sine } else { sine };
+            let rate = self.rate[axis];
+            let delta = if axis == 2 {
+                sine * rate * dt
+            } else {
+                rate * dt * sine
+            };
+            *current += delta;
+        }
     }
 }
 
@@ -875,6 +1080,7 @@ impl Emission {
                     match sprite {
                         Some(SpriteProfile::Small) => 12.0..=12.0,
                         Some(SpriteProfile::Flameouts) => 7.0..=7.0,
+                        Some(SpriteProfile::BurningGib) => 3.0..=3.0,
                         _ => 0.0..=MAX_RATE,
                     },
                     100.0,
@@ -983,10 +1189,14 @@ impl RandomFades {
         }
         let fade_in = fade_in.fade_duration("fade in time min", "fade in time max")?;
         let flameouts = sprite == Some(SpriteProfile::Flameouts);
+        let gib = sprite == Some(SpriteProfile::BurningGib);
         if flameouts && (fade_out.min != 0.25 || fade_out.max != 0.25) {
             return Err("Flameout fade-out must span the last quarter of its lifetime".into());
         }
-        if fade_in.min == fade_in.max || !flameouts && fade_out.min == fade_out.max {
+        if gib && (fade_in.min != 0.125 || fade_in.max != 0.125) {
+            return Err("Burning gib fade-in must span the first eighth of its lifetime".into());
+        }
+        if (!gib && fade_in.min == fade_in.max) || (!flameouts && fade_out.min == fade_out.max) {
             return Err("Particle random fades require nonconstant durations".into());
         }
         Ok(Self { fade_in, fade_out })
@@ -1010,6 +1220,7 @@ impl Fade {
 struct Timeline {
     particles: Vec<Particle>,
     random: Random,
+    launch_up: Vec3,
     time: f32,
     previous_dt: f32,
     births: f32,
@@ -1119,7 +1330,7 @@ fn sphere(position: &Fields<'_>, sprite: Option<SpriteProfile>) -> Result<(Bound
             ("bias in local system", Bool(false)),
             (
                 "distance_bias",
-                Vector(if sprite == Some(SpriteProfile::Medium) {
+                Vector(if sprite.is_some_and(SpriteProfile::planar_spawn) {
                     [1.0, 1.0, 0.0]
                 } else {
                     [1.0; 3]
@@ -1144,13 +1355,10 @@ fn sphere(position: &Fields<'_>, sprite: Option<SpriteProfile>) -> Result<(Bound
         Some(Vector([0.0, 0.0, 1.0])) if sprite.is_none() => true,
         _ => return Err("Position Within Sphere Random supports a Z-only absolute bias".into()),
     };
-    let max_distance = if matches!(
-        sprite,
-        Some(SpriteProfile::Small | SpriteProfile::Flameouts)
-    ) {
-        0.0
-    } else {
-        128.0
+    let max_distance = match sprite {
+        Some(SpriteProfile::Small | SpriteProfile::Flameouts) => 0.0,
+        Some(SpriteProfile::BurningGib) => 1.0,
+        _ => 128.0,
     };
     let distance = Bounds::new(
         position.float("distance_min", 0.0..=max_distance, 0.0)?,

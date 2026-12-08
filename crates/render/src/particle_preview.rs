@@ -134,6 +134,14 @@ impl Asset {
         self.bytes
     }
 
+    pub fn uses_launch_orientation(&self) -> bool {
+        self.simulation.uses_launch_orientation()
+            || self
+                .child
+                .as_ref()
+                .is_some_and(Simulation::uses_launch_orientation)
+    }
+
     pub(crate) fn material(&self) -> &crate::materials::MaterialInfo {
         &self.appearance.material
     }
@@ -162,19 +170,26 @@ pub struct Emitter {
     pub asset: Arc<Asset>,
     pub origin: [f32; 3],
     pub seed: u32,
+    pub launch_up: Vec3,
 }
 
 impl Emitter {
     pub(crate) fn sample(&self, camera: &crate::Camera, seconds: f32) -> Result<Vec<Quad>, String> {
         let origin = Vec3::from_array(self.origin);
-        let root = Collection::sample(&self.asset.simulation, origin, seconds, self.seed)?;
+        let root = Collection::sample(
+            &self.asset.simulation,
+            origin,
+            seconds,
+            self.seed,
+            self.launch_up,
+        )?;
         let child = self
             .asset
             .child
             .as_ref()
             .map(|simulation| {
                 let seed = (u64::from(self.seed) - 1 + CHILD_SEED_OFFSET) % u64::from(u32::MAX);
-                Collection::sample(simulation, origin, seconds, seed as u32 + 1)
+                Collection::sample(simulation, origin, seconds, seed as u32 + 1, self.launch_up)
             })
             .transpose()?;
         let count = root.samples.len() + child.as_ref().map_or(0, |child| child.samples.len());
@@ -289,8 +304,9 @@ impl Collection {
         origin: Vec3,
         seconds: f32,
         seed: u32,
+        launch_up: Vec3,
     ) -> Result<Self, String> {
-        let samples = simulation.sample(seconds, seed)?;
+        let samples = simulation.sample(seconds, seed, launch_up)?;
         let animation_rate = simulation.sprite_card_animation().map(|(_, rate)| rate);
         let (mut mins, mut maxs) = samples
             .iter()

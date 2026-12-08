@@ -1,5 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
+use glam::Vec3;
 use map_core::ObjectId;
 use render::particle_preview::{self, Asset, Emitter, Scope};
 use render::scene::SceneIssue;
@@ -35,6 +36,40 @@ pub(crate) struct Target {
 struct Source {
     effect: String,
     origin: [f32; 3],
+    launch_up: Result<Vec3, String>,
+}
+
+fn launch_up(entity: &Entity) -> Result<Vec3, String> {
+    let alternate_key = entity.properties.iter().any(|(key, _)| {
+        key.eq_ignore_ascii_case("angle")
+            || key.split_once('#').is_some_and(|(base, _)| {
+                base.eq_ignore_ascii_case("angle") || base.eq_ignore_ascii_case("angles")
+            })
+    });
+    if alternate_key || entity.properties.get_all("angles").count() > 1 {
+        return Err("Particle launch direction requires one unambiguous angles property".into());
+    }
+    let Some(value) = entity.properties.get("angles") else {
+        return Ok(Vec3::Z);
+    };
+    const INVALID_ANGLES: &str = "Particle launch direction needs three finite native angles";
+    let mut components = value.split_ascii_whitespace();
+    let mut angles = [0.0; 3];
+    for angle in &mut angles {
+        *angle = components
+            .next()
+            .and_then(|component| component.parse::<f32>().ok())
+            .filter(|angle| angle.is_finite())
+            .ok_or(INVALID_ANGLES)?;
+    }
+    if components.next().is_some() {
+        return Err(INVALID_ANGLES.into());
+    }
+    Ok(
+        map_core::query::source_angle_basis(glam::DVec3::from_array(angles.map(f64::from)))
+            .z_axis
+            .as_vec3(),
+    )
 }
 
 fn source(entity: &Entity) -> Result<Source, String> {
@@ -82,6 +117,7 @@ fn source(entity: &Entity) -> Result<Source, String> {
     Ok(Source {
         effect: effect.to_owned(),
         origin: origin.as_vec3().to_array(),
+        launch_up: launch_up(entity),
     })
 }
 
@@ -212,10 +248,18 @@ impl Session {
         for Target { id, source } in targets {
             let emitter = source.and_then(|source| {
                 self.particle_preview_asset(&source.effect)
-                    .map(|asset| Emitter {
-                        asset,
-                        origin: source.origin,
-                        seed: id.max(1),
+                    .and_then(|asset| {
+                        let launch_up = if asset.uses_launch_orientation() {
+                            source.launch_up?
+                        } else {
+                            Vec3::Z
+                        };
+                        Ok(Emitter {
+                            asset,
+                            origin: source.origin,
+                            seed: id.max(1),
+                            launch_up,
+                        })
                     })
                     .map_err(|error| format!("{}: {error}", source.effect))
             });

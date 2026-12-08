@@ -38,6 +38,8 @@ const ADDITIVE_BLEND: wgpu::BlendState = wgpu::BlendState {
     },
 };
 const MAX_SCRATCH_TARGETS: usize = 4;
+const PARTICLE_FRAMEBUFFER_AXIS: u32 = 1024;
+const PARTICLE_FINITE_DEPTH_MIN: f32 = 1.0 / 16_777_216.0;
 const READBACK_TIMEOUT: Duration = Duration::from_secs(5);
 /// Linear-space clear color; a dark slate like most modern editors.
 const CLEAR_COLOR: wgpu::Color = wgpu::Color {
@@ -46,6 +48,11 @@ const CLEAR_COLOR: wgpu::Color = wgpu::Color {
     b: 0.018,
     a: 1.0,
 };
+
+fn particle_framebuffer_size((width, height): (u32, u32)) -> (u32, u32) {
+    let axis = |extent: u32| 1 << extent.min(PARTICLE_FRAMEBUFFER_AXIS).ilog2();
+    (axis(width), axis(height))
+}
 
 #[derive(Debug, Clone)]
 pub struct GpuContext {
@@ -180,6 +187,7 @@ struct Globals {
     water_capture: [f32; 4],
     water_mins: [f32; 4],
     water_maxs: [f32; 4],
+    viewport: [f32; 4],
 }
 
 #[derive(
@@ -388,7 +396,7 @@ pub struct SceneKey {
     preview_tool_textures: bool,
     additive_sprite_guides: bool,
     instance_contents: bool,
-    particles: (crate::particle_preview::Scope, bool, bool),
+    particles: (crate::particle_preview::Scope, bool),
 }
 
 impl ViewOptions {
@@ -402,11 +410,11 @@ impl ViewOptions {
         } else if self.fog.is_some_and(|fog| fog.water_settings().is_some()) {
             Some("Particle preview is unavailable with underwater fog".into())
         } else if crate::fog::far_z(self.fog, camera)
-            .is_some_and(|far| far < particle_card::SOURCE_DEPTH_RANGE)
+            .is_some_and(|far| far <= crate::scene::water::NATIVE_NEAR)
         {
             Some(format!(
-                "Particle preview needs an authored fog far-Z of at least {} units",
-                particle_card::SOURCE_DEPTH_RANGE
+                "Particle preview needs an authored fog far-Z above the native near plane of {} units",
+                crate::scene::water::NATIVE_NEAR
             ))
         } else {
             None
@@ -454,11 +462,7 @@ impl ViewOptions {
             rope_preview_serial: 0,
             particle_preview_serial: 0,
             particles: if self.particle_preview != crate::particle_preview::Scope::Off {
-                (
-                    self.particle_preview,
-                    self.particle_surfaces(),
-                    self.particle_surfaces() && self.scene_display == crate::SceneDisplay::Legacy,
-                )
+                (self.particle_preview, self.particle_surfaces())
             } else {
                 Default::default()
             },
@@ -2368,17 +2372,14 @@ impl Renderer {
         let first_refract = particle_draws
             .iter()
             .position(|draw| draw.pipeline == particles::Pipeline::Refract);
+        let hdr_target = hdr.then(|| self.targets.hdr(ctx, size)).transpose()?;
+        let scene_target = hdr_target.as_ref().unwrap_or(target);
         if first_refract.is_some() {
-            if hdr {
-                return Err(
-                    "Particle refraction requires a Legacy Perspective Textured view".into(),
-                );
-            }
             self.particle_refract.prepare(
                 ctx,
                 &self.globals_layout,
                 &self.material_layout,
-                target.texture(),
+                scene_target.texture(),
                 size,
             )?;
         }
@@ -2397,18 +2398,23 @@ impl Renderer {
                     hdr,
                 )?);
             }
-            Some(cache.as_ref().unwrap().depth_binding(&ctx.device, &depth))
+            Some(cache.as_mut().unwrap().prepare_depth(ctx, &depth, size)?)
         } else {
             None
         };
-        let hdr_target = hdr.then(|| self.targets.hdr(ctx, size)).transpose()?;
-        let scene_target = hdr_target.as_ref().unwrap_or(target);
         let aspect = size.0 as f32 / size.1.max(1) as f32;
         let light = glam::Vec3::new(0.35, 0.55, 0.75).normalize();
         let fog = crate::fog::for_color(options.fog, camera, options.surface);
         let (fog_color, fog_range) = fog
             .map(|fog| crate::fog::uniforms(fog, camera))
             .unwrap_or(([0.0; 4], [0.0; 4]));
+        let far_z = crate::fog::far_z(options.fog, camera);
+        // Keep clear depth distinct from geometry exactly on an authored far plane.
+        let depth_min = if has_cards && far_z.is_some() {
+            PARTICLE_FINITE_DEPTH_MIN
+        } else {
+            0.0
+        };
         let mut lighting_lights = [crate::lighting::Light::default(); crate::lighting::MAX_LIGHTS];
         let lighting_active = options.lighting_preview
             && options.surface == SurfaceView::Textured
@@ -2436,9 +2442,10 @@ impl Renderer {
             water_capture: [0.0; 4],
             water_mins: [0.0; 4],
             water_maxs: [0.0; 4],
+            viewport: [size.0 as f32, size.1 as f32, depth_min, 0.0],
             scene_display: [if hdr { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
             view_proj: camera
-                .view_projection_with_far(aspect, crate::fog::far_z(options.fog, camera))
+                .view_projection_with_far(aspect, far_z)
                 .to_cols_array_2d(),
             light_dir: light.extend(0.0).to_array(),
             eye: camera
@@ -2525,23 +2532,28 @@ impl Renderer {
         } else {
             None
         };
-        let card = if hdr {
+        let card_binding = if hdr {
             self.hdr_particle_card_pipeline.as_ref()
         } else {
             self.particle_card_pipeline.as_ref()
         }
-        .zip(card.as_ref());
+        .zip(card.as_ref().map(particle_card::DepthFrame::binding));
         let pipelines = if hdr {
             self.hdr_pipelines.as_ref().unwrap()
         } else {
             &self.legacy_pipelines
         };
-        let deferred_start = if card.is_some() {
+        let deferred_start = if card_binding.is_some() {
             0
         } else {
             first_refract.unwrap_or(particle_draws.len())
         };
         let mut deferred = &particle_draws[deferred_start..];
+        let set_viewport = |pass: &mut wgpu::RenderPass<'_>| {
+            if depth_min > 0.0 {
+                pass.set_viewport(0.0, 0.0, size.0 as f32, size.1 as f32, depth_min, 1.0);
+            }
+        };
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("map"),
@@ -2570,6 +2582,7 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            set_viewport(&mut pass);
             pass.set_bind_group(0, &scene.globals_binding, &[]);
             if grid_count > 0 && !hdr && first_refract.is_none() {
                 pass.set_pipeline(&self.line_pipeline);
@@ -2596,6 +2609,9 @@ impl Renderer {
             if !hdr && deferred.is_empty() {
                 self.draw_overlays(&mut pass, scene, camera, options, overlay.len(), grid_count);
             }
+        }
+        if let Some(card) = &card {
+            card.capture(&mut encoder, &scene.globals_binding);
         }
         let target_texture = scene_target.texture();
         let refraction = first_refract
@@ -2635,7 +2651,7 @@ impl Renderer {
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &depth,
-                    depth_ops: card.is_none().then_some(wgpu::Operations {
+                    depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Load,
                         store: wgpu::StoreOp::Store,
                     }),
@@ -2643,11 +2659,12 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
+            set_viewport(&mut pass);
             pass.set_bind_group(0, &scene.globals_binding, &[]);
             if let Some((frame, vertices, draw)) = refractor {
                 frame.draw(&mut pass, vertices, draw);
             }
-            self.draw_particles(&mut pass, ordinary, pipelines, card)?;
+            self.draw_particles(&mut pass, ordinary, pipelines, card_binding)?;
             if !hdr && deferred.is_empty() {
                 if first_refract.is_some() && grid_count > 0 {
                     pass.set_pipeline(&self.depth_grid_pipeline);
@@ -2685,6 +2702,7 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
+            set_viewport(&mut pass);
             pass.set_bind_group(0, &scene.globals_binding, &[]);
             if grid_count > 0 {
                 pass.set_pipeline(&self.line_pipeline);

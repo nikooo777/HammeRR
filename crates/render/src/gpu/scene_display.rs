@@ -13,7 +13,9 @@ const MAX_CANVAS_PIXELS: u64 = 16_777_216;
 pub(super) const MAX_READBACK_BYTES: u64 = 80 * 1024 * 1024;
 const PRESENTATION_AND_REPLACEMENT_BYTES: u64 = 192 * 1024 * 1024;
 const DRIVER_HEADROOM_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_FRAME_RESOURCE_BYTES: u64 = 640 * 1024 * 1024;
+const MAX_PARTICLE_TARGET_BYTES: u64 =
+    super::particle_card::MAX_TARGET_BYTES + super::particle_refract::MAX_TARGET_BYTES;
+const MAX_FRAME_RESOURCE_BYTES: u64 = 640 * 1024 * 1024 + MAX_PARTICLE_TARGET_BYTES;
 
 #[derive(Default)]
 pub(super) struct Targets {
@@ -81,12 +83,13 @@ impl Targets {
             .and_then(|bytes| bytes.checked_add(PRESENTATION_AND_REPLACEMENT_BYTES))
             .and_then(|bytes| bytes.checked_add(MAX_READBACK_BYTES))
             .and_then(|bytes| bytes.checked_add(DRIVER_HEADROOM_BYTES))
+            .and_then(|bytes| bytes.checked_add(MAX_PARTICLE_TARGET_BYTES))
             .ok_or("HDR frame resource accounting overflowed")?;
         if total > MAX_FRAME_RESOURCE_BYTES {
-            return Err(
-                "HDR frame resources and replacement overlap exceed the 640 MiB target budget"
-                    .into(),
-            );
+            return Err(format!(
+                "HDR frame resources and replacement overlap exceed the {} MiB target budget",
+                MAX_FRAME_RESOURCE_BYTES / (1024 * 1024),
+            ));
         }
         Ok(())
     }
@@ -151,9 +154,10 @@ impl Targets {
     ) -> Result<wgpu::TextureView, String> {
         let bytes = target_bytes(ctx, size, 8)?;
         let features = ctx.adapter.get_texture_format_features(HDR_FORMAT);
-        if !features
-            .allowed_usages
-            .contains(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING)
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC;
+        if !features.allowed_usages.contains(usage)
             || !features
                 .flags
                 .contains(wgpu::TextureFormatFeatureFlags::BLENDABLE)
@@ -182,13 +186,7 @@ impl Targets {
         let validation = ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let display = self.display.is_none().then(|| Display::new(&ctx.device));
         let shared = self.display.as_ref().or(display.as_ref()).unwrap();
-        let view = create_texture(
-            ctx,
-            "linear HDR scene",
-            size,
-            HDR_FORMAT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
+        let view = create_texture(ctx, "linear HDR scene", size, HDR_FORMAT, usage);
         let binding = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("HDR scene display"),
             layout: &shared.layout,

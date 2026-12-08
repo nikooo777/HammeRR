@@ -3288,7 +3288,7 @@ impl Session {
         self.append_carve_preview_diagnostic(&mut mesh);
         self.append_terrain_removal_diagnostic(&mut mesh);
         self.append_face_terrain_context_diagnostic(&mut mesh);
-        self.append_particle_preview(&mut mesh, particle_targets, view.scene_display);
+        self.append_particle_preview(&mut mesh, particle_targets);
         mesh
     }
 

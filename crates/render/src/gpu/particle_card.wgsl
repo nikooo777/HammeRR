@@ -1,6 +1,8 @@
 @group(1) @binding(0) var atlas: texture_2d<f32>;
 @group(1) @binding(2) var atlas_sampler: sampler;
-@group(2) @binding(0) var scene_depth: texture_depth_2d;
+@group(1) @binding(3) var source_depth: texture_depth_2d;
+@group(2) @binding(1) var scene_alpha: texture_2d<f32>;
+@group(2) @binding(2) var scene_alpha_sampler: sampler;
 
 override viewport_near: f32;
 override source_depth_range: f32;
@@ -55,22 +57,55 @@ fn scene_view_depth(reverse_z: f32) -> f32 {
     return viewport_near / reverse_z;
 }
 
-fn scene_depth_alpha(reverse_z: f32) -> f32 {
-    // At an admitted far plane, geometry and clear depth both encode to alpha 1.
+fn encoded_depth_alpha(reverse_z: f32) -> f32 {
     if reverse_z <= 0.0 {
         return 1.0;
     }
-    // Depth feathering reaches full opacity at scene alpha 1 in either format.
-    let alpha = saturate(source_depth_alpha(scene_view_depth(reverse_z)));
+    let depth_min = globals.viewport.z;
+    let view_depth = scene_view_depth(max(reverse_z - depth_min, 0.0) / (1.0 - depth_min));
+    let alpha = source_depth_alpha(view_depth);
     if globals.scene_display.x > 0.5 {
-        return quantizeToF16(alpha);
+        if globals.fog_range.w <= 0.0 && view_depth > source_far {
+            return 1.0;
+        }
+        return quantizeToF16(max(0.0, alpha));
     }
-    return round(alpha * ALPHA_BYTE_MAX) / ALPHA_BYTE_MAX;
+    return round(saturate(alpha) * ALPHA_BYTE_MAX) / ALPHA_BYTE_MAX;
 }
 
-fn depth_fade(in: CardOut) -> f32 {
-    let scene = scene_depth_alpha(textureLoad(scene_depth, vec2<i32>(in.position.xy), 0));
-    let card = source_depth_alpha(1.0 / in.position.w);
+struct DepthCopyOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_copy_depth(@builtin(vertex_index) vertex: u32) -> DepthCopyOut {
+    let uv = vec2<f32>(f32((vertex << 1u) & 2u), f32(vertex & 2u));
+    let position = vec4<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
+    return DepthCopyOut(position, uv);
+}
+
+fn encoded_source_pixel(pixel: vec2<i32>, last: vec2<i32>) -> f32 {
+    let reverse_z = textureLoad(source_depth, clamp(pixel, vec2<i32>(0), last), 0);
+    return encoded_depth_alpha(reverse_z);
+}
+
+@fragment
+fn fs_copy_depth(in: DepthCopyOut) -> @location(0) f32 {
+    let size = vec2<i32>(textureDimensions(source_depth));
+    let pixel = in.uv * vec2<f32>(size) - 0.5;
+    let base = vec2<i32>(floor(pixel));
+    let weight = fract(pixel);
+    let last = size - 1;
+    let upper = mix(encoded_source_pixel(base, last), encoded_source_pixel(base + vec2<i32>(1, 0), last), weight.x);
+    let lower = mix(encoded_source_pixel(base + vec2<i32>(0, 1), last), encoded_source_pixel(base + vec2<i32>(1, 1), last), weight.x);
+    return mix(upper, lower, weight.y);
+}
+
+fn depth_fade(position: vec4<f32>) -> f32 {
+    let uv = particle_screen_copy_uv(position.xy);
+    let scene = textureSampleLevel(scene_alpha, scene_alpha_sampler, uv, 0.0).r;
+    let card = source_depth_alpha(1.0 / position.w);
     let feather = abs(scene - card) * (source_depth_range / DEPTH_BLEND_SCALE);
     return saturate(max(smoothstep(0.75, 1.0, scene), feather));
 }
@@ -80,7 +115,7 @@ fn fs_main(in: CardOut) -> @location(0) vec4<f32> {
     let a = textureSample(atlas, atlas_sampler, in.uv0);
     let b = textureSample(atlas, atlas_sampler, in.uv1);
     let frame = mix(a, b, in.blend);
-    let opacity = in.opacity * depth_fade(in);
+    let opacity = in.opacity * depth_fade(in.position);
 
     let add_self = in.material_factors.x;
     let overbright = in.material_factors.y;
@@ -92,7 +127,7 @@ fn fs_main(in: CardOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_additive(in: CardOut) -> @location(0) vec4<f32> {
     let sampled = textureSample(atlas, atlas_sampler, in.uv0);
-    let alpha = sampled.a * (in.opacity * depth_fade(in));
+    let alpha = sampled.a * (in.opacity * depth_fade(in.position));
     let hdr = globals.scene_display.x > 0.5;
     let scale = select(ALPHA_BYTE_MAX, HDR_ALPHA_TEST_MAX, hdr);
     let reference = select(ADDITIVE_ALPHA_REFERENCE, HDR_ADDITIVE_ALPHA_REFERENCE, hdr);

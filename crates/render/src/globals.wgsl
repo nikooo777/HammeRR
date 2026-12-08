@@ -23,8 +23,14 @@ struct Globals {
     water_capture: vec4<f32>,
     water_mins: vec4<f32>,
     water_maxs: vec4<f32>,
+    viewport: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 
 @group(0) @binding(1) var<storage, read> detail_hdr_radiance: array<vec4<f32>>;
+
+fn particle_screen_copy_uv(position: vec2<f32>) -> vec2<f32> {
+    // The installed DXVK path shifts the raster viewport by 63/128 pixel.
+    return (position - 63.0 / 128.0) / globals.viewport.xy;
+}

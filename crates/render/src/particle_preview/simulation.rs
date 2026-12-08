@@ -43,6 +43,7 @@ pub(super) const STEP: f32 = 1.0 / STEPS_PER_SECOND as f32;
 const MAX_RATE: f32 = 6.0;
 const MAX_FINITE_WATER_RATE: f32 = 8.0;
 const MAX_FINITE_WATER_DURATION: f32 = 0.5;
+const MAX_SCALED_WATER_RADIUS: f32 = 512.0;
 const NORMALIZE_BYTE: f32 = 1.0 / 255.0;
 const OPERATOR_RANDOM_STRIDE: u32 = 17;
 const GIB_PULL: f32 = 200.0;
@@ -639,7 +640,7 @@ impl Simulation {
             None => return Err("Fade-out without fade-in must span the whole lifetime".into()),
         };
         let radius_scale = scaling
-            .map(|scaling| RadiusScale::compile(scaling, emission))
+            .map(|scaling| RadiusScale::compile_water(scaling, emission, radius.max))
             .transpose()?;
         renderer.validate(
             &[],
@@ -1346,7 +1347,11 @@ fn oscillation_wave(phase: f32) -> f32 {
 }
 
 impl RadiusScale {
-    fn compile(scaling: Fields<'_>, emission: Emission) -> Result<Self, String> {
+    fn compile_water(
+        scaling: Fields<'_>,
+        emission: Emission,
+        maximum_radius: f32,
+    ) -> Result<Self, String> {
         use Property::{Bool, Float};
         scaling.validate(
             &["radius_start_scale", "radius_end_scale", "scale_bias"],
@@ -1356,15 +1361,17 @@ impl RadiusScale {
                 ("ease_in_and_out", Bool(false)),
             ],
         )?;
-        let start = scaling.float(
-            "radius_start_scale",
-            match emission {
-                Emission::Continuous { .. } => 1.0..=1.0,
-                Emission::Instantaneous => 0.0..=1.0,
-            },
-            1.0,
-        )?;
-        let end = scaling.float("radius_end_scale", 0.125..=8.0, 1.0)?;
+        let (start_range, end_max) = match emission {
+            Emission::Continuous { .. } => (1.0..=2.0, 12.0),
+            Emission::Instantaneous => (0.0..=1.0, 8.0),
+        };
+        let start = scaling.float("radius_start_scale", start_range, 1.0)?;
+        let end = scaling.float("radius_end_scale", 0.125..=end_max, 1.0)?;
+        if maximum_radius * start.max(end) > MAX_SCALED_WATER_RADIUS {
+            return Err(format!(
+                "Scaled water particle radius exceeds {MAX_SCALED_WATER_RADIUS} units"
+            ));
+        }
         let bias = scaling.float("scale_bias", 0.125..=0.875, 0.5)?;
         let bias = (bias != 0.5).then(|| native_math::bias_parameter(bias));
         Ok(Self { start, end, bias })

@@ -654,7 +654,7 @@ See [Water and slime](water.md#preview-water-reflections-and-refraction).
 ## Preview particles
 
 1. Use a Perspective camera in Textured view. Legacy and HDR display both work.
-   Dry controller fog accepts the default far plane or `farz` of at least 192 units.
+   Dry controller fog accepts the default far plane or `farz` above 7 units.
 2. Set `particle_preview` to `selected` or `all` and `particle_time` to a time
    from 0 to 20 seconds. Use `set_view` for the shared view or `render_view`
    for temporary overrides. `get_view` returns the shared settings.
@@ -669,8 +669,8 @@ For `env_embers_tiny`, `env_embers_small`, `env_embers_medium` or
 `env_embers_large`, set `cpoint1` to a unique `info_target` with `spawnflags: "1"`
 to add a fixed spawn point.
 
-Use `scene_display: "legacy"` for the refractive water trail and splash rings.
-Fire and embers can share the same view.
+The refractive water trail and splash rings can share a Legacy or HDR view
+with fire and embers.
 
 ## Preview normal maps
 

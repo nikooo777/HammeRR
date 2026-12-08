@@ -1,12 +1,15 @@
 use std::collections::VecDeque;
 
 use super::{
-    COLOR_FORMAT, DEPTH_FORMAT, GpuContext, IconVertex, MAX_SCRATCH_TARGETS, scene_display,
-    scene_shader,
+    COLOR_FORMAT, DEPTH_FORMAT, GpuContext, IconVertex, MAX_SCRATCH_TARGETS,
+    PARTICLE_FRAMEBUFFER_AXIS, particle_framebuffer_size, scene_display, scene_shader,
 };
 
-const CAPTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const CAPTURE_AXIS: u32 = 1024;
+const LEGACY_CAPTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub(super) const MAX_TARGET_BYTES: u64 = MAX_SCRATCH_TARGETS as u64
+    * PARTICLE_FRAMEBUFFER_AXIS as u64
+    * PARTICLE_FRAMEBUFFER_AXIS as u64
+    * 8;
 
 const BLIT_SHADER: &str = r#"
 @group(0) @binding(0) var scene_color: texture_2d<f32>;
@@ -29,7 +32,8 @@ struct BlitVertex {
 
 #[derive(Default)]
 pub(super) struct State {
-    pipelines: Option<Pipelines>,
+    legacy: Option<Pipelines>,
+    hdr: Option<Pipelines>,
     snapshots: VecDeque<Snapshot>,
 }
 
@@ -61,27 +65,51 @@ impl State {
         target: &wgpu::Texture,
         size: (u32, u32),
     ) -> Result<(), String> {
+        let format = target.format();
+        let pipelines = match format {
+            LEGACY_CAPTURE_FORMAT => &mut self.legacy,
+            scene_display::HDR_FORMAT => &mut self.hdr,
+            _ => {
+                return Err("Particle refraction requires an RGBA8 or RGBA16F color target".into());
+            }
+        };
+        let target_usage = wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::RENDER_ATTACHMENT;
         if size.0 == 0
             || size.1 == 0
             || target.width() != size.0
             || target.height() != size.1
+            || target.dimension() != wgpu::TextureDimension::D2
             || target.depth_or_array_layers() != 1
             || target.mip_level_count() != 1
             || target.sample_count() != 1
-            || target.format() != CAPTURE_FORMAT
-            || !target
-                .usage()
-                .contains(wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING)
+            || !target.usage().contains(target_usage)
         {
             return Err(
-                "Particle refraction requires a readable, single-sampled Legacy color target"
-                    .into(),
+                "Particle refraction requires a readable, single-sampled color target".into(),
             );
         }
-        let width = 1 << size.0.min(CAPTURE_AXIS).ilog2();
-        let height = 1 << size.1.min(CAPTURE_AXIS).ilog2();
+        if format == scene_display::HDR_FORMAT {
+            let features = ctx.adapter.get_texture_format_features(format);
+            if !features
+                .allowed_usages
+                .contains(target_usage | wgpu::TextureUsages::COPY_DST)
+                || !features.flags.contains(
+                    wgpu::TextureFormatFeatureFlags::FILTERABLE
+                        | wgpu::TextureFormatFeatureFlags::BLENDABLE,
+                )
+            {
+                return Err(
+                    "GPU does not support filterable, blendable RGBA16F refraction targets".into(),
+                );
+            }
+        }
+        let (width, height) = particle_framebuffer_size(size);
         if let Some(index) = self.snapshots.iter().position(|snapshot| {
-            snapshot.texture.width() == width && snapshot.texture.height() == height
+            snapshot.texture.format() == format
+                && snapshot.texture.width() == width
+                && snapshot.texture.height() == height
         }) {
             let snapshot = self.snapshots.remove(index).unwrap();
             self.snapshots.push_back(snapshot);
@@ -96,12 +124,11 @@ impl State {
         let allocation = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let pipelines = self
-            .pipelines
+        let created = pipelines
             .is_none()
-            .then(|| Pipelines::new(device, globals, material));
-        let active = self.pipelines.as_ref().or(pipelines.as_ref()).unwrap();
-        let snapshot = active.snapshot(device, width, height);
+            .then(|| Pipelines::new(device, globals, material, format));
+        let active = pipelines.as_ref().or(created.as_ref()).unwrap();
+        let snapshot = active.snapshot(device, width, height, format);
         let completion = scene_display::drain(ctx);
         let validation = pollster::block_on(validation.pop());
         let internal = pollster::block_on(internal.pop());
@@ -112,8 +139,8 @@ impl State {
             ));
         }
         completion?;
-        if let Some(pipelines) = pipelines {
-            self.pipelines = Some(pipelines);
+        if created.is_some() {
+            *pipelines = created;
         }
         self.snapshots.push_back(snapshot);
         Ok(())
@@ -124,13 +151,17 @@ impl State {
         device: &wgpu::Device,
         target: &wgpu::Texture,
     ) -> Result<Frame<'_>, String> {
-        let pipelines = self
-            .pipelines
-            .as_ref()
-            .ok_or("Particle refraction pipeline is unavailable")?;
+        let format = target.format();
+        let pipelines = match format {
+            LEGACY_CAPTURE_FORMAT => self.legacy.as_ref(),
+            scene_display::HDR_FORMAT => self.hdr.as_ref(),
+            _ => None,
+        }
+        .ok_or("Particle refraction pipeline is unavailable")?;
         let snapshot = self
             .snapshots
             .back()
+            .filter(|snapshot| snapshot.texture.format() == format)
             .ok_or("Particle refraction snapshot is unavailable")?;
         let blit_source = (snapshot.texture.size() != target.size()).then(|| {
             let view = target.create_view(&Default::default());
@@ -149,6 +180,7 @@ impl Pipelines {
         device: &wgpu::Device,
         globals: &wgpu::BindGroupLayout,
         material: &wgpu::BindGroupLayout,
+        format: wgpu::TextureFormat,
     ) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Particle refraction scene color"),
@@ -237,7 +269,7 @@ impl Pipelines {
                     ..Default::default()
                 },
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: COLOR_FORMAT,
+                    format: format.add_srgb_suffix(),
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::COLOR,
                 })],
@@ -262,7 +294,7 @@ impl Pipelines {
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: CAPTURE_FORMAT,
+                    format,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -295,7 +327,19 @@ impl Pipelines {
         })
     }
 
-    fn snapshot(&self, device: &wgpu::Device, width: u32, height: u32) -> Snapshot {
+    fn snapshot(
+        &self,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> Snapshot {
+        let view_formats = [COLOR_FORMAT];
+        let view_formats = if format == LEGACY_CAPTURE_FORMAT {
+            &view_formats[..]
+        } else {
+            &[]
+        };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Particle refraction color snapshot"),
             size: wgpu::Extent3d {
@@ -306,21 +350,26 @@ impl Pipelines {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: CAPTURE_FORMAT,
+            format,
             usage: wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[COLOR_FORMAT],
+            view_formats,
         });
         let raw_view = texture.create_view(&Default::default());
-        let srgb_view = texture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(COLOR_FORMAT),
-            ..Default::default()
-        });
+        let binding = if format == LEGACY_CAPTURE_FORMAT {
+            let srgb_view = texture.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(COLOR_FORMAT),
+                ..Default::default()
+            });
+            self.binding(device, &srgb_view)
+        } else {
+            self.binding(device, &raw_view)
+        };
         Snapshot {
             texture,
             raw_view,
-            binding: self.binding(device, &srgb_view),
+            binding,
         }
     }
 }

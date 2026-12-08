@@ -38,11 +38,11 @@ scene's exposure setting.
 ### Preview refractive water rings
 
 1. Assign `water_trail_medium`, `water_splash_01_surface2` or `water_splash_02_surface2`.
-2. Set **Display mode** to **Legacy** in **View → Fog preview… → Scene display**.
-3. Click **Apply scene display**. Use **Particle time** to see the rings distort the scene.
+2. Use **Particle time** to see the rings distort the scene.
 
 `water_trail_medium` draws its additive child after the refractive rings.
 `water_splash_01_surface2` emits for the first half-second.
+Rings, fire and embers can share a Legacy or HDR view.
 
 ## Add a second ember point
 
@@ -58,11 +58,11 @@ pose. In CS:S, the target's transmission also depends on player visibility.
 ## Limits
 
 - Up to 64 compatible whole entities per captured choice. Apply rechecks the current manifest and PCF definition before writing any entity.
-- Preview up to 16 visible sources. Other supported water effects include `water_trail_medium_b`, `water_splash_01_surface4`, `water_splash_02_surface4` and `water_splash_02_froth`.
-- Refractive rings require Legacy display. Fire and embers can share the same view.
+- Preview up to 16 visible sources. Other supported water effects include `water_trail_medium_b`, `water_splash_01_surface4`, `water_splash_02_surface4`, `water_splash_02_froth` and `water_splash_leakypipe_silo_froth2`.
 - `fire_medium_burst` and `fire_small_02` use animated, camera-facing sprites. `fire_small_02` includes its `fire_small_flameouts` child. Fire fades near opaque surfaces and is hidden behind them. These effects require GPU support for reading scene depth.
 - `burning_gib_01b` previews its pull toward the emitter and its position oscillation.
-- Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use a default far plane or set `farz` to at least 192 units. Underwater fog is unavailable.
+- Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use the default far plane or set `farz` above 7 units. Underwater fog is unavailable.
+- Soft particles can fade where they touch a sky brush. The editor uses the brush depth at that edge.
 - Fixed parents need unique visible `info_target` names. Preview supports up to 16 parents in a chain. Moving parents and model attachments are unavailable.
 - The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state.
 - Other child graphs, force operators, sprite sheet layouts, in-game lighting and further control points are unavailable.

@@ -170,10 +170,6 @@ impl Asset {
         self.simulation.supports_control_point_one()
     }
 
-    pub fn is_refractive(&self) -> bool {
-        self.appearance.refractive
-    }
-
     pub(crate) fn primary_appearance(&self) -> &Appearance {
         &self.appearance
     }

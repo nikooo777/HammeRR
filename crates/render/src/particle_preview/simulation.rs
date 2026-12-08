@@ -27,11 +27,16 @@ const FIRE_DRAG: f32 = 0.0005;
 const FLAMEOUT_ROTATION_DEGREES: f32 = 25.0;
 const FLAMEOUT_OFFSET_MIN: [f32; 3] = [-4.0, -4.0, 4.0];
 const FLAMEOUT_OFFSET_MAX: [f32; 3] = [4.0, 4.0, 12.0];
-const EMBER_OFFSET_MIN: [f32; 3] = [0.0, 0.0, 24.0];
-const EMBER_OFFSET_MAX: [f32; 3] = [0.0, 0.0, 40.0];
 const EMBER_SPAWN_BIAS: [f32; 3] = [0.5, 0.5, 1.0];
 const EMBER_FORCE_LIMIT: f32 = 150.0;
 const EMBER_DRAG: f32 = 0.01;
+const EMBER_ALPHA_RATE: Bounds = Bounds {
+    min: 5.0,
+    max: 10.0,
+};
+const EMBER_ALPHA_FREQUENCY: Bounds = Bounds { min: 3.0, max: 8.0 };
+const EMBER_ALPHA_MULTIPLIER: f32 = 2.0;
+const EMBER_ALPHA_PHASE: f32 = 0.5;
 const SIMD_LANES: usize = 4;
 const STEPS_PER_SECOND: u32 = 20;
 pub(super) const STEP: f32 = 1.0 / STEPS_PER_SECOND as f32;
@@ -77,6 +82,8 @@ pub(crate) struct Simulation {
     random_rotation: bool,
     random_fades: Option<RandomFades>,
     fire: Option<Fire>,
+    world_offset: Option<WorldOffset>,
+    ember_alpha_oscillation: bool,
 }
 
 #[derive(Debug)]
@@ -86,6 +93,12 @@ struct Fire {
     local_z_speed: Bounds,
     gravity: f32,
     log_drag: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct WorldOffset {
+    min: [f32; 3],
+    max: [f32; 3],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,10 +225,10 @@ struct Particle {
     oscillation: Option<Oscillation>,
 }
 
-#[derive(Debug)]
-struct Oscillation {
-    rate: [f32; 3],
-    frequency: [f32; 3],
+#[derive(Debug, Clone, Copy)]
+enum Oscillation {
+    Position { rate: [f32; 3], frequency: [f32; 3] },
+    Alpha { rate: f32, frequency: f32 },
 }
 
 impl Simulation {
@@ -306,7 +319,7 @@ impl Simulation {
         if is_fire && !matches!(emission, Emission::Continuous(_)) {
             return Err("Fire particle preview requires continuous emission".into());
         }
-        let (lifetime, alpha, radius, position, color, rotation) = if is_embers {
+        let (lifetime, alpha, radius, position, color, rotation, world_offset) = if is_embers {
             let ([color, lifetime, position, radius, offset], []) = operators(
                 program,
                 "initializers",
@@ -319,8 +332,16 @@ impl Simulation {
                 ],
                 [],
             )?;
-            validate_world_offset(offset, EMBER_OFFSET_MIN, EMBER_OFFSET_MAX)?;
-            (lifetime, None, radius, position, Some(color), None)
+            let world_offset = WorldOffset::compile_ember(offset)?;
+            (
+                lifetime,
+                None,
+                radius,
+                position,
+                Some(color),
+                None,
+                Some(world_offset),
+            )
         } else if is_small_fire {
             let extra = if is_small {
                 "Color Random"
@@ -348,11 +369,17 @@ impl Simulation {
             )?;
             sequence.require("sequence_min")?;
             sequence.require("sequence_max")?;
-            let color = if is_small {
-                Some(trailing)
+            let (color, world_offset) = if is_small {
+                (Some(trailing), None)
             } else {
                 validate_world_offset(trailing, FLAMEOUT_OFFSET_MIN, FLAMEOUT_OFFSET_MAX)?;
-                None
+                (
+                    None,
+                    Some(WorldOffset {
+                        min: FLAMEOUT_OFFSET_MIN,
+                        max: FLAMEOUT_OFFSET_MAX,
+                    }),
+                )
             };
             (
                 lifetime,
@@ -361,6 +388,7 @@ impl Simulation {
                 position,
                 color,
                 Some(rotation),
+                world_offset,
             )
         } else if is_fire {
             let ([radius, alpha, rotation, lifetime, position], []) =
@@ -372,6 +400,7 @@ impl Simulation {
                 position,
                 None,
                 Some(rotation),
+                None,
             )
         } else {
             let ([lifetime, alpha, radius, position], [color, rotation]) = operators(
@@ -385,7 +414,15 @@ impl Simulation {
                 ],
                 ["Color Random", "Rotation Random"],
             )?;
-            (lifetime, Some(alpha), radius, position, color, rotation)
+            (
+                lifetime,
+                Some(alpha),
+                radius,
+                position,
+                color,
+                rotation,
+                None,
+            )
         };
         let lifetime_exponent = if is_small {
             SMALL_LIFETIME_EXPONENT
@@ -405,7 +442,7 @@ impl Simulation {
         } else if is_embers {
             Bounds::new(
                 lifetime.float("lifetime_min", 0.5..=0.5, 0.0)?,
-                lifetime.float("lifetime_max", 1.0..=1.0, 0.0)?,
+                lifetime.float("lifetime_max", 1.0..=2.0, 0.0)?,
                 lifetime.label,
             )?
         } else {
@@ -422,7 +459,7 @@ impl Simulation {
                 lifetime.label,
             )?
         };
-        if (is_small_fire || is_gib || is_embers)
+        if (is_small_fire || is_gib)
             && let Emission::Continuous(rate) = emission
         {
             let peak = (rate * lifetime.min.max(lifetime.max)).ceil() as usize + 1;
@@ -486,7 +523,7 @@ impl Simulation {
             }
         }
 
-        let (decay, fade_out, movement, scaling, fade_in) = if is_gib {
+        let (decay, fade_out, movement, scaling, fade_in, ember_alpha_oscillation) = if is_gib {
             let ([movement, decay, oscillation, fade_in, fade_out], []) = operators(
                 program,
                 "operators",
@@ -499,11 +536,11 @@ impl Simulation {
                 ],
                 [],
             )?;
-            Oscillation::validate(&oscillation)?;
+            Oscillation::validate_position(&oscillation)?;
             validate_pull(program)?;
-            (decay, fade_out, movement, None, Some(fade_in))
+            (decay, fade_out, movement, None, Some(fade_in), false)
         } else if is_embers {
-            let ([movement, fade_in, decay, fade_out], []) = operators(
+            let ([movement, fade_in, decay, fade_out], [oscillation]) = operators(
                 program,
                 "operators",
                 [
@@ -512,10 +549,20 @@ impl Simulation {
                     "Lifespan Decay",
                     "Alpha Fade Out Random",
                 ],
-                [],
+                ["Oscillate Scalar"],
             )?;
+            if let Some(oscillation) = &oscillation {
+                Oscillation::validate_alpha(oscillation)?;
+            }
             validate_random_force(program)?;
-            (decay, fade_out, movement, None, Some(fade_in))
+            (
+                decay,
+                fade_out,
+                movement,
+                None,
+                Some(fade_in),
+                oscillation.is_some(),
+            )
         } else if is_fire {
             let ([movement, decay, fade_in, fade_out], []) = operators(
                 program,
@@ -528,7 +575,7 @@ impl Simulation {
                 ],
                 [],
             )?;
-            (decay, fade_out, movement, None, Some(fade_in))
+            (decay, fade_out, movement, None, Some(fade_in), false)
         } else {
             let ([decay, fade_out, movement, scaling], [fade_in]) = operators(
                 program,
@@ -541,7 +588,7 @@ impl Simulation {
                 ],
                 ["Alpha Fade In Random"],
             )?;
-            (decay, fade_out, movement, Some(scaling), fade_in)
+            (decay, fade_out, movement, Some(scaling), fade_in, false)
         };
         let drag = if is_embers {
             EMBER_DRAG
@@ -635,6 +682,8 @@ impl Simulation {
             random_rotation: rotation.is_some(),
             random_fades,
             fire,
+            world_offset,
+            ember_alpha_oscillation,
         })
     }
 
@@ -787,8 +836,8 @@ impl Simulation {
         for particle in &mut state.particles {
             let age = particle.sample.age;
             let life = age * native_math::reciprocal(particle.lifetime);
-            if let Some(oscillation) = &particle.oscillation {
-                oscillation.apply(&mut particle.sample.offset, life, dt);
+            if let Some(Oscillation::Position { rate, frequency }) = particle.oscillation {
+                oscillate_position(&mut particle.sample.offset, life, dt, rate, frequency);
             }
             if let Some(fade) = &particle.fade {
                 let fade_in_age = if absolute_fade_in {
@@ -819,6 +868,13 @@ impl Simulation {
                 let fade = spline(life, 1.0);
                 particle.sample.alpha =
                     (particle.initial_alpha - particle.initial_alpha * fade).max(0.0);
+            }
+            if let Some(Oscillation::Alpha { rate, frequency }) = particle.oscillation
+                && (0.0..1.0).contains(&life)
+            {
+                let phase = frequency * (EMBER_ALPHA_MULTIPLIER * time + EMBER_ALPHA_PHASE);
+                let delta = rate * dt * oscillation_wave(phase);
+                particle.sample.alpha = (particle.sample.alpha + delta).clamp(0.0, 1.0);
             }
             if let Some(scaling) = &self.radius_scale {
                 scaling.apply(particle, life);
@@ -919,12 +975,7 @@ impl Simulation {
             random.skip(1);
         }
         let color = color.unwrap_or_else(|| self.sample_color(random));
-        let offset_bounds = match sprite {
-            Some(SpriteProfile::Flameouts) => Some((FLAMEOUT_OFFSET_MIN, FLAMEOUT_OFFSET_MAX)),
-            Some(SpriteProfile::Embers) => Some((EMBER_OFFSET_MIN, EMBER_OFFSET_MAX)),
-            _ => None,
-        };
-        if let Some((min, max)) = offset_bounds {
+        if let Some(WorldOffset { min, max }) = self.world_offset {
             let delta = random.world_offset(min, max);
             for ((current, previous), delta) in
                 offset.iter_mut().zip(&mut previous_offset).zip(delta)
@@ -952,8 +1003,13 @@ impl Simulation {
                     .at(random.for_operator(sequence, fade_out * OPERATOR_RANDOM_STRIDE)),
             }
         });
-        let oscillation = (sprite == Some(SpriteProfile::BurningGib))
-            .then(|| Oscillation::sample(random, sequence));
+        let oscillation = if sprite == Some(SpriteProfile::BurningGib) {
+            Some(Oscillation::position_sample(random, sequence))
+        } else if self.ember_alpha_oscillation {
+            Some(Oscillation::alpha_sample(random, sequence))
+        } else {
+            None
+        };
         state.particles.push(Particle {
             sample: Sample {
                 offset,
@@ -1023,7 +1079,7 @@ impl Fire {
         )?;
         let (local_z_min, local_z_max) = match profile {
             SpriteProfile::BurningGib => (0.0..=0.0, 0.0..=0.0),
-            SpriteProfile::Embers => (22.0..=22.0, 48.0..=48.0),
+            SpriteProfile::Embers => (12.0..=22.0, 38.0..=48.0),
             _ => (0.0..=30.0, 0.0..=30.0),
         };
         let local_z_speed = Bounds::new(
@@ -1038,7 +1094,7 @@ impl Fire {
                 SpriteProfile::Small => 30.0..=30.0,
                 SpriteProfile::Flameouts => 40.0..=40.0,
                 SpriteProfile::BurningGib => 100.0..=100.0,
-                SpriteProfile::Embers => 10.0..=10.0,
+                SpriteProfile::Embers => 10.0..=40.0,
             },
         )?;
         Ok(Self {
@@ -1048,6 +1104,20 @@ impl Fire {
             gravity,
             log_drag: (1.0 - drag).ln(),
         })
+    }
+}
+
+impl WorldOffset {
+    fn compile_ember(offset: Fields<'_>) -> Result<Self, String> {
+        let z = Bounds::new(
+            offset.vertical("offset min", 24.0..=36.0)?,
+            offset.vertical("offset max", 40.0..=64.0)?,
+            offset.label,
+        )?;
+        let min = [0.0, 0.0, z.min];
+        let max = [0.0, 0.0, z.max];
+        validate_world_offset(offset, min, max)?;
+        Ok(Self { min, max })
     }
 }
 
@@ -1131,7 +1201,7 @@ fn gib_acceleration(offset: [f32; 3], gravity: f32) -> [f32; 3] {
 }
 
 impl Oscillation {
-    fn validate(oscillation: &Fields<'_>) -> Result<(), String> {
+    fn validate_position(oscillation: &Fields<'_>) -> Result<(), String> {
         use Property::{Bool, Float, Int, Vector};
 
         oscillation.validate(
@@ -1175,37 +1245,92 @@ impl Oscillation {
         Ok(())
     }
 
-    fn sample(random: &Random, particle: u32) -> Self {
+    fn validate_alpha(oscillation: &Fields<'_>) -> Result<(), String> {
+        use Property::{Bool, Float, Int};
+
+        oscillation.validate(
+            &[],
+            &[
+                ("oscillation field", Int(7)),
+                ("oscillation rate min", Float(EMBER_ALPHA_RATE.min)),
+                ("oscillation rate max", Float(EMBER_ALPHA_RATE.max)),
+                (
+                    "oscillation frequency min",
+                    Float(EMBER_ALPHA_FREQUENCY.min),
+                ),
+                (
+                    "oscillation frequency max",
+                    Float(EMBER_ALPHA_FREQUENCY.max),
+                ),
+                ("proportional 0/1", Bool(false)),
+                ("start time min", Float(0.0)),
+                ("start time max", Float(0.0)),
+                ("end time min", Float(1.0)),
+                ("end time max", Float(1.0)),
+                ("start/end proportional", Bool(true)),
+                ("oscillation multiplier", Float(EMBER_ALPHA_MULTIPLIER)),
+                ("oscillation start phase", Float(EMBER_ALPHA_PHASE)),
+            ],
+        )?;
+        for key in [
+            "oscillation rate min",
+            "oscillation rate max",
+            "oscillation frequency min",
+            "oscillation frequency max",
+            "proportional 0/1",
+        ] {
+            oscillation.require(key)?;
+        }
+        Ok(())
+    }
+
+    fn position_sample(random: &Random, particle: u32) -> Self {
         let base = 2 * OPERATOR_RANDOM_STRIDE;
         let rate = [3, 7, 9]
             .map(|axis| GIB_OSCILLATION_RATE.at(random.for_operator(particle, base + axis)));
         let frequency = [8, 12, 15]
             .map(|axis| GIB_OSCILLATION_FREQUENCY.at(random.for_operator(particle, base + axis)));
-        Self { rate, frequency }
+        Self::Position { rate, frequency }
     }
 
-    fn apply(&self, offset: &mut [f32; 3], life: f32, dt: f32) {
-        if !(0.0..1.0).contains(&life) {
-            return;
-        }
-        for (axis, current) in offset.iter_mut().enumerate() {
-            let phase =
-                self.frequency[axis] * GIB_OSCILLATION_MULTIPLIER * life + GIB_OSCILLATION_PHASE;
-            let whole_periods = (phase * 0.5).floor() * 2.0;
-            let remainder = phase - whole_periods;
-            let half_period = if remainder >= 1.0 { 1.0 } else { 0.0 };
-            let sine =
-                (whole_periods + half_period + (1.0 - phase)) * (remainder - half_period) * 4.0;
-            let sine = if half_period != 0.0 { -sine } else { sine };
-            let rate = self.rate[axis];
-            let delta = if axis == 2 {
-                sine * rate * dt
-            } else {
-                rate * dt * sine
-            };
-            *current += delta;
+    fn alpha_sample(random: &Random, particle: u32) -> Self {
+        let base = 4 * OPERATOR_RANDOM_STRIDE;
+        Self::Alpha {
+            frequency: EMBER_ALPHA_FREQUENCY.at(random.for_operator(particle, base)),
+            rate: EMBER_ALPHA_RATE.at(random.for_operator(particle, base + 1)),
         }
     }
+}
+
+fn oscillate_position(
+    offset: &mut [f32; 3],
+    life: f32,
+    dt: f32,
+    rate: [f32; 3],
+    frequency: [f32; 3],
+) {
+    if !(0.0..1.0).contains(&life) {
+        return;
+    }
+    for (axis, current) in offset.iter_mut().enumerate() {
+        let phase = frequency[axis] * GIB_OSCILLATION_MULTIPLIER * life + GIB_OSCILLATION_PHASE;
+        let sine = oscillation_wave(phase);
+        let rate = rate[axis];
+        let delta = if axis == 2 {
+            sine * rate * dt
+        } else {
+            rate * dt * sine
+        };
+        *current += delta;
+    }
+}
+
+fn oscillation_wave(phase: f32) -> f32 {
+    let whole_periods = (phase * 0.5).floor() * 2.0;
+    let remainder = phase - whole_periods;
+    let half_period = if remainder >= 1.0 { 1.0 } else { 0.0 };
+    let sine = (whole_periods + half_period + (1.0 - phase)) * (remainder - half_period) * 4.0;
+    if half_period != 0.0 { -sine } else { sine }
 }
 
 impl RadiusScale {
@@ -1285,7 +1410,8 @@ impl Emission {
                     match sprite {
                         Some(SpriteProfile::Small) => 12.0..=12.0,
                         Some(SpriteProfile::Flameouts) => 7.0..=7.0,
-                        Some(SpriteProfile::BurningGib | SpriteProfile::Embers) => 3.0..=3.0,
+                        Some(SpriteProfile::BurningGib) => 3.0..=3.0,
+                        Some(SpriteProfile::Embers) => 3.0..=8.0,
                         _ => 0.0..=MAX_RATE,
                     },
                     100.0,
@@ -1606,7 +1732,7 @@ fn sphere(position: &Fields<'_>, sprite: Option<SpriteProfile>) -> Result<(Bound
         _ => 128.0,
     };
     let (min_range, max_range) = if is_embers {
-        (4.0..=4.0, 8.0..=8.0)
+        (4.0..=32.0, 8.0..=48.0)
     } else {
         (0.0..=max_distance, 0.0..=max_distance)
     };

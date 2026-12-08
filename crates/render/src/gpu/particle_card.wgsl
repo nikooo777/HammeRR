@@ -8,6 +8,8 @@ override source_depth_range: f32;
 const DEPTH_BLEND_SCALE: f32 = 50.0;
 const ALPHA_BYTE_MAX: f32 = 255.0;
 const ADDITIVE_ALPHA_REFERENCE: f32 = 2.0;
+const HDR_ALPHA_TEST_MAX: f32 = 32767.0;
+const HDR_ADDITIVE_ALPHA_REFERENCE: f32 = 257.0;
 
 struct CardOut {
     @builtin(position) position: vec4<f32>,
@@ -58,8 +60,11 @@ fn scene_depth_alpha(reverse_z: f32) -> f32 {
     if reverse_z <= 0.0 {
         return 1.0;
     }
-    // The native LDR scene stores clip Z as normalized eight-bit destination alpha.
+    // Depth feathering reaches full opacity at scene alpha 1 in either format.
     let alpha = saturate(source_depth_alpha(scene_view_depth(reverse_z)));
+    if globals.scene_display.x > 0.5 {
+        return quantizeToF16(alpha);
+    }
     return round(alpha * ALPHA_BYTE_MAX) / ALPHA_BYTE_MAX;
 }
 
@@ -88,7 +93,10 @@ fn fs_main(in: CardOut) -> @location(0) vec4<f32> {
 fn fs_additive(in: CardOut) -> @location(0) vec4<f32> {
     let sampled = textureSample(atlas, atlas_sampler, in.uv0);
     let alpha = sampled.a * (in.opacity * depth_fade(in));
-    if round(alpha * ALPHA_BYTE_MAX) <= ADDITIVE_ALPHA_REFERENCE {
+    let hdr = globals.scene_display.x > 0.5;
+    let scale = select(ALPHA_BYTE_MAX, HDR_ALPHA_TEST_MAX, hdr);
+    let reference = select(ADDITIVE_ALPHA_REFERENCE, HDR_ADDITIVE_ALPHA_REFERENCE, hdr);
+    if round(alpha * scale) <= reference {
         discard;
     }
     return vec4<f32>(sampled.rgb * in.material_factors.y * in.tint, alpha);

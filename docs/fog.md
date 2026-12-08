@@ -45,7 +45,7 @@ fog, lighting, sky or compiled layers, change their channels or clear fog events
 Select and prepare each required source through its own preview controls.
 
 In an active HDR pane, **Scene exposure EV** controls the complete scene:
-authored lighting, baked surfaces and props, compiled details, sky and fog.
+authored lighting, baked surfaces and props, compiled details, sky, fog and particles.
 Fog and translucent surfaces mix in linear color before one exposure and the
 editor's per-channel Reinhard display curve. Editor helpers, icons, grid and
 selection outlines are drawn afterward. Color correction is applied last.

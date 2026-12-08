@@ -28,6 +28,7 @@ impl Pipeline {
         ctx: &GpuContext,
         globals_layout: &wgpu::BindGroupLayout,
         material_layout: &wgpu::BindGroupLayout,
+        hdr: bool,
     ) -> Result<Self, String> {
         let downlevel = ctx.adapter.get_downlevel_capabilities();
         let depth = ctx.adapter.get_texture_format_features(DEPTH_FORMAT);
@@ -72,6 +73,11 @@ impl Pipeline {
             "SpriteCard particles",
             include_str!("particle_card.wgsl"),
         );
+        let format = if hdr {
+            scene_display::HDR_FORMAT
+        } else {
+            COLOR_FORMAT
+        };
         let create_pipeline = |label, entry_point, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -112,7 +118,7 @@ impl Pipeline {
                         ..Default::default()
                     },
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: COLOR_FORMAT,
+                        format,
                         blend: Some(blend),
                         write_mask: wgpu::ColorWrites::COLOR,
                     })],

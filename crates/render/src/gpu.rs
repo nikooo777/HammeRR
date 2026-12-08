@@ -392,7 +392,7 @@ pub struct SceneKey {
 
 impl ViewOptions {
     pub fn particle_surfaces(&self) -> bool {
-        self.surface == SurfaceView::Textured && self.scene_display == crate::SceneDisplay::Legacy
+        self.surface == SurfaceView::Textured
     }
 
     fn particle_view_error(&self, camera: &Camera) -> Option<String> {
@@ -678,6 +678,8 @@ struct ScenePipelines {
     unlit_surface_pipeline: wgpu::RenderPipeline,
     vertex_surface_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
+    translucent_particle_pipeline: wgpu::RenderPipeline,
+    additive_particle_pipeline: wgpu::RenderPipeline,
 }
 
 pub struct Renderer {
@@ -698,8 +700,6 @@ pub struct Renderer {
     icon_sampler: wgpu::Sampler,
     icon_pipeline: wgpu::RenderPipeline,
     additive_icon_pipeline: wgpu::RenderPipeline,
-    translucent_particle_pipeline: wgpu::RenderPipeline,
-    additive_particle_pipeline: wgpu::RenderPipeline,
     icon_bindings: std::collections::HashMap<u64, wgpu::BindGroup>,
     reference_image_bindings: std::collections::HashMap<String, wgpu::BindGroup>,
     line_pipeline: wgpu::RenderPipeline,
@@ -712,6 +712,7 @@ pub struct Renderer {
     particle_bindings: std::collections::HashMap<u64, wgpu::BindGroup>,
     particle_vertices: Option<wgpu::Buffer>,
     particle_card_pipeline: Option<particle_card::Pipeline>,
+    hdr_particle_card_pipeline: Option<particle_card::Pipeline>,
     particle_card_vertices: Option<wgpu::Buffer>,
     material_generation: Option<u64>,
     white: wgpu::Texture,
@@ -987,6 +988,59 @@ impl Renderer {
                 cache: None,
             })
         };
+        let icon_shader = scene_shader(device, "icon shader", include_str!("icons.wgsl"));
+        let icon_pipeline =
+            |label, blend, cull_mode, entry_point, constants: &[(&str, f64)], format| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&layout),
+                    vertex: wgpu::VertexState {
+                        module: &icon_shader,
+                        entry_point: Some("vs_main"),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: size_of::<IconVertex>() as u64,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &wgpu::vertex_attr_array![
+                                0 => Float32x3, 1 => Float32x2, 2 => Float32x2,
+                                3 => Float32, 4 => Unorm8x4
+                            ],
+                        })],
+                    },
+                    primitive: wgpu::PrimitiveState {
+                        front_face: wgpu::FrontFace::Cw,
+                        cull_mode,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: DEPTH_FORMAT,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: Default::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &icon_shader,
+                        entry_point: Some(entry_point),
+                        compilation_options: wgpu::PipelineCompilationOptions {
+                            constants,
+                            ..Default::default()
+                        },
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format,
+                            blend: Some(blend),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+        let particle_fog_constants = [
+            ("source_near", f64::from(crate::scene::water::NATIVE_NEAR)),
+            ("source_far", f64::from(crate::scene::water::NATIVE_FAR)),
+        ];
         let scene_pipelines = |format| {
             let opaque_pipeline = pipeline("opaque", None, true, &layout, &shader, format);
             let sky3d_surface_pipeline = pipeline(
@@ -1131,6 +1185,23 @@ impl Renderer {
                 format,
             );
 
+            let translucent_particle_pipeline = icon_pipeline(
+                "Oriented translucent particles",
+                wgpu::BlendState::ALPHA_BLENDING,
+                Some(wgpu::Face::Back),
+                "fs_translucent_particle",
+                &particle_fog_constants,
+                format,
+            );
+            let additive_particle_pipeline = icon_pipeline(
+                "Oriented additive particles",
+                ADDITIVE_BLEND,
+                None,
+                "fs_additive_particle",
+                &particle_fog_constants,
+                format,
+            );
+
             ScenePipelines {
                 sky3d_pipeline,
                 sky3d_surface_pipeline,
@@ -1143,6 +1214,8 @@ impl Renderer {
                 unlit_surface_pipeline,
                 vertex_surface_pipeline,
                 sky_pipeline,
+                translucent_particle_pipeline,
+                additive_particle_pipeline,
             }
         };
         let legacy_pipelines = scene_pipelines(COLOR_FORMAT);
@@ -1158,71 +1231,13 @@ impl Renderer {
             None => Ok(hdr_pipelines),
         };
 
-        let icon_shader = scene_shader(device, "icon shader", include_str!("icons.wgsl"));
-        let icon_pipeline = |label, blend, cull_mode, entry_point, constants: &[(&str, f64)]| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(label),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &icon_shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<IconVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x2, 3 => Float32, 4 => Unorm8x4],
-                })],
-            },
-            primitive: wgpu::PrimitiveState { front_face: wgpu::FrontFace::Cw, cull_mode, ..Default::default() },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &icon_shader,
-                entry_point: Some(entry_point),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants,
-                    ..Default::default()
-                },
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: COLOR_FORMAT,
-                    blend: Some(blend),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
-        };
-        let particle_fog_constants = [
-            ("source_near", f64::from(crate::scene::water::NATIVE_NEAR)),
-            ("source_far", f64::from(crate::scene::water::NATIVE_FAR)),
-        ];
         let additive_icon_pipeline = icon_pipeline(
             "Authored Additive Sprite guides",
             ADDITIVE_BLEND,
             None,
             "fs_main",
             &[],
-        );
-        let translucent_particle_pipeline = icon_pipeline(
-            "Oriented translucent particles",
-            wgpu::BlendState::ALPHA_BLENDING,
-            Some(wgpu::Face::Back),
-            "fs_translucent_particle",
-            &particle_fog_constants,
-        );
-        let additive_particle_pipeline = icon_pipeline(
-            "Oriented additive particles",
-            ADDITIVE_BLEND,
-            None,
-            "fs_additive_particle",
-            &particle_fog_constants,
+            COLOR_FORMAT,
         );
         let icon_pipeline = icon_pipeline(
             "FGD editor icons",
@@ -1230,6 +1245,7 @@ impl Renderer {
             None,
             "fs_main",
             &[],
+            COLOR_FORMAT,
         );
 
         let line_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1295,8 +1311,6 @@ impl Renderer {
             icon_sampler,
             icon_pipeline,
             additive_icon_pipeline,
-            translucent_particle_pipeline,
-            additive_particle_pipeline,
             icon_bindings: std::collections::HashMap::new(),
             reference_image_bindings: std::collections::HashMap::new(),
             line_pipeline,
@@ -1307,6 +1321,7 @@ impl Renderer {
             particle_bindings: Default::default(),
             particle_vertices: None,
             particle_card_pipeline: None,
+            hdr_particle_card_pipeline: None,
             particle_card_vertices: None,
             material_generation: None,
             white: solid_texture(ctx, [255, 255, 255, 255]),
@@ -2247,7 +2262,6 @@ impl Renderer {
         if hdr {
             self.hdr_pipelines.as_ref().map_err(Clone::clone)?;
             self.targets.admit_frame(ctx, size)?;
-            scene.radiance_bounds.validate_frame(options, camera)?;
             if scene.detail_hdr_required
                 && let Some(error) = &scene.detail_hdr_gpu_error
             {
@@ -2268,8 +2282,7 @@ impl Renderer {
                 );
             }
         }
-        let show_particles = !hdr
-            && options.particle_preview != crate::particle_preview::Scope::Off
+        let show_particles = options.particle_preview != crate::particle_preview::Scope::Off
             && options.particle_surfaces()
             && options.particle_view_error(camera).is_none();
         let allocation = ctx.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -2287,20 +2300,41 @@ impl Renderer {
         } else {
             Vec::new()
         };
+        if hdr {
+            let additive_reserve = particle_draws
+                .iter()
+                .filter(|draw| {
+                    matches!(
+                        draw.pipeline,
+                        particles::Pipeline::Unlit(crate::icons::Blend::Additive)
+                            | particles::Pipeline::SpriteCard(crate::icons::Blend::Additive)
+                    )
+                })
+                .map(|draw| f64::from((draw.vertices.end - draw.vertices.start) / 6))
+                .sum();
+            scene
+                .radiance_bounds
+                .validate_frame(options, camera, additive_reserve)?;
+        }
         let has_cards = particle_draws
             .iter()
             .any(|draw| matches!(draw.pipeline, particles::Pipeline::SpriteCard(_)));
-        if has_cards && self.particle_card_pipeline.is_none() {
-            self.particle_card_pipeline = Some(particle_card::Pipeline::new(
+        let card_pipeline = if hdr {
+            &mut self.hdr_particle_card_pipeline
+        } else {
+            &mut self.particle_card_pipeline
+        };
+        if has_cards && card_pipeline.is_none() {
+            *card_pipeline = Some(particle_card::Pipeline::new(
                 ctx,
                 &self.globals_layout,
                 &self.material_layout,
+                hdr,
             )?);
         }
         let depth = self.targets.depth(ctx, size, has_cards)?;
         let card_depth = if has_cards {
-            let pipeline = self
-                .particle_card_pipeline
+            let pipeline = card_pipeline
                 .as_ref()
                 .ok_or("SpriteCard pipeline is unavailable")?;
             Some(pipeline.depth_binding(&ctx.device, &depth))
@@ -2481,16 +2515,31 @@ impl Renderer {
                 hdr.then_some(false),
                 water_draw.as_ref(),
             );
-            if !hdr && card_depth.is_none() {
-                self.draw_particles(&mut pass, &particle_draws, None)?;
-                self.draw_overlays(&mut pass, scene, camera, options, overlay.len(), grid_count);
+            if card_depth.is_none() {
+                self.draw_particles(&mut pass, &particle_draws, pipelines, None)?;
+                if !hdr {
+                    self.draw_overlays(
+                        &mut pass,
+                        scene,
+                        camera,
+                        options,
+                        overlay.len(),
+                        grid_count,
+                    );
+                }
             }
         }
         if let Some(card_depth) = &card_depth {
+            let card_pipeline = if hdr {
+                self.hdr_particle_card_pipeline.as_ref()
+            } else {
+                self.particle_card_pipeline.as_ref()
+            }
+            .ok_or("SpriteCard pipeline is unavailable")?;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("SpriteCard and editor overlays"),
+                label: Some("Particles with read-only scene depth"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
+                    view: scene_target,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -2506,8 +2555,15 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_bind_group(0, &scene.globals_binding, &[]);
-            self.draw_particles(&mut pass, &particle_draws, Some(card_depth))?;
-            self.draw_overlays(&mut pass, scene, camera, options, overlay.len(), grid_count);
+            self.draw_particles(
+                &mut pass,
+                &particle_draws,
+                pipelines,
+                Some((card_pipeline, card_depth)),
+            )?;
+            if !hdr {
+                self.draw_overlays(&mut pass, scene, camera, options, overlay.len(), grid_count);
+            }
         }
         if hdr && sky3d_error.is_none() {
             self.targets.present(
@@ -2889,27 +2945,22 @@ impl Renderer {
         &'pass self,
         pass: &mut wgpu::RenderPass<'pass>,
         draws: &[particles::Draw<'pass>],
-        card_depth: Option<&'pass wgpu::BindGroup>,
+        pipelines: &'pass ScenePipelines,
+        card: Option<(&'pass particle_card::Pipeline, &'pass wgpu::BindGroup)>,
     ) -> Result<(), String> {
         for draw in draws {
             let (pipeline, vertices) = match draw.pipeline {
                 particles::Pipeline::Unlit(blend) => (
                     match blend {
-                        crate::icons::Blend::Alpha => &self.translucent_particle_pipeline,
-                        crate::icons::Blend::Additive => &self.additive_particle_pipeline,
+                        crate::icons::Blend::Alpha => &pipelines.translucent_particle_pipeline,
+                        crate::icons::Blend::Additive => &pipelines.additive_particle_pipeline,
                     },
                     self.particle_vertices.as_ref(),
                 ),
                 particles::Pipeline::SpriteCard(blend) => {
-                    let pipeline = self
-                        .particle_card_pipeline
-                        .as_ref()
-                        .ok_or("SpriteCard pipeline is unavailable")?;
-                    pass.set_bind_group(
-                        2,
-                        card_depth.ok_or("SpriteCard depth is unavailable")?,
-                        &[],
-                    );
+                    let (pipeline, depth) =
+                        card.ok_or("SpriteCard pipeline or depth is unavailable")?;
+                    pass.set_bind_group(2, depth, &[]);
                     (pipeline.render(blend), self.particle_card_vertices.as_ref())
                 }
             };

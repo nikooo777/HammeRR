@@ -18,7 +18,7 @@ Use **Reload particles** after changing assets. Reopen the browser afterward.
 
 ## Preview in the viewport
 
-1. Choose **Perspective** and **Textured**. Use **Legacy** [display mode](fog.md#use-hdr-scene-display).
+1. Choose **Perspective** and **Textured**.
 2. Open **Overlays**. Under **Particles**, choose **Selected** or **All**.
 3. Move the **Particle time** slider or enter a value from 0 to 20 seconds.
 4. Choose **Off** to hide the preview.
@@ -30,11 +30,15 @@ launch direction. Gravity stays aligned with the map.
 Set **Parent** to a unique fixed `info_target` to preview an attached source
 at its authored world pose.
 
+In [HDR scene display](fog.md#use-hdr-scene-display), particles share the
+scene's exposure setting.
+
 ![A ripple ring and a patch of froth in a lit basin](images/particle-preview.jpg)
 
 ## Add a second ember point
 
-1. Assign `env_embers_tiny` to an `info_particle_system`.
+1. Assign `env_embers_tiny`, `env_embers_small`, `env_embers_medium` or
+   `env_embers_large` to an `info_particle_system`.
 2. Place an `info_target`. Set **Name** and enable **Transmit to client**.
 3. Set the particle source's **Control Point 1** to that name.
 4. Use **Particle time** to see embers spawn around the source and target.

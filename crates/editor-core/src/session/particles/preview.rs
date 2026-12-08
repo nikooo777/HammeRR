@@ -177,7 +177,7 @@ pub(crate) fn targets(
         return Ok(Vec::new());
     }
     if !view.particle_surfaces() {
-        return Err("Particle preview requires Legacy Textured view".into());
+        return Err("Particle preview requires a Textured view".into());
     }
     let mut targets = Vec::new();
     let mut fixed_targets = None;

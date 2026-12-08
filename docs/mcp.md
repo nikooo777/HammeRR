@@ -653,8 +653,8 @@ See [Water and slime](water.md#preview-water-reflections-and-refraction).
 
 ## Preview particles
 
-1. Use a Perspective camera in Legacy Textured view. Dry controller fog works
-   with the default far plane or an authored `farz` of at least 192 units.
+1. Use a Perspective camera in Textured view. Legacy and HDR display both work.
+   Dry controller fog accepts the default far plane or `farz` of at least 192 units.
 2. Set `particle_preview` to `selected` or `all` and `particle_time` to a time
    from 0 to 20 seconds. Use `set_view` for the shared view or `render_view`
    for temporary overrides. `get_view` returns the shared settings.
@@ -665,8 +665,9 @@ Set `particle_preview` to `off` to hide the preview. See [Particle effects](part
 Use `set_entity_properties` with `set: {"angles": "90 0 0"}` to pitch the
 launch direction of a supported fire emitter. Set `parentname` to a unique
 fixed `info_target` to preview the emitter at its authored world pose.
-For `env_embers_tiny`, set `cpoint1` to a unique `info_target` whose
-`spawnflags` is `1` to add a fixed spawn point.
+For `env_embers_tiny`, `env_embers_small`, `env_embers_medium` or
+`env_embers_large`, set `cpoint1` to a unique `info_target` with `spawnflags: "1"`
+to add a fixed spawn point.
 
 ## Preview normal maps
 

@@ -25,7 +25,7 @@ struct Bounds {
     authored: Result<AuthoredBounds, String>,
     authored_active: bool,
     sky: Option<(crate::sky::Channel, Result<[f64; 3], String>)>,
-    miniature: Option<Result<(), String>>,
+    miniature: Option<Result<[f64; 3], String>>,
 }
 
 #[derive(Debug)]
@@ -69,11 +69,24 @@ impl SourceRadianceBounds {
         }
     }
 
-    pub fn validate_frame(&self, options: &ViewOptions, camera: &Camera) -> Result<(), String> {
+    pub fn validate_frame(
+        &self,
+        options: &ViewOptions,
+        camera: &Camera,
+        additive_reserve: f64,
+    ) -> Result<(), String> {
         let resolved = options.scene_display.resolve(camera, options.surface)?;
+        let maximum_reserve = crate::particle_preview::MAX_QUADS as f64;
+        if !(0.0..=maximum_reserve).contains(&additive_reserve) {
+            return Err(format!(
+                "HDR additive particle radiance reserve must be finite and within 0..{maximum_reserve}"
+            ));
+        }
         if !resolved.active {
             return Ok(());
         }
+        let radiance_limit = MAX_HDR_RADIANCE - additive_reserve;
+        let admit = |producer, bound| admit(producer, bound, radiance_limit);
         let bounds = self.source.as_ref().map_err(Clone::clone)?;
         bounds.compiled_details.as_ref().map_err(Clone::clone)?;
         let mut needs_authored = false;
@@ -159,12 +172,13 @@ impl SourceRadianceBounds {
             admit("Sky background", *bound.as_ref().map_err(Clone::clone)?)?;
         }
         if needs_miniature {
-            bounds
+            let bound = bounds
                 .miniature
                 .as_ref()
                 .ok_or("HDR scene requires the requested 3D sky assets to be ready")?
                 .as_ref()
                 .map_err(Clone::clone)?;
+            admit("3D sky miniature", *bound)?;
         }
         if let Some(fog) = crate::fog::for_color(options.fog, camera, options.surface) {
             admit(
@@ -249,13 +263,13 @@ impl Bounds {
     }
 }
 
-fn admit(producer: &str, bound: [f64; 3]) -> Result<(), String> {
+fn admit(producer: &str, bound: [f64; 3], limit: f64) -> Result<(), String> {
     if bound
         .into_iter()
-        .any(|value| !value.is_finite() || !(0.0..=MAX_HDR_RADIANCE).contains(&value))
+        .any(|value| !(0.0..=limit).contains(&value))
     {
         return Err(format!(
-            "{producer} exceeds finite RGBA16Float scene radiance 0..{MAX_HDR_RADIANCE}: {bound:?}"
+            "{producer} exceeds finite RGBA16Float scene radiance 0..{limit}: {bound:?}"
         ));
     }
     Ok(())
@@ -734,11 +748,12 @@ fn sky_bound(sky: &crate::sky::Skybox) -> Result<[f64; 3], String> {
     Ok(bound)
 }
 
-fn miniature_bound(scene: &crate::sky3d::Scene) -> Result<(), String> {
+fn miniature_bound(scene: &crate::sky3d::Scene) -> Result<[f64; 3], String> {
     scene.camera.validate()?;
     scene.fog.validate()?;
     for vertex in &scene.vertices {
         validate_vertex(vertex)?;
     }
-    Ok(())
+    // The miniature shader shades LDR texels, blends in LDR fog and composes with alpha-over.
+    Ok([COMPOSITION_HEADROOM; 3])
 }

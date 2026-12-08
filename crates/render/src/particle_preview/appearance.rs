@@ -5,13 +5,26 @@ use source_formats::vtf::{ImageFormat, ParticleSheet, Vtf};
 
 use crate::icons::Blend;
 use crate::materials::{MaterialInfo, validate_static_color_texture};
+use crate::normal_maps::validate_static_texture;
+
+use super::REFRACT_AMOUNT;
 
 const MAX_PATH_BYTES: usize = 256;
 const REQUIRED_FLAGS: [&str; 3] = ["$vertexcolor", "$vertexalpha", "$translucent"];
 const ADDITIVE_FLAGS: [&str; 2] = ["$additive", "$nocull"];
+const REFRACT_FLAGS: [&str; 4] = [
+    "$forcerefract",
+    "$bluramount",
+    "$nofog",
+    "$vertexcolormodulate",
+];
+const REFRACT_AXIS: u32 = 128;
 const VTF_SRGB: u32 = 0x0040;
+const VTF_NORMAL: u32 = 0x0080;
+const VTF_NOLOD: u32 = 0x0200;
 const VTF_EIGHT_BIT_ALPHA: u32 = 0x2000;
-const DIRECT_MATERIAL_REQUIRED: &str = "Requires one direct UnlitGeneric or SpriteCard block";
+const DIRECT_MATERIAL_REQUIRED: &str =
+    "Requires one direct UnlitGeneric, SpriteCard or Refract block";
 
 #[derive(Clone, Copy)]
 pub(super) enum CardTexture<'a> {
@@ -40,6 +53,7 @@ pub(crate) struct Appearance {
     pub(crate) blend: Blend,
     pub(crate) clamp_edges: bool,
     pub(crate) sprite_card: Option<SpriteCard>,
+    pub(crate) refractive: bool,
 }
 
 impl Appearance {
@@ -61,9 +75,17 @@ impl Appearance {
             .map_err(|error| format!("Particle material {material_source}: {error}"))?;
         let (material, blend) = parse_material(text, profile.as_ref())
             .map_err(|error| format!("Particle material {material_source}: {error}"))?;
-        let texture_name = material.get("$basetexture").unwrap_or_default();
+        let refractive = material.shader == "refract";
+        let texture_key = if refractive {
+            "$normalmap"
+        } else {
+            "$basetexture"
+        };
+        let texture_name = material
+            .get(texture_key)
+            .ok_or_else(|| format!("Particle material {material_source} requires {texture_key}"))?;
         let texture_name = bounded_asset_name(texture_name).map_err(|error| {
-            format!("Particle material {material_source} $basetexture: {error}")
+            format!("Particle material {material_source} {texture_key}: {error}")
         })?;
         let texture_path = texture_path(&texture_name);
         if texture_path
@@ -98,15 +120,19 @@ impl Appearance {
                 (crate::icons::MAX_AXIS, None)
             }
         };
-        let clamp_edges =
+        let sampling = if refractive {
+            validate_refract_texture(&texture).map(|()| false)
+        } else {
             validate_static_color_texture(&texture, maximum_axis, sprite_card.is_none())
-                .and_then(|clamp_edges| {
-                    texture
-                        .validate_native_mips()
-                        .map(|()| clamp_edges)
-                        .map_err(|error| error.to_string())
-                })
-                .map_err(|error| format!("Particle texture {texture_source}: {error}"))?;
+        };
+        let clamp_edges = sampling
+            .and_then(|clamp_edges| {
+                texture
+                    .validate_native_mips()
+                    .map(|()| clamp_edges)
+                    .map_err(|error| error.to_string())
+            })
+            .map_err(|error| format!("Particle texture {texture_source}: {error}"))?;
         Ok(Self {
             material: MaterialInfo::from_resolved(
                 &path,
@@ -118,6 +144,7 @@ impl Appearance {
             blend,
             clamp_edges,
             sprite_card,
+            refractive,
         })
     }
 }
@@ -135,12 +162,18 @@ fn parse_material(
     let shader = root.key.to_ascii_lowercase();
     let children = root
         .children()
-        .filter(|_| matches!(shader.as_str(), "unlitgeneric" | "spritecard"))
+        .filter(|_| matches!(shader.as_str(), "unlitgeneric" | "spritecard" | "refract"))
         .ok_or(DIRECT_MATERIAL_REQUIRED)?;
     let sprite_card = shader == "spritecard";
     if sprite_card != profile.is_some() {
         return Err("Particle renderer and mounted material use different sprite profiles".into());
     }
+    let refractive = shader == "refract";
+    let texture_key = if refractive {
+        "$normalmap"
+    } else {
+        "$basetexture"
+    };
     let mut params = Vec::with_capacity(children.len());
     for node in children {
         let key = node.key.to_ascii_lowercase();
@@ -155,13 +188,19 @@ fn parse_material(
             Some(CardTexture::StaticAdditive) => {
                 value == "1" && (REQUIRED_FLAGS.contains(&key.as_str()) || key == "$additive")
             }
+            None if refractive => {
+                key == "$refractamount"
+                    || value == "1"
+                        && (REQUIRED_FLAGS.contains(&key.as_str())
+                            || REFRACT_FLAGS.contains(&key.as_str()))
+            }
             None => {
                 value == "1"
                     && (REQUIRED_FLAGS.contains(&key.as_str())
                         || ADDITIVE_FLAGS.contains(&key.as_str()))
             }
         };
-        if key != "$basetexture" && !supported {
+        if key != texture_key && !supported {
             return Err(format!(
                 "Unsupported particle material parameter {}",
                 key.chars().take(128).collect::<String>()
@@ -179,10 +218,45 @@ fn parse_material(
     };
     let blend = if let Some(profile) = profile {
         profile.validate_material(&material)?
+    } else if refractive {
+        validate_refract_material(&material)?;
+        Blend::Alpha
     } else {
         unlit_blend(&material)?
     };
     Ok((material, blend))
+}
+
+fn validate_refract_material(material: &Material) -> Result<(), String> {
+    let amount = material
+        .get("$refractamount")
+        .and_then(|value| value.parse::<f32>().ok());
+    if material.get("$normalmap").is_none()
+        || amount != Some(REFRACT_AMOUNT)
+        || REQUIRED_FLAGS
+            .iter()
+            .chain(REFRACT_FLAGS.iter())
+            .any(|key| material.get(key).is_none())
+    {
+        return Err(format!(
+            "Refract requires $normalmap, $refractamount {REFRACT_AMOUNT} and explicit 1 for $vertexcolor, $vertexalpha, $translucent, $forcerefract, $bluramount, $nofog and $vertexcolormodulate"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_refract_texture(texture: &Vtf) -> Result<(), String> {
+    validate_static_texture(texture, REFRACT_AXIS)?;
+    if [texture.width, texture.height] != [REFRACT_AXIS; 2]
+        || texture.format != ImageFormat::Bgra8888
+        || texture.flags != (VTF_NORMAL | VTF_NOLOD | VTF_EIGHT_BIT_ALPHA)
+        || texture.first_frame != 0
+    {
+        return Err(format!(
+            "Refract requires a {REFRACT_AXIS}×{REFRACT_AXIS} linear BGRA8888 normal with eight-bit alpha, NOLOD and repeat sampling"
+        ));
+    }
+    Ok(())
 }
 
 fn unlit_blend(material: &Material) -> Result<Blend, String> {

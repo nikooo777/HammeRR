@@ -17,6 +17,7 @@ mod detail_radiance;
 mod environment;
 mod miniature;
 mod particle_card;
+mod particle_refract;
 mod particles;
 mod scene_display;
 mod water;
@@ -387,7 +388,7 @@ pub struct SceneKey {
     preview_tool_textures: bool,
     additive_sprite_guides: bool,
     instance_contents: bool,
-    particles: (crate::particle_preview::Scope, bool),
+    particles: (crate::particle_preview::Scope, bool, bool),
 }
 
 impl ViewOptions {
@@ -453,7 +454,11 @@ impl ViewOptions {
             rope_preview_serial: 0,
             particle_preview_serial: 0,
             particles: if self.particle_preview != crate::particle_preview::Scope::Off {
-                (self.particle_preview, self.particle_surfaces())
+                (
+                    self.particle_preview,
+                    self.particle_surfaces(),
+                    self.particle_surfaces() && self.scene_display == crate::SceneDisplay::Legacy,
+                )
             } else {
                 Default::default()
             },
@@ -698,22 +703,25 @@ pub struct Renderer {
     material_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     icon_sampler: wgpu::Sampler,
+    refract_normal_sampler: wgpu::Sampler,
     icon_pipeline: wgpu::RenderPipeline,
     additive_icon_pipeline: wgpu::RenderPipeline,
     icon_bindings: std::collections::HashMap<u64, wgpu::BindGroup>,
     reference_image_bindings: std::collections::HashMap<String, wgpu::BindGroup>,
     line_pipeline: wgpu::RenderPipeline,
+    depth_grid_pipeline: wgpu::RenderPipeline,
     sky_layout: wgpu::BindGroupLayout,
     sky_sampler: wgpu::Sampler,
     skyboxes:
         std::collections::HashMap<(String, crate::sky::Channel, u64), Option<wgpu::BindGroup>>,
     /// Bind groups by [`MaterialId`], uploaded on first use.
     materials: Vec<Option<MaterialBinding>>,
-    particle_bindings: std::collections::HashMap<u64, wgpu::BindGroup>,
+    particle_bindings: std::collections::HashMap<(u64, bool), wgpu::BindGroup>,
     particle_vertices: Option<wgpu::Buffer>,
     particle_card_pipeline: Option<particle_card::Pipeline>,
     hdr_particle_card_pipeline: Option<particle_card::Pipeline>,
     particle_card_vertices: Option<wgpu::Buffer>,
+    particle_refract: particle_refract::State,
     material_generation: Option<u64>,
     white: wgpu::Texture,
     black_cube: wgpu::TextureView,
@@ -863,6 +871,15 @@ impl Renderer {
             label: Some("FGD icon image edges"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let refract_normal_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Particle refraction normal map"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
@@ -1253,7 +1270,7 @@ impl Renderer {
             bind_group_layouts: &[Some(&globals_layout)],
             immediate_size: 0,
         });
-        let line_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let mut line_descriptor = wgpu::RenderPipelineDescriptor {
             label: Some("lines"),
             layout: Some(&line_layout),
             vertex: wgpu::VertexState {
@@ -1291,7 +1308,15 @@ impl Renderer {
             }),
             multiview_mask: None,
             cache: None,
-        });
+        };
+        let line_pipeline = device.create_render_pipeline(&line_descriptor);
+        line_descriptor.label = Some("Depth-tested perspective grid");
+        line_descriptor
+            .depth_stencil
+            .as_mut()
+            .unwrap()
+            .depth_compare = Some(wgpu::CompareFunction::GreaterEqual);
+        let depth_grid_pipeline = device.create_render_pipeline(&line_descriptor);
 
         Self {
             baked_faces,
@@ -1309,11 +1334,13 @@ impl Renderer {
             material_layout,
             sampler,
             icon_sampler,
+            refract_normal_sampler,
             icon_pipeline,
             additive_icon_pipeline,
             icon_bindings: std::collections::HashMap::new(),
             reference_image_bindings: std::collections::HashMap::new(),
             line_pipeline,
+            depth_grid_pipeline,
             sky_layout,
             sky_sampler,
             skyboxes: std::collections::HashMap::new(),
@@ -1323,6 +1350,7 @@ impl Renderer {
             particle_card_pipeline: None,
             hdr_particle_card_pipeline: None,
             particle_card_vertices: None,
+            particle_refract: Default::default(),
             material_generation: None,
             white: solid_texture(ctx, [255, 255, 255, 255]),
             black_cube: environment::empty(ctx),
@@ -1644,39 +1672,23 @@ impl Renderer {
             });
         }
         self.particle_bindings
-            .retain(|id, _| mesh.particles.iter().any(|emitter| emitter.asset.id == *id));
+            .retain(|(id, _), _| mesh.particles.iter().any(|emitter| emitter.asset.id == *id));
         let mut particles = Vec::with_capacity(mesh.particles.len());
         for emitter in &mesh.particles {
-            let binding = if let Some(binding) = self.particle_bindings.get(&emitter.asset.id) {
-                binding.clone()
-            } else {
-                let material = emitter.asset.material();
-                let texture = material
-                    .base
-                    .as_ref()
-                    .and_then(|texture| upload_vtf(ctx, texture))
-                    .ok_or_else(|| {
-                        format!("Could not upload particle material {}", material.name)
-                    })?;
-                let binding = self.material_bind_group_with_base(
-                    ctx,
-                    material,
-                    false,
-                    if emitter.asset.clamp_edges() {
-                        &self.icon_sampler
-                    } else {
-                        &self.sampler
-                    },
-                    texture.into(),
-                    None,
-                )?;
-                self.particle_bindings
-                    .insert(emitter.asset.id, binding.clone());
-                binding
-            };
             particles.push(particles::Emitter {
                 source: emitter.clone(),
-                binding,
+                binding: self.particle_binding(
+                    ctx,
+                    (emitter.asset.id, false),
+                    emitter.asset.primary_appearance(),
+                )?,
+                child_binding: emitter
+                    .asset
+                    .child_appearance()
+                    .map(|appearance| {
+                        self.particle_binding(ctx, (emitter.asset.id, true), appearance)
+                    })
+                    .transpose()?,
             });
         }
         let icons = (!icon_vertices.is_empty()).then(|| {
@@ -2024,6 +2036,40 @@ impl Renderer {
         self.material_bind_group_with_base(ctx, info, editor, sampler, base.into(), None)
     }
 
+    fn particle_binding(
+        &mut self,
+        ctx: &GpuContext,
+        key: (u64, bool),
+        appearance: &crate::particle_preview::Appearance,
+    ) -> Result<wgpu::BindGroup, String> {
+        if let Some(binding) = self.particle_bindings.get(&key) {
+            return Ok(binding.clone());
+        }
+        let material = &appearance.material;
+        let texture = material
+            .base
+            .as_ref()
+            .and_then(|texture| upload_vtf_color_space(ctx, texture, !appearance.refractive))
+            .ok_or_else(|| format!("Could not upload particle material {}", material.name))?;
+        let sampler = if appearance.refractive {
+            &self.refract_normal_sampler
+        } else if appearance.clamp_edges {
+            &self.icon_sampler
+        } else {
+            &self.sampler
+        };
+        let binding = self.material_bind_group_with_base(
+            ctx,
+            material,
+            false,
+            sampler,
+            texture.into(),
+            None,
+        )?;
+        self.particle_bindings.insert(key, binding.clone());
+        Ok(binding)
+    }
+
     fn material_bind_group_with_base(
         &self,
         ctx: &GpuContext,
@@ -2319,6 +2365,26 @@ impl Renderer {
         let has_cards = particle_draws
             .iter()
             .any(|draw| matches!(draw.pipeline, particles::Pipeline::SpriteCard(_)));
+        let first_refract = particle_draws
+            .iter()
+            .position(|draw| draw.pipeline == particles::Pipeline::Refract);
+        if first_refract.is_some() {
+            if hdr {
+                return Err(
+                    "Particle refraction requires a Legacy Perspective Textured view".into(),
+                );
+            }
+            if has_cards {
+                return Err("Particle refraction and depth-blended SpriteCards cannot share a viewport frame".into());
+            }
+            self.particle_refract.prepare(
+                ctx,
+                &self.globals_layout,
+                &self.material_layout,
+                target.texture(),
+                size,
+            )?;
+        }
         let card_pipeline = if hdr {
             &mut self.hdr_particle_card_pipeline
         } else {
@@ -2486,7 +2552,7 @@ impl Renderer {
                     view: &depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0.0),
-                        store: if hdr || card_depth.is_some() {
+                        store: if hdr || card_depth.is_some() || first_refract.is_some() {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -2499,7 +2565,7 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &scene.globals_binding, &[]);
-            if grid_count > 0 && !hdr {
+            if grid_count > 0 && !hdr && first_refract.is_none() {
                 pass.set_pipeline(&self.line_pipeline);
                 pass.set_vertex_buffer(0, self.overlay.slice(..));
                 pass.draw(0..grid_count as u32, 0..1);
@@ -2516,8 +2582,65 @@ impl Renderer {
                 water_draw.as_ref(),
             );
             if card_depth.is_none() {
-                self.draw_particles(&mut pass, &particle_draws, pipelines, None)?;
-                if !hdr {
+                let end = first_refract.unwrap_or(particle_draws.len());
+                self.draw_particles(&mut pass, &particle_draws[..end], pipelines, None)?;
+                if !hdr && first_refract.is_none() {
+                    self.draw_overlays(
+                        &mut pass,
+                        scene,
+                        camera,
+                        options,
+                        overlay.len(),
+                        grid_count,
+                    );
+                }
+            }
+        }
+        if let Some(first_refract) = first_refract {
+            let target_texture = scene_target.texture();
+            let frame = self.particle_refract.frame(&ctx.device, target_texture)?;
+            let vertices = self
+                .particle_vertices
+                .as_ref()
+                .ok_or("Particle vertices are unavailable")?;
+            let mut remaining = &particle_draws[first_refract..];
+            while let Some((refract, following)) = remaining.split_first() {
+                let next = following
+                    .iter()
+                    .position(|draw| draw.pipeline == particles::Pipeline::Refract)
+                    .unwrap_or(following.len());
+                remaining = &following[next..];
+                frame.capture(&mut encoder, target_texture);
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Refractive particle collection"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: scene_target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                pass.set_bind_group(0, &scene.globals_binding, &[]);
+                frame.draw(&mut pass, vertices, refract);
+                self.draw_particles(&mut pass, &following[..next], pipelines, None)?;
+                if remaining.is_empty() {
+                    if grid_count > 0 {
+                        pass.set_pipeline(&self.depth_grid_pipeline);
+                        pass.set_vertex_buffer(0, self.overlay.slice(..));
+                        pass.draw(0..grid_count as u32, 0..1);
+                    }
                     self.draw_overlays(
                         &mut pass,
                         scene,
@@ -2962,6 +3085,11 @@ impl Renderer {
                         card.ok_or("SpriteCard pipeline or depth is unavailable")?;
                     pass.set_bind_group(2, depth, &[]);
                     (pipeline.render(blend), self.particle_card_vertices.as_ref())
+                }
+                particles::Pipeline::Refract => {
+                    return Err(
+                        "Particle refraction requires a current scene color snapshot".into(),
+                    );
                 }
             };
             let vertices = vertices.ok_or("Particle vertices are unavailable")?;

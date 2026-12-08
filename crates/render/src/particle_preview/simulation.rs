@@ -460,15 +460,12 @@ impl Simulation {
             )?
         };
         if (is_small_fire || is_gib)
-            && let Emission::Continuous(rate) = emission
+            && capacity.min(MAX_PARTICLES) < emission.pre_decay_peak(lifetime)
         {
-            let peak = (rate * lifetime.min.max(lifetime.max)).ceil() as usize + 1;
-            if capacity.min(MAX_PARTICLES) < peak {
-                return Err(format!(
-                    "{} exceeds the active particle preview budget",
-                    definition.label
-                ));
-            }
+            return Err(format!(
+                "{} exceeds the active particle preview budget",
+                definition.label
+            ));
         }
         let alpha = if let Some(alpha) = alpha {
             alpha.validate(
@@ -689,6 +686,11 @@ impl Simulation {
 
     pub(crate) fn material(&self) -> &str {
         &self.material
+    }
+
+    pub(super) fn maximum_live_particles(&self) -> usize {
+        self.capacity
+            .min(self.emission.pre_decay_peak(self.lifetime))
     }
 
     pub(crate) fn max_draw_distance_squared(&self) -> f32 {
@@ -1372,6 +1374,13 @@ impl RadiusScale {
 }
 
 impl Emission {
+    fn pre_decay_peak(self, lifetime: Bounds) -> usize {
+        match self {
+            Self::Continuous(rate) => (rate * lifetime.min.max(lifetime.max)).ceil() as usize + 1,
+            Self::Instantaneous => 1,
+        }
+    }
+
     fn compile(program: &Program, sprite: Option<SpriteProfile>) -> Result<Self, String> {
         use Property::{Bool, Float, Int};
 

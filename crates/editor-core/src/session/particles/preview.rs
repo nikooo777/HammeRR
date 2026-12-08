@@ -281,6 +281,7 @@ impl Session {
         &mut self,
         mesh: &mut SceneMesh,
         targets: Result<Vec<Target>, String>,
+        display: render::SceneDisplay,
     ) {
         let targets = match targets {
             Ok(targets) => targets,
@@ -296,6 +297,9 @@ impl Session {
             let emitter = source.and_then(|source| {
                 self.particle_preview_asset(&source.effect)
                     .and_then(|asset| {
+                        if asset.is_refractive() && display != render::SceneDisplay::Legacy {
+                            return Err("Refract particle preview requires Legacy display".into());
+                        }
                         if source.control_point_one.is_some() && !asset.supports_control_point_one()
                         {
                             return Err(

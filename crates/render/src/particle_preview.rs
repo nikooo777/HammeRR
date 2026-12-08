@@ -9,6 +9,7 @@ use source_formats::vtf::{PARTICLE_SHEET_SAMPLE_COUNT, SheetFramePair};
 
 mod appearance;
 mod simulation;
+pub(crate) use appearance::Appearance;
 use appearance::CardTexture;
 use simulation::{Sample, Simulation};
 
@@ -18,6 +19,7 @@ pub(crate) const MAX_QUADS: usize = MAX_ENTITIES * simulation::MAX_PARTICLES;
 const SPRITE_CARD_SIZE_FADE: f32 = 10.0;
 const SPRITE_CARD_SIZE_LIMIT: f32 = 20.0;
 const CHILD_SEED_OFFSET: u64 = 129;
+pub(crate) const REFRACT_AMOUNT: f32 = -0.2;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Scope {
@@ -58,16 +60,16 @@ pub fn checked_time(seconds: f64) -> Result<f32, String> {
 #[derive(Debug)]
 pub struct Asset {
     simulation: Simulation,
-    child: Option<Simulation>,
-    appearance: appearance::Appearance,
+    child: Option<Child>,
+    appearance: Appearance,
     bytes: usize,
     pub(crate) id: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SpriteCardMaterial {
-    pub(crate) add_self: f32,
-    pub(crate) overbright: f32,
+#[derive(Debug)]
+struct Child {
+    simulation: Simulation,
+    appearance: Option<Appearance>,
 }
 
 impl Asset {
@@ -88,6 +90,12 @@ impl Asset {
                     .map_err(|error| format!("Child system {}: {error}", program.name))
             })
             .transpose()?;
+        if child.as_ref().is_some_and(|child| {
+            simulation.maximum_live_particles() + child.maximum_live_particles()
+                > simulation::MAX_PARTICLES
+        }) {
+            return Err("Particle parent and child exceed the per-source particle budget".into());
+        }
         let sequences = [&simulation]
             .into_iter()
             .chain(child.as_ref())
@@ -97,15 +105,9 @@ impl Asset {
                     .map(|(sequence, _)| sequence)
             })
             .collect::<Vec<_>>();
-        if child
+        let shared_card = child
             .as_ref()
-            .is_some_and(|child| sequences != [2, 1] || child.material() != simulation.material())
-        {
-            return Err(
-                "Particle preview requires a small-fire parent and child using the same material"
-                    .into(),
-            );
-        }
+            .is_some_and(|child| sequences == [2, 1] && child.material() == simulation.material());
         let card = if simulation.is_static_sprite_card() {
             Some(CardTexture::StaticAdditive)
         } else if sequences.is_empty() {
@@ -113,22 +115,36 @@ impl Asset {
         } else {
             Some(CardTexture::Animated(&sequences))
         };
-        let appearance = appearance::Appearance::load(fs, simulation.material(), card)?;
-        let texture = appearance
-            .material
-            .base
-            .as_ref()
-            .ok_or("Particle preview has no base texture")?;
-        let bytes = size_of::<Self>()
-            + simulation.material().len()
-            + child.as_ref().map_or(0, |child| child.material().len())
-            + texture.encoded_size()
-            + (0..texture.mip_count)
-                .map(|mip| {
-                    let (width, height) = texture.mip_size(mip);
-                    width as usize * height as usize * 4
-                })
-                .sum::<usize>();
+        let appearance = Appearance::load(fs, simulation.material(), card)?;
+        let child = child
+            .map(|simulation| -> Result<Child, String> {
+                let appearance = if shared_card {
+                    None
+                } else {
+                    if !appearance.refractive
+                        || simulation.sprite_card_animation().is_some()
+                        || simulation.is_static_sprite_card()
+                    {
+                        return Err("Particle preview requires a shared SpriteCard atlas or a Refract parent with an additive Unlit child".into());
+                    }
+                    let appearance = Appearance::load(fs, simulation.material(), None)
+                        .map_err(|error| format!("Child material: {error}"))?;
+                    if appearance.refractive || appearance.blend != crate::icons::Blend::Additive {
+                        return Err("Refract particle preview requires an additive Unlit child".into());
+                    }
+                    Some(appearance)
+                };
+                Ok(Child { simulation, appearance })
+            })
+            .transpose()?;
+        let mut bytes =
+            size_of::<Self>() + simulation.material().len() + texture_bytes(&appearance)?;
+        if let Some(child) = &child {
+            bytes += child.simulation.material().len();
+            if let Some(appearance) = &child.appearance {
+                bytes += texture_bytes(appearance)?;
+            }
+        }
         Ok(Arc::new(Self {
             simulation,
             child,
@@ -147,34 +163,41 @@ impl Asset {
             || self
                 .child
                 .as_ref()
-                .is_some_and(Simulation::uses_launch_orientation)
+                .is_some_and(|child| child.simulation.uses_launch_orientation())
     }
 
     pub fn supports_control_point_one(&self) -> bool {
         self.simulation.supports_control_point_one()
     }
 
-    pub(crate) fn material(&self) -> &crate::materials::MaterialInfo {
-        &self.appearance.material
+    pub fn is_refractive(&self) -> bool {
+        self.appearance.refractive
     }
 
-    pub(crate) fn blend(&self) -> crate::icons::Blend {
-        self.appearance.blend
+    pub(crate) fn primary_appearance(&self) -> &Appearance {
+        &self.appearance
     }
 
-    pub(crate) fn clamp_edges(&self) -> bool {
-        self.appearance.clamp_edges
-    }
-
-    pub(crate) fn sprite_card(&self) -> Option<SpriteCardMaterial> {
-        self.appearance
-            .sprite_card
+    pub(crate) fn child_appearance(&self) -> Option<&Appearance> {
+        self.child
             .as_ref()
-            .map(|card| SpriteCardMaterial {
-                add_self: card.add_self,
-                overbright: card.overbright,
-            })
+            .and_then(|child| child.appearance.as_ref())
     }
+}
+
+fn texture_bytes(appearance: &Appearance) -> Result<usize, String> {
+    let texture = appearance
+        .material
+        .base
+        .as_ref()
+        .ok_or("Particle preview has no base texture")?;
+    let decoded: usize = (0..texture.mip_count)
+        .map(|mip| {
+            let (width, height) = texture.mip_size(mip);
+            width as usize * height as usize * 4
+        })
+        .sum();
+    Ok(texture.encoded_size() + decoded)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -192,8 +215,18 @@ pub struct Emitter {
     pub control_point_one: Option<ControlPoint>,
 }
 
+pub(crate) struct CollectionQuads<'a> {
+    pub(crate) appearance: &'a Appearance,
+    pub(crate) uses_child_material: bool,
+    pub(crate) quads: Vec<Quad>,
+}
+
 impl Emitter {
-    pub(crate) fn sample(&self, camera: &crate::Camera, seconds: f32) -> Result<Vec<Quad>, String> {
+    pub(crate) fn sample(
+        &self,
+        camera: &crate::Camera,
+        seconds: f32,
+    ) -> Result<Vec<CollectionQuads<'_>>, String> {
         let origin = Vec3::from_array(self.origin);
         let control_point_one = self.control_point_one.map(|point| ControlPoint {
             position: point.position - origin,
@@ -211,10 +244,10 @@ impl Emitter {
             .asset
             .child
             .as_ref()
-            .map(|simulation| {
+            .map(|child| {
                 let seed = (u64::from(self.seed) - 1 + CHILD_SEED_OFFSET) % u64::from(u32::MAX);
                 Collection::sample(
-                    simulation,
+                    &child.simulation,
                     origin,
                     seconds,
                     seed as u32 + 1,
@@ -238,26 +271,38 @@ impl Emitter {
         if eye.distance_squared(nearest) > self.asset.simulation.max_draw_distance_squared() {
             return Ok(Vec::new());
         }
-        let mut quads = self.collection_quads(root, camera, eye == nearest)?;
+        let appearance = self.asset.primary_appearance();
+        let mut collections = vec![CollectionQuads {
+            appearance,
+            uses_child_material: false,
+            quads: self.collection_quads(root, appearance, camera, eye == nearest)?,
+        }];
         if let Some(child) = child
             && !child.samples.is_empty()
         {
             let inside = eye == eye.clamp(child.mins, child.maxs);
-            quads.extend(self.collection_quads(child, camera, inside)?);
+            let child_appearance = self.asset.child_appearance();
+            let appearance = child_appearance.unwrap_or(appearance);
+            collections.push(CollectionQuads {
+                appearance,
+                uses_child_material: child_appearance.is_some(),
+                quads: self.collection_quads(child, appearance, camera, inside)?,
+            });
         }
-        Ok(quads)
+        Ok(collections)
     }
 
     fn collection_quads(
         &self,
         collection: Collection,
+        appearance: &Appearance,
         camera: &crate::Camera,
         inside_bounds: bool,
     ) -> Result<Vec<Quad>, String> {
         let eye = camera.position;
         let forward = camera.forward();
         let origin = Vec3::from_array(self.origin);
-        let card = self.asset.appearance.sprite_card.as_ref();
+        let card = appearance.sprite_card.as_ref();
         let mut quads = Vec::with_capacity(collection.samples.len());
         for particle in collection.samples {
             let center = origin + Vec3::from_array(particle.offset);
@@ -305,7 +350,7 @@ impl Emitter {
                 card_tint,
             });
         }
-        if self.asset.blend() != crate::icons::Blend::Additive {
+        if appearance.blend != crate::icons::Blend::Additive {
             let distance = |quad: &Quad| eye.distance_squared(quad.center.into());
             quads.sort_by(|a, b| distance(b).total_cmp(&distance(a)));
         }

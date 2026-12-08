@@ -3,10 +3,11 @@
 @group(2) @binding(0) var scene_depth: texture_depth_2d;
 
 override viewport_near: f32;
+override source_depth_range: f32;
 
-const SOURCE_DEPTH_RANGE: f32 = 192.0;
 const DEPTH_BLEND_SCALE: f32 = 50.0;
 const ALPHA_BYTE_MAX: f32 = 255.0;
+const ADDITIVE_ALPHA_REFERENCE: f32 = 2.0;
 
 struct CardOut {
     @builtin(position) position: vec4<f32>,
@@ -41,16 +42,32 @@ fn vs_main(
 }
 
 fn source_depth_alpha(view_depth: f32) -> f32 {
-    return source_clip_z(view_depth) / SOURCE_DEPTH_RANGE;
+    return source_clip_z(view_depth) / source_depth_range;
+}
+
+fn scene_view_depth(reverse_z: f32) -> f32 {
+    let far = globals.fog_range.w;
+    if far > 0.0 {
+        return viewport_near * far / (viewport_near + (far - viewport_near) * reverse_z);
+    }
+    return viewport_near / reverse_z;
 }
 
 fn scene_depth_alpha(reverse_z: f32) -> f32 {
+    // At an admitted far plane, geometry and clear depth both encode to alpha 1.
     if reverse_z <= 0.0 {
         return 1.0;
     }
     // The native LDR scene stores clip Z as normalized eight-bit destination alpha.
-    let alpha = saturate(source_depth_alpha(viewport_near / reverse_z));
+    let alpha = saturate(source_depth_alpha(scene_view_depth(reverse_z)));
     return round(alpha * ALPHA_BYTE_MAX) / ALPHA_BYTE_MAX;
+}
+
+fn depth_fade(in: CardOut) -> f32 {
+    let scene = scene_depth_alpha(textureLoad(scene_depth, vec2<i32>(in.position.xy), 0));
+    let card = source_depth_alpha(1.0 / in.position.w);
+    let feather = abs(scene - card) * (source_depth_range / DEPTH_BLEND_SCALE);
+    return saturate(max(smoothstep(0.75, 1.0, scene), feather));
 }
 
 @fragment
@@ -58,16 +75,21 @@ fn fs_main(in: CardOut) -> @location(0) vec4<f32> {
     let a = textureSample(atlas, atlas_sampler, in.uv0);
     let b = textureSample(atlas, atlas_sampler, in.uv1);
     let frame = mix(a, b, in.blend);
-
-    let scene = scene_depth_alpha(textureLoad(scene_depth, vec2<i32>(in.position.xy), 0));
-    let card = source_depth_alpha(1.0 / in.position.w);
-    let feather = abs(scene - card) * (SOURCE_DEPTH_RANGE / DEPTH_BLEND_SCALE);
-    let fade = saturate(max(smoothstep(0.75, 1.0, scene), feather));
-    let opacity = in.opacity * fade;
+    let opacity = in.opacity * depth_fade(in);
 
     let add_self = in.material_factors.x;
     let overbright = in.material_factors.y;
     let alpha = frame.a * opacity;
     let rgb = frame.rgb * overbright * alpha * (1.0 + overbright * add_self * opacity) * in.tint;
     return vec4<f32>(rgb, alpha);
+}
+
+@fragment
+fn fs_additive(in: CardOut) -> @location(0) vec4<f32> {
+    let sampled = textureSample(atlas, atlas_sampler, in.uv0);
+    let alpha = sampled.a * (in.opacity * depth_fade(in));
+    if round(alpha * ALPHA_BYTE_MAX) <= ADDITIVE_ALPHA_REFERENCE {
+        discard;
+    }
+    return vec4<f32>(sampled.rgb * in.material_factors.y * in.tint, alpha);
 }

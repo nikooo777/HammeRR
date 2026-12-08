@@ -13,7 +13,14 @@ const VTF_SRGB: u32 = 0x0040;
 const VTF_EIGHT_BIT_ALPHA: u32 = 0x2000;
 const DIRECT_MATERIAL_REQUIRED: &str = "Requires one direct UnlitGeneric or SpriteCard block";
 
-struct SpriteCardProfile {
+#[derive(Clone, Copy)]
+pub(super) enum CardTexture<'a> {
+    Animated(&'a [u8]),
+    StaticAdditive,
+}
+
+struct SpriteCardProfile<'a> {
+    texture: CardTexture<'a>,
     size: [u32; 2],
     texture_flags: u32,
     add_self: f32,
@@ -22,7 +29,7 @@ struct SpriteCardProfile {
 
 #[derive(Debug)]
 pub(crate) struct SpriteCard {
-    pub(crate) sheet: ParticleSheet,
+    pub(crate) sheet: Option<ParticleSheet>,
     pub(crate) add_self: f32,
     pub(crate) overbright: f32,
 }
@@ -36,8 +43,12 @@ pub(crate) struct Appearance {
 }
 
 impl Appearance {
-    pub(crate) fn load(fs: &GameFs, material: &str, sequences: &[u8]) -> Result<Self, String> {
-        let profile = SpriteCardProfile::for_sequences(sequences)?;
+    pub(super) fn load(
+        fs: &GameFs,
+        material: &str,
+        card: Option<CardTexture<'_>>,
+    ) -> Result<Self, String> {
+        let profile = card.map(SpriteCardProfile::new).transpose()?;
         let name = bounded_asset_name(material)
             .map_err(|error| format!("Particle material path: {error}"))?;
         let path = material_path(&name);
@@ -74,7 +85,7 @@ impl Appearance {
         let (maximum_axis, sprite_card) = match profile {
             Some(profile) => {
                 let sprite_card = profile
-                    .load_texture(&texture, sequences)
+                    .load_texture(&texture)
                     .map_err(|error| format!("Particle texture {texture_source}: {error}"))?;
                 (profile.size[0], Some(sprite_card))
             }
@@ -113,7 +124,7 @@ impl Appearance {
 
 fn parse_material(
     text: &str,
-    profile: Option<&SpriteCardProfile>,
+    profile: Option<&SpriteCardProfile<'_>>,
 ) -> Result<(Material, Blend), String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let roots =
@@ -136,15 +147,19 @@ fn parse_material(
         let value = node
             .as_str()
             .ok_or("Particle material parameters must be scalar")?;
-        let supported = if sprite_card {
-            matches!(
+        let supported = match profile.map(|profile| profile.texture) {
+            Some(CardTexture::Animated(_)) => matches!(
                 key.as_str(),
                 "$addself" | "$overbrightfactor" | "$depthblend"
-            )
-        } else {
-            value == "1"
-                && (REQUIRED_FLAGS.contains(&key.as_str())
-                    || ADDITIVE_FLAGS.contains(&key.as_str()))
+            ),
+            Some(CardTexture::StaticAdditive) => {
+                value == "1" && (REQUIRED_FLAGS.contains(&key.as_str()) || key == "$additive")
+            }
+            None => {
+                value == "1"
+                    && (REQUIRED_FLAGS.contains(&key.as_str())
+                        || ADDITIVE_FLAGS.contains(&key.as_str()))
+            }
         };
         if key != "$basetexture" && !supported {
             return Err(format!(
@@ -163,8 +178,7 @@ fn parse_material(
         blocks: Vec::new(),
     };
     let blend = if let Some(profile) = profile {
-        profile.validate_material(&material)?;
-        Blend::Alpha
+        profile.validate_material(&material)?
     } else {
         unlit_blend(&material)?
     };
@@ -187,28 +201,39 @@ fn unlit_blend(material: &Material) -> Result<Blend, String> {
     }
 }
 
-impl SpriteCardProfile {
-    fn for_sequences(sequences: &[u8]) -> Result<Option<Self>, String> {
-        let profile = match sequences {
-            [] => return Ok(None),
-            [0] => Self {
-                size: [1024, 512],
-                texture_flags: VTF_SRGB | VTF_EIGHT_BIT_ALPHA,
-                add_self: 1.5,
-                overbright: 1.5,
-            },
-            [1] | [2] | [2, 1] => Self {
-                size: [2048, 128],
-                texture_flags: VTF_EIGHT_BIT_ALPHA,
-                add_self: 0.75,
-                overbright: 3.5,
-            },
-            _ => return Err("Unsupported SpriteCard sequence selection".into()),
+impl<'a> SpriteCardProfile<'a> {
+    fn new(texture: CardTexture<'a>) -> Result<Self, String> {
+        let (size, texture_flags, add_self, overbright) = match texture {
+            CardTexture::Animated([0]) => ([1024, 512], VTF_SRGB | VTF_EIGHT_BIT_ALPHA, 1.5, 1.5),
+            CardTexture::Animated([1] | [2] | [2, 1]) => {
+                ([2048, 128], VTF_EIGHT_BIT_ALPHA, 0.75, 3.5)
+            }
+            CardTexture::Animated(_) => {
+                return Err("Unsupported SpriteCard sequence selection".into());
+            }
+            CardTexture::StaticAdditive => ([256, 256], VTF_SRGB | VTF_EIGHT_BIT_ALPHA, 0.0, 1.0),
         };
-        Ok(Some(profile))
+        Ok(Self {
+            texture,
+            size,
+            texture_flags,
+            add_self,
+            overbright,
+        })
     }
 
-    fn validate_material(&self, material: &Material) -> Result<(), String> {
+    fn validate_material(&self, material: &Material) -> Result<Blend, String> {
+        if matches!(self.texture, CardTexture::StaticAdditive) {
+            if material.get("$basetexture").is_none()
+                || REQUIRED_FLAGS.iter().any(|key| material.get(key).is_none())
+                || material.get("$additive").is_none()
+            {
+                return Err(
+                    "Static additive SpriteCard requires $basetexture and explicit 1 for $vertexcolor, $vertexalpha, $translucent and $additive".into(),
+                );
+            }
+            return Ok(Blend::Additive);
+        }
         let factor = |key| {
             material
                 .get(key)
@@ -224,10 +249,10 @@ impl SpriteCardProfile {
                 self.add_self, self.overbright
             ));
         }
-        Ok(())
+        Ok(Blend::Alpha)
     }
 
-    fn load_texture(&self, texture: &Vtf, sequences: &[u8]) -> Result<SpriteCard, String> {
+    fn load_texture(&self, texture: &Vtf) -> Result<SpriteCard, String> {
         if [texture.width, texture.height] != self.size
             || texture.format != ImageFormat::Dxt5
             || texture.flags != self.texture_flags
@@ -242,10 +267,22 @@ impl SpriteCardProfile {
                 "SpriteCard requires a {width}×{height} {encoding} texture with eight-bit alpha and repeat sampling"
             ));
         }
-        let sheet = texture
-            .particle_sheet(sequences)
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| "SpriteCard requires a VTF particle sheet".to_owned())?;
+        let sheet = match self.texture {
+            CardTexture::Animated(sequences) => Some(
+                texture
+                    .particle_sheet(sequences)
+                    .map_err(|error| error.to_string())?
+                    .ok_or_else(|| "SpriteCard requires a VTF particle sheet".to_owned())?,
+            ),
+            CardTexture::StaticAdditive => {
+                if texture.has_particle_sheet() {
+                    return Err(
+                        "Static additive SpriteCard requires a VTF without a particle sheet".into(),
+                    );
+                }
+                None
+            }
+        };
         Ok(SpriteCard {
             sheet,
             add_self: self.add_self,

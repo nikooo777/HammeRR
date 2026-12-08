@@ -9,6 +9,7 @@ use source_formats::vtf::{PARTICLE_SHEET_SAMPLE_COUNT, SheetFramePair};
 
 mod appearance;
 mod simulation;
+use appearance::CardTexture;
 use simulation::{Sample, Simulation};
 
 pub const MAX_TIME: f64 = simulation::MAX_SECONDS as f64;
@@ -105,7 +106,14 @@ impl Asset {
                     .into(),
             );
         }
-        let appearance = appearance::Appearance::load(fs, simulation.material(), &sequences)?;
+        let card = if simulation.is_static_sprite_card() {
+            Some(CardTexture::StaticAdditive)
+        } else if sequences.is_empty() {
+            None
+        } else {
+            Some(CardTexture::Animated(&sequences))
+        };
+        let appearance = appearance::Appearance::load(fs, simulation.material(), card)?;
         let texture = appearance
             .material
             .base
@@ -142,6 +150,10 @@ impl Asset {
                 .is_some_and(Simulation::uses_launch_orientation)
     }
 
+    pub fn supports_control_point_one(&self) -> bool {
+        self.simulation.supports_control_point_one()
+    }
+
     pub(crate) fn material(&self) -> &crate::materials::MaterialInfo {
         &self.appearance.material
     }
@@ -165,23 +177,35 @@ impl Asset {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ControlPoint {
+    pub position: Vec3,
+    pub up: Vec3,
+}
+
 #[derive(Debug, Clone)]
 pub struct Emitter {
     pub asset: Arc<Asset>,
     pub origin: [f32; 3],
     pub seed: u32,
     pub launch_up: Vec3,
+    pub control_point_one: Option<ControlPoint>,
 }
 
 impl Emitter {
     pub(crate) fn sample(&self, camera: &crate::Camera, seconds: f32) -> Result<Vec<Quad>, String> {
         let origin = Vec3::from_array(self.origin);
+        let control_point_one = self.control_point_one.map(|point| ControlPoint {
+            position: point.position - origin,
+            ..point
+        });
         let root = Collection::sample(
             &self.asset.simulation,
             origin,
             seconds,
             self.seed,
             self.launch_up,
+            control_point_one,
         )?;
         let child = self
             .asset
@@ -189,7 +213,14 @@ impl Emitter {
             .as_ref()
             .map(|simulation| {
                 let seed = (u64::from(self.seed) - 1 + CHILD_SEED_OFFSET) % u64::from(u32::MAX);
-                Collection::sample(simulation, origin, seconds, seed as u32 + 1, self.launch_up)
+                Collection::sample(
+                    simulation,
+                    origin,
+                    seconds,
+                    seed as u32 + 1,
+                    self.launch_up,
+                    None,
+                )
             })
             .transpose()?;
         let count = root.samples.len() + child.as_ref().map_or(0, |child| child.samples.len());
@@ -226,12 +257,7 @@ impl Emitter {
         let eye = camera.position;
         let forward = camera.forward();
         let origin = Vec3::from_array(self.origin);
-        let card = self
-            .asset
-            .appearance
-            .sprite_card
-            .as_ref()
-            .zip(collection.animation_rate);
+        let card = self.asset.appearance.sprite_card.as_ref();
         let mut quads = Vec::with_capacity(collection.samples.len());
         for particle in collection.samples {
             let center = origin + Vec3::from_array(particle.offset);
@@ -243,7 +269,7 @@ impl Emitter {
                 continue;
             }
             let opacity = alpha / 255.0;
-            let (corners, opacity, card_tint, frames) = if let Some((card, rate)) = card {
+            let (corners, opacity, card_tint, frames) = if let Some(card) = card {
                 let distance = eye.distance(center);
                 let tint = sprite_card_tint(distance, particle.radius);
                 let opacity = opacity * tint;
@@ -251,19 +277,15 @@ impl Emitter {
                     continue;
                 }
                 let radius = particle.radius.min(SPRITE_CARD_SIZE_LIMIT * distance);
-                let sample_count = f32::from(PARTICLE_SHEET_SAMPLE_COUNT);
-                let age = particle.age * (rate * sample_count);
-                if !age.is_finite() || age < 0.0 {
-                    return Err(
-                        "SpriteCard frame sampling requires a finite nonnegative age".into(),
-                    );
-                }
-                let index = (age as u32).min(u32::from(PARTICLE_SHEET_SAMPLE_COUNT - 1));
                 (
                     sprite_card_corners(camera, center, radius, particle.rotation)?,
                     opacity,
                     tint,
-                    Some(card.sheet.frame_pair(index as u16)),
+                    Some(sprite_card_frames(
+                        card,
+                        collection.animation_rate,
+                        particle.age,
+                    )?),
                 )
             } else {
                 (
@@ -305,8 +327,9 @@ impl Collection {
         seconds: f32,
         seed: u32,
         launch_up: Vec3,
+        control_point_one: Option<ControlPoint>,
     ) -> Result<Self, String> {
-        let samples = simulation.sample(seconds, seed, launch_up)?;
+        let samples = simulation.sample(seconds, seed, launch_up, control_point_one)?;
         let animation_rate = simulation.sprite_card_animation().map(|(_, rate)| rate);
         let (mut mins, mut maxs) = samples
             .iter()
@@ -319,9 +342,16 @@ impl Collection {
             mins += Vec3::from_array(min_padding);
             maxs += Vec3::from_array(max_padding);
         }
-        if animation_rate.is_some() && seconds > 2.0 * simulation::STEP {
+        if (animation_rate.is_some() || simulation.is_static_sprite_card())
+            && seconds > 2.0 * simulation::STEP
+        {
             mins = mins.min(origin);
             maxs = maxs.max(origin);
+            if let Some(point) = control_point_one {
+                let center = origin + point.position;
+                mins = mins.min(center);
+                maxs = maxs.max(center);
+            }
         }
         Ok(Self {
             samples,
@@ -329,6 +359,33 @@ impl Collection {
             maxs,
             animation_rate,
         })
+    }
+}
+
+fn sprite_card_frames(
+    card: &appearance::SpriteCard,
+    rate: Option<f32>,
+    particle_age: f32,
+) -> Result<SheetFramePair, String> {
+    match (&card.sheet, rate) {
+        (Some(sheet), Some(rate)) => {
+            let sample_count = f32::from(PARTICLE_SHEET_SAMPLE_COUNT);
+            let age = particle_age * (rate * sample_count);
+            if !age.is_finite() || age < 0.0 {
+                return Err("SpriteCard frame sampling requires a finite nonnegative age".into());
+            }
+            let index = (age as u32).min(u32::from(PARTICLE_SHEET_SAMPLE_COUNT - 1));
+            Ok(sheet.frame_pair(index as u16))
+        }
+        (None, None) => {
+            const WHOLE_TEXTURE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+            Ok(SheetFramePair {
+                first: WHOLE_TEXTURE,
+                second: WHOLE_TEXTURE,
+                blend: 1.0,
+            })
+        }
+        _ => Err("SpriteCard sheet and animation must use the same profile".into()),
     }
 }
 

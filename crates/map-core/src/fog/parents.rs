@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use glam::DVec3;
 use source_formats::vmf::{Entity, Vmf};
 
 use super::profile::{bounded, parse_fixed_parent_controller};
@@ -14,6 +15,7 @@ const MAX_TOTAL_NAME_BYTES: usize = 16 * 1024 * 1024;
 const MAX_FRAME_PROPERTIES: usize = 256;
 const MAX_FRAME_BYTES: usize = 64 * 1024;
 const MAX_NAME_MATCH_BYTES: usize = 128 * 1024 * 1024;
+const EF_NODRAW: i32 = 0x20;
 
 #[derive(Clone, Copy)]
 enum Target<'a> {
@@ -29,14 +31,20 @@ pub struct ParentContext<'a> {
 
 fn identifier<'a>(entity: &'a Entity, key: &str) -> Result<Option<&'a str>, String> {
     let value = raw_property(entity, key)?;
-    if value.is_some_and(|raw| raw != raw.trim())
-        || value.is_some_and(|raw| raw.len() > MAX_NAME_BYTES || raw.chars().any(char::is_control))
+    if let Some(raw) = value {
+        validate_identifier(raw, key)?;
+    }
+    Ok(value)
+}
+
+fn validate_identifier(value: &str, key: &str) -> Result<(), String> {
+    if value != value.trim() || value.len() > MAX_NAME_BYTES || value.chars().any(char::is_control)
     {
         return Err(format!(
             "{key} needs an exact identifier within {MAX_NAME_BYTES} bytes without control or surrounding whitespace"
         ));
     }
-    Ok(value)
+    Ok(())
 }
 
 pub fn requires_parent_context(entity: &Entity) -> Result<bool, String> {
@@ -68,7 +76,7 @@ pub fn fixed_parent_binding(entity: &Entity) -> Result<Option<&str>, String> {
     Ok(identifier(entity, "parentname")?.filter(|name| !name.is_empty()))
 }
 
-fn pose(entity: &Entity) -> Result<(), String> {
+fn pose(entity: &Entity) -> Result<Option<DVec3>, String> {
     if entity.properties.0.len() > MAX_FRAME_PROPERTIES {
         return Err("Fixed parent frame exceeds 256 properties".into());
     }
@@ -100,12 +108,14 @@ fn pose(entity: &Entity) -> Result<(), String> {
             ));
         }
     }
-    if let Some(origin) = property(entity, "origin")? {
+    let origin = if let Some(origin) = property(entity, "origin")? {
         if origin.len() > MAX_NAME_BYTES {
             return Err("Fixed parent origin exceeds 256 bytes".into());
         }
-        crate::measurements::origin_from_entity(entity)?;
-    }
+        Some(crate::measurements::origin_from_entity(entity)?)
+    } else {
+        None
+    };
     let angles = property(entity, "angles")?;
     let angle = property(entity, "angle")?;
     if angles
@@ -123,7 +133,7 @@ fn pose(entity: &Entity) -> Result<(), String> {
     for component in angles.as_vec3().to_array() {
         bounded(component, "Fixed parent angles")?;
     }
-    Ok(())
+    Ok(origin)
 }
 
 impl<'a> ParentContext<'a> {
@@ -177,70 +187,101 @@ impl<'a> ParentContext<'a> {
             return Err("Source entity is missing or duplicated in its parent context".into());
         }
         pose(entity)?;
+        let mut remaining = MAX_NAME_MATCH_BYTES;
+        self.parent_chain(entity, &mut remaining)
+    }
+
+    pub fn fixed_client_point(&self, name: &str) -> Result<(&'a Entity, DVec3), String> {
+        let mut remaining = MAX_NAME_MATCH_BYTES;
+        let (target, origin, flags) =
+            self.find_fixed_point(name, "Point binding", &mut remaining)?;
+        if flags == 0 {
+            return Err("Enable Transmit to client on the named info_target".into());
+        }
+        if target.properties.iter().any(|(key, _)| {
+            key.split_once('#')
+                .is_some_and(|(base, _)| base.eq_ignore_ascii_case("effects"))
+        }) {
+            return Err("Client point bindings require an unsuffixed effects property".into());
+        }
+        let effects = property(target, "effects")?
+            .unwrap_or("0")
+            .parse::<i32>()
+            .map_err(|_| "Fixed info_target effects must be an integer")?;
+        if effects & EF_NODRAW != 0 {
+            return Err("Remove EF_NODRAW from the named info_target".into());
+        }
+        let origin = origin.ok_or("Fixed info_target requires an authored origin")?;
+        self.parent_chain(target, &mut remaining)?;
+        Ok((target, origin))
+    }
+
+    fn parent_chain(&self, entity: &Entity, remaining: &mut usize) -> Result<Vec<u32>, String> {
         let mut visited = BTreeSet::from([entity.id]);
         let mut chain = Vec::new();
         let mut current = entity;
-        let mut remaining = MAX_NAME_MATCH_BYTES;
         while let Some(binding) = fixed_parent_binding(current)? {
             if chain.len() == MAX_PARENT_DEPTH {
                 return Err(format!(
                     "Fixed parent chain exceeds {MAX_PARENT_DEPTH} parents"
                 ));
             }
-            if binding.contains(',') {
-                return Err("Fixed parent chains do not support model attachments".into());
-            }
-            if binding.contains(['*', '?', '!']) {
-                return Err("parentname requires one exact authored targetname".into());
-            }
-            let mut matched = None;
-            for &(stored, candidate) in &self.names {
-                if crate::connections::bounded_event_name_matches(stored, binding, &mut remaining)?
-                {
-                    if matched.is_some() {
-                        return Err("parentname matches multiple native targetname entries".into());
-                    }
-                    matched = Some(candidate);
-                }
-            }
-            let parent = match matched.ok_or("parentname has no authored target")? {
-                Target::Unique(parent) => parent,
-                Target::World => {
-                    return Err("Worldspawn cannot be a fixed info_target parent".into());
-                }
-                Target::Ambiguous => {
-                    return Err("parentname matches ambiguous source entries".into());
-                }
-            };
-            pose(parent)?;
+            let (parent, _, _) = self.find_fixed_point(binding, "parentname", remaining)?;
             if !visited.insert(parent.id) {
                 return Err("Fixed parent chain contains a cycle".into());
-            }
-            if !matches!(self.ids.get(&parent.id), Some(Target::Unique(_))) {
-                return Err("Fixed parent entity ID is duplicated".into());
-            }
-            identifier(parent, "targetname")?;
-            if parent.hidden || !parent.solids.is_empty() {
-                return Err("Fixed parents must be visible point entities".into());
-            }
-            if !identifier(parent, "classname")?
-                .is_some_and(|class| class.eq_ignore_ascii_case("info_target"))
-            {
-                return Err(
-                    "Fixed parent chains require ordinary info_target point entities".into(),
-                );
-            }
-            let flags = property(parent, "spawnflags")?
-                .unwrap_or("0")
-                .parse::<u32>()
-                .map_err(|_| "Fixed info_target spawnflags must be an unsigned integer")?;
-            if flags & !1 != 0 {
-                return Err("Fixed info_target parent admits only transmission spawnflag 1".into());
             }
             chain.push(parent.id);
             current = parent;
         }
         Ok(chain)
+    }
+
+    fn find_fixed_point(
+        &self,
+        name: &str,
+        key: &str,
+        remaining: &mut usize,
+    ) -> Result<(&'a Entity, Option<DVec3>, u32), String> {
+        validate_identifier(name, key)?;
+        if name.contains(',') {
+            return Err(format!("{key} does not support model attachments"));
+        }
+        if name.is_empty() || name.contains(['*', '?', '!']) {
+            return Err(format!("{key} requires one exact authored targetname"));
+        }
+        let mut matched = None;
+        for &(stored, candidate) in &self.names {
+            if crate::connections::bounded_event_name_matches(stored, name, remaining)?
+                && matched.replace(candidate).is_some()
+            {
+                return Err(format!("{key} matches multiple native targetname entries"));
+            }
+        }
+        let target = match matched.ok_or_else(|| format!("{key} has no authored target"))? {
+            Target::Unique(target) => target,
+            Target::World => return Err("Worldspawn cannot serve as a fixed info_target".into()),
+            Target::Ambiguous => return Err(format!("{key} matches ambiguous source entries")),
+        };
+        if !matches!(self.ids.get(&target.id), Some(Target::Unique(_))) {
+            return Err("Fixed info_target entity ID is duplicated".into());
+        }
+        identifier(target, "targetname")?;
+        if target.hidden || !target.solids.is_empty() {
+            return Err(format!("{key} requires a visible point entity"));
+        }
+        if !identifier(target, "classname")?
+            .is_some_and(|class| class.eq_ignore_ascii_case("info_target"))
+        {
+            return Err(format!("{key} requires an ordinary fixed info_target"));
+        }
+        let flags = property(target, "spawnflags")?
+            .unwrap_or("0")
+            .parse::<u32>()
+            .map_err(|_| "Fixed info_target spawnflags must be an unsigned integer")?;
+        if flags & !1 != 0 {
+            return Err("Fixed info_target admits only transmission spawnflag 1".into());
+        }
+        Ok((target, pose(target)?, flags))
     }
 
     pub fn parse_controller(&self, entity: &Entity) -> Result<ParsedController, String> {

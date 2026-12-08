@@ -18,7 +18,7 @@ pub(super) struct Emitter {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Pipeline {
     Unlit(Blend),
-    SpriteCard,
+    SpriteCard(Blend),
 }
 
 pub(super) struct Draw<'a> {
@@ -46,14 +46,20 @@ pub(super) fn prepare<'a>(
     let mut draws = Vec::with_capacity(emitters.len());
     let eye = camera.position;
     let mut ordered = emitters.iter().collect::<Vec<_>>();
-    super::sort_back_to_front(&mut ordered, camera, |emitter| emitter.source.origin.into());
+    super::sort_back_to_front(&mut ordered, camera, |emitter| {
+        let source = &emitter.source;
+        source
+            .control_point_one
+            .map_or_else(|| source.origin.into(), |point| point.position)
+    });
     for emitter in ordered {
         let first_unlit = unlit_vertices.len();
         let first_card = card_vertices.len();
         let sprite_card = emitter.source.asset.sprite_card();
+        let blend = emitter.source.asset.blend();
         let pipeline = match sprite_card {
-            Some(_) => Pipeline::SpriteCard,
-            None => Pipeline::Unlit(emitter.source.asset.blend()),
+            Some(_) => Pipeline::SpriteCard(blend),
+            None => Pipeline::Unlit(blend),
         };
         let seed = emitter.source.seed;
         let samples = emitter
@@ -101,7 +107,7 @@ pub(super) fn prepare<'a>(
         }
         let (first, end) = match pipeline {
             Pipeline::Unlit(_) => (first_unlit, unlit_vertices.len()),
-            Pipeline::SpriteCard => (first_card, card_vertices.len()),
+            Pipeline::SpriteCard(_) => (first_card, card_vertices.len()),
         };
         if first != end {
             draws.push(Draw {

@@ -1,6 +1,9 @@
+use crate::icons::Blend;
 use crate::scene::water::{NATIVE_FAR, NATIVE_NEAR};
 
-use super::{COLOR_FORMAT, DEPTH_FORMAT, GpuContext, scene_display, scene_shader};
+use super::{ADDITIVE_BLEND, COLOR_FORMAT, DEPTH_FORMAT, GpuContext, scene_display, scene_shader};
+
+pub(super) const SOURCE_DEPTH_RANGE: f32 = 192.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -15,7 +18,8 @@ pub(super) struct CardVertex {
 }
 
 pub(super) struct Pipeline {
-    pub(super) render: wgpu::RenderPipeline,
+    alpha: wgpu::RenderPipeline,
+    additive: wgpu::RenderPipeline,
     depth_layout: wgpu::BindGroupLayout,
 }
 
@@ -68,52 +72,65 @@ impl Pipeline {
             "SpriteCard particles",
             include_str!("particle_card.wgsl"),
         );
-        let render = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("SpriteCard particles"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<CardVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x3, 1 => Float32x2, 2 => Float32x2,
-                        3 => Float32, 4 => Float32, 5 => Float32x2, 6 => Float32,
-                        7 => Unorm8x4
-                    ],
-                })],
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[
-                        ("viewport_near", f64::from(crate::Camera::NEAR)),
-                        ("source_near", f64::from(NATIVE_NEAR)),
-                        ("source_far", f64::from(NATIVE_FAR)),
-                    ],
-                    ..Default::default()
+        let create_pipeline = |label, entry_point, blend| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: size_of::<CardVertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![
+                            0 => Float32x3, 1 => Float32x2, 2 => Float32x2,
+                            3 => Float32, 4 => Float32, 5 => Float32x2, 6 => Float32,
+                            7 => Unorm8x4
+                        ],
+                    })],
                 },
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: COLOR_FORMAT,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::COLOR,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry_point),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &[
+                            ("viewport_near", f64::from(crate::Camera::NEAR)),
+                            ("source_near", f64::from(NATIVE_NEAR)),
+                            ("source_far", f64::from(NATIVE_FAR)),
+                            ("source_depth_range", f64::from(SOURCE_DEPTH_RANGE)),
+                        ],
+                        ..Default::default()
+                    },
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: COLOR_FORMAT,
+                        blend: Some(blend),
+                        write_mask: wgpu::ColorWrites::COLOR,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let alpha = create_pipeline(
+            "Premultiplied SpriteCard particles",
+            "fs_main",
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+        );
+        let additive = create_pipeline(
+            "Additive SpriteCard particles",
+            "fs_additive",
+            ADDITIVE_BLEND,
+        );
         let completion = scene_display::drain(ctx);
         let validation = pollster::block_on(validation.pop());
         let internal = pollster::block_on(internal.pop());
@@ -123,9 +140,17 @@ impl Pipeline {
         }
         completion?;
         Ok(Self {
-            render,
+            alpha,
+            additive,
             depth_layout,
         })
+    }
+
+    pub(super) fn render(&self, blend: Blend) -> &wgpu::RenderPipeline {
+        match blend {
+            Blend::Alpha => &self.alpha,
+            Blend::Additive => &self.additive,
+        }
     }
 
     pub(super) fn depth_binding(

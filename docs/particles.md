@@ -32,16 +32,26 @@ at its authored world pose.
 
 ![A ripple ring and a patch of froth in a lit basin](images/particle-preview.jpg)
 
+## Add a second ember point
+
+1. Assign `env_embers_tiny` to an `info_particle_system`.
+2. Place an `info_target`. Set **Name** and enable **Transmit to client**.
+3. Set the particle source's **Control Point 1** to that name.
+4. Use **Particle time** to see embers spawn around the source and target.
+
+The target can have fixed `info_target` parents. The preview uses its authored
+pose. In CS:S, the target's transmission also depends on player visibility.
+
 ## Limits
 
 - Up to 64 compatible whole entities per captured choice. Apply rechecks the current manifest and PCF definition before writing any entity.
 - Preview up to 16 visible sources. Supported water effects include `water_trail_medium_b`, `water_splash_01_surface4` and `water_splash_02_froth`.
 - `fire_medium_burst` and `fire_small_02` use animated, camera-facing sprites. `fire_small_02` includes its `fire_small_flameouts` child. Fire fades near opaque surfaces and is hidden behind them. These effects require GPU support for reading scene depth.
 - `burning_gib_01b` previews its pull toward the emitter and its position oscillation.
-- Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Underwater fog and authored `farz` exclude particle preview.
+- Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use a default far plane or set `farz` to at least 192 units. Underwater fog is unavailable.
 - Fixed parents need unique visible `info_target` names. Preview supports up to 16 parents in a chain. Moving parents and model attachments are unavailable.
 - The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state.
-- Other child graphs, force operators, sprite sheet layouts, in-game lighting and external control points are unavailable.
+- Other child graphs, force operators, sprite sheet layouts, in-game lighting and further control points are unavailable.
 - Discovery uses the active `particles/particles_manifest.txt` and mounted content order.
 - Supported PCFs use DMX binary 2, format pcf 1.
 - Map-specific manifests, unlisted files, include/base directives and external references are unsupported.

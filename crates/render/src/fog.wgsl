@@ -2,7 +2,8 @@ override source_near: f32;
 override source_far: f32;
 
 fn source_clip_z(view_depth: f32) -> f32 {
-    return (view_depth - source_near) * (source_far / (source_far - source_near));
+    let far = select(source_far, globals.fog_range.w, globals.fog_range.w > 0.0);
+    return (view_depth - source_near) * (far / (far - source_near));
 }
 
 fn mix_fog(color: vec3<f32>, fog_color: vec3<f32>, depth: f32) -> vec3<f32> {

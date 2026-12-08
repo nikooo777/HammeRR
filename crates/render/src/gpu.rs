@@ -24,6 +24,18 @@ mod water;
 /// The view format the pipelines render into; see [`RenderTarget`].
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const ADDITIVE_BLEND: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::SrcAlpha,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
 const MAX_SCRATCH_TARGETS: usize = 4;
 const READBACK_TIMEOUT: Duration = Duration::from_secs(5);
 /// Linear-space clear color; a dark slate like most modern editors.
@@ -383,13 +395,18 @@ impl ViewOptions {
         self.surface == SurfaceView::Textured && self.scene_display == crate::SceneDisplay::Legacy
     }
 
-    fn particle_view_error(&self, camera: &Camera) -> Option<&'static str> {
+    fn particle_view_error(&self, camera: &Camera) -> Option<String> {
         if camera.projection != crate::Projection::Perspective {
-            Some("Particle preview needs a Perspective camera")
+            Some("Particle preview needs a Perspective camera".into())
         } else if self.fog.is_some_and(|fog| fog.water_settings().is_some()) {
-            Some("Particle preview is unavailable with underwater fog")
-        } else if crate::fog::far_z(self.fog, camera).is_some() {
-            Some("Particle preview is unavailable with an authored fog far-Z")
+            Some("Particle preview is unavailable with underwater fog".into())
+        } else if crate::fog::far_z(self.fog, camera)
+            .is_some_and(|far| far < particle_card::SOURCE_DEPTH_RANGE)
+        {
+            Some(format!(
+                "Particle preview needs an authored fog far-Z of at least {} units",
+                particle_card::SOURCE_DEPTH_RANGE
+            ))
         } else {
             None
         }
@@ -401,9 +418,9 @@ impl ViewOptions {
             return None;
         }
         self.particle_view_error(camera)
-            .map(|reason| crate::scene::SceneIssue::Particle {
+            .map(|message| crate::scene::SceneIssue::Particle {
                 entity: None,
-                message: reason.into(),
+                message,
             })
     }
 
@@ -1182,25 +1199,13 @@ impl Renderer {
             cache: None,
         })
         };
-        let additive_blend = wgpu::BlendState {
-            color: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::SrcAlpha,
-                dst_factor: wgpu::BlendFactor::One,
-                operation: wgpu::BlendOperation::Add,
-            },
-            alpha: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::Zero,
-                dst_factor: wgpu::BlendFactor::One,
-                operation: wgpu::BlendOperation::Add,
-            },
-        };
         let particle_fog_constants = [
             ("source_near", f64::from(crate::scene::water::NATIVE_NEAR)),
             ("source_far", f64::from(crate::scene::water::NATIVE_FAR)),
         ];
         let additive_icon_pipeline = icon_pipeline(
             "Authored Additive Sprite guides",
-            additive_blend,
+            ADDITIVE_BLEND,
             None,
             "fs_main",
             &[],
@@ -1214,7 +1219,7 @@ impl Renderer {
         );
         let additive_particle_pipeline = icon_pipeline(
             "Oriented additive particles",
-            additive_blend,
+            ADDITIVE_BLEND,
             None,
             "fs_additive_particle",
             &particle_fog_constants,
@@ -2284,7 +2289,7 @@ impl Renderer {
         };
         let has_cards = particle_draws
             .iter()
-            .any(|draw| draw.pipeline == particles::Pipeline::SpriteCard);
+            .any(|draw| matches!(draw.pipeline, particles::Pipeline::SpriteCard(_)));
         if has_cards && self.particle_card_pipeline.is_none() {
             self.particle_card_pipeline = Some(particle_card::Pipeline::new(
                 ctx,
@@ -2895,7 +2900,7 @@ impl Renderer {
                     },
                     self.particle_vertices.as_ref(),
                 ),
-                particles::Pipeline::SpriteCard => {
+                particles::Pipeline::SpriteCard(blend) => {
                     let pipeline = self
                         .particle_card_pipeline
                         .as_ref()
@@ -2905,7 +2910,7 @@ impl Renderer {
                         card_depth.ok_or("SpriteCard depth is unavailable")?,
                         &[],
                     );
-                    (&pipeline.render, self.particle_card_vertices.as_ref())
+                    (pipeline.render(blend), self.particle_card_vertices.as_ref())
                 }
             };
             let vertices = vertices.ok_or("Particle vertices are unavailable")?;

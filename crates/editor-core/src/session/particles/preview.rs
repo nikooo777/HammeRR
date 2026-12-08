@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 use glam::Vec3;
 use map_core::ObjectId;
 use map_core::fog::{ParentContext, fixed_parent_binding};
-use render::particle_preview::{self, Asset, Emitter, Scope};
+use render::particle_preview::{self, Asset, ControlPoint, Emitter, Scope};
 use render::scene::SceneIssue;
 use render::{SceneMesh, ViewOptions};
 use source_formats::vmf::{Entity, Vmf};
@@ -38,6 +38,7 @@ struct Source {
     effect: String,
     origin: [f32; 3],
     launch_up: Result<Vec3, String>,
+    control_point_one: Option<ControlPoint>,
 }
 
 fn launch_up(entity: &Entity) -> Result<Vec3, String> {
@@ -73,28 +74,54 @@ fn launch_up(entity: &Entity) -> Result<Vec3, String> {
     )
 }
 
+fn control_point_one_binding(entity: &Entity) -> Result<Option<&str>, String> {
+    let mut binding = None;
+    for (key, value) in entity.properties.iter() {
+        let key = key.to_ascii_lowercase();
+        let Some(control_point) = key.strip_prefix("cpoint") else {
+            continue;
+        };
+        if control_point.contains('#') {
+            return Err("Particle control point bindings require unsuffixed properties".into());
+        }
+        if control_point == "1" {
+            if binding.replace(value).is_some() {
+                return Err("Control Point 1 has duplicate cpoint1 properties".into());
+            }
+        } else if control_point
+            .strip_suffix("_parent")
+            .and_then(|index| index.parse::<u8>().ok())
+            .is_some_and(|index| (1..=7).contains(&index))
+        {
+            let value = value.trim();
+            if !value.is_empty() && value.parse::<u8>() != Ok(0) {
+                return Err("Particle preview requires zero control point parent indices".into());
+            }
+        } else if !value.is_empty() {
+            return Err("Particle preview supports only Control Point 1 as a named binding".into());
+        }
+    }
+    Ok(binding.filter(|name| !name.is_empty()))
+}
+
+fn control_point_one(context: &ParentContext<'_>, name: &str) -> Result<ControlPoint, String> {
+    let (target, origin) = context.fixed_client_point(name)?;
+    if origin.abs().max_element() > map_core::checks::SOURCE_COORDINATE_LIMIT {
+        return Err("Target needs an origin within Source map coordinates".into());
+    }
+    Ok(ControlPoint {
+        position: origin.as_vec3(),
+        up: launch_up(target)?,
+    })
+}
+
 fn source<'a>(
     vmf: &'a Vmf,
     entity: &Entity,
-    parents: &mut Option<Result<ParentContext<'a>, String>>,
+    fixed_targets: &mut Option<Result<ParentContext<'a>, String>>,
 ) -> Result<Source, String> {
     validate_particle_entity(entity)?;
-    if entity.properties.iter().any(|(key, value)| {
-        let value = value.trim();
-        if value.is_empty() {
-            return false;
-        }
-        let key = key.to_ascii_lowercase();
-        let Some(control_point) = key.strip_prefix("cpoint") else {
-            return false;
-        };
-        !control_point.strip_suffix("_parent").is_some_and(|index| {
-            index.parse::<u8>().is_ok_and(|id| (1..=7).contains(&id))
-                && value.parse::<u8>() == Ok(0)
-        })
-    }) {
-        return Err("Particle preview supports only control point 0".into());
-    }
+    let binding = control_point_one_binding(entity)?;
     if entity
         .properties
         .get("flag_as_weather")
@@ -114,17 +141,29 @@ fn source<'a>(
                 && origin.abs().max_element() <= map_core::checks::SOURCE_COORDINATE_LIMIT
         })
         .ok_or("Particle preview needs an origin within Source map coordinates")?;
-    if fixed_parent_binding(entity)?.is_some() {
-        let context = parents
+    let parented = fixed_parent_binding(entity)?.is_some();
+    let control_point_one = if parented || binding.is_some() {
+        let context = fixed_targets
             .get_or_insert_with(|| ParentContext::new(vmf))
             .as_ref()
             .map_err(Clone::clone)?;
-        context.fixed_parent_chain(entity)?;
-    }
+        if parented {
+            context.fixed_parent_chain(entity)?;
+        }
+        binding
+            .map(|name| {
+                control_point_one(context, name)
+                    .map_err(|error| format!("Control Point 1: {error}"))
+            })
+            .transpose()?
+    } else {
+        None
+    };
     Ok(Source {
         effect: effect.to_owned(),
         origin: origin.as_vec3().to_array(),
         launch_up: launch_up(entity),
+        control_point_one,
     })
 }
 
@@ -141,7 +180,7 @@ pub(crate) fn targets(
         return Err("Particle preview requires Legacy Textured view".into());
     }
     let mut targets = Vec::new();
-    let mut parents = None;
+    let mut fixed_targets = None;
     for entity in &vmf.entities {
         let id = ObjectId::Entity(entity.id);
         if entity.hidden
@@ -159,7 +198,7 @@ pub(crate) fn targets(
         }
         targets.push(Target {
             id: entity.id,
-            source: source(vmf, entity, &mut parents),
+            source: source(vmf, entity, &mut fixed_targets),
         });
     }
     Ok(targets)
@@ -257,6 +296,12 @@ impl Session {
             let emitter = source.and_then(|source| {
                 self.particle_preview_asset(&source.effect)
                     .and_then(|asset| {
+                        if source.control_point_one.is_some() && !asset.supports_control_point_one()
+                        {
+                            return Err(
+                                "Particle system does not support a named Control Point 1".into()
+                            );
+                        }
                         let launch_up = if asset.uses_launch_orientation() {
                             source.launch_up?
                         } else {
@@ -267,6 +312,7 @@ impl Session {
                             origin: source.origin,
                             seed: id.max(1),
                             launch_up,
+                            control_point_one: source.control_point_one,
                         })
                     })
                     .map_err(|error| format!("{}: {error}", source.effect))

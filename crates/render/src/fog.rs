@@ -208,7 +208,7 @@ pub(crate) fn uniforms(fog: ViewFog, camera: &Camera) -> ([f32; 4], [f32; 4]) {
             fog.range[0],
             fog.range[1],
             if fog.radial() { 1.0 } else { 0.0 },
-            0.0,
+            fog.far_z().unwrap_or(0.0),
         ],
     )
 }

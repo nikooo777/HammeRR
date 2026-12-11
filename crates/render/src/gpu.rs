@@ -565,6 +565,7 @@ pub struct GpuScene {
     icons: Option<wgpu::Buffer>,
     icon_draws: Vec<IconDraw>,
     particles: Vec<particles::Emitter>,
+    particle_lighting_work_remaining: usize,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     skybox: Option<wgpu::BindGroup>,
@@ -800,6 +801,7 @@ pub struct Renderer {
     color_correction_preview: Option<crate::color_correction::Preview>,
     last_color_correction_error: Option<String>,
     last_sky3d_error: Option<String>,
+    last_particle_preview_issues: Vec<crate::scene::SceneIssue>,
     sky3d: miniature::State,
     globals: wgpu::Buffer,
     globals_layout: wgpu::BindGroupLayout,
@@ -888,6 +890,10 @@ impl Renderer {
     }
     pub fn last_sky3d_error(&self) -> Option<&str> {
         self.last_sky3d_error.as_deref()
+    }
+
+    pub fn last_particle_preview_issues(&self) -> &[crate::scene::SceneIssue] {
+        &self.last_particle_preview_issues
     }
 
     /// Material IDs are local to a library; clear bindings when replacing it.
@@ -1382,6 +1388,7 @@ impl Renderer {
             color_correction_preview: None,
             last_color_correction_error: None,
             last_sky3d_error: None,
+            last_particle_preview_issues: Vec::new(),
             sky3d,
             globals,
             globals_layout,
@@ -1799,6 +1806,7 @@ impl Renderer {
             icons,
             icon_draws,
             particles,
+            particle_lighting_work_remaining: mesh.particle_lighting_work_remaining,
             skybox,
             sky_fog_background_error: mesh
                 .skybox
@@ -2311,6 +2319,7 @@ impl Renderer {
         }
         let mut correction = std::mem::take(&mut self.color_correction);
         self.last_color_correction_error = None;
+        self.last_particle_preview_issues.clear();
         let result = if let Some(preview) = &self.color_correction_preview {
             match correction.prepare(ctx, preview, size) {
                 Ok(()) => self
@@ -2391,18 +2400,23 @@ impl Renderer {
         let allocation = ctx.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let internal = ctx.device.push_error_scope(wgpu::ErrorFilter::Internal);
         let validation = ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let particle_draws = if show_particles {
+        let particles::Prepared {
+            draws: particle_draws,
+            issues,
+        } = if show_particles {
             particles::prepare(
                 ctx,
                 &scene.particles,
                 camera,
                 options.particle_time,
+                scene.particle_lighting_work_remaining,
                 &mut self.particle_vertices,
                 &mut self.particle_card_vertices,
             )?
         } else {
-            Vec::new()
+            particles::Prepared::default()
         };
+        self.last_particle_preview_issues = issues;
         if hdr {
             let additive_reserve = particle_draws
                 .iter()

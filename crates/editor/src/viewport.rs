@@ -484,7 +484,13 @@ impl Viewport {
             .map(|issue| issue.description());
         pane.particle_error = options
             .particle_preview_issue(&request.camera)
-            .map(|issue| issue.description());
+            .map(|issue| issue.description())
+            .or_else(|| {
+                self.renderer
+                    .last_particle_preview_issues()
+                    .first()
+                    .map(|issue| issue.description())
+            });
         let renderer_error = self.renderer.last_color_correction_error();
         pane.color_correction_error = match (correction_error, renderer_error) {
             (Some(source), Some(render)) if source != render => Some(format!("{source}\n{render}")),

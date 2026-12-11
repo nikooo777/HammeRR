@@ -715,6 +715,7 @@ impl Session {
                 }),
             }
         }
+        mesh.particle_lighting_work_remaining = lighting_work;
     }
 }
 

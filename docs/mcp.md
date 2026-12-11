@@ -699,7 +699,9 @@ omit compiled material preparation. This excludes `compiled_static_props`.
 Use `action: "lighting"` with the token, an available `channel`,
 `exposure_ev` and `style_gains`. Keep Normal gain at 1. The selected BSP
 channel supplies indexed ambient, point lights, spotlights, native surface
-emitters and visible sun for supported fixed effects.
+emitters and visible sun. Nonzero style IDs can come from faces or prepared
+point and spot WorldLights. Their gains stay fixed as you seek.
+Standalone splashwake effects also accept a supported straight tracktrain.
 
 The refractive water trail and splash rings can share a Legacy or HDR view
 with fire and embers.

@@ -4,10 +4,10 @@ use std::ops::Range;
 use bytemuck::Pod;
 
 use super::{
-    Brush, BrushSide, Bsp, DisplacementInfo, DisplacementVertex, Edge, Face, LEAF_V0_SIZE, Leaf,
-    MAX_DISPLACEMENT_VERTICES, MAX_DISPLACEMENTS, MAX_LIGHTING_FACES, MAX_POINT_LEAF_RECORDS,
-    Model, Node, Plane, Record, TexData, TexInfo, areas::bounded_data, contents, invalid, lump,
-    point_leaf::walk_point_leaf, surf,
+    Brush, BrushSide, Bsp, DISPLACEMENT_NO_RAY, DisplacementInfo, DisplacementVertex, Edge, Face,
+    LEAF_V0_SIZE, Leaf, MAX_DISPLACEMENT_VERTICES, MAX_DISPLACEMENTS, MAX_LIGHTING_FACES,
+    MAX_POINT_LEAF_RECORDS, Model, Node, Plane, Record, TexData, TexInfo, areas::bounded_data,
+    contents, invalid, lump, point_leaf::walk_point_leaf, surf,
 };
 
 pub(super) const MASK_OPAQUE: i32 = contents::SOLID | contents::MOVEABLE | contents::OPAQUE;
@@ -32,7 +32,7 @@ pub(super) struct WorldOpaqueTrace {
     leaf_brushes: Box<[u16]>,
     brushes: Box<[Option<WorldBrush>]>,
     sides: Box<[BrushSide]>,
-    displacement_bounds: Box<[Bounds]>,
+    displacement_bounds: Box<[DisplacementBounds]>,
     sky_texinfos: Option<Box<[bool]>>,
 }
 
@@ -52,6 +52,11 @@ struct WorldBrush {
 struct Bounds {
     mins: [f32; 3],
     maxs: [f32; 3],
+}
+
+struct DisplacementBounds {
+    bounds: Bounds,
+    no_ray: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -312,9 +317,14 @@ impl WorldOpaqueTrace {
         let drift = std::array::from_fn(|axis| {
             (f64::from(segment.end[axis]) - start[axis] - delta[axis]).abs()
         });
+        let moving = dot(segment.delta, segment.delta) != 0.0;
         let mut crossed = Vec::new();
-        for bounds in &self.displacement_bounds {
+        for displacement in &self.displacement_bounds {
             consume(remaining, 1)?;
+            if moving && displacement.no_ray {
+                continue;
+            }
+            let bounds = &displacement.bounds;
             if bounds.ray_interval(start, delta, 1.0, drift).is_some() {
                 crossed.push(bounds);
             }
@@ -322,7 +332,7 @@ impl WorldOpaqueTrace {
         if crossed.is_empty() {
             return self.trace_brushes(segment, &mut [], remaining);
         }
-        if dot(segment.delta, segment.delta) == 0.0 {
+        if !moving {
             return Err(unsupported_displacement());
         }
         consume(remaining, self.leaves.len())?;
@@ -991,7 +1001,7 @@ fn sky_collision_texinfos(
 fn opaque_displacement_bounds(
     bsp: &Bsp,
     checkpoint: &mut impl FnMut() -> io::Result<()>,
-) -> io::Result<Box<[Bounds]>> {
+) -> io::Result<Box<[DisplacementBounds]>> {
     let infos = bounded_data::<DisplacementInfo>(
         bsp,
         lump::DISPINFO,
@@ -1097,13 +1107,18 @@ fn opaque_displacement_bounds(
                 + f64::from(DIST_EPSILON)
                 + 16.0 * f64::from(f32::EPSILON) * (base + offset)
         });
-        bounds.push(Bounds {
-            mins: std::array::from_fn(|axis| {
-                (base_min[axis] + offset_min[axis] - margins[axis]) as f32
-            }),
-            maxs: std::array::from_fn(|axis| {
-                (base_max[axis] + offset_max[axis] + margins[axis]) as f32
-            }),
+        bounds.push(DisplacementBounds {
+            bounds: Bounds {
+                mins: std::array::from_fn(|axis| {
+                    (base_min[axis] + offset_min[axis] - margins[axis]) as f32
+                }),
+                maxs: std::array::from_fn(|axis| {
+                    (base_max[axis] + offset_max[axis] + margins[axis]) as f32
+                }),
+            },
+            no_ray: info
+                .flags()
+                .is_some_and(|flags| flags & DISPLACEMENT_NO_RAY != 0),
         });
     }
     Ok(bounds.into_boxed_slice())

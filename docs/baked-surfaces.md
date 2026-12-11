@@ -38,13 +38,17 @@ labelled **Legacy EV (inactive)**; the note shows the active Scene exposure.
 2. Select **With baked surfaces** to show both layers, or **Particles only**
    to keep authored surfaces and skip compiled surface materials and props.
 3. Click **Prepare**, then **Show**. Use the [particle preview](particles.md#preview-in-the-viewport).
-4. Choose **LDR** or **HDR** if available. Keep Normal **Gain** at 1.
+4. Choose **LDR** or **HDR** if available. Set **Gain** for any listed
+   non-Normal style, then click **Apply lighting**. Normal keeps gain 1.
 
-Supported effects take tint from indexed ambient probes, Normal point lights,
-spotlights, native surface emitters and visible sun at fixed sources. A sun
-ray needs a clear path to a compiled sky surface. A ray that may hit unsupported
-displacement geometry reports an error. Dynamic lights, styles and live cache
-history are unavailable.
+Supported effects take tint from indexed probes, point lights, spotlights,
+native surface emitters and visible sun. Style gains stay fixed as you seek.
+Standalone splashwake effects can follow a straight tracktrain. See
+[particle preview limits](particles.md#use-compiled-light-for-particle-tint).
+
+A sun ray needs a clear path to a compiled sky surface. Moving rays respect
+terrain **Ray collision**. A ray that may hit unsupported terrain reports an
+error. Dynamic lights, live styles and game cache history are unavailable.
 
 ## Locate a baked prop sample
 

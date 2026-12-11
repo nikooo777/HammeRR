@@ -8,6 +8,7 @@ use super::{
 };
 
 const MAX_SELECTED_LIGHTS: usize = 4;
+const STYLE_MERGE_RANK_LIMIT: f32 = 100_000.0;
 const CELL_AXES: [i32; 3] = [32, 32, 128];
 const LEAF_MARGIN: f32 = 0.5;
 const SHADOW_TOLERANCE: f32 = 8.0;
@@ -36,6 +37,7 @@ struct ChannelLighting {
     lights: Vec<WorldLight>,
     has_local_lights: bool,
     has_direct_sky: bool,
+    style_ids: u64,
 }
 
 #[derive(Debug)]
@@ -109,8 +111,9 @@ impl PointLighting {
             + self.hdr.as_ref().map_or(0, ChannelLighting::retained_bytes)
     }
 
-    pub fn has_channel(&self, kind: LightingKind) -> bool {
-        self.channel(kind).is_some()
+    pub fn available_styles(&self, kind: LightingKind) -> Option<Vec<u8>> {
+        let ids = self.channel(kind)?.style_ids;
+        Some((0..64).filter(|&style| ids & (1 << style) != 0).collect())
     }
 
     fn channel(&self, kind: LightingKind) -> Option<&ChannelLighting> {
@@ -124,6 +127,7 @@ impl PointLighting {
         &self,
         kind: LightingKind,
         point: Point,
+        gains: &[f32; 64],
         remaining: &mut usize,
     ) -> io::Result<[u8; 3]> {
         let channel = self.channel(kind).ok_or_else(|| {
@@ -137,6 +141,11 @@ impl PointLighting {
                 "Compiled lighting needs a finite, in-range world position",
             ));
         }
+        if gains[0] != 1.0 || gains[1..].iter().any(|gain| !(0.0..=2.0).contains(gain)) {
+            return Err(invalid(
+                "Compiled lighting uses Normal gain 1 and finite style gains from 0 to 2",
+            ));
+        }
         let world = &self.world;
         let leaf_index = world.leaf_at(point, remaining)?;
         let leaf = world.leaf(leaf_index)?;
@@ -147,7 +156,14 @@ impl PointLighting {
         }
         let representative = self.representative(point, leaf_index, world, remaining)?;
         let mut cube = self.ambient(channel, leaf_index, representative, remaining)?;
-        self.fold_lights(channel, &mut cube, leaf, point, representative, remaining)?;
+        self.fold_lights(
+            channel,
+            &mut cube,
+            leaf,
+            [point, representative],
+            gains,
+            remaining,
+        )?;
         quantize(cube)
     }
 
@@ -243,8 +259,8 @@ impl PointLighting {
         channel: &ChannelLighting,
         cube: &mut AmbientCube,
         leaf: &Leaf,
-        point: Point,
-        representative: Point,
+        [point, representative]: [Point; 2],
+        gains: &[f32; 64],
         remaining: &mut usize,
     ) -> io::Result<()> {
         let world = &self.world;
@@ -265,11 +281,17 @@ impl PointLighting {
         let (mins, maxs) = cell_bounds(representative);
         let upper_from_point = std::array::from_fn(|axis| maxs[axis] - representative[axis]);
         let cell_radius = squared_length(upper_from_point).sqrt();
-        let mut selected: [Option<RankedLight<'_>>; MAX_SELECTED_LIGHTS] =
-            [None; MAX_SELECTED_LIGHTS];
-        let mut selected_count = 0;
+        let styles =
+            channel.marked_styles(representative, [mins, maxs], cell_radius, gains, remaining)?;
+        let mut normal = Selection::default();
+        let mut styled = Selection::default();
+        let mut styled_cube = [[0.0; 3]; 6];
         for light in &channel.lights {
             charge(remaining, 1)?;
+            let gain = gains[light.style as usize];
+            if styles & (1 << light.style) == 0 {
+                continue;
+            }
             let sample = if light.kind == world_light_kind::SKY {
                 if !admit_sun {
                     continue;
@@ -291,7 +313,7 @@ impl PointLighting {
                 if !light_overlaps_cell(light, representative, [mins, maxs], cell_radius) {
                     continue;
                 }
-                let Some(sample) = PointSample::at(light, representative, true)? else {
+                let Some(sample) = PointSample::at(light, representative, true, gain)? else {
                     continue;
                 };
                 let hit = world.trace_segment(representative, light.origin, remaining)?;
@@ -306,30 +328,43 @@ impl PointLighting {
             if !luminance.is_finite() {
                 return Err(invalid("Compiled world light rank is nonfinite"));
             }
+            let (layers, ambient) = if light.style == 0 {
+                (&mut normal, &mut *cube)
+            } else {
+                (&mut styled, &mut styled_cube)
+            };
             if light.kind == world_light_kind::SURFACE || luminance >= MIN_LIGHT {
-                let candidate = RankedLight { light, luminance };
-                if selected_count < MAX_SELECTED_LIGHTS {
-                    selected[selected_count] = Some(candidate);
-                    selected_count += 1;
-                    continue;
-                }
-                if let Some(slot) = weakest_below(&selected, luminance) {
-                    let evicted = selected[slot].replace(candidate).unwrap();
-                    if evicted.light.kind != world_light_kind::SKY {
-                        let attenuation = evicted.luminance / light_luminance(evicted.light);
-                        let delta = light_delta(evicted.light, representative);
-                        PointSample::from_delta(delta, attenuation).fold(cube, evicted.light);
-                    }
-                    continue;
-                }
+                layers.insert(
+                    RankedLight {
+                        light,
+                        luminance,
+                        sample,
+                    },
+                    luminance,
+                    ambient,
+                    representative,
+                );
+            } else {
+                sample.fold(ambient, light);
             }
-            sample.fold(cube, light);
         }
-        for RankedLight { light, .. } in selected.into_iter().flatten() {
+        for light in styled.lights.into_iter().flatten() {
+            normal.insert(light, STYLE_MERGE_RANK_LIMIT, cube, representative);
+        }
+        if styles != 1 {
+            for (destination, styled) in cube
+                .iter_mut()
+                .flatten()
+                .zip(styled_cube.into_iter().flatten())
+            {
+                *destination += styled;
+            }
+        }
+        for RankedLight { light, .. } in normal.lights.into_iter().flatten() {
             let sample = if light.kind == world_light_kind::SKY {
                 PointSample::sun(light, point, world, remaining)?
             } else {
-                PointSample::at(light, point, false)?
+                PointSample::at(light, point, false, gains[light.style as usize])?
             };
             if let Some(sample) = sample {
                 sample.fold(cube, light);
@@ -340,6 +375,37 @@ impl PointLighting {
 }
 
 impl ChannelLighting {
+    fn marked_styles(
+        &self,
+        point: Point,
+        bounds: [Point; 2],
+        radius: f32,
+        gains: &[f32; 64],
+        remaining: &mut usize,
+    ) -> io::Result<u64> {
+        let enabled = gains
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, gain)| **gain > 0.0)
+            .fold(0, |mask, (style, _)| mask | (1 << style));
+        let mut pending = self.style_ids & enabled;
+        for light in &self.lights {
+            if pending == 0 {
+                break;
+            }
+            charge(remaining, 1)?;
+            let bit = 1 << light.style;
+            if pending & bit != 0
+                && light_overlaps_cell(light, point, bounds, radius)
+                && PointSample::at(light, point, true, 1.0)?.is_some()
+            {
+                pending &= !bit;
+            }
+        }
+        Ok(1 | (self.style_ids & enabled & !pending))
+    }
+
     fn read(
         bsp: &Bsp,
         kind: LightingKind,
@@ -371,6 +437,7 @@ impl ChannelLighting {
             indices,
             probes: samples,
             lights,
+            style_ids: 1,
         })
     }
 
@@ -384,6 +451,7 @@ impl ChannelLighting {
             checkpoint()?;
             prepare_light(light, radius_light_level, clusters)
                 .map_err(|error| invalid(format!("World light {ordinal}: {error}")))?;
+            self.style_ids |= 1 << light.style;
         }
         self.lights
             .retain(|light| light.kind != world_light_kind::SKY_AMBIENT);
@@ -434,6 +502,37 @@ fn channel_error(kind: LightingKind, error: io::Error) -> io::Error {
 struct RankedLight<'a> {
     light: &'a WorldLight,
     luminance: f32,
+    sample: PointSample,
+}
+
+#[derive(Default)]
+struct Selection<'a> {
+    lights: [Option<RankedLight<'a>>; MAX_SELECTED_LIGHTS],
+    count: usize,
+}
+
+impl<'a> Selection<'a> {
+    fn insert(
+        &mut self,
+        candidate: RankedLight<'a>,
+        rank_limit: f32,
+        cube: &mut AmbientCube,
+        representative: Point,
+    ) {
+        if self.count < MAX_SELECTED_LIGHTS {
+            self.lights[self.count] = Some(candidate);
+            self.count += 1;
+        } else if let Some(slot) = weakest_below(&self.lights, rank_limit) {
+            let evicted = self.lights[slot].replace(candidate).unwrap();
+            if evicted.light.kind != world_light_kind::SKY {
+                let attenuation = evicted.luminance / light_luminance(evicted.light);
+                let delta = light_delta(evicted.light, representative);
+                PointSample::from_delta(delta, attenuation).fold(cube, evicted.light);
+            }
+        } else {
+            candidate.sample.fold(cube, candidate.light);
+        }
+    }
 }
 
 fn weakest_below(selected: &[Option<RankedLight<'_>>], mut limit: f32) -> Option<usize> {
@@ -458,6 +557,7 @@ fn light_delta(light: &WorldLight, point: Point) -> Point {
     std::array::from_fn(|axis| light.origin[axis] - point[axis])
 }
 
+#[derive(Clone, Copy)]
 struct PointSample {
     direction: Point,
     attenuation: f32,
@@ -466,7 +566,12 @@ struct PointSample {
 }
 
 impl PointSample {
-    fn at(light: &WorldLight, point: Point, ignore_radius: bool) -> io::Result<Option<Self>> {
+    fn at(
+        light: &WorldLight,
+        point: Point,
+        ignore_radius: bool,
+        gain: f32,
+    ) -> io::Result<Option<Self>> {
         let delta = light_delta(light, point);
         if light.kind == world_light_kind::SURFACE {
             let [x, y, z] = delta;
@@ -489,7 +594,7 @@ impl PointSample {
                 "Compiled local-light attenuation cannot be computed",
             ));
         }
-        let attenuation = STYLE_ZERO_SCALE / divisor;
+        let attenuation = (STYLE_ZERO_SCALE / divisor) * gain;
         let peak = light.intensity[0]
             .max(light.intensity[1])
             .max(light.intensity[2]);
@@ -682,9 +787,14 @@ fn prepare_light(
     radius_light_level: f32,
     clusters: usize,
 ) -> io::Result<()> {
-    if light.style != 0 || light.flags != 0 {
+    if !(0..64).contains(&light.style) || light.flags != 0 {
         return Err(invalid(
-            "Compiled lighting requires unflagged style-zero world lights",
+            "Compiled lighting requires unflagged world lights with style IDs 0–63",
+        ));
+    }
+    if light.style != 0 && !matches!(light.kind, world_light_kind::POINT | world_light_kind::SPOT) {
+        return Err(invalid(
+            "Compiled lighting only supports non-Normal styles on point lights and spotlights",
         ));
     }
     match light.kind {

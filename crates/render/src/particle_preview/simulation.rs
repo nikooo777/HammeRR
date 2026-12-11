@@ -7,8 +7,8 @@ use source_formats::particle::{Operator, Program, Property};
 use source_formats::vmt::material_path;
 use source_formats::vtf::PARTICLE_SHEET_SAMPLE_COUNT;
 
-use super::SourcePoses;
 use super::appearance::CardKind;
+use super::{MovingTint, SampleError, SourcePoses};
 
 mod bubble;
 mod dust;
@@ -88,6 +88,8 @@ const GIB_OSCILLATION_MULTIPLIER: f32 = 2.0;
 const GIB_OSCILLATION_PHASE: f32 = 0.5;
 const FADE_OUT_MIN: &str = "fade out time min";
 const FADE_OUT_MAX: &str = "fade out time max";
+const TINT_UPDATE_DISTANCE: f32 = 32.0;
+const SPLASHWAKE_MATERIAL: &str = "materials/effects/splashwake1.vmt";
 
 type Properties = BTreeMap<String, Property>;
 
@@ -923,17 +925,29 @@ impl Simulation {
         self.color.as_ref().is_some_and(|color| color.tint > 0.0)
     }
 
+    pub(super) fn supports_moving_tint(&self) -> bool {
+        self.material == SPLASHWAKE_MATERIAL
+            && self.uses_lighting_tint()
+            && matches!(
+                self.emission,
+                Emission::Continuous { rate, duration: 0.0 } if rate.is_finite() && rate > 0.0
+            )
+    }
+
     pub(super) fn sample(
         &self,
         start: TimelineStart,
         seconds: f32,
         seed: u32,
         poses: SourcePoses<'_>,
-    ) -> Result<(Vec<Sample>, u32), String> {
+        moving_tint: Option<&MovingTint>,
+        remaining: &mut usize,
+    ) -> Result<(Vec<Sample>, u32), SampleError> {
         if !(0.0..=MAX_SECONDS).contains(&seconds) {
             return Err(format!(
                 "Particle preview time must be finite and within 0–{MAX_SECONDS} seconds"
-            ));
+            )
+            .into());
         }
         let steps = (f64::from(seconds) * f64::from(STEPS_PER_SECOND)).floor() as u32;
         let remainder =
@@ -949,6 +963,11 @@ impl Simulation {
                 query: 0,
             },
             poses,
+            moving_tint: moving_tint.map(|lighting| TintCache {
+                lighting,
+                remaining,
+                position: None,
+            }),
             emission: self.emission_for(poses.named.len()),
             time: start.local_time,
             scene_step: [start.scene_time; 2],
@@ -958,10 +977,10 @@ impl Simulation {
             spawned: 0,
         };
         for _ in start.frame..steps {
-            self.step(&mut state, STEP);
+            self.step(&mut state, STEP)?;
         }
         if remainder >= 1e-22 {
-            self.step(&mut state, remainder);
+            self.step(&mut state, remainder)?;
         }
         let particles = state
             .particles
@@ -974,23 +993,23 @@ impl Simulation {
         ))
     }
 
-    fn step(&self, state: &mut Timeline<'_>, dt: f32) {
+    fn step(&self, state: &mut Timeline<'_>, dt: f32) -> Result<(), SampleError> {
         state.time += dt;
         let scene_time = state.scene_step[1] + dt;
         state.scene_step = [scene_time - dt, scene_time];
-        self.emit(state, dt);
+        self.emit(state, dt)?;
         if let Some(bubble) = &self.bubble {
             bubble.step(state, dt);
-            return;
+            return Ok(());
         }
         if let Some(splash) = &self.splash {
             splash.step(self, state, dt);
-            return;
+            return Ok(());
         }
         if let Some(dust) = &self.dust
             && dust.step_smoke(self, state, dt)
         {
-            return;
+            return Ok(());
         }
 
         let sprite = self.sprite_profile();
@@ -1096,9 +1115,10 @@ impl Simulation {
                 scaling.apply(particle, life);
             }
         }
+        Ok(())
     }
 
-    fn emit(&self, state: &mut Timeline<'_>, dt: f32) {
+    fn emit(&self, state: &mut Timeline<'_>, dt: f32) -> Result<(), SampleError> {
         let previous_time = state.time - dt;
         let (rate, duration) = match state.emission {
             Emission::Continuous { rate, duration } => (rate, duration),
@@ -1108,7 +1128,7 @@ impl Simulation {
                         self.spawn(state, 0.0, previous_time);
                     }
                 }
-                return;
+                return Ok(());
             }
         };
 
@@ -1119,7 +1139,7 @@ impl Simulation {
         };
         let elapsed = end - start;
         if elapsed <= 0.0 {
-            return;
+            return Ok(());
         }
         state.births += rate * elapsed;
         let total = state.births.floor() as u32;
@@ -1127,6 +1147,7 @@ impl Simulation {
         state.emitted = total;
         let emit = emit.min(self.capacity - state.particles.len());
         if emit != 0 {
+            state.refresh_tint()?;
             let interval = elapsed / emit as f32;
             let mut born = start;
             for _ in 0..emit {
@@ -1134,6 +1155,7 @@ impl Simulation {
                 self.spawn(state, born, previous_time);
             }
         }
+        Ok(())
     }
 
     fn spawn(&self, state: &mut Timeline<'_>, born: f32, step_start: f32) {
@@ -1864,7 +1886,10 @@ impl ColorRandom {
                 ("tint control point", Int(0)),
                 ("tint clamp min", Color([0; 4])),
                 ("tint clamp max", Color([255; 4])),
-                ("tint update movement threshold", Float(32.0)),
+                (
+                    "tint update movement threshold",
+                    Float(TINT_UPDATE_DISTANCE),
+                ),
             ],
         )
     }
@@ -2002,6 +2027,7 @@ struct Timeline<'a> {
     random: Random,
     force_random: Random,
     poses: SourcePoses<'a>,
+    moving_tint: Option<TintCache<'a>>,
     emission: Emission,
     time: f32,
     scene_step: [f32; 2],
@@ -2009,6 +2035,30 @@ struct Timeline<'a> {
     births: f32,
     emitted: u32,
     spawned: u32,
+}
+
+struct TintCache<'a> {
+    lighting: &'a MovingTint,
+    remaining: &'a mut usize,
+    position: Option<Vec3>,
+}
+
+impl Timeline<'_> {
+    fn refresh_tint(&mut self) -> Result<(), SampleError> {
+        let Some(cache) = &mut self.moving_tint else {
+            return Ok(());
+        };
+        // Color Random samples CP0 at the end of the current simulation step.
+        let position = self.poses.source.at(self.scene_step[1]).position;
+        if cache
+            .position
+            .is_none_or(|previous| previous.distance(position) >= TINT_UPDATE_DISTANCE)
+        {
+            self.poses.tint = cache.lighting.sample(position, cache.remaining)?;
+            cache.position = Some(position);
+        }
+        Ok(())
+    }
 }
 
 struct Random {

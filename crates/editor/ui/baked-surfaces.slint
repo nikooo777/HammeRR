@@ -32,6 +32,8 @@ export component BakedSurfacesWindow inherits Window {
     in property <[string]> style-options;
     in-out property <int> style-index;
     in-out property <float> style-gain;
+    in property <bool> style-gain-fixed;
+    in property <bool> particle-style-gains;
     in-out property <bool> compiled-static-props;
     in-out property <bool> compiled-particle-lighting;
     in-out property <bool> particle-lighting-only;
@@ -119,11 +121,17 @@ export component BakedSurfacesWindow inherits Window {
                     selected => { root.choose-style(styles.current-index); }
                 }
                 Text { text: "Gain"; vertical-alignment: center; }
-                Slider { minimum: 0; maximum: 2; value <=> root.style-gain; enabled: root.has-token && !root.worker-active && root.style-options.length > 0; horizontal-stretch: 1; }
+                Slider { minimum: 0; maximum: 2; value <=> root.style-gain; enabled: root.has-token && !root.worker-active && root.style-options.length > 0 && !root.style-gain-fixed; horizontal-stretch: 1; }
                 Text { text: "\{round(root.style-gain * 100) / 100}"; width: 50px; vertical-alignment: center; }
                 Button { text: "Apply lighting"; enabled: root.has-token && !root.worker-active; clicked => { root.apply-lighting(); } }
             }
-            Text { text: "Styles affect faces: style 0 defaults to 1, others to 0. Static props have fixed baked weight 1. Runtime point/spot style contributions are not simulated. Channel applies to both; component exposure applies in Legacy panes."; wrap: word-wrap; color: Theme.text-muted; }
+            Text {
+                text: root.particle-style-gains
+                    ? "Gains affect matching faces and compiled particle lights. Normal is fixed at 1 and omitted styles are off. Static props keep baked weight 1."
+                    : "Gains affect faces. Style 0 defaults to 1 and omitted styles are off. Static props keep baked weight 1.";
+                wrap: word-wrap;
+                color: Theme.text-muted;
+            }
             HorizontalLayout {
                 spacing: 8px;
                 Text { text: "Record kind"; vertical-alignment: center; }

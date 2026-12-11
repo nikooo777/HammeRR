@@ -1,10 +1,11 @@
 use std::sync::{
-    Arc,
+    Arc, Weak,
     atomic::{AtomicU64, Ordering},
 };
 
 use glam::{DVec3, Quat, Vec3};
 use map_core::checks::SOURCE_COORDINATE_LIMIT;
+use source_formats::bsp::{LightingKind, PointLighting};
 use source_formats::gamefs::GameFs;
 use source_formats::model::MAX_RIGID_ANIMATION_FRAMES;
 use source_formats::particle::{MAX_PREVIEW_COLLECTIONS, Program};
@@ -175,6 +176,17 @@ impl Asset {
         self.collections
             .iter()
             .any(|collection| collection.simulation.uses_lighting_tint())
+    }
+
+    fn supports_moving_tint(&self) -> bool {
+        let [collection] = self.collections.as_slice() else {
+            return false;
+        };
+        let appearance = &self.appearances[collection.appearance];
+        collection.simulation.supports_moving_tint()
+            && appearance.sprite_card.is_none()
+            && !appearance.refractive
+            && appearance.blend == crate::icons::Blend::Alpha
     }
 
     fn validate_control_points(&self, points: &[ControlPoint]) -> Result<(), String> {
@@ -533,21 +545,68 @@ impl ControlPoint {
 struct SourcePoses<'a> {
     source: &'a ControlPoint,
     named: &'a [ControlPoint],
-    tint: Tint,
+    tint: TintRgb,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum Tint {
     Standalone,
     Compiled([u8; 3]),
+    MovingCompiled(Arc<MovingTint>),
 }
 
 impl Tint {
+    pub fn moving_compiled(
+        lighting: &Arc<PointLighting>,
+        channel: LightingKind,
+        gains: [f32; 64],
+    ) -> Self {
+        Self::MovingCompiled(Arc::new(MovingTint {
+            lighting: Arc::downgrade(lighting),
+            channel,
+            gains,
+        }))
+    }
+}
+
+#[derive(Debug)]
+pub struct MovingTint {
+    lighting: Weak<PointLighting>,
+    channel: LightingKind,
+    gains: [f32; 64],
+}
+
+impl MovingTint {
+    fn sample(&self, position: Vec3, remaining: &mut usize) -> Result<TintRgb, SampleError> {
+        let lighting = self.lighting.upgrade().ok_or_else(|| {
+            SampleError::Lighting("Compiled particle lighting preparation was retired".into())
+        })?;
+        lighting
+            .sample(self.channel, position.to_array(), &self.gains, remaining)
+            .map(TintRgb)
+            .map_err(|error| SampleError::Lighting(format!("Compiled particle lighting: {error}")))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TintRgb([u8; 3]);
+
+impl TintRgb {
+    const WHITE: Self = Self([255; 3]);
+
     fn rgb(self) -> [f32; 3] {
-        match self {
-            Self::Standalone => [1.0; 3],
-            Self::Compiled(rgb) => rgb.map(|channel| f32::from(channel) * (1.0 / 255.0)),
-        }
+        self.0.map(|channel| f32::from(channel) * (1.0 / 255.0))
+    }
+}
+
+pub(crate) enum SampleError {
+    Lighting(String),
+    Render(String),
+}
+
+impl From<String> for SampleError {
+    fn from(error: String) -> Self {
+        Self::Render(error)
     }
 }
 
@@ -585,6 +644,13 @@ impl Emitter {
         if source.parent != 0 {
             return Err("Particle source control point requires parent index zero".into());
         }
+        if matches!(&tint, Tint::MovingCompiled(_))
+            && (!matches!(&source.motion, Some(Motion::Track(_))) || !asset.supports_moving_tint())
+        {
+            return Err(
+                "Moving compiled particle lighting requires a standalone splashwake effect on a straight tracktrain".into(),
+            );
+        }
         source.validate()?;
         asset.validate_control_points(&named)?;
         Ok(Self {
@@ -618,10 +684,16 @@ impl Emitter {
         &self,
         camera: &crate::Camera,
         seconds: f32,
-    ) -> Result<Vec<CollectionQuads<'_>>, String> {
+        remaining: &mut usize,
+    ) -> Result<Vec<CollectionQuads<'_>>, SampleError> {
         self.validate_time(seconds)?;
         let mut count = 0;
         let mut sampled = Vec::with_capacity(self.asset.collections.len());
+        let (tint, moving_tint) = match &self.tint {
+            Tint::Standalone => (TintRgb::WHITE, None),
+            Tint::Compiled(rgb) => (TintRgb(*rgb), None),
+            Tint::MovingCompiled(tint) => (TintRgb::WHITE, Some(tint.as_ref())),
+        };
         for collection in &self.asset.collections {
             let simulation = &collection.simulation;
             let seed = (u64::from(self.seed) - 1 + collection.seed_offset) % u64::from(u32::MAX);
@@ -633,8 +705,10 @@ impl Emitter {
                 SourcePoses {
                     source: &self.source,
                     named: &self.named[..simulation.named_points(self.named.len())],
-                    tint: self.tint,
+                    tint,
                 },
+                moving_tint,
+                remaining,
             )?;
             count += result.samples.len();
             sampled.push((result, collection.appearance));
@@ -643,7 +717,9 @@ impl Emitter {
             return Ok(Vec::new());
         }
         if count > simulation::MAX_PARTICLES {
-            return Err("Particle preview exceeds its per-source particle budget".into());
+            return Err(SampleError::Render(
+                "Particle preview exceeds its per-source particle budget".into(),
+            ));
         }
         for (index, collection) in self.asset.collections.iter().enumerate().rev() {
             if let Some(parent) = collection.parent {
@@ -788,9 +864,12 @@ impl Collection {
         seconds: f32,
         seed: u32,
         poses: SourcePoses<'_>,
-    ) -> Result<Self, String> {
+        moving_tint: Option<&MovingTint>,
+        remaining: &mut usize,
+    ) -> Result<Self, SampleError> {
         let origin = poses.source.position;
-        let (samples, active_steps) = simulation.sample(start, seconds, seed, poses)?;
+        let (samples, active_steps) =
+            simulation.sample(start, seconds, seed, poses, moving_tint, remaining)?;
         let animation_rate = simulation.sprite_card_animation().map(|(_, rate)| rate);
         let (mut mins, mut maxs) = samples
             .iter()

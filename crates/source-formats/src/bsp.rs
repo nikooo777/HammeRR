@@ -51,11 +51,11 @@ mod static_props;
 mod visibility;
 mod world_trace;
 pub use displacements::{
-    DisplacementCorner, DisplacementGeometricSample, DisplacementInfo, DisplacementLightmapSample,
-    DisplacementNeighbor, DisplacementSurfaceSample, DisplacementSurfaceSampler,
-    DisplacementTriangle, DisplacementVertex, Displacements, INVALID_DISPLACEMENT_NEIGHBOR,
-    MAX_DISPLACEMENT_TRIANGLES, MAX_DISPLACEMENT_VERTICES, MAX_DISPLACEMENTS,
-    NativeDisplacementProfile, NativeDisplacementRounding, native_alpha_byte,
+    DISPLACEMENT_NO_RAY, DisplacementCorner, DisplacementGeometricSample, DisplacementInfo,
+    DisplacementLightmapSample, DisplacementNeighbor, DisplacementSurfaceSample,
+    DisplacementSurfaceSampler, DisplacementTriangle, DisplacementVertex, Displacements,
+    INVALID_DISPLACEMENT_NEIGHBOR, MAX_DISPLACEMENT_TRIANGLES, MAX_DISPLACEMENT_VERTICES,
+    MAX_DISPLACEMENTS, NativeDisplacementProfile, NativeDisplacementRounding, native_alpha_byte,
     native_alpha_secondary,
 };
 pub use lighting::{

@@ -315,6 +315,9 @@ impl EditorServer {
             ctx, gpu_scene, camera, &view, size.0, size.1, display,
         )?;
         let mut frame_issues = issues.clone();
+        for issue in renderer.last_particle_preview_issues() {
+            frame_issues.push(issue.clone());
+        }
         if let Some(issue) = gpu_scene.water_preview_issue(camera, &view, size, display) {
             frame_issues.prepend(issue);
         }

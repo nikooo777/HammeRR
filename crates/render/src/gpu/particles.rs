@@ -3,7 +3,8 @@ use std::ops::Range;
 use source_formats::vtf::SheetFramePair;
 
 use crate::icons::Blend;
-use crate::particle_preview::{self, MAX_ENTITIES, MAX_QUADS, Quad};
+use crate::particle_preview::{self, MAX_ENTITIES, MAX_QUADS, Quad, SampleError};
+use crate::scene::SceneIssue;
 
 use super::particle_card::CardVertex;
 use super::{GpuContext, IconVertex};
@@ -28,14 +29,21 @@ pub(super) struct Draw<'a> {
     pub(super) pipeline: Pipeline,
 }
 
+#[derive(Default)]
+pub(super) struct Prepared<'a> {
+    pub(super) draws: Vec<Draw<'a>>,
+    pub(super) issues: Vec<SceneIssue>,
+}
+
 pub(super) fn prepare<'a>(
     ctx: &GpuContext,
     emitters: &'a [Emitter],
     camera: &crate::Camera,
     time: f32,
+    mut lighting_work_remaining: usize,
     unlit_buffer: &mut Option<wgpu::Buffer>,
     card_buffer: &mut Option<wgpu::Buffer>,
-) -> Result<Vec<Draw<'a>>, String> {
+) -> Result<Prepared<'a>, String> {
     if emitters.len() > MAX_ENTITIES {
         return Err(format!(
             "Particle frame exceeds its {MAX_ENTITIES}-emitter budget"
@@ -44,17 +52,30 @@ pub(super) fn prepare<'a>(
     let mut unlit_vertices = Vec::new();
     let mut card_vertices = Vec::new();
     let mut draws = Vec::with_capacity(emitters.len());
+    let mut issues = Vec::new();
     let eye = camera.position;
-    let mut ordered = emitters.iter().collect::<Vec<_>>();
-    super::sort_back_to_front(&mut ordered, camera, |emitter| {
+    let mut ordered = Vec::with_capacity(emitters.len());
+    for emitter in emitters {
+        let seed = emitter.source.seed;
+        match emitter
+            .source
+            .sample(camera, time, &mut lighting_work_remaining)
+        {
+            Ok(collections) => ordered.push((emitter, collections)),
+            Err(SampleError::Lighting(message)) => issues.push(SceneIssue::Particle {
+                entity: Some(seed),
+                message,
+            }),
+            Err(SampleError::Render(error)) => {
+                return Err(format!("Particle source entity {seed}: {error}"));
+            }
+        }
+    }
+    super::sort_back_to_front(&mut ordered, camera, |(emitter, _)| {
         emitter.source.sort_origin(time)
     });
-    for emitter in ordered {
+    for (emitter, collections) in ordered {
         let seed = emitter.source.seed;
-        let collections = emitter
-            .source
-            .sample(camera, time)
-            .map_err(|error| format!("Particle source entity {seed}: {error}"))?;
         for collection in collections {
             let first_unlit = unlit_vertices.len();
             let first_card = card_vertices.len();
@@ -131,7 +152,7 @@ pub(super) fn prepare<'a>(
         &card_vertices,
         "SpriteCard particle vertices",
     );
-    Ok(draws)
+    Ok(Prepared { draws, issues })
 }
 
 fn oriented_quad(quad: &Quad, refract_amount: f32) -> [IconVertex; 6] {

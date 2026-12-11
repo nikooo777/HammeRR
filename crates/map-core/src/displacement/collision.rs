@@ -1,4 +1,4 @@
-use source_formats::vmf::DispInfo;
+use source_formats::{bsp::DISPLACEMENT_NO_RAY, vmf::DispInfo};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Settings {
@@ -18,7 +18,7 @@ pub fn state(flags: u32) -> State {
     State {
         physics: flags & 2 == 0,
         player: flags & 4 == 0,
-        ray: flags & 8 == 0,
+        ray: flags & DISPLACEMENT_NO_RAY == 0,
     }
 }
 
@@ -29,7 +29,7 @@ pub fn apply(info: &DispInfo, settings: Settings) -> DispInfo {
     for (enabled, bit) in [
         (settings.physics, 2),
         (settings.player, 4),
-        (settings.ray, 8),
+        (settings.ray, DISPLACEMENT_NO_RAY),
     ] {
         if let Some(enabled) = enabled {
             if enabled {

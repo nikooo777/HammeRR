@@ -24,6 +24,7 @@ struct State {
     lighting: LightingSettings,
     styles: Vec<u8>,
     selected_style: Option<u8>,
+    normal_gain_fixed: bool,
     faces: Vec<FaceTarget>,
     selected_face: Option<usize>,
     record_kind: RecordKind,
@@ -88,6 +89,8 @@ fn show_preparation(window: &BakedSurfacesWindow, report: &Value) -> Result<(), 
 }
 
 fn show_style(window: &BakedSurfacesWindow, state: &State) {
+    window.set_particle_style_gains(state.normal_gain_fixed);
+    window.set_style_gain_fixed(state.normal_gain_fixed && state.selected_style == Some(0));
     window.set_style_index(
         state
             .selected_style
@@ -108,6 +111,9 @@ fn show_style(window: &BakedSurfacesWindow, state: &State) {
 
 fn keep_style_gain(window: &BakedSurfacesWindow, state: &mut State) {
     if let Some(style) = state.selected_style {
+        if style == 0 && state.normal_gain_fixed {
+            return;
+        }
         let gain = f64::from(window.get_style_gain());
         if gain == LightingSettings::default().gain(style) {
             state
@@ -200,6 +206,7 @@ fn present(
     state.observation = Some(observation);
     state.lighting = lighting;
     state.styles = styles.unwrap_or_default();
+    state.normal_gain_fixed = report["lighting"]["style_zero_policy"] == "fixed_unity";
     state.selected_style = state
         .selected_style
         .filter(|style| state.styles.contains(style))
@@ -653,6 +660,7 @@ impl Form {
         state.lighting = lighting;
         state.styles.clear();
         state.selected_style = None;
+        state.normal_gain_fixed = false;
         state.token = observation["token"]
             .as_str()
             .and_then(|token| token.parse().ok());

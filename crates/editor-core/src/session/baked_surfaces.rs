@@ -3,7 +3,7 @@ use std::sync::Arc;
 use compiler::Control;
 use render::{
     Camera, LightingChannel, ResolvedSceneDisplay, SceneMesh, ViewOptions,
-    compiled_faces::{LightingData, LightingSettings, Scene},
+    compiled_faces::{LightingData, LightingSettings, Scene, StyleGain},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -113,7 +113,7 @@ struct Ready {
     assets: Option<assets::Prepared>,
     lighting: Option<Arc<LightingData>>,
     props: Option<props::Prepared>,
-    particles: Option<PointLighting>,
+    particles: Option<Arc<PointLighting>>,
     preparation: PreparationOptions,
 }
 
@@ -128,15 +128,49 @@ impl Ready {
         Ok(())
     }
 
-    fn validate_settings(&self, options: &LightingSettings) -> Result<(), String> {
-        self.scene.validate_settings(options)?;
+    fn available_styles(&self, channel: LightingChannel) -> Result<Vec<u8>, String> {
+        let mut styles = self.scene.available_styles(channel)?;
         if let Some(particles) = &self.particles {
-            if !particles.has_channel(options.channel.bsp_kind()) {
-                return Err("The selected particle lighting channel is unavailable".into());
+            let particle_styles = particles
+                .available_styles(channel.bsp_kind())
+                .ok_or("The selected particle lighting channel is unavailable")?;
+            styles.extend(particle_styles);
+            styles.sort_unstable();
+            styles.dedup();
+        }
+        Ok(styles)
+    }
+
+    fn face_settings(&self, options: &LightingSettings) -> Result<LightingSettings, String> {
+        let mut settings = options.clone();
+        if self.particles.is_some() {
+            let face_styles = self.scene.available_styles(options.channel)?;
+            settings
+                .style_gains
+                .retain(|gain| face_styles.contains(&gain.style));
+        }
+        Ok(settings)
+    }
+
+    fn validate_settings(&self, options: &LightingSettings) -> Result<(), String> {
+        if self.particles.is_some() {
+            options.validate()?;
+            let styles = self.available_styles(options.channel)?;
+            if options
+                .style_gains
+                .iter()
+                .any(|gain| !styles.contains(&gain.style))
+            {
+                return Err(
+                    "Gains must address available face or particle style IDs in the selected channel"
+                        .into(),
+                );
             }
             if options.gain(0) != 1.0 {
                 return Err("Compiled particle lighting requires Normal light gain 1".into());
             }
+        } else {
+            self.scene.validate_settings(options)?;
         }
         if let Some(props) = &self.props {
             props
@@ -153,7 +187,7 @@ impl Ready {
             .and_then(|bytes| {
                 bytes.checked_add(
                     self.particles
-                        .as_ref()
+                        .as_deref()
                         .map_or(0, PointLighting::retained_bytes),
                 )
             })
@@ -204,10 +238,7 @@ impl Ready {
     }
 
     fn channel_available(&self, channel: LightingChannel) -> bool {
-        self.particles
-            .as_ref()
-            .is_none_or(|particles| particles.has_channel(channel.bsp_kind()))
-            && self.scene.available_styles(channel).is_ok()
+        self.available_styles(channel).is_ok()
             && self
                 .props
                 .as_ref()
@@ -503,7 +534,7 @@ impl Session {
                     assets: decoded.assets,
                     lighting: decoded.lighting,
                     props: decoded.props,
-                    particles: decoded.particles,
+                    particles: decoded.particles.map(Arc::new),
                     preparation: decoded.preparation,
                 });
                 self.baked_surfaces.status = "prepared";
@@ -725,18 +756,34 @@ impl Session {
     ) -> Value {
         let ready = self.baked_surfaces.ready.as_ref();
         let options = &self.baked_surfaces.options;
+        let particle_styles = ready.is_some_and(|ready| ready.particles.is_some());
+        let available_styles = ready.and_then(|ready| ready.available_styles(options.channel).ok());
+        let effective_style_gains = available_styles
+            .as_ref()
+            .filter(|_| ready.is_some_and(|ready| ready.lighting.is_some()))
+            .map(|styles| {
+                styles
+                    .iter()
+                    .map(|&style| StyleGain {
+                        style,
+                        gain: options.gain(style),
+                    })
+                    .collect::<Vec<_>>()
+            });
         json!({"settings":options,"channel":options.channel,"exposure_ev":options.exposure_ev,"style_gains":options.style_gains,
             "requested_channel":options.channel,"effective_channel":ready.and_then(|ready|ready.lighting.as_ref()).map(|lighting|lighting.channel),
             "requested_exposure_ev":options.exposure_ev,"effective_exposure_ev":display.as_ref().ok().map(|display|if display.active {f64::from(display.effective_exposure_ev(options.exposure_ev as f32))}else{options.exposure_ev}),
             "hdr_active":display.as_ref().is_ok_and(|display|display.active),"exposure_owner":display.as_ref().ok().map(|display|if display.active {display.exposure_owner()}else{"baked_surfaces"}),
             "display_curve":display.as_ref().ok().map(|_|"reinhard_per_channel"),"exposure_error":display.as_ref().err(),
-            "available_styles":ready.and_then(|ready|ready.scene.available_styles(options.channel).ok()),
-            "effective_style_gains":ready.and_then(|ready|ready.lighting.as_ref()).map(|lighting|&lighting.effective_style_gains),
+            "available_styles":available_styles,
+            "effective_style_gains":effective_style_gains,
             "channels":([LightingChannel::Ldr,LightingChannel::Hdr].map(|channel|json!({"channel":channel,"available":ready.is_some_and(|ready|ready.channel_available(channel))}))),
             "available":ready.is_some_and(|ready|ready.lighting.is_some()),"unavailable_reason":ready.and_then(|ready|ready.validate_settings(options).err()),
             "reconstruction":"auto_material_directional","sampling":"face_isolated_bilinear_native_luxel_centers",
             "material":render::compiled_faces::materials::POLICY,
-            "style_zero_policy":"implicit_unity_unless_explicit_gain","styles_apply_to":"faces","display_policy":if display.as_ref().is_ok_and(|display|display.active) {"Selected FACE/prop content and style composition remain linear through material multiplication, fog and translucency, then receive shared scene exposure and one Reinhard display pass; no native appearance/adaptation parity"}else{DISPLAY_POLICY},
+            "style_zero_policy":if particle_styles {"fixed_unity"}else{"implicit_unity_unless_explicit_gain"},
+            "styles_apply_to":if particle_styles {"faces_and_compiled_particle_tint"}else{"faces"},
+            "display_policy":if display.as_ref().is_ok_and(|display|display.active) {"Selected FACE/prop content and style composition remain linear through material multiplication, fog and translucency, then receive shared scene exposure and one Reinhard display pass; no native appearance/adaptation parity"}else{DISPLAY_POLICY},
             "static_props":{"enabled":self.baked_surfaces.preparation.compiled_static_props,"draw_lod":self.baked_surfaces.preparation.draw_lod,"static_weight":1,"style_decomposition":false,"runtime_direct_lighting":"not_simulated","policy":PROP_POLICY}})
     }
 
@@ -934,8 +981,16 @@ impl Session {
             .ready
             .as_ref()
             .ok_or("Prepare baked surfaces first")?;
-        ready.lighting_capacity(&options)?;
-        let lighting = ready.scene.lighting(&options)?;
+        let face_settings = ready.face_settings(&options)?;
+        let lighting = if let Some(lighting) = &ready.lighting
+            && face_settings == ready.face_settings(&self.baked_surfaces.options)?
+        {
+            ready.validate_settings(&options)?;
+            lighting.clone()
+        } else {
+            ready.lighting_capacity(&options)?;
+            ready.scene.lighting(&face_settings)?
+        };
         let control = Control::default();
         if !self.baked_surface_current(&control)?.2 {
             return Err("Baked surface settings require the current owned build and unchanged preview assets".into());
@@ -1110,21 +1165,24 @@ impl Session {
         {
             return Ok(Tint::Standalone);
         }
-        if moving {
-            return Err("Compiled particle lighting requires a fixed particle source".into());
-        }
         let lighting = self
             .baked_surfaces
             .ready
             .as_ref()
             .and_then(|ready| ready.particles.as_ref())
             .ok_or("Compiled particle lighting preparation is unavailable")?;
+        let options = &self.baked_surfaces.options;
+        let mut gains = [0.0; 64];
+        gains[0] = 1.0;
+        for gain in &options.style_gains {
+            gains[usize::from(gain.style)] = gain.gain as f32;
+        }
+        let channel = options.channel.bsp_kind();
+        if moving {
+            return Ok(Tint::moving_compiled(lighting, channel, gains));
+        }
         lighting
-            .sample(
-                self.baked_surfaces.options.channel.bsp_kind(),
-                position,
-                remaining,
-            )
+            .sample(channel, position, &gains, remaining)
             .map(Tint::Compiled)
             .map_err(|error| format!("Compiled particle lighting: {error}"))
     }

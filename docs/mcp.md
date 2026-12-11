@@ -2748,7 +2748,7 @@ Use `action:"show"` to resolve them first. The default is `editor_linear`.
 Per record, `lighting.effective_linear` is the source sum before quantization,
 `lighting.native_gamma_bytes` is the native lookup result, and
 `lighting.native_linear_modulation` is the decoded value used for display.
-Native detail accepts at most one settled authored light. Exposure and tone
+Native detail accepts at most two settled authored lights. Exposure and tone
 mapping use the editor display pipeline.
 New dual builds retain separate static LDR/HDR colours when they differ.
 Inspection reports options, available channels, raw extras, effective linear

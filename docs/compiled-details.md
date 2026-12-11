@@ -45,8 +45,8 @@ angle's pitch or the separate **Pitch** control.
 
 **Native detail** uses the Source 1,024-entry lighting lookup and the material's
 card or model colour transfer before editor exposure. Fast vertical cards use
-their stored base colour. **Native detail** can include one settled authored
-light. The default is **Editor linear**.
+their stored base colour. **Native detail** can include up to two settled authored
+lights. The default is **Editor linear**.
 
 Manual styles without a gain are off. Gains range from 0 to 2. Map-start
 styles use the compiled patterns at 10 Hz. Exposure ranges from −8 to +8 EV.

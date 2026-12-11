@@ -42,7 +42,6 @@ pub(super) struct BatchCut<'a, 'source> {
 }
 
 struct WholeNeighbor<'a> {
-    cut_index: usize,
     solid: &'a Solid,
     face: FaceId,
     base_bounds: [Vec3; 2],
@@ -101,10 +100,10 @@ impl<'a> Cut<'a> {
         let (base, mesh) = native::checked_mesh(face, info)?;
         let unsupported_base = || {
             unsupported(
-                "a cut requires a horizontal, axis-aligned base rectangle with integral corners and vertical offsets",
+                "a cut requires a rectangular XY footprint, vertical offsets and a base perpendicular to the cut plane",
             )
         };
-        let [base_min, base_max] = integral_base(&base).ok_or_else(unsupported_base)?;
+        let [base_min, base_max] = projected_rectangle(&base).ok_or_else(unsupported_base)?;
         if mesh
             .positions
             .iter()
@@ -137,6 +136,9 @@ impl<'a> Cut<'a> {
             return Err(unsupported(
                 "a cut needs exactly one lateral region boundary crossing the cage and grid",
             ));
+        }
+        if face.plane.normal[axis] != 0.0 || face.plane.normal.z == 0.0 {
+            return Err(unsupported_base());
         }
         let quarter_width = (base_max[axis] - base_min[axis]) * 0.25;
         let (edge, step) = if sign < 0.0 {
@@ -178,7 +180,10 @@ impl<'a> Cut<'a> {
     }
 
     fn shares_cut_edge(&self, other: &Self) -> bool {
-        if self.plane != other.plane {
+        if self.plane != other.plane
+            || !horizontal_integral(self.base_extents)
+            || !horizontal_integral(other.base_extents)
+        {
             return false;
         }
         let cut_axis = usize::from(self.plane.normal.x == 0.0);
@@ -192,10 +197,12 @@ impl<'a> Cut<'a> {
     }
 
     fn shares_far_edge(&self, face: &Face, info: &DispInfo) -> bool {
-        if self.source_power != info.power {
+        if !(3..=4).contains(&info.power) || !horizontal_integral(self.base_extents) {
             return false;
         }
-        let Some([other_min, other_max]) = integral_base(&face.vertices) else {
+        let Some([other_min, other_max]) =
+            projected_rectangle(&face.vertices).filter(|&base| horizontal_integral(base))
+        else {
             return false;
         };
         let axis = usize::from(self.plane.normal.x == 0.0);
@@ -462,7 +469,8 @@ pub(super) fn batches<'a, 'source>(
     let mut peers = vec![Vec::new(); cuts.len()];
     let mut work = 0usize;
     let mut bases = Vec::new();
-    let mut whole = None;
+    let mut whole_by_cut = Vec::new();
+    whole_by_cut.resize_with(cuts.len(), || None);
     for (solid, _) in native::visible_terrain_sources(vmf) {
         control.checkpoint()?;
         if solid.sides.len() > MAX_SIDES_PER_BRUSH {
@@ -507,7 +515,7 @@ pub(super) fn batches<'a, 'source>(
                 cut.face != other && neighbors::native_bounds_touch(cut.base_bounds, base)
             }) {
                 let Some(other_index) = cuts.iter().position(|source| source.face == other) else {
-                    if whole.is_some()
+                    if whole_by_cut[index].is_some()
                         || !retained_world.contains(&solid.id)
                         || !cut.shares_far_edge(face, info)
                         || solid
@@ -518,7 +526,7 @@ pub(super) fn batches<'a, 'source>(
                             != 1
                     {
                         return Err(format!(
-                            "Compile region cut requires clearance or one whole same-power world neighbor along the complete far retained edge (cut solid:{}, side:{}, other solid:{}, side:{})",
+                            "Compile region cut requires clearance or one whole power-3 or power-4 world neighbor along the complete far retained edge (cut solid:{}, side:{}, other solid:{}, side:{})",
                             cut.face.solid, cut.face.side, other.solid, other.side
                         ));
                     }
@@ -529,8 +537,7 @@ pub(super) fn batches<'a, 'source>(
                         ));
                     }
                     validate_contained(&geometry, face, info, other, bounds, control)?;
-                    whole = Some(WholeNeighbor {
-                        cut_index: index,
+                    whole_by_cut[index] = Some(WholeNeighbor {
                         solid,
                         face: other,
                         base_bounds: base,
@@ -547,15 +554,18 @@ pub(super) fn batches<'a, 'source>(
             }
         }
     }
-    if let Some(whole) = &whole {
-        let cut = &cuts[whole.cut_index];
-        if let Some(&third) = peers[whole.cut_index].first() {
+    for (index, whole) in whole_by_cut.iter().enumerate() {
+        let Some(whole) = whole else {
+            continue;
+        };
+        let cut = &cuts[index];
+        if let Some(&third) = peers[index].first() {
             return Err(format!(
                 "Compile region cut with a whole neighbor must clear every third terrain base (cut solid:{}, side:{}, other solid:{}, side:{})",
                 cut.face.solid, cut.face.side, cuts[third].face.solid, cuts[third].face.side
             ));
         }
-        for (other, base) in bases {
+        for &(other, base) in &bases {
             if other != whole.face
                 && other != cut.face
                 && neighbors::native_bounds_touch(whole.base_bounds, base)
@@ -590,10 +600,7 @@ pub(super) fn batches<'a, 'source>(
             batch
                 .into_iter()
                 .map(|index| {
-                    let whole_neighbor = whole
-                        .as_ref()
-                        .filter(|whole| whole.cut_index == index)
-                        .map(|whole| whole.solid);
+                    let whole_neighbor = whole_by_cut[index].as_ref().map(|whole| whole.solid);
                     BatchCut {
                         cut: &cuts[index],
                         expected_links: peers[index].len() + usize::from(whole_neighbor.is_some()),
@@ -606,24 +613,26 @@ pub(super) fn batches<'a, 'source>(
     Ok(batches)
 }
 
-fn integral_base(points: &[DVec3]) -> Option<[DVec3; 2]> {
+fn projected_rectangle(points: &[DVec3]) -> Option<[DVec3; 2]> {
     let &[a, b, c, d] = points else {
         return None;
     };
     let min = a.min(b).min(c).min(d);
     let max = a.max(b).max(c).max(d);
-    (min.z == max.z
-        && min.x < max.x
+    (min.x < max.x
         && min.y < max.y
         && points.iter().all(|point| {
-            (point.x == min.x || point.x == max.x)
-                && (point.y == min.y || point.y == max.y)
-                && point
-                    .to_array()
-                    .into_iter()
-                    .all(|value| value.fract() == 0.0)
+            (point.x == min.x || point.x == max.x) && (point.y == min.y || point.y == max.y)
         }))
     .then_some([min, max])
+}
+
+fn horizontal_integral([min, max]: [DVec3; 2]) -> bool {
+    min.z == max.z
+        && [min, max]
+            .into_iter()
+            .flat_map(|point| point.to_array())
+            .all(|value| value.fract() == 0.0)
 }
 
 fn nested_children<'a>(nodes: &'a [Node], key: &'a str) -> impl Iterator<Item = &'a [Node]> {

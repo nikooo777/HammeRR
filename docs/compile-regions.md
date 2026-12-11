@@ -25,16 +25,18 @@ Use **Preview clear** to remove stored bounds entirely.
 Keep full terrain parents and structural-world water or slime inside the region.
 Up to four world displacements can each cross one lateral boundary.
 Place each boundary at the exact grid midpoint for power 3, or the exact
-midpoint or quarter line for power 4. Use horizontal, axis-aligned bases
-with integral corners and vertical offsets. A connected strip can cross the
-same plane when each adjacent pair shares a complete coplanar edge across
-the plane. A strip with both powers uses the midpoint. Leave clearance from
-other visible terrain bases, including terrain outside the build region.
+midpoint or quarter line for power 4. Use an axis-aligned rectangular XY
+footprint and vertical offsets. An isolated base can slope along the boundary.
+Fractional coordinates must pass the native grid check. For a connected strip,
+use horizontal bases with integer corners and a complete shared edge across
+the same plane. A strip with both powers uses the midpoint. Leave clearance
+from other visible terrain bases, including terrain outside the build region.
 
-One crossing displacement can keep a whole same-power world neighbor
-inside the region along its complete far retained edge. Use a midpoint
-or keep the longer side of a power-4 quarter cut. Leave clearance around the
-whole neighbor too. The compiler scatters detail props on the retained pieces.
+Each isolated horizontal cut can keep one whole power-3 or power-4 world
+neighbor inside the region along its complete far retained edge. Use a
+midpoint or keep the longer side of a power-4 quarter cut. Both bases need
+integer corners and clearance from other terrain. Detail props scatter on the
+retained pieces.
 
 Cuts require a map without expanded instances or affected overlay and
 manual cubemap side bindings. Other terrain crossings report a build error.

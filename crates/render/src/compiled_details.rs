@@ -640,10 +640,10 @@ impl BakedLighting {
         if styles
             .dynamic_lights
             .as_ref()
-            .is_some_and(|lights| lights.source_count() > 1)
+            .is_some_and(|lights| lights.source_count() > 2)
         {
             return Err(
-                "Native detail modulation supports at most one settled dynamic light".into(),
+                "Native detail modulation supports at most two settled dynamic lights".into(),
             );
         }
         let base_scale = native_texlight_scale(prop.lighting.exponent);

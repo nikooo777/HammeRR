@@ -5,7 +5,7 @@ use crate::keyvalues::FlatBlock;
 use super::styles::{field, integer};
 use super::{
     AmbientCube, MERGE_RANK_LIMIT, MIN_LIGHT, Point, PointLighting, RankedLight, Selection,
-    WorldLight, cell_bounds, charge, invalid, inverse_sqrt_refined, light_luminance,
+    WorldLight, cell_bounds, charge, dot, invalid, inverse_sqrt_refined, light_luminance,
     light_overlaps_cell, world_light_kind, world_point,
 };
 
@@ -13,6 +13,12 @@ const MAX_LIGHTS: usize = 8;
 const MAX_DETAIL_LIGHTS: usize = 4;
 const NORMALIZE_EPSILON: f32 = 1e-10;
 const NO_MODEL_ILLUMINATION: u8 = 2;
+const CONE_BIN_MAX: f32 = 255.0;
+const ROTATION_BIN_MAX: f32 = 8191.0;
+const FULL_TURN: f32 = 360.0;
+const ANGLE_MOD_STEPS: f32 = 65_536.0;
+const COORDINATE_FRACTIONS: f32 = 32.0;
+const MAX_COORDINATE: f32 = 16_384.0;
 const SUPPORTED_KEYS: &[&str] = &[
     "classname",
     "hammerid",
@@ -32,8 +38,15 @@ const SUPPORTED_KEYS: &[&str] = &[
     "spotlight_radius",
 ];
 
+#[derive(Clone, Copy)]
+pub(super) enum Receiver {
+    PointOnly,
+    Detail,
+}
+
 pub(super) fn read_entities(
     entities: &[FlatBlock],
+    receiver: Receiver,
     checkpoint: &mut impl FnMut() -> io::Result<()>,
 ) -> io::Result<Vec<WorldLight>> {
     let mut count = 0;
@@ -51,7 +64,7 @@ pub(super) fn read_entities(
                 "Settled dynamic lighting supports up to {MAX_LIGHTS} authored lights"
             )));
         }
-        if let Some(light) = read(entity).map_err(|error| {
+        if let Some(light) = read(entity, receiver).map_err(|error| {
             invalid(format!(
                 "Settled dynamic light, entity {}: {error}",
                 index + 1
@@ -63,7 +76,7 @@ pub(super) fn read_entities(
     Ok(lights)
 }
 
-fn read(entity: &FlatBlock) -> io::Result<Option<WorldLight>> {
+fn read(entity: &FlatBlock, receiver: Receiver) -> io::Result<Option<WorldLight>> {
     if let Some((key, _)) = entity.iter().find(|(key, _)| {
         !SUPPORTED_KEYS
             .iter()
@@ -81,15 +94,13 @@ fn read(entity: &FlatBlock) -> io::Result<Option<WorldLight>> {
     if integer::<i32>(entity, "style")? != 0 {
         return Err(invalid("Settled dynamic lights require style 0"));
     }
-    let cone = field(entity, "_cone")?
-        .unwrap_or("0")
-        .trim_ascii()
-        .parse::<f32>();
-    if !matches!(cone, Ok(0.0)) {
+    let cone = native_float(field(entity, "_cone")?.unwrap_or("0"));
+    if matches!(receiver, Receiver::PointOnly) && !matches!(cone, Ok(0.0)) {
         return Err(invalid(
             "Settled dynamic lights require point lights with zero outer cone",
         ));
     }
+    let cone = cone.map_err(|_| invalid("Settled dynamic light outer cone must be a number"))?;
     let flags: u8 = integer(entity, "spawnflags")?;
     if flags > 3 {
         return Err(invalid(
@@ -102,25 +113,106 @@ fn read(entity: &FlatBlock) -> io::Result<Option<WorldLight>> {
             "Settled dynamic light brightness must be from -16 to 16",
         ));
     }
-    let radius = field(entity, "distance")?
-        .unwrap_or_default()
-        .trim_ascii()
-        .parse::<f32>();
+    let radius = native_float(field(entity, "distance")?.unwrap_or_default());
     let radius = radius
         .ok()
         .filter(|radius| (1.0..=512.0).contains(radius))
         .ok_or_else(|| invalid("Settled dynamic light distance must be from 1 to 512"))?;
-    let origin = read_origin(field(entity, "origin")?.unwrap_or_default())?;
+    let origin = read_vector(
+        field(entity, "origin")?.unwrap_or_default(),
+        "Settled dynamic light origin needs three finite world coordinates",
+    )?;
     let rgb = read_color(field(entity, "_light")?.unwrap_or_default())?;
     let scale = 2.0_f32.powi(exponent) / 255.0;
-    Ok((flags & NO_MODEL_ILLUMINATION == 0).then(|| WorldLight {
+    let mut light = WorldLight {
         origin,
         intensity: rgb.map(|byte| f32::from(byte) * scale),
         kind: world_light_kind::POINT,
         radius,
         quadratic_attenuation: 1.0 / (radius * radius),
         ..WorldLight::default()
-    }))
+    };
+    if cone != 0.0 {
+        apply_detail_spotlight(entity, &mut light, cone)?;
+    }
+    Ok((flags & NO_MODEL_ILLUMINATION == 0).then_some(light))
+}
+
+fn apply_detail_spotlight(
+    entity: &FlatBlock,
+    light: &mut WorldLight,
+    outer_cone: f32,
+) -> io::Result<()> {
+    let inner_cone = native_float(field(entity, "_inner_cone")?.unwrap_or("0"));
+    if !(0.0..=180.0).contains(&outer_cone) || inner_cone.ok() != Some(outer_cone) {
+        return Err(invalid(
+            "Settled detail spotlights require equal inner and outer cones up to 180 degrees",
+        ));
+    }
+    let cone = network_angle(outer_cone, CONE_BIN_MAX);
+    if cone == 0.0 {
+        return Err(invalid(
+            "Settled detail spotlight cone must remain positive at native network precision",
+        ));
+    }
+    if light.origin.iter().any(|coordinate| {
+        coordinate.abs() > MAX_COORDINATE || (coordinate * COORDINATE_FRACTIONS).fract() != 0.0
+    }) {
+        return Err(invalid(
+            "Settled detail spotlight origins must fit ±16384 units on the 1/32-unit grid",
+        ));
+    }
+    let authored_angles = field(entity, "angles")?;
+    let [mut pitch, yaw, roll] = read_vector(
+        authored_angles.unwrap_or("0 0 0"),
+        "Settled detail spotlight angles need three finite numbers",
+    )?;
+    let legacy_pitch = native_float(field(entity, "pitch")?.unwrap_or("0"))
+        .map_err(|_| invalid("Settled detail spotlight pitch must be a number"))?;
+    if legacy_pitch != 0.0 && authored_angles.is_some() && pitch != -legacy_pitch {
+        return Err(invalid(
+            "Settled detail spotlight has conflicting angles and legacy pitch",
+        ));
+    }
+    if legacy_pitch != 0.0 {
+        pitch = -legacy_pitch;
+    }
+    if [pitch, yaw, roll]
+        .into_iter()
+        .any(|angle| !(-FULL_TURN..=FULL_TURN).contains(&angle))
+    {
+        return Err(invalid(
+            "Settled detail spotlight angles must fit ±360 degrees",
+        ));
+    }
+    let (sin_pitch, cos_pitch) = entity_network_angle(pitch).to_radians().sin_cos();
+    let yaw = entity_network_angle(yaw);
+    let (sin, cos) = yaw.to_radians().sin_cos();
+    let cosine = f64::from(cone).to_radians().cos() as f32;
+
+    light.kind = world_light_kind::SPOT;
+    light.normal = [cos_pitch * cos, cos_pitch * sin, -sin_pitch];
+    light.stop_dot = cosine;
+    light.stop_dot2 = cosine;
+    Ok(())
+}
+
+fn network_angle(degrees: f32, max_bin: f32) -> f32 {
+    let bin = (degrees * (max_bin / FULL_TURN)).round_ties_even();
+    (bin / max_bin) * FULL_TURN
+}
+
+fn entity_network_angle(degrees: f32) -> f32 {
+    let wrapped = (degrees * (ANGLE_MOD_STEPS / FULL_TURN)) as i32 as u16;
+    let angle = network_angle(
+        f32::from(wrapped) * (FULL_TURN / ANGLE_MOD_STEPS),
+        ROTATION_BIN_MAX,
+    );
+    if angle > 180.0 {
+        angle - FULL_TURN
+    } else {
+        angle
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -137,6 +229,15 @@ impl SettledDetailLights {
             return Err(invalid(format!(
                 "Settled detail lighting supports up to {MAX_DETAIL_LIGHTS} active lights"
             )));
+        }
+        if lights.len() > 1
+            && lights
+                .iter()
+                .any(|light| light.kind == world_light_kind::SPOT)
+        {
+            return Err(invalid(
+                "Settled detail spotlights require a single active dynamic light",
+            ));
         }
         Ok(Self { lights })
     }
@@ -159,7 +260,16 @@ impl SettledDetailLights {
             if squared > light.radius * light.radius {
                 continue;
             }
-            let direction_x = x * inverse_sqrt_refined((z * z + NORMALIZE_EPSILON) + xy);
+            let inverse_length = inverse_sqrt_refined((z * z + NORMALIZE_EPSILON) + xy);
+            let direction_x = x * inverse_length;
+            if light.kind == world_light_kind::SPOT
+                && -dot(
+                    [direction_x, y * inverse_length, z * inverse_length],
+                    light.normal,
+                ) <= light.stop_dot2
+            {
+                continue;
+            }
             let falloff = 1.0 / (squared * light.quadratic_attenuation + f32::EPSILON);
             let ratio = direction_x.max(0.0) * falloff;
             if ratio > 0.0 {
@@ -172,20 +282,30 @@ impl SettledDetailLights {
     }
 }
 
-fn read_origin(value: &str) -> io::Result<Point> {
-    let error = || invalid("Settled dynamic light origin needs three finite world coordinates");
+fn read_vector(value: &str, diagnostic: &'static str) -> io::Result<Point> {
+    let error = || invalid(diagnostic);
+    if value.len() > 127 {
+        return Err(error());
+    }
     let mut values = value.split_ascii_whitespace();
     let mut origin = [0.0; 3];
     for coordinate in &mut origin {
         *coordinate = values
             .next()
-            .and_then(|value| value.parse().ok())
+            .and_then(|value| native_float(value).ok())
             .ok_or_else(error)?;
     }
     if values.next().is_some() || !world_point(origin) {
         return Err(error());
     }
     Ok(origin)
+}
+
+fn native_float(value: &str) -> Result<f32, std::num::ParseFloatError> {
+    value
+        .trim_ascii()
+        .parse::<f64>()
+        .map(|number| number as f32)
 }
 
 fn read_color(value: &str) -> io::Result<[u8; 3]> {

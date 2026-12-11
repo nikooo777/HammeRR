@@ -35,8 +35,13 @@ Full and vertical cards and models face the current camera. **Prepare details** 
 7. Click **Apply lighting**. A failed update keeps the previous settings.
 
 In **Map-start styles**, enable **Settled dynamic lights** to include up to
-four compatible point `light_dynamic` entities. Models and scalar cards
-get the direct contribution. Fast vertical cards keep their stored colors.
+four compatible point `light_dynamic` entities or one hard-cone spotlight.
+Models and scalar cards get the direct contribution. Fast vertical cards
+keep their stored colours.
+
+For a hard cone, set **Inner (bright) angle** and **Outer (fading) angle** to
+the same positive value. Set the light's angles to aim it. Use either the
+angle's pitch or the separate **Pitch** control.
 
 **Native detail** uses the Source 1,024-entry lighting lookup and the material's
 card or model colour transfer before editor exposure. Fast vertical cards use
@@ -113,7 +118,9 @@ Draw updates are evenly spaced along the path. They do not measure game time.
   HDR lighting source. **Baked radiance** uses the explicitly selected channel.
   Unavailable or excessive HDR radiance reports an error; it does not replace
   the requested content with LDR. A Legacy pane can retain its valid display.
-- Settled lights must be unnamed, unparented style-0 points with no target.
+- Settled lights must be unnamed and unparented, with style 0 and no target.
+  Hard cones need equal angles up to 180° and a 1/32-unit origin grid. A
+  conflicting legacy pitch or a cone that quantizes to zero refuses.
   Live gameplay light changes, player-driven motion, random card mirroring
   and native exposure adaptation are unavailable.
 - **Shape avoidance** uses one synthetic player and requires x86-64 for

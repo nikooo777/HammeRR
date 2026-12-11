@@ -33,6 +33,11 @@ pub(super) struct Pieces {
     pub aliases: TerrainSideAliases,
 }
 
+pub(super) struct BatchCut<'a, 'source> {
+    pub cut: &'a Cut<'source>,
+    expected_links: usize,
+}
+
 struct Layout {
     power_two: usize,
     power_three: usize,
@@ -171,8 +176,8 @@ impl<'a> Cut<'a> {
         })
     }
 
-    fn shares_midpoint_edge(&self, other: &Self) -> bool {
-        if self.source_power != 3 || other.source_power != 3 || self.plane != other.plane {
+    fn shares_cut_edge(&self, other: &Self) -> bool {
+        if self.source_power != other.source_power || self.plane != other.plane {
             return false;
         }
         let cut_axis = usize::from(self.plane.normal.x == 0.0);
@@ -313,18 +318,18 @@ impl<'a> Cut<'a> {
 }
 
 pub(super) fn apply(
-    cuts: &[&Cut<'_>],
+    cuts: &[BatchCut<'_, '_>],
     document: &mut Document,
     bounds: Bounds,
     retained: impl Fn(Option<u32>, u32) -> bool,
     control: &Control,
 ) -> Result<Vec<Pieces>, String> {
     control.checkpoint()?;
-    let first = cuts[0];
+    let first = cuts[0].cut;
     let context = retained_context(document.vmf(), retained);
     let ids = cuts
         .iter()
-        .map(|cut| ObjectId::Solid(cut.solid.id))
+        .map(|planned| ObjectId::Solid(planned.cut.solid.id))
         .collect::<Vec<_>>();
     let result = document
         .edit("compile region terrain", |tx| match &context {
@@ -355,7 +360,15 @@ pub(super) fn apply(
         ));
     }
     cuts.iter()
-        .map(|cut| cut.pieces(document.vmf(), &result, bounds, cuts.len() - 1, control))
+        .map(|planned| {
+            planned.cut.pieces(
+                document.vmf(),
+                &result,
+                bounds,
+                planned.expected_links,
+                control,
+            )
+        })
         .collect()
 }
 
@@ -399,15 +412,15 @@ fn retained_context(vmf: &Vmf, retained: impl Fn(Option<u32>, u32) -> bool) -> O
     Some(context)
 }
 
-pub(super) fn connected_pair(
+pub(super) fn batches<'a, 'source>(
     vmf: &Vmf,
-    cuts: &[Cut<'_>],
+    cuts: &'a [Cut<'source>],
     control: &Control,
-) -> Result<Option<[usize; 2]>, String> {
+) -> Result<Vec<Vec<BatchCut<'a, 'source>>>, String> {
     if cuts.is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let mut connected = None;
+    let mut peers = vec![Vec::new(); cuts.len()];
     let mut work = 0usize;
     let mut faces = 0usize;
     for (solid, _) in native::visible_terrain_sources(vmf) {
@@ -459,20 +472,46 @@ pub(super) fn connected_pair(
                         cut.face.solid, cut.face.side, other.solid, other.side
                     ));
                 };
-                let pair = [index.min(other_index), index.max(other_index)];
-                if !cut.shares_midpoint_edge(&cuts[other_index])
-                    || connected.is_some_and(|existing| existing != pair)
-                {
+                if !cut.shares_cut_edge(&cuts[other_index]) {
                     return Err(format!(
-                        "Compile region supports one connected power-3 midpoint pair with a full shared edge at the same cut plane (cut solid:{}, side:{}, other solid:{}, side:{})",
+                        "Compile region connected cuts require equal powers and a complete coplanar edge crossing the same cut plane (cut solid:{}, side:{}, other solid:{}, side:{})",
                         cut.face.solid, cut.face.side, other.solid, other.side
                     ));
                 }
-                connected = Some(pair);
+                peers[index].push(other_index);
             }
         }
     }
-    Ok(connected)
+    let mut seen = vec![false; cuts.len()];
+    let mut batches = Vec::new();
+    for source in 0..cuts.len() {
+        if seen[source] {
+            continue;
+        }
+        let mut batch = vec![source];
+        seen[source] = true;
+        let mut cursor = 0;
+        while let Some(&index) = batch.get(cursor) {
+            for &neighbor in &peers[index] {
+                if !seen[neighbor] {
+                    seen[neighbor] = true;
+                    batch.push(neighbor);
+                }
+            }
+            cursor += 1;
+        }
+        batch.sort_unstable();
+        batches.push(
+            batch
+                .into_iter()
+                .map(|index| BatchCut {
+                    cut: &cuts[index],
+                    expected_links: peers[index].len(),
+                })
+                .collect(),
+        );
+    }
+    Ok(batches)
 }
 
 fn nested_children<'a>(nodes: &'a [Node], key: &'a str) -> impl Iterator<Item = &'a [Node]> {

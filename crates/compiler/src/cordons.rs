@@ -332,7 +332,7 @@ pub(super) fn prepare_with_material_sources<'a>(
             entities.insert(entity.id, None);
         }
     }
-    let connected = terrain::connected_pair(source, &terrain_cuts, control)?;
+    let terrain_batches = terrain::batches(source, &terrain_cuts, control)?;
     for cut in &terrain_cuts {
         cut.check_side_bindings(source, |id| entities.contains_key(&id), control)?;
     }
@@ -363,12 +363,7 @@ pub(super) fn prepare_with_material_sources<'a>(
     }
     let mut document = Document::try_new(source.clone()).map_err(|error| error.to_string())?;
     let mut terrain_side_aliases = Vec::with_capacity(terrain_cuts.len());
-    for (index, cut) in terrain_cuts.iter().enumerate() {
-        let batch = match connected {
-            Some([first, second]) if index == first => vec![cut, &terrain_cuts[second]],
-            Some([_, second]) if index == second => continue,
-            _ => vec![cut],
-        };
+    for batch in terrain_batches {
         let retained = |owner, solid| match owner {
             None => world.contains(&solid),
             Some(owner) => entities.get(&owner).is_some_and(|brushes| {
@@ -378,11 +373,11 @@ pub(super) fn prepare_with_material_sources<'a>(
             }),
         };
         let pieces = terrain::apply(&batch, &mut document, bounds, retained, control)?;
-        for (cut, pieces) in batch.into_iter().zip(pieces) {
+        for (planned, pieces) in batch.into_iter().zip(pieces) {
             world.extend(pieces.solids);
             report.diagnostics.push(Diagnostic::info(
-                cut.diagnostic(),
-                Some(format!("solid:{}", cut.solid.id)),
+                planned.cut.diagnostic(),
+                Some(format!("solid:{}", planned.cut.solid.id)),
                 None,
             ));
             terrain_side_aliases.push(pieces.aliases);

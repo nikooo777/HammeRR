@@ -3,7 +3,7 @@ use std::{io, str::FromStr};
 use crate::keyvalues::{FlatBlock, FlatBlockLimits, parse_flat_blocks_controlled};
 
 use super::super::{Bsp, LUMP_COUNT, WorldLight, invalid, lump};
-use super::dynamic::{self, SettledDetailLights};
+use super::dynamic::{self, Receiver, SettledDetailLights};
 
 const STYLE_COUNT: usize = 64;
 const FIRST_SWITCHABLE_STYLE: i32 = 32;
@@ -56,7 +56,8 @@ impl AuthoredLightStyles {
         let entities = read_bsp_entities(bsp, checkpoint)?;
         let mut styles = Self::read_patterns(&entities[1..], checkpoint)?;
         if settled_dynamic_lights {
-            styles.dynamic_lights = dynamic::read_entities(&entities[1..], checkpoint)?;
+            styles.dynamic_lights =
+                dynamic::read_entities(&entities[1..], Receiver::PointOnly, checkpoint)?;
         }
         Ok(styles)
     }
@@ -67,8 +68,8 @@ impl AuthoredLightStyles {
     ) -> io::Result<(Self, io::Result<SettledDetailLights>)> {
         let entities = read_bsp_entities(bsp, checkpoint)?;
         let styles = Self::read_patterns(&entities[1..], checkpoint)?;
-        let lights =
-            dynamic::read_entities(&entities[1..], checkpoint).and_then(SettledDetailLights::new);
+        let lights = dynamic::read_entities(&entities[1..], Receiver::Detail, checkpoint)
+            .and_then(SettledDetailLights::new);
         Ok((styles, lights))
     }
 

@@ -2736,8 +2736,11 @@ keeps unity weight. For `style_mode:"map_start"`, keep the channel and exposure,
 send `style_time_seconds`, and omit `style_gains`. The preview samples compiled
 patterns at 10 Hz. EV is −8 to +8. Legacy lighting modes reject radiance options.
 For `style_mode:"map_start"`, `settled_dynamic_lights:true` adds the direct
-term from up to four compatible fixed, unnamed, style-0 point lights. Fast
-vertical cards retain their stored lighting. The default is `false`.
+term from up to four compatible fixed, unnamed, style-0 point lights or one
+hard-cone spotlight. For a spotlight, use equal positive `_cone` and
+`_inner_cone` values up to 180, 1/32-unit `origin` coordinates and consistent
+`angles` and `pitch`. Fast vertical cards retain their stored lighting. The
+default is `false`.
 Set `modulation_profile:"native_detail"` with `style_mode:"map_start"`. Cards
 need a translucent static `UnlitGeneric` atlas with vertex colour and alpha.
 Models need plain alpha-tested `UnlitGeneric` materials and `action:"show"`

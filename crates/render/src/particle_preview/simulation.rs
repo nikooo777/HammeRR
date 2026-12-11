@@ -10,6 +10,7 @@ use source_formats::vtf::PARTICLE_SHEET_SAMPLE_COUNT;
 use super::SourcePoses;
 use super::appearance::CardKind;
 
+mod bubble;
 mod dust;
 mod noise;
 mod splash;
@@ -130,6 +131,7 @@ pub(crate) struct Simulation {
     splash: Option<splash::Splash>,
     spread: Option<spread::Spread>,
     dust: Option<dust::Dust>,
+    bubble: Option<bubble::Bubble>,
 }
 
 #[derive(Debug)]
@@ -268,14 +270,22 @@ struct Particle {
     lifetime: f32,
     initial_radius: f32,
     initial_alpha: f32,
+    initial_color: [f32; 3],
     fade: Option<Fade>,
     oscillation: Option<Oscillation>,
 }
 
 #[derive(Debug, Clone, Copy)]
 enum Oscillation {
-    Position { rate: [f32; 3], frequency: [f32; 3] },
-    Alpha { rate: f32, frequency: f32 },
+    Position {
+        rate: [f32; 3],
+        frequency: [f32; 3],
+        start: f32,
+    },
+    Alpha {
+        rate: f32,
+        frequency: f32,
+    },
 }
 
 impl Simulation {
@@ -289,10 +299,11 @@ impl Simulation {
         renderer.require("orientation_type")?;
         let splash = splash::Kind::classify(program, &renderer);
         let is_spread = spread::Spread::matches(program);
-        let is_dust = dust::Dust::matches(program);
+        let puff = dust::Kind::classify(program);
+        let is_bubble = bubble::Bubble::matches(program);
         let sprite = match (splash, renderer.values.get("orientation_type")) {
             (None, Some(Int(0))) if is_spread => Some(SpriteProfile::Embers),
-            (None, Some(Int(0))) if is_dust => None,
+            (None, Some(Int(0))) if puff.is_some() || is_bubble => None,
             (None, Some(Int(0))) => Some(SpriteProfile::compile(program)?),
             (None, Some(Int(2))) | (Some(_), _) => None,
             _ => return Err("Particle preview has an unsupported sprite orientation".into()),
@@ -313,7 +324,11 @@ impl Simulation {
             return Err("Ember spread requires the sheetless additive SpriteCard renderer".into());
         }
         let is_small_fire = is_small || is_flameouts;
-        let (min_padding, max_padding) = bounds_padding(sprite);
+        let (min_padding, max_padding) = if is_bubble {
+            bubble::BOUNDS_PADDING
+        } else {
+            puff.map_or_else(|| bounds_padding(sprite), dust::Kind::bounds_padding)
+        };
         let definition = Fields::definition(program);
         definition.validate(
             &[
@@ -340,7 +355,10 @@ impl Simulation {
                 ("sequence_number", Int(0)),
                 ("sequence_number 1", Int(0)),
                 ("group id", Int(0)),
-                ("maximum time step", Float(0.1)),
+                (
+                    "maximum time step",
+                    Float(if is_bubble { 0.5 } else { 0.1 }),
+                ),
                 ("maximum sim tick rate", Float(0.0)),
                 ("minimum sim tick rate", Float(0.0)),
                 ("minimum rendered frames", Int(0)),
@@ -379,7 +397,9 @@ impl Simulation {
                 && !(matches!(
                     group.as_str(),
                     "emitters" | "initializers" | "operators" | "renderers"
-                ) || (is_gib || is_embers) && group == "forces")
+                ) || (is_gib || is_embers || puff == Some(dust::Kind::Smoke))
+                    && group == "forces"
+                    || is_bubble && group == "constraints")
             {
                 return Err(format!("Particle preview excludes function group {group}"));
             }
@@ -403,8 +423,17 @@ impl Simulation {
                 max_draw_distance * max_draw_distance,
             );
         }
-        if is_dust {
-            return dust::Dust::compile(
+        if let Some(kind) = puff {
+            return kind.compile(
+                program,
+                renderer,
+                material,
+                capacity,
+                max_draw_distance * max_draw_distance,
+            );
+        }
+        if is_bubble {
+            return bubble::Bubble::compile(
                 program,
                 renderer,
                 material,
@@ -775,6 +804,7 @@ impl Simulation {
             splash: None,
             spread: None,
             dust: None,
+            bubble: None,
         })
     }
 
@@ -822,8 +852,8 @@ impl Simulation {
             Some(splash::Splash::Droplets { .. }) => return Some(CardKind::Droplet),
             None => {}
         }
-        if self.dust.is_some() {
-            return Some(CardKind::Dust);
+        if let Some(dust) = &self.dust {
+            return Some(dust.sprite_card_kind());
         }
         Some(match self.sprite_profile()? {
             SpriteProfile::Medium | SpriteProfile::BurningGib => CardKind::MediumFire,
@@ -835,7 +865,7 @@ impl Simulation {
     pub(super) fn is_static_sprite_card(&self) -> bool {
         matches!(
             self.sprite_card_kind(),
-            Some(CardKind::Ember | CardKind::Droplet | CardKind::Dust)
+            Some(CardKind::Ember | CardKind::Droplet | CardKind::Dust | CardKind::Smoke)
         )
     }
 
@@ -848,7 +878,7 @@ impl Simulation {
             supplied
         } else {
             supplied.min(usize::from(
-                self.sprite_profile() == Some(SpriteProfile::Embers),
+                self.is_ambient_bubble() || self.sprite_profile() == Some(SpriteProfile::Embers),
             ))
         }
     }
@@ -862,11 +892,27 @@ impl Simulation {
     }
 
     pub(crate) fn bounds_padding(&self) -> ([f32; 3], [f32; 3]) {
-        bounds_padding(self.sprite_profile())
+        if self.is_ambient_bubble() {
+            bubble::BOUNDS_PADDING
+        } else {
+            self.dust.as_ref().map_or_else(
+                || bounds_padding(self.sprite_profile()),
+                dust::Dust::bounds_padding,
+            )
+        }
+    }
+
+    pub(super) fn is_ambient_bubble(&self) -> bool {
+        self.bubble.is_some()
     }
 
     pub(super) fn uses_launch_orientation(&self) -> bool {
-        self.is_droplet_sprite_card()
+        self.is_ambient_bubble()
+            || self.is_droplet_sprite_card()
+            || self
+                .dust
+                .as_ref()
+                .is_some_and(dust::Dust::uses_launch_orientation)
             || self
                 .fire
                 .as_ref()
@@ -933,8 +979,17 @@ impl Simulation {
         let scene_time = state.scene_step[1] + dt;
         state.scene_step = [scene_time - dt, scene_time];
         self.emit(state, dt);
+        if let Some(bubble) = &self.bubble {
+            bubble.step(state, dt);
+            return;
+        }
         if let Some(splash) = &self.splash {
             splash.step(self, state, dt);
+            return;
+        }
+        if let Some(dust) = &self.dust
+            && dust.step_smoke(self, state, dt)
+        {
             return;
         }
 
@@ -969,23 +1024,13 @@ impl Simulation {
                     } else {
                         [0.0, 0.0, gravity]
                     };
-                    for ((current, previous), axis_acceleration) in particle
-                        .sample
-                        .offset
-                        .iter_mut()
-                        .zip(&mut particle.previous_offset)
-                        .zip(acceleration)
-                    {
-                        let displacement = (*current - *previous) * dt_ratio;
-                        let acceleration_delta = axis_acceleration * dt_squared;
-                        // The native force path adds acceleration to the position before displacement.
-                        let next = if is_gib || is_embers {
-                            (*current + acceleration_delta) + displacement
-                        } else {
-                            (displacement + *current) + acceleration_delta
-                        };
-                        *previous = std::mem::replace(current, next);
-                    }
+                    advance_position(
+                        particle,
+                        acceleration,
+                        dt_ratio,
+                        dt_squared,
+                        is_gib || is_embers,
+                    );
                 }
             }
         }
@@ -1004,7 +1049,10 @@ impl Simulation {
         for particle in &mut state.particles {
             let age = particle.sample.age;
             let life = age * native_math::reciprocal(particle.lifetime);
-            if let Some(Oscillation::Position { rate, frequency }) = particle.oscillation {
+            if let Some(Oscillation::Position {
+                rate, frequency, ..
+            }) = particle.oscillation
+            {
                 oscillate_position(&mut particle.sample.offset, life, dt, rate, frequency);
             }
             if let Some(fade) = &particle.fade {
@@ -1089,6 +1137,10 @@ impl Simulation {
     }
 
     fn spawn(&self, state: &mut Timeline<'_>, born: f32, step_start: f32) {
+        if let Some(bubble) = &self.bubble {
+            bubble.spawn(self, state, born, step_start);
+            return;
+        }
         if let Some(splash) = &self.splash {
             splash.spawn(self, state, born, step_start);
             return;
@@ -1216,6 +1268,7 @@ impl Simulation {
             lifetime,
             initial_radius: radius,
             initial_alpha: alpha,
+            initial_color: [0.0; 3],
             fade,
             oscillation,
         });
@@ -1223,9 +1276,39 @@ impl Simulation {
     }
 
     fn sample_color(&self, random: &mut Random, light: [f32; 3]) -> [u8; 3] {
+        quantize_color(self.sample_color_rgb(random, light))
+    }
+
+    fn sample_color_rgb(&self, random: &mut Random, light: [f32; 3]) -> [f32; 3] {
         self.color
             .as_ref()
-            .map_or([255; 3], |color| color.sample(random.next(), light))
+            .map_or([1.0; 3], |color| color.sample(random.next(), light))
+    }
+}
+
+fn advance_position(
+    particle: &mut Particle,
+    acceleration: [f32; 3],
+    dt_ratio: f32,
+    dt_squared: f32,
+    has_force: bool,
+) {
+    for ((current, previous), axis_acceleration) in particle
+        .sample
+        .offset
+        .iter_mut()
+        .zip(&mut particle.previous_offset)
+        .zip(acceleration)
+    {
+        let displacement = (*current - *previous) * dt_ratio;
+        let acceleration_delta = axis_acceleration * dt_squared;
+        // The native force path adds acceleration to the position before displacement.
+        let next = if has_force {
+            (*current + acceleration_delta) + displacement
+        } else {
+            (displacement + *current) + acceleration_delta
+        };
+        *previous = std::mem::replace(current, next);
     }
 }
 
@@ -1484,7 +1567,11 @@ impl Oscillation {
             .map(|axis| GIB_OSCILLATION_RATE.at(random.for_operator(particle, base + axis)));
         let frequency = [8, 12, 15]
             .map(|axis| GIB_OSCILLATION_FREQUENCY.at(random.for_operator(particle, base + axis)));
-        Self::Position { rate, frequency }
+        Self::Position {
+            rate,
+            frequency,
+            start: 0.0,
+        }
     }
 
     fn alpha_sample(random: &Random, particle: u32) -> Self {
@@ -1791,13 +1878,16 @@ impl ColorRandom {
         }
     }
 
-    fn sample(&self, fraction: f32, light: [f32; 3]) -> [u8; 3] {
+    fn sample(&self, fraction: f32, light: [f32; 3]) -> [f32; 3] {
         std::array::from_fn(|axis| {
             let rgb = self.color[axis] + self.color_delta[axis] * fraction;
-            let rgb = rgb + (light[axis] - rgb) * self.tint;
-            (rgb * 255.0).round_ties_even() as u8
+            rgb + (light[axis] - rgb) * self.tint
         })
     }
+}
+
+fn quantize_color(rgb: [f32; 3]) -> [u8; 3] {
+    rgb.map(|channel| (channel * 255.0).round_ties_even() as u8)
 }
 
 impl RandomFades {
@@ -2375,16 +2465,20 @@ mod native_math {
         (estimate + estimate) - ((value * estimate) * estimate + 2.0)
     }
 
-    #[cfg(target_arch = "x86_64")]
     pub(super) fn inverse_sqrt_refined(value: f32) -> f32 {
-        use core::arch::x86_64::{_mm_cvtss_f32, _mm_rsqrt_ss, _mm_set_ss};
-        // SSE is guaranteed by x86-64, and each intrinsic operates on a scalar lane.
-        let estimate = unsafe { _mm_cvtss_f32(_mm_rsqrt_ss(_mm_set_ss(value))) };
+        let estimate = inverse_sqrt_estimate(value);
         (estimate * (3.0 - estimate * estimate * value)) * 0.5
     }
 
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn inverse_sqrt_estimate(value: f32) -> f32 {
+        use core::arch::x86_64::{_mm_cvtss_f32, _mm_rsqrt_ss, _mm_set_ss};
+        // SSE is guaranteed by x86-64, and each intrinsic operates on a scalar lane.
+        unsafe { _mm_cvtss_f32(_mm_rsqrt_ss(_mm_set_ss(value))) }
+    }
+
     #[cfg(not(target_arch = "x86_64"))]
-    pub(super) fn inverse_sqrt_refined(_: f32) -> f32 {
+    pub(super) fn inverse_sqrt_estimate(_: f32) -> f32 {
         unreachable!("Particle preview requires x86-64");
     }
 }

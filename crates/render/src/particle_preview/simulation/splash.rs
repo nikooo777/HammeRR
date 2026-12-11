@@ -170,6 +170,7 @@ impl Kind {
             splash: Some(initializers.profile),
             spread: None,
             dust: None,
+            bubble: None,
         })
     }
 }
@@ -384,6 +385,7 @@ impl Splash {
             lifetime,
             initial_radius: radius,
             initial_alpha: alpha,
+            initial_color: [0.0; 3],
             fade,
             oscillation: None,
         });

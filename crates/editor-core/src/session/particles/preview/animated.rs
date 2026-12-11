@@ -1,11 +1,11 @@
 use std::{collections::HashMap, sync::Arc};
 
-use glam::{DAffine3, DQuat, Vec3};
+use glam::DAffine3;
 use map_core::checks::SOURCE_COORDINATE_LIMIT;
 use render::{models::Instance, particle_preview::ModelMotion};
 use source_formats::{gamefs::GameFs, model::RigidAnimation, vmf::Entity};
 
-use crate::session::model_attachments::parent_frame;
+use crate::session::model_attachments::parent_attachment_frame;
 
 use super::{checked_parent_offset, unique_property};
 
@@ -58,7 +58,9 @@ impl Cache {
 
 pub(super) struct Parent {
     initial: Instance,
-    motion: ModelMotion,
+    clip: Arc<RigidAnimation>,
+    bone_deltas: Box<[DAffine3]>,
+    motions: Box<[ModelMotion]>,
 }
 
 impl Parent {
@@ -79,28 +81,42 @@ impl Parent {
         }
         instance.asset.materials()?;
         let clip = cache.clip(game, instance, sequence, epoch)?;
-        let frame = DAffine3::from_rotation_translation(instance.rotation, instance.origin)
-            * clip.root_start()
-            * clip.root_reference().inverse();
-        let mut initial = instance.clone();
-        initial.origin = frame.translation;
-        initial.rotation = DQuat::from_mat3(&frame.matrix3).normalize();
-        let (low, high) = initial.bounds();
-        let offsets = clip
-            .translations()
+        let bone_deltas = clip
+            .bones()
             .iter()
-            .map(|&offset| (instance.rotation * offset).as_vec3())
-            .collect::<Vec<_>>();
-        for offset in &offsets {
-            let offset = offset.as_dvec3();
-            if [low + offset, high + offset].iter().any(|point| {
-                !point.is_finite() || point.abs().max_element() > SOURCE_COORDINATE_LIMIT
-            }) {
-                return Err("Animated parent mesh leaves Source map coordinates".into());
+            .map(|bone| bone.initial_delta())
+            .collect::<Box<_>>();
+        let bounds = instance.rigid_preview_bone_bounds(clip.vertex_bones(), &bone_deltas)?;
+        let mut motions = Vec::with_capacity(bounds.len());
+        for (bone, bounds) in clip.bones().iter().zip(bounds) {
+            let offsets = bone
+                .translations()
+                .iter()
+                .map(|&offset| (instance.rotation * offset).as_vec3())
+                .collect::<Vec<_>>();
+            if let Some((low, high)) = bounds {
+                for offset in &offsets {
+                    let offset = offset.as_dvec3();
+                    if [low + offset, high + offset].iter().any(|point| {
+                        !point.is_finite() || point.abs().max_element() > SOURCE_COORDINATE_LIMIT
+                    }) {
+                        return Err("Animated parent mesh leaves Source map coordinates".into());
+                    }
+                }
             }
+            motions.push(ModelMotion::new(
+                clip.duration() as f32,
+                offsets,
+                clip.looping(),
+            )?);
         }
-        let motion = ModelMotion::new(clip.duration() as f32, offsets)?;
-        Ok(Self { initial, motion })
+        let initial = instance.with_rigid_preview_pose(clip.vertex_bones(), bone_deltas.clone())?;
+        Ok(Self {
+            initial,
+            clip,
+            bone_deltas,
+            motions: motions.into_boxed_slice(),
+        })
     }
 
     pub(super) fn attached_motion(
@@ -108,15 +124,25 @@ impl Parent {
         child: &Entity,
         attachment: &str,
     ) -> Result<ModelMotion, String> {
-        let frame = parent_frame(&self.initial, Some(attachment), SOURCE_COORDINATE_LIMIT)?;
+        let (frame, bone) =
+            parent_attachment_frame(&self.initial, attachment, SOURCE_COORDINATE_LIMIT)?;
         checked_parent_offset(frame, child)?;
-        Ok(self.motion.clone())
+        self.motions
+            .get(bone)
+            .cloned()
+            .ok_or_else(|| "Animated parent attachment bone is unavailable".into())
     }
 
     pub(super) fn at(&self, seconds: f32) -> Result<Instance, String> {
-        let offset: Vec3 = self.motion.displacement(seconds)?;
-        let mut posed = self.initial.clone();
-        posed.origin += offset.as_dvec3();
-        Ok(posed)
+        if seconds == 0.0 {
+            return Ok(self.initial.clone());
+        }
+        let to_local = self.initial.rotation.conjugate();
+        let mut bone_deltas = self.bone_deltas.clone();
+        for (delta, motion) in bone_deltas.iter_mut().zip(self.motions.iter()) {
+            delta.translation += to_local * motion.displacement(seconds)?.as_dvec3();
+        }
+        self.initial
+            .with_rigid_preview_pose(self.clip.vertex_bones(), bone_deltas)
     }
 }

@@ -669,14 +669,17 @@ For a fixed rigid model parent, use a unique `prop_dynamic` or
 `prop_dynamic_override` name, or `name,attachment` for a named attachment.
 For a rigid animated `prop_dynamic_override`, set `DefaultAnim` and bind
 `parentname` as `name,attachment`. Enable `authored_models` and seek within
-the first playback. Pass the same `particle_preview` and `particle_time`
-to `pick_at_pixel` to use the displayed pose.
+the clip. Supported looping clips repeat. Pass the same `particle_preview`
+and `particle_time` to `pick_at_pixel` to use the displayed pose.
 For `env_embers_tiny`, `env_embers_small`, `env_embers_medium` or
 `env_embers_large`, set `cpoint1` to a unique `info_target` with `spawnflags: "1"`
 to add a fixed spawn point.
 For `env_embers_small_spread` or `env_embers_medium_spread`, use `cpoint1`
 through `cpoint7` with no gaps. Set `cpointN_parent` to `0` or the index of
 another supplied point.
+
+For `water_bubble_ambient_1`, set `cpoint1` to a unique `info_target` with
+`spawnflags: "1"`. Its position and angles set the constraint plane.
 
 To follow a rotating carrier, use `tie_to_entity` with `func_rotating`, one
 or more nodraw brushes, a literal `targetname`, `spawnflags: "65"`, and an
@@ -695,8 +698,8 @@ Pass `particle_lighting_only: true` on Prepare to keep authored surfaces and
 omit compiled material preparation. This excludes `compiled_static_props`.
 Use `action: "lighting"` with the token, an available `channel`,
 `exposure_ev` and `style_gains`. Keep Normal gain at 1. The selected BSP
-channel supplies indexed ambient, point lights, spotlights and visible sun
-for supported fixed effects.
+channel supplies indexed ambient, point lights, spotlights, native surface
+emitters and visible sun for supported fixed effects.
 
 The refractive water trail and splash rings can share a Legacy or HDR view
 with fire and embers.

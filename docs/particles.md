@@ -50,6 +50,14 @@ Assign `water_splash_02_continuous` to preview rings, vertical spray, droplets
 and froth together. Assign `water_splash_leakypipe_vertical` for vertical
 spray and its droplet child.
 
+### Set a bubble waterline
+
+1. Assign `water_bubble_ambient_1` to an `info_particle_system`.
+2. Place an `info_target` on the waterline. Set **Name** and enable **Transmit to client**.
+3. Set **Control Point 1** on the particle source to that name.
+4. Move **Particle time**. Raise, lower or tilt the target to move the plane
+   that constrains the bubbles.
+
 ## Add a second ember point
 
 1. Assign `env_embers_tiny`, `env_embers_small`, `env_embers_medium` or
@@ -87,8 +95,11 @@ pose. In CS:S, the target's transmission also depends on player visibility.
    with `open`.
 2. Set the source or named point's **Parent** to `name,attachment`. The example
    door has `corkboard_attachment`.
-3. Turn on **Authored models** and **Particles**. Use **Particle time** within
-   the first playback. The model and the particle source move together.
+3. Turn on **Authored models** and **Particles**. Move **Particle time** to see
+   the model and particle source move together.
+
+For a loop, use `models/props_combine/combinethumper002.mdl` with `idle` and
+the `hammer` attachment. The loop repeats every 2.83 seconds.
 
 Object picking follows the displayed model. Placement, snapping and selection
 bounds use the authored pose.
@@ -126,8 +137,8 @@ bounds use the authored pose.
 4. Turn on **Particles** and move **Particle time**. Effects such as
    `water_splash_01_surface4` take their tint from the compiled scene.
 
-The tint uses indexed probes, Normal point lights, spotlights and direct sun
-at a fixed source. Keep Normal **Gain** at 1. See
+The tint uses indexed probes, Normal point lights, spotlights, native surface
+emitters and direct sun at a fixed source. Keep Normal **Gain** at 1. See
 [Baked surfaces](baked-surfaces.md#tint-particles).
 
 ## Limits
@@ -135,13 +146,17 @@ at a fixed source. Keep Normal **Gain** at 1. See
 - Up to 64 compatible whole entities per captured choice. Apply rechecks the current manifest and PCF definition before writing any entity.
 - Preview up to 16 visible sources. Other supported water effects include `water_trail_medium_b`, `water_splash_01_surface4`, `water_splash_02_surface4`, `water_splash_02_froth` and `water_splash_leakypipe_silo_froth2`.
 - `fire_medium_burst` and `fire_small_02` use animated, camera-facing sprites. `fire_small_02` includes its `fire_small_flameouts` child. Fire fades near opaque surfaces and is hidden behind them. These effects require GPU support for reading scene depth.
-- `blood_impact_synth_01_dust` uses the original smoke atlas. It fades near the camera and opaque surfaces.
+- `blood_impact_synth_01_dust` and `smoke_small_01b` use the original smoke
+  atlas. They fade near the camera and opaque surfaces.
 - `burning_gib_01b` previews its pull toward the emitter and its position oscillation.
 - Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use the default far plane or set `farz` above 7 units. Underwater fog is unavailable.
 - Visible 2D and 3D skies use far depth for soft fading. Solid surfaces still occlude particles.
 - Fixed parents need unique names. Preview supports up to 16 parents in a chain. A model parent must be visible and unscaled.
 - Rotators and tracktrains use a direct nodraw parent. They omit collision, network timing, acceleration and runtime I/O.
-- Model animation needs a direct named attachment, one rigid root and one embedded translation clip. Seeks past the first playback report the clip limit. Other motion and skeletal animation are unavailable.
+- Model animation needs a direct named attachment, one embedded clip, unit
+  vertex weights and constant local bone rotations. Up to eight bones can
+  translate. A loop needs matching start and end poses. Nonlooping clips
+  stop at the first playback limit. Blended skeletal animation is unavailable.
 - The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state by default.
 - Preview supports compatible custom PCFs with authored sprite rates, fixed
   sequences, spread ember settings and child start delays. Up to five

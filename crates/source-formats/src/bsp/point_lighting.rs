@@ -12,6 +12,7 @@ const CELL_AXES: [i32; 3] = [32, 32, 128];
 const LEAF_MARGIN: f32 = 0.5;
 const SHADOW_TOLERANCE: f32 = 8.0;
 const MIN_LIGHT: f32 = 0.0002;
+const SURFACE_FACING_MIN: f32 = 0.01;
 const LDR_RADIUS_LIGHT_LEVEL: f32 = 0.03;
 const HDR_RADIUS_LIGHT_LEVEL: f32 = 0.015;
 const DEFAULT_LIGHT_RADIUS: f32 = 2000.0;
@@ -249,7 +250,7 @@ impl PointLighting {
         let world = &self.world;
         let visible = if channel.has_local_lights {
             let pvs = self.pvs.as_ref().ok_or_else(|| {
-                invalid("Compiled lighting requires a PVS for point lights and spotlights")
+                invalid("Compiled lighting requires a PVS for local world lights")
             })?;
             Some(pvs.visible(leaf, remaining)?)
         } else {
@@ -287,14 +288,7 @@ impl PointLighting {
                 if visible[cluster / 8] & (1 << (cluster % 8)) == 0 {
                     continue;
                 }
-                let gap: Point = std::array::from_fn(|axis| {
-                    let source = light.origin[axis];
-                    source - source.clamp(mins[axis], maxs[axis])
-                });
-                if squared_length(gap) > light.radius * light.radius
-                    || (light.kind == world_light_kind::SPOT
-                        && !spot_overlaps_cell(light, representative, cell_radius))
-                {
+                if !light_overlaps_cell(light, representative, [mins, maxs], cell_radius) {
                     continue;
                 }
                 let Some(sample) = PointSample::at(light, representative, true)? else {
@@ -312,7 +306,7 @@ impl PointLighting {
             if !luminance.is_finite() {
                 return Err(invalid("Compiled world light rank is nonfinite"));
             }
-            if luminance >= MIN_LIGHT {
+            if light.kind == world_light_kind::SURFACE || luminance >= MIN_LIGHT {
                 let candidate = RankedLight { light, luminance };
                 if selected_count < MAX_SELECTED_LIGHTS {
                     selected[selected_count] = Some(candidate);
@@ -411,9 +405,9 @@ impl VisibilityRows {
                 "Compiled lighting requires uncompressed, bounded PVS data",
             ));
         }
-        let visibility = bsp.visibility()?.ok_or_else(|| {
-            invalid("Compiled lighting requires a PVS for point lights and spotlights")
-        })?;
+        let visibility = bsp
+            .visibility()?
+            .ok_or_else(|| invalid("Compiled lighting requires a PVS for local world lights"))?;
         Ok(Self {
             bytes: bytes.clone(),
             clusters: visibility.clusters(),
@@ -474,6 +468,15 @@ struct PointSample {
 impl PointSample {
     fn at(light: &WorldLight, point: Point, ignore_radius: bool) -> io::Result<Option<Self>> {
         let delta = light_delta(light, point);
+        if light.kind == world_light_kind::SURFACE {
+            let [x, y, z] = delta;
+            let xy = y * y + x * x;
+            if z * z + xy > light.radius * light.radius {
+                return Ok(None);
+            }
+            let attenuation = surface_reciprocal(((xy + DIRECTION_EPSILON) + z * z).max(1.0));
+            return Ok(Some(Self::from_delta(delta, attenuation)));
+        }
         let distance_squared = squared_length(delta);
         let distance = distance_squared.sqrt();
         if !ignore_radius && light.radius != 0.0 && distance > light.radius {
@@ -538,7 +541,15 @@ impl PointSample {
         } else {
             squared_length(self.direction)
         };
-        if light.kind == world_light_kind::SPOT {
+        if light.kind == world_light_kind::SURFACE {
+            let [x, y, z] = self.direction;
+            let [nx, ny, nz] = light.normal;
+            let facing = -((ny * y + nx * x) + nz * z);
+            if facing <= SURFACE_FACING_MIN {
+                return;
+            }
+            angular *= facing;
+        } else if light.kind == world_light_kind::SPOT {
             let cosine = -dot(self.direction, light.normal);
             if cosine <= light.stop_dot2 {
                 return;
@@ -563,13 +574,30 @@ impl PointSample {
     }
 }
 
-fn spot_overlaps_cell(light: &WorldLight, center: Point, cell_radius: f32) -> bool {
+fn light_overlaps_cell(
+    light: &WorldLight,
+    center: Point,
+    [mins, maxs]: [Point; 2],
+    cell_radius: f32,
+) -> bool {
+    if light.kind == world_light_kind::SURFACE {
+        return cone_overlaps_cell(light, center, cell_radius, 0.0);
+    }
+    let gap = std::array::from_fn(|axis| {
+        let source = light.origin[axis];
+        source - source.clamp(mins[axis], maxs[axis])
+    });
+    squared_length(gap) <= light.radius * light.radius
+        && (light.kind != world_light_kind::SPOT
+            || cone_overlaps_cell(light, center, cell_radius, light.stop_dot2))
+}
+
+fn cone_overlaps_cell(light: &WorldLight, center: Point, cell_radius: f32, cosine: f32) -> bool {
     let from_source = std::array::from_fn(|axis| center[axis] - light.origin[axis]);
     let distance = squared_length(from_source).sqrt();
     if distance > light.radius + cell_radius {
         return false;
     }
-    let cosine = light.stop_dot2;
     let sine = cosine.acos().sin();
     let offset = cell_radius / sine;
     let widened = std::array::from_fn(|axis| offset * light.normal[axis] + from_source[axis]);
@@ -643,7 +671,10 @@ fn constrain_to_leaf(
 }
 
 fn is_local_light(light: &WorldLight) -> bool {
-    matches!(light.kind, world_light_kind::POINT | world_light_kind::SPOT)
+    matches!(
+        light.kind,
+        world_light_kind::POINT | world_light_kind::SPOT | world_light_kind::SURFACE
+    )
 }
 
 fn prepare_light(
@@ -662,6 +693,15 @@ fn prepare_light(
             prepare_spot_cone(light)?;
             prepare_local_light(light, radius_light_level, clusters)
         }
+        world_light_kind::SURFACE => {
+            validate_local_light(light, clusters)?;
+            if !normalized(light.normal) || light.radius <= 0.0 || light.intensity == [0.0; 3] {
+                return Err(invalid(
+                    "Surface world light needs a unit direction, positive radius and nonzero intensity",
+                ));
+            }
+            Ok(())
+        }
         world_light_kind::SKY | world_light_kind::SKY_AMBIENT => {
             if light.cluster != -1
                 || !world_point(light.origin)
@@ -676,7 +716,7 @@ fn prepare_light(
             Ok(())
         }
         _ => Err(invalid(
-            "Compiled lighting supports point lights, spotlights and sky",
+            "Compiled lighting supports point lights, spotlights, surface lights and sky",
         )),
     }
 }
@@ -707,31 +747,46 @@ fn prepare_local_light(
     radius_light_level: f32,
     clusters: usize,
 ) -> io::Result<()> {
-    if !world_point(light.origin) || !(0..clusters as i32).contains(&light.cluster) {
-        return Err(invalid(
-            "Local light needs an in-range origin and PVS cluster",
-        ));
-    }
+    validate_local_light(light, clusters)?;
     let factors = [
         light.constant_attenuation,
         light.linear_attenuation,
         light.quadratic_attenuation,
     ];
-    if [light.radius]
-        .into_iter()
-        .chain(light.intensity)
-        .chain(factors)
-        .any(|value| !value.is_finite() || value < 0.0)
-    {
-        return Err(invalid(
-            "Local light needs finite nonnegative intensity, attenuation and radius",
-        ));
-    }
     if factors == [0.0; 3] {
         light.quadratic_attenuation = 1.0;
     }
     if light.radius == 0.0 {
-        light.radius = inferred_radius(light, radius_light_level)?;
+        let radius = inferred_radius(light, radius_light_level)?;
+        if !(radius * radius).is_finite() {
+            return Err(invalid(
+                "Local light radius exceeds finite Source arithmetic",
+            ));
+        }
+        light.radius = radius;
+    }
+    Ok(())
+}
+
+fn validate_local_light(light: &WorldLight, clusters: usize) -> io::Result<()> {
+    if !world_point(light.origin) || !(0..clusters as i32).contains(&light.cluster) {
+        return Err(invalid(
+            "Local light needs an in-range origin and PVS cluster",
+        ));
+    }
+    if [
+        light.radius,
+        light.constant_attenuation,
+        light.linear_attenuation,
+        light.quadratic_attenuation,
+    ]
+    .into_iter()
+    .chain(light.intensity)
+    .any(|value| !value.is_finite() || value < 0.0)
+    {
+        return Err(invalid(
+            "Local light needs finite nonnegative intensity, attenuation and radius",
+        ));
     }
     if !(light.radius * light.radius).is_finite() {
         return Err(invalid(
@@ -817,5 +872,17 @@ fn inverse_sqrt_refined(value: f32) -> f32 {
 
 #[cfg(not(target_arch = "x86_64"))]
 fn inverse_sqrt_refined(_: f32) -> f32 {
+    unreachable!("PointLighting rejects targets without x86-64")
+}
+
+#[cfg(target_arch = "x86_64")]
+fn surface_reciprocal(value: f32) -> f32 {
+    use core::arch::x86_64::{_mm_cvtss_f32, _mm_rcp_ss, _mm_set_ss};
+
+    unsafe { _mm_cvtss_f32(_mm_rcp_ss(_mm_set_ss(value))) }
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn surface_reciprocal(_: f32) -> f32 {
     unreachable!("PointLighting rejects targets without x86-64")
 }

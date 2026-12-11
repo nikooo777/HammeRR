@@ -22,9 +22,9 @@ const VTF_SRGB: u32 = 0x0040;
 const VTF_NORMAL: u32 = 0x0080;
 const VTF_NOLOD: u32 = 0x0200;
 const VTF_EIGHT_BIT_ALPHA: u32 = 0x2000;
+pub(super) const BUBBLE_MATERIAL: &str = "materials/effects/bubble.vmt";
+const BUBBLE_TEXTURE: &str = "effects/bubble";
 pub(super) const VERTICAL_SEQUENCE_FRAMES: u8 = 16;
-pub(super) const DUST_FADE_START: f32 = 0.4;
-pub(super) const DUST_FADE_END: f32 = 0.65;
 const DIRECT_MATERIAL_REQUIRED: &str =
     "Requires one direct UnlitGeneric, SpriteCard or Refract block";
 
@@ -36,6 +36,18 @@ pub(super) enum CardKind {
     VerticalSplash,
     Droplet,
     Dust,
+    Smoke,
+}
+
+impl CardKind {
+    pub(super) fn size_limits(self) -> [f32; 3] {
+        match self {
+            Self::VerticalSplash => [0.675, 0.75, 0.85],
+            Self::Dust => [0.4, 0.65, 20.0],
+            Self::Smoke => [0.9, 1.3, 20.0],
+            _ => [10.0, 20.0, 20.0],
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -83,6 +95,7 @@ impl Appearance {
         fs: &GameFs,
         material: &str,
         card: Option<CardTexture<'_>>,
+        bubble: bool,
     ) -> Result<Self, String> {
         let profile = card.map(SpriteCardProfile::new).transpose()?;
         let path = material.to_owned();
@@ -93,7 +106,7 @@ impl Appearance {
         let material_source = mounted_source(&path, &mounted.origin);
         let text = std::str::from_utf8(&mounted.data)
             .map_err(|error| format!("Particle material {material_source}: {error}"))?;
-        let (material, blend, refraction) = parse_material(text, profile.as_ref())
+        let (material, blend, refraction) = parse_material(text, profile.as_ref(), bubble)
             .map_err(|error| format!("Particle material {material_source}: {error}"))?;
         let texture_key = if refraction.is_some() {
             "$normalmap"
@@ -123,6 +136,16 @@ impl Appearance {
         let texture_source = mounted_source(&texture_path, &mounted.origin);
         let texture = Vtf::parse(mounted.data)
             .map_err(|error| format!("Particle texture {texture_source}: {error}"))?;
+        if bubble
+            && (texture.width != 32
+                || texture.height != 32
+                || texture.format != ImageFormat::Dxt5
+                || texture.flags != (VTF_SRGB | VTF_EIGHT_BIT_ALPHA))
+        {
+            return Err(format!(
+                "Particle texture {texture_source} requires the 32×32 sRGB DXT5 bubble profile"
+            ));
+        }
         let (maximum_axis, sprite_card) = match profile {
             Some(profile) => {
                 let sprite_card = profile
@@ -172,6 +195,7 @@ impl Appearance {
 fn parse_material(
     text: &str,
     profile: Option<&SpriteCardProfile<'_>>,
+    bubble: bool,
 ) -> Result<(Material, Blend, Option<RefractProfile>), String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let roots =
@@ -189,6 +213,9 @@ fn parse_material(
         return Err("Particle renderer and mounted material use different sprite profiles".into());
     }
     let refractive = shader == "refract";
+    if bubble && shader != "unlitgeneric" {
+        return Err("Ambient bubbles require the UnlitGeneric material".into());
+    }
     let texture_key = if refractive {
         "$normalmap"
     } else {
@@ -201,7 +228,9 @@ fn parse_material(
             .as_str()
             .ok_or("Particle material parameters must be scalar")?;
         let kind = profile.map(|profile| profile.texture.kind);
-        let key = if kind == Some(CardKind::Dust) && key == "!lowfill?$depthblend" {
+        let key = if matches!(kind, Some(CardKind::Dust | CardKind::Smoke))
+            && key == "!lowfill?$depthblend"
+        {
             "$depthblend".to_owned()
         } else {
             key
@@ -219,7 +248,7 @@ fn parse_material(
                 key.as_str(),
                 "$blendframes" | "$maxsize" | "$startfadesize" | "$endfadesize" | "$depthblend"
             ),
-            Some(CardKind::Dust) => match key.as_str() {
+            Some(CardKind::Dust | CardKind::Smoke) => match key.as_str() {
                 "$startfadesize" | "$endfadesize" => true,
                 "lowfill?$blendframes" | "lowfill?$depthblend" => value == "0",
                 "lowfill?$minfadesize" | "lowfill?$maxfadesize" => value
@@ -236,6 +265,10 @@ fn parse_material(
                     || value == "1"
                         && (REQUIRED_FLAGS.contains(&key.as_str())
                             || REFRACT_FLAGS.contains(&key.as_str()))
+            }
+            None if bubble => {
+                value == "1" && REQUIRED_FLAGS.contains(&key.as_str())
+                    || key == "$groupbame" && value == "bubble"
             }
             None => {
                 value == "1"
@@ -259,6 +292,9 @@ fn parse_material(
         params,
         blocks: Vec::new(),
     };
+    if bubble && material.get("$basetexture") != Some(BUBBLE_TEXTURE) {
+        return Err("Ambient bubbles require the effects/bubble texture".into());
+    }
     let (blend, refraction) = if let Some(profile) = profile {
         (profile.validate_material(&material)?, None)
     } else if refractive {
@@ -364,7 +400,9 @@ impl<'a> SpriteCardProfile<'a> {
                 (CardKind::Droplet, []) => {
                     ([128, 128], VTF_SRGB | VTF_EIGHT_BIT_ALPHA, 0, 0.0, 1.0)
                 }
-                (CardKind::Dust, [_, ..]) => ([1024, 256], VTF_EIGHT_BIT_ALPHA, 1, 0.0, 1.0),
+                (CardKind::Dust | CardKind::Smoke, [_, ..]) => {
+                    ([1024, 256], VTF_EIGHT_BIT_ALPHA, 1, 0.0, 1.0)
+                }
                 _ => return Err("Unsupported SpriteCard sequence selection".into()),
             };
         Ok(Self {
@@ -386,6 +424,7 @@ impl<'a> SpriteCardProfile<'a> {
                 .get(key)
                 .and_then(|value| value.parse::<f32>().ok())
         };
+        let [fade_start, fade_end, size_limit] = self.texture.kind.size_limits();
         match self.texture.kind {
             CardKind::Ember | CardKind::Droplet => {
                 if REQUIRED_FLAGS.iter().any(|key| material.get(key).is_none()) {
@@ -400,22 +439,22 @@ impl<'a> SpriteCardProfile<'a> {
             }
             CardKind::VerticalSplash => {
                 if factor("$blendframes") != Some(0.0)
-                    || factor("$maxsize") != Some(0.85)
-                    || factor("$startfadesize") != Some(0.675)
-                    || factor("$endfadesize") != Some(0.75)
+                    || factor("$maxsize") != Some(size_limit)
+                    || factor("$startfadesize") != Some(fade_start)
+                    || factor("$endfadesize") != Some(fade_end)
                     || material.get("$depthblend") != Some("1")
                 {
                     return Err("Vertical splash SpriteCard needs no frame blending, the native splash size limits and depth blending".into());
                 }
             }
-            CardKind::Dust => {
+            CardKind::Dust | CardKind::Smoke => {
                 if REQUIRED_FLAGS.iter().any(|key| material.get(key).is_none())
                     || material.get("$nocull") != Some("1")
                     || material.get("$depthblend") != Some("1")
-                    || factor("$startfadesize") != Some(DUST_FADE_START)
-                    || factor("$endfadesize") != Some(DUST_FADE_END)
+                    || factor("$startfadesize") != Some(fade_start)
+                    || factor("$endfadesize") != Some(fade_end)
                 {
-                    return Err("Dust SpriteCard needs vertex color and alpha, translucent two-sided drawing, native near-fade sizes and depth blending".into());
+                    return Err("Smoke and dust SpriteCards need vertex color and alpha, translucent two-sided drawing, native near-fade sizes and depth blending".into());
                 }
             }
             CardKind::MediumFire | CardKind::SmallFire => {
@@ -449,13 +488,13 @@ impl<'a> SpriteCardProfile<'a> {
             ));
         }
         let (sheet, static_atlas) = match self.texture.kind {
-            CardKind::Dust => (
+            CardKind::Dust | CardKind::Smoke => (
                 None,
                 Some(
                     texture
                         .particle_static_atlas(self.texture.sequences)
                         .map_err(|error| error.to_string())?
-                        .ok_or("Dust SpriteCard requires a VTF particle sheet")?,
+                        .ok_or("Smoke and dust SpriteCards require a VTF particle sheet")?,
                 ),
             ),
             _ if self.frames != 0 => (

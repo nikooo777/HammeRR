@@ -78,11 +78,7 @@ pub(super) fn source_tangents(instance: &Instance) -> Result<&[[f32; 4]], String
     if instance.appearance.mode != source_formats::render_color::NORMAL {
         return Err("Model normal preview requires opaque Normal render mode".into());
     }
-    let tangents = instance
-        .asset
-        .tangents
-        .as_ref()
-        .map_err(ToString::to_string)?;
+    let tangents = instance.tangents()?;
     if tangents.len() != instance.asset.model.vertices.len() {
         return Err(
             "Model normal preview requires complete stored tangents for its rendered vertices"

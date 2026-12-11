@@ -17,6 +17,8 @@ use source_formats::{
     vmf::{Entity, parse_vec3},
 };
 
+mod pose;
+
 const MAX_CACHE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_TANGENT_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_CACHE_ENTRIES: usize = 128;
@@ -530,6 +532,7 @@ pub struct Instance {
     pub tint: [u8; 3],
     pub appearance: source_formats::render_color::ModelAppearance,
     helper_bounds: (DVec3, DVec3),
+    preview_pose: Option<Arc<pose::PreviewPose>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -594,6 +597,7 @@ impl Instance {
             tint: [255; 3],
             appearance: source_formats::render_color::model_appearance(None, None, None)?,
             helper_bounds: map_core::query::point_entity_bounds(origin),
+            preview_pose: None,
         }
         .checked_bounds()
     }
@@ -691,6 +695,7 @@ impl Instance {
             appearance,
             helper_bounds: map_core::query::entity_bounds(entity)
                 .unwrap_or_else(|| map_core::query::point_entity_bounds(origin)),
+            preview_pose: None,
         };
         instance.checked_bounds()
     }
@@ -736,7 +741,12 @@ impl Instance {
                 self.origin,
             )
         };
-        let mut transform = parent * attachment.transform;
+        let local = if let Some(pose) = &self.preview_pose {
+            *pose.bones.get(attachment.bone)? * attachment.transform
+        } else {
+            attachment.transform
+        };
+        let mut transform = parent * local;
         if attachment.world_aligned() {
             transform.matrix3 = DMat3::IDENTITY;
         }
@@ -744,7 +754,7 @@ impl Instance {
     }
 
     pub fn bounds_in_basis(&self, basis: DMat3) -> (DVec3, DVec3) {
-        let Some([mins, maxs]) = self.asset.model.bounds_for_body(self.body) else {
+        let Some([mins, maxs]) = self.local_mesh_bounds() else {
             return transform_bounds(self.helper_bounds, |point| basis.transpose() * point);
         };
         let mut low = DVec3::splat(f64::INFINITY);
@@ -770,7 +780,7 @@ impl Instance {
     }
 
     pub fn pick_mesh_surface(&self, ray: &Ray) -> Option<MeshSurfaceHit> {
-        let bounds = self.asset.model.bounds_for_body(self.body)?;
+        let bounds = self.local_mesh_bounds()?;
         if !ray.origin.is_finite() {
             return None;
         }
@@ -795,14 +805,11 @@ impl Instance {
             return None;
         }
         let mut nearest: Option<MeshTriangleHit> = None;
+        let vertices = self.vertices();
         for (part_id, part) in model.indexed_parts_for_body(self.body) {
             for (triangle, indices) in part.indices.as_chunks::<3>().0.iter().enumerate() {
                 let points = std::array::from_fn(|axis| {
-                    DVec3::from_array(
-                        model.vertices[indices[axis] as usize]
-                            .position
-                            .map(f64::from),
-                    )
+                    DVec3::from_array(vertices[indices[axis] as usize].position.map(f64::from))
                 });
                 if let Some(distance) = map_core::query::ray_triangle(&ray, points)
                     && nearest.as_ref().is_none_or(|old| distance < old.distance)
@@ -838,11 +845,11 @@ impl Instance {
         };
         let point = world_ray.origin + world_ray.direction * distance;
         let vertex = indices.into_iter().min_by(|&a, &b| {
-            self.point(model.vertices[a as usize].position)
+            self.point(vertices[a as usize].position)
                 .distance_squared(point)
                 .total_cmp(
                     &self
-                        .point(model.vertices[b as usize].position)
+                        .point(vertices[b as usize].position)
                         .distance_squared(point),
                 )
                 .then_with(|| a.cmp(&b))
@@ -851,7 +858,7 @@ impl Instance {
             part,
             triangle,
             vertex,
-            position: self.point(model.vertices[vertex as usize].position),
+            position: self.point(vertices[vertex as usize].position),
             surface: map_core::query::SurfaceHit {
                 normal,
                 terrain_vertex: None,

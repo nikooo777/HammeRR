@@ -41,34 +41,49 @@ pub(super) fn parent_frame(
     attachment: Option<&str>,
     extent: f64,
 ) -> Result<DAffine3, String> {
+    if let Some(attachment) = attachment {
+        return parent_attachment_frame(instance, attachment, extent).map(|(frame, _)| frame);
+    }
     if instance.scale != 1.0 {
         return Err("Fixed model parents require modelscale 1".into());
     }
-    let frame = if let Some(name) = attachment {
-        let mut attachments = instance
-            .asset
-            .model
-            .attachments
-            .iter()
-            .enumerate()
-            .filter(|(_, attachment)| attachment.name.eq_ignore_ascii_case(name));
-        let (index, _) = attachments
-            .next()
-            .ok_or("Parent model has no attachment with the authored name")?;
-        if attachments.next().is_some() {
-            return Err("Parent model attachment name is ambiguous".into());
-        }
-        if index >= MAX_PARENT_ATTACHMENT {
-            return Err(
-                "Parent attachment index exceeds the native parent attachment field".into(),
-            );
-        }
-        instance
-            .attachment(index + 1)
-            .ok_or("Parent model attachment transform is unavailable")?
-    } else {
-        DAffine3::from_rotation_translation(instance.rotation, instance.origin)
-    };
+    let frame = DAffine3::from_rotation_translation(instance.rotation, instance.origin);
+    validate_parent_frame(frame, extent)?;
+    Ok(frame)
+}
+
+pub(super) fn parent_attachment_frame(
+    instance: &Instance,
+    name: &str,
+    extent: f64,
+) -> Result<(DAffine3, usize), String> {
+    if instance.scale != 1.0 {
+        return Err("Model parents require modelscale 1".into());
+    }
+    let mut attachments = instance
+        .asset
+        .model
+        .attachments
+        .iter()
+        .enumerate()
+        .filter(|(_, attachment)| attachment.name.eq_ignore_ascii_case(name));
+    let (index, attachment) = attachments
+        .next()
+        .ok_or("Parent model has no attachment with the authored name")?;
+    if attachments.next().is_some() {
+        return Err("Parent model attachment name is ambiguous".into());
+    }
+    if index >= MAX_PARENT_ATTACHMENT {
+        return Err("Parent attachment index exceeds the native parent attachment field".into());
+    }
+    let frame = instance
+        .attachment(index + 1)
+        .ok_or("Parent model attachment transform is unavailable")?;
+    validate_parent_frame(frame, extent)?;
+    Ok((frame, attachment.bone))
+}
+
+fn validate_parent_frame(frame: DAffine3, extent: f64) -> Result<(), String> {
     let basis = frame.matrix3;
     if !frame.is_finite()
         || frame.translation.abs().max_element() > extent
@@ -79,7 +94,7 @@ pub(super) fn parent_frame(
             "Parent attachment needs a finite proper rigid frame within ±{extent}"
         ));
     }
-    Ok(frame)
+    Ok(())
 }
 
 pub(super) fn validate_fixed_parent_properties(entity: &Entity) -> Result<(), String> {

@@ -125,9 +125,6 @@ impl Preview<'_> {
                 "Particle preview permits up to three direct children",
             ));
         }
-        if !element.references(fields, Field::Constraints)?.is_empty() {
-            return Err(invalid("Particle preview excludes constraints"));
-        }
         self.collections += 1;
 
         let functions = self.build_functions(element)?;

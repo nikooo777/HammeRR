@@ -18,6 +18,7 @@ const MAX_BRUSH_SIDES: usize = u16::MAX as usize + 1;
 const MAX_LEAF_BRUSHES: usize = 2 * MAX_BRUSHES;
 const MAX_PREPARED_REFERENCES: usize = 1_048_576;
 const MAX_TERRAIN_REFERENCE_BYTES: usize = 16 * 1024 * 1024;
+const DISPLACEMENT_LEAF_PADDING: f64 = 1.0;
 const MAX_STATIONARY_LEAVES: usize = 1024;
 const MAX_COLLISION_TEXDATA: usize = 2048;
 const MAX_COLLISION_TEXINFO: usize = 12_288;
@@ -73,6 +74,7 @@ struct TraceState {
     hit: WorldOpaqueHit,
     left_solid: f32,
     surface: Option<(usize, EnterSide)>,
+    axial_only: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -301,14 +303,74 @@ impl WorldOpaqueTrace {
     }
 
     fn trace(&self, segment: Segment, remaining: &mut usize) -> io::Result<TraceState> {
+        if self.displacement_bounds.is_empty() {
+            return self.trace_brushes(segment, &mut [], remaining);
+        }
+        let start = segment.start.map(f64::from);
+        let delta = segment.delta.map(f64::from);
+        // Enclose both the native raw delta and the rounded endpoint path.
+        let drift = std::array::from_fn(|axis| {
+            (f64::from(segment.end[axis]) - start[axis] - delta[axis]).abs()
+        });
+        let mut crossed = Vec::new();
         for bounds in &self.displacement_bounds {
             consume(remaining, 1)?;
-            if bounds.intersects(segment) {
-                return Err(invalid(
-                    "World opaque trace crosses bounds of an unsupported masked displacement",
-                ));
+            if bounds.ray_interval(start, delta, 1.0, drift).is_some() {
+                crossed.push(bounds);
             }
         }
+        if crossed.is_empty() {
+            return self.trace_brushes(segment, &mut [], remaining);
+        }
+        if dot(segment.delta, segment.delta) == 0.0 {
+            return Err(unsupported_displacement());
+        }
+        consume(remaining, self.leaves.len())?;
+        let mut visited = vec![false; self.leaves.len()];
+        let state = self.trace_brushes(segment, &mut visited, remaining)?;
+        let Some((index, EnterSide::Axial(_))) = state.surface else {
+            return Err(unsupported_displacement());
+        };
+        let fraction = f64::from(state.hit.fraction);
+        if !state.axial_only
+            || state.hit.start_solid
+            || state.hit.all_solid
+            || !(0.0 < fraction && fraction < 1.0)
+        {
+            return Err(unsupported_displacement());
+        }
+        let bounds = self.brushes[index]
+            .as_ref()
+            .and_then(|brush| brush.bounds)
+            .ok_or_else(unsupported_displacement)?;
+        let Some([entry, exit]) =
+            bounds.ray_interval(start, delta, 1.0, [-f64::from(DIST_EPSILON); 3])
+        else {
+            return Err(unsupported_displacement());
+        };
+        let through_brush = entry.max(fraction).next_up();
+        if entry <= 0.0 || through_brush >= exit {
+            return Err(unsupported_displacement());
+        }
+        for bounds in crossed {
+            consume(remaining, 1)?;
+            if bounds
+                .ray_interval(start, delta, through_brush, drift)
+                .is_some()
+                || self.displacement_links_visited_leaf(*bounds, &visited, remaining)?
+            {
+                return Err(unsupported_displacement());
+            }
+        }
+        Ok(state)
+    }
+
+    fn trace_brushes(
+        &self,
+        segment: Segment,
+        visited: &mut [bool],
+        remaining: &mut usize,
+    ) -> io::Result<TraceState> {
         if dot(segment.delta, segment.delta) == 0.0 {
             return self.stationary(segment.start, remaining);
         }
@@ -328,10 +390,16 @@ impl WorldOpaqueTrace {
             }
             if span.reference >= 0 {
                 let node = self.nodes[span.reference as usize];
-                span.descend(node, self.planes[node.plane as usize], &mut pending);
+                let plane = self.planes[node.plane as usize];
+                state.axial_only &= plane.kind < 3;
+                span.descend(node, plane, &mut pending);
                 continue;
             }
-            let leaf = &self.leaves[!span.reference as usize];
+            let leaf_index = !span.reference as usize;
+            if let Some(seen) = visited.get_mut(leaf_index) {
+                *seen = true;
+            }
+            let leaf = &self.leaves[leaf_index];
             for &index in leaf_references(&self.leaf_brushes, leaf)? {
                 consume(remaining, 1)?;
                 let index = usize::from(index);
@@ -339,6 +407,7 @@ impl WorldOpaqueTrace {
                     continue;
                 }
                 if let Some(brush) = &self.brushes[index] {
+                    state.axial_only &= brush.bounds.is_some();
                     let intersection =
                         brush.intersection(segment, &self.sides, &self.planes, remaining)?;
                     state.apply(index, intersection);
@@ -349,6 +418,40 @@ impl WorldOpaqueTrace {
             }
         }
         Ok(state)
+    }
+
+    fn displacement_links_visited_leaf(
+        &self,
+        bounds: Bounds,
+        visited: &[bool],
+        remaining: &mut usize,
+    ) -> io::Result<bool> {
+        let mut pending = vec![self.root];
+        while let Some(reference) = pending.pop() {
+            consume(remaining, 1)?;
+            if reference < 0 {
+                if visited[!reference as usize] {
+                    return Ok(true);
+                }
+                continue;
+            }
+            let node = self.nodes[reference as usize];
+            let plane = self.planes[node.plane as usize];
+            if plane.kind < 3 {
+                let axis = plane.kind as usize;
+                let dist = f64::from(plane.dist);
+                if f64::from(bounds.mins[axis]) > dist {
+                    pending.push(node.children[0]);
+                    continue;
+                }
+                if f64::from(bounds.maxs[axis]) < dist {
+                    pending.push(node.children[1]);
+                    continue;
+                }
+            }
+            pending.extend(node.children);
+        }
+        Ok(false)
     }
 
     fn stationary(&self, point: [f32; 3], remaining: &mut usize) -> io::Result<TraceState> {
@@ -476,6 +579,7 @@ impl TraceState {
             },
             left_solid: 0.0,
             surface: None,
+            axial_only: true,
         }
     }
 
@@ -717,17 +821,26 @@ impl Bounds {
         })
     }
 
-    fn intersects(self, segment: Segment) -> bool {
+    fn ray_interval(
+        self,
+        start: [f64; 3],
+        delta: [f64; 3],
+        limit: f64,
+        margins: [f64; 3],
+    ) -> Option<[f64; 2]> {
         let mut first = 0.0_f64;
-        let mut last = 1.0_f64;
+        let mut last = limit;
         for axis in 0..3 {
-            let start = f64::from(segment.start[axis]);
-            let delta = f64::from(segment.end[axis]) - start;
-            let min = f64::from(self.mins[axis]);
-            let max = f64::from(self.maxs[axis]);
+            let start = start[axis];
+            let delta = delta[axis];
+            let min = f64::from(self.mins[axis]) - margins[axis];
+            let max = f64::from(self.maxs[axis]) + margins[axis];
+            if min > max {
+                return None;
+            }
             if delta == 0.0 {
                 if start < min || start > max {
-                    return false;
+                    return None;
                 }
             } else {
                 let near = (min - start) / delta;
@@ -735,12 +848,16 @@ impl Bounds {
                 first = first.max(near.min(far));
                 last = last.min(near.max(far));
                 if first > last {
-                    return false;
+                    return None;
                 }
             }
         }
-        true
+        Some([first, last])
     }
+}
+
+fn unsupported_displacement() -> io::Error {
+    invalid("World opaque trace crosses bounds of an unsupported masked displacement")
 }
 
 fn check_point(point: [f32; 3]) -> io::Result<()> {
@@ -972,11 +1089,13 @@ fn opaque_displacement_bounds(
             expand_bounds(&mut offset_min, &mut offset_max, offset);
         }
         // A displaced vertex starts within the quad's convex bounds. Include
-        // every stored offset, the native broad-phase epsilon and f32 rounding.
+        // every stored offset, native tree padding, trace epsilon and f32 rounding.
         let margins: [f64; 3] = std::array::from_fn(|axis| {
             let base = base_min[axis].abs().max(base_max[axis].abs());
             let offset = offset_min[axis].abs().max(offset_max[axis].abs());
-            f64::from(DIST_EPSILON) + 16.0 * f64::from(f32::EPSILON) * (base + offset)
+            DISPLACEMENT_LEAF_PADDING
+                + f64::from(DIST_EPSILON)
+                + 16.0 * f64::from(f32::EPSILON) * (base + offset)
         });
         bounds.push(Bounds {
             mins: std::array::from_fn(|axis| {

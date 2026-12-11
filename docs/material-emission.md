@@ -98,7 +98,8 @@ for the shared admission rules.
 
 Optionally add native direct-light descriptors for runtime receivers. This is a
 centroid point approximation, with different selection and angular behavior from
-the sampled finite-area bake.
+the sampled finite-area bake. [Compiled particle tint](baked-surfaces.md#tint-particles)
+can use these emitters in the viewport.
 
 1. Open **World settings…** and set a nonblank **Emission file**.
 2. Enable **Native direct emission**.

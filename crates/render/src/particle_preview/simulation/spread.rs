@@ -143,6 +143,7 @@ impl Spread {
             splash: None,
             spread: Some(spread),
             dust: None,
+            bubble: None,
         })
     }
 
@@ -217,6 +218,7 @@ impl Spread {
             lifetime,
             initial_radius: radius,
             initial_alpha: alpha,
+            initial_color: [0.0; 3],
             fade,
             oscillation: Some(Oscillation::alpha_sample(random, sequence)),
         });

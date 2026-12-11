@@ -41,9 +41,10 @@ labelled **Legacy EV (inactive)**; the note shows the active Scene exposure.
 4. Choose **LDR** or **HDR** if available. Keep Normal **Gain** at 1.
 
 Supported effects take tint from indexed ambient probes, Normal point lights,
-spotlights and visible sun at fixed sources. A sun ray needs a clear path to
-a compiled sky surface. A ray that may hit unsupported displacement geometry
-reports an error. Dynamic lights, styles and live cache history are unavailable.
+spotlights, native surface emitters and visible sun at fixed sources. A sun
+ray needs a clear path to a compiled sky surface. A ray that may hit unsupported
+displacement geometry reports an error. Dynamic lights, styles and live cache
+history are unavailable.
 
 ## Locate a baked prop sample
 

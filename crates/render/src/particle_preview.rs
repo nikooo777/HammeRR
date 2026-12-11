@@ -13,15 +13,13 @@ use source_formats::vtf::{PARTICLE_SHEET_SAMPLE_COUNT, SheetFramePair};
 mod appearance;
 mod simulation;
 pub(crate) use appearance::Appearance;
-use appearance::{CardKind, CardTexture, DUST_FADE_END, DUST_FADE_START};
+use appearance::{CardKind, CardTexture};
 pub use simulation::MAX_NAMED_CONTROL_POINTS;
 use simulation::{Sample, Simulation, TimelineStart};
 
 pub const MAX_TIME: f64 = simulation::MAX_SECONDS as f64;
 pub const MAX_ENTITIES: usize = 16;
 pub(crate) const MAX_QUADS: usize = MAX_ENTITIES * simulation::MAX_PARTICLES;
-const SPRITE_CARD_SIZE_FADE: f32 = 10.0;
-const SPRITE_CARD_SIZE_LIMIT: f32 = 20.0;
 const CHILD_SEED_OFFSET: u64 = 129;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -80,6 +78,7 @@ struct CollectionAsset {
 struct AppearanceRequest<'a> {
     material: &'a str,
     card: Option<CardKind>,
+    bubble: bool,
     sequences: Vec<u8>,
 }
 
@@ -102,16 +101,17 @@ impl Asset {
             let simulation = &collection.simulation;
             let material = simulation.material();
             let card = simulation.sprite_card_kind();
-            let index = match requests
-                .iter()
-                .position(|request| request.material == material && request.card == card)
-            {
+            let bubble = simulation.is_ambient_bubble();
+            let index = match requests.iter().position(|request| {
+                request.material == material && request.card == card && request.bubble == bubble
+            }) {
                 Some(index) => index,
                 None => {
                     let index = requests.len();
                     requests.push(AppearanceRequest {
                         material,
                         card,
+                        bubble,
                         sequences: Vec::new(),
                     });
                     index
@@ -131,7 +131,7 @@ impl Asset {
                     kind,
                     sequences: &request.sequences,
                 });
-                Appearance::load(fs, request.material, card)
+                Appearance::load(fs, request.material, card, request.bubble)
             })
             .collect::<Result<Vec<_>, _>>()?;
         if assignments[1..]
@@ -182,6 +182,11 @@ impl Asset {
         let mut admitted = 0;
         for collection in &self.collections {
             let simulation = &collection.simulation;
+            if simulation.is_ambient_bubble() && points.is_empty() {
+                return Err(
+                    "Ambient bubbles require named control point 1 for the waterline".into(),
+                );
+            }
             let used = simulation.named_points(points.len());
             admitted = admitted.max(used);
             peak += simulation.maximum_live_particles_for(used);
@@ -306,6 +311,7 @@ pub struct TrackMotion {
 pub struct ModelMotion {
     duration: f32,
     offsets: Arc<[Vec3]>,
+    looping: bool,
 }
 
 impl Motion {
@@ -358,7 +364,7 @@ fn motion_frame(position: Vec3, pivot: Vec3) -> Result<(DVec3, DVec3), String> {
 }
 
 impl ModelMotion {
-    pub fn new(duration: f32, offsets: Vec<Vec3>) -> Result<Self, String> {
+    pub fn new(duration: f32, offsets: Vec<Vec3>, looping: bool) -> Result<Self, String> {
         if !duration.is_finite() || duration <= 0.0 {
             return Err(
                 "Particle model motion requires a finite positive playback duration".into(),
@@ -372,6 +378,9 @@ impl ModelMotion {
         if offsets[0] != Vec3::ZERO {
             return Err("Particle model motion must start with zero displacement".into());
         }
+        if looping && offsets[offsets.len() - 1] != Vec3::ZERO {
+            return Err("Particle model loops need matching first and last poses".into());
+        }
         if offsets.iter().any(|offset| {
             !offset.is_finite()
                 || offset.as_dvec3().abs().max_element() > 2.0 * SOURCE_COORDINATE_LIMIT
@@ -383,6 +392,7 @@ impl ModelMotion {
         Ok(Self {
             duration,
             offsets: offsets.into(),
+            looping,
         })
     }
 
@@ -392,6 +402,10 @@ impl ModelMotion {
     }
 
     fn validate_time(&self, seconds: f32) -> Result<(), String> {
+        if self.looping {
+            checked_time(f64::from(seconds))?;
+            return Ok(());
+        }
         if !(0.0..=self.duration).contains(&seconds) {
             return Err(format!(
                 "Particle model motion requires time within its first playback (0–{} seconds)",
@@ -414,13 +428,23 @@ impl ModelMotion {
     }
 
     fn offset_at(&self, seconds: f32) -> Vec3 {
+        const STUDIO_INTERPOLATION_THRESHOLD: f32 = 0.001;
         let last = self.offsets.len() - 1;
+        let seconds = if self.looping {
+            seconds.rem_euclid(self.duration)
+        } else {
+            seconds
+        };
         let frame = (seconds / self.duration) * last as f32;
         let index = frame as usize;
         if index >= last {
             return self.offsets[last];
         }
-        self.offsets[index].lerp(self.offsets[index + 1], frame.fract())
+        let fraction = frame.fract();
+        if fraction <= STUDIO_INTERPOLATION_THRESHOLD {
+            return self.offsets[index];
+        }
+        self.offsets[index].lerp(self.offsets[index + 1], fraction)
     }
 }
 
@@ -677,15 +701,7 @@ impl Emitter {
             let opacity = alpha / 255.0;
             let (corners, opacity, card_tint, frames) = if let Some(card) = card {
                 let distance = eye.distance(center);
-                let (fade_start, fade_end, size_limit) = match card.kind {
-                    CardKind::VerticalSplash => (0.675, 0.75, 0.85),
-                    CardKind::Dust => (DUST_FADE_START, DUST_FADE_END, SPRITE_CARD_SIZE_LIMIT),
-                    _ => (
-                        SPRITE_CARD_SIZE_FADE,
-                        SPRITE_CARD_SIZE_LIMIT,
-                        SPRITE_CARD_SIZE_LIMIT,
-                    ),
-                };
+                let [fade_start, fade_end, size_limit] = card.kind.size_limits();
                 let tint = sprite_card_tint(distance, particle.radius, fade_start, fade_end);
                 let opacity = opacity * tint;
                 if opacity < 1.0 / 255.0 {
@@ -718,6 +734,19 @@ impl Emitter {
                         &particle,
                     )?),
                 )
+            } else if collection.billboard {
+                (
+                    sprite_card_corners(
+                        center,
+                        particle.radius,
+                        particle.rotation,
+                        camera.right(),
+                        -camera.up(),
+                    )?,
+                    opacity,
+                    1.0,
+                    None,
+                )
             } else {
                 (
                     appearance::quad(center.to_array(), particle.radius, particle.rotation)?,
@@ -749,6 +778,7 @@ struct Collection {
     mins: Vec3,
     maxs: Vec3,
     animation_rate: Option<f32>,
+    billboard: bool,
 }
 
 impl Collection {
@@ -773,8 +803,10 @@ impl Collection {
             mins += Vec3::from_array(min_padding);
             maxs += Vec3::from_array(max_padding);
         }
-        if (animation_rate.is_some() || simulation.is_static_sprite_card())
-            && start.control_point_bounds(seconds, active_steps)
+        let billboard = simulation.is_ambient_bubble();
+        if billboard && active_steps >= 2
+            || (animation_rate.is_some() || simulation.is_static_sprite_card())
+                && start.control_point_bounds(seconds, active_steps)
         {
             for point in std::iter::once(poses.source).chain(poses.named) {
                 let center = point.at(seconds).position;
@@ -787,6 +819,7 @@ impl Collection {
             mins,
             maxs,
             animation_rate,
+            billboard,
         })
     }
 }

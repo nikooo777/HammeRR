@@ -1506,7 +1506,7 @@ impl Builder<'_> {
         }
         let first = self.vertices.len() as u32;
         let model = &instance.asset.model;
-        for vertex in &model.vertices {
+        for vertex in instance.vertices() {
             self.push_vertex(Vertex {
                 position: instance.point(vertex.position).as_vec3().to_array(),
                 normal: (instance.rotation * DVec3::from_array(vertex.normal.map(f64::from)))

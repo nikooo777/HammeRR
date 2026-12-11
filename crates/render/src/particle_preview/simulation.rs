@@ -8,7 +8,7 @@ use source_formats::vmt::material_path;
 use source_formats::vtf::{PARTICLE_SHEET_SAMPLE_COUNT, ParticleAnimatedAtlas};
 
 use super::appearance::CardKind;
-use super::{SampleError, SourcePoses, TintEvent, TintInput};
+use super::{SampleError, SourcePoses, TimelineTint, TintEvent, TintInput, TintRgb};
 
 mod bubble;
 mod dust;
@@ -1039,7 +1039,7 @@ impl Simulation {
         poses: SourcePoses<'_>,
         tint_input: Option<TintInput<'_>>,
         remaining: &mut usize,
-    ) -> Result<(Vec<Sample>, u32, Option<TintEvent>), SampleError> {
+    ) -> Result<(Vec<Sample>, u32, Vec<TintEvent>), SampleError> {
         if !(0.0..=MAX_SECONDS).contains(&seconds) {
             return Err(format!(
                 "Particle preview time must be finite and within 0–{MAX_SECONDS} seconds"
@@ -1050,7 +1050,7 @@ impl Simulation {
         let remainder =
             (f64::from(seconds) - f64::from(steps) / f64::from(STEPS_PER_SECOND)) as f32;
         if start.frame > steps || (start.frame == steps && remainder < 1e-22) {
-            return Ok((Vec::new(), 0, None));
+            return Ok((Vec::new(), 0, Vec::new()));
         }
         let mut state = Timeline {
             particles: Vec::new(),
@@ -1061,9 +1061,12 @@ impl Simulation {
             },
             poses,
             tint_cache: tint_input.map(|input| TintCache {
-                input,
+                lighting: input.lighting,
                 remaining,
-                own: None,
+                inherited: input.inherited,
+                inherited_rgb: None,
+                own_position: None,
+                own_events: input.publish.then(Vec::new),
             }),
             emission: self.emission_for(poses.named.len()),
             time: start.local_time,
@@ -1073,11 +1076,11 @@ impl Simulation {
             emitted: 0,
             spawned: 0,
         };
-        for _ in start.frame..steps {
-            self.step(&mut state, STEP)?;
+        for frame in start.frame..steps {
+            self.step(&mut state, frame, STEP)?;
         }
         if remainder >= 1e-22 {
-            self.step(&mut state, remainder)?;
+            self.step(&mut state, steps, remainder)?;
         }
         let particles = state
             .particles
@@ -1096,18 +1099,19 @@ impl Simulation {
             steps - start.frame + u32::from(remainder >= 1e-22),
             state
                 .tint_cache
-                .and_then(|cache| cache.own.map(|own| own.event)),
+                .and_then(|cache| cache.own_events)
+                .unwrap_or_default(),
         ))
     }
 
-    fn step(&self, state: &mut Timeline<'_>, dt: f32) -> Result<(), SampleError> {
+    fn step(&self, state: &mut Timeline<'_>, frame: u32, dt: f32) -> Result<(), SampleError> {
         state.time += dt;
         let scene_time = state.scene_step[1] + dt;
         state.scene_step = [scene_time - dt, scene_time];
         if let Some(impact) = &self.impact {
             return impact.step(self, state, dt).map_err(Into::into);
         }
-        self.emit(state, dt)?;
+        self.emit(state, frame, dt)?;
         if let Some(smoke) = &self.vista_smoke {
             smoke.step(self, state, dt);
             return Ok(());
@@ -1232,7 +1236,7 @@ impl Simulation {
         Ok(())
     }
 
-    fn emit(&self, state: &mut Timeline<'_>, dt: f32) -> Result<(), SampleError> {
+    fn emit(&self, state: &mut Timeline<'_>, frame: u32, dt: f32) -> Result<(), SampleError> {
         let previous_time = state.time - dt;
         let (rate, duration) = match state.emission {
             Emission::Continuous { rate, duration } => (rate, duration),
@@ -1261,7 +1265,7 @@ impl Simulation {
         state.emitted = total;
         let emit = emit.min(self.capacity - state.particles.len());
         if emit != 0 {
-            state.refresh_tint()?;
+            state.refresh_tint(frame)?;
             let interval = elapsed / emit as f32;
             let mut born = start;
             for _ in 0..emit {
@@ -2172,46 +2176,51 @@ struct Timeline<'a> {
 }
 
 struct TintCache<'a> {
-    input: TintInput<'a>,
+    lighting: &'a TimelineTint,
     remaining: &'a mut usize,
-    own: Option<TintSample>,
-}
-
-#[derive(Clone, Copy)]
-struct TintSample {
-    position: Vec3,
-    event: TintEvent,
+    inherited: &'a [TintEvent],
+    inherited_rgb: Option<TintRgb>,
+    own_position: Option<Vec3>,
+    own_events: Option<Vec<TintEvent>>,
 }
 
 impl Timeline<'_> {
-    fn refresh_tint(&mut self) -> Result<(), SampleError> {
+    fn refresh_tint(&mut self, frame: u32) -> Result<(), SampleError> {
         let Some(cache) = &mut self.tint_cache else {
             return Ok(());
         };
-        // Color Random samples CP0 at the end of the current simulation step.
-        let scene_time = self.scene_step[1];
-        if let Some(event) = cache.input.inherited
-            && event.scene_time <= scene_time
+        while let Some((event, future)) = cache.inherited.split_first()
+            && event.frame <= frame
         {
-            self.poses.tint = event.rgb;
+            cache.inherited_rgb = Some(event.rgb);
+            cache.inherited = future;
+        }
+        if let Some(rgb) = cache.inherited_rgb {
+            self.poses.tint = rgb;
             return Ok(());
         }
+        // Color Random samples CP0 at the end of the current simulation step.
+        let scene_time = self.scene_step[1];
         let position = self.poses.source.at(scene_time).position;
-        let own = match cache.own {
-            Some(own) if own.position.distance(position) < TINT_UPDATE_DISTANCE => own,
-            _ => {
-                let rgb = cache
-                    .input
-                    .lighting
-                    .sample(position, scene_time, cache.remaining)?;
-                TintSample {
-                    position,
-                    event: TintEvent { scene_time, rgb },
-                }
+        if cache
+            .own_position
+            .is_some_and(|previous| previous.distance(position) < TINT_UPDATE_DISTANCE)
+        {
+            return Ok(());
+        }
+        let rgb = cache
+            .lighting
+            .sample(position, scene_time, cache.remaining)?;
+        self.poses.tint = rgb;
+        cache.own_position = Some(position);
+        if let Some(events) = &mut cache.own_events {
+            if events.len() == MAX_STEPS as usize {
+                return Err(SampleError::Lighting(
+                    "Particle preview exceeds its per-collection tint event budget".into(),
+                ));
             }
-        };
-        self.poses.tint = own.event.rgb;
-        cache.own = Some(own);
+            events.push(TintEvent { frame, rgb });
+        }
         Ok(())
     }
 }

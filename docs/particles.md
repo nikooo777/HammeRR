@@ -184,8 +184,9 @@ See [Baked surfaces](baked-surfaces.md#tint-particles).
 
 **Map-start styles** also work at a fixed splashwake or droplet source.
 The preview reads the initial patterns at 10 Hz and honors lights that
-start off. A fixed source samples once. In a fixed `water_splash_02_continuous`
-effect, a branch can also use its parent's sampled tint for new particles.
+start off. A fixed source samples once. A `water_splash_02_continuous`
+branch can use its parent's sampled tint at birth. Keep the source fixed
+or attach it to a supported straight tracktrain.
 Enable **Settled dynamic lights** to include compatible fixed
 `light_dynamic` entities. Gameplay light changes and transient lights are
 unavailable.

@@ -192,10 +192,10 @@ impl Asset {
             .any(|collection| collection.simulation.uses_lighting_tint())
     }
 
-    fn supports_timeline_tint(&self, fixed_authored: bool) -> bool {
+    fn supports_timeline_tint(&self, authored_tree: bool) -> bool {
         match self.collections.as_slice() {
             [collection] => self.supports_continuous_water_tint(collection, false),
-            [root, children @ ..] if fixed_authored => {
+            [root, children @ ..] if authored_tree => {
                 self.appearances[root.appearance].refractive
                     && !root.simulation.uses_lighting_tint()
                     && children
@@ -822,12 +822,17 @@ enum TintStyles {
 impl TimelineTint {
     fn validate_source(&self, asset: &Asset, source: &ControlPoint) -> Result<(), String> {
         let authored = matches!(&self.styles, TintStyles::Authored(_));
-        let fixed_authored = authored && source.motion.is_none();
-        if (authored || source.motion.is_some()) && asset.supports_timeline_tint(fixed_authored) {
+        let authored_tree = authored
+            && match &source.motion {
+                None => true,
+                Some(Motion::Track(track)) => matches!(track.route, TrainRoute::Straight { .. }),
+                Some(_) => false,
+            };
+        if (authored || source.motion.is_some()) && asset.supports_timeline_tint(authored_tree) {
             return Ok(());
         }
         Err(if authored {
-            "Authored compiled particle lighting requires a fixed water splash tree or a supported standalone splashwake or water droplet effect"
+            "Authored compiled particle lighting requires a fixed or straight-track water splash tree or a supported standalone splashwake or water droplet effect"
         } else {
             "Moving compiled particle lighting requires a supported standalone splashwake or water droplet effect"
         }
@@ -866,13 +871,14 @@ struct TintRgb([u8; 3]);
 
 #[derive(Clone, Copy)]
 struct TintEvent {
-    scene_time: f32,
+    frame: u32,
     rgb: TintRgb,
 }
 
 struct TintInput<'a> {
     lighting: &'a TimelineTint,
-    inherited: Option<TintEvent>,
+    inherited: &'a [TintEvent],
+    publish: bool,
 }
 
 impl TintRgb {
@@ -979,7 +985,7 @@ impl Emitter {
             Tint::Compiled(rgb) => (TintRgb(*rgb), None),
             Tint::Timeline(tint) => (TintRgb::WHITE, Some(tint.as_ref())),
         };
-        for collection in &self.asset.collections {
+        for (index, collection) in self.asset.collections.iter().enumerate() {
             let simulation = &collection.simulation;
             let seed = (u64::from(self.seed) - 1 + collection.seed_offset) % u64::from(u32::MAX);
             let tint_input = timeline_tint
@@ -988,7 +994,10 @@ impl Emitter {
                     lighting,
                     inherited: collection
                         .parent
-                        .and_then(|parent| sampled[parent].0.own_tint),
+                        .map_or(&[][..], |parent| sampled[parent].0.tint_events.as_slice()),
+                    publish: self.asset.collections[index + 1..]
+                        .iter()
+                        .any(|child| child.parent == Some(index)),
                 });
             let result = Collection::sample(
                 simulation,
@@ -1148,7 +1157,7 @@ impl Emitter {
 
 struct Collection {
     samples: Vec<Sample>,
-    own_tint: Option<TintEvent>,
+    tint_events: Vec<TintEvent>,
     mins: Vec3,
     maxs: Vec3,
     animation_rate: Option<simulation::SpriteRate>,
@@ -1167,7 +1176,7 @@ impl Collection {
         remaining: &mut usize,
     ) -> Result<Self, SampleError> {
         let origin = poses.source.position;
-        let (samples, active_steps, own_tint) =
+        let (samples, active_steps, tint_events) =
             simulation.sample(start, seconds, seed, poses, tint_input, remaining)?;
         let animation_rate = simulation.sprite_card_animation_rate();
         let (mut mins, mut maxs) = samples
@@ -1194,7 +1203,7 @@ impl Collection {
         }
         Ok(Self {
             samples,
-            own_tint,
+            tint_events,
             mins,
             maxs,
             animation_rate,

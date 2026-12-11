@@ -724,9 +724,9 @@ For standalone splashwake and water droplet effects, pass
 `authored_particle_styles: true` on Prepare with `particle_lighting_only: true`.
 Leave `style_gains: []` on Lighting. Tint uses initial compiled light patterns
 at the first emission and refreshes after 32 units of source motion. Each
-particle keeps its birth tint. Fixed `water_splash_02_continuous` trees can
-also use map-start styles. Branches can inherit tint from their immediate
-parent.
+particle keeps its birth tint. Fixed and straight-track
+`water_splash_02_continuous` trees can also use map-start styles. A branch
+can inherit its immediate parent's sampled tint at birth.
 
 With map-start styles enabled, pass `settled_dynamic_lights: true` on
 Prepare to include up to eight compatible fixed `light_dynamic` entities.

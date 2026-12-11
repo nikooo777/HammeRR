@@ -140,6 +140,7 @@ pub fn inspect_root_cubemap_bindings(
         &mut report,
         control,
         Some(&materials),
+        instances.dependencies().is_some(),
     )?;
     let included: BTreeSet<_> = prepared
         .vmf

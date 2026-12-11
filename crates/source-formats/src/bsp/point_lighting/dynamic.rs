@@ -5,11 +5,13 @@ use crate::keyvalues::FlatBlock;
 use super::styles::{field, integer};
 use super::{
     AmbientCube, MERGE_RANK_LIMIT, MIN_LIGHT, Point, PointLighting, RankedLight, Selection,
-    WorldLight, cell_bounds, charge, invalid, light_luminance, light_overlaps_cell,
-    world_light_kind, world_point,
+    WorldLight, cell_bounds, charge, invalid, inverse_sqrt_refined, light_luminance,
+    light_overlaps_cell, world_light_kind, world_point,
 };
 
-pub(super) const MAX_LIGHTS: usize = 8;
+const MAX_LIGHTS: usize = 8;
+const MAX_DETAIL_LIGHTS: usize = 4;
+const NORMALIZE_EPSILON: f32 = 1e-10;
 const NO_MODEL_ILLUMINATION: u8 = 2;
 const SUPPORTED_KEYS: &[&str] = &[
     "classname",
@@ -30,7 +32,38 @@ const SUPPORTED_KEYS: &[&str] = &[
     "spotlight_radius",
 ];
 
-pub(super) fn read(entity: &FlatBlock) -> io::Result<Option<WorldLight>> {
+pub(super) fn read_entities(
+    entities: &[FlatBlock],
+    checkpoint: &mut impl FnMut() -> io::Result<()>,
+) -> io::Result<Vec<WorldLight>> {
+    let mut count = 0;
+    let mut lights = Vec::new();
+    for (index, entity) in entities.iter().enumerate() {
+        checkpoint()?;
+        if !field(entity, "classname")?
+            .is_some_and(|name| name.eq_ignore_ascii_case("light_dynamic"))
+        {
+            continue;
+        }
+        count += 1;
+        if count > MAX_LIGHTS {
+            return Err(invalid(format!(
+                "Settled dynamic lighting supports up to {MAX_LIGHTS} authored lights"
+            )));
+        }
+        if let Some(light) = read(entity).map_err(|error| {
+            invalid(format!(
+                "Settled dynamic light, entity {}: {error}",
+                index + 1
+            ))
+        })? {
+            lights.push(light);
+        }
+    }
+    Ok(lights)
+}
+
+fn read(entity: &FlatBlock) -> io::Result<Option<WorldLight>> {
     if let Some((key, _)) = entity.iter().find(|(key, _)| {
         !SUPPORTED_KEYS
             .iter()
@@ -88,6 +121,51 @@ pub(super) fn read(entity: &FlatBlock) -> io::Result<Option<WorldLight>> {
         quadratic_attenuation: 1.0 / (radius * radius),
         ..WorldLight::default()
     }))
+}
+
+#[derive(Debug, PartialEq)]
+pub struct SettledDetailLights {
+    lights: Vec<WorldLight>,
+}
+
+impl SettledDetailLights {
+    pub(super) fn new(lights: Vec<WorldLight>) -> io::Result<Self> {
+        if !cfg!(target_arch = "x86_64") {
+            return Err(invalid("Settled detail lighting requires x86-64"));
+        }
+        if lights.len() > MAX_DETAIL_LIGHTS {
+            return Err(invalid(format!(
+                "Settled detail lighting supports up to {MAX_DETAIL_LIGHTS} active lights"
+            )));
+        }
+        Ok(Self { lights })
+    }
+
+    pub fn sample(&self, origin: Point) -> io::Result<[f32; 3]> {
+        if !world_point(origin) {
+            return Err(invalid(
+                "Settled detail lighting needs a finite, in-range native origin",
+            ));
+        }
+        let mut sum = [0.0; 3];
+        for light in &self.lights {
+            let [x, y, z] = std::array::from_fn(|axis| light.origin[axis] - origin[axis]);
+            let xy = x * x + y * y;
+            let squared = xy + z * z;
+            if squared > light.radius * light.radius {
+                continue;
+            }
+            let direction_x = x * inverse_sqrt_refined((z * z + NORMALIZE_EPSILON) + xy);
+            let falloff = 1.0 / (squared * light.quadratic_attenuation + f32::EPSILON);
+            let ratio = direction_x.max(0.0) * falloff;
+            if ratio > 0.0 {
+                for (total, intensity) in sum.iter_mut().zip(light.intensity) {
+                    *total += intensity * ratio;
+                }
+            }
+        }
+        Ok(sum)
+    }
 }
 
 fn read_origin(value: &str) -> io::Result<Point> {

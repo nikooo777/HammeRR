@@ -46,7 +46,7 @@ mod physics;
 mod point_leaf;
 pub use point_leaf::{MAX_POINT_LEAF_RECORDS, POINT_LEAF_CLASSIFICATION, PointLeaf};
 mod point_lighting;
-pub use point_lighting::{AuthoredLightStyles, PointLighting};
+pub use point_lighting::{AuthoredLightStyles, PointLighting, SettledDetailLights};
 mod static_props;
 mod visibility;
 mod world_trace;

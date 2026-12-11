@@ -38,6 +38,8 @@ example, `0.5 -0.5 20 40` places the lower edge 20 units above the origin.
 Paint terrain alpha with **Edit terrain… → Paint blend** or **Fill blend**.
 The material's detail dictionary groups determine how that alpha affects generated choices.
 Geometry, source materials and authored blend rows remain unchanged by compilation.
+For an admitted [compile-region terrain cut](compile-regions.md#include-terrain-and-liquids),
+the same scatter operation uses the retained terrain.
 
 ## Generated lighting tint
 
@@ -69,7 +71,8 @@ changed consumed assets stop publication.
 
 ## Limits
 
-- Generation runs during compilation. The editor can show final placements and static baked styles. Runtime motion, style animation and native appearance require the game.
+- Generation runs during compilation. The editor can show final placements,
+  map-start styles, settled lighting, distance fade and plain-card sway.
 - Hidden geometry is excluded. Placement and output use bounded deterministic sampling.
 - Missing types, malformed dictionaries, unsupported assets or exceeded budgets fail explicitly.
 - The dictionary editor accepts up to 2 MiB of UTF-8. Save checks the file's

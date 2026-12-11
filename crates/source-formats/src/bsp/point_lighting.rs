@@ -9,6 +9,7 @@ use super::{
 
 mod dynamic;
 mod styles;
+pub use dynamic::SettledDetailLights;
 pub use styles::AuthoredLightStyles;
 use styles::{MAX_STYLE_UNITS, NORMAL_STYLE_UNITS, STYLE_UNIT_SCALE};
 

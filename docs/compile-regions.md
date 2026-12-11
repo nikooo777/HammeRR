@@ -22,9 +22,14 @@ Use **Preview clear** to remove stored bounds entirely.
 
 ## Include terrain and liquids
 
-Keep complete terrain parents and structural-world water or slime volumes inside the region.
-Include ordinary geometry that seals the resulting playable area.
-Clipped or incomplete required surfaces fail explicitly.
+Keep full terrain parents and structural-world water or slime inside the region.
+A single isolated world power-3 displacement can cross one side of the region
+at its exact grid midpoint. It needs a horizontal, axis-aligned base with
+integral corners and vertical offsets. The compiler keeps the inside half as
+two power-2 pieces and scatters detail props on those pieces.
+
+This cut requires a map without expanded instances or affected overlay and
+manual cubemap side bindings. Other crossings report a build error.
 
 ## Include overlays and visibility helpers
 

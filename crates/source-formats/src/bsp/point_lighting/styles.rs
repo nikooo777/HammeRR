@@ -3,7 +3,7 @@ use std::{io, str::FromStr};
 use crate::keyvalues::{FlatBlock, FlatBlockLimits, parse_flat_blocks_controlled};
 
 use super::super::{Bsp, LUMP_COUNT, WorldLight, invalid, lump};
-use super::dynamic;
+use super::dynamic::{self, SettledDetailLights};
 
 const STYLE_COUNT: usize = 64;
 const FIRST_SWITCHABLE_STYLE: i32 = 32;
@@ -53,59 +53,32 @@ impl AuthoredLightStyles {
         settled_dynamic_lights: bool,
         checkpoint: &mut impl FnMut() -> io::Result<()>,
     ) -> io::Result<Self> {
-        checkpoint()?;
-        if bsp.lumps.len() != LUMP_COUNT {
-            return Err(invalid(
-                "Authored light styles require a complete BSP lump table",
-            ));
+        let entities = read_bsp_entities(bsp, checkpoint)?;
+        let mut styles = Self::read_patterns(&entities[1..], checkpoint)?;
+        if settled_dynamic_lights {
+            styles.dynamic_lights = dynamic::read_entities(&entities[1..], checkpoint)?;
         }
-        let entities = bsp.lump(lump::ENTITIES);
-        if entities.version != 0
-            || entities.fourcc != [0; 4]
-            || entities.data.len() > ENTITY_LIMITS.max_bytes
-            || bsp.is_compressed(lump::ENTITIES)
-        {
-            return Err(invalid(
-                "Authored light styles require bounded, uncompressed BSP entities",
-            ));
-        }
-        let entities = parse_flat_blocks_controlled(bsp.entities()?, ENTITY_LIMITS, checkpoint)?;
-        let [world, entities @ ..] = entities.as_slice() else {
-            return Err(invalid(
-                "Authored light styles require a leading worldspawn",
-            ));
-        };
-        if !field(world, "classname")?.is_some_and(is_worldspawn) {
-            return Err(invalid(
-                "Authored light styles require a leading worldspawn",
-            ));
-        }
+        Ok(styles)
+    }
+
+    pub fn from_bsp_for_details_controlled(
+        bsp: &Bsp,
+        checkpoint: &mut impl FnMut() -> io::Result<()>,
+    ) -> io::Result<(Self, io::Result<SettledDetailLights>)> {
+        let entities = read_bsp_entities(bsp, checkpoint)?;
+        let styles = Self::read_patterns(&entities[1..], checkpoint)?;
+        let lights =
+            dynamic::read_entities(&entities[1..], checkpoint).and_then(SettledDetailLights::new);
+        Ok((styles, lights))
+    }
+
+    fn read_patterns(
+        entities: &[FlatBlock],
+        checkpoint: &mut impl FnMut() -> io::Result<()>,
+    ) -> io::Result<Self> {
         let mut overrides: [Option<Box<[u8]>>; STYLE_COUNT] = std::array::from_fn(|_| None);
-        let mut dynamic_lights = Vec::new();
-        let mut dynamic_count = 0;
         for (index, entity) in entities.iter().enumerate() {
             checkpoint()?;
-            if settled_dynamic_lights
-                && field(entity, "classname")?
-                    .is_some_and(|name| name.eq_ignore_ascii_case("light_dynamic"))
-            {
-                dynamic_count += 1;
-                if dynamic_count > dynamic::MAX_LIGHTS {
-                    return Err(invalid(format!(
-                        "Settled dynamic lighting supports up to {} authored lights",
-                        dynamic::MAX_LIGHTS
-                    )));
-                }
-                if let Some(light) = dynamic::read(entity).map_err(|error| {
-                    invalid(format!(
-                        "Settled dynamic light, entity {}: {error}",
-                        index + 1
-                    ))
-                })? {
-                    dynamic_lights.push(light);
-                }
-                continue;
-            }
             let Some((style, pattern)) = spawn_pattern(entity).map_err(|error| {
                 invalid(format!(
                     "Authored light styles, entity {}: {error}",
@@ -127,7 +100,7 @@ impl AuthoredLightStyles {
         }
         Ok(Self {
             overrides,
-            dynamic_lights,
+            dynamic_lights: Vec::new(),
         })
     }
 
@@ -172,6 +145,40 @@ impl AuthoredLightStyles {
         self.values_at(seconds)
             .map(|values| values.map(|units| f32::from(units) * STYLE_UNIT_SCALE))
     }
+}
+
+fn read_bsp_entities(
+    bsp: &Bsp,
+    checkpoint: &mut impl FnMut() -> io::Result<()>,
+) -> io::Result<Vec<FlatBlock>> {
+    checkpoint()?;
+    if bsp.lumps.len() != LUMP_COUNT {
+        return Err(invalid(
+            "Authored light styles require a complete BSP lump table",
+        ));
+    }
+    let entities = bsp.lump(lump::ENTITIES);
+    if entities.version != 0
+        || entities.fourcc != [0; 4]
+        || entities.data.len() > ENTITY_LIMITS.max_bytes
+        || bsp.is_compressed(lump::ENTITIES)
+    {
+        return Err(invalid(
+            "Authored light styles require bounded, uncompressed BSP entities",
+        ));
+    }
+    let entities = parse_flat_blocks_controlled(bsp.entities()?, ENTITY_LIMITS, checkpoint)?;
+    let Some(world) = entities.first() else {
+        return Err(invalid(
+            "Authored light styles require a leading worldspawn",
+        ));
+    };
+    if !field(world, "classname")?.is_some_and(is_worldspawn) {
+        return Err(invalid(
+            "Authored light styles require a leading worldspawn",
+        ));
+    }
+    Ok(entities)
 }
 
 fn spawn_pattern(entity: &FlatBlock) -> io::Result<Option<(usize, &[u8])>> {

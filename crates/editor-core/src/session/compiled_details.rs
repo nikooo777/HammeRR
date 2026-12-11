@@ -9,9 +9,9 @@ use render::{
 };
 use serde_json::{Value, json};
 use source_formats::{
-    bsp::{AuthoredLightStyles, Bsp, DetailProp, DetailProps, lump},
+    bsp::{AuthoredLightStyles, Bsp, DetailProp, DetailProps, SettledDetailLights, lump},
     gamefs::asset_relative,
-    keyvalues::{FlatBlockLimits, parse_flat_blocks_controlled},
+    keyvalues::{FlatBlock, FlatBlockLimits, parse_flat_blocks_controlled},
 };
 
 use super::{
@@ -27,7 +27,7 @@ const SOURCE_MODE: baked_build::SourceVerification =
     baked_build::SourceVerification::OriginalMetadata {
         maximum_bytes: MAX_METADATA_BYTES,
     };
-const NOTES: &str = "Final native dprp v4 records from the retained successful BSP, including explicit and scattered details; native ordinals have no authored identity. Editor shading is the default preview lighting. Baked LDR adds the shared native base and stored LDR style 0 at editor unity, divides RGBExp32 by 255 as linear modulation, clamps to 0–1 and rounds to 8-bit vertex color, with the editor's sRGB output and no editor lighting. Ordinary runtime styles refuse the complete Baked LDR layer. Plain cards can apply an authored sway time and amplitude. Distance fade uses the native unzoomed default range in Textured Perspective without a map detail controller. Baked radiance combines the shared base and selected LDR/HDR style records with manual gains or authored map-start patterns. Independent EV preserves linear range until material multiplication and Reinhard display. Static contribution provenance is reported per record; old shared bases keep their original interpretation. Live light-style mutations, dynamic lights, cross/tri sway, avoidance, random card mirroring, native gamma and native appearance parity are outside the preview. Exact pole/coincident views use the Source VectorAngles singular basis. Original compiler source guards and separately captured preview asset observations are checked independently. Preview texture reads do not acquire compiler provenance. Preparation verifies exact MDL/VVD/VTX identities in the shared model cache and refreshes requested stable material IDs. Currentness covers the committed map/settings/content epoch and tracked guards, not every world material. Unapplied drafts are not compiled. The layer never participates in authored picking, bounds, selection or Undo.";
+const NOTES: &str = "Final native dprp v4 records from the retained successful BSP, including explicit and scattered details; native ordinals have no authored identity. Editor shading is the default preview lighting. Baked LDR adds the shared native base and stored LDR style 0 at editor unity, divides RGBExp32 by 255 as linear modulation, clamps to 0–1 and rounds to 8-bit vertex color, with the editor's sRGB output and no editor lighting. Ordinary runtime styles refuse the complete Baked LDR layer. Plain cards can apply an authored sway time and amplitude. Distance fade uses the native unzoomed range in Textured Perspective. One compatible map detail controller can reduce width and cutoff independently. Baked radiance combines the shared base and selected LDR/HDR style records with manual gains or authored map-start patterns. Independent EV preserves linear range until material multiplication and Reinhard display. Static contribution provenance is reported per record; old shared bases keep their original interpretation. Map-start styles can include settled unnamed point lights in the model and scalar detail contribution. Native fast vertical cards retain their stored lighting. Live light-style mutations, gameplay lighting, cross/tri sway, avoidance, random card mirroring and native display transfer are outside the preview. Exact pole/coincident views use the Source VectorAngles singular basis. Original compiler source guards and separately captured preview asset observations are checked independently. Preview texture reads do not acquire compiler provenance. Preparation verifies exact MDL/VVD/VTX identities in the shared model cache and refreshes requested stable material IDs. Currentness covers the committed map/settings/content epoch and tracked guards, not every world material. Unapplied drafts are not compiled. The layer never participates in authored picking, bounds, selection or Undo.";
 
 struct Pending {
     token: u64,
@@ -57,6 +57,7 @@ struct Ready {
     material: String,
     baked: BakedLighting,
     authored_styles: Result<AuthoredLightStyles, String>,
+    settled_detail_lights: Result<Arc<SettledDetailLights>, String>,
     distance_fade: Result<DistanceFade, String>,
     geometry: Option<SceneMesh>,
     asset_guard: Option<AssetSourceGuard>,
@@ -93,6 +94,7 @@ struct Decoded {
     material: String,
     baked: BakedLighting,
     authored_styles: Result<AuthoredLightStyles, String>,
+    settled_detail_lights: Result<Arc<SettledDetailLights>, String>,
     distance_fade: Result<DistanceFade, String>,
 }
 
@@ -115,6 +117,58 @@ impl Request {
             _worker: self.worker,
         }
     }
+}
+
+fn detail_controller_key(key: &str) -> &str {
+    let key = key.trim_end_matches(' ');
+    key.split_once('#').map_or(key, |(base, _)| base)
+}
+
+fn detail_controller_field<'a>(controller: &'a FlatBlock, name: &str) -> Result<&'a str, String> {
+    let mut field = None;
+    for (key, value) in controller {
+        if detail_controller_key(key).eq_ignore_ascii_case(name)
+            && (key.len() != name.len()
+                || (name == "classname" && key != name)
+                || field.replace(value.as_str()).is_some())
+        {
+            return Err(format!("Detail controller has an ambiguous {name} field"));
+        }
+    }
+    field.ok_or_else(|| format!("Detail controller needs a {name} field"))
+}
+
+fn detail_controller_fade(blocks: &[FlatBlock]) -> Result<DistanceFade, String> {
+    const CLASSNAME: &str = "env_detail_controller";
+    const MAX_NATIVE_TOKEN_BYTES: usize = 2047;
+    let mut controllers = blocks.iter().filter(|block| {
+        block.iter().any(|(key, value)| {
+            detail_controller_key(key).eq_ignore_ascii_case("classname")
+                && value.trim_ascii().eq_ignore_ascii_case(CLASSNAME)
+        })
+    });
+    let Some(controller) = controllers.next() else {
+        return Ok(DistanceFade::default());
+    };
+    if controllers.next().is_some() {
+        return Err("Distance fade supports at most one compiled detail controller".into());
+    }
+    if controller.iter().any(|(key, value)| {
+        key.len() > MAX_NATIVE_TOKEN_BYTES || value.len() > MAX_NATIVE_TOKEN_BYTES
+    }) {
+        return Err("Detail controller exceeds the native entity token length".into());
+    }
+    if !detail_controller_field(controller, "classname")?.eq_ignore_ascii_case(CLASSNAME) {
+        return Err("Detail controller needs an unambiguous classname".into());
+    }
+    let distance = |name| {
+        detail_controller_field(controller, name)?
+            .trim_ascii()
+            .parse::<f64>()
+            .map(|value| value as f32)
+            .map_err(|_| format!("Detail controller {name} must be a decimal number"))
+    };
+    DistanceFade::from_controller(distance("fademindist")?, distance("fademaxdist")?)
 }
 
 fn decode(
@@ -149,13 +203,22 @@ fn decode(
         },
     };
     baked.validate(&records)?;
-    let authored_styles = if baked.base_channel.is_some() {
-        AuthoredLightStyles::from_bsp_controlled(&bsp, false, &mut || {
+    let patterns = if baked.base_channel.is_some() {
+        AuthoredLightStyles::from_bsp_for_details_controlled(&bsp, &mut || {
             control.checkpoint().map_err(std::io::Error::other)
         })
         .map_err(|error| baked_build::bounded_message(&format!("Map-start detail styles: {error}")))
     } else {
         Err("Map-start detail styles require a lit build".into())
+    };
+    let (authored_styles, settled_detail_lights) = match patterns {
+        Ok((styles, lights)) => (
+            Ok(styles),
+            lights
+                .map(Arc::new)
+                .map_err(|error| baked_build::bounded_message(&error.to_string())),
+        ),
+        Err(error) => (Err(error.clone()), Err(error)),
     };
     let blocks = bsp
         .entities()
@@ -171,17 +234,10 @@ fn decode(
             )
         })
         .map_err(|error| baked_build::bounded_message(&error.to_string()));
-    let distance_fade = blocks.as_ref().map_err(Clone::clone).and_then(|blocks| {
-        if blocks.iter().flatten().any(|(key, value)| {
-            key.eq_ignore_ascii_case("classname")
-                && value.eq_ignore_ascii_case("env_detail_controller")
-        }) {
-            return Err(
-                "Distance fade does not support a map with an env_detail_controller".into(),
-            );
-        }
-        Ok(DistanceFade::default())
-    });
+    let distance_fade = blocks
+        .as_deref()
+        .map_err(Clone::clone)
+        .and_then(detail_controller_fade);
     let material = if records.props.iter().any(|prop| prop.kind != 0) {
         let blocks = blocks?;
         let world = blocks
@@ -218,6 +274,7 @@ fn decode(
         material,
         baked,
         authored_styles,
+        settled_detail_lights,
         distance_fade,
     })
 }
@@ -385,6 +442,7 @@ impl Session {
                         material: decoded.material,
                         baked: decoded.baked,
                         authored_styles: decoded.authored_styles,
+                        settled_detail_lights: decoded.settled_detail_lights,
                         distance_fade: decoded.distance_fade,
                         geometry: None,
                         asset_guard: None,
@@ -543,6 +601,8 @@ impl Session {
             "worker_active":self.compiled_details.worker.busy(),"requested":self.compiled_details.requested,
             "displayed":self.compiled_details.displayed && self.detail_context_ready(),"error":self.compiled_details.error,
             "lighting":self.compiled_details.lighting.mode.name(),"lighting_options":self.compiled_details.lighting,
+            "settled_dynamic_lights":self.compiled_details.lighting.settled_dynamic_lights(),
+            "settled_dynamic_lights_unavailable_reason":self.compiled_details.ready.as_ref().and_then(|ready|ready.settled_detail_lights.as_ref().err()),
             "appearance":self.compiled_detail_appearance(),
             "complete":self.compiled_details.ready.as_ref().is_some_and(|ready|ready.geometry.is_some()),
             "context_ready":self.detail_context_ready(),"suppression_reason":self.detail_suppression_reason(),"working_region":self.working_region_configuration(),"total":self.compiled_details.ready.as_ref().map(|ready|ready.records.props.len())})
@@ -550,8 +610,14 @@ impl Session {
 
     fn compiled_detail_appearance(&self) -> Value {
         let layer = &self.compiled_details;
+        let fade = layer.ready.as_ref().map(|ready| &ready.distance_fade);
+        let distances = fade
+            .and_then(|fade| fade.as_ref().ok())
+            .map(|fade| fade.distances());
         json!({"distance_fade":layer.distance_fade,
-            "distance_fade_unavailable_reason":layer.ready.as_ref().and_then(|ready|ready.distance_fade.as_ref().err()),
+            "distance_fade_start":distances.map(|[start, _]| start),
+            "distance_fade_end":distances.map(|[_, end]| end),
+            "distance_fade_unavailable_reason":fade.and_then(|fade|fade.as_ref().err()),
             "sway_time_seconds":layer.sway.time,"sway_amplitude":layer.sway.amplitude})
     }
 
@@ -603,6 +669,9 @@ impl Session {
             "style_mode":if style_time_seconds.is_some() {"map_start"}else{"manual"},"style_time_seconds":style_time_seconds,
             "map_start_available":ready.map(|ready|ready.authored_styles.is_ok()),
             "map_start_unavailable_reason":ready.and_then(|ready|ready.authored_styles.as_ref().err()),
+            "settled_dynamic_lights":settings.settled_dynamic_lights(),
+            "settled_dynamic_lights_available":ready.map(|ready|ready.settled_detail_lights.is_ok()),
+            "settled_dynamic_lights_unavailable_reason":ready.and_then(|ready|ready.settled_detail_lights.as_ref().err()),
             "requested_channel":settings.channel,"effective_channel":match settings.mode {Lighting::BakedRadiance if ready.is_some() && radiance_issue.is_none()=>Some(settings.channel), Lighting::BakedLdr if ready.is_some_and(|ready|ready.baked.baked_ldr_issue(&ready.records).is_none())=>Some(LightingChannel::Ldr), _=>None},
             "requested_exposure_ev":settings.exposure_ev,"effective_exposure_ev":display.as_ref().ok().map(|display|if display.active {f64::from(display.effective_exposure_ev(settings.exposure_ev as f32))}else{settings.exposure_ev}),
             "hdr_active":display.as_ref().is_ok_and(|display|display.active),"exposure_owner":display.as_ref().ok().map(|display|if display.active {display.exposure_owner()}else if settings.mode == Lighting::BakedRadiance {"compiled_details"}else{"none"}),
@@ -765,6 +834,8 @@ impl Session {
                 "radiance_unavailable_reason",
                 "map_start_available",
                 "map_start_unavailable_reason",
+                "settled_dynamic_lights_available",
+                "settled_dynamic_lights_unavailable_reason",
             ] {
                 report["lighting"][field] = Value::Null;
             }
@@ -964,6 +1035,7 @@ impl Session {
                 ..Default::default()
             },
             None,
+            false,
         )
     }
 
@@ -973,6 +1045,7 @@ impl Session {
         token: u64,
         mut lighting: LightingSettings,
         style_time_seconds: Option<f64>,
+        settled_dynamic_lights: bool,
     ) -> Result<Value, String> {
         self.ensure_not_closing()?;
         self.check_detail_token(token)?;
@@ -980,6 +1053,9 @@ impl Session {
             return Err("Use a map-start time to resolve styles from the prepared build".into());
         }
         lighting.validate()?;
+        if settled_dynamic_lights && style_time_seconds.is_none() {
+            return Err("Settled dynamic detail lights require Map-start styles".into());
+        }
         if style_time_seconds.is_some() {
             if lighting.mode != Lighting::BakedRadiance {
                 return Err("Map-start detail styles require Baked radiance".into());
@@ -1007,7 +1083,16 @@ impl Session {
             .ok_or("Prepare compiled details first")?;
         if let Some(seconds) = style_time_seconds {
             let patterns = ready.authored_styles.as_ref().map_err(Clone::clone)?;
-            lighting.map_start_styles = Some(MapStartStyles::new(patterns, seconds)?);
+            let lights = settled_dynamic_lights
+                .then(|| {
+                    ready
+                        .settled_detail_lights
+                        .as_ref()
+                        .map(Arc::clone)
+                        .map_err(Clone::clone)
+                })
+                .transpose()?;
+            lighting.map_start_styles = Some(MapStartStyles::new(patterns, seconds, lights)?);
         }
         ready.baked.colors(&ready.records, &lighting)?;
         let control = Control::default();

@@ -71,12 +71,14 @@ fn show_lighting(
     window: &CompiledDetailsWindow,
     settings: &LightingSettings,
     style_time_seconds: Option<f64>,
+    settled_dynamic_lights: bool,
 ) {
     window.set_lighting_index(mode_index(settings.mode));
     window.set_lighting_channel_index(i32::from(settings.channel == LightingChannel::Hdr));
     window.set_exposure_ev(settings.exposure_ev as f32);
     window.set_style_mode_index(i32::from(style_time_seconds.is_some()));
     window.set_style_time(style_time_seconds.unwrap_or_default().to_string().into());
+    window.set_settled_dynamic_lights(settled_dynamic_lights);
 }
 
 fn show_exposure_context(window: &CompiledDetailsWindow, session: &Session) {
@@ -280,7 +282,20 @@ fn present(
         .into(),
     );
     let style_time_seconds = report["lighting"]["style_time_seconds"].as_f64();
-    show_lighting(window, &state.lighting, style_time_seconds);
+    show_lighting(
+        window,
+        &state.lighting,
+        style_time_seconds,
+        report["lighting"]["settled_dynamic_lights"]
+            .as_bool()
+            .unwrap_or(false),
+    );
+    window.set_settled_lights_error(
+        report["lighting"]["settled_dynamic_lights_unavailable_reason"]
+            .as_str()
+            .unwrap_or("")
+            .into(),
+    );
     show_appearance(window, &report["appearance"]);
     show_style(window, state);
     let lighting_state = if report["lighting"]["baked_ldr_available"].is_null() {
@@ -468,6 +483,7 @@ fn perform(
                 token.ok_or("Prepare compiled details first")?,
                 settings,
                 style_time_seconds,
+                style_time_seconds.is_some() && window.get_settled_dynamic_lights(),
             )?;
         }
         Action::Style(_) => unreachable!(),
@@ -619,6 +635,15 @@ impl Form {
             &self.window,
             &settings,
             observation["lighting_options"]["style_time_seconds"].as_f64(),
+            observation["settled_dynamic_lights"]
+                .as_bool()
+                .unwrap_or(false),
+        );
+        self.window.set_settled_lights_error(
+            observation["settled_dynamic_lights_unavailable_reason"]
+                .as_str()
+                .unwrap_or("")
+                .into(),
         );
         {
             let mut state = self.state.borrow_mut();

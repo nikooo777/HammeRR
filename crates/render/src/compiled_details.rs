@@ -10,6 +10,7 @@ use glam::{DQuat, DVec3, EulerRot, Vec3};
 use source_formats::{
     bsp::{
         AuthoredLightStyles, DetailProp, DetailPropLighting, DetailProps, DetailSprite, RgbExp32,
+        SettledDetailLights,
     },
     gamefs::GameFs,
 };
@@ -355,10 +356,16 @@ pub struct MapStartStyles {
     style_time_seconds: f64,
     #[serde(skip)]
     gains: Box<[f32; 64]>,
+    #[serde(skip)]
+    dynamic_lights: Option<Arc<SettledDetailLights>>,
 }
 
 impl MapStartStyles {
-    pub fn new(patterns: &AuthoredLightStyles, seconds: f64) -> Result<Self, String> {
+    pub fn new(
+        patterns: &AuthoredLightStyles,
+        seconds: f64,
+        dynamic_lights: Option<Arc<SettledDetailLights>>,
+    ) -> Result<Self, String> {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err("Map-start detail style time must be finite and nonnegative".into());
         }
@@ -368,6 +375,7 @@ impl MapStartStyles {
         Ok(Self {
             style_time_seconds: seconds,
             gains: Box::new(gains),
+            dynamic_lights,
         })
     }
 
@@ -387,6 +395,12 @@ pub struct LightingSettings {
 }
 
 impl LightingSettings {
+    pub fn settled_dynamic_lights(&self) -> bool {
+        self.map_start_styles
+            .as_ref()
+            .is_some_and(|styles| styles.dynamic_lights.is_some())
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if !self.exposure_ev.is_finite()
             || !(MIN_EXPOSURE_EV..=MAX_EXPOSURE_EV).contains(&self.exposure_ev)
@@ -556,8 +570,18 @@ impl BakedLighting {
         settings: &LightingSettings,
     ) -> Result<[f64; 3], String> {
         let mut color = self.static_lighting(prop, settings.channel)?.linear;
-        if settings.map_start_styles.is_some() {
+        if let Some(styles) = &settings.map_start_styles {
             color = color.map(|value| value * settings.gain(0));
+            if let Some(lights) = &styles.dynamic_lights
+                && !FadePlacement::new(prop).fast_sprite
+            {
+                let dynamic = lights
+                    .sample(prop.origin)
+                    .map_err(|error| error.to_string())?;
+                for (total, value) in color.iter_mut().zip(dynamic) {
+                    *total += f64::from(value);
+                }
+            }
         }
         for entry in self.extras(prop, settings.channel)? {
             if entry.style == 0 {
@@ -708,6 +732,32 @@ impl Default for DistanceFade {
 }
 
 impl DistanceFade {
+    pub fn from_controller(fade_width: f32, cutoff: f32) -> Result<Self, String> {
+        if !fade_width.is_finite() || fade_width <= 0.0 || !cutoff.is_finite() || cutoff <= 0.0 {
+            return Err(
+                "Detail controller fade width and cutoff must be positive and finite".into(),
+            );
+        }
+        let cutoff = cutoff.min(NATIVE_DETAIL_DISTANCE);
+        let start = cutoff - fade_width.min(NATIVE_DETAIL_FADE_WIDTH);
+        let cutoff_squared = cutoff * cutoff;
+        let start_squared = start * start;
+        if start <= 0.0 || start_squared > cutoff_squared - 1.0 {
+            return Err(
+                "Detail controller needs a positive fade start and at least one square unit between its effective squared start and cutoff"
+                    .into(),
+            );
+        }
+        Ok(Self {
+            cutoff_squared,
+            start_squared,
+        })
+    }
+
+    pub fn distances(self) -> [f32; 2] {
+        [self.start_squared.sqrt(), self.cutoff_squared.sqrt()]
+    }
+
     pub(crate) fn opacity(self, placement: FadePlacement, eye: Vec3, forward: Vec3) -> u8 {
         let delta = placement.origin - eye;
         let [x, y, z] = delta.to_array();

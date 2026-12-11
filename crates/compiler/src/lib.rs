@@ -1304,9 +1304,14 @@ fn build(
         &mut output.report,
         control,
         material_sources.as_ref(),
+        prepared_instances.dependencies().is_some(),
     )?;
     face_origins = face_origins.and_then(|mut origins| {
-        origins.add_region(prepared.vmf.as_ref(), prepared.region.as_ref())?;
+        origins.add_region(
+            prepared.vmf.as_ref(),
+            prepared.region.as_ref(),
+            prepared.terrain_side_alias,
+        )?;
         Ok(origins)
     });
     output.stats.compile_region = prepared.region;

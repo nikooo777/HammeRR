@@ -30,6 +30,8 @@ export component CompiledDetailsWindow inherits Window {
     in-out property <float> style-gain;
     in-out property <int> style-mode-index;
     in-out property <string> style-time: "0";
+    in-out property <bool> settled-dynamic-lights;
+    in property <string> settled-lights-error;
     in-out property <bool> distance-fade;
     in-out property <string> sway-time: "0";
     in-out property <string> sway-amplitude: "0";
@@ -112,7 +114,9 @@ export component CompiledDetailsWindow inherits Window {
                 if root.style-mode-index == 1: FieldRow {
                     inset: false; label: "Time (s)"; label-width: 132px;
                     LineEdit { text <=> root.style-time; accessible-label: "Map-start detail style time in seconds"; enabled: root.has-token && !root.worker-active; accepted => { root.apply-lighting(); } }
+                    CheckBox { text: "Settled dynamic lights"; checked <=> root.settled-dynamic-lights; enabled: root.has-token && !root.worker-active && root.settled-lights-error == ""; }
                 }
+                if root.style-mode-index == 1 && root.settled-lights-error != "": Text { text: root.settled-lights-error; wrap: word-wrap; color: Theme.text-muted; }
                 HorizontalLayout {
                     spacing: Theme.space;
                     Rectangle { horizontal-stretch: 1; }

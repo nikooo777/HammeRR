@@ -32,6 +32,10 @@ Full and vertical cards and models face the current camera. **Prepare details** 
    **Map-start styles** and enter **Time (s)**.
 6. Click **Apply lighting**. A failed update keeps the previous settings.
 
+In **Map-start styles**, enable **Settled dynamic lights** to include up to
+four compatible point `light_dynamic` entities. Models and scalar cards
+get the direct contribution. Fast vertical cards keep their stored colors.
+
 Manual styles without a gain are off. Gains range from 0 to 2. Map-start
 styles use the compiled patterns at 10 Hz. Exposure ranges from −8 to +8 EV.
 The preview multiplies the linear material colour by stored light, then applies
@@ -57,15 +61,16 @@ one shared base retain that base for both channels.
 ## Preview fade and sway
 
 1. Prepare and show the details.
-2. Enable **Distance fade (3D Textured)** to fade details as the camera moves
-   from 800 to 1,200 units from their placement origins.
+2. Enable **Distance fade (3D Textured)** to fade details from 800 to 1,200
+   units by default. One `env_detail_controller` can reduce the 400-unit
+   fade width and the 1,200-unit cutoff.
 3. Enter **Sway time (s)** from 0 to 60 and **Amplitude (units)** from 0 to 32.
    A value of 0 for amplitude restores the rest shape.
 4. Click **Apply appearance**.
 
-Sway affects the upper edge of plain cards with stored sway. A map detail
-controller disables distance fade. A cross or tri with stored sway makes
-the sway request unavailable.
+Sway affects the upper edge of plain cards with stored sway. A cross or tri
+with stored sway makes the sway request unavailable. A detail controller
+needs a positive fade start and a valid fade interval.
 
 ## Limits
 
@@ -81,8 +86,9 @@ the sway request unavailable.
   HDR lighting source. **Baked radiance** uses the explicitly selected channel.
   Unavailable or excessive HDR radiance reports an error; it does not replace
   the requested content with LDR. A Legacy pane can retain its valid display.
-- Gameplay light changes, dynamic lights, avoidance, random card mirroring
-  and native exposure adaptation are unavailable in this preview.
+- Settled lights must be unnamed, unparented style-0 points with no target.
+  Gameplay light changes, avoidance, random card mirroring and native
+  exposure adaptation are unavailable.
 - A changed model still in use requires **Reload models**, another build and preparation.
 - The layer accepts at most 16,384 records, 64 model assets and 128 materials. Exceeded asset or geometry budgets fail explicitly.
 

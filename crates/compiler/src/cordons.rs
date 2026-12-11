@@ -11,6 +11,8 @@ use source_formats::{
 
 use crate::{Control, Diagnostic, Report, map::origins, materials::Materials};
 
+mod terrain;
+
 const MAX_OBJECTS: usize = 16_384;
 const MAX_SIDES: usize = 65_536;
 const MAX_SIDES_PER_BRUSH: usize = 128;
@@ -37,6 +39,18 @@ pub(super) fn is_global(classname: &str) -> bool {
 pub(super) struct Prepared<'a> {
     pub vmf: Cow<'a, Vmf>,
     pub region: Option<RegionSummary>,
+    pub terrain_side_alias: Option<TerrainSideAlias>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TerrainSideAlias {
+    pub original_side: u32,
+    pub piece_side: u32,
+}
+
+struct SelectedGeometry {
+    brush: BrushGeometry,
+    crossing: Option<[DVec3; 2]>,
 }
 
 fn selected_geometry(
@@ -44,7 +58,7 @@ fn selected_geometry(
     bounds: compile_region::Bounds,
     report: &mut Report,
     control: &Control,
-) -> Result<Option<BrushGeometry>, String> {
+) -> Result<Option<SelectedGeometry>, String> {
     control.checkpoint()?;
     if solid.hidden {
         return Ok(None);
@@ -73,13 +87,12 @@ fn selected_geometry(
     if !bounds.intersects(mins, maxs) {
         return Ok(None);
     }
-    if terrain && (!bounds.contains(mins) || !bounds.contains(maxs)) {
-        return Err(format!(
-            "Terrain crosses a compile-region boundary; include the complete base and displaced grid or disable the region (solid:{})",
-            solid.id
-        ));
-    }
-    Ok(Some(geometry))
+    let crossing =
+        (terrain && (!bounds.contains(mins) || !bounds.contains(maxs))).then_some([mins, maxs]);
+    Ok(Some(SelectedGeometry {
+        brush: geometry,
+        crossing,
+    }))
 }
 
 fn check_liquid_volume(
@@ -184,11 +197,13 @@ pub(super) fn prepare_with_material_sources<'a>(
     report: &mut Report,
     control: &Control,
     material_sources: Option<&crate::asset_sources::BuildMaterialSources>,
+    has_expanded_instances: bool,
 ) -> Result<Prepared<'a>, String> {
     let Some(bounds) = compile_region::active(source).map_err(|error| error.to_string())? else {
         return Ok(Prepared {
             vmf: Cow::Borrowed(source),
             region: None,
+            terrain_side_alias: None,
         });
     };
     if source.object_ids().take(MAX_OBJECTS + 1).count() > MAX_OBJECTS
@@ -216,9 +231,26 @@ pub(super) fn prepare_with_material_sources<'a>(
     }
     let mut world = BTreeSet::new();
     let mut entities = BTreeMap::new();
+    let mut terrain_cut = None;
     for solid in &source.world.solids {
         if let Some(geometry) = selected_geometry(solid, bounds, report, control)? {
-            check_liquid_volume(solid, Some((bounds, &geometry)), &mut materials, control)?;
+            if let Some(extents) = geometry.crossing {
+                terrain_cut = Some(terrain::Cut::prepare(
+                    source,
+                    solid,
+                    &geometry.brush,
+                    extents,
+                    bounds,
+                    has_expanded_instances,
+                    control,
+                )?);
+            }
+            check_liquid_volume(
+                solid,
+                Some((bounds, &geometry.brush)),
+                &mut materials,
+                control,
+            )?;
             world.insert(solid.id);
         }
     }
@@ -262,7 +294,13 @@ pub(super) fn prepare_with_material_sources<'a>(
         if classname.eq_ignore_ascii_case("func_detail") {
             let mut retained = BTreeSet::new();
             for solid in &entity.solids {
-                if selected_geometry(solid, bounds, report, control)?.is_some() {
+                if let Some(geometry) = selected_geometry(solid, bounds, report, control)? {
+                    if geometry.crossing.is_some() {
+                        return Err(format!(
+                            "Detail terrain crosses a compile-region boundary; include the complete base and displaced grid or disable the region (solid:{})",
+                            solid.id
+                        ));
+                    }
                     check_liquid_volume(solid, None, &mut materials, control)?;
                     retained.insert(solid.id);
                 }
@@ -288,6 +326,9 @@ pub(super) fn prepare_with_material_sources<'a>(
         } else if is_global(classname) || point.is_none_or(|point| bounds.contains(point)) {
             entities.insert(entity.id, None);
         }
+    }
+    if let Some(cut) = &terrain_cut {
+        cut.check_side_bindings(source, |id| entities.contains_key(&id), control)?;
     }
     let mut summary = RegionSummary {
         mins: bounds.mins.to_array(),
@@ -315,6 +356,18 @@ pub(super) fn prepare_with_material_sources<'a>(
         list.push(format!("entity:{}", entity.id));
     }
     let mut document = Document::try_new(source.clone()).map_err(|error| error.to_string())?;
+    let terrain_side_alias = if let Some(cut) = terrain_cut {
+        let piece = cut.apply(&mut document, bounds, control)?;
+        world.insert(piece.solid);
+        report.diagnostics.push(Diagnostic::info(
+            "Compile region retains two exact power-2 pieces of this power-3 displacement",
+            Some(format!("solid:{}", cut.solid.id)),
+            None,
+        ));
+        Some(piece.alias)
+    } else {
+        None
+    };
     let shell = document
         .edit("compile region boundary", |tx| {
             bounds
@@ -343,9 +396,15 @@ pub(super) fn prepare_with_material_sources<'a>(
     });
     summary.generated_brushes = shell.iter().map(|solid| solid.id).collect();
     vmf.world.solids.extend(shell);
-    report.diagnostics.push(Diagnostic::warning(format!("Sealed compile region uses a black solid boundary, includes {} source objects and omits {}. Intersecting world/detail brushes and included brush models stay whole. References are unchanged and outside targets may be absent. Disable the region to check full-map leaks.", summary.included.len(), summary.omitted.len()), None, None));
+    let brushes = if terrain_side_alias.is_some() {
+        "Intersecting ordinary world/detail brushes and included brush models stay whole."
+    } else {
+        "Intersecting world/detail brushes and included brush models stay whole."
+    };
+    report.diagnostics.push(Diagnostic::warning(format!("Sealed compile region uses a black solid boundary, includes {} source objects and omits {}. {brushes} References are unchanged and outside targets may be absent. Disable the region to check full-map leaks.", summary.included.len(), summary.omitted.len()), None, None));
     Ok(Prepared {
         vmf: Cow::Owned(vmf),
         region: Some(summary),
+        terrain_side_alias,
     })
 }

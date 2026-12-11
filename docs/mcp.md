@@ -2735,6 +2735,9 @@ styles are off. Gains are 0–2 for available styles 1–63. Static style 0
 keeps unity weight. For `style_mode:"map_start"`, keep the channel and exposure,
 send `style_time_seconds`, and omit `style_gains`. The preview samples compiled
 patterns at 10 Hz. EV is −8 to +8. Legacy lighting modes reject radiance options.
+For `style_mode:"map_start"`, `settled_dynamic_lights:true` adds the direct
+term from up to four compatible fixed, unnamed, style-0 point lights. Fast
+vertical cards retain their stored lighting. The default is `false`.
 New dual builds retain separate static LDR/HDR colours when they differ.
 Inspection reports options, available channels, raw extras, effective linear
 colour and exposed colour. Exposed values use the resolved pane's scene EV in
@@ -2748,7 +2751,9 @@ records; valid zero-style builds need no tables.
 
 For `action:"appearance"`, pass the preparation token, `distance_fade`,
 `sway_time_seconds` (0–60) and `sway_amplitude` (0–32 units). Fade uses 800–1,200
-units in Textured Perspective and requires a map without a detail controller.
+units by default in Textured Perspective. One supported `env_detail_controller`
+can limit the width with `fademindist` and cutoff with `fademaxdist`.
+Read the effective `appearance.distance_fade_start` and `distance_fade_end`.
 Nonzero sway requires every swaying record to be a plain card. These settings
 are separate from lighting. A failed update preserves the current appearance.
 

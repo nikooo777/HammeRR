@@ -288,7 +288,7 @@ impl FaceOrigins {
         &mut self,
         vmf: &Vmf,
         region: Option<&crate::RegionSummary>,
-        terrain_side_alias: Option<crate::cordons::TerrainSideAlias>,
+        terrain_side_aliases: Option<&crate::cordons::TerrainSideAliases>,
     ) -> Result<(), String> {
         let Some(region) = region else {
             return Ok(());
@@ -301,7 +301,7 @@ impl FaceOrigins {
             .filter(generated)
             .map(|solid| solid.sides.len())
             .sum::<usize>()
-            + usize::from(terrain_side_alias.is_some());
+            + terrain_side_aliases.map_or(0, |aliases| aliases.piece_sides.len());
         if self
             .sources
             .len()
@@ -319,10 +319,10 @@ impl FaceOrigins {
         self.sources
             .try_reserve_exact(count)
             .map_err(|_| "Generated region source metadata cannot be allocated")?;
-        if let Some(alias) = terrain_side_alias {
+        if let Some(aliases) = terrain_side_aliases {
             let source = self
                 .sources
-                .binary_search_by_key(&alias.original_side, |source| source.expanded_side)
+                .binary_search_by_key(&aliases.original_side, |source| source.expanded_side)
                 .ok()
                 .map(|index| &self.sources[index]);
             let Some(Source {
@@ -333,10 +333,11 @@ impl FaceOrigins {
                 return Err("Region terrain piece lost its original root face source".into());
             };
             let origin = origin.try_clone()?;
-            self.sources.push(Source {
-                expanded_side: alias.piece_side,
-                origin,
-            });
+            self.sources
+                .extend(aliases.piece_sides.iter().map(|&side| Source {
+                    expanded_side: side,
+                    origin: origin.clone(),
+                }));
         }
         for solid in vmf.world.solids.iter().filter(generated) {
             for side in &solid.sides {

@@ -12,8 +12,6 @@ use crate::map::MAX_COMPILE_COORD;
 
 pub(super) const KIND: u8 = 1;
 const VERTICAL: u8 = 2;
-pub(super) const MIN_NATIVE_SCALE: f32 = f32::from_bits(103 << 23);
-const MAX_NATIVE_SCALE: f32 = 65504.0;
 pub(super) const MAX_SPRITES: usize = 4096;
 
 pub(super) struct Definition {
@@ -235,20 +233,8 @@ pub(super) fn check_prop_bounds(sprite: DetailSprite, prop: &DetailProp) -> Resu
 }
 
 pub(crate) fn check_native_transform(scale: f32, origin: DVec3) -> Result<(), String> {
-    check_native_scale(scale)?;
+    DetailProp::native_scalar_sprite_scale(scale).map_err(|error| error.to_string())?;
     check_origin(origin)
-}
-
-fn check_native_scale(scale: f32) -> Result<(), String> {
-    if !scale.is_finite() || scale < MIN_NATIVE_SCALE {
-        return Err("Detail sprite scale collapses in native half precision below 2^-24".into());
-    }
-    if scale > MAX_NATIVE_SCALE {
-        return Err(format!(
-            "Detail sprite scale exceeds native half precision maximum {MAX_NATIVE_SCALE}"
-        ));
-    }
-    Ok(())
 }
 
 fn check_origin(origin: DVec3) -> Result<(), String> {

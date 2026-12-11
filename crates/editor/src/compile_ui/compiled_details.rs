@@ -91,6 +91,13 @@ fn show_appearance(window: &CompiledDetailsWindow, value: &Value) {
     window.set_distance_fade(value["distance_fade"] == true);
     window.set_sway_time(value["sway_time_seconds"].to_string().into());
     window.set_sway_amplitude(value["sway_amplitude"].to_string().into());
+    window.set_shape_direction(
+        value["shape_direction_degrees"]
+            .as_f64()
+            .map(|degrees| degrees.to_string())
+            .unwrap_or_default()
+            .into(),
+    );
     window.set_appearance_status(
         value["distance_fade_unavailable_reason"]
             .as_str()
@@ -498,11 +505,26 @@ fn perform(
                 .trim()
                 .parse()
                 .map_err(|_| "Enter a sway amplitude in units")?;
+            let direction = window.get_shape_direction();
+            let shape_direction_degrees = if direction.trim().is_empty() {
+                None
+            } else {
+                Some(
+                    direction
+                        .trim()
+                        .parse()
+                        .map_err(|_| "Enter a shape direction in degrees")?,
+                )
+            };
             session.set_compiled_detail_appearance(
                 Actor::User,
                 token.ok_or("Prepare compiled details first")?,
                 window.get_distance_fade(),
-                SwaySettings { time, amplitude },
+                SwaySettings {
+                    time,
+                    amplitude,
+                    shape_direction_degrees,
+                },
             )?;
         }
         Action::Prepare | Action::Inspect => {}

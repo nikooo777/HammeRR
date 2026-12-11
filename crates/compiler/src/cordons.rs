@@ -39,13 +39,12 @@ pub(super) fn is_global(classname: &str) -> bool {
 pub(super) struct Prepared<'a> {
     pub vmf: Cow<'a, Vmf>,
     pub region: Option<RegionSummary>,
-    pub terrain_side_alias: Option<TerrainSideAlias>,
+    pub terrain_side_aliases: Option<TerrainSideAliases>,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct TerrainSideAlias {
+pub(super) struct TerrainSideAliases {
     pub original_side: u32,
-    pub piece_side: u32,
+    pub piece_sides: Vec<u32>,
 }
 
 struct SelectedGeometry {
@@ -203,7 +202,7 @@ pub(super) fn prepare_with_material_sources<'a>(
         return Ok(Prepared {
             vmf: Cow::Borrowed(source),
             region: None,
-            terrain_side_alias: None,
+            terrain_side_aliases: None,
         });
     };
     if source.object_ids().take(MAX_OBJECTS + 1).count() > MAX_OBJECTS
@@ -356,15 +355,15 @@ pub(super) fn prepare_with_material_sources<'a>(
         list.push(format!("entity:{}", entity.id));
     }
     let mut document = Document::try_new(source.clone()).map_err(|error| error.to_string())?;
-    let terrain_side_alias = if let Some(cut) = terrain_cut {
-        let piece = cut.apply(&mut document, bounds, control)?;
-        world.insert(piece.solid);
+    let terrain_side_aliases = if let Some(cut) = terrain_cut {
+        let pieces = cut.apply(&mut document, bounds, control)?;
+        world.extend(pieces.solids);
         report.diagnostics.push(Diagnostic::info(
-            "Compile region retains two exact power-2 pieces of this power-3 displacement",
+            cut.diagnostic(),
             Some(format!("solid:{}", cut.solid.id)),
             None,
         ));
-        Some(piece.alias)
+        Some(pieces.aliases)
     } else {
         None
     };
@@ -396,7 +395,7 @@ pub(super) fn prepare_with_material_sources<'a>(
     });
     summary.generated_brushes = shell.iter().map(|solid| solid.id).collect();
     vmf.world.solids.extend(shell);
-    let brushes = if terrain_side_alias.is_some() {
+    let brushes = if terrain_side_aliases.is_some() {
         "Intersecting ordinary world/detail brushes and included brush models stay whole."
     } else {
         "Intersecting world/detail brushes and included brush models stay whole."
@@ -405,6 +404,6 @@ pub(super) fn prepare_with_material_sources<'a>(
     Ok(Prepared {
         vmf: Cow::Owned(vmf),
         region: Some(summary),
-        terrain_side_alias,
+        terrain_side_aliases,
     })
 }

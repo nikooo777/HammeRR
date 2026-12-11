@@ -1310,7 +1310,7 @@ fn build(
         origins.add_region(
             prepared.vmf.as_ref(),
             prepared.region.as_ref(),
-            prepared.terrain_side_alias,
+            prepared.terrain_side_aliases.as_ref(),
         )?;
         Ok(origins)
     });

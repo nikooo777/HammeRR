@@ -66,11 +66,13 @@ one shared base retain that base for both channels.
    fade width and the 1,200-unit cutoff.
 3. Enter **Sway time (s)** from 0 to 60 and **Amplitude (units)** from 0 to 32.
    A value of 0 for amplitude restores the rest shape.
-4. Click **Apply appearance**.
+4. For swaying crosses and tris, enter **Shape direction (°)** from 0 to 180.
+   A value of 0 points along +X and 90 points along +Y.
+5. Click **Apply appearance**.
 
-Sway affects the upper edge of plain cards with stored sway. A cross or tri
-with stored sway makes the sway request unavailable. A detail controller
-needs a positive fade start and a valid fade interval.
+Sway affects the upper edges of cards with stored sway. The preview uses the
+chosen direction for crosses and tris. CS:S assigns each shape a random
+direction. A detail controller needs a positive fade start and a valid interval.
 
 ## Limits
 

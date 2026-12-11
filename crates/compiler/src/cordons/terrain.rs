@@ -14,17 +14,35 @@ use source_formats::{
 
 use crate::Control;
 
-use super::{SHELL_MATERIAL, TerrainSideAlias};
+use super::{SHELL_MATERIAL, TerrainSideAliases};
 
 pub(super) struct Cut<'a> {
     pub solid: &'a Solid,
     face: FaceId,
     plane: Plane,
+    source_power: u32,
+    layout: Layout,
 }
 
-pub(super) struct Piece {
-    pub solid: u32,
-    pub alias: TerrainSideAlias,
+pub(super) struct Pieces {
+    pub solids: Vec<u32>,
+    pub aliases: TerrainSideAliases,
+}
+
+struct Layout {
+    power_two: usize,
+    power_three: usize,
+}
+
+impl Layout {
+    fn matches(&self, cut: &clip::TerrainCut) -> bool {
+        cut.faces.len() == self.power_two + self.power_three
+            && cut.face_powers.len() == cut.faces.len()
+            && cut.face_powers.iter().filter(|&&power| power == 2).count() == self.power_two
+            && cut.face_powers.iter().filter(|&&power| power == 3).count() == self.power_three
+            && cut.vertices == self.power_two * 25 + self.power_three * 81
+            && cut.triangles == self.power_two * 32 + self.power_three * 128
+    }
 }
 
 impl<'a> Cut<'a> {
@@ -57,9 +75,9 @@ impl<'a> Cut<'a> {
         let Some((face, side, info)) = faces.next() else {
             return Err(unsupported("a cut requires one displacement per brush"));
         };
-        if faces.next().is_some() || info.power != 3 {
+        if faces.next().is_some() || !(3..=4).contains(&info.power) {
             return Err(unsupported(
-                "a cut requires one power-3 displacement per brush",
+                "a cut requires one power-3 or power-4 displacement per brush",
             ));
         }
         let (base, mesh) = native::checked_mesh(face, info)?;
@@ -104,14 +122,30 @@ impl<'a> Cut<'a> {
         };
         if crossed.next().is_some()
             || axis == 2
-            || coordinate != (base_min[axis] + base_max[axis]) * 0.5
             || coordinate <= mins[axis]
             || coordinate >= maxs[axis]
         {
             return Err(unsupported(
-                "one lateral region boundary must cross the exact grid midpoint",
+                "a cut needs exactly one lateral region boundary crossing the cage and grid",
             ));
         }
+        let quarter_width = (base_max[axis] - base_min[axis]) * 0.25;
+        let (edge, step) = if sign < 0.0 {
+            (base_max[axis], -quarter_width)
+        } else {
+            (base_min[axis], quarter_width)
+        };
+        let (power_two, power_three) = match info.power {
+            3 if coordinate == edge + 2.0 * step => (2, 0),
+            4 if coordinate == edge + 2.0 * step => (0, 2),
+            4 if coordinate == edge + step => (4, 0),
+            4 if coordinate == edge + 3.0 * step => (4, 2),
+            _ => {
+                return Err(unsupported(
+                    "the crossing boundary must follow the exact grid midpoint or a power-4 quarter line",
+                ));
+            }
+        };
         let mut normal = DVec3::ZERO;
         normal[axis] = sign;
         Ok(Self {
@@ -124,7 +158,25 @@ impl<'a> Cut<'a> {
                 normal,
                 dist: sign * coordinate,
             },
+            source_power: info.power,
+            layout: Layout {
+                power_two,
+                power_three,
+            },
         })
+    }
+
+    pub(super) fn diagnostic(&self) -> String {
+        if self.source_power == 3 {
+            return "Compile region retains two exact power-2 pieces of this power-3 displacement"
+                .into();
+        }
+        let pieces = match (self.layout.power_two, self.layout.power_three) {
+            (0, count) => format!("{count} power-3 pieces"),
+            (count, 0) => format!("{count} power-2 pieces"),
+            (two, three) => format!("{two} power-2 pieces and {three} power-3 pieces"),
+        };
+        format!("Compile region retains {pieces} of this power-4 displacement")
     }
 
     pub(super) fn check_side_bindings(
@@ -179,7 +231,7 @@ impl<'a> Cut<'a> {
         document: &mut Document,
         bounds: Bounds,
         control: &Control,
-    ) -> Result<Piece, String> {
+    ) -> Result<Pieces, String> {
         control.checkpoint()?;
         let result = document
             .edit("compile region terrain", |tx| {
@@ -200,38 +252,50 @@ impl<'a> Cut<'a> {
         control.checkpoint()?;
         let unexpected = || {
             format!(
-                "Compile region terrain cut needs two exact power-2 pieces (solid:{})",
+                "Compile region terrain cut did not produce its exact grid pieces (solid:{})",
                 self.solid.id
             )
         };
-        let [terrain] = result.terrain.as_slice() else {
-            return Err(unexpected());
-        };
-        let [cut] = result.cuts.as_slice() else {
-            return Err(unexpected());
-        };
-        let [original, piece] = terrain.faces.as_slice() else {
+        let [terrain] = <[_; 1]>::try_from(result.terrain).map_err(|_| unexpected())?;
+        let [cut] = <[_; 1]>::try_from(result.cuts).map_err(|_| unexpected())?;
+        let [original, pieces @ ..] = terrain.faces.as_slice() else {
             return Err(unexpected());
         };
         if terrain.source != self.face
+            || terrain.source_power != self.source_power
             || *original != self.face
-            || cut.solids != [original.solid, piece.solid]
-            || piece.side == original.side
-            || piece.solid == original.solid
-            || terrain.face_powers != [2, 2]
-            || terrain.vertices != 50
-            || terrain.triangles != 64
+            || cut.source != original.solid
+            || !cut
+                .solids
+                .iter()
+                .copied()
+                .eq(terrain.faces.iter().map(|face| face.solid))
+            || result
+                .side_mapping
+                .get(&self.face.side)
+                .is_none_or(|sides| {
+                    !sides
+                        .iter()
+                        .copied()
+                        .eq(terrain.faces.iter().map(|face| face.side))
+                })
+            || pieces
+                .iter()
+                .any(|piece| piece.side == original.side || piece.solid == original.solid)
+            || !self.layout.matches(&terrain)
             || terrain.verified_neighbors != 0
         {
             return Err(unexpected());
         }
-        validate_piece(document.vmf(), *original, bounds, control)?;
-        validate_piece(document.vmf(), *piece, bounds, control)?;
-        Ok(Piece {
-            solid: piece.solid,
-            alias: TerrainSideAlias {
+        for &face in &terrain.faces {
+            control.checkpoint()?;
+            validate_piece(document.vmf(), face, bounds, control)?;
+        }
+        Ok(Pieces {
+            solids: cut.solids,
+            aliases: TerrainSideAliases {
                 original_side: original.side,
-                piece_side: piece.side,
+                piece_sides: pieces.iter().map(|piece| piece.side).collect(),
             },
         })
     }

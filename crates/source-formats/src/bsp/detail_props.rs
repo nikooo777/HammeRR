@@ -58,6 +58,47 @@ impl Default for DetailProp {
 }
 
 impl DetailProp {
+    pub fn uses_fast_sprite_path(&self) -> bool {
+        self.kind == 1
+            && self.orientation == 2
+            && self.light_style_count == 0
+            && self.sway == 0
+            && self.shape_angle == 0
+            && self.shape_size == 0
+    }
+
+    pub fn native_sprite_scale(&self) -> io::Result<f32> {
+        if self.uses_fast_sprite_path() {
+            if self.scale.is_finite() && self.scale > 0.0 {
+                return Ok(self.scale);
+            }
+            return Err(invalid("Detail sprite scale must be positive and finite"));
+        }
+        Self::native_scalar_sprite_scale(self.scale)
+    }
+
+    pub fn native_scalar_sprite_scale(scale: f32) -> io::Result<f32> {
+        const HALF_SUBNORMAL_STEP: f32 = 1.0 / 16_777_216.0;
+        const HALF_MIN_NORMAL: f32 = 1.0 / 16_384.0;
+        const HALF_MAX: f32 = 65_504.0;
+        const DISCARDED_MANTISSA_BITS: u32 = (1 << 13) - 1;
+        if !scale.is_finite() || scale < HALF_SUBNORMAL_STEP {
+            return Err(invalid(
+                "Detail sprite scale collapses in native half precision below 2^-24",
+            ));
+        }
+        if scale > HALF_MAX {
+            return Err(invalid(format!(
+                "Detail sprite scale exceeds native half precision maximum {HALF_MAX}"
+            )));
+        }
+        if scale < HALF_MIN_NORMAL {
+            Ok((scale / HALF_SUBNORMAL_STEP).floor() * HALF_SUBNORMAL_STEP)
+        } else {
+            Ok(f32::from_bits(scale.to_bits() & !DISCARDED_MANTISSA_BITS))
+        }
+    }
+
     pub fn camera_facing_model_bounds(
         &self,
         header: ModelHeader,

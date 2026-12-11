@@ -573,7 +573,7 @@ impl BakedLighting {
         if let Some(styles) = &settings.map_start_styles {
             color = color.map(|value| value * settings.gain(0));
             if let Some(lights) = &styles.dynamic_lights
-                && !FadePlacement::new(prop).fast_sprite
+                && !prop.uses_fast_sprite_path()
             {
                 let dynamic = lights
                     .sample(prop.origin)
@@ -794,12 +794,7 @@ impl FadePlacement {
     fn new(prop: &DetailProp) -> Self {
         Self {
             origin: Vec3::from_array(prop.origin),
-            fast_sprite: prop.kind == 1
-                && prop.orientation == 2
-                && prop.light_style_count == 0
-                && prop.sway == 0
-                && prop.shape_angle == 0
-                && prop.shape_size == 0,
+            fast_sprite: prop.uses_fast_sprite_path(),
         }
     }
 }
@@ -1093,10 +1088,14 @@ impl SceneMesh {
         prop: &DetailProp,
         sprite: DetailSprite,
     ) -> Result<(), String> {
+        let mut prop = *prop;
+        prop.scale = prop
+            .native_sprite_scale()
+            .map_err(|error| error.to_string())?;
         if prop.kind == 1 && matches!(prop.orientation, 1 | 2) {
-            return self.add_compiled_detail_billboard(material, prop, sprite);
+            return self.add_compiled_detail_billboard(material, &prop, sprite);
         }
-        let quads = rest_quads(prop, sprite)?;
+        let quads = rest_quads(&prop, sprite)?;
         let vertices = quads.len() * 4;
         let indices = quads.len() * 12;
         self.check_compiled_detail_capacity(vertices, indices)?;

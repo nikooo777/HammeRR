@@ -35,6 +35,7 @@ export component CompiledDetailsWindow inherits Window {
     in-out property <bool> distance-fade;
     in-out property <string> sway-time: "0";
     in-out property <string> sway-amplitude: "0";
+    in-out property <string> shape-direction;
     in property <string> appearance-status;
     callback choose-style(int);
     callback apply-lighting();
@@ -139,6 +140,8 @@ export component CompiledDetailsWindow inherits Window {
                 LineEdit { text <=> root.sway-time; accessible-label: "Sway time in seconds"; enabled: root.has-token && !root.worker-active; }
                 Text { text: "Amplitude (units)"; vertical-alignment: center; }
                 LineEdit { text <=> root.sway-amplitude; accessible-label: "Sway amplitude in units"; enabled: root.has-token && !root.worker-active; }
+                Text { text: "Shape direction (°)"; vertical-alignment: center; }
+                LineEdit { text <=> root.shape-direction; placeholder-text: "0–180"; accessible-label: "Cross and tri sway direction in degrees"; enabled: root.has-token && !root.worker-active; }
                 Rectangle { horizontal-stretch: 1; }
                 Button { text: "Apply appearance"; enabled: root.has-token && !root.worker-active; clicked => { root.apply-appearance(); } }
             }

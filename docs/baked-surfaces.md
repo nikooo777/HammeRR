@@ -38,6 +38,8 @@ labelled **Legacy EV (inactive)**; the note shows the active Scene exposure.
 2. Select **With baked surfaces** to show both layers, or **Particles only**
    to keep authored surfaces and skip compiled surface materials and props.
    In **Particles only**, select **Fixed gains** or **Map-start styles**.
+   To include eligible `light_dynamic` entities, enable **Settled dynamic
+   lights** with **Map-start styles**.
 3. Click **Prepare**, then **Show**. Use the [particle preview](particles.md#preview-in-the-viewport).
 4. Choose **LDR** or **HDR** if available. In **Fixed gains**, set **Gain**
    for any listed non-Normal style. Click **Apply lighting**.
@@ -53,6 +55,19 @@ A sun ray needs a clear path to a compiled sky surface. Rays respect terrain
 or 3 grid with an axis-aligned projection. This includes flat grids and
 ramps sloped along one grid direction. Unsupported terrain intersections
 report an error. Gameplay light changes and native cache history are unavailable.
+
+### Use settled dynamic lights
+
+1. Place up to eight `light_dynamic` entities. Keep their name, parent and
+   target empty. Set **Outer (fading) angle** to 0 and **Appearance** to
+   **Normal**.
+2. Set **Light color**, **Light brightness** from −16 to 16, and
+   **Maximum distance** from 1 to 512 units. Build the map.
+3. Enable **Settled dynamic lights** and click **Prepare**, then **Show**.
+
+**Do not light models** also excludes the light from particle tint.
+The native point query uses the ambient contribution from its four-light
+selection. A single dynamic light can have no visible effect.
 
 ## Locate a baked prop sample
 
@@ -113,7 +128,9 @@ prepare again. Other objects still cast shadows on the prop.
 - Editing tools, drafts and Faces mode suppress the layer. Working boxes, camera-following and draw distance filter whole final faces and props by their bounds; they do not clip triangles.
 - An authored query filter suppresses the layer because native faces and props have no authored object identity. Clear the filter to restore a requested layer.
 - Authored hiding, selection, picking and Undo stay separate. Face ordinals identify this preparation and channel.
-- The preview shows initial brush-model poses. Runtime motion, native adaptation, dynamic lights and exact game appearance are not simulated.
+- The preview shows initial brush-model poses. Runtime motion, native
+  adaptation and exact game appearance are unavailable. Settled dynamic
+  lights affect particle tint only.
 - Static props require generated vertex lighting. Prop inspection is double-sided. Face density and smoothing groups do not apply to props. Prop lightmaps remain unavailable.
 - Resource and GPU adapter limits can refuse preparation or display. For prepared static props, **Show** checks the combined CPU working budget before enabling the layer. If compiled mesh generation fails, the layer is disabled and its diagnostic is retained. Authored geometry stays available. An upload failure does not publish a successful frame.
 

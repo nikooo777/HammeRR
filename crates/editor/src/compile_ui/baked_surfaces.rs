@@ -86,6 +86,7 @@ fn show_preparation(window: &BakedSurfacesWindow, report: &Value) -> Result<(), 
     window.set_particle_lighting_only(options.particle_lighting_only);
     window.set_authored_particle_styles(options.authored_particle_styles);
     window.set_authored_styles_active(options.authored_particle_styles);
+    window.set_settled_dynamic_lights(options.settled_dynamic_lights);
     window.set_draw_lod(i32::from(options.draw_lod));
     Ok(())
 }
@@ -404,6 +405,8 @@ fn perform(
             let compiled_particle_lighting = window.get_compiled_particle_lighting();
             let particle_lighting_only =
                 compiled_particle_lighting && window.get_particle_lighting_only();
+            let authored_particle_styles =
+                particle_lighting_only && window.get_authored_particle_styles();
             let request = lock(shared).begin_baked_surfaces_with_options(
                 Actor::User,
                 PreparationOptions {
@@ -411,8 +414,9 @@ fn perform(
                         && window.get_compiled_static_props(),
                     compiled_particle_lighting,
                     particle_lighting_only,
-                    authored_particle_styles: particle_lighting_only
-                        && window.get_authored_particle_styles(),
+                    authored_particle_styles,
+                    settled_dynamic_lights: authored_particle_styles
+                        && window.get_settled_dynamic_lights(),
                     draw_lod,
                 },
             )?;

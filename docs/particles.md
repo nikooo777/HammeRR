@@ -177,7 +177,9 @@ See [Baked surfaces](baked-surfaces.md#tint-particles).
 The preview reads the initial patterns at 10 Hz and honors lights that
 start off. A fixed source samples once. In a fixed `water_splash_02_continuous`
 effect, a branch can also use its parent's sampled tint for new particles.
-In-game triggers and dynamic lights are unavailable.
+Enable **Settled dynamic lights** to include compatible fixed
+`light_dynamic` entities. Gameplay light changes and transient lights are
+unavailable.
 
 ## Limits
 

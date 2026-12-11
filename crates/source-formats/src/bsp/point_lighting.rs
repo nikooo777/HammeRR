@@ -7,12 +7,13 @@ use super::{
     world_trace::{MASK_OPAQUE, WorldOpaqueTrace},
 };
 
+mod dynamic;
 mod styles;
 pub use styles::AuthoredLightStyles;
 use styles::{MAX_STYLE_UNITS, NORMAL_STYLE_UNITS, STYLE_UNIT_SCALE};
 
 const MAX_SELECTED_LIGHTS: usize = 4;
-const STYLE_MERGE_RANK_LIMIT: f32 = 100_000.0;
+const MERGE_RANK_LIMIT: f32 = 100_000.0;
 const CELL_AXES: [i32; 3] = [32, 32, 128];
 const LEAF_MARGIN: f32 = 0.5;
 const SHADOW_TOLERANCE: f32 = 8.0;
@@ -28,6 +29,12 @@ const BYTE_MAX: f32 = u8::MAX as f32;
 type Point = [f32; 3];
 type AmbientCube = [[f32; 3]; 6];
 
+struct LightingPoint<'a> {
+    leaf: &'a Leaf,
+    actual: Point,
+    representative: Point,
+}
+
 enum StyleValues<'a> {
     Frozen(&'a [f32; 64]),
     Authored(&'a [u16; 64]),
@@ -36,6 +43,7 @@ enum StyleValues<'a> {
 pub struct PointLighting {
     world: WorldOpaqueTrace,
     pvs: Option<VisibilityRows>,
+    dynamic_lights: Vec<WorldLight>,
     ldr: ChannelLighting,
     hdr: Option<ChannelLighting>,
 }
@@ -58,6 +66,7 @@ struct VisibilityRows {
 impl PointLighting {
     pub fn from_bsp_controlled(
         bsp: &Bsp,
+        authored_styles: Option<&mut AuthoredLightStyles>,
         checkpoint: &mut impl FnMut() -> io::Result<()>,
     ) -> io::Result<Self> {
         checkpoint()?;
@@ -84,8 +93,13 @@ impl PointLighting {
             })
             .transpose()?;
 
-        let pvs = if ldr.has_local_lights || hdr.as_ref().is_some_and(|hdr| hdr.has_local_lights) {
-            let kind = if ldr.has_local_lights {
+        let dynamic_lights =
+            authored_styles.map_or_else(Vec::new, AuthoredLightStyles::take_dynamic_lights);
+        let pvs = if ldr.has_local_lights
+            || hdr.as_ref().is_some_and(|hdr| hdr.has_local_lights)
+            || !dynamic_lights.is_empty()
+        {
+            let kind = if ldr.has_local_lights || !dynamic_lights.is_empty() {
                 LightingKind::Ldr
             } else {
                 LightingKind::Hdr
@@ -107,6 +121,7 @@ impl PointLighting {
         Ok(Self {
             world: bsp.world_opaque_trace_controlled(has_direct_sky, checkpoint)?,
             pvs,
+            dynamic_lights,
             ldr,
             hdr,
         })
@@ -116,6 +131,7 @@ impl PointLighting {
         size_of::<Self>() - size_of::<WorldOpaqueTrace>()
             + self.world.retained_bytes()
             + self.pvs.as_ref().map_or(0, |rows| rows.bytes.capacity())
+            + self.dynamic_lights.capacity() * size_of::<WorldLight>()
             + self.ldr.retained_bytes()
             + self.hdr.as_ref().map_or(0, ChannelLighting::retained_bytes)
     }
@@ -171,14 +187,14 @@ impl PointLighting {
             ));
         }
         let authored_gains;
-        let gains = match values {
+        let (gains, dynamic_lights) = match values {
             StyleValues::Frozen(gains) => {
                 if gains[0] != 1.0 || gains[1..].iter().any(|gain| !(0.0..=2.0).contains(gain)) {
                     return Err(invalid(
                         "Compiled lighting uses Normal gain 1 and finite style gains from 0 to 2",
                     ));
                 }
-                gains
+                (gains, &[][..])
             }
             StyleValues::Authored(values) => {
                 if values[0] != NORMAL_STYLE_UNITS
@@ -189,7 +205,7 @@ impl PointLighting {
                     ));
                 }
                 authored_gains = values.map(|units| f32::from(units) * STYLE_UNIT_SCALE);
-                &authored_gains
+                (&authored_gains, self.dynamic_lights.as_slice())
             }
         };
         let world = &self.world;
@@ -205,9 +221,13 @@ impl PointLighting {
         self.fold_lights(
             channel,
             &mut cube,
-            leaf,
-            [point, representative],
+            LightingPoint {
+                leaf,
+                actual: point,
+                representative,
+            },
             gains,
+            dynamic_lights,
             remaining,
         )?;
         quantize(cube)
@@ -304,16 +324,22 @@ impl PointLighting {
         &self,
         channel: &ChannelLighting,
         cube: &mut AmbientCube,
-        leaf: &Leaf,
-        [point, representative]: [Point; 2],
+        point: LightingPoint<'_>,
         gains: &[f32; 64],
+        dynamic_lights: &[WorldLight],
         remaining: &mut usize,
     ) -> io::Result<()> {
+        let LightingPoint {
+            leaf,
+            actual,
+            representative,
+        } = point;
         let world = &self.world;
-        let visible = if channel.has_local_lights {
-            let pvs = self.pvs.as_ref().ok_or_else(|| {
-                invalid("Compiled lighting requires a PVS for local world lights")
-            })?;
+        let visible = if channel.has_local_lights || !dynamic_lights.is_empty() {
+            let pvs = self
+                .pvs
+                .as_ref()
+                .ok_or_else(|| invalid("Compiled lighting requires a PVS for local lights"))?;
             Some(pvs.visible(leaf, remaining)?)
         } else {
             None
@@ -359,15 +385,10 @@ impl PointLighting {
                 if !light_overlaps_cell(light, representative, [mins, maxs], cell_radius) {
                     continue;
                 }
-                let Some(sample) = PointSample::at(light, representative, true, gain)? else {
+                let Some(sample) = self.local_sample(light, representative, gain, remaining)?
+                else {
                     continue;
                 };
-                let hit = world.trace_segment(representative, light.origin, remaining)?;
-                if (sample.shadow_length_squared * (1.0 - hit.fraction)) * sample.inverse_length
-                    > SHADOW_TOLERANCE
-                {
-                    continue;
-                }
                 sample
             };
             let luminance = light_luminance(light) * sample.attenuation;
@@ -385,6 +406,7 @@ impl PointLighting {
                         light,
                         luminance,
                         sample,
+                        dynamic: false,
                     },
                     luminance,
                     ambient,
@@ -395,7 +417,7 @@ impl PointLighting {
             }
         }
         for light in styled.lights.into_iter().flatten() {
-            normal.insert(light, STYLE_MERGE_RANK_LIMIT, cube, representative);
+            normal.insert(light, MERGE_RANK_LIMIT, cube, representative);
         }
         if styles != 1 {
             for (destination, styled) in cube
@@ -406,17 +428,52 @@ impl PointLighting {
                 *destination += styled;
             }
         }
-        for RankedLight { light, .. } in normal.lights.into_iter().flatten() {
+        if !dynamic_lights.is_empty() {
+            let visible = visible
+                .as_deref()
+                .ok_or_else(|| invalid("Settled dynamic lighting has no PVS row"))?;
+            self.merge_dynamic_lights(
+                dynamic_lights,
+                visible,
+                representative,
+                &mut normal,
+                cube,
+                remaining,
+            )?;
+        }
+        for RankedLight { light, dynamic, .. } in normal.lights.into_iter().flatten() {
+            // GetLightForPoint uses the cache cubes for converted dynamic lights.
+            if dynamic {
+                continue;
+            }
             let sample = if light.kind == world_light_kind::SKY {
-                PointSample::sun(light, point, world, remaining)?
+                PointSample::sun(light, actual, world, remaining)?
             } else {
-                PointSample::at(light, point, false, gains[light.style as usize])?
+                PointSample::at(light, actual, false, gains[light.style as usize])?
             };
             if let Some(sample) = sample {
                 sample.fold(cube, light);
             }
         }
         Ok(())
+    }
+
+    fn local_sample(
+        &self,
+        light: &WorldLight,
+        representative: Point,
+        gain: f32,
+        remaining: &mut usize,
+    ) -> io::Result<Option<PointSample>> {
+        let Some(sample) = PointSample::at(light, representative, true, gain)? else {
+            return Ok(None);
+        };
+        let hit = self
+            .world
+            .trace_segment(representative, light.origin, remaining)?;
+        let remaining_distance =
+            (sample.shadow_length_squared * (1.0 - hit.fraction)) * sample.inverse_length;
+        Ok((remaining_distance <= SHADOW_TOLERANCE).then_some(sample))
     }
 }
 
@@ -549,6 +606,7 @@ struct RankedLight<'a> {
     light: &'a WorldLight,
     luminance: f32,
     sample: PointSample,
+    dynamic: bool,
 }
 
 #[derive(Default)]

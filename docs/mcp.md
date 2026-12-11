@@ -723,6 +723,10 @@ particle keeps its birth tint. Fixed `water_splash_02_continuous` trees can
 also use map-start styles. Branches can inherit tint from their immediate
 parent.
 
+With map-start styles enabled, pass `settled_dynamic_lights: true` on
+Prepare to include up to eight compatible fixed `light_dynamic` entities.
+See [settled dynamic lights](baked-surfaces.md#use-settled-dynamic-lights).
+
 The refractive water trail and splash rings can share a Legacy or HDR view
 with fire and embers.
 

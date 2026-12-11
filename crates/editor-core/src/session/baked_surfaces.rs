@@ -46,6 +46,8 @@ pub struct PreparationOptions {
     #[serde(default)]
     pub authored_particle_styles: bool,
     #[serde(default)]
+    pub settled_dynamic_lights: bool,
+    #[serde(default)]
     #[schemars(range(min = 0, max = 7))]
     pub draw_lod: u8,
 }
@@ -62,6 +64,9 @@ impl PreparationOptions {
         }
         if self.authored_particle_styles && !self.particle_lighting_only {
             return Err("Map-start styles require Particles only".into());
+        }
+        if self.settled_dynamic_lights && !self.authored_particle_styles {
+            return Err("Settled dynamic lights require Map-start styles".into());
         }
         if self.draw_lod > 7 {
             return Err("Draw LOD must be 0–7; prepare again to change it".into());
@@ -370,22 +375,23 @@ fn decode(
         .checked_sub(scene.retained_bytes())
         .and_then(|bytes| bytes.checked_sub(lighting_reserve))
         .ok_or("Baked surface geometry exceeds the CPU working budget")?;
+    let mut checkpoint = || control.checkpoint().map_err(std::io::Error::other);
+    let mut authored_styles = options
+        .authored_particle_styles
+        .then(|| {
+            AuthoredLightStyles::from_bsp_controlled(
+                &bsp,
+                options.settled_dynamic_lights,
+                &mut checkpoint,
+            )
+            .map_err(|error| format!("Compiled particle styles: {error}"))
+        })
+        .transpose()?;
     let particles = options
         .compiled_particle_lighting
         .then(|| {
-            PointLighting::from_bsp_controlled(&bsp, &mut || {
-                control.checkpoint().map_err(std::io::Error::other)
-            })
-            .map_err(|error| format!("Compiled particle lighting: {error}"))
-        })
-        .transpose()?;
-    let authored_styles = options
-        .authored_particle_styles
-        .then(|| {
-            AuthoredLightStyles::from_bsp_controlled(&bsp, &mut || {
-                control.checkpoint().map_err(std::io::Error::other)
-            })
-            .map_err(|error| format!("Compiled particle styles: {error}"))
+            PointLighting::from_bsp_controlled(&bsp, authored_styles.as_mut(), &mut checkpoint)
+                .map_err(|error| format!("Compiled particle lighting: {error}"))
         })
         .transpose()?;
     let particle_bytes = particles

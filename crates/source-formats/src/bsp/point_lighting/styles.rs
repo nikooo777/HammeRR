@@ -2,7 +2,8 @@ use std::{io, str::FromStr};
 
 use crate::keyvalues::{FlatBlock, FlatBlockLimits, parse_flat_blocks_controlled};
 
-use super::super::{Bsp, LUMP_COUNT, invalid, lump};
+use super::super::{Bsp, LUMP_COUNT, WorldLight, invalid, lump};
+use super::dynamic;
 
 const STYLE_COUNT: usize = 64;
 const FIRST_SWITCHABLE_STYLE: i32 = 32;
@@ -43,11 +44,13 @@ const STOCK_PATTERNS: [&[u8]; 13] = [
 #[derive(Debug)]
 pub struct AuthoredLightStyles {
     overrides: [Option<Box<[u8]>>; STYLE_COUNT],
+    dynamic_lights: Vec<WorldLight>,
 }
 
 impl AuthoredLightStyles {
     pub fn from_bsp_controlled(
         bsp: &Bsp,
+        settled_dynamic_lights: bool,
         checkpoint: &mut impl FnMut() -> io::Result<()>,
     ) -> io::Result<Self> {
         checkpoint()?;
@@ -78,8 +81,31 @@ impl AuthoredLightStyles {
             ));
         }
         let mut overrides: [Option<Box<[u8]>>; STYLE_COUNT] = std::array::from_fn(|_| None);
+        let mut dynamic_lights = Vec::new();
+        let mut dynamic_count = 0;
         for (index, entity) in entities.iter().enumerate() {
             checkpoint()?;
+            if settled_dynamic_lights
+                && field(entity, "classname")?
+                    .is_some_and(|name| name.eq_ignore_ascii_case("light_dynamic"))
+            {
+                dynamic_count += 1;
+                if dynamic_count > dynamic::MAX_LIGHTS {
+                    return Err(invalid(format!(
+                        "Settled dynamic lighting supports up to {} authored lights",
+                        dynamic::MAX_LIGHTS
+                    )));
+                }
+                if let Some(light) = dynamic::read(entity).map_err(|error| {
+                    invalid(format!(
+                        "Settled dynamic light, entity {}: {error}",
+                        index + 1
+                    ))
+                })? {
+                    dynamic_lights.push(light);
+                }
+                continue;
+            }
             let Some((style, pattern)) = spawn_pattern(entity).map_err(|error| {
                 invalid(format!(
                     "Authored light styles, entity {}: {error}",
@@ -99,7 +125,10 @@ impl AuthoredLightStyles {
                 overrides[style] = Some(pattern.into());
             }
         }
-        Ok(Self { overrides })
+        Ok(Self {
+            overrides,
+            dynamic_lights,
+        })
     }
 
     pub fn retained_bytes(&self) -> usize {
@@ -110,6 +139,11 @@ impl AuthoredLightStyles {
                 .flatten()
                 .map(|pattern| pattern.len())
                 .sum::<usize>()
+            + self.dynamic_lights.capacity() * size_of::<WorldLight>()
+    }
+
+    pub(super) fn take_dynamic_lights(&mut self) -> Vec<WorldLight> {
+        std::mem::take(&mut self.dynamic_lights)
     }
 
     pub fn values_at(&self, seconds: f32) -> io::Result<[u16; STYLE_COUNT]> {
@@ -186,7 +220,7 @@ fn is_worldspawn(classname: &str) -> bool {
     classname.eq_ignore_ascii_case("worldspawn")
 }
 
-fn integer<T: FromStr>(entity: &FlatBlock, name: &str) -> io::Result<T> {
+pub(super) fn integer<T: FromStr>(entity: &FlatBlock, name: &str) -> io::Result<T> {
     field(entity, name)?
         .map(str::trim_ascii)
         .filter(|value| !value.is_empty())
@@ -195,7 +229,7 @@ fn integer<T: FromStr>(entity: &FlatBlock, name: &str) -> io::Result<T> {
         .map_err(|_| invalid(format!("Light {name} must be an integer")))
 }
 
-fn field<'a>(entity: &'a FlatBlock, name: &str) -> io::Result<Option<&'a str>> {
+pub(super) fn field<'a>(entity: &'a FlatBlock, name: &str) -> io::Result<Option<&'a str>> {
     let mut result = None;
     for (key, value) in entity {
         if key.len() > MAX_ENTITY_KEY_BYTES {

@@ -20,7 +20,10 @@ use crate::{
     scene::{Batch, LineVertex, Vertex},
 };
 
+mod model_facing;
 mod sway;
+
+pub(crate) use model_facing::{ModelWireRange, ModelWires, draw_sort_position};
 pub use sway::SwaySettings;
 
 pub const MAX_VERTICES: usize = 262_144;
@@ -774,36 +777,7 @@ pub struct Billboard {
 impl Billboard {
     pub fn quad(self, eye: Vec3) -> [Vec3; 4] {
         let origin = Vec3::from_array(self.origin);
-        let mut direction = eye - origin;
-        if self.orientation == 2 {
-            direction.z = 0.0;
-        }
-        let maximum = direction.abs().max_element();
-        if maximum > 0.0 {
-            direction /= maximum;
-        }
-        let horizontal = direction.x.hypot(direction.y);
-        let (right, up) = if horizontal == 0.0 {
-            (
-                Vec3::NEG_Y,
-                if direction.z > 0.0 {
-                    Vec3::NEG_X
-                } else {
-                    Vec3::X
-                },
-            )
-        } else {
-            let right = Vec3::new(direction.y / horizontal, -direction.x / horizontal, 0.0);
-            let length = direction.length();
-            (
-                right,
-                Vec3::new(
-                    -direction.x * direction.z / (horizontal * length),
-                    -direction.y * direction.z / (horizontal * length),
-                    horizontal / length,
-                ),
-            )
-        };
+        let [right, up] = model_facing::right_up(eye - origin, self.orientation == 2);
         self.offsets.map(|[x, y]| origin + right * x + up * y)
     }
 
@@ -1240,6 +1214,7 @@ impl SceneMesh {
             + self.wire_lines.capacity() * size_of::<LineVertex>()
             + self.detail_billboards.capacity() * size_of::<Billboard>()
             + self.detail_parts.capacity() * size_of::<Part>()
+            + self.detail_model_wire_ranges.capacity() * size_of::<ModelWireRange>()
             + self.compiled_detail_fade.as_ref().map_or(0, |fade| {
                 fade.placements.capacity() * size_of::<FadePlacement>()
             })
@@ -1501,6 +1476,7 @@ impl SceneMesh {
             || !self.compiled_detail_hdr_ordinals.is_empty()
             || self.compiled_detail_hdr_draw_issue.is_some()
             || self.compiled_detail_fade.is_some()
+            || !self.detail_model_wire_ranges.is_empty()
         {
             return Err("Compiled details were already appended to the shared scene".into());
         }
@@ -1562,6 +1538,22 @@ impl SceneMesh {
         self.detail_billboards
             .try_reserve_exact(details.detail_billboards.len())
             .map_err(|_| "Compiled detail billboard allocation failed")?;
+        let facing_models = details
+            .detail_parts
+            .iter()
+            .filter(|part| ModelWireRange::from_part(details, part).is_some())
+            .count();
+        if facing_models != 0
+            && details
+                .compiled_detail_bytes()
+                .checked_add(facing_models * size_of::<ModelWireRange>())
+                .is_none_or(|bytes| bytes > MAX_BYTES)
+        {
+            return Err("Compiled detail geometry and facing model wires exceed 32 MiB".into());
+        }
+        self.detail_model_wire_ranges
+            .try_reserve_exact(facing_models)
+            .map_err(|_| "Compiled detail facing model wire allocation failed")?;
         let mut hdr_ordinals = Vec::new();
         let hdr_required = details
             .detail_parts
@@ -1642,26 +1634,32 @@ impl SceneMesh {
                     ..*batch
                 }));
         }
-        if let Some(included) = included {
-            for (part, enabled) in details.detail_parts.iter().zip(included) {
-                if !enabled {
-                    continue;
-                }
+        for (index, part) in details.detail_parts.iter().enumerate() {
+            if included.as_ref().is_some_and(|included| !included[index]) {
+                continue;
+            }
+            if let Some(wires) = ModelWireRange::from_part(details, part) {
+                self.detail_model_wire_ranges.push(wires);
+            } else {
                 self.wire_lines
                     .extend_from_slice(&details.wire_lines[part.wires.clone()]);
-                self.detail_billboards
-                    .extend_from_slice(&details.detail_billboards[part.billboards.clone()]);
+            }
+            self.detail_billboards
+                .extend_from_slice(&details.detail_billboards[part.billboards.clone()]);
+            if included.is_some() {
                 self.mins = self.mins.min(part.bounds[0].as_vec3());
                 self.maxs = self.maxs.max(part.bounds[1].as_vec3());
             }
-        } else {
-            self.wire_lines.extend_from_slice(&details.wire_lines);
-            self.detail_billboards
-                .extend_from_slice(&details.detail_billboards);
-            if !details.vertices.is_empty() {
-                self.mins = self.mins.min(details.mins);
-                self.maxs = self.maxs.max(details.maxs);
-            }
+        }
+        for facing in &mut self.detail_model_wire_ranges {
+            let start = self.wire_lines.len();
+            self.wire_lines
+                .extend_from_slice(&details.wire_lines[facing.lines.clone()]);
+            facing.lines = start..self.wire_lines.len();
+        }
+        if included.is_none() && !details.vertices.is_empty() {
+            self.mins = self.mins.min(details.mins);
+            self.maxs = self.maxs.max(details.maxs);
         }
         self.compiled_detail_hdr = details.compiled_detail_hdr.clone();
         self.compiled_detail_hdr_ordinals = hdr_ordinals;

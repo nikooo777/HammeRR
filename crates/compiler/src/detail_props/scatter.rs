@@ -6,7 +6,7 @@ use source_formats::gamefs::asset_relative;
 use source_formats::keyvalues::{self, Node};
 use source_formats::vmf::Vmf;
 
-use super::{Builder, Tint, sprites, tint};
+use super::{Builder, Tint, checked_orientation, sprites, tint};
 use crate::{Control, Diagnostic, Report, emit, faces::Face, map::Map};
 
 mod terrain;
@@ -29,7 +29,7 @@ struct Model {
 }
 
 enum Asset {
-    Model(String),
+    Model { path: String, orientation: u8 },
     Sprite(sprites::Definition),
 }
 
@@ -140,6 +140,11 @@ pub(super) fn number(
         .ok_or_else(|| format!("Detail dictionary {key} must be finite and within {min}–{max}"))
 }
 
+pub(super) fn orientation(nodes: &[Node]) -> Result<u8, String> {
+    checked_orientation(number(nodes, "detailOrientation", 0.0, 0.0, 2.0)?)
+        .ok_or_else(|| "Detail dictionary detailOrientation must be an integer within 0–2".into())
+}
+
 fn model(nodes: &[Node], lighting_tint: Tint) -> Result<Model, String> {
     let sprite = value(nodes, "sprite")?.is_some();
     for node in nodes {
@@ -191,10 +196,8 @@ fn model(nodes: &[Node], lighting_tint: Tint) -> Result<Model, String> {
         if !path.starts_with("models/") || !path.ends_with(".mdl") {
             return Err("Detail dictionary model must name a models/*.mdl asset".into());
         }
-        if number(nodes, "detailOrientation", 0.0, 0.0, 2.0)? != 0.0 {
-            return Err("Detail dictionary models require detailOrientation=0".into());
-        }
-        Asset::Model(path)
+        let orientation = orientation(nodes)?;
+        Asset::Model { path, orientation }
     };
     let upright = number(nodes, "upright", 0.0, 0.0, 1.0)?;
     if upright != 0.0 && upright != 1.0 {
@@ -391,7 +394,8 @@ fn place(
         + normal * LEAF_BIAS
         + inward * (LEAF_BIAS / inward.length().max(LEAF_BIAS));
     match &model.asset {
-        Asset::Model(path) => {
+        Asset::Model { path, orientation } => {
+            prop.orientation = *orientation;
             builder.add(path, prop, leaf_point, None, model.lighting_tint, control)
         }
         Asset::Sprite(sprite) => {

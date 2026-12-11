@@ -13,6 +13,8 @@ const MODEL_PHONG_FRAME: u32 = 16u;
 const DETAIL_LAYER: u32 = 32u;
 const ENVIRONMENT_LAYER: u32 = 64u;
 const ANIMATED_BASE: u32 = 256u;
+const FULL_FACING_MODEL: u32 = 1024u;
+const VERTICAL_FACING_MODEL: u32 = 2048u;
 
 // x: alpha test, y: two-layer blend, z: translucent, w: untextured.
 struct MaterialParams {
@@ -182,15 +184,16 @@ fn bump_basis(normal: vec3<f32>, tangent: vec3<f32>, bitangent: vec3<f32>) -> ma
 fn detail_billboard_basis(origin: vec3<f32>, vertical: bool) -> mat2x3<f32> {
     var direction = globals.eye.xyz - origin;
     if vertical { direction.z = 0.0; }
-    let maximum = max(max(abs(direction.x),abs(direction.y)),abs(direction.z));
-    if maximum > 0.0 { direction /= maximum; }
-    let horizontal = length(direction.xy);
+    let horizontal = max(abs(direction.x), abs(direction.y));
     if horizontal == 0.0 {
         return mat2x3<f32>(vec3<f32>(0.0,-1.0,0.0),vec3<f32>(select(1.0,-1.0,direction.z > 0.0),0.0,0.0));
     }
-    let distance = length(direction);
-    return mat2x3<f32>(vec3<f32>(direction.y/horizontal,-direction.x/horizontal,0.0),
-        vec3<f32>(-direction.x*direction.z/(horizontal*distance),-direction.y*direction.z/(horizontal*distance),horizontal/distance));
+    let yaw_scale = direction.xy / horizontal;
+    let yaw_length = length(yaw_scale);
+    let yaw = yaw_scale / yaw_length;
+    let pitch_scale = vec2<f32>(horizontal, direction.z) / max(horizontal, abs(direction.z));
+    let pitch = normalize(vec2<f32>(pitch_scale.x * yaw_length, pitch_scale.y));
+    return mat2x3<f32>(vec3<f32>(yaw.y, -yaw.x, 0.0), vec3<f32>(-yaw * pitch.y, pitch.x));
 }
 
 @vertex
@@ -198,8 +201,18 @@ fn vs_main(v: VertexIn, @builtin(instance_index) instance: u32) -> VertexOut {
     var out: VertexOut;
     var position = v.position;
     var normal = v.normal;
+    var tangent = v.tangent;
+    var lightmap = v.lightmap;
+    let model_facing = v.texture_flags & (FULL_FACING_MODEL | VERTICAL_FACING_MODEL);
     // Fractional negative tags carry detail offsets; ordinary lightmaps use integer scales.
-    if v.lightmap.z == FULL_BILLBOARD_TAG || v.lightmap.z == VERTICAL_BILLBOARD_TAG {
+    if model_facing != 0u {
+        let axes = detail_billboard_basis(v.lightmap, model_facing == VERTICAL_FACING_MODEL);
+        let basis = mat3x3<f32>(cross(axes[1], axes[0]), -axes[0], axes[1]);
+        position = v.lightmap + basis * v.position;
+        normal = basis * v.normal;
+        tangent = vec4<f32>(basis * v.tangent.xyz, v.tangent.w);
+        lightmap = vec3<f32>(0.0, 0.0, -1.0);
+    } else if v.lightmap.z == FULL_BILLBOARD_TAG || v.lightmap.z == VERTICAL_BILLBOARD_TAG {
         let basis = detail_billboard_basis(v.position,v.lightmap.z == VERTICAL_BILLBOARD_TAG);
         position += basis[0]*v.lightmap.x + basis[1]*v.lightmap.y;
         normal = cross(basis[0],basis[1]);
@@ -209,7 +222,7 @@ fn vs_main(v: VertexIn, @builtin(instance_index) instance: u32) -> VertexOut {
     out.normal = normal;
     out.color = v.color;
     out.world_position = position;
-    out.lightmap = v.lightmap;
+    out.lightmap = lightmap;
     out.smoothing = v.smoothing;
     out.opacity = v.opacity;
     // Faded detail draws pass their native alpha byte in the instance index.
@@ -217,16 +230,16 @@ fn vs_main(v: VertexIn, @builtin(instance_index) instance: u32) -> VertexOut {
         out.opacity *= f32(instance) / 255.0;
     }
     out.texture_flags = v.texture_flags;
-    out.tangent = v.tangent;
+    out.tangent = tangent;
     out.lighting_receiver = v.lighting_receiver;
     out.baked_irradiance = v.baked_irradiance;
     out.model_bitangent = vec3<f32>(0.0);
     if (v.texture_flags & MODEL_PHONG_FRAME) != 0u {
-        out.model_bitangent = normalize(cross(v.normal, v.tangent.xyz) * v.tangent.w);
+        out.model_bitangent = normalize(cross(normal, tangent.xyz) * tangent.w);
     }
     out.authored_irradiance = vec3<f32>(0.0);
     if globals.lighting_settings.z > 0.5 && globals.lighting_settings.y < 0.5 && v.lighting_receiver == 1u {
-        out.authored_irradiance = authored_lighting(v.position, normalize(v.normal), vec3<f32>(0.0), 0.0).diffuse;
+        out.authored_irradiance = authored_lighting(position, normalize(normal), vec3<f32>(0.0), 0.0).diffuse;
     }
     return out;
 }

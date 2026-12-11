@@ -131,6 +131,7 @@ impl Session {
             .map_err(|_| "Compiled detail spatial allocation failed")?;
         let mut vertices = 0usize;
         let mut indices = 0usize;
+        let mut facing_models = false;
         let mut asset_bytes = 0usize;
         let mut texture_bytes = 0usize;
         let mut textures = BTreeSet::new();
@@ -142,11 +143,6 @@ impl Session {
             .filter(|(_, prop)| prop.kind == 0)
         {
             control.checkpoint()?;
-            if prop.orientation != 0 {
-                return Err(format!(
-                    "Detail record {ordinal}: camera-facing model orientations are unsupported"
-                ));
-            }
             let name = records
                 .model_name(usize::from(prop.model))
                 .map_err(|error| error.to_string())?;
@@ -208,9 +204,15 @@ impl Session {
                 drop(bindings);
                 assets.insert(name.to_owned(), asset);
             }
-            let instance =
-                Instance::compiled_detail(assets[name].clone(), prop.origin, prop.angles)
-                    .map_err(|error| format!("Detail record {ordinal}, {name}: {error}"))?;
+            let asset = &assets[name];
+            let facing = prop.orientation != 0;
+            let (origin, angles) = if facing {
+                ([0.0; 3], [0.0; 3])
+            } else {
+                (prop.origin, prop.angles)
+            };
+            let instance = Instance::compiled_detail(asset.clone(), origin, angles)
+                .map_err(|error| format!("Detail record {ordinal}, {name}: {error}"))?;
             if !instance.has_geometry() {
                 return Err(format!(
                     "Detail record {ordinal}, {name} has no body-0 geometry"
@@ -218,7 +220,18 @@ impl Session {
             }
             let first_vertex = vertices;
             let first_wire = indices * 2;
-            let bounds = instance.bounds();
+            let bounds = if facing {
+                facing_models = true;
+                prop.camera_facing_model_bounds(
+                    asset.model.header,
+                    asset.model.bounds,
+                    map_core::checks::SOURCE_COORDINATE_LIMIT,
+                )
+                .map_err(|error| format!("Detail record {ordinal}, {name}: {error}"))?
+            } else {
+                let (low, high) = instance.bounds();
+                [low, high]
+            };
             vertices = vertices
                 .checked_add(instance.asset.model.vertices.len())
                 .ok_or("Detail vertex count overflow")?;
@@ -238,7 +251,7 @@ impl Session {
                 vertices: first_vertex..vertices,
                 wires: first_wire..indices * 2,
                 billboards: 0..0,
-                bounds: [bounds.0, bounds.1],
+                bounds,
             });
             instances.push(instance);
         }
@@ -258,6 +271,20 @@ impl Session {
             || mesh.wire_lines.len() != indices * 2
         {
             return Err("Compiled detail model rendering ranges changed during preparation".into());
+        }
+        if facing_models {
+            mesh.mins = glam::Vec3::splat(f32::INFINITY);
+            mesh.maxs = glam::Vec3::splat(f32::NEG_INFINITY);
+            for part in &parts {
+                control.checkpoint()?;
+                let prop = &records.props[part.ordinal];
+                if prop.orientation != 0 {
+                    mesh.set_compiled_detail_model_facing(prop, part.vertices.clone())
+                        .map_err(|error| format!("Detail record {}: {error}", part.ordinal))?;
+                }
+                mesh.mins = mesh.mins.min(part.bounds[0].as_vec3());
+                mesh.maxs = mesh.maxs.max(part.bounds[1].as_vec3());
+            }
         }
         mesh.detail_parts = parts;
         for (ordinal, prop) in records

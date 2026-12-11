@@ -615,6 +615,7 @@ pub struct GpuScene {
     _baked_geometry_reservation: Option<std::sync::Arc<baked_faces::Reservation>>,
     detail_billboards: Vec<crate::compiled_details::Billboard>,
     detail_billboard_lines: Option<wgpu::Buffer>,
+    detail_model_wires: Option<crate::compiled_details::ModelWires>,
     sky3d: Option<std::sync::Arc<miniature::Miniature>>,
     sky3d_error: Option<String>,
     reference_lines: Option<(wgpu::Buffer, u32)>,
@@ -1630,23 +1631,31 @@ impl Renderer {
                 .try_reserve_exact(fade.placements.len())
                 .map_err(|_| "Compiled detail GPU draw allocation failed")?;
         }
-        let wire_buffer = |label, lines: &[LineVertex]| {
+        let wire_buffer = |label, lines: &[LineVertex], usage| {
             (!lines.is_empty()).then(|| {
                 (
-                    buffer(
-                        label,
-                        bytemuck::cast_slice(lines),
-                        wgpu::BufferUsages::VERTEX,
-                    ),
+                    buffer(label, bytemuck::cast_slice(lines), usage),
                     lines.len() as u32,
                 )
             })
         };
-        let reference_lines = wire_buffer("instance reference edges", &mesh.reference_lines);
-        let wire_lines = wire_buffer("brush wireframes", &mesh.wire_lines);
-        let tool_wire_lines = wire_buffer("tool brush wireframes", &mesh.tool_wire_lines);
-        let rope_wire_lines = wire_buffer("rope wireframes", &mesh.rope_wire_lines);
-        let rope_lines = wire_buffer("rope selection", &mesh.rope_lines);
+        let detail_model_wires = crate::compiled_details::ModelWires::prepare(mesh)?;
+        let vertex_usage = wgpu::BufferUsages::VERTEX;
+        let wire_usage = if detail_model_wires.is_some() {
+            vertex_usage | wgpu::BufferUsages::COPY_DST
+        } else {
+            vertex_usage
+        };
+        let reference_lines = wire_buffer(
+            "instance reference edges",
+            &mesh.reference_lines,
+            vertex_usage,
+        );
+        let wire_lines = wire_buffer("brush wireframes", &mesh.wire_lines, wire_usage);
+        let tool_wire_lines =
+            wire_buffer("tool brush wireframes", &mesh.tool_wire_lines, vertex_usage);
+        let rope_wire_lines = wire_buffer("rope wireframes", &mesh.rope_wire_lines, vertex_usage);
+        let rope_lines = wire_buffer("rope selection", &mesh.rope_lines, vertex_usage);
         for (batch_index, &batch) in mesh.batches.iter().enumerate() {
             let baked_surface = mesh.baked_face_batches.contains(&batch_index);
             let projected = mesh.projected_overlay_batches.contains(&batch_index);
@@ -1658,7 +1667,9 @@ impl Renderer {
                 batch.first_index as usize..batch.first_index as usize + batch.index_count as usize;
             let (mins, maxs) = mesh.indices[range]
                 .iter()
-                .map(|&index| glam::Vec3::from_array(mesh.vertices[index as usize].position))
+                .map(|&index| {
+                    crate::compiled_details::draw_sort_position(&mesh.vertices[index as usize])
+                })
                 .fold((glam::Vec3::MAX, glam::Vec3::MIN), |(mins, maxs), point| {
                     (mins.min(point), maxs.max(point))
                 });
@@ -1886,6 +1897,7 @@ impl Renderer {
             _baked_geometry_reservation: baked_geometry_reservation,
             detail_billboards: mesh.detail_billboards.clone(),
             detail_billboard_lines,
+            detail_model_wires,
             sky3d,
             sky3d_error,
             reference_lines,
@@ -1947,6 +1959,7 @@ impl Renderer {
             || mesh.baked_faces.is_some()
             || !mesh.detail_parts.is_empty()
             || !mesh.detail_billboards.is_empty()
+            || !mesh.detail_model_wire_ranges.is_empty()
         {
             return Err(
                 "Water refraction requires one authored pool top without baked surfaces or compiled details".into(),
@@ -2618,6 +2631,14 @@ impl Renderer {
                 .write_buffer(&self.overlay, 0, bytemuck::cast_slice(&overlay));
         }
 
+        if options.surface == SurfaceView::Wireframe
+            && let Some(wires) = &scene.detail_model_wires
+            && let Some((buffer, _)) = &scene.wire_lines
+        {
+            let lines = wires.project(camera.position)?;
+            ctx.queue
+                .write_buffer(buffer, wires.byte_offset(), bytemuck::cast_slice(&lines));
+        }
         if options.surface == SurfaceView::Wireframe
             && let Some(buffer) = &scene.detail_billboard_lines
         {

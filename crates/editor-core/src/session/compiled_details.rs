@@ -711,7 +711,7 @@ impl Session {
             "source_association":null,
             "bounds":ready.geometry.as_ref().and_then(|mesh|mesh.detail_parts.iter().find(|part|part.ordinal==ordinal)).map(|part|part.bounds.map(|point|point.to_array())),
             "in_working_region":ready.geometry.as_ref().and_then(|mesh|mesh.detail_parts.iter().find(|part|part.ordinal==ordinal)).map(|part|self.working_region_bounds_visible(Some(part.bounds))),
-            "bounds_policy":if prop.kind==1 && prop.orientation!=0 {"conservative_camera_rotation_envelope"}else{"posed_geometry"}
+            "bounds_policy":if matches!(prop.kind, 0 | 1) && prop.orientation!=0 {"conservative_camera_rotation_envelope"}else{"posed_geometry"}
         })).collect::<Vec<_>>()).unwrap_or_default();
         let status = if ready.is_some() && !state.current {
             "stale"
@@ -736,7 +736,7 @@ impl Session {
                 json!({"models":counts[0],"cards":counts[1],"cross":counts[2],"tri":counts[3]})}),
             "geometry":ready.and_then(|ready|ready.geometry.as_ref()).map(|mesh|json!({"vertices":mesh.vertices.len(),"indices":mesh.indices.len(),"wire_vertices":mesh.wire_lines.len()+mesh.detail_billboards.len()*8,"billboard_cards":mesh.detail_billboards.len(),"retained_bytes":mesh.compiled_detail_bytes()})),
             "preview_resources_bytes":ready.map(|ready|ready.asset_bytes),"notes":NOTES,
-            "view_policy":{"working_region":"whole_compiled_prop_bounds with draw distance and the effective camera-following box; camera-facing cards use a conservative rotation envelope","authored_editor_hiding":"independent; native records have no authored owner","authored_query_filter":"suppresses_layer_without_authored_object_identity","eligible_records":ready.and_then(|ready|ready.geometry.as_ref()).map(|mesh|mesh.detail_parts.len()),"region_records":ready.and_then(|ready|ready.geometry.as_ref()).map(|mesh|mesh.detail_parts.iter().filter(|part|self.working_region_bounds_visible(Some(part.bounds))).count())},
+            "view_policy":{"working_region":"whole_compiled_prop_bounds with draw distance and the effective camera-following box; camera-facing models and cards use a conservative rotation envelope","authored_editor_hiding":"independent; native records have no authored owner","authored_query_filter":"suppresses_layer_without_authored_object_identity","eligible_records":ready.and_then(|ready|ready.geometry.as_ref()).map(|mesh|mesh.detail_parts.len()),"region_records":ready.and_then(|ready|ready.geometry.as_ref()).map(|mesh|mesh.detail_parts.iter().filter(|part|self.working_region_bounds_visible(Some(part.bounds))).count())},
             "limits":{"bsp_bytes":baked_build::MAX_BSP_BYTES,"decoded_bsp_bytes":baked_build::MAX_BSP_BYTES,"rows":MAX_ROWS,"props":source_formats::bsp::MAX_DETAIL_PROPS,"geometry_bytes":render::compiled_details::MAX_BYTES,"preview_source_bytes":assets::MAX_ASSET_BYTES,"model_asset_bytes":assets::MAX_ASSET_BYTES,"texture_payload_bytes":assets::MAX_ASSET_BYTES,"metadata_bytes":MAX_METADATA_BYTES,"active_workers":1}});
         let observed = self.detail_current(&Control::default())?;
         if observed.build["status"] == "unavailable" {

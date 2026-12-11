@@ -2,6 +2,9 @@ use std::ffi::CStr;
 use std::io;
 
 use bytemuck::{Pod, Zeroable};
+use glam::DVec3;
+
+use crate::mdl::ModelHeader;
 
 use super::{Bsp, GameLump, Leaf, RgbExp32, invalid};
 
@@ -51,6 +54,61 @@ impl Default for DetailProp {
             scale: 1.0,
             ..Self::zeroed()
         }
+    }
+}
+
+impl DetailProp {
+    pub fn camera_facing_model_bounds(
+        &self,
+        header: ModelHeader,
+        mesh: [[f32; 3]; 2],
+        coordinate_limit: f64,
+    ) -> io::Result<[DVec3; 2]> {
+        if self.kind != 0 || !matches!(self.orientation, 1 | 2) {
+            return Err(invalid("expected a camera-facing detail model"));
+        }
+        let origin = DVec3::from_array(self.origin.map(f64::from));
+        let mut low = DVec3::splat(f64::INFINITY);
+        let mut high = DVec3::splat(f64::NEG_INFINITY);
+        for bounds in [
+            mesh,
+            [header.hull_mins, header.hull_maxs],
+            [header.render_mins, header.render_maxs],
+        ] {
+            let [min, max] = bounds.map(|point| DVec3::from_array(point.map(f64::from)));
+            if !min.is_finite() || !max.is_finite() || !min.cmple(max).all() {
+                return Err(invalid("detail model local bounds are invalid"));
+            }
+            low = low.min(min);
+            high = high.max(max);
+        }
+        let extents = low.abs().max(high.abs());
+        let [low, high] = if self.orientation == 1 {
+            let radius = DVec3::splat(extents.length());
+            [-radius, radius]
+        } else {
+            let radius = extents.x.hypot(extents.y);
+            let yaw_min = DVec3::new(-radius, -radius, low.z);
+            let yaw_max = DVec3::new(radius, radius, high.z);
+            // A coincident horizontal eye direction gives pitch 90 and yaw 0.
+            [
+                yaw_min.min(DVec3::new(low.z, low.y, -high.x)),
+                yaw_max.max(DVec3::new(high.z, high.y, -low.x)),
+            ]
+        };
+        let margin = DVec3::splat(1.0 / 32.0);
+        let bounds = [origin + low - margin, origin + high + margin];
+        if !origin.is_finite()
+            || !coordinate_limit.is_finite()
+            || bounds
+                .iter()
+                .any(|point| !point.is_finite() || point.abs().max_element() > coordinate_limit)
+        {
+            return Err(invalid(
+                "camera-facing detail model bounds exceed finite Source coordinates",
+            ));
+        }
+        Ok(bounds)
     }
 }
 

@@ -5,7 +5,8 @@ use source_formats::{
     vmf::Entity,
 };
 
-use super::scatter::{number, value};
+use super::entity_orientation;
+use super::scatter::{number, orientation, value};
 use super::shapes::Shape;
 use crate::map::MAX_COMPILE_COORD;
 
@@ -43,11 +44,7 @@ fn vector<const N: usize>(raw: &str, name: &str) -> Result<[f32; N], String> {
 
 impl Definition {
     pub fn parse(nodes: &[Node]) -> Result<Self, String> {
-        let orientation = number(nodes, "detailOrientation", 0.0, 0.0, 2.0)?;
-        if orientation.fract() != 0.0 {
-            return Err("Detail dictionary detailOrientation must be an integer within 0–2".into());
-        }
-        let orientation = orientation as u8;
+        let orientation = orientation(nodes)?;
         let random_scale = number(nodes, "spriterandomscale", 0.0, 0.0, 1.0)?;
         let sway = number(nodes, "sway", 0.0, 0.0, 1.0)?;
         let shape = Shape::parse(nodes)?;
@@ -156,15 +153,7 @@ pub(super) fn explicit(entity: &Entity, prop: &mut DetailProp) -> Result<DetailS
     {
         return Err("Explicit detail sprite texture rectangle must fit its positive logical atlas size with width and height at least one texel".into());
     }
-    let orientation = entity
-        .properties
-        .get("detailOrientation")
-        .unwrap_or("0")
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite() && (0.0..=2.0).contains(value) && value.fract() == 0.0)
-        .ok_or("Explicit detail sprite detailOrientation must be an integer within 0–2")?
-        as u8;
+    let orientation = entity_orientation(entity, "Explicit detail sprite")?;
     if shape.is_some() && orientation != 0 {
         return Err("Detail sprite shapes require detailOrientation=0".into());
     }

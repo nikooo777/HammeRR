@@ -2,6 +2,7 @@ use std::{collections::BTreeSet, io};
 
 use glam::{DQuat, DVec3};
 use source_formats::{
+    bsp::DetailProp,
     gamefs::{GameFs, asset_relative},
     mdl::{MAX_MODEL_BYTES, ModelHeader},
     model::Model,
@@ -193,7 +194,18 @@ impl ModelBounds {
             * 0.5
     }
 
-    pub(super) fn check_transform(&self, origin: DVec3, rotation: DQuat) -> Result<(), String> {
+    pub(super) fn check_transform(
+        &self,
+        prop: &DetailProp,
+        origin: DVec3,
+        rotation: DQuat,
+    ) -> Result<(), String> {
+        if prop.orientation != 0 {
+            return prop
+                .camera_facing_model_bounds(self.header, self.mesh, MAX_COMPILE_COORD)
+                .map(|_| ())
+                .map_err(|error| error.to_string());
+        }
         static_props::bounds(self.header, origin, rotation)?;
         for corner in 0..8 {
             let local = DVec3::from_array(std::array::from_fn(|axis| {

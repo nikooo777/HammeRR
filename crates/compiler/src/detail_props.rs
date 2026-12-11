@@ -84,7 +84,6 @@ fn record(entity: &Entity) -> Result<DetailProp, String> {
         ("body", 0.0),
         ("modelscale", 1.0),
         ("scale", 1.0),
-        ("detailOrientation", 0.0),
         ("renderamt", 255.0),
         ("rendermode", 0.0),
         ("renderfx", 0.0),
@@ -96,7 +95,7 @@ fn record(entity: &Entity) -> Result<DetailProp, String> {
         ("fademaxdist", 0.0),
         ("fadescale", 1.0),
     ] {
-        if sprite && matches!(key, "detailOrientation" | "scale" | "sway") {
+        if sprite && matches!(key, "scale" | "sway") {
             continue;
         }
         if let Some(raw) = entity.properties.get(key) {
@@ -125,13 +124,34 @@ fn record(entity: &Entity) -> Result<DetailProp, String> {
         return Err("Detail prop origin must fit finite Source coordinates".into());
     }
     let angles = static_props::angles(entity)?;
+    let orientation = if sprite {
+        0
+    } else {
+        entity_orientation(entity, "Detail model")?
+    };
     let origin = origin.as_vec3();
     let angles = angles.as_vec3();
     Ok(DetailProp {
         origin: origin.to_array(),
         angles: angles.to_array(),
+        orientation,
         ..Default::default()
     })
+}
+
+fn checked_orientation(value: f64) -> Option<u8> {
+    ((0.0..=2.0).contains(&value) && value.fract() == 0.0).then_some(value as u8)
+}
+
+fn entity_orientation(entity: &Entity, source: &str) -> Result<u8, String> {
+    entity
+        .properties
+        .get("detailOrientation")
+        .unwrap_or("0")
+        .parse::<f64>()
+        .ok()
+        .and_then(checked_orientation)
+        .ok_or_else(|| format!("{source} detailOrientation must be an integer within 0–2"))
 }
 
 struct Pending {
@@ -237,7 +257,7 @@ impl<'a> Builder<'a> {
         }
         let radians = angles.map(f64::to_radians);
         let rotation = DQuat::from_euler(EulerRot::ZYX, radians.y, radians.x, radians.z);
-        bounds.check_transform(origin, rotation)?;
+        bounds.check_transform(&prop, origin, rotation)?;
         prop.model = model;
         self.add_record(prop, leaf_point, lighting_origin, lighting_tint, control)
     }

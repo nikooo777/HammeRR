@@ -142,6 +142,11 @@ impl Asset {
             return Err("Particle refraction requires the root collection".into());
         }
         for (collection, appearance) in collections.iter_mut().zip(assignments) {
+            let atlas = appearances[appearance]
+                .sprite_card
+                .as_ref()
+                .and_then(|card| card.animated_atlas.as_ref());
+            collection.simulation.bind_sequence_lifetimes(atlas)?;
             collection.appearance = appearance;
         }
         let mut bytes = size_of::<Self>()
@@ -149,7 +154,10 @@ impl Asset {
             + appearances.capacity() * size_of::<Appearance>();
         bytes += collections
             .iter()
-            .map(|collection| collection.simulation.material().len())
+            .map(|collection| {
+                collection.simulation.material().len()
+                    + collection.simulation.retained_sequence_bytes()
+            })
             .sum::<usize>();
         for appearance in &appearances {
             bytes += texture_bytes(appearance)?;
@@ -857,6 +865,9 @@ impl Emitter {
                         ),
                         Vec3::Z,
                     )
+                } else if particle.yaw != 0.0 {
+                    let (sine, cosine) = particle.yaw.sin_cos();
+                    (camera.right() * cosine + forward * sine, camera.up())
                 } else {
                     (camera.right(), camera.up())
                 };
@@ -913,7 +924,7 @@ struct Collection {
     samples: Vec<Sample>,
     mins: Vec3,
     maxs: Vec3,
-    animation_rate: Option<f32>,
+    animation_rate: Option<simulation::SpriteRate>,
     billboard: bool,
 }
 
@@ -965,7 +976,7 @@ impl Collection {
 
 fn sprite_card_frames(
     card: &appearance::SpriteCard,
-    rate: Option<f32>,
+    rate: Option<simulation::SpriteRate>,
     particle: &Sample,
 ) -> Result<SheetFramePair, String> {
     if let Some(atlas) = &card.static_atlas {
@@ -989,10 +1000,12 @@ fn sprite_card_frames(
     match (sheet, rate) {
         (Some(sheet), Some(rate)) => {
             let sample_count = f32::from(PARTICLE_SHEET_SAMPLE_COUNT);
-            let mut age_scale = rate * sample_count;
-            if card.kind == CardKind::VerticalSplash {
-                age_scale /= f32::from(sheet.frame_count());
-            }
+            let age_scale = match rate {
+                simulation::SpriteRate::CyclesPerSecond(rate) => rate * sample_count,
+                simulation::SpriteRate::FramesPerSecond(rate) => {
+                    rate * sample_count / f32::from(sheet.frame_count())
+                }
+            };
             let age = particle.age * age_scale;
             if !age.is_finite() || age < 0.0 {
                 return Err("SpriteCard frame sampling requires a finite nonnegative age".into());

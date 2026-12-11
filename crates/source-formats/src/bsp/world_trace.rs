@@ -12,7 +12,7 @@ use super::{
 };
 
 mod terrain;
-use terrain::FlatDisplacement;
+use terrain::RegularDisplacement;
 
 pub(super) const MASK_OPAQUE: i32 = contents::SOLID | contents::MOVEABLE | contents::OPAQUE;
 const DIST_EPSILON: f32 = 1.0 / 32.0;
@@ -61,7 +61,7 @@ struct Bounds {
 struct DisplacementBounds {
     bounds: Bounds,
     no_ray: bool,
-    flat: Option<FlatDisplacement>,
+    regular: Option<RegularDisplacement>,
 }
 
 #[derive(Clone, Copy)]
@@ -277,8 +277,8 @@ impl WorldOpaqueTrace {
             + self
                 .displacement_bounds
                 .iter()
-                .filter_map(|displacement| displacement.flat.as_ref())
-                .map(FlatDisplacement::retained_bytes)
+                .filter_map(|displacement| displacement.regular.as_ref())
+                .map(RegularDisplacement::retained_bytes)
                 .sum::<usize>()
             + self.sky_texinfos.as_deref().map_or(0, size_of_val)
     }
@@ -364,7 +364,7 @@ impl WorldOpaqueTrace {
             if bounds.ray_interval(start, delta, 1.0, drift).is_some() {
                 crossed.push(DisplacementCandidate {
                     displacement,
-                    status: if displacement.flat.is_some() {
+                    status: if displacement.regular.is_some() {
                         DisplacementStatus::Unvisited
                     } else {
                         DisplacementStatus::Unsupported
@@ -480,11 +480,11 @@ impl WorldOpaqueTrace {
                     if terrain.status != DisplacementStatus::Unvisited {
                         continue;
                     }
-                    let flat = terrain.displacement.flat.as_ref().unwrap();
-                    if !flat.linked_to(leaf_index) {
+                    let regular = terrain.displacement.regular.as_ref().unwrap();
+                    if !regular.linked_to(leaf_index) {
                         continue;
                     }
-                    let Some(fraction) = flat.proven_hit(segment, remaining)? else {
+                    let Some(fraction) = regular.proven_hit(segment, remaining)? else {
                         terrain.status = DisplacementStatus::Unsupported;
                         continue;
                     };
@@ -1219,7 +1219,7 @@ fn opaque_displacement_bounds(
             }
             expand_bounds(&mut offset_min, &mut offset_max, offset);
         }
-        let flat = if let Some(vertices) = active_vertices {
+        let regular = if let Some(vertices) = active_vertices {
             let data = Displacements {
                 infos: vec![DisplacementInfo {
                     vertex_start: 0,
@@ -1228,7 +1228,7 @@ fn opaque_displacement_bounds(
                 vertices,
                 triangles: Vec::new(),
             };
-            FlatDisplacement::prepare(&data, quad, tree, &mut link_work, checkpoint)?
+            RegularDisplacement::prepare(&data, quad, tree, &mut link_work, checkpoint)?
         } else {
             None
         };
@@ -1251,7 +1251,7 @@ fn opaque_displacement_bounds(
                 }),
             },
             no_ray,
-            flat,
+            regular,
         });
     }
     Ok(bounds.into_boxed_slice())

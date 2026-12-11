@@ -5,6 +5,7 @@ use glam::{DAffine3, DMat3, DQuat, DVec3, Vec3};
 use super::{
     bones, invalid,
     reader::{Reader, Table},
+    vvd,
 };
 use crate::mdl::ModelHeader;
 
@@ -13,12 +14,10 @@ const BONE_BYTES: usize = 216;
 const SEQUENCE_BYTES: usize = 212;
 const ANIMATION_BYTES: usize = 100;
 const EVENT_BYTES: usize = 80;
-const VVD_HEADER_BYTES: usize = 64;
-const VVD_VERTEX_BYTES: usize = 48;
 const MAX_SEQUENCES: usize = 256;
 const MAX_ANIMATIONS: usize = 256;
 pub const MAX_RIGID_ANIMATION_FRAMES: usize = 4096;
-const MAX_RIGID_BONES: usize = 8;
+const MAX_RIGID_BONES: usize = 16;
 const MAX_RIGID_BONE_FRAMES: usize = 16_384;
 const MAX_EVENTS: usize = 32;
 const MAX_VERTICES: usize = 16_384;
@@ -66,9 +65,9 @@ impl RigidAnimation {
         if bones.len == 0 || bones.start < MDL_HEADER_BYTES {
             return Err(invalid("Rigid animation needs a bounded bone table"));
         }
-        for index in 0..bones.len {
-            validate_bone(&reader, bones.at(index)?, index)?;
-        }
+        let parents = (0..bones.len)
+            .map(|index| validate_bone(&reader, bones.at(index)?, index))
+            .collect::<io::Result<Vec<_>>>()?;
         let reference = bones::reference(&reader)?;
         for skinning in &reference.skinning {
             if !skinning.matrix3.abs_diff_eq(DMat3::IDENTITY, 0.001)
@@ -91,7 +90,7 @@ impl RigidAnimation {
                 "Rigid animation exceeds its total bone frame limit",
             ));
         }
-        let bones = bone_tracks(&reader, &bones, start, frames, &reference.poses)?;
+        let bones = bone_tracks(&reader, &bones, start, frames, &reference.poses, &parents)?;
         let looping = cycle_flags == LOOPING;
         if looping
             && bones
@@ -111,7 +110,7 @@ impl RigidAnimation {
                 "Rigid animation needs at least one translating bone",
             ));
         }
-        let vertex_bones = rigid_vertices(vvd, header.checksum, bones.len())?;
+        let vertex_bones = vvd::rigid_bones(vvd, header.checksum, MAX_VERTICES, bones.len())?;
         Ok(Self {
             bones,
             vertex_bones,
@@ -147,15 +146,18 @@ impl RigidBone {
     }
 }
 
-fn validate_bone(reader: &Reader<'_>, base: usize, index: usize) -> io::Result<()> {
-    let expected_parent = if index == 0 { -1 } else { 0 };
-    if reader.int(base + 4)? != expected_parent
-        || reader.int(base + 160)? & 0x1f != 0
+fn validate_bone(reader: &Reader<'_>, base: usize, index: usize) -> io::Result<Option<usize>> {
+    let parent = match reader.int(base + 4)? {
+        -1 => None,
+        parent if parent >= 0 && (parent as usize) < index => Some(parent as usize),
+        _ => return Err(invalid("Rigid animation requires parent-first bone order")),
+    };
+    if reader.int(base + 160)? & 0x1f != 0
         || reader.int(base + 164)? != 0
         || reader.int(base + 168)? != 0
     {
         return Err(invalid(
-            "Rigid animation needs an ordinary root bone and optional direct child bones",
+            "Rigid animation requires ordinary nonprocedural bones",
         ));
     }
     for offset in (8..32).step_by(4) {
@@ -163,7 +165,7 @@ fn validate_bone(reader: &Reader<'_>, base: usize, index: usize) -> io::Result<(
             return Err(invalid("Rigid animation does not support bone controllers"));
         }
     }
-    Ok(())
+    Ok(parent)
 }
 
 fn sequence(reader: &Reader<'_>, name: &str, bones: usize) -> io::Result<usize> {
@@ -272,9 +274,10 @@ fn bone_tracks(
     mut track: usize,
     frames: usize,
     reference: &[DAffine3],
+    parents: &[Option<usize>],
 ) -> io::Result<Box<[RigidBone]>> {
     let mut decoded = Vec::<RigidBone>::with_capacity(bones.len);
-    for (index, &reference) in reference.iter().enumerate() {
+    for (index, (&reference, &parent)) in reference.iter().zip(parents).enumerate() {
         let next = reader.short(track + 2)? as i16;
         let last = index + 1 == bones.len;
         if usize::from(reader.byte(track)?) != index || (last && next != 0) || (!last && next < 4) {
@@ -287,10 +290,9 @@ fn bone_tracks(
         } else {
             track + next as usize
         };
-        let (reference_local, parent) = match decoded.first() {
-            Some(root) => (root.reference.inverse() * reference, Some(root)),
-            None => (reference, None),
-        };
+        let parent = parent.map(|index| &decoded[index]);
+        let reference_local =
+            parent.map_or(reference, |parent| parent.reference.inverse() * reference);
         let (mut start, mut translations) = bone_track(
             reader,
             bones.at(index)?,
@@ -435,41 +437,4 @@ fn decode_channels(
         }
     }
     Ok(())
-}
-
-fn rigid_vertices(data: &[u8], checksum: i32, bones: usize) -> io::Result<Box<[u8]>> {
-    let reader = Reader::new(data, VVD_HEADER_BYTES)?;
-    if reader.bytes(0, 4)? != b"IDSV" || reader.int(4)? != 4 || reader.int(8)? != checksum {
-        return Err(invalid(
-            "Rigid animation VVD magic, version or checksum does not match",
-        ));
-    }
-    let count = reader.count(16, MAX_VERTICES)?;
-    let start = reader.count(56, data.len())?;
-    if count == 0 || start < VVD_HEADER_BYTES {
-        return Err(invalid(
-            "Rigid animation needs a bounded VVD root vertex stream",
-        ));
-    }
-    if bones > 1 && reader.int(48)? != 0 {
-        return Err(invalid(
-            "Multi-bone rigid animation needs VVD vertices in root LOD order",
-        ));
-    }
-    reader.bytes(start, count * VVD_VERTEX_BYTES)?;
-    let mut vertex_bones = Vec::with_capacity(count);
-    for index in 0..count {
-        let vertex = start + index * VVD_VERTEX_BYTES;
-        let bone = reader.byte(vertex + 12)?;
-        if reader.byte(vertex + 15)? != 1
-            || usize::from(bone) >= bones
-            || reader.float(vertex)? != 1.0
-        {
-            return Err(invalid(
-                "Rigid animation vertices need one unit bone weight",
-            ));
-        }
-        vertex_bones.push(bone);
-    }
-    Ok(vertex_bones.into_boxed_slice())
 }

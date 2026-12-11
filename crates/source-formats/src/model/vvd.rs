@@ -22,6 +22,51 @@ pub fn parse(
     preview_tangents: bool,
 ) -> io::Result<Vertices> {
     let reader = Reader::new(data, HEADER_BYTES)?;
+    let (lods, counts) = vertex_counts(&reader, checksum, MAX_VERTICES)?;
+    let count = counts[0];
+    let start = reader.count(56, data.len())?;
+    reader.bytes(start, count * VERTEX_BYTES)?;
+    let fixups = reader.table(0, 48, 52, FIXUP_BYTES, MAX_VERTICES)?;
+    budget.array::<usize>(count)?;
+    budget.array::<Vertex>(count)?;
+    budget.charge(0, fixups.len)?;
+    let order = fixed_vertex_order(&reader, &fixups, lods, count, budget)?;
+    let mut vertices = Vec::with_capacity(count);
+    for (work, &index) in order.iter().enumerate() {
+        budget.checkpoint(work)?;
+        let offset = start + index * VERTEX_BYTES;
+        let position = reader.vector(offset + 16)?;
+        if position.iter().any(|value| value.abs() > 65536.0) {
+            return Err(invalid("model vertices must fit ±65536 units"));
+        }
+        let normal = reader.vector(offset + 28)?;
+        let (position, normal) = match reference {
+            Some(transforms) => {
+                super::bones::vertex(&reader, offset, transforms, position, normal)?
+            }
+            None => (position, normal),
+        };
+        vertices.push(Vertex {
+            position,
+            normal,
+            uv: [reader.float(offset + 40)?, reader.float(offset + 44)?],
+        });
+    }
+    let tangents =
+        preview_tangents.then(|| read_tangents(&reader, start, &fixups, &order, reference));
+    Ok(Vertices {
+        vertices,
+        lods,
+        counts,
+        tangents,
+    })
+}
+
+fn vertex_counts(
+    reader: &Reader<'_>,
+    checksum: i32,
+    limit: usize,
+) -> io::Result<(usize, [usize; super::MAX_LODS])> {
     if reader.bytes(0, 4)? != b"IDSV" || reader.int(4)? != 4 || reader.int(8)? != checksum {
         return Err(invalid(
             "VVD magic, version or model checksum does not match",
@@ -31,26 +76,30 @@ pub fn parse(
     if lods == 0 {
         return Err(invalid("VVD requires at least one LOD"));
     }
-    let count = reader.count(16, MAX_VERTICES)?;
+    let count = reader.count(16, limit)?;
     if count == 0 {
         return Err(invalid("VVD has no vertices"));
     }
     let mut previous = count;
     let mut counts = [0; super::MAX_LODS];
     for (lod, count) in counts[..lods].iter_mut().enumerate() {
-        let value = reader.count(16 + lod * 4, MAX_VERTICES)?;
+        let value = reader.count(16 + lod * 4, limit)?;
         if value > previous {
             return Err(invalid("VVD LOD vertex counts must decrease"));
         }
         previous = value;
         *count = value;
     }
-    let start = reader.count(56, data.len())?;
-    reader.bytes(start, count * VERTEX_BYTES)?;
-    let fixups = reader.table(0, 48, 52, FIXUP_BYTES, MAX_VERTICES)?;
-    budget.array::<usize>(count)?;
-    budget.array::<Vertex>(count)?;
-    budget.charge(0, fixups.len)?;
+    Ok((lods, counts))
+}
+
+fn fixed_vertex_order(
+    reader: &Reader<'_>,
+    fixups: &Table,
+    lods: usize,
+    count: usize,
+    budget: &mut Budget<'_>,
+) -> io::Result<Vec<usize>> {
     let mut order = Vec::with_capacity(count);
     let mut fixed_counts = [0usize; super::MAX_LODS];
     if fixups.len == 0 {
@@ -94,35 +143,42 @@ pub fn parse(
             }
         }
     }
-    let mut vertices = Vec::with_capacity(count);
-    for (work, &index) in order.iter().enumerate() {
-        budget.checkpoint(work)?;
-        let offset = start + index * VERTEX_BYTES;
-        let position = reader.vector(offset + 16)?;
-        if position.iter().any(|value| value.abs() > 65536.0) {
-            return Err(invalid("model vertices must fit ±65536 units"));
-        }
-        let normal = reader.vector(offset + 28)?;
-        let (position, normal) = match reference {
-            Some(transforms) => {
-                super::bones::vertex(&reader, offset, transforms, position, normal)?
-            }
-            None => (position, normal),
-        };
-        vertices.push(Vertex {
-            position,
-            normal,
-            uv: [reader.float(offset + 40)?, reader.float(offset + 44)?],
-        });
+    Ok(order)
+}
+
+pub(super) fn rigid_bones(
+    data: &[u8],
+    checksum: i32,
+    limit: usize,
+    bones: usize,
+) -> io::Result<Box<[u8]>> {
+    let reader = Reader::new(data, HEADER_BYTES)?;
+    let (lods, counts) = vertex_counts(&reader, checksum, limit)?;
+    let count = counts[0];
+    let start = reader.count(56, data.len())?;
+    if start < HEADER_BYTES {
+        return Err(invalid(
+            "Rigid animation needs a bounded VVD root vertex stream",
+        ));
     }
-    let tangents =
-        preview_tangents.then(|| read_tangents(&reader, start, &fixups, &order, reference));
-    Ok(Vertices {
-        vertices,
-        lods,
-        counts,
-        tangents,
-    })
+    reader.bytes(start, count * VERTEX_BYTES)?;
+    let fixups = reader.table(0, 48, 52, FIXUP_BYTES, limit)?;
+    let order = fixed_vertex_order(&reader, &fixups, lods, count, &mut Budget::ordinary())?;
+    let mut vertex_bones = Vec::with_capacity(count);
+    for index in order {
+        let vertex = start + index * VERTEX_BYTES;
+        let bone = reader.byte(vertex + 12)?;
+        if reader.byte(vertex + 15)? != 1
+            || usize::from(bone) >= bones
+            || reader.float(vertex)? != 1.0
+        {
+            return Err(invalid(
+                "Rigid animation vertices need one unit bone weight",
+            ));
+        }
+        vertex_bones.push(bone);
+    }
+    Ok(vertex_bones.into_boxed_slice())
 }
 
 fn tangent_start(reader: &Reader<'_>, vertex_start: usize, count: usize) -> io::Result<usize> {

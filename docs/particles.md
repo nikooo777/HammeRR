@@ -158,20 +158,23 @@ source samples once. In-game triggers and dynamic lights are unavailable.
 - Up to 64 compatible whole entities per captured choice. Apply rechecks the current manifest and PCF definition before writing any entity.
 - Preview up to 16 visible sources. Other supported water effects include `water_trail_medium_b`, `water_splash_01_surface4`, `water_splash_02_surface4`, `water_splash_02_froth` and `water_splash_leakypipe_silo_froth2`.
 - `fire_medium_burst` and `fire_small_02` use animated, camera-facing sprites. `fire_small_02` includes its `fire_small_flameouts` child. Fire fades near opaque surfaces and is hidden behind them. These effects require GPU support for reading scene depth.
-- `blood_impact_synth_01_dust` and `smoke_small_01b` use the original smoke
-  atlas. They fade near the camera and opaque surfaces.
+- `blood_impact_synth_01_dust`, `smoke_small_01b` and `smoke_medium_01` use
+  the original smoke atlas. They fade near the camera and opaque surfaces.
+  Medium smoke uses box emission, XYZ gravity and two ordered twist axes.
 - `blood_impact_green_01_droplets` and `blood_impact_green_02_droplets` use
-  animated and static sprites in one effect. Set **Pitch Yaw Roll (Y Z X)**
-  to `0 0 0` and keep the source fixed.
+  animated and static sprites in one effect. `blood_impact_yellow_01` uses
+  each sequence's length for its frame timing and lifetime. For these
+  effects, set **Pitch Yaw Roll (Y Z X)** to `0 0 0` and keep the source fixed.
 - `burning_gib_01b` previews its pull toward the emitter and its position oscillation.
 - Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use the default far plane or set `farz` above 7 units. Underwater fog is unavailable.
 - Visible 2D and 3D skies use far depth for soft fading. Solid surfaces still occlude particles.
 - Fixed parents need unique names. Preview supports up to 16 parents in a chain. A model parent must be visible and unscaled.
 - Rotators and tracktrains use a direct nodraw parent. They omit collision, network timing, acceleration and runtime I/O.
 - Model animation needs a direct named attachment, one embedded clip, unit
-  vertex weights and constant local bone rotations. Up to eight bones can
-  translate. A loop needs matching start and end poses. Nonlooping clips
-  stop at the first playback limit. Blended skeletal animation is unavailable.
+  vertex weights and constant local bone rotations. Up to 16 bones can
+  translate in parent-first chains. A loop needs matching start and end
+  poses. Nonlooping clips stop at the first playback limit. Blended skeletal
+  animation is unavailable.
 - The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state by default.
 - Preview supports compatible custom PCFs with authored sprite rates, fixed
   sequences, spread ember settings and child start delays. Up to five

@@ -30,6 +30,15 @@ const SMOKE_INITIALIZERS: [&str; 8] = [
     "Position Within Sphere Random",
     "Position Modify Offset Random",
 ];
+const BOX_SMOKE_INITIALIZERS: [&str; 7] = [
+    "Lifetime Random",
+    "Radius Random",
+    "Color Random",
+    "Sequence Random",
+    "Rotation Random",
+    "Alpha Random",
+    "Position Within Box Random",
+];
 
 const MAX_SEQUENCE: i32 = 63;
 const FADE_OUT_RANDOM_OFFSET: u32 = 3 * super::OPERATOR_RANDOM_STRIDE;
@@ -40,7 +49,7 @@ pub(super) struct Dust {
     sequence_max: u8,
     radial_speed: Bounds,
     dynamics: Dynamics,
-    gravity: f32,
+    gravity: [f32; 3],
     log_drag: f32,
 }
 
@@ -52,20 +61,42 @@ enum Dynamics {
 
 #[derive(Debug)]
 struct Smoke {
-    local_z: [f32; 2],
-    offset: WorldOffset,
+    spawn: SmokeSpawn,
     alpha: FadeAndDecay,
     color: [f32; 3],
     color_start: f32,
     color_scale: f32,
     roll_speed: f32,
-    twist: f32,
+    twist_z: Twist,
+    twist_x: Option<Twist>,
+}
+
+#[derive(Debug)]
+enum SmokeSpawn {
+    Sphere {
+        local_z: [f32; 2],
+        offset: WorldOffset,
+    },
+    Box(WorldOffset),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum TwistAxis {
+    Z,
+    X,
+}
+
+#[derive(Debug)]
+struct Twist {
+    axis: TwistAxis,
+    amount: f32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Dust,
     Smoke,
+    BoxSmoke,
 }
 
 impl Kind {
@@ -74,6 +105,8 @@ impl Kind {
             Some(Self::Dust)
         } else if has_initializer_order(program, &SMOKE_INITIALIZERS, &[]) {
             Some(Self::Smoke)
+        } else if has_initializer_order(program, &BOX_SMOKE_INITIALIZERS, &[]) {
+            Some(Self::BoxSmoke)
         } else {
             None
         }
@@ -83,6 +116,7 @@ impl Kind {
         match self {
             Self::Dust => (MIN_PADDING, WATER_MAX_PADDING),
             Self::Smoke => ([-32.0, -32.0, -10.0], [32.0, 32.0, 200.0]),
+            Self::BoxSmoke => (MIN_PADDING, [10.0, 10.0, 500.0]),
         }
     }
 
@@ -102,6 +136,9 @@ impl Kind {
         );
         validate_renderer(&renderer, 0, animation_rate, fit_lifetime, false)?;
         let emission = Emission::compile(program, None, false)?;
+        if self != Self::Dust && !matches!(emission, Emission::Continuous { duration: 0.0, .. }) {
+            return Err("Smoke particle preview requires continuous emission".into());
+        }
         let (lifetime, radius, sequence, rotation, color, alpha, position, offset) = match self {
             Self::Dust => {
                 if !matches!(emission, Emission::Instantaneous { count: 1 }) {
@@ -114,9 +151,6 @@ impl Kind {
                 )
             }
             Self::Smoke => {
-                if !matches!(emission, Emission::Continuous { duration: 0.0, .. }) {
-                    return Err("Smoke particle preview requires continuous emission".into());
-                }
                 let (
                     [
                         lifetime,
@@ -141,6 +175,13 @@ impl Kind {
                     Some(offset),
                 )
             }
+            Self::BoxSmoke => {
+                let ([lifetime, radius, color, sequence, rotation, alpha, position], []) =
+                    operators(program, "initializers", BOX_SMOKE_INITIALIZERS, [])?;
+                (
+                    lifetime, radius, sequence, rotation, color, alpha, position, None,
+                )
+            }
         };
         lifetime.validate(
             &["lifetime_min", "lifetime_max"],
@@ -148,9 +189,14 @@ impl Kind {
         )?;
         lifetime.require("lifetime_min")?;
         lifetime.require("lifetime_max")?;
+        let maximum_lifetime = if self == Self::BoxSmoke {
+            super::MAX_SECONDS
+        } else {
+            5.0
+        };
         let lifetime = Bounds::new(
-            lifetime.float("lifetime_min", 0.05..=5.0, 1.0)?,
-            lifetime.float("lifetime_max", 0.05..=5.0, 1.0)?,
+            lifetime.float("lifetime_min", 0.05..=maximum_lifetime, 1.0)?,
+            lifetime.float("lifetime_max", 0.05..=maximum_lifetime, 1.0)?,
             lifetime.label,
         )?;
         radius.validate(
@@ -159,11 +205,16 @@ impl Kind {
         )?;
         radius.require("radius_min")?;
         radius.require("radius_max")?;
-        let radius = Bounds::new(
-            radius.float("radius_min", 0.01..=64.0, 1.0)?,
-            radius.float("radius_max", 0.01..=64.0, 1.0)?,
-            radius.label,
-        )?;
+        let radius_min = radius.float("radius_min", 0.01..=64.0, 1.0)?;
+        let radius_max = radius.float("radius_max", 0.01..=64.0, 1.0)?;
+        let radius = if self == Self::BoxSmoke {
+            Bounds {
+                min: radius_min,
+                max: radius_max,
+            }
+        } else {
+            Bounds::new(radius_min, radius_max, radius.label)?
+        };
         sequence.validate(&["sequence_min", "sequence_max"], &[])?;
         sequence.require("sequence_min")?;
         sequence.require("sequence_max")?;
@@ -181,52 +232,23 @@ impl Kind {
         rotation.require("rotation_offset_max")?;
         let color = ColorRandom::compile(color, None)?;
         let alpha = alpha_bounds(alpha)?;
-        position.validate(
-            &[
-                "distance_min",
-                "distance_max",
-                "speed_min",
-                "speed_max",
-                "speed_in_local_coordinate_system_min",
-                "speed_in_local_coordinate_system_max",
-            ],
-            &[
-                ("control_point_number", Int(0)),
-                ("create in model", Int(0)),
-                ("bias in local system", Bool(false)),
-                ("distance_bias", Vector([1.0; 3])),
-                ("distance_bias_absolute_value", Vector([0.0; 3])),
-                (
-                    "randomly distribute to highest supplied control point",
-                    Bool(false),
-                ),
-                ("randomly distribution growth time", Float(0.0)),
-                ("speed_random_exponent", Float(1.0)),
-            ],
-        )?;
-        let distance = Bounds::new(
-            position.float("distance_min", 0.0..=32.0, 0.0)?,
-            position.float("distance_max", 0.0..=32.0, 0.0)?,
-            position.label,
-        )?;
-        let radial_speed = Bounds::new(
-            position.float("speed_min", 0.0..=128.0, 0.0)?,
-            position.float("speed_max", 0.0..=128.0, 0.0)?,
-            position.label,
-        )?;
-        let local_speed_range = if self == Self::Smoke {
-            -64.0..=64.0
+        let (distance, radial_speed, spawn) = if self == Self::BoxSmoke {
+            position.validate(&["min", "max"], &[("control point number", Int(0))])?;
+            let region = position_bounds(&position, "min", "max")?;
+            let zero = Bounds { min: 0.0, max: 0.0 };
+            (zero, zero, Some(SmokeSpawn::Box(region)))
         } else {
-            0.0..=0.0
+            let (distance, radial_speed, local_z) = sphere_spawn(position, self)?;
+            let spawn = offset
+                .map(|fields| -> Result<SmokeSpawn, String> {
+                    let offset = position_bounds(&fields, "offset min", "offset max")?;
+                    validate_world_offset(fields, offset.min, offset.max)?;
+                    Ok(SmokeSpawn::Sphere { local_z, offset })
+                })
+                .transpose()?;
+            (distance, radial_speed, spawn)
         };
-        let local_z = [
-            position.vertical(
-                "speed_in_local_coordinate_system_min",
-                local_speed_range.clone(),
-            )?,
-            position.vertical("speed_in_local_coordinate_system_max", local_speed_range)?,
-        ];
-        let (movement, scale, dynamics) = if let Some(offset) = offset {
+        let (movement, scale, dynamics) = if let Some(spawn) = spawn {
             let ([fade, movement, scale, roll, color], []) = operators(
                 program,
                 "operators",
@@ -239,11 +261,20 @@ impl Kind {
                 ],
                 [],
             )?;
-            let ([twist], []) = operators(program, "forces", ["twist around axis"], [])?;
+            let ([twist_z], [twist_x]) = operators(
+                program,
+                "forces",
+                ["twist around axis"],
+                ["twist around axis"],
+            )?;
+            let twist_z = Twist::compile(twist_z, TwistAxis::Z)?;
+            let twist_x = twist_x
+                .map(|fields| Twist::compile(fields, TwistAxis::X))
+                .transpose()?;
             (
                 movement,
                 scale,
-                Dynamics::Continuous(Smoke::compile(local_z, offset, fade, roll, color, twist)?),
+                Dynamics::Continuous(Smoke::compile(spawn, fade, roll, color, twist_z, twist_x)?),
             )
         } else {
             let ([movement, scale, decay, fade_out], []) = operators(
@@ -265,9 +296,32 @@ impl Kind {
             )
         };
         movement.validate(&["drag", "gravity"], &[("max constraint passes", Int(3))])?;
-        let gravity = movement.vertical("gravity", -128.0..=128.0)?;
+        let gravity = if self == Self::BoxSmoke {
+            match movement.values.get("gravity") {
+                None => [0.0; 3],
+                Some(Vector(gravity))
+                    if gravity.iter().all(|&value| {
+                        (-128.0..=128.0).contains(&value) && !value.is_subnormal()
+                    }) =>
+                {
+                    *gravity
+                }
+                _ => {
+                    return Err(
+                        "Smoke gravity requires finite XYZ components within 128 units".into(),
+                    );
+                }
+            }
+        } else {
+            [0.0, 0.0, movement.vertical("gravity", -128.0..=128.0)?]
+        };
         let drag = movement.float("drag", 0.0..=0.5, 0.0)?;
-        let radius_scale = super::RadiusScale::compile_water(scale, emission, radius.max, false)?;
+        let maximum_radius = radius.min.max(radius.max);
+        let radius_scale = if self == Self::BoxSmoke {
+            super::RadiusScale::compile(scale, maximum_radius, 1.0..=2.0, 16.0)?
+        } else {
+            super::RadiusScale::compile_water(scale, emission, maximum_radius, false)?
+        };
 
         Ok(Simulation {
             material,
@@ -305,8 +359,12 @@ impl Kind {
 
 impl Dust {
     fn kind(&self) -> Kind {
-        match self.dynamics {
+        match &self.dynamics {
             Dynamics::Instantaneous(_) => Kind::Dust,
+            Dynamics::Continuous(Smoke {
+                spawn: SmokeSpawn::Box(_),
+                ..
+            }) => Kind::BoxSmoke,
             Dynamics::Continuous(_) => Kind::Smoke,
         }
     }
@@ -318,16 +376,20 @@ impl Dust {
     pub(super) fn sprite_card_kind(&self) -> CardKind {
         match self.kind() {
             Kind::Dust => CardKind::Dust,
-            Kind::Smoke => CardKind::Smoke,
+            Kind::Smoke | Kind::BoxSmoke => CardKind::Smoke,
         }
     }
 
     pub(super) fn uses_launch_orientation(&self) -> bool {
-        matches!(&self.dynamics, Dynamics::Continuous(smoke) if smoke.local_z != [0.0; 2])
+        matches!(
+            &self.dynamics,
+            Dynamics::Continuous(Smoke { spawn: SmokeSpawn::Sphere { local_z, .. }, .. })
+                if *local_z != [0.0; 2]
+        )
     }
 
     pub(super) fn movement(&self) -> (f32, f32) {
-        (self.gravity, self.log_drag)
+        (self.gravity[2], self.log_drag)
     }
 
     pub(super) fn sequences(&self) -> RangeInclusive<u8> {
@@ -356,27 +418,40 @@ impl Dust {
         let initial_color =
             early_color.unwrap_or_else(|| simulation.sample_color_rgb(random, light));
         let alpha = simulation.alpha.at(random.next());
-        let (offset, direction) = random.sphere(simulation.distance, false, false, 1.0);
-        let radial_speed = if self.radial_speed.max > 0.0 {
-            self.radial_speed.at(random.next())
-        } else {
-            0.0
-        };
         let source = state.poses.source;
         let pose = source.at_birth(born, [step_start, state.time], state.scene_step);
-        let mut offset = pose.position - source.position + Vec3::from_array(offset);
-        let mut velocity = Vec3::from_array(direction) * radial_speed;
-        if let Some(smoke) = smoke {
-            random.skip(2);
-            let [first, last] = smoke.local_z;
-            velocity += pose.up * ((last - first) * random.next() + first);
-        }
-        let mut previous_offset = offset - velocity * state.previous_dt;
-        if let Some(smoke) = smoke {
-            let delta = Vec3::from_array(random.world_offset(smoke.offset.min, smoke.offset.max));
-            offset += delta;
-            previous_offset += delta;
-        }
+        let origin = pose.position - source.position;
+        let smoke_spawn = smoke.map(|smoke| &smoke.spawn);
+        let (offset, previous_offset) = if let Some(SmokeSpawn::Box(region)) = smoke_spawn {
+            let position = origin + Vec3::from_array(random.world_offset(region.min, region.max));
+            (position, position)
+        } else {
+            let (offset, direction) = random.sphere(simulation.distance, false, false, 1.0);
+            let radial_speed = if self.radial_speed.max > 0.0 {
+                self.radial_speed.at(random.next())
+            } else {
+                0.0
+            };
+            let mut offset = origin + Vec3::from_array(offset);
+            let mut velocity = Vec3::from_array(direction) * radial_speed;
+            if let Some(SmokeSpawn::Sphere { local_z, .. }) = smoke_spawn {
+                random.skip(2);
+                let [first, last] = *local_z;
+                velocity += pose.up * ((last - first) * random.next() + first);
+            }
+            let mut previous_offset = offset - velocity * state.previous_dt;
+            if let Some(SmokeSpawn::Sphere {
+                offset: world_offset,
+                ..
+            }) = smoke_spawn
+            {
+                let delta =
+                    Vec3::from_array(random.world_offset(world_offset.min, world_offset.max));
+                offset += delta;
+                previous_offset += delta;
+            }
+            (offset, previous_offset)
+        };
         let fade = match self.dynamics {
             Dynamics::Instantaneous(fade_out) => Some(Fade {
                 fade_in: 0.0,
@@ -431,7 +506,11 @@ impl Dust {
         let force_origin = source.at(state.scene_step[1]).position - source.position;
         for particle in &mut state.particles {
             let offset = Vec3::from_array(particle.sample.offset) - force_origin;
-            let acceleration = smoke.twist_acceleration(offset, self.gravity);
+            let mut acceleration = self.gravity;
+            smoke.twist_z.accumulate(offset, &mut acceleration);
+            if let Some(twist) = &smoke.twist_x {
+                twist.accumulate(offset, &mut acceleration);
+            }
             advance_position(particle, acceleration, dt_ratio, dt_squared, true);
             let life = particle.sample.age * native_math::reciprocal(particle.lifetime);
             if let Some(scale) = &simulation.radius_scale {
@@ -448,34 +527,93 @@ impl Dust {
     }
 }
 
+fn sphere_spawn(position: Fields<'_>, kind: Kind) -> Result<(Bounds, Bounds, [f32; 2]), String> {
+    position.validate(
+        &[
+            "distance_min",
+            "distance_max",
+            "speed_min",
+            "speed_max",
+            "speed_in_local_coordinate_system_min",
+            "speed_in_local_coordinate_system_max",
+        ],
+        &[
+            ("control_point_number", Int(0)),
+            ("create in model", Int(0)),
+            ("bias in local system", Bool(false)),
+            ("distance_bias", Vector([1.0; 3])),
+            ("distance_bias_absolute_value", Vector([0.0; 3])),
+            (
+                "randomly distribute to highest supplied control point",
+                Bool(false),
+            ),
+            ("randomly distribution growth time", Float(0.0)),
+            ("speed_random_exponent", Float(1.0)),
+        ],
+    )?;
+    let distance = Bounds::new(
+        position.float("distance_min", 0.0..=32.0, 0.0)?,
+        position.float("distance_max", 0.0..=32.0, 0.0)?,
+        position.label,
+    )?;
+    let radial_speed = Bounds::new(
+        position.float("speed_min", 0.0..=128.0, 0.0)?,
+        position.float("speed_max", 0.0..=128.0, 0.0)?,
+        position.label,
+    )?;
+    let local_speed_range = if kind == Kind::Smoke {
+        -64.0..=64.0
+    } else {
+        0.0..=0.0
+    };
+    let local_z = [
+        position.vertical(
+            "speed_in_local_coordinate_system_min",
+            local_speed_range.clone(),
+        )?,
+        position.vertical("speed_in_local_coordinate_system_max", local_speed_range)?,
+    ];
+    Ok((distance, radial_speed, local_z))
+}
+
+fn position_bounds(
+    fields: &Fields<'_>,
+    min_key: &str,
+    max_key: &str,
+) -> Result<WorldOffset, String> {
+    let (Some(Vector(min)), Some(Vector(max))) =
+        (fields.values.get(min_key), fields.values.get(max_key))
+    else {
+        return Err(format!(
+            "{} requires vectors for both endpoints",
+            fields.label
+        ));
+    };
+    if min
+        .iter()
+        .zip(max)
+        .any(|(&min, &max)| !(-128.0..=128.0).contains(&min) || !(min..=128.0).contains(&max))
+    {
+        return Err(format!(
+            "{} requires ordered components within 128 units",
+            fields.label
+        ));
+    }
+    Ok(WorldOffset {
+        min: *min,
+        max: *max,
+    })
+}
+
 impl Smoke {
     fn compile(
-        local_z: [f32; 2],
-        offset: Fields<'_>,
+        spawn: SmokeSpawn,
         fade: Fields<'_>,
         roll: Fields<'_>,
         color: Fields<'_>,
-        twist: Fields<'_>,
+        twist_z: Twist,
+        twist_x: Option<Twist>,
     ) -> Result<Self, String> {
-        let (Some(Vector(min)), Some(Vector(max))) = (
-            offset.values.get("offset min"),
-            offset.values.get("offset max"),
-        ) else {
-            return Err("Smoke world offset requires vectors for both endpoints".into());
-        };
-        if min
-            .iter()
-            .zip(max)
-            .any(|(&min, &max)| !(-128.0..=128.0).contains(&min) || !(min..=128.0).contains(&max))
-        {
-            return Err("Smoke world offset requires ordered components within 128 units".into());
-        }
-        let offset_bounds = WorldOffset {
-            min: *min,
-            max: *max,
-        };
-        validate_world_offset(offset, offset_bounds.min, offset_bounds.max)?;
-
         let alpha = FadeAndDecay::compile(fade)?;
 
         roll.validate(
@@ -501,25 +639,15 @@ impl Smoke {
         let color_end = color.float("fade_end_time", (color_start + 0.005)..=1.0, 1.0)?;
         let color = [*red, *green, *blue].map(|channel| f32::from(channel) * super::NORMALIZE_BYTE);
 
-        twist.validate(
-            &["amount of force"],
-            &[
-                ("twist axis", Vector([0.0, 0.0, 1.0])),
-                ("object local space axis 0/1", Bool(false)),
-            ],
-        )?;
-        twist.require("amount of force")?;
-        twist.require("twist axis")?;
-        let twist = twist.float("amount of force", -64.0..=64.0, 0.0)?;
         Ok(Self {
-            local_z,
-            offset: offset_bounds,
+            spawn,
             alpha,
             color,
             color_start,
             color_scale: 1.0 / (color_end - color_start),
             roll_speed,
-            twist,
+            twist_z,
+            twist_x,
         })
     }
 
@@ -531,31 +659,61 @@ impl Smoke {
             (self.color[channel] - initial) * t + initial
         }));
     }
+}
 
-    fn twist_acceleration(&self, offset: Vec3, gravity: f32) -> [f32; 3] {
+impl Twist {
+    fn compile(fields: Fields<'_>, axis: TwistAxis) -> Result<Self, String> {
+        let direction = match axis {
+            TwistAxis::Z => [0.0, 0.0, 1.0],
+            TwistAxis::X => [1.0, 0.0, 0.0],
+        };
+        fields.validate(
+            &["amount of force"],
+            &[
+                ("twist axis", Vector(direction)),
+                ("object local space axis 0/1", Bool(false)),
+            ],
+        )?;
+        fields.require("amount of force")?;
+        fields.require("twist axis")?;
+        Ok(Self {
+            axis,
+            amount: fields.float("amount of force", -64.0..=64.0, 0.0)?,
+        })
+    }
+
+    fn accumulate(&self, offset: Vec3, acceleration: &mut [f32; 3]) {
         let [x, y, z] = offset.to_array();
         let distance_squared = x * x + y * y + z * z;
         if distance_squared <= f32::EPSILON {
-            return [0.0, 0.0, gravity];
+            return;
         }
         let axis = native_math::inverse_sqrt_refined(1.0);
         let estimate = native_math::inverse_sqrt_estimate(distance_squared);
         let scale = estimate * 0.5 * (3.0 - distance_squared * estimate * estimate);
-        let angle_scale = 1.0 - axis * scale * z;
+        let angle_scale = match self.axis {
+            TwistAxis::Z => 1.0 - axis * scale * z,
+            TwistAxis::X => 1.0 - axis * x * scale,
+        };
         let x = x * scale * angle_scale;
         let y = y * scale * angle_scale;
         let z = angle_scale * scale * z;
         let weighted_length = y * y + x * x + z * z;
         if weighted_length <= f32::EPSILON {
-            return [0.0, 0.0, gravity];
+            return;
         }
         let estimate = native_math::inverse_sqrt_estimate(weighted_length);
         let scale = (3.0 - weighted_length * estimate * estimate) * estimate * 0.5;
-        [
-            (axis * y * scale) * self.twist,
-            (0.0 - axis * x * scale) * self.twist,
-            gravity,
-        ]
+        match self.axis {
+            TwistAxis::Z => {
+                acceleration[0] += (axis * y * scale) * self.amount;
+                acceleration[1] += (0.0 - axis * x * scale) * self.amount;
+            }
+            TwistAxis::X => {
+                acceleration[1] += (scale * z * axis) * self.amount;
+                acceleration[2] += (0.0 - y * scale * axis) * self.amount;
+            }
+        }
     }
 }
 
@@ -583,7 +741,7 @@ impl FadeAndDecay {
         )?;
         let alpha_in = Bounds {
             min: 0.0,
-            max: fade.float("end_fade_in_time", 0.01..=0.98, 0.5)?,
+            max: fade.float("end_fade_in_time", 0.0..=0.98, 0.5)?,
         };
         let alpha_out = Bounds {
             min: fade.float("start_fade_out_time", alpha_in.max..=0.99, 0.5)?,

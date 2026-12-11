@@ -48,8 +48,9 @@ initial patterns for standalone splashwake effects.
 See [particle tint and its limits](particles.md#use-compiled-light-for-particle-tint).
 
 A sun ray needs a clear path to a compiled sky surface. Rays respect terrain
-**Ray collision** and can hit the inside of a triangle on a regular, flat,
-axis-aligned power 2 or 3 grid. Rays that need unsupported terrain collision
+**Ray collision** and can hit the inside of a triangle on a regular,
+axis-aligned power 2 or 3 grid. An axis-aligned ray can also hit a single
+regular slope across one grid direction. Unsupported terrain intersections
 report an error. Gameplay light changes and native cache history are unavailable.
 
 ## Locate a baked prop sample

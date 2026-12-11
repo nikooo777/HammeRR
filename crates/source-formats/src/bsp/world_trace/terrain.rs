@@ -12,14 +12,20 @@ const POINT_TRIANGLE_ENDPOINT_TOLERANCE: f32 = 0.001;
 const TRIANGLE_WORK: usize = 16;
 const LEAF_LINK_QUEUE_CAPACITY: usize = 1024;
 
-pub(super) struct FlatDisplacement {
+pub(super) struct RegularDisplacement {
     positions: Box<[[f32; 3]]>,
     triangles: Box<[[u16; 3]]>,
     leaves: Box<[u16]>,
     bounds: Bounds,
+    projection: GridProjection,
 }
 
-impl FlatDisplacement {
+enum GridProjection {
+    Flat,
+    Sloped { ray_axes: u8 },
+}
+
+impl RegularDisplacement {
     pub(super) fn prepare(
         data: &Displacements,
         quad: [[f32; 3]; 4],
@@ -33,9 +39,9 @@ impl FlatDisplacement {
         else {
             return Ok(None);
         };
-        if !regular_axis_grid(&positions, data.infos[0].grid_size()?) {
+        let Some(projection) = regular_grid(&positions, data.infos[0].grid_size()?) else {
             return Ok(None);
-        }
+        };
         if !data
             .positions(0, quad)
             .is_ok_and(|display| display == positions)
@@ -71,6 +77,7 @@ impl FlatDisplacement {
             triangles,
             leaves,
             bounds,
+            projection,
         }))
     }
 
@@ -88,6 +95,19 @@ impl FlatDisplacement {
         remaining: &mut usize,
     ) -> io::Result<Option<f32>> {
         consume(remaining, 1)?;
+        if let GridProjection::Sloped { ray_axes } = self.projection {
+            // An axial ray preserves the facing sign of the native normalized plane.
+            let axes = segment
+                .delta
+                .iter()
+                .enumerate()
+                .fold(0_u8, |mask, (axis, &delta)| {
+                    mask | (u8::from(delta != 0.0) << axis)
+                });
+            if !axes.is_power_of_two() || axes & ray_axes == 0 {
+                return Ok(None);
+            }
+        }
         if matches!(
             self.bounds.brush_intersection(segment)?,
             BrushIntersection::Outside
@@ -126,37 +146,43 @@ impl FlatDisplacement {
     }
 }
 
-fn regular_axis_grid(positions: &[[f32; 3]], width: usize) -> bool {
-    let first = positions[0];
-    let across = positions[1];
-    let down = positions[width];
-    let Some(col_axis) = (0..3).find(|&axis| across[axis] != first[axis]) else {
-        return false;
-    };
-    let Some(row_axis) = (0..3).find(|&axis| down[axis] != first[axis]) else {
-        return false;
-    };
-    if row_axis == col_axis {
-        return false;
-    }
-    let col_step = f64::from(across[col_axis]) - f64::from(first[col_axis]);
-    let row_step = f64::from(down[row_axis]) - f64::from(first[row_axis]);
-    if col_step.abs() < 1.0 || row_step.abs() < 1.0 {
-        return false;
-    }
-    positions.iter().enumerate().all(|(index, position)| {
+fn regular_grid(positions: &[[f32; 3]], width: usize) -> Option<GridProjection> {
+    let first = positions[0].map(f64::from);
+    let col_step: [f64; 3] =
+        std::array::from_fn(|axis| f64::from(positions[1][axis]) - first[axis]);
+    let row_step: [f64; 3] =
+        std::array::from_fn(|axis| f64::from(positions[width][axis]) - first[axis]);
+    if !positions.iter().enumerate().all(|(index, position)| {
         position.iter().enumerate().all(|(axis, &value)| {
-            let origin = f64::from(first[axis]);
-            let expected = if axis == col_axis {
-                origin + col_step * (index % width) as f64
-            } else if axis == row_axis {
-                origin + row_step * (index / width) as f64
-            } else {
-                origin
-            };
+            let expected = first[axis]
+                + col_step[axis] * (index % width) as f64
+                + row_step[axis] * (index / width) as f64;
             value.abs() <= super::COORDINATE_LIMIT && f64::from(value) == expected
         })
-    })
+    }) {
+        return None;
+    }
+    let mut ray_axes = 0;
+    for height in 0..3 {
+        let a = (height + 1) % 3;
+        let b = (height + 2) % 3;
+        let axial = |col: usize, row: usize| {
+            col_step[col].abs() >= 1.0
+                && row_step[row].abs() >= 1.0
+                && col_step[row] == 0.0
+                && row_step[col] == 0.0
+        };
+        if !axial(a, b) && !axial(b, a) {
+            continue;
+        }
+        // Each triangle must span the same height interval as its native cell.
+        match (col_step[height] != 0.0, row_step[height] != 0.0) {
+            (false, false) => return Some(GridProjection::Flat),
+            (true, true) => {}
+            _ => ray_axes |= 1 << height,
+        }
+    }
+    (ray_axes != 0).then_some(GridProjection::Sloped { ray_axes })
 }
 
 fn linked_leaves(

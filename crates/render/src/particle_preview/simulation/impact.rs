@@ -1,16 +1,17 @@
 use std::ops::RangeInclusive;
 
 use source_formats::particle::Property::{Float, Int, Vector};
+use source_formats::vtf::ParticleAnimatedAtlas;
 
 use super::dust::FadeAndDecay;
 use super::{
     Bounds, ColorRandom, Emission, Fields, MAX_SPRITE_ANIMATION_RATE, Particle, Program, Random,
-    SIMD_LANES, Sample, Simulation, Timeline, advance_position, alpha_bounds,
+    SIMD_LANES, Sample, Simulation, SpriteRate, Timeline, advance_position, alpha_bounds,
     has_initializer_order, native_math, operators, quantize_color, validate_renderer,
     validate_sphere,
 };
 
-const INITIALIZERS: [&str; 7] = [
+const RANDOM_LIFETIME_INITIALIZERS: [&str; 7] = [
     "Position Within Sphere Random",
     "Sequence Random",
     "Rotation Random",
@@ -19,7 +20,18 @@ const INITIALIZERS: [&str; 7] = [
     "Radius Random",
     "Lifetime Random",
 ];
-const MOTION_OPERATORS: [&str; 2] = ["Movement Basic", "Alpha Fade and Decay"];
+const SEQUENCE_LIFETIME_INITIALIZERS: [&str; 8] = [
+    "Position Within Sphere Random",
+    "Color Random",
+    "Radius Random",
+    "Sequence Random",
+    "Rotation Random",
+    "Alpha Random",
+    "lifetime from sequence",
+    "Rotation Yaw Flip Random",
+];
+const MIN_SEQUENCE_FPS: f32 = 4.0;
+const MAX_SEQUENCE_FPS: f32 = 120.0;
 const MAX_IMPACT_PARTICLES: usize = 64;
 const MAX_SEQUENCE: i32 = 63;
 const MIN_BLOCK_BURST: usize = 16;
@@ -30,7 +42,8 @@ const RANDOM_SEED_FACTOR: u32 = 3_141_592_621;
 
 #[derive(Debug)]
 pub(super) struct Impact {
-    animation_rate: f32,
+    animation_rate: SpriteRate,
+    sequence_lifetime: Option<SequenceLifetime>,
     sequence_min: u8,
     sequence_max: u8,
     radial_speed: Bounds,
@@ -41,12 +54,32 @@ pub(super) struct Impact {
     fade: FadeAndDecay,
 }
 
-impl Impact {
-    pub(super) fn matches(program: &Program) -> bool {
-        has_initializer_order(program, &INITIALIZERS, &[])
+#[derive(Debug)]
+struct SequenceLifetime {
+    fps: f32,
+    yaw_flip_probability: f32,
+    seconds: Box<[f32]>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Kind {
+    RandomLifetime,
+    SequenceLifetime,
+}
+
+impl Kind {
+    pub(super) fn classify(program: &Program) -> Option<Self> {
+        if has_initializer_order(program, &RANDOM_LIFETIME_INITIALIZERS, &[]) {
+            Some(Self::RandomLifetime)
+        } else if has_initializer_order(program, &SEQUENCE_LIFETIME_INITIALIZERS, &[]) {
+            Some(Self::SequenceLifetime)
+        } else {
+            None
+        }
     }
 
     pub(super) fn compile(
+        self,
         program: &Program,
         renderer: Fields<'_>,
         material: String,
@@ -58,9 +91,15 @@ impl Impact {
                 "Impact droplet definition requires at most {MAX_IMPACT_PARTICLES} particles"
             ));
         }
-        let animation_rate =
-            renderer.float("animation rate", 0.0..=MAX_SPRITE_ANIMATION_RATE, 0.1)?;
-        validate_renderer(&renderer, 0, animation_rate, false, false)?;
+        let uses_sequence_lifetime = matches!(self, Self::SequenceLifetime);
+        let animation_rate = if uses_sequence_lifetime {
+            renderer.require("animation rate")?;
+            renderer.require("use animation rate as fps")?;
+            renderer.float("animation rate", MIN_SEQUENCE_FPS..=MAX_SEQUENCE_FPS, 30.0)?
+        } else {
+            renderer.float("animation rate", 0.0..=MAX_SPRITE_ANIMATION_RATE, 0.1)?
+        };
+        validate_renderer(&renderer, 0, animation_rate, false, uses_sequence_lifetime)?;
         let ([emitter], []) = operators(program, "emitters", ["emit_instantaneously"], [])?;
         emitter.validate(
             &["num_to_emit"],
@@ -75,8 +114,40 @@ impl Impact {
         emitter.require("num_to_emit")?;
         let count = emitter.integer("num_to_emit", 1..=capacity as i32, 1)? as usize;
 
-        let ([position, sequence, rotation, color, alpha, radius, lifetime], []) =
-            operators(program, "initializers", INITIALIZERS, [])?;
+        let (position, sequence, rotation, color, alpha, radius, lifetime, yaw_flip) = match self {
+            Self::RandomLifetime => {
+                let ([position, sequence, rotation, color, alpha, radius, lifetime], []) =
+                    operators(program, "initializers", RANDOM_LIFETIME_INITIALIZERS, [])?;
+                (
+                    position, sequence, rotation, color, alpha, radius, lifetime, None,
+                )
+            }
+            Self::SequenceLifetime => {
+                let (
+                    [
+                        position,
+                        color,
+                        radius,
+                        sequence,
+                        rotation,
+                        alpha,
+                        lifetime,
+                        yaw_flip,
+                    ],
+                    [],
+                ) = operators(program, "initializers", SEQUENCE_LIFETIME_INITIALIZERS, [])?;
+                (
+                    position,
+                    sequence,
+                    rotation,
+                    color,
+                    alpha,
+                    radius,
+                    lifetime,
+                    Some(yaw_flip),
+                )
+            }
+        };
         validate_sphere(&position, [1.0; 3], false)?;
         let zero = Bounds { min: 0.0, max: 0.0 };
         position.float("distance_min", 0.0..=0.0, 0.0)?;
@@ -128,20 +199,58 @@ impl Impact {
             &[("radius_random_exponent", Float(1.0))],
         )?;
         let radius = Bounds::new(
-            radius.float("radius_min", 0.01..=16.0, 1.0)?,
-            radius.float("radius_max", 0.01..=16.0, 1.0)?,
+            radius.float("radius_min", 0.01..=32.0, 1.0)?,
+            radius.float("radius_max", 0.01..=32.0, 1.0)?,
             radius.label,
         )?;
-        lifetime.validate(
-            &["lifetime_min", "lifetime_max"],
-            &[("lifetime_random_exponent", Float(1.0))],
-        )?;
-        let lifetime = Bounds::new(
-            lifetime.float("lifetime_min", 0.05..=5.0, 1.0)?,
-            lifetime.float("lifetime_max", 0.05..=5.0, 1.0)?,
-            lifetime.label,
-        )?;
-        let ([movement, fade], []) = operators(program, "operators", MOTION_OPERATORS, [])?;
+        let (lifetime, sequence_lifetime) = if let Some(yaw_flip) = yaw_flip {
+            lifetime.validate(&["frames per second"], &[])?;
+            lifetime.require("frames per second")?;
+            let fps = lifetime.float(
+                "frames per second",
+                MIN_SEQUENCE_FPS..=MAX_SEQUENCE_FPS,
+                30.0,
+            )?;
+            yaw_flip.validate(&["flip percentage"], &[])?;
+            yaw_flip.require("flip percentage")?;
+            let yaw_flip_probability = yaw_flip.float("flip percentage", 0.0..=1.0, 0.5)?;
+            (
+                zero,
+                Some(SequenceLifetime {
+                    fps,
+                    yaw_flip_probability,
+                    seconds: Box::default(),
+                }),
+            )
+        } else {
+            lifetime.validate(
+                &["lifetime_min", "lifetime_max"],
+                &[("lifetime_random_exponent", Float(1.0))],
+            )?;
+            let lifetime = Bounds::new(
+                lifetime.float("lifetime_min", 0.05..=5.0, 1.0)?,
+                lifetime.float("lifetime_max", 0.05..=5.0, 1.0)?,
+                lifetime.label,
+            )?;
+            (lifetime, None)
+        };
+        let (movement, fade) = if uses_sequence_lifetime {
+            let ([fade, movement], []) = operators(
+                program,
+                "operators",
+                ["Alpha Fade and Decay", "Movement Basic"],
+                [],
+            )?;
+            (movement, fade)
+        } else {
+            let ([movement, fade], []) = operators(
+                program,
+                "operators",
+                ["Movement Basic", "Alpha Fade and Decay"],
+                [],
+            )?;
+            (movement, fade)
+        };
         movement.validate(&["drag", "gravity"], &[("max constraint passes", Int(3))])?;
         let gravity = movement.vertical("gravity", -1024.0..=1024.0)?;
         let drag = movement.float("drag", 0.0..=0.5, 0.0)?;
@@ -169,8 +278,13 @@ impl Impact {
             spread: None,
             dust: None,
             bubble: None,
-            impact: Some(Self {
-                animation_rate,
+            impact: Some(Impact {
+                animation_rate: if uses_sequence_lifetime {
+                    SpriteRate::FramesPerSecond(animation_rate)
+                } else {
+                    SpriteRate::CyclesPerSecond(animation_rate)
+                },
+                sequence_lifetime,
                 sequence_min,
                 sequence_max,
                 radial_speed,
@@ -182,13 +296,43 @@ impl Impact {
             }),
         })
     }
+}
 
-    pub(super) fn animation_rate(&self) -> f32 {
+impl Impact {
+    pub(super) fn animation_rate(&self) -> SpriteRate {
         self.animation_rate
     }
 
     pub(super) fn sequences(&self) -> RangeInclusive<u8> {
         self.sequence_min..=self.sequence_max
+    }
+
+    pub(super) fn bind_sequence_lifetimes(
+        &mut self,
+        atlas: Option<&ParticleAnimatedAtlas>,
+    ) -> Result<(), String> {
+        let sequences = self.sequences();
+        let Some(lifetime) = &mut self.sequence_lifetime else {
+            return Ok(());
+        };
+        let atlas = atlas.ok_or("Impact droplet lifetime requires a mounted particle sheet")?;
+        lifetime.seconds = sequences
+            .map(|sequence| {
+                atlas
+                    .sequence(sequence)
+                    .map(|sheet| f32::from(sheet.frame_count()) / lifetime.fps)
+                    .ok_or_else(|| {
+                        format!("Impact droplet sheet has no lifetime for sequence {sequence}")
+                    })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(())
+    }
+
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.sequence_lifetime
+            .as_ref()
+            .map_or(0, |lifetime| size_of_val(lifetime.seconds.as_ref()))
     }
 
     pub(super) fn step(
@@ -199,6 +343,10 @@ impl Impact {
     ) -> Result<(), String> {
         if state.spawned == 0 {
             self.spawn(simulation, state)?;
+        }
+        let fade_first = self.sequence_lifetime.is_some();
+        if fade_first {
+            self.fade_and_decay(state);
         }
         let dt_ratio = (dt / state.previous_dt) * (dt * 29.999998 * self.log_drag).exp();
         let dt_squared = dt * dt;
@@ -212,6 +360,13 @@ impl Impact {
             );
         }
         state.previous_dt = dt;
+        if !fade_first {
+            self.fade_and_decay(state);
+        }
+        Ok(())
+    }
+
+    fn fade_and_decay(&self, state: &mut Timeline<'_>) {
         let time = state.time;
         state.particles.retain_mut(|particle| {
             particle.sample.age = time - particle.born;
@@ -221,7 +376,6 @@ impl Impact {
             self.fade.apply(particle);
             true
         });
-        Ok(())
     }
 
     fn spawn(&self, simulation: &Simulation, state: &mut Timeline<'_>) -> Result<(), String> {
@@ -271,65 +425,55 @@ impl Impact {
         )?;
 
         // Native initialization runs one operator over the full burst before the next operator.
-        let span = f32::from(self.sequence_max - self.sequence_min);
-        let first_sequence = f32::from(self.sequence_min);
-        for block in blocks.as_chunks_mut::<SIMD_LANES>().0 {
-            for (particle, fraction) in block.iter_mut().zip(block_random.next()) {
-                particle.sample.sequence = (first_sequence + span * fraction) as u8;
+        let mut births = InitializerDraws {
+            blocks,
+            tail,
+            block_random,
+            scalar_random,
+        };
+        let apply_color = |particle: &mut Particle, fraction| {
+            particle.initial_color = color.sample(fraction, [1.0; 3]);
+            particle.sample.color = quantize_color(particle.initial_color);
+        };
+        let apply_radius = |particle: &mut Particle, fraction| {
+            particle.initial_radius = simulation.radius.at(fraction);
+            particle.sample.radius = particle.initial_radius;
+        };
+        let uses_sequence_lifetime = self.sequence_lifetime.is_some();
+        if uses_sequence_lifetime {
+            births.fill(apply_color);
+            births.fill(apply_radius);
+        }
+        births.sequence(self.sequence_min, self.sequence_max);
+        births.fill(|particle, fraction| {
+            particle.sample.rotation = fraction * std::f32::consts::TAU;
+        });
+        if !uses_sequence_lifetime {
+            births.fill(apply_color);
+        }
+        births.fill(|particle, fraction| {
+            particle.initial_alpha = simulation.alpha.at(fraction);
+            particle.sample.alpha = particle.initial_alpha;
+        });
+        if let Some(lifetime) = &self.sequence_lifetime {
+            for particle in births.blocks.iter_mut().chain(&mut *births.tail) {
+                let index = usize::from(particle.sample.sequence - self.sequence_min);
+                particle.lifetime = *lifetime
+                    .seconds
+                    .get(index)
+                    .ok_or("Impact droplet sheet lifetime is missing")?;
             }
-        }
-        for particle in &mut *tail {
-            particle.sample.sequence =
-                self.sequence_min + ((span + 1.0) * scalar_random.next()) as u8;
-        }
-        for_particles(
-            blocks,
-            tail,
-            &mut block_random,
-            scalar_random,
-            |particle, fraction| {
-                particle.sample.rotation = fraction * std::f32::consts::TAU;
-            },
-        );
-        for_particles(
-            blocks,
-            tail,
-            &mut block_random,
-            scalar_random,
-            |particle, fraction| {
-                particle.initial_color = color.sample(fraction, [1.0; 3]);
-                particle.sample.color = quantize_color(particle.initial_color);
-            },
-        );
-        for_particles(
-            blocks,
-            tail,
-            &mut block_random,
-            scalar_random,
-            |particle, fraction| {
-                particle.initial_alpha = simulation.alpha.at(fraction);
-                particle.sample.alpha = particle.initial_alpha;
-            },
-        );
-        for_particles(
-            blocks,
-            tail,
-            &mut block_random,
-            scalar_random,
-            |particle, fraction| {
-                particle.initial_radius = simulation.radius.at(fraction);
-                particle.sample.radius = particle.initial_radius;
-            },
-        );
-        for_particles(
-            blocks,
-            tail,
-            &mut block_random,
-            scalar_random,
-            |particle, fraction| {
+            for particle in births.blocks.iter_mut().chain(&mut *births.tail) {
+                if births.scalar_random.next() < lifetime.yaw_flip_probability {
+                    particle.sample.yaw += std::f32::consts::PI;
+                }
+            }
+        } else {
+            births.fill(apply_radius);
+            births.fill(|particle, fraction| {
                 particle.lifetime = simulation.lifetime.at(fraction);
-            },
-        );
+            });
+        }
         state.spawned = count as u32;
         Ok(())
     }
@@ -400,20 +544,36 @@ fn horizontal_and_vertical_speed(position: &Fields<'_>, key: &str) -> Result<[f3
     }
 }
 
-fn for_particles(
-    blocks: &mut [Particle],
-    tail: &mut [Particle],
-    block_random: &mut BlockRandom,
-    scalar_random: &mut Random,
-    mut apply: impl FnMut(&mut Particle, f32),
-) {
-    for block in blocks.as_chunks_mut::<SIMD_LANES>().0 {
-        for (particle, fraction) in block.iter_mut().zip(block_random.next()) {
-            apply(particle, fraction);
+struct InitializerDraws<'a> {
+    blocks: &'a mut [Particle],
+    tail: &'a mut [Particle],
+    block_random: BlockRandom,
+    scalar_random: &'a mut Random,
+}
+
+impl InitializerDraws<'_> {
+    fn fill(&mut self, mut apply: impl FnMut(&mut Particle, f32)) {
+        for block in self.blocks.as_chunks_mut::<SIMD_LANES>().0 {
+            for (particle, fraction) in block.iter_mut().zip(self.block_random.next()) {
+                apply(particle, fraction);
+            }
+        }
+        for particle in &mut *self.tail {
+            apply(particle, self.scalar_random.next());
         }
     }
-    for particle in tail {
-        apply(particle, scalar_random.next());
+
+    fn sequence(&mut self, min: u8, max: u8) {
+        let span = f32::from(max - min);
+        let first = f32::from(min);
+        for block in self.blocks.as_chunks_mut::<SIMD_LANES>().0 {
+            for (particle, fraction) in block.iter_mut().zip(self.block_random.next()) {
+                particle.sample.sequence = (first + span * fraction) as u8;
+            }
+        }
+        for particle in &mut *self.tail {
+            particle.sample.sequence = min + ((span + 1.0) * self.scalar_random.next()) as u8;
+        }
     }
 }
 

@@ -5,7 +5,7 @@ use glam::Vec3;
 use source_formats::gamefs::asset_relative;
 use source_formats::particle::{Operator, Program, Property};
 use source_formats::vmt::material_path;
-use source_formats::vtf::PARTICLE_SHEET_SAMPLE_COUNT;
+use source_formats::vtf::{PARTICLE_SHEET_SAMPLE_COUNT, ParticleAnimatedAtlas};
 
 use super::appearance::CardKind;
 use super::{SampleError, SourcePoses, TimelineTint};
@@ -146,6 +146,12 @@ struct Fire {
     local_z_speed: Bounds,
     gravity: f32,
     log_drag: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum SpriteRate {
+    CyclesPerSecond(f32),
+    FramesPerSecond(f32),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -305,10 +311,10 @@ impl Simulation {
         let is_spread = spread::Spread::matches(program);
         let puff = dust::Kind::classify(program);
         let is_bubble = bubble::Bubble::matches(program);
-        let is_impact = impact::Impact::matches(program);
+        let impact = impact::Kind::classify(program);
         let sprite = match (splash, renderer.values.get("orientation_type")) {
             (None, Some(Int(0))) if is_spread => Some(SpriteProfile::Embers),
-            (None, Some(Int(0))) if puff.is_some() || is_bubble || is_impact => None,
+            (None, Some(Int(0))) if puff.is_some() || is_bubble || impact.is_some() => None,
             (None, Some(Int(0))) => Some(SpriteProfile::compile(program)?),
             (None, Some(Int(2))) | (Some(_), _) => None,
             _ => return Err("Particle preview has an unsupported sprite orientation".into()),
@@ -402,7 +408,9 @@ impl Simulation {
                 && !(matches!(
                     group.as_str(),
                     "emitters" | "initializers" | "operators" | "renderers"
-                ) || (is_gib || is_embers || puff == Some(dust::Kind::Smoke))
+                ) || (is_gib
+                    || is_embers
+                    || matches!(puff, Some(dust::Kind::Smoke | dust::Kind::BoxSmoke)))
                     && group == "forces"
                     || is_bubble && group == "constraints")
             {
@@ -446,8 +454,8 @@ impl Simulation {
                 max_draw_distance * max_draw_distance,
             );
         }
-        if is_impact {
-            return impact::Impact::compile(
+        if let Some(kind) = impact {
+            return kind.compile(
                 program,
                 renderer,
                 material,
@@ -845,19 +853,38 @@ impl Simulation {
         self.max_draw_distance_squared
     }
 
-    fn sprite_card_animation(&self) -> Option<(u8, f32)> {
+    fn sprite_card_animation(&self) -> Option<(u8, SpriteRate)> {
         if let Some(splash::Splash::Vertical { animation_rate, .. }) = self.splash {
-            return Some((0, animation_rate));
+            return Some((0, SpriteRate::FramesPerSecond(animation_rate)));
         }
         let animation = self.fire.as_ref()?.animation?;
-        Some((animation.sequence, animation.rate))
+        Some((
+            animation.sequence,
+            SpriteRate::CyclesPerSecond(animation.rate),
+        ))
     }
 
-    pub(super) fn sprite_card_animation_rate(&self) -> Option<f32> {
+    pub(super) fn sprite_card_animation_rate(&self) -> Option<SpriteRate> {
         self.impact
             .as_ref()
             .map(impact::Impact::animation_rate)
             .or_else(|| self.sprite_card_animation().map(|(_, rate)| rate))
+    }
+
+    pub(super) fn bind_sequence_lifetimes(
+        &mut self,
+        atlas: Option<&ParticleAnimatedAtlas>,
+    ) -> Result<(), String> {
+        if let Some(impact) = &mut self.impact {
+            impact.bind_sequence_lifetimes(atlas)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn retained_sequence_bytes(&self) -> usize {
+        self.impact
+            .as_ref()
+            .map_or(0, impact::Impact::retained_bytes)
     }
 
     pub(super) fn sprite_card_sequences(&self) -> Option<RangeInclusive<u8>> {

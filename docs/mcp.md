@@ -692,7 +692,8 @@ positive `speed` and `target` naming the first of 2–64 linked `path_track`
 points in straight travel order. Align the pivot to the first point plus
 `height`. Bind `parentname` as for a rotator.
 
-The stock green impact droplets require a fixed source with `angles: "0 0 0"`.
+The stock green and yellow impact droplets require a fixed source with
+`angles: "0 0 0"`.
 
 Use `set_baked_surfaces` with `action: "prepare"` and
 `compiled_particle_lighting: true`, then `action: "show"` with the token.

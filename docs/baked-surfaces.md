@@ -44,7 +44,8 @@ labelled **Legacy EV (inactive)**; the note shows the active Scene exposure.
 
 Supported effects take tint from indexed probes, point lights, spotlights,
 native surface emitters and visible sun. **Map-start styles** use the map's
-initial patterns for standalone splashwake and water droplet effects.
+initial patterns for standalone splashwake, water droplets and fixed
+`water_splash_02_continuous` sources.
 See [particle tint and its limits](particles.md#use-compiled-light-for-particle-tint).
 
 A sun ray needs a clear path to a compiled sky surface. Rays respect terrain

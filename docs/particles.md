@@ -101,6 +101,9 @@ pose. In CS:S, the target's transmission also depends on player visibility.
 For a loop, use `models/props_combine/combinethumper002.mdl` with `idle` and
 the `hammer` attachment. The loop repeats every 2.83 seconds.
 
+For a rotating nozzle, use `models/props_lab/airlockscanner.mdl` with
+`spray` and the `spray_attachment_M` attachment.
+
 Object picking follows the displayed model. Placement, snapping and selection
 bounds use the authored pose.
 
@@ -153,9 +156,10 @@ source moves 32 units. Each particle keeps its birth tint.
 See [Baked surfaces](baked-surfaces.md#tint-particles).
 
 **Map-start styles** also work at a fixed splashwake or droplet source.
-The preview reads the initial patterns and honors lights that start off.
-It samples the 10 Hz pattern when tint refreshes. A fixed source samples
-once. In-game triggers and dynamic lights are unavailable.
+The preview reads the initial patterns at 10 Hz and honors lights that
+start off. A fixed source samples once. In a fixed `water_splash_02_continuous`
+effect, a branch can also use its parent's sampled tint for new particles.
+In-game triggers and dynamic lights are unavailable.
 
 ## Limits
 
@@ -175,11 +179,11 @@ once. In-game triggers and dynamic lights are unavailable.
 - Fixed parents need unique names. Preview supports up to 16 parents in a chain. A model parent must be visible and unscaled.
 - Rotators and tracktrains use a direct nodraw parent. Tracktrains use fixed
   speed. Collision, network timing and runtime I/O are unavailable.
-- Model animation needs a direct named attachment, one embedded clip, unit
-  vertex weights and constant local bone rotations. Up to 16 bones can
-  translate in parent-first chains. A loop needs matching start and end
-  poses. Nonlooping clips stop at the first playback limit. Blended skeletal
-  animation is unavailable.
+- Model animation needs a direct named attachment, one embedded clip and one
+  bone per vertex. Up to 16 bones can translate in parent-first chains.
+  A nonlooping clip can rotate leaf bones through its first playback.
+  A loop needs constant local rotations and matching start and end poses.
+  Rotating ancestors, multiweight skinning and clip blends are unavailable.
 - The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state by default.
 - Preview supports compatible custom PCFs with authored sprite rates, fixed
   sequences, spread ember settings and child start delays. Up to five

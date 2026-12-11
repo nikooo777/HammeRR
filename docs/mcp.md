@@ -669,8 +669,10 @@ For a fixed rigid model parent, use a unique `prop_dynamic` or
 `prop_dynamic_override` name, or `name,attachment` for a named attachment.
 For a rigid animated `prop_dynamic_override`, set `DefaultAnim` and bind
 `parentname` as `name,attachment`. Enable `authored_models` and seek within
-the clip. Supported looping clips repeat. Pass the same `particle_preview`
-and `particle_time` to `pick_at_pixel` to use the displayed pose.
+the clip. Supported looping clips repeat. The stock airlock scanner's
+`spray` clip can rotate its leaf attachments. Pass the same
+`particle_preview` and `particle_time` to `pick_at_pixel` to use the displayed
+pose.
 For `env_embers_tiny`, `env_embers_small`, `env_embers_medium` or
 `env_embers_large`, set `cpoint1` to a unique `info_target` with `spawnflags: "1"`
 to add a fixed spawn point.
@@ -712,7 +714,9 @@ For standalone splashwake and water droplet effects, pass
 `authored_particle_styles: true` on Prepare with `particle_lighting_only: true`.
 Leave `style_gains: []` on Lighting. Tint uses initial compiled light patterns
 at the first emission and refreshes after 32 units of source motion. Each
-particle keeps its birth tint.
+particle keeps its birth tint. Fixed `water_splash_02_continuous` trees can
+also use map-start styles. Branches can inherit tint from their immediate
+parent.
 
 The refractive water trail and splash rings can share a Legacy or HDR view
 with fire and embers.

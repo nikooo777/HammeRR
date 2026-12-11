@@ -3,7 +3,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use glam::{DVec3, Quat, Vec3};
+use glam::{DQuat, DVec3, Quat, Vec3};
 use map_core::checks::SOURCE_COORDINATE_LIMIT;
 use source_formats::bsp::{AuthoredLightStyles, LightingKind, PointLighting};
 use source_formats::gamefs::GameFs;
@@ -192,17 +192,31 @@ impl Asset {
             .any(|collection| collection.simulation.uses_lighting_tint())
     }
 
-    fn supports_timeline_tint(&self) -> bool {
-        let [collection] = self.collections.as_slice() else {
-            return false;
-        };
+    fn supports_timeline_tint(&self, fixed_authored: bool) -> bool {
+        match self.collections.as_slice() {
+            [collection] => self.supports_continuous_water_tint(collection, false),
+            [root, children @ ..] if fixed_authored => {
+                self.appearances[root.appearance].refractive
+                    && !root.simulation.uses_lighting_tint()
+                    && children
+                        .iter()
+                        .all(|child| self.supports_continuous_water_tint(child, true))
+            }
+            _ => false,
+        }
+    }
+
+    fn supports_continuous_water_tint(&self, collection: &CollectionAsset, vertical: bool) -> bool {
         let appearance = &self.appearances[collection.appearance];
-        let supported = match appearance.sprite_card.as_ref().map(|card| card.kind) {
+        let compatible = match appearance.sprite_card.as_ref().map(|card| card.kind) {
             None => collection.simulation.supports_timeline_tint(),
             Some(CardKind::Droplet) => collection.simulation.has_continuous_color_tint(),
+            Some(CardKind::VerticalSplash) if vertical => {
+                collection.simulation.has_continuous_color_tint()
+            }
             _ => false,
         };
-        supported && !appearance.refractive && appearance.blend == crate::icons::Blend::Alpha
+        compatible && !appearance.refractive && appearance.blend == crate::icons::Blend::Alpha
     }
 
     fn validate_control_points(&self, points: &[ControlPoint]) -> Result<(), String> {
@@ -351,6 +365,13 @@ pub struct ModelMotion {
     duration: f32,
     offsets: Arc<[Vec3]>,
     looping: bool,
+    rotation: Option<ModelRotation>,
+}
+
+#[derive(Debug, Clone)]
+struct ModelRotation {
+    pivot: DVec3,
+    samples: Arc<[DQuat]>,
 }
 
 impl Motion {
@@ -432,12 +453,39 @@ impl ModelMotion {
             duration,
             offsets: offsets.into(),
             looping,
+            rotation: None,
         })
     }
 
-    pub fn displacement(&self, seconds: f32) -> Result<Vec3, String> {
+    pub fn with_rotation(mut self, pivot: DVec3, samples: Vec<DQuat>) -> Result<Self, String> {
+        if self.looping
+            || !pivot.is_finite()
+            || pivot.abs().max_element() > SOURCE_COORDINATE_LIMIT
+            || samples.len() != self.offsets.len()
+            || samples[0] != DQuat::IDENTITY
+            || samples
+                .iter()
+                .any(|sample| !sample.is_finite() || !sample.is_normalized())
+            || samples
+                .windows(2)
+                .any(|pair| pair[0].dot(pair[1]).abs() < 0.001)
+        {
+            return Err("Particle model rotation needs a bounded first-playback pose track".into());
+        }
+        self.rotation = Some(ModelRotation {
+            pivot,
+            samples: samples.into(),
+        });
+        Ok(self)
+    }
+
+    pub fn has_rotation(&self) -> bool {
+        self.rotation.is_some()
+    }
+
+    pub fn displacement_and_rotation(&self, seconds: f32) -> Result<(Vec3, DQuat), String> {
         self.validate_time(seconds)?;
-        Ok(self.offset_at(seconds))
+        Ok(self.sample_at(seconds))
     }
 
     fn validate_time(&self, seconds: f32) -> Result<(), String> {
@@ -456,9 +504,12 @@ impl ModelMotion {
 
     fn validate_path(&self, position: Vec3) -> Result<(), String> {
         let position = position.as_dvec3();
+        let (center, radius) = self.rotation.as_ref().map_or((position, 0.0), |rotation| {
+            (rotation.pivot, position.distance(rotation.pivot))
+        });
         if !position.is_finite()
             || self.offsets.iter().any(|offset| {
-                (position + offset.as_dvec3()).abs().max_element() > SOURCE_COORDINATE_LIMIT
+                (center + offset.as_dvec3()).abs().max_element() + radius > SOURCE_COORDINATE_LIMIT
             })
         {
             return Err("Particle model motion leaves Source map coordinates".into());
@@ -466,7 +517,7 @@ impl ModelMotion {
         Ok(())
     }
 
-    fn offset_at(&self, seconds: f32) -> Vec3 {
+    fn sample_at(&self, seconds: f32) -> (Vec3, DQuat) {
         const STUDIO_INTERPOLATION_THRESHOLD: f32 = 0.001;
         let last = self.offsets.len() - 1;
         let seconds = if self.looping {
@@ -475,15 +526,25 @@ impl ModelMotion {
             seconds
         };
         let frame = (seconds / self.duration) * last as f32;
-        let index = frame as usize;
-        if index >= last {
-            return self.offsets[last];
-        }
+        let index = (frame as usize).min(last);
+        let rotation = self
+            .rotation
+            .as_ref()
+            .map_or(DQuat::IDENTITY, |rotation| rotation.samples[index]);
         let fraction = frame.fract();
-        if fraction <= STUDIO_INTERPOLATION_THRESHOLD {
-            return self.offsets[index];
+        if index == last || fraction <= STUDIO_INTERPOLATION_THRESHOLD {
+            return (self.offsets[index], rotation);
         }
-        self.offsets[index].lerp(self.offsets[index + 1], fraction)
+        let offset = self.offsets[index].lerp(self.offsets[index + 1], fraction);
+        let rotation = self.rotation.as_ref().map_or(rotation, |track| {
+            let mut next = track.samples[index + 1];
+            if rotation.dot(next) < 0.0 {
+                next = -next;
+            }
+            let fraction = f64::from(fraction);
+            (rotation * (1.0 - fraction) + next * fraction).normalize()
+        });
+        (offset, rotation)
     }
 }
 
@@ -600,7 +661,20 @@ impl ControlPoint {
                 let fraction = ((seconds - START_DELAY) / track.duration).clamp(0.0, 1.0);
                 pose.position += track.displacement * fraction;
             }
-            Some(Motion::Model(model)) => pose.position += model.offset_at(seconds),
+            Some(Motion::Model(model)) => {
+                let (offset, orientation) = model.sample_at(seconds);
+                if let Some(rotation) = &model.rotation
+                    && orientation != DQuat::IDENTITY
+                {
+                    pose.position = (rotation.pivot
+                        + offset.as_dvec3()
+                        + orientation * (self.position.as_dvec3() - rotation.pivot))
+                        .as_vec3();
+                    pose.up = (orientation * self.up.as_dvec3()).as_vec3();
+                } else {
+                    pose.position += offset;
+                }
+            }
             None => {}
         }
         pose
@@ -677,14 +751,14 @@ enum TintStyles {
 impl TimelineTint {
     fn validate_source(&self, asset: &Asset, source: &ControlPoint) -> Result<(), String> {
         let authored = matches!(&self.styles, TintStyles::Authored(_));
-        if asset.supports_timeline_tint()
-            && (matches!(&source.motion, Some(Motion::Track(_)))
-                || authored && source.motion.is_none())
+        let fixed_authored = authored && source.motion.is_none();
+        if (fixed_authored || matches!(&source.motion, Some(Motion::Track(_))))
+            && asset.supports_timeline_tint(fixed_authored)
         {
             return Ok(());
         }
         Err(if authored {
-            "Authored compiled particle lighting requires a standalone splashwake or water droplet effect with a fixed source or a straight tracktrain"
+            "Authored compiled particle lighting requires a fixed water splash tree or a standalone splashwake or water droplet effect with a fixed source or a straight tracktrain"
         } else {
             "Moving compiled particle lighting requires a standalone splashwake or water droplet effect on a straight tracktrain"
         }
@@ -720,6 +794,17 @@ impl TimelineTint {
 
 #[derive(Clone, Copy)]
 struct TintRgb([u8; 3]);
+
+#[derive(Clone, Copy)]
+struct TintEvent {
+    scene_time: f32,
+    rgb: TintRgb,
+}
+
+struct TintInput<'a> {
+    lighting: &'a TimelineTint,
+    inherited: Option<TintEvent>,
+}
 
 impl TintRgb {
     const WHITE: Self = Self([255; 3]);
@@ -818,7 +903,8 @@ impl Emitter {
     ) -> Result<Vec<CollectionQuads<'_>>, SampleError> {
         self.validate_time(seconds)?;
         let mut count = 0;
-        let mut sampled = Vec::with_capacity(self.asset.collections.len());
+        let mut sampled: Vec<(Collection, usize)> =
+            Vec::with_capacity(self.asset.collections.len());
         let (tint, timeline_tint) = match &self.tint {
             Tint::Standalone => (TintRgb::WHITE, None),
             Tint::Compiled(rgb) => (TintRgb(*rgb), None),
@@ -827,6 +913,14 @@ impl Emitter {
         for collection in &self.asset.collections {
             let simulation = &collection.simulation;
             let seed = (u64::from(self.seed) - 1 + collection.seed_offset) % u64::from(u32::MAX);
+            let tint_input = timeline_tint
+                .filter(|_| simulation.uses_lighting_tint())
+                .map(|lighting| TintInput {
+                    lighting,
+                    inherited: collection
+                        .parent
+                        .and_then(|parent| sampled[parent].0.own_tint),
+                });
             let result = Collection::sample(
                 simulation,
                 collection.start,
@@ -837,7 +931,7 @@ impl Emitter {
                     named: &self.named[..simulation.named_points(self.named.len())],
                     tint,
                 },
-                timeline_tint,
+                tint_input,
                 remaining,
             )?;
             count += result.samples.len();
@@ -984,6 +1078,7 @@ impl Emitter {
 
 struct Collection {
     samples: Vec<Sample>,
+    own_tint: Option<TintEvent>,
     mins: Vec3,
     maxs: Vec3,
     animation_rate: Option<simulation::SpriteRate>,
@@ -997,12 +1092,12 @@ impl Collection {
         seconds: f32,
         seed: u32,
         poses: SourcePoses<'_>,
-        timeline_tint: Option<&TimelineTint>,
+        tint_input: Option<TintInput<'_>>,
         remaining: &mut usize,
     ) -> Result<Self, SampleError> {
         let origin = poses.source.position;
-        let (samples, active_steps) =
-            simulation.sample(start, seconds, seed, poses, timeline_tint, remaining)?;
+        let (samples, active_steps, own_tint) =
+            simulation.sample(start, seconds, seed, poses, tint_input, remaining)?;
         let animation_rate = simulation.sprite_card_animation_rate();
         let (mut mins, mut maxs) = samples
             .iter()
@@ -1028,6 +1123,7 @@ impl Collection {
         }
         Ok(Self {
             samples,
+            own_tint,
             mins,
             maxs,
             animation_rate,

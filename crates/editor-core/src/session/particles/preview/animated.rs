@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use glam::DAffine3;
+use glam::{DAffine3, DQuat, DVec3};
 use map_core::checks::SOURCE_COORDINATE_LIMIT;
 use render::{models::Instance, particle_preview::ModelMotion};
 use source_formats::{gamefs::GameFs, model::RigidAnimation, vmf::Entity};
@@ -89,12 +89,21 @@ impl Parent {
         let bounds = instance.rigid_preview_bone_bounds(clip.vertex_bones(), &bone_deltas)?;
         let mut motions = Vec::with_capacity(bounds.len());
         for (bone, bounds) in clip.bones().iter().zip(bounds) {
+            let pivot = instance.origin + instance.rotation * bone.initial_position();
+            let rotations = bone.rotation_deltas();
             let offsets = bone
                 .translations()
                 .iter()
                 .map(|&offset| (instance.rotation * offset).as_vec3())
                 .collect::<Vec<_>>();
             if let Some((low, high)) = bounds {
+                let (low, high) = if rotations.is_some() {
+                    let radius = (low - pivot).abs().max((high - pivot).abs()).length();
+                    let extent = DVec3::splat(radius);
+                    (pivot - extent, pivot + extent)
+                } else {
+                    (low, high)
+                };
                 for offset in &offsets {
                     let offset = offset.as_dvec3();
                     if [low + offset, high + offset].iter().any(|point| {
@@ -104,11 +113,20 @@ impl Parent {
                     }
                 }
             }
-            motions.push(ModelMotion::new(
-                clip.duration() as f32,
-                offsets,
-                clip.looping(),
-            )?);
+            let mut motion = ModelMotion::new(clip.duration() as f32, offsets, clip.looping())?;
+            if let Some(rotations) = rotations {
+                let basis = instance.rotation;
+                let inverse = basis.conjugate();
+                let samples = std::iter::once(DQuat::IDENTITY)
+                    .chain(
+                        rotations[1..]
+                            .iter()
+                            .map(|&sample| (basis * sample * inverse).normalize()),
+                    )
+                    .collect();
+                motion = motion.with_rotation(pivot, samples)?;
+            }
+            motions.push(motion);
         }
         let initial = instance.with_rigid_preview_pose(clip.vertex_bones(), bone_deltas.clone())?;
         Ok(Self {
@@ -127,10 +145,22 @@ impl Parent {
         let (frame, bone) =
             parent_attachment_frame(&self.initial, attachment, SOURCE_COORDINATE_LIMIT)?;
         checked_parent_offset(frame, child)?;
-        self.motions
+        let motion = self
+            .motions
             .get(bone)
-            .cloned()
-            .ok_or_else(|| "Animated parent attachment bone is unavailable".into())
+            .ok_or("Animated parent attachment bone is unavailable")?;
+        if motion.has_rotation()
+            && self
+                .initial
+                .asset
+                .model
+                .attachments
+                .iter()
+                .any(|point| point.name.eq_ignore_ascii_case(attachment) && point.world_aligned())
+        {
+            return Err("Rotating particle bindings need a bone-aligned model attachment".into());
+        }
+        Ok(motion.clone())
     }
 
     pub(super) fn at(&self, seconds: f32) -> Result<Instance, String> {
@@ -139,8 +169,24 @@ impl Parent {
         }
         let to_local = self.initial.rotation.conjugate();
         let mut bone_deltas = self.bone_deltas.clone();
-        for (delta, motion) in bone_deltas.iter_mut().zip(self.motions.iter()) {
-            delta.translation += to_local * motion.displacement(seconds)?.as_dvec3();
+        for ((delta, motion), bone) in bone_deltas
+            .iter_mut()
+            .zip(self.motions.iter())
+            .zip(self.clip.bones())
+        {
+            let (offset, rotation) = motion.displacement_and_rotation(seconds)?;
+            let offset = to_local * offset.as_dvec3();
+            if rotation == DQuat::IDENTITY {
+                delta.translation += offset;
+            } else {
+                let rotation = (to_local * rotation * self.initial.rotation).normalize();
+                let pivot = bone.initial_position();
+                let transform = DAffine3::from_rotation_translation(
+                    rotation,
+                    pivot + offset - rotation * pivot,
+                );
+                *delta = transform * *delta;
+            }
         }
         self.initial
             .with_rigid_preview_pose(self.clip.vertex_bones(), bone_deltas)

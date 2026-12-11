@@ -8,7 +8,7 @@ use source_formats::vmt::material_path;
 use source_formats::vtf::{PARTICLE_SHEET_SAMPLE_COUNT, ParticleAnimatedAtlas};
 
 use super::appearance::CardKind;
-use super::{SampleError, SourcePoses, TimelineTint};
+use super::{SampleError, SourcePoses, TintEvent, TintInput};
 
 mod bubble;
 mod dust;
@@ -1000,9 +1000,9 @@ impl Simulation {
         seconds: f32,
         seed: u32,
         poses: SourcePoses<'_>,
-        timeline_tint: Option<&TimelineTint>,
+        tint_input: Option<TintInput<'_>>,
         remaining: &mut usize,
-    ) -> Result<(Vec<Sample>, u32), SampleError> {
+    ) -> Result<(Vec<Sample>, u32, Option<TintEvent>), SampleError> {
         if !(0.0..=MAX_SECONDS).contains(&seconds) {
             return Err(format!(
                 "Particle preview time must be finite and within 0–{MAX_SECONDS} seconds"
@@ -1013,7 +1013,7 @@ impl Simulation {
         let remainder =
             (f64::from(seconds) - f64::from(steps) / f64::from(STEPS_PER_SECOND)) as f32;
         if start.frame > steps || (start.frame == steps && remainder < 1e-22) {
-            return Ok((Vec::new(), 0));
+            return Ok((Vec::new(), 0, None));
         }
         let mut state = Timeline {
             particles: Vec::new(),
@@ -1023,10 +1023,10 @@ impl Simulation {
                 query: 0,
             },
             poses,
-            tint_cache: timeline_tint.map(|lighting| TintCache {
-                lighting,
+            tint_cache: tint_input.map(|input| TintCache {
+                input,
                 remaining,
-                position: None,
+                own: None,
             }),
             emission: self.emission_for(poses.named.len()),
             time: start.local_time,
@@ -1057,6 +1057,9 @@ impl Simulation {
         Ok((
             particles,
             steps - start.frame + u32::from(remainder >= 1e-22),
+            state
+                .tint_cache
+                .and_then(|cache| cache.own.map(|own| own.event)),
         ))
     }
 
@@ -2108,9 +2111,15 @@ struct Timeline<'a> {
 }
 
 struct TintCache<'a> {
-    lighting: &'a TimelineTint,
+    input: TintInput<'a>,
     remaining: &'a mut usize,
-    position: Option<Vec3>,
+    own: Option<TintSample>,
+}
+
+#[derive(Clone, Copy)]
+struct TintSample {
+    position: Vec3,
+    event: TintEvent,
 }
 
 impl Timeline<'_> {
@@ -2120,16 +2129,28 @@ impl Timeline<'_> {
         };
         // Color Random samples CP0 at the end of the current simulation step.
         let scene_time = self.scene_step[1];
-        let position = self.poses.source.at(scene_time).position;
-        if cache
-            .position
-            .is_none_or(|previous| previous.distance(position) >= TINT_UPDATE_DISTANCE)
+        if let Some(event) = cache.input.inherited
+            && event.scene_time <= scene_time
         {
-            self.poses.tint = cache
-                .lighting
-                .sample(position, scene_time, cache.remaining)?;
-            cache.position = Some(position);
+            self.poses.tint = event.rgb;
+            return Ok(());
         }
+        let position = self.poses.source.at(scene_time).position;
+        let own = match cache.own {
+            Some(own) if own.position.distance(position) < TINT_UPDATE_DISTANCE => own,
+            _ => {
+                let rgb = cache
+                    .input
+                    .lighting
+                    .sample(position, scene_time, cache.remaining)?;
+                TintSample {
+                    position,
+                    event: TintEvent { scene_time, rgb },
+                }
+            }
+        };
+        self.poses.tint = own.event.rgb;
+        cache.own = Some(own);
         Ok(())
     }
 }

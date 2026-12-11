@@ -41,6 +41,13 @@ pub struct RigidBone {
     reference: DAffine3,
     start: DAffine3,
     translations: Box<[DVec3]>,
+    rotations: Option<Box<[DQuat]>>,
+}
+
+struct BoneTrack {
+    start: DAffine3,
+    translations: Box<[DVec3]>,
+    rotations: Option<Box<[DQuat]>>,
 }
 
 impl RigidAnimation {
@@ -92,6 +99,11 @@ impl RigidAnimation {
         }
         let bones = bone_tracks(&reader, &bones, start, frames, &reference.poses, &parents)?;
         let looping = cycle_flags == LOOPING;
+        if looping && bones.iter().any(|bone| bone.rotations.is_some()) {
+            return Err(invalid(
+                "Rigid animation with changing rotations needs a non-looping sequence",
+            ));
+        }
         if looping
             && bones
                 .iter()
@@ -102,13 +114,13 @@ impl RigidAnimation {
             ));
         }
         if !bones.iter().any(|bone| {
-            bone.translations
-                .iter()
-                .any(|sample| *sample != DVec3::ZERO)
+            bone.rotations.is_some()
+                || bone
+                    .translations
+                    .iter()
+                    .any(|sample| *sample != DVec3::ZERO)
         }) {
-            return Err(invalid(
-                "Rigid animation needs at least one translating bone",
-            ));
+            return Err(invalid("Rigid animation needs at least one moving bone"));
         }
         let vertex_bones = vvd::rigid_bones(vvd, header.checksum, MAX_VERTICES, bones.len())?;
         Ok(Self {
@@ -143,6 +155,14 @@ impl RigidBone {
 
     pub fn translations(&self) -> &[DVec3] {
         &self.translations
+    }
+
+    pub fn initial_position(&self) -> DVec3 {
+        self.start.translation
+    }
+
+    pub fn rotation_deltas(&self) -> Option<&[DQuat]> {
+        self.rotations.as_deref()
     }
 }
 
@@ -293,7 +313,11 @@ fn bone_tracks(
         let parent = parent.map(|index| &decoded[index]);
         let reference_local =
             parent.map_or(reference, |parent| parent.reference.inverse() * reference);
-        let (mut start, mut translations) = bone_track(
+        let BoneTrack {
+            mut start,
+            mut translations,
+            mut rotations,
+        } = bone_track(
             reader,
             bones.at(index)?,
             track,
@@ -302,9 +326,20 @@ fn bone_tracks(
             reference_local,
         )?;
         if let Some(parent) = parent {
+            if parent.rotations.is_some() {
+                return Err(invalid(
+                    "Rigid animation only supports changing rotations on leaf bones",
+                ));
+            }
             start = parent.start * start;
             for (offset, parent_offset) in translations.iter_mut().zip(parent.translations.iter()) {
                 *offset = parent.start.transform_vector3(*offset) + *parent_offset;
+            }
+            if let Some(samples) = &mut rotations {
+                let basis = DQuat::from_mat3(&parent.start.matrix3).normalize();
+                for sample in &mut samples[1..] {
+                    *sample = (basis * *sample * basis.conjugate()).normalize();
+                }
             }
         }
         if translations.iter().any(|offset| {
@@ -320,6 +355,7 @@ fn bone_tracks(
             reference,
             start,
             translations,
+            rotations,
         });
         track = limit;
     }
@@ -333,7 +369,7 @@ fn bone_track(
     limit: usize,
     frames: usize,
     reference_local: DAffine3,
-) -> io::Result<(DAffine3, Box<[DVec3]>)> {
+) -> io::Result<BoneTrack> {
     let flags = reader.byte(start + 1)?;
     if flags & !(ANIMATED_POSITION | ANIMATED_ROTATION) != 0 {
         return Err(invalid(
@@ -368,7 +404,7 @@ fn bone_track(
             "Rigid animation needs finite, bounded bone translations",
         ));
     }
-    let rotation = if has_rotation {
+    let (rotation, rotations) = if has_rotation {
         let mut angles = vec![Vec3::from_array(reader.vector(bone + 60)?); frames];
         decode_channels(
             reader,
@@ -377,24 +413,60 @@ fn bone_track(
             reader.vector(bone + 84)?,
             &mut angles,
         )?;
-        let angle = angles[0];
-        if !angle.is_finite() || angles.iter().any(|sample| *sample != angle) {
-            return Err(invalid(
-                "Rigid animation requires constant local bone rotations",
-            ));
-        }
-        DQuat::from_rotation_z(f64::from(angle.z))
-            * DQuat::from_rotation_y(f64::from(angle.y))
-            * DQuat::from_rotation_x(f64::from(angle.x))
+        rotation_track(&angles)?
     } else {
-        DQuat::from_mat3(&reference_local.matrix3).normalize()
+        (DQuat::from_mat3(&reference_local.matrix3).normalize(), None)
     };
-    let pose = DAffine3::from_rotation_translation(rotation, first.as_dvec3());
+    let start = DAffine3::from_rotation_translation(rotation, first.as_dvec3());
     let translations = positions
         .into_iter()
         .map(|position| position.as_dvec3() - first.as_dvec3())
         .collect();
-    Ok((pose, translations))
+    Ok(BoneTrack {
+        start,
+        translations,
+        rotations,
+    })
+}
+
+fn rotation_track(angles: &[Vec3]) -> io::Result<(DQuat, Option<Box<[DQuat]>>)> {
+    let first = angles[0];
+    if !first.is_finite() {
+        return Err(invalid(
+            "Rigid animation requires finite local bone rotations",
+        ));
+    }
+    let rotation = studio_rotation(first);
+    if angles[1..].iter().all(|angle| *angle == first) {
+        return Ok((rotation, None));
+    }
+    if angles
+        .iter()
+        .any(|angle| !angle.is_finite() || angle.abs().max_element() > std::f32::consts::TAU)
+    {
+        return Err(invalid(
+            "Rigid animation needs bounded angles for changing rotations",
+        ));
+    }
+    let inverse = rotation.normalize().conjugate();
+    let mut deltas = Vec::with_capacity(angles.len());
+    deltas.push(DQuat::IDENTITY);
+    for &angle in &angles[1..] {
+        let delta = (studio_rotation(angle) * inverse).normalize();
+        if deltas.last().unwrap().dot(delta).abs() < 0.001 {
+            return Err(invalid(
+                "Rigid animation needs unambiguous adjacent quaternion alignment",
+            ));
+        }
+        deltas.push(delta);
+    }
+    Ok((rotation, Some(deltas.into_boxed_slice())))
+}
+
+fn studio_rotation(angle: Vec3) -> DQuat {
+    DQuat::from_rotation_z(f64::from(angle.z))
+        * DQuat::from_rotation_y(f64::from(angle.y))
+        * DQuat::from_rotation_x(f64::from(angle.x))
 }
 
 fn decode_channels(

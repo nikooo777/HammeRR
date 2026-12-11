@@ -32,6 +32,17 @@ enabled scene contributors. Stored **Exposure (EV)** values remain in use in
 Legacy, orthographic and diagnostic panes. In HDR panes, the disabled field is
 labelled **Legacy EV (inactive)**; the note shows the active Scene exposure.
 
+## Tint particles
+
+1. Enable **Compiled particle lighting** before **Prepare**.
+2. Click **Show** and use the [particle preview](particles.md#preview-in-the-viewport).
+3. Keep **Channel** on **LDR** and Normal **Gain** at 1.
+
+This mode needs indexed ambient probes and Normal point lights.
+It tints supported effects at fixed sources. It can use indoor areas of a map
+with `light_environment`. Direct sun under an open sky, spotlights, dynamic
+lights and live light-cache history are unavailable.
+
 ## Locate a baked prop sample
 
 1. Prepare with **Compiled static props** and the required **Draw LOD**, then click **Show**.

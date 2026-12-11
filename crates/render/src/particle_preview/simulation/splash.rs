@@ -72,7 +72,7 @@ impl Kind {
     pub(super) fn classify(program: &Program, renderer: &Fields<'_>) -> Option<Self> {
         match renderer.values.get("orientation_type") {
             Some(Int(1)) => Some(Self::Vertical),
-            Some(Int(0)) if has_initializer_order(program, &DROPLET_INITIALIZERS) => {
+            Some(Int(0)) if has_initializer_order(program, &DROPLET_INITIALIZERS, &[]) => {
                 Some(Self::Droplets)
             }
             _ => None,
@@ -309,7 +309,7 @@ impl Splash {
         let pose = source.at_birth(born, step_start, state.time);
         let displacement = pose.position - source.position;
         let random = &mut state.random;
-        let color = simulation.sample_color(random);
+        let color = simulation.sample_color(random, state.poses.tint.rgb());
         let (lifetime, alpha, radius, offset, previous_offset, rotation, yaw) = match self {
             Self::Vertical { yaw, .. } => {
                 let alpha = simulation.alpha.at(random.next());

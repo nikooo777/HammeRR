@@ -680,6 +680,18 @@ or more nodraw brushes, a literal `targetname`, `spawnflags: "65"`, and an
 control-point target. Turn off `tool_textures` and set `particle_time`.
 See [rotation limits](particles.md#follow-a-rotating-brush).
 
+For a straight track, tie a nodraw `func_tracktrain` with `spawnflags: "26"`,
+positive `speed` and `target` naming the first of two linked `path_track`
+points. Align the pivot to the first point plus `height`. Bind `parentname`
+as for a rotator.
+
+Use `set_baked_surfaces` with `action: "prepare"` and
+`compiled_particle_lighting: true`, then `action: "show"` with the token.
+This enables compiled LDR tint on supported fixed effects while the baked
+layer is shown. It needs indexed ambient probes and Normal point lights. Indoor areas of
+light_environment maps can take tint without direct sun. The default uses
+standalone tint.
+
 The refractive water trail and splash rings can share a Legacy or HDR view
 with fire and embers.
 

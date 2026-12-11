@@ -32,6 +32,7 @@ export component BakedSurfacesWindow inherits Window {
     in-out property <int> style-index;
     in-out property <float> style-gain;
     in-out property <bool> compiled-static-props;
+    in-out property <bool> compiled-particle-lighting;
     in-out property <int> draw-lod;
     in-out property <int> record-index;
     callback prepare-surfaces();
@@ -70,6 +71,11 @@ export component BakedSurfacesWindow inherits Window {
                 Text { text: "Draw LOD"; vertical-alignment: center; }
                 ComboBox { model: ["0", "1", "2", "3", "4", "5", "6", "7"]; current-index <=> root.draw-lod; enabled: !root.worker-active && root.compiled-static-props; }
                 Text { text: "Changing these options requires Prepare."; wrap: word-wrap; color: Theme.text-muted; horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
+                spacing: Theme.space;
+                CheckBox { text: "Compiled particle lighting"; checked <=> root.compiled-particle-lighting; enabled: !root.worker-active; }
+                Rectangle { horizontal-stretch: 1; }
             }
             HorizontalLayout {
                 spacing: 8px;

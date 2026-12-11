@@ -37,11 +37,13 @@ scene's exposure setting.
 
 ### Preview refractive water rings
 
-1. Assign `water_trail_medium`, `water_splash_01_surface2` or `water_splash_02_surface2`.
+1. Assign `water_trail_medium`, `water_splash_01_surface1`,
+   `water_splash_01_surface2` or `water_splash_02_surface2`.
 2. Use **Particle time** to see the rings distort the scene.
 
 `water_trail_medium` draws its additive child after the refractive rings.
 `water_splash_01_surface2` emits for the first half-second.
+`water_splash_01_surface1` emits two rings together at the start.
 Rings, fire and embers can share a Legacy or HDR view.
 
 Assign `water_splash_02_continuous` to preview rings, vertical spray, droplets
@@ -88,6 +90,31 @@ pose. In CS:S, the target's transmission also depends on player visibility.
 3. Set **Parent** on the source or a named control-point target. Move
    **Particle time** to see new particles follow the rotation.
 
+## Follow a straight track
+
+1. Place two `path_track` points. Give both a **Name** and set the first
+   point's **Next Stop Target** to the second point's name.
+2. Tie a nodraw brush to `func_tracktrain`. Set **Name**, **First Stop Target**
+   and a positive **Initial Speed (units / second)**. Put the pivot at the
+   first point plus **Height above track**.
+3. Enable **No User Control**, **Passable** and **Fixed Orientation**. Set
+   **Change Velocity** to **Instantaneously** and **Manual Train Speed** to
+   **Off**.
+4. Set the source or point's **Parent** to the train. Turn off **Tool textures**
+   and move **Particle time**. The train stops at the second point.
+
+## Use compiled light for particle tint
+
+1. Build with **Direct LDR** and Normal point lights.
+2. Open **Build settings… → Baked surfaces…**. Enable
+   **Compiled particle lighting**. Click **Prepare**, then **Show**.
+3. Turn on **Particles** and move **Particle time**. Effects such as
+   `water_splash_01_surface4` take their tint from the compiled scene.
+
+The tint uses static LDR probes and point lights at a fixed source. It omits
+live game lights and cache history. Keep Normal gain at 1. See
+[Baked surfaces](baked-surfaces.md#tint-particles).
+
 ## Limits
 
 - Up to 64 compatible whole entities per captured choice. Apply rechecks the current manifest and PCF definition before writing any entity.
@@ -97,9 +124,11 @@ pose. In CS:S, the target's transmission also depends on player visibility.
 - Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use the default far plane or set `farz` above 7 units. Underwater fog is unavailable.
 - Visible 2D and 3D skies use far depth for soft fading. Solid surfaces still occlude particles.
 - Fixed parents need unique names. Preview supports up to 16 parents in a chain. A model parent must be visible and unscaled.
-- Rotation uses a direct nodraw parent and starts after 0.2 seconds. It omits collision, network timing, acceleration and runtime I/O. Other moving parents and animated models are unavailable.
-- The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state.
-- Preview supports compatible child graphs of up to five collections at three levels. Other force operators, sprite sheet layouts and in-game lighting are unavailable.
+- Rotators and tracktrains use a direct nodraw parent. They omit collision, network timing, acceleration and runtime I/O. Other moving parents and animated models are unavailable.
+- The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state by default.
+- Preview supports compatible custom PCFs, including authored sprite rates,
+  fixed sequences and spread ember settings. Up to five collections can span
+  three levels. Other force operators, sheet layouts and live lighting are unavailable.
 - Discovery uses the active `particles/particles_manifest.txt` and mounted content order.
 - Supported PCFs use DMX binary 2, format pcf 1.
 - Map-specific manifests, unlisted files, include/base directives and external references are unsupported.

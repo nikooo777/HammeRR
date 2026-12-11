@@ -61,60 +61,80 @@ impl Bsp {
             self.lumps[Leaf::LUMP].version,
         )?;
         let leaves = self.checked(Leaf::LUMP, stride)?;
-        let mut reference = record::<Model>(models, 0)?.head_node;
-        let count = nodes.len() / size_of::<Node>();
-        for nodes_visited in 0..=count {
-            checkpoint()?;
-            if reference < 0 {
-                let ordinal = usize::try_from(-1_i64 - i64::from(reference))
-                    .map_err(|_| invalid("World leaf ordinal overflow"))?;
-                if ordinal >= leaves.len() / stride {
-                    return Err(invalid("World leaf reference is outside its native table"));
-                }
-                return Ok(PointLeaf {
-                    ordinal,
-                    effective_position,
-                    nodes_visited,
-                });
-            }
-            if nodes_visited == count {
-                return Err(invalid(
-                    "World point-leaf traversal has a cycle or exceeds its native node count",
-                ));
-            }
-            let node = record::<Node>(nodes, reference as usize)?;
-            let plane_index = usize::try_from(node.plane)
-                .map_err(|_| invalid("World point-leaf plane index is negative"))?;
-            let plane = record::<Plane>(planes, plane_index)?;
-            if plane.normal.iter().any(|value| !value.is_finite())
-                || !plane.dist.is_finite()
-                || plane.normal.iter().all(|&value| value == 0.0)
-            {
-                return Err(invalid("World point-leaf plane must be finite and nonzero"));
-            }
-            let mut distance = 0.0_f32;
-            for (axis, (normal, coordinate)) in
-                plane.normal.into_iter().zip(effective_position).enumerate()
-            {
-                let product = normal * coordinate;
-                if !product.is_finite() {
-                    return Err(invalid("World point-leaf multiplication overflow"));
-                }
-                distance = if axis == 0 {
-                    product
-                } else {
-                    distance + product
-                };
-                if !distance.is_finite() {
-                    return Err(invalid("World point-leaf sum overflow"));
-                }
-            }
-            distance -= plane.dist;
-            if !distance.is_finite() {
-                return Err(invalid("World point-leaf distance overflow"));
-            }
-            reference = node.children[usize::from(distance < 0.0)];
-        }
-        Err(invalid("World point-leaf traversal did not terminate"))
+        let root = record::<Model>(models, 0)?.head_node;
+        walk_point_leaf(
+            effective_position,
+            root,
+            nodes.len() / size_of::<Node>(),
+            leaves.len() / stride,
+            checkpoint,
+            |index| {
+                let node = record::<Node>(nodes, index)?;
+                let plane_index = usize::try_from(node.plane)
+                    .map_err(|_| invalid("World point-leaf plane index is negative"))?;
+                let plane = record::<Plane>(planes, plane_index)?;
+                Ok(node.children[usize::from(point_distance(plane, effective_position)? < 0.0)])
+            },
+        )
     }
+}
+
+pub(super) fn walk_point_leaf(
+    point: [f32; 3],
+    mut reference: i32,
+    node_count: usize,
+    leaf_count: usize,
+    checkpoint: &mut impl FnMut() -> io::Result<()>,
+    mut child_at: impl FnMut(usize) -> io::Result<i32>,
+) -> io::Result<PointLeaf> {
+    for nodes_visited in 0..=node_count {
+        checkpoint()?;
+        if reference < 0 {
+            let ordinal = !reference as usize;
+            if ordinal >= leaf_count {
+                return Err(invalid("World leaf reference is outside its native table"));
+            }
+            return Ok(PointLeaf {
+                ordinal,
+                effective_position: point,
+                nodes_visited,
+            });
+        }
+        if nodes_visited == node_count {
+            return Err(invalid(
+                "World point-leaf traversal has a cycle or exceeds its native node count",
+            ));
+        }
+        reference = child_at(reference as usize)?;
+    }
+    Err(invalid("World point-leaf traversal did not terminate"))
+}
+
+fn point_distance(plane: Plane, point: [f32; 3]) -> io::Result<f32> {
+    if plane.normal.iter().any(|value| !value.is_finite())
+        || !plane.dist.is_finite()
+        || plane.normal.iter().all(|&value| value == 0.0)
+    {
+        return Err(invalid("World point-leaf plane must be finite and nonzero"));
+    }
+    let mut distance = 0.0_f32;
+    for (axis, (normal, coordinate)) in plane.normal.into_iter().zip(point).enumerate() {
+        let product = normal * coordinate;
+        if !product.is_finite() {
+            return Err(invalid("World point-leaf multiplication overflow"));
+        }
+        distance = if axis == 0 {
+            product
+        } else {
+            distance + product
+        };
+        if !distance.is_finite() {
+            return Err(invalid("World point-leaf sum overflow"));
+        }
+    }
+    distance -= plane.dist;
+    if !distance.is_finite() {
+        return Err(invalid("World point-leaf distance overflow"));
+    }
+    Ok(distance)
 }

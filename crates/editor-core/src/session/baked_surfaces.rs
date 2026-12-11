@@ -7,7 +7,10 @@ use render::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use source_formats::{bsp::Bsp, gamefs::GameFs};
+use source_formats::{
+    bsp::{Bsp, PointLighting},
+    gamefs::GameFs,
+};
 
 use super::{
     Actor, Session, baked_build, inspection_framing,
@@ -36,6 +39,8 @@ const PROP_POLICY: &str = "Final static-prop geometry uses the exact selected ha
 pub struct PreparationOptions {
     #[serde(default)]
     pub compiled_static_props: bool,
+    #[serde(default)]
+    pub compiled_particle_lighting: bool,
     #[serde(default)]
     #[schemars(range(min = 0, max = 7))]
     pub draw_lod: u8,
@@ -98,6 +103,7 @@ struct Ready {
     assets: assets::Prepared,
     lighting: Option<Arc<LightingData>>,
     props: Option<props::Prepared>,
+    particles: Option<PointLighting>,
     preparation: PreparationOptions,
 }
 
@@ -112,12 +118,31 @@ impl Ready {
 
     fn validate_settings(&self, options: &LightingSettings) -> Result<(), String> {
         self.scene.validate_settings(options)?;
+        if self.particles.is_some()
+            && (options.channel != LightingChannel::Ldr || options.gain(0) != 1.0)
+        {
+            return Err("Compiled particle lighting requires LDR and Normal light gain 1".into());
+        }
         if let Some(props) = &self.props {
             props
                 .scene
                 .validate_settings(options, self.preparation.draw_lod)?;
         }
         Ok(())
+    }
+
+    fn retained_scene_bytes(&self) -> Result<usize, String> {
+        self.scene
+            .retained_bytes()
+            .checked_add(self.assets.bytes)
+            .and_then(|bytes| {
+                bytes.checked_add(
+                    self.particles
+                        .as_ref()
+                        .map_or(0, PointLighting::retained_bytes),
+                )
+            })
+            .ok_or_else(|| "Baked surface retained size overflow".into())
     }
 
     fn lighting_capacity(&self, options: &LightingSettings) -> Result<(), String> {
@@ -150,10 +175,8 @@ impl Ready {
             .transpose()?
             .unwrap_or(0);
         let bytes = self
-            .scene
-            .retained_bytes()
-            .checked_add(self.assets.bytes)
-            .and_then(|bytes| bytes.checked_add(old))
+            .retained_scene_bytes()?
+            .checked_add(old)
             .and_then(|bytes| bytes.checked_add(new));
         let bytes = bytes.and_then(|bytes| bytes.checked_add(props));
         if bytes.is_none_or(|bytes| bytes > render::compiled_faces::MAX_CPU_BYTES) {
@@ -163,6 +186,15 @@ impl Ready {
             );
         }
         Ok(())
+    }
+
+    fn channel_available(&self, channel: LightingChannel) -> bool {
+        (self.particles.is_none() || channel == LightingChannel::Ldr)
+            && self.scene.available_styles(channel).is_ok()
+            && self
+                .props
+                .as_ref()
+                .is_none_or(|props| props.scene.available_channels().contains(&channel))
     }
 
     fn display_capacity(&self, options: &LightingSettings) -> Result<(), String> {
@@ -196,6 +228,7 @@ struct Decoded {
     assets: assets::Prepared,
     lighting: Option<Arc<LightingData>>,
     props: Option<props::Prepared>,
+    particles: Option<PointLighting>,
     preparation: PreparationOptions,
 }
 
@@ -272,6 +305,19 @@ fn decode(
         .checked_sub(scene.retained_bytes())
         .and_then(|bytes| bytes.checked_sub(lighting_reserve))
         .ok_or("Baked surface geometry exceeds the CPU working budget")?;
+    let particles = options
+        .compiled_particle_lighting
+        .then(|| {
+            PointLighting::from_bsp_controlled(&bsp, &mut || {
+                control.checkpoint().map_err(std::io::Error::other)
+            })
+            .map_err(|error| format!("Compiled particle lighting: {error}"))
+        })
+        .transpose()?;
+    let particle_bytes = particles.as_ref().map_or(0, PointLighting::retained_bytes);
+    let remaining = remaining
+        .checked_sub(particle_bytes)
+        .ok_or("Compiled particle lighting exceeds the baked surface CPU budget")?;
     let assets = assets::prepare(game, &bsp, scene.materials(), remaining, control)?;
     let lighting = if scene.available_channels().contains(&LightingChannel::Ldr) {
         Some(scene.lighting(&LightingSettings::default())?)
@@ -287,6 +333,7 @@ fn decode(
         .retained_bytes()
         .checked_add(assets.bytes)
         .and_then(|bytes| bytes.checked_add(lighting_bytes))
+        .and_then(|bytes| bytes.checked_add(particle_bytes))
         .ok_or("Baked surface working size overflow")?;
     let props = if options.compiled_static_props {
         let prepared = props::prepare(
@@ -309,12 +356,7 @@ fn decode(
     } else {
         None
     };
-    if scene
-        .retained_bytes()
-        .checked_add(assets.bytes)
-        .and_then(|bytes| bytes.checked_add(lighting_bytes))
-        .is_none_or(|bytes| bytes > render::compiled_faces::MAX_CPU_BYTES)
-    {
+    if other_cpu_bytes > render::compiled_faces::MAX_CPU_BYTES {
         return Err("Baked surface retained geometry, materials and lighting exceed the 256 MiB CPU working budget".into());
     }
     build.verify(control, MAX_METADATA_BYTES)?;
@@ -327,6 +369,7 @@ fn decode(
         assets,
         lighting,
         props,
+        particles,
         preparation: options,
     })
 }
@@ -437,6 +480,7 @@ impl Session {
                     assets: decoded.assets,
                     lighting: decoded.lighting,
                     props: decoded.props,
+                    particles: decoded.particles,
                     preparation: decoded.preparation,
                 });
                 self.baked_surfaces.status = "prepared";
@@ -659,7 +703,7 @@ impl Session {
             "display_curve":display.as_ref().ok().map(|_|"reinhard_per_channel"),"exposure_error":display.as_ref().err(),
             "available_styles":ready.and_then(|ready|ready.scene.available_styles(options.channel).ok()),
             "effective_style_gains":ready.and_then(|ready|ready.lighting.as_ref()).map(|lighting|&lighting.effective_style_gains),
-            "channels":([LightingChannel::Ldr,LightingChannel::Hdr].map(|channel|json!({"channel":channel,"available":ready.is_some_and(|ready|ready.scene.available_styles(channel).is_ok() && ready.props.as_ref().is_none_or(|props|props.scene.available_channels().contains(&channel)))}))),
+            "channels":([LightingChannel::Ldr,LightingChannel::Hdr].map(|channel|json!({"channel":channel,"available":ready.is_some_and(|ready|ready.channel_available(channel))}))),
             "available":ready.is_some_and(|ready|ready.lighting.is_some()),"unavailable_reason":ready.and_then(|ready|ready.validate_settings(options).err()),
             "reconstruction":"auto_material_directional","sampling":"face_isolated_bilinear_native_luxel_centers",
             "material":render::compiled_faces::materials::POLICY,
@@ -1018,6 +1062,33 @@ impl Session {
         self.baked_surfaces.displayed && self.baked_surface_context_ready()
     }
 
+    pub(super) fn baked_particle_tint(
+        &self,
+        showing_baked_surfaces: bool,
+        position: [f32; 3],
+        moving: bool,
+        remaining: &mut usize,
+    ) -> Result<render::particle_preview::Tint, String> {
+        use render::particle_preview::Tint;
+
+        if !showing_baked_surfaces || !self.baked_surfaces.preparation.compiled_particle_lighting {
+            return Ok(Tint::Standalone);
+        }
+        if moving {
+            return Err("Compiled particle lighting requires a fixed particle source".into());
+        }
+        let lighting = self
+            .baked_surfaces
+            .ready
+            .as_ref()
+            .and_then(|ready| ready.particles.as_ref())
+            .ok_or("Compiled particle lighting preparation is unavailable")?;
+        lighting
+            .sample(position, remaining)
+            .map(Tint::Compiled)
+            .map_err(|error| format!("Compiled particle lighting: {error}"))
+    }
+
     pub(super) fn baked_static_prop_replaces(
         &self,
         matches: impl Fn(&compiler::entity_origins::Origin) -> bool,
@@ -1166,10 +1237,8 @@ impl Session {
                             .checked_sub(decoded)
                             .ok_or("Compiled prop retained material size is inconsistent")?;
                         let extra = ready
-                            .scene
-                            .retained_bytes()
-                            .checked_add(ready.assets.bytes)
-                            .and_then(|bytes| bytes.checked_add(lighting.cpu_byte_len().ok()?))
+                            .retained_scene_bytes()?
+                            .checked_add(lighting.cpu_byte_len()?)
                             .and_then(|bytes| bytes.checked_add(metadata))
                             .ok_or("Baked surface retained working size overflow")?;
                         self.append_baked_prop_sample_guide(mesh, authored_models);

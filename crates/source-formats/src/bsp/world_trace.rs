@@ -1,0 +1,886 @@
+use std::io;
+use std::ops::Range;
+
+use bytemuck::Pod;
+
+use super::{
+    Brush, BrushSide, Bsp, DisplacementInfo, DisplacementVertex, Edge, Face, LEAF_V0_SIZE, Leaf,
+    MAX_DISPLACEMENT_VERTICES, MAX_DISPLACEMENTS, MAX_LIGHTING_FACES, MAX_POINT_LEAF_RECORDS,
+    Model, Node, Plane, Record, areas::bounded_data, contents, invalid, lump,
+    point_leaf::walk_point_leaf,
+};
+
+pub(super) const MASK_OPAQUE: i32 = contents::SOLID | contents::MOVEABLE | contents::OPAQUE;
+const DIST_EPSILON: f32 = 1.0 / 32.0;
+const COORDINATE_LIMIT: f32 = 65_536.0;
+const MAX_BRUSHES: usize = u16::MAX as usize + 1;
+const MAX_BRUSH_SIDES: usize = u16::MAX as usize + 1;
+const MAX_LEAF_BRUSHES: usize = 2 * MAX_BRUSHES;
+const MAX_PREPARED_REFERENCES: usize = 1_048_576;
+const MAX_TERRAIN_REFERENCE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_STATIONARY_LEAVES: usize = 1024;
+
+pub(super) struct WorldOpaqueTrace {
+    root: i32,
+    nodes: Box<[Node]>,
+    planes: Box<[Plane]>,
+    leaves: Box<[Leaf]>,
+    leaf_brushes: Box<[u16]>,
+    brushes: Box<[Option<WorldBrush>]>,
+    sides: Box<[BrushSide]>,
+    displacement_bounds: Box<[Bounds]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct WorldOpaqueHit {
+    pub fraction: f32,
+    pub start_solid: bool,
+    pub all_solid: bool,
+}
+
+struct WorldBrush {
+    bounds: Option<Bounds>,
+    sides: Range<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    mins: [f32; 3],
+    maxs: [f32; 3],
+}
+
+#[derive(Clone, Copy)]
+struct Segment {
+    start: [f32; 3],
+    end: [f32; 3],
+    delta: [f32; 3],
+}
+
+#[derive(Clone, Copy)]
+struct Span {
+    reference: i32,
+    start: [f32; 3],
+    end: [f32; 3],
+    first: f32,
+    last: f32,
+}
+
+struct TraceState {
+    hit: WorldOpaqueHit,
+    left_solid: f32,
+}
+
+enum BrushIntersection {
+    Outside,
+    Enter {
+        fraction: f32,
+        leave: f32,
+        all_solid: bool,
+    },
+    Inside {
+        leave: f32,
+        all_solid: bool,
+    },
+}
+
+impl Bsp {
+    pub(super) fn world_opaque_trace_controlled(
+        &self,
+        checkpoint: &mut impl FnMut() -> io::Result<()>,
+    ) -> io::Result<WorldOpaqueTrace> {
+        checkpoint()?;
+        let models =
+            bounded_data::<Model>(self, lump::MODELS, MAX_POINT_LEAF_RECORDS, Model::VERSION)?;
+        let world = read_at::<Model>(models, 0)?;
+        if world.origin != [0.0; 3] {
+            return Err(invalid(
+                "World opaque trace requires Model0 at the world origin",
+            ));
+        }
+        let root = world.head_node;
+        let nodes = trace_records::<Node>(self, MAX_POINT_LEAF_RECORDS)?;
+        let planes = trace_records::<Plane>(self, MAX_POINT_LEAF_RECORDS)?;
+        let leaf_version = self.lump(lump::LEAFS).version;
+        match leaf_version {
+            0 => bounded_data::<u8>(self, lump::LEAFS, MAX_POINT_LEAF_RECORDS * LEAF_V0_SIZE, 0)?,
+            Leaf::VERSION => {
+                bounded_data::<Leaf>(self, lump::LEAFS, MAX_POINT_LEAF_RECORDS, Leaf::VERSION)?
+            }
+            _ => return Err(invalid("Unsupported world opaque trace leaf version")),
+        };
+        let leaves = self.records::<Leaf>()?.into_boxed_slice();
+        let leaf_brushes = bounded_data::<u16>(self, lump::LEAFBRUSHES, MAX_LEAF_BRUSHES, 0)?;
+        let leaf_brushes = boxed_records::<u16>(leaf_brushes);
+        let raw_brushes = bounded_data::<Brush>(self, lump::BRUSHES, MAX_BRUSHES, Brush::VERSION)?;
+        let sides = trace_records::<BrushSide>(self, MAX_BRUSH_SIDES)?;
+        let mut brushes = (0..raw_brushes.len() / size_of::<Brush>())
+            .map(|_| None)
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        let mut brush_seen = vec![false; brushes.len()];
+        let mut node_seen = vec![false; nodes.len()];
+        let mut leaf_seen = vec![false; leaves.len()];
+        let mut pending = vec![root];
+        let mut reference_budget = MAX_PREPARED_REFERENCES;
+        while let Some(reference) = pending.pop() {
+            checkpoint()?;
+            if reference >= 0 {
+                let index = reference as usize;
+                let node = nodes
+                    .get(index)
+                    .ok_or_else(|| invalid("World BSP node is out of range"))?;
+                if std::mem::replace(&mut node_seen[index], true) {
+                    return Err(invalid(
+                        "World BSP nodes form a cycle or have multiple parents",
+                    ));
+                }
+                let plane = checked_plane(&planes, node.plane as usize)?;
+                if plane.kind < 3 && plane.normal[plane.kind as usize] != 1.0 {
+                    return Err(invalid("World BSP axial split must face its positive axis"));
+                }
+                pending.extend(node.children);
+                continue;
+            }
+            let index = !reference as usize;
+            let leaf = leaves
+                .get(index)
+                .ok_or_else(|| invalid("World BSP leaf is out of range"))?;
+            if std::mem::replace(&mut leaf_seen[index], true) {
+                continue;
+            }
+            let references = leaf_references(&leaf_brushes, leaf)?;
+            consume(&mut reference_budget, references.len())?;
+            for &index in references {
+                checkpoint()?;
+                let index = usize::from(index);
+                let seen = brush_seen
+                    .get_mut(index)
+                    .ok_or_else(|| invalid("World BSP brush is out of range"))?;
+                if !std::mem::replace(seen, true) {
+                    let brush = read_at::<Brush>(raw_brushes, index)?;
+                    if brush.contents & MASK_OPAQUE != 0 && brush.side_count != 0 {
+                        let count = usize::try_from(brush.side_count)
+                            .map_err(|_| invalid("World opaque brush side count is negative"))?;
+                        consume(&mut reference_budget, count)?;
+                        brushes[index] =
+                            Some(WorldBrush::prepare(brush, &sides, &planes, checkpoint)?);
+                    }
+                }
+            }
+        }
+        let displacement_bounds = opaque_displacement_bounds(self, checkpoint)?;
+        checkpoint()?;
+        Ok(WorldOpaqueTrace {
+            root,
+            nodes,
+            planes,
+            leaves,
+            leaf_brushes,
+            brushes,
+            sides,
+            displacement_bounds,
+        })
+    }
+}
+
+impl WorldOpaqueTrace {
+    pub(super) fn leaf(&self, ordinal: usize) -> io::Result<&Leaf> {
+        self.leaves
+            .get(ordinal)
+            .ok_or_else(|| invalid("World trace references an unknown leaf"))
+    }
+
+    pub(super) fn world_tree(&self) -> (i32, &[Node], &[Plane]) {
+        (self.root, &self.nodes, &self.planes)
+    }
+
+    pub(super) fn leaf_at(&self, point: [f32; 3], remaining: &mut usize) -> io::Result<usize> {
+        check_point(point)?;
+        walk_point_leaf(
+            point,
+            self.root,
+            self.nodes.len(),
+            self.leaves.len(),
+            &mut || consume(remaining, 1),
+            |index| {
+                let node = self.nodes[index];
+                let plane = self.planes[node.plane as usize];
+                Ok(node.children[usize::from(split_distance(plane, point, true) < 0.0)])
+            },
+        )
+        .map(|leaf| leaf.ordinal)
+    }
+
+    pub(super) fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + size_of_val(&*self.nodes)
+            + size_of_val(&*self.planes)
+            + size_of_val(&*self.leaves)
+            + size_of_val(&*self.leaf_brushes)
+            + size_of_val(&*self.brushes)
+            + size_of_val(&*self.sides)
+            + size_of_val(&*self.displacement_bounds)
+    }
+
+    pub(super) fn trace_segment(
+        &self,
+        start: [f32; 3],
+        end: [f32; 3],
+        remaining: &mut usize,
+    ) -> io::Result<WorldOpaqueHit> {
+        check_point(start)?;
+        check_point(end)?;
+        let delta = std::array::from_fn(|axis| end[axis] - start[axis]);
+        let end = std::array::from_fn(|axis| start[axis] + delta[axis]);
+        check_point(end)?;
+        let segment = Segment { start, end, delta };
+        for bounds in &self.displacement_bounds {
+            consume(remaining, 1)?;
+            if bounds.intersects(segment) {
+                return Err(invalid(
+                    "World opaque trace crosses bounds of an unsupported masked displacement",
+                ));
+            }
+        }
+        if dot(delta, delta) == 0.0 {
+            return self.stationary(start, remaining);
+        }
+        let mut state = TraceState::new();
+        let mut seen = vec![false; self.brushes.len()];
+        let mut pending = vec![Span {
+            reference: self.root,
+            start,
+            end,
+            first: 0.0,
+            last: 1.0,
+        }];
+        while let Some(span) = pending.pop() {
+            consume(remaining, 1)?;
+            if state.hit.fraction <= span.first {
+                continue;
+            }
+            if span.reference >= 0 {
+                let node = self.nodes[span.reference as usize];
+                span.descend(node, self.planes[node.plane as usize], &mut pending);
+                continue;
+            }
+            let leaf = &self.leaves[!span.reference as usize];
+            for &index in leaf_references(&self.leaf_brushes, leaf)? {
+                consume(remaining, 1)?;
+                let index = usize::from(index);
+                if std::mem::replace(&mut seen[index], true) {
+                    continue;
+                }
+                if let Some(brush) = &self.brushes[index] {
+                    let intersection =
+                        brush.intersection(segment, &self.sides, &self.planes, remaining)?;
+                    state.apply(intersection);
+                    if state.hit.fraction == 0.0 {
+                        return Ok(state.hit);
+                    }
+                }
+            }
+        }
+        Ok(state.hit)
+    }
+
+    fn stationary(&self, point: [f32; 3], remaining: &mut usize) -> io::Result<WorldOpaqueHit> {
+        let mut state = TraceState::new();
+        let mut seen = vec![false; self.brushes.len()];
+        let mut pending = std::collections::VecDeque::from([self.root]);
+        let mut visits = 0;
+        let mut open = false;
+        while let Some(mut reference) = pending.pop_front() {
+            while reference >= 0 {
+                consume(remaining, 1)?;
+                let node = self.nodes[reference as usize];
+                let plane = self.planes[node.plane as usize];
+                let [nx, ny, nz] = plane.normal;
+                let extent = (ny.abs() + nx.abs()) + nz.abs();
+                let distance = split_distance(plane, point, false);
+                if distance >= extent {
+                    reference = node.children[0];
+                } else {
+                    if distance >= -extent {
+                        if pending.len() >= MAX_STATIONARY_LEAVES {
+                            return Err(invalid(
+                                "World opaque stationary trace exceeds the leaf budget",
+                            ));
+                        }
+                        pending.push_back(node.children[0]);
+                    }
+                    reference = node.children[1];
+                }
+            }
+            visits += 1;
+            consume(remaining, 1)?;
+            if visits > MAX_STATIONARY_LEAVES {
+                return Err(invalid(
+                    "World opaque stationary trace exceeds the leaf budget",
+                ));
+            }
+            let leaf = &self.leaves[!reference as usize];
+            open |= leaf.contents & contents::SOLID == 0;
+            for &index in leaf_references(&self.leaf_brushes, leaf)? {
+                consume(remaining, 1)?;
+                let index = usize::from(index);
+                if std::mem::replace(&mut seen[index], true) {
+                    continue;
+                }
+                if let Some(brush) = &self.brushes[index]
+                    && brush.contains(point, &self.sides, &self.planes, remaining)?
+                {
+                    state.mark_all_solid();
+                    return Ok(state.hit);
+                }
+            }
+        }
+        if !open {
+            state.mark_all_solid();
+        }
+        Ok(state.hit)
+    }
+}
+
+impl Span {
+    fn descend(self, node: Node, plane: Plane, pending: &mut Vec<Self>) {
+        let [first, last] = [self.start, self.end].map(|point| split_distance(plane, point, true));
+        if first > 0.0 && last > 0.0 {
+            pending.push(Self {
+                reference: node.children[0],
+                ..self
+            });
+        } else if first < 0.0 && last < 0.0 {
+            pending.push(Self {
+                reference: node.children[1],
+                ..self
+            });
+        } else {
+            let (side, near_end, far_start) = if first == last {
+                (0, 1.0, 0.0)
+            } else {
+                let inverse = 1.0 / (first - last);
+                if first < last {
+                    (
+                        1,
+                        (first - DIST_EPSILON) * inverse,
+                        (first + DIST_EPSILON) * inverse,
+                    )
+                } else {
+                    (
+                        0,
+                        (first + DIST_EPSILON) * inverse,
+                        (first - DIST_EPSILON) * inverse,
+                    )
+                }
+            };
+            let near = self.cut(near_end.clamp(0.0, 1.0));
+            let far = self.cut(far_start.clamp(0.0, 1.0));
+            pending.push(Self {
+                reference: node.children[side ^ 1],
+                start: far.0,
+                first: far.1,
+                ..self
+            });
+            pending.push(Self {
+                reference: node.children[side],
+                end: near.0,
+                last: near.1,
+                ..self
+            });
+        }
+    }
+
+    fn cut(self, fraction: f32) -> ([f32; 3], f32) {
+        let point = std::array::from_fn(|axis| {
+            self.start[axis] + (self.end[axis] - self.start[axis]) * fraction
+        });
+        (point, self.first + (self.last - self.first) * fraction)
+    }
+}
+
+impl TraceState {
+    fn new() -> Self {
+        Self {
+            hit: WorldOpaqueHit {
+                fraction: 1.0,
+                start_solid: false,
+                all_solid: false,
+            },
+            left_solid: 0.0,
+        }
+    }
+
+    fn mark_all_solid(&mut self) {
+        self.hit = WorldOpaqueHit {
+            fraction: 0.0,
+            start_solid: true,
+            all_solid: true,
+        };
+        self.left_solid = 1.0;
+    }
+
+    fn apply(&mut self, intersection: BrushIntersection) {
+        match intersection {
+            BrushIntersection::Outside => {}
+            BrushIntersection::Enter {
+                fraction,
+                leave,
+                all_solid,
+            } => {
+                if fraction < self.left_solid {
+                    self.mark_inside(leave, all_solid);
+                } else if fraction < self.hit.fraction {
+                    self.hit.fraction = fraction;
+                }
+            }
+            BrushIntersection::Inside { leave, all_solid } => self.mark_inside(leave, all_solid),
+        }
+    }
+
+    fn mark_inside(&mut self, leave: f32, all_solid: bool) {
+        if all_solid {
+            self.mark_all_solid();
+            return;
+        }
+        self.hit.start_solid = true;
+        if leave > self.left_solid {
+            self.left_solid = leave;
+            if leave >= self.hit.fraction {
+                self.hit.fraction = 1.0;
+            }
+        }
+    }
+}
+
+impl WorldBrush {
+    fn prepare(
+        brush: Brush,
+        sides: &[BrushSide],
+        planes: &[Plane],
+        checkpoint: &mut impl FnMut() -> io::Result<()>,
+    ) -> io::Result<Self> {
+        let range = checked_range(brush.first_side, brush.side_count as usize, sides.len())?;
+        let mut axial = range.len() == 6;
+        let mut mins = [None; 3];
+        let mut maxs = [None; 3];
+        let mut point_sides = 0;
+        let mut duplicate_axis = false;
+        for side in &sides[range.clone()] {
+            checkpoint()?;
+            let plane = checked_plane(planes, usize::from(side.plane))?;
+            point_sides += usize::from(side.bevel == 0 && side.thin == 0);
+            if plane.kind >= 3 {
+                axial = false;
+                continue;
+            }
+            let axis = plane.kind as usize;
+            let value = if plane.normal[axis] < 0.0 {
+                mins[axis].replace(-plane.dist)
+            } else {
+                maxs[axis].replace(plane.dist)
+            };
+            duplicate_axis |= value.is_some();
+        }
+        let bounds = if axial {
+            if duplicate_axis {
+                return Err(invalid("World opaque box has duplicate sides"));
+            }
+            let bounds = Bounds {
+                mins: mins.map(Option::unwrap),
+                maxs: maxs.map(Option::unwrap),
+            };
+            if (0..3).any(|axis| bounds.mins[axis] >= bounds.maxs[axis]) {
+                return Err(invalid("World opaque box has invalid bounds"));
+            }
+            Some(bounds)
+        } else {
+            if point_sides < 4 {
+                return Err(invalid(
+                    "World opaque brush has fewer than four point collision planes",
+                ));
+            }
+            None
+        };
+        Ok(Self {
+            bounds,
+            sides: range,
+        })
+    }
+
+    fn contains(
+        &self,
+        point: [f32; 3],
+        sides: &[BrushSide],
+        planes: &[Plane],
+        remaining: &mut usize,
+    ) -> io::Result<bool> {
+        if let Some(bounds) = self.bounds {
+            return Ok(
+                (0..3).all(|axis| (bounds.mins[axis]..=bounds.maxs[axis]).contains(&point[axis]))
+            );
+        }
+        for side in &sides[self.sides.clone()] {
+            consume(remaining, 1)?;
+            let plane = planes[usize::from(side.plane)];
+            if (point[0] * plane.normal[0] + point[1] * plane.normal[1])
+                + (point[2] * plane.normal[2] - plane.dist)
+                > 0.0
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn intersection(
+        &self,
+        segment: Segment,
+        sides: &[BrushSide],
+        planes: &[Plane],
+        remaining: &mut usize,
+    ) -> io::Result<BrushIntersection> {
+        if let Some(bounds) = self.bounds {
+            return bounds.brush_intersection(segment);
+        }
+        let mut enter = None::<f32>;
+        let mut leave = 1.0_f32;
+        let mut ends_outside = false;
+        for side in &sides[self.sides.clone()] {
+            consume(remaining, 1)?;
+            if side.bevel != 0 || side.thin != 0 {
+                continue;
+            }
+            let plane = planes[usize::from(side.plane)];
+            let start_dot = dot(plane.normal, segment.start);
+            let end_dot = dot(plane.normal, segment.end);
+            let first = start_dot - plane.dist;
+            let last = end_dot - plane.dist;
+            if first > 0.0 && last > 0.0 {
+                return Ok(BrushIntersection::Outside);
+            }
+            if first > 0.0 {
+                let fraction = (first - DIST_EPSILON).max(0.0) / (start_dot - end_dot);
+                enter = Some(enter.map_or(fraction, |old| old.max(fraction)));
+            } else if last > 0.0 {
+                ends_outside = true;
+                let fraction =
+                    (f64::from(first) + f64::from(DIST_EPSILON)) / f64::from(start_dot - end_dot);
+                leave = leave.min(fraction as f32);
+            }
+        }
+        Ok(match enter {
+            Some(fraction) if fraction < leave => BrushIntersection::Enter {
+                fraction,
+                leave,
+                all_solid: !ends_outside,
+            },
+            Some(_) => BrushIntersection::Outside,
+            None => BrushIntersection::Inside {
+                leave,
+                all_solid: !ends_outside,
+            },
+        })
+    }
+}
+
+impl Bounds {
+    fn brush_intersection(self, segment: Segment) -> io::Result<BrushIntersection> {
+        let mut raw_enter = 0.0_f32;
+        let mut raw_leave = 1.0_f32;
+        let mut enter = 0.0_f32;
+        let mut leave = 1.0_f32;
+        let mut start_outside = false;
+        for axis in 0..3 {
+            let low = self.mins[axis] - segment.start[axis];
+            let high = self.maxs[axis] - segment.start[axis];
+            let delta = segment.delta[axis];
+            let below_start = 0.0 < low;
+            let below_end = delta < low;
+            let above_start = high < 0.0;
+            let above_end = high < delta;
+            if (below_start && below_end) || (above_start && above_end) {
+                return Ok(BrushIntersection::Outside);
+            }
+            start_outside |= below_start || above_start;
+            if below_start != below_end || above_start != above_end {
+                let inverse = 1.0 / delta;
+                if !inverse.is_finite() {
+                    return Err(invalid("World opaque trace inverse delta overflow"));
+                }
+                let near = low * inverse;
+                let far = high * inverse;
+                raw_enter = raw_enter.max(near.min(far));
+                raw_leave = raw_leave.min(near.max(far));
+                let near = (low - DIST_EPSILON) * inverse;
+                let far = (high + DIST_EPSILON) * inverse;
+                enter = enter.max(near.min(far));
+                leave = leave.min(near.max(far));
+            }
+        }
+        Ok(if raw_enter > raw_leave || enter > leave {
+            BrushIntersection::Outside
+        } else if start_outside {
+            BrushIntersection::Enter {
+                fraction: enter,
+                leave,
+                all_solid: leave == 1.0,
+            }
+        } else {
+            BrushIntersection::Inside {
+                leave,
+                all_solid: leave == 1.0,
+            }
+        })
+    }
+
+    fn intersects(self, segment: Segment) -> bool {
+        let mut first = 0.0_f64;
+        let mut last = 1.0_f64;
+        for axis in 0..3 {
+            let start = f64::from(segment.start[axis]);
+            let delta = f64::from(segment.end[axis]) - start;
+            let min = f64::from(self.mins[axis]);
+            let max = f64::from(self.maxs[axis]);
+            if delta == 0.0 {
+                if start < min || start > max {
+                    return false;
+                }
+            } else {
+                let near = (min - start) / delta;
+                let far = (max - start) / delta;
+                first = first.max(near.min(far));
+                last = last.min(near.max(far));
+                if first > last {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+fn check_point(point: [f32; 3]) -> io::Result<()> {
+    if point
+        .into_iter()
+        .all(|value| value.abs() <= COORDINATE_LIMIT)
+    {
+        Ok(())
+    } else {
+        Err(invalid(
+            "World opaque trace coordinates must be finite within 65,536 units",
+        ))
+    }
+}
+
+fn leaf_references<'a>(table: &'a [u16], leaf: &Leaf) -> io::Result<&'a [u16]> {
+    let range = checked_range(
+        i32::from(leaf.first_leaf_brush),
+        usize::from(leaf.leaf_brush_count),
+        table.len(),
+    )?;
+    Ok(&table[range])
+}
+
+fn split_distance(plane: Plane, point: [f32; 3], axial: bool) -> f32 {
+    if axial && plane.kind < 3 {
+        point[plane.kind as usize] - plane.dist
+    } else {
+        (point[0] * plane.normal[0] + point[1] * plane.normal[1])
+            + (point[2] * plane.normal[2] - plane.dist)
+    }
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]
+}
+
+fn checked_plane(planes: &[Plane], index: usize) -> io::Result<Plane> {
+    let plane = *planes
+        .get(index)
+        .ok_or_else(|| invalid("World opaque BSP plane is out of range"))?;
+    if !plane.dist.is_finite()
+        || plane.dist.abs() > COORDINATE_LIMIT
+        || !(0..=5).contains(&plane.kind)
+        || plane.normal.into_iter().any(|value| !value.is_finite())
+        || (dot(plane.normal, plane.normal) - 1.0).abs() > 0.001
+    {
+        return Err(invalid(
+            "World opaque trace needs a finite normalized BSP plane",
+        ));
+    }
+    if plane.kind < 3 {
+        let axis = plane.kind as usize;
+        if plane.normal[axis].abs() != 1.0
+            || (0..3).any(|other| other != axis && plane.normal[other] != 0.0)
+        {
+            return Err(invalid(
+                "World opaque trace axial plane does not match its axis",
+            ));
+        }
+    }
+    Ok(plane)
+}
+
+fn consume(remaining: &mut usize, units: usize) -> io::Result<()> {
+    *remaining = remaining
+        .checked_sub(units)
+        .ok_or_else(|| invalid("World opaque trace work budget exhausted"))?;
+    Ok(())
+}
+
+fn checked_range(start: i32, count: usize, len: usize) -> io::Result<Range<usize>> {
+    let start =
+        usize::try_from(start).map_err(|_| invalid("World opaque record offset is negative"))?;
+    let end = start
+        .checked_add(count)
+        .filter(|&end| end <= len)
+        .ok_or_else(|| invalid("World opaque record range is out of bounds"))?;
+    Ok(start..end)
+}
+
+fn read_at<T: Pod>(bytes: &[u8], index: usize) -> io::Result<T> {
+    let item = index
+        .checked_mul(size_of::<T>())
+        .and_then(|start| bytes.get(start..)?.get(..size_of::<T>()));
+    item.map(bytemuck::pod_read_unaligned)
+        .ok_or_else(|| invalid("World opaque native record is out of bounds"))
+}
+
+fn boxed_records<T: Pod>(bytes: &[u8]) -> Box<[T]> {
+    bytemuck::pod_collect_to_vec(bytes).into_boxed_slice()
+}
+
+fn trace_records<T: Record>(bsp: &Bsp, limit: usize) -> io::Result<Box<[T]>> {
+    bounded_data::<T>(bsp, T::LUMP, limit, T::VERSION).map(boxed_records)
+}
+
+fn opaque_displacement_bounds(
+    bsp: &Bsp,
+    checkpoint: &mut impl FnMut() -> io::Result<()>,
+) -> io::Result<Box<[Bounds]>> {
+    let infos = bounded_data::<DisplacementInfo>(
+        bsp,
+        lump::DISPINFO,
+        MAX_DISPLACEMENTS,
+        DisplacementInfo::VERSION,
+    )?;
+    let vertices = bounded_data::<DisplacementVertex>(
+        bsp,
+        lump::DISP_VERTS,
+        MAX_DISPLACEMENT_VERTICES,
+        DisplacementVertex::VERSION,
+    )?;
+    if infos.is_empty() {
+        if !vertices.is_empty() {
+            return Err(invalid(
+                "World opaque displacement vertices have no owning info records",
+            ));
+        }
+        return Ok(Box::default());
+    }
+
+    let face_slot = if bsp.lump(lump::FACES).data.is_empty() {
+        lump::FACES_HDR
+    } else {
+        lump::FACES
+    };
+    let version = bsp.lump(face_slot).version;
+    if ![0, Face::VERSION].contains(&version) {
+        return Err(invalid(
+            "Unsupported world opaque displacement face version",
+        ));
+    }
+    let faces = bounded_data::<Face>(bsp, face_slot, MAX_LIGHTING_FACES, version)?;
+    let surfedges = displacement_ranges::<i32>(bsp, lump::SURFEDGES)?;
+    let edges = displacement_ranges::<Edge>(bsp, lump::EDGES)?;
+    let corners = displacement_ranges::<[f32; 3]>(bsp, lump::VERTEXES)?;
+    let mut bounds = Vec::new();
+    for (ordinal, bytes) in infos
+        .as_chunks::<{ size_of::<DisplacementInfo>() }>()
+        .0
+        .iter()
+        .enumerate()
+    {
+        checkpoint()?;
+        let info: DisplacementInfo = bytemuck::pod_read_unaligned(bytes);
+        if info.contents & MASK_OPAQUE == 0 {
+            continue;
+        }
+        let face = read_at::<Face>(faces, usize::from(info.face))?;
+        if face.edge_count != 4 || usize::try_from(face.dispinfo) != Ok(ordinal) {
+            return Err(invalid(
+                "World opaque displacement base must be its owning quad",
+            ));
+        }
+        let range = checked_range(face.first_edge, 4, surfedges.len() / size_of::<i32>())?;
+        let mut base_min = [f64::INFINITY; 3];
+        let mut base_max = [f64::NEG_INFINITY; 3];
+        let mut starts = [0; 4];
+        let mut ends = [0; 4];
+        for (corner, index) in range.enumerate() {
+            let index = read_at::<i32>(surfedges, index)?;
+            let edge = read_at::<Edge>(edges, index.unsigned_abs() as usize)?;
+            starts[corner] = edge.0[usize::from(index < 0)];
+            ends[corner] = edge.0[usize::from(index >= 0)];
+            let point = read_at::<[f32; 3]>(corners, usize::from(starts[corner]))?;
+            check_point(point)?;
+            expand_bounds(&mut base_min, &mut base_max, point.map(f64::from));
+        }
+        if (0..4).any(|corner| ends[corner] != starts[(corner + 1) % 4]) {
+            return Err(invalid(
+                "World opaque displacement base edges are not a closed quad",
+            ));
+        }
+        let range = checked_range(
+            info.vertex_start,
+            info.vertex_count()?,
+            vertices.len() / size_of::<DisplacementVertex>(),
+        )?;
+        let mut offset_min = [f64::INFINITY; 3];
+        let mut offset_max = [f64::NEG_INFINITY; 3];
+        for index in range {
+            checkpoint()?;
+            let vertex = read_at::<DisplacementVertex>(vertices, index)?;
+            let offset = vertex
+                .direction
+                .map(|direction| f64::from(direction) * f64::from(vertex.distance));
+            if offset
+                .into_iter()
+                .any(|value| !value.is_finite() || value.abs() > f64::from(COORDINATE_LIMIT))
+            {
+                return Err(invalid(
+                    "World opaque displacement offset is outside finite Source bounds",
+                ));
+            }
+            expand_bounds(&mut offset_min, &mut offset_max, offset);
+        }
+        // A displaced vertex starts within the quad's convex bounds. Include
+        // every stored offset, the native broad-phase epsilon and f32 rounding.
+        let margins: [f64; 3] = std::array::from_fn(|axis| {
+            let base = base_min[axis].abs().max(base_max[axis].abs());
+            let offset = offset_min[axis].abs().max(offset_max[axis].abs());
+            f64::from(DIST_EPSILON) + 16.0 * f64::from(f32::EPSILON) * (base + offset)
+        });
+        bounds.push(Bounds {
+            mins: std::array::from_fn(|axis| {
+                (base_min[axis] + offset_min[axis] - margins[axis]) as f32
+            }),
+            maxs: std::array::from_fn(|axis| {
+                (base_max[axis] + offset_max[axis] + margins[axis]) as f32
+            }),
+        });
+    }
+    Ok(bounds.into_boxed_slice())
+}
+
+fn displacement_ranges<T: Pod>(bsp: &Bsp, slot: usize) -> io::Result<&[u8]> {
+    bounded_data::<T>(bsp, slot, MAX_TERRAIN_REFERENCE_BYTES / size_of::<T>(), 0)
+}
+
+fn expand_bounds(mins: &mut [f64; 3], maxs: &mut [f64; 3], point: [f64; 3]) {
+    for axis in 0..3 {
+        mins[axis] = mins[axis].min(point[axis]);
+        maxs[axis] = maxs[axis].max(point[axis]);
+    }
+}

@@ -1,5 +1,3 @@
-override refract_amount: f32;
-
 @group(1) @binding(0) var normal_map: texture_2d<f32>;
 @group(1) @binding(2) var normal_sampler: sampler;
 @group(2) @binding(0) var scene_color: texture_2d<f32>;
@@ -9,24 +7,26 @@ struct RefractVertex {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
+    @location(2) @interpolate(flat) refract_amount: f32,
 }
 
 @vertex
 fn vs_main(
     @location(0) position: vec3<f32>,
+    @location(1) refract_params: vec2<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) opacity: f32,
     @location(4) color: vec4<f32>,
 ) -> RefractVertex {
     let clip = globals.view_proj * vec4<f32>(position, 1.0);
-    return RefractVertex(clip, uv, vec4<f32>(color.rgb, opacity));
+    return RefractVertex(clip, uv, vec4<f32>(color.rgb, opacity), refract_params.x);
 }
 
 @fragment
 fn fs_main(in: RefractVertex) -> @location(0) vec4<f32> {
     let normal = textureSample(normal_map, normal_sampler, in.uv);
     let opacity = normal.a * in.color.a;
-    let uv = particle_screen_copy_uv(in.position.xy) + (2.0 * normal.xy - 1.0) * (refract_amount * opacity);
+    let uv = particle_screen_copy_uv(in.position.xy) + (2.0 * normal.xy - 1.0) * (in.refract_amount * opacity);
     let lo = -1.0 / 1024.0;
     let hi = 1.0 / 512.0;
     let upper_left = textureSampleLevel(scene_color, scene_sampler, uv + vec2<f32>(lo, lo), 0.0).rgb;

@@ -261,13 +261,7 @@ impl Pipelines {
             fragment: Some(wgpu::FragmentState {
                 module: &refract_shader,
                 entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[(
-                        "refract_amount",
-                        f64::from(crate::particle_preview::REFRACT_AMOUNT),
-                    )],
-                    ..Default::default()
-                },
+                compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: format.add_srgb_suffix(),
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),

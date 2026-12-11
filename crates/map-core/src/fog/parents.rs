@@ -227,6 +227,11 @@ impl<'a> ParentContext<'a> {
         self.checked_client_point(name, None)
     }
 
+    pub fn named_entity(&self, name: &str, key: &str) -> Result<&'a Entity, String> {
+        let mut remaining = MAX_NAME_MATCH_BYTES;
+        self.find_entity(name, key, &mut remaining)
+    }
+
     fn checked_client_point(
         &self,
         name: &str,

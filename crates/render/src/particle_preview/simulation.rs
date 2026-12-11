@@ -4,8 +4,10 @@ use glam::Vec3;
 use source_formats::gamefs::asset_relative;
 use source_formats::particle::{Operator, Program, Property};
 use source_formats::vmt::material_path;
+use source_formats::vtf::PARTICLE_SHEET_SAMPLE_COUNT;
 
 use super::SourcePoses;
+use super::appearance::CardKind;
 
 mod noise;
 mod splash;
@@ -28,6 +30,17 @@ const FIRE_INITIALIZERS: [&str; 5] = [
     "Lifetime Random",
     "Position Within Sphere Random",
 ];
+const SMALL_FIRE_INITIALIZERS: [&str; 2] = ["Sequence Random", "Color Random"];
+const FLAMEOUT_INITIALIZERS: [&str; 2] = ["Sequence Random", "Position Modify Offset Random"];
+const EMBER_INITIALIZERS: [&str; 5] = [
+    "Color Random",
+    "Lifetime Random",
+    "Position Within Sphere Random",
+    "Radius Random",
+    "Position Modify Offset Random",
+];
+const MAX_SPRITE_ANIMATION_RATE: f32 =
+    i32::MAX as f32 / (MAX_SECONDS * PARTICLE_SHEET_SAMPLE_COUNT as f32);
 const SMALL_LIFETIME_EXPONENT: f32 = 0.3;
 const FIRE_DRAG: f32 = 0.0005;
 const FLAMEOUT_ROTATION_DEGREES: f32 = 25.0;
@@ -50,6 +63,8 @@ const MAX_RATE: f32 = 6.0;
 const MAX_FINITE_WATER_RATE: f32 = 8.0;
 const MAX_FINITE_WATER_DURATION: f32 = 0.5;
 const MAX_SCALED_WATER_RADIUS: f32 = 512.0;
+const SURFACE_SPLASH_MATERIAL: &str = "materials/particle/water/watersplash_001a_refract.vmt";
+const SURFACE_SPLASH_PARTICLES: usize = 2;
 const SPLASH_RING_INITIALIZERS: [&str; 5] = [
     "Lifetime Random",
     "Alpha Random",
@@ -115,10 +130,17 @@ pub(crate) struct Simulation {
 #[derive(Debug)]
 struct Fire {
     profile: SpriteProfile,
+    animation: Option<SpriteAnimation>,
     radial_speed: Bounds,
     local_z_speed: Bounds,
     gravity: f32,
     log_drag: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SpriteAnimation {
+    sequence: u8,
+    rate: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -137,34 +159,28 @@ enum SpriteProfile {
 }
 
 impl SpriteProfile {
-    fn compile(renderer: &Fields<'_>) -> Result<Self, String> {
-        renderer.require("animation rate")?;
-        match renderer.values.get("animation rate") {
-            Some(Property::Float(1.2)) => Ok(Self::Medium),
-            Some(Property::Float(0.9)) => Ok(Self::Small),
-            Some(Property::Float(2.0)) => Ok(Self::Flameouts),
-            Some(Property::Float(1.45)) => Ok(Self::BurningGib),
-            Some(Property::Float(0.1)) => Ok(Self::Embers),
-            _ => Err("Particle preview has an unsupported SpriteCard animation rate".into()),
+    fn compile(program: &Program) -> Result<Self, String> {
+        if has_initializer_order(program, &FIRE_INITIALIZERS, &SMALL_FIRE_INITIALIZERS) {
+            return Ok(Self::Small);
         }
-    }
-
-    fn animation_rate(self) -> f32 {
-        match self {
-            Self::Medium => 1.2,
-            Self::Small => 0.9,
-            Self::Flameouts => 2.0,
-            Self::BurningGib => 1.45,
-            Self::Embers => 0.1,
+        if has_initializer_order(program, &FIRE_INITIALIZERS, &FLAMEOUT_INITIALIZERS) {
+            return Ok(Self::Flameouts);
         }
-    }
-
-    fn sequence(self) -> Option<u8> {
-        match self {
-            Self::Medium | Self::BurningGib => Some(0),
-            Self::Small => Some(2),
-            Self::Flameouts => Some(1),
-            Self::Embers => None,
+        if has_initializer_order(program, &EMBER_INITIALIZERS, &[]) {
+            return Ok(Self::Embers);
+        }
+        if !has_initializer_order(program, &FIRE_INITIALIZERS, &[]) {
+            return Err("Particle preview has unsupported SpriteCard initializers".into());
+        }
+        let oscillates = program
+            .functions
+            .get("operators")
+            .and_then(|entries| entries.get(2))
+            .is_some_and(|entry| entry.name == "Oscillate Vector");
+        if oscillates {
+            Ok(Self::BurningGib)
+        } else {
+            Ok(Self::Medium)
         }
     }
 
@@ -191,7 +207,7 @@ struct RadiusScale {
 #[derive(Debug, Clone, Copy)]
 enum Emission {
     Continuous { rate: f32, duration: f32 },
-    Instantaneous,
+    Instantaneous { count: usize },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -267,21 +283,27 @@ impl Simulation {
         let ([renderer], []) = operators(program, "renderers", ["render_animated_sprites"], [])?;
         renderer.require("orientation_type")?;
         let splash = splash::Kind::classify(program, &renderer);
-        let spread = spread::Spread::classify(&program.name);
+        let is_spread = spread::Spread::matches(program);
         let sprite = match (splash, renderer.values.get("orientation_type")) {
-            (None, Some(Int(0))) => Some(SpriteProfile::compile(&renderer)?),
+            (None, Some(Int(0))) if is_spread => Some(SpriteProfile::Embers),
+            (None, Some(Int(0))) => Some(SpriteProfile::compile(program)?),
             (None, Some(Int(2))) | (Some(_), _) => None,
             _ => return Err("Particle preview has an unsupported sprite orientation".into()),
         };
-        let is_splash_ring = matches!(renderer.values.get("orientation_type"), Some(Int(2)))
-            && has_initializer_order(program, &SPLASH_RING_INITIALIZERS);
+        let rotate_before_position =
+            matches!(renderer.values.get("orientation_type"), Some(Int(2)))
+                && has_initializer_order(program, &SPLASH_RING_INITIALIZERS, &[]);
         let is_fire = sprite.is_some();
         let is_small = sprite == Some(SpriteProfile::Small);
         let is_flameouts = sprite == Some(SpriteProfile::Flameouts);
         let is_gib = sprite == Some(SpriteProfile::BurningGib);
         let is_embers = sprite == Some(SpriteProfile::Embers);
-        if spread.is_some() && !is_embers {
-            return Err("Ember spread requires its stock SpriteCard renderer".into());
+        let animated_fire = is_fire && !is_embers;
+        if is_fire {
+            renderer.require("animation rate")?;
+        }
+        if is_spread && !is_embers {
+            return Err("Ember spread requires the sheetless additive SpriteCard renderer".into());
         }
         let is_small_fire = is_small || is_flameouts;
         let (min_padding, max_padding) = bounds_padding(sprite);
@@ -324,14 +346,16 @@ impl Simulation {
                 ("view model effect", Bool(false)),
             ],
         )?;
-        if is_fire && !is_embers {
+        if animated_fire {
             definition.require("bounding_box_max")?;
         }
         if is_gib {
             definition.require("bounding_box_min")?;
         }
         let material = definition.material()?;
-        let capacity_range = if spread.is_some() {
+        let is_surface_burst = rotate_before_position && material == SURFACE_SPLASH_MATERIAL;
+        let is_splash_ring = rotate_before_position && !is_surface_burst;
+        let capacity_range = if is_spread {
             spread::AUTHORED_CAPACITY..=spread::AUTHORED_CAPACITY
         } else if is_embers {
             15..=15
@@ -363,8 +387,8 @@ impl Simulation {
                 max_draw_distance * max_draw_distance,
             );
         }
-        if let Some(spread) = spread {
-            return spread.compile(
+        if is_spread {
+            return spread::Spread::compile(
                 program,
                 renderer,
                 material,
@@ -372,23 +396,14 @@ impl Simulation {
                 max_draw_distance * max_draw_distance,
             );
         }
-        let emission = Emission::compile(program, sprite)?;
+        let emission = Emission::compile(program, sprite, is_surface_burst)?;
         if is_fire && !matches!(emission, Emission::Continuous { .. }) {
             return Err("Fire particle preview requires continuous emission".into());
         }
+        let mut sprite_sequence = 0;
         let (lifetime, alpha, radius, position, color, rotation, world_offset) = if is_embers {
-            let ([color, lifetime, position, radius, offset], []) = operators(
-                program,
-                "initializers",
-                [
-                    "Color Random",
-                    "Lifetime Random",
-                    "Position Within Sphere Random",
-                    "Radius Random",
-                    "Position Modify Offset Random",
-                ],
-                [],
-            )?;
+            let ([color, lifetime, position, radius, offset], []) =
+                operators(program, "initializers", EMBER_INITIALIZERS, [])?;
             let world_offset = WorldOffset::compile_ember(offset)?;
             (
                 lifetime,
@@ -400,32 +415,25 @@ impl Simulation {
                 Some(world_offset),
             )
         } else if is_small_fire {
-            let extra = if is_small {
-                "Color Random"
+            let names = if is_small {
+                SMALL_FIRE_INITIALIZERS
             } else {
-                "Position Modify Offset Random"
+                FLAMEOUT_INITIALIZERS
             };
-            let ([radius, alpha, rotation, lifetime, position], [sequence, trailing]) = operators(
-                program,
-                "initializers",
-                FIRE_INITIALIZERS,
-                ["Sequence Random", extra],
-            )?;
+            let ([radius, alpha, rotation, lifetime, position], [sequence, trailing]) =
+                operators(program, "initializers", FIRE_INITIALIZERS, names)?;
             let (Some(sequence), Some(trailing)) = (sequence, trailing) else {
                 return Err(format!(
-                    "Small fire particle preview requires Sequence Random and {extra}"
+                    "Small fire particle preview requires Sequence Random and {}",
+                    names[1]
                 ));
             };
-            let selected = if is_small { 2 } else { 1 };
-            sequence.validate(
-                &[],
-                &[
-                    ("sequence_min", Int(selected)),
-                    ("sequence_max", Int(selected)),
-                ],
-            )?;
+            sequence.validate(&["sequence_min", "sequence_max"], &[])?;
             sequence.require("sequence_min")?;
             sequence.require("sequence_max")?;
+            let min = sequence.integer("sequence_min", 0..=i32::from(u8::MAX), 0)?;
+            sequence.integer("sequence_max", min..=min, min)?;
+            sprite_sequence = min as u8;
             let (color, world_offset) = if is_small {
                 (Some(trailing), None)
             } else {
@@ -459,7 +467,7 @@ impl Simulation {
                 Some(rotation),
                 None,
             )
-        } else if is_splash_ring {
+        } else if rotate_before_position {
             let ([lifetime, alpha, radius, rotation, position], []) =
                 operators(program, "initializers", SPLASH_RING_INITIALIZERS, [])?;
             (
@@ -529,12 +537,12 @@ impl Simulation {
             )?
         };
         let maximum_live = emission.pre_decay_peak(lifetime);
-        let capacity = if is_splash_ring {
+        let capacity = if rotate_before_position {
             capacity
         } else {
             capacity.min(MAX_LEGACY_PARTICLES)
         };
-        if ((is_small_fire || is_gib) && capacity < maximum_live)
+        if ((is_small_fire || is_gib || is_surface_burst) && capacity < maximum_live)
             || (is_splash_ring && capacity.min(maximum_live) > MAX_LEGACY_PARTICLES)
         {
             return Err(format!(
@@ -664,8 +672,19 @@ impl Simulation {
             &["gravity"],
             &[("drag", Float(drag)), ("max constraint passes", Int(3))],
         )?;
+        let animation_rate = if animated_fire {
+            renderer.float("animation rate", 0.0..=MAX_SPRITE_ANIMATION_RATE, 0.0)?
+        } else {
+            0.1
+        };
         let fire = if let Some(profile) = sprite {
-            Some(Fire::compile(profile, &position, &movement, drag)?)
+            let animation = animated_fire.then_some(SpriteAnimation {
+                sequence: sprite_sequence,
+                rate: animation_rate,
+            });
+            Some(Fire::compile(
+                profile, animation, &position, &movement, drag,
+            )?)
         } else {
             movement.vertical("gravity", 0.0..=0.0)?;
             None
@@ -680,7 +699,9 @@ impl Simulation {
                         .into(),
                 );
             }
-            Emission::Instantaneous if fade_in.is_some() || rotation.is_some() => {
+            Emission::Instantaneous { .. }
+                if fade_in.is_some() || (rotation.is_some() && !is_surface_burst) =>
+            {
                 return Err("Instantaneous particle preview excludes fade-in and rotation".into());
             }
             _ => {}
@@ -694,6 +715,10 @@ impl Simulation {
                 sprite,
                 is_splash_ring,
             )?),
+            None if is_surface_burst => Some(RandomFades {
+                fade_in: Bounds { min: 0.0, max: 0.0 },
+                fade_out,
+            }),
             None if fade_out.min == 1.0 && fade_out.max == 1.0 => None,
             None => return Err("Fade-out without fade-in must span the whole lifetime".into()),
         };
@@ -705,13 +730,14 @@ impl Simulation {
         validate_renderer(
             &renderer,
             if is_fire { 0 } else { 2 },
-            sprite.map_or(0.1, SpriteProfile::animation_rate),
-            is_fire && !is_embers,
+            animation_rate,
+            animated_fire
+                && matches!(
+                    renderer.values.get("animation_fit_lifetime"),
+                    Some(Bool(true))
+                ),
             false,
         )?;
-        if is_fire && !is_embers {
-            renderer.require("animation_fit_lifetime")?;
-        }
         Ok(Self {
             material,
             emission,
@@ -725,7 +751,7 @@ impl Simulation {
             radius_scale,
             color,
             random_rotation: rotation.is_some(),
-            rotate_before_position: is_splash_ring,
+            rotate_before_position,
             random_fades,
             fire,
             world_offset,
@@ -761,19 +787,31 @@ impl Simulation {
         if let Some(splash::Splash::Vertical { animation_rate, .. }) = self.splash {
             return Some((0, animation_rate));
         }
-        let profile = self.sprite_profile()?;
-        Some((profile.sequence()?, profile.animation_rate()))
+        let animation = self.fire.as_ref()?.animation?;
+        Some((animation.sequence, animation.rate))
+    }
+
+    pub(super) fn sprite_card_kind(&self) -> Option<CardKind> {
+        match self.splash {
+            Some(splash::Splash::Vertical { .. }) => return Some(CardKind::VerticalSplash),
+            Some(splash::Splash::Droplets { .. }) => return Some(CardKind::Droplet),
+            None => {}
+        }
+        Some(match self.sprite_profile()? {
+            SpriteProfile::Medium | SpriteProfile::BurningGib => CardKind::MediumFire,
+            SpriteProfile::Small | SpriteProfile::Flameouts => CardKind::SmallFire,
+            SpriteProfile::Embers => CardKind::Ember,
+        })
     }
 
     pub(super) fn is_static_sprite_card(&self) -> bool {
-        self.sprite_profile() == Some(SpriteProfile::Embers) || self.is_droplet_sprite_card()
+        matches!(
+            self.sprite_card_kind(),
+            Some(CardKind::Ember | CardKind::Droplet)
+        )
     }
 
-    pub(super) fn is_vertical_sprite_card(&self) -> bool {
-        matches!(self.splash, Some(splash::Splash::Vertical { .. }))
-    }
-
-    pub(super) fn is_droplet_sprite_card(&self) -> bool {
+    fn is_droplet_sprite_card(&self) -> bool {
         matches!(self.splash, Some(splash::Splash::Droplets { .. }))
     }
 
@@ -805,6 +843,10 @@ impl Simulation {
                 .fire
                 .as_ref()
                 .is_some_and(|fire| fire.local_z_speed.max > 0.0)
+    }
+
+    pub(super) fn uses_lighting_tint(&self) -> bool {
+        self.color.as_ref().is_some_and(|color| color.tint > 0.0)
     }
 
     pub(super) fn sample(
@@ -967,11 +1009,16 @@ impl Simulation {
 
     fn emit(&self, state: &mut Timeline<'_>, dt: f32) {
         let previous_time = state.time - dt;
-        let Emission::Continuous { rate, duration } = state.emission else {
-            if state.spawned == 0 {
-                self.spawn(state, 0.0, previous_time);
+        let (rate, duration) = match state.emission {
+            Emission::Continuous { rate, duration } => (rate, duration),
+            Emission::Instantaneous { count } => {
+                if state.spawned == 0 {
+                    for _ in 0..count {
+                        self.spawn(state, 0.0, previous_time);
+                    }
+                }
+                return;
             }
-            return;
         };
 
         let (start, end) = if duration > 0.0 {
@@ -1011,7 +1058,8 @@ impl Simulation {
         let sequence = state.spawned;
         let sprite = self.sprite_profile();
         let is_embers = sprite == Some(SpriteProfile::Embers);
-        let color = is_embers.then(|| self.sample_color(random));
+        let light = state.poses.tint.rgb();
+        let color = is_embers.then(|| self.sample_color(random, light));
         let (lifetime, alpha, radius, mut rotation) = if is_embers {
             (self.lifetime.at(random.next()), self.alpha.min, None, 0.0)
         } else if let Some(profile) = sprite {
@@ -1075,7 +1123,7 @@ impl Simulation {
         ) {
             random.skip(1);
         }
-        let color = color.unwrap_or_else(|| self.sample_color(random));
+        let color = color.unwrap_or_else(|| self.sample_color(random, light));
         if let Some(WorldOffset { min, max }) = self.world_offset {
             let delta = random.world_offset(min, max);
             for ((current, previous), delta) in
@@ -1126,16 +1174,17 @@ impl Simulation {
         state.spawned += 1;
     }
 
-    fn sample_color(&self, random: &mut Random) -> [u8; 3] {
+    fn sample_color(&self, random: &mut Random, light: [f32; 3]) -> [u8; 3] {
         self.color
             .as_ref()
-            .map_or([255; 3], |color| color.standalone_color(random.next()))
+            .map_or([255; 3], |color| color.sample(random.next(), light))
     }
 }
 
 impl Fire {
     fn compile(
         profile: SpriteProfile,
+        animation: Option<SpriteAnimation>,
         position: &Fields<'_>,
         movement: &Fields<'_>,
         drag: f32,
@@ -1195,6 +1244,7 @@ impl Fire {
         )?;
         Ok(Self {
             profile,
+            animation,
             radial_speed,
             local_z_speed,
             gravity,
@@ -1439,7 +1489,7 @@ impl RadiusScale {
         let (start_range, end_max) = match emission {
             Emission::Continuous { .. } if splash_ring => (0.0..=2.0, 12.0),
             Emission::Continuous { .. } => (1.0..=2.0, 12.0),
-            Emission::Instantaneous => (0.0..=1.0, 8.0),
+            Emission::Instantaneous { .. } => (0.0..=1.0, 8.0),
         };
         Self::compile(scaling, maximum_radius, start_range, end_max)
     }
@@ -1495,11 +1545,15 @@ impl Emission {
                     pre_decay_peak
                 }
             }
-            Self::Instantaneous => 1,
+            Self::Instantaneous { count } => count,
         }
     }
 
-    fn compile(program: &Program, sprite: Option<SpriteProfile>) -> Result<Self, String> {
+    fn compile(
+        program: &Program,
+        sprite: Option<SpriteProfile>,
+        surface_burst: bool,
+    ) -> Result<Self, String> {
         use Property::{Float, Int};
 
         let [operator] = program
@@ -1512,7 +1566,7 @@ impl Emission {
         };
         let emitter = Fields::operator(operator);
         match operator.name.as_str() {
-            "emit_continuously" => {
+            "emit_continuously" if !surface_burst => {
                 let is_embers = sprite == Some(SpriteProfile::Embers);
                 validate_continuous(&emitter, is_embers)?;
                 let max_duration = if sprite.is_none() {
@@ -1541,11 +1595,16 @@ impl Emission {
                 Ok(Self::Continuous { rate, duration })
             }
             "emit_instantaneously" => {
+                let count = if surface_burst {
+                    SURFACE_SPLASH_PARTICLES
+                } else {
+                    1
+                };
                 emitter.validate(
                     &[],
                     &[
                         ("emission_start_time", Float(0.0)),
-                        ("num_to_emit", Int(1)),
+                        ("num_to_emit", Int(count as i32)),
                         ("num_to_emit_minimum", Int(-1)),
                         ("maximum emission per frame", Int(100)),
                         ("emission count scale control point", Int(-1)),
@@ -1554,7 +1613,7 @@ impl Emission {
                 )?;
                 emitter.require("num_to_emit")?;
                 emitter.require("maximum emission per frame")?;
-                Ok(Self::Instantaneous)
+                Ok(Self::Instantaneous { count })
             }
             _ => Err(format!(
                 "Particle preview excludes emitter {}",
@@ -1621,17 +1680,9 @@ fn spline(age: f32, duration: f32) -> f32 {
 
 impl ColorRandom {
     fn compile(color: Fields<'_>, sprite: Option<SpriteProfile>) -> Result<Self, String> {
-        use Property::{Color, Float, Int};
+        use Property::Color;
 
-        color.validate(
-            &["color1", "color2", "tint_perc"],
-            &[
-                ("tint control point", Int(0)),
-                ("tint clamp min", Color([0; 4])),
-                ("tint clamp max", Color([255; 4])),
-                ("tint update movement threshold", Float(32.0)),
-            ],
-        )?;
+        Self::validate_fields(&color)?;
         color.require("tint_perc")?;
         let palette = match sprite {
             Some(SpriteProfile::Small) => Some(([150, 150, 150, 255], [255; 4])),
@@ -1646,21 +1697,56 @@ impl ColorRandom {
         {
             return Err("Particle Color Random requires the stock SpriteCard colors".into());
         }
-        let second = color.rgb("color2")?;
-        let color = color.rgb("color1")?;
+        Ok(Self::from_endpoints(
+            color.rgb("color1")?,
+            color.rgb("color2")?,
+            tint,
+        ))
+    }
+
+    fn compile_spread(color: Fields<'_>) -> Result<Self, String> {
+        Self::validate_fields(&color)?;
+        let tint = color.float("tint_perc", 0.0..=0.0, 0.0)?;
+        let endpoint = |key| {
+            if color.values.contains_key(key) {
+                color.rgb(key)
+            } else {
+                Ok([1.0; 3])
+            }
+        };
+        Ok(Self::from_endpoints(
+            endpoint("color1")?,
+            endpoint("color2")?,
+            tint,
+        ))
+    }
+
+    fn validate_fields(color: &Fields<'_>) -> Result<(), String> {
+        use Property::{Color, Float, Int};
+        color.validate(
+            &["color1", "color2", "tint_perc"],
+            &[
+                ("tint control point", Int(0)),
+                ("tint clamp min", Color([0; 4])),
+                ("tint clamp max", Color([255; 4])),
+                ("tint update movement threshold", Float(32.0)),
+            ],
+        )
+    }
+
+    fn from_endpoints(color: [f32; 3], second: [f32; 3], tint: f32) -> Self {
         let color_delta = std::array::from_fn(|axis| second[axis] - color[axis]);
-        Ok(Self {
+        Self {
             color,
             color_delta,
             tint,
-        })
+        }
     }
 
-    fn standalone_color(&self, fraction: f32) -> [u8; 3] {
-        // Source's standalone particle lighting query returns white (client.so:00914e40).
+    fn sample(&self, fraction: f32, light: [f32; 3]) -> [u8; 3] {
         std::array::from_fn(|axis| {
             let rgb = self.color[axis] + self.color_delta[axis] * fraction;
-            let rgb = rgb + (1.0 - rgb) * self.tint;
+            let rgb = rgb + (light[axis] - rgb) * self.tint;
             (rgb * 255.0).round_ties_even() as u8
         })
     }
@@ -1965,7 +2051,7 @@ fn validate_renderer(
     )
 }
 
-fn has_initializer_order(program: &Program, names: &[&str]) -> bool {
+fn has_initializer_order(program: &Program, names: &[&str], trailing: &[&str]) -> bool {
     program
         .functions
         .get("initializers")
@@ -1973,7 +2059,7 @@ fn has_initializer_order(program: &Program, names: &[&str]) -> bool {
             entries
                 .iter()
                 .map(|entry| entry.name.as_str())
-                .eq(names.iter().copied())
+                .eq(names.iter().chain(trailing).copied())
         })
 }
 

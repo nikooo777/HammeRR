@@ -85,7 +85,9 @@ pub(super) fn prepare<'a>(
                         frames,
                         [material.add_self, material.overbright],
                     )),
-                    (None, None) => unlit_vertices.extend(oriented_quad(&quad)),
+                    (None, None) => {
+                        unlit_vertices.extend(oriented_quad(&quad, appearance.refract_amount));
+                    }
                     (Some(_), None) => {
                         return Err(format!(
                             "Particle source entity {seed}: SpriteCard frame pair is missing"
@@ -132,12 +134,13 @@ pub(super) fn prepare<'a>(
     Ok(draws)
 }
 
-fn oriented_quad(quad: &Quad) -> [IconVertex; 6] {
+fn oriented_quad(quad: &Quad, refract_amount: f32) -> [IconVertex; 6] {
     const QUAD_UVS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     let [red, green, blue] = quad.color;
     [2, 1, 0, 2, 0, 3].map(|index| IconVertex {
         center: quad.corners[index],
-        offset: [0.0; 2],
+        // Oriented particles use no screen offset. Refract reads this lane as its strength.
+        offset: [refract_amount, 0.0],
         uv: QUAD_UVS[index],
         opacity: quad.opacity,
         color: [red, green, blue, 255],

@@ -22,7 +22,6 @@ pub(crate) const MAX_QUADS: usize = MAX_ENTITIES * simulation::MAX_PARTICLES;
 const SPRITE_CARD_SIZE_FADE: f32 = 10.0;
 const SPRITE_CARD_SIZE_LIMIT: f32 = 20.0;
 const CHILD_SEED_OFFSET: u64 = 129;
-pub(crate) const REFRACT_AMOUNT: f32 = -0.2;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Scope {
@@ -103,18 +102,7 @@ impl Asset {
             let sequence = simulation
                 .sprite_card_animation()
                 .map(|(sequence, _)| sequence);
-            let card = if simulation.is_vertical_sprite_card() {
-                Some(CardKind::VerticalSplash)
-            } else if simulation.is_droplet_sprite_card() {
-                Some(CardKind::Droplet)
-            } else if simulation.is_static_sprite_card() {
-                Some(CardKind::Ember)
-            } else {
-                sequence.map(|sequence| match sequence {
-                    0 => CardKind::MediumFire,
-                    _ => CardKind::SmallFire,
-                })
-            };
+            let card = simulation.sprite_card_kind();
             let index = match requests
                 .iter()
                 .position(|request| request.material == material && request.card == card)
@@ -182,6 +170,12 @@ impl Asset {
         self.collections
             .iter()
             .any(|collection| collection.simulation.uses_launch_orientation())
+    }
+
+    pub fn uses_lighting_tint(&self) -> bool {
+        self.collections
+            .iter()
+            .any(|collection| collection.simulation.uses_lighting_tint())
     }
 
     fn validate_control_points(&self, points: &[ControlPoint]) -> Result<(), String> {
@@ -277,7 +271,13 @@ pub struct ControlPoint {
     pub position: Vec3,
     pub up: Vec3,
     pub parent: u8,
-    pub rotation: Option<Rotation>,
+    pub motion: Option<Motion>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Motion {
+    Rotation(Rotation),
+    Track(TrackMotion),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -287,29 +287,69 @@ pub struct Rotation {
     pub degrees_per_second: f32,
 }
 
-impl Rotation {
+#[derive(Debug, Clone, Copy)]
+pub struct TrackMotion {
+    pub pivot: Vec3,
+    pub displacement: Vec3,
+    pub duration: f32,
+}
+
+impl Motion {
     pub fn validate(self, position: Vec3) -> Result<(), String> {
+        let pivot = match self {
+            Self::Rotation(rotation) => rotation.pivot,
+            Self::Track(track) => track.pivot,
+        };
+        let position = position.as_dvec3();
+        let pivot = pivot.as_dvec3();
+        if [position, pivot]
+            .iter()
+            .any(|point| !point.is_finite() || point.abs().max_element() > SOURCE_COORDINATE_LIMIT)
+        {
+            return Err(
+                "Particle motion needs a position and pivot within Source coordinates".into(),
+            );
+        }
+        let offset = position - pivot;
+        if offset.abs().max_element() > SOURCE_COORDINATE_LIMIT {
+            return Err("Particle parent-local offset exceeds Source coordinates".into());
+        }
+        match self {
+            Self::Rotation(rotation) => rotation.validate_orbit(position, offset),
+            Self::Track(track) => {
+                if !track.duration.is_finite()
+                    || track.duration <= 0.0
+                    || track.displacement == Vec3::ZERO
+                {
+                    return Err(
+                        "Particle track needs a nonzero segment and finite positive duration"
+                            .into(),
+                    );
+                }
+                let displacement = track.displacement.as_dvec3();
+                if [pivot + displacement, position + displacement]
+                    .iter()
+                    .any(|point| {
+                        !point.is_finite() || point.abs().max_element() > SOURCE_COORDINATE_LIMIT
+                    })
+                {
+                    return Err("Particle parent track leaves Source map coordinates".into());
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Rotation {
+    fn validate_orbit(self, position: glam::DVec3, offset: glam::DVec3) -> Result<(), String> {
         let speed = self.degrees_per_second.abs();
         if !self.axis.is_normalized() || !speed.is_finite() || speed == 0.0 || speed > 360.0 {
             return Err("Particle rotation needs a unit axis and a speed of up to 360°/s".into());
         }
-        let limit = SOURCE_COORDINATE_LIMIT as f32;
-        if !position.is_finite()
-            || !self.pivot.is_finite()
-            || position.abs().max_element() > limit
-            || self.pivot.abs().max_element() > limit
-        {
-            return Err(
-                "Particle rotation needs a position and pivot within Source coordinates".into(),
-            );
-        }
         let axis = self.axis.as_dvec3().normalize();
-        let offset = position.as_dvec3() - self.pivot.as_dvec3();
-        if offset.abs().max_element() > SOURCE_COORDINATE_LIMIT {
-            return Err("Particle parent-local offset exceeds Source coordinates".into());
-        }
         let radial_offset = offset.reject_from_normalized(axis);
-        let center = position.as_dvec3() - radial_offset;
+        let center = position - radial_offset;
         let radius = radial_offset.length();
         let extent = axis.map(|component| radius * (1.0 - component * component).max(0.0).sqrt());
         if (center.abs() + extent).max_element() > SOURCE_COORDINATE_LIMIT {
@@ -331,29 +371,34 @@ impl ControlPoint {
         if !self.position.is_finite() || !self.up.is_normalized() {
             return Err("Particle control point requires a finite position and unit up".into());
         }
-        if let Some(rotation) = self.rotation {
-            rotation.validate(self.position)?;
+        if let Some(motion) = self.motion {
+            motion.validate(self.position)?;
         }
         Ok(())
     }
 
-    fn at(self, seconds: f32) -> ControlPoint {
-        if let Some(rotation) = self.rotation {
-            let orientation = rotation.orientation(seconds);
-            if orientation != Quat::IDENTITY {
-                return ControlPoint {
-                    position: rotation.pivot + orientation * (self.position - rotation.pivot),
-                    up: orientation * self.up,
-                    ..self
-                };
+    fn at(mut self, seconds: f32) -> ControlPoint {
+        match self.motion {
+            Some(Motion::Rotation(rotation)) => {
+                let orientation = rotation.orientation(seconds);
+                if orientation != Quat::IDENTITY {
+                    self.position = rotation.pivot + orientation * (self.position - rotation.pivot);
+                    self.up = orientation * self.up;
+                }
             }
+            Some(Motion::Track(track)) => {
+                const START_DELAY: f32 = 0.1;
+                let fraction = ((seconds - START_DELAY) / track.duration).clamp(0.0, 1.0);
+                self.position += track.displacement * fraction;
+            }
+            None => {}
         }
         self
     }
 
     fn at_birth(self, born: f32, step_start: f32, step_end: f32) -> ControlPoint {
         let mut pose = self.at(step_end);
-        if self.rotation.is_some() && step_end > step_start {
+        if self.motion.is_some() && step_end > step_start {
             let fraction = ((born - step_start) / (step_end - step_start)).clamp(0.0, 1.0);
             pose.position = self.at(step_start).position.lerp(pose.position, fraction);
         }
@@ -365,6 +410,22 @@ impl ControlPoint {
 struct SourcePoses<'a> {
     source: ControlPoint,
     named: &'a [ControlPoint],
+    tint: Tint,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Tint {
+    Standalone,
+    Compiled([u8; 3]),
+}
+
+impl Tint {
+    fn rgb(self) -> [f32; 3] {
+        match self {
+            Self::Standalone => [1.0; 3],
+            Self::Compiled(rgb) => rgb.map(|channel| f32::from(channel) * (1.0 / 255.0)),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -373,6 +434,7 @@ pub struct Emitter {
     pub(crate) seed: u32,
     source: ControlPoint,
     named: Vec<ControlPoint>,
+    tint: Tint,
 }
 
 pub(crate) struct CollectionQuads<'a> {
@@ -387,6 +449,7 @@ impl Emitter {
         seed: u32,
         source: ControlPoint,
         named: Vec<ControlPoint>,
+        tint: Tint,
     ) -> Result<Self, String> {
         if seed == 0 {
             return Err("Particle preview requires a nonzero seed".into());
@@ -406,6 +469,7 @@ impl Emitter {
             seed,
             source,
             named,
+            tint,
         })
     }
 
@@ -435,6 +499,7 @@ impl Emitter {
                 SourcePoses {
                     source: self.source,
                     named: &self.named[..simulation.named_points(self.named.len())],
+                    tint: self.tint,
                 },
             )?;
             count += result.samples.len();

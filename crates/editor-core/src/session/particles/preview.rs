@@ -1,18 +1,18 @@
 use std::{collections::HashMap, sync::Arc};
 
-use glam::Vec3;
-use map_core::ObjectId;
+use glam::{DVec3, Vec3};
 use map_core::checks::SOURCE_COORDINATE_LIMIT;
 use map_core::fog::{ParentContext, fixed_parent_binding};
+use map_core::{Document, ObjectId};
 use render::particle_preview::{
-    self, Asset, ControlPoint, Emitter, MAX_NAMED_CONTROL_POINTS, Rotation, Scope,
+    self, Asset, ControlPoint, Emitter, MAX_NAMED_CONTROL_POINTS, Motion, Scope,
 };
 use render::scene::SceneIssue;
 use render::{SceneMesh, ViewOptions};
 use source_formats::{
     gamefs::GameFs,
     particle::Program,
-    vmf::{Entity, Vmf},
+    vmf::{Entity, Vmf, parse_vec3},
 };
 
 use super::super::model_attachments::{
@@ -22,10 +22,12 @@ use super::super::working_region::Evaluation;
 use super::{Session, catalog, is_particle_entity, validate_particle_entity};
 
 mod rotation;
+mod track;
 
 const MAX_ASSETS: usize = 32;
 const MAX_REJECTIONS: usize = 64;
 const MAX_BYTES: usize = 24 * 1024 * 1024;
+const MAX_LIGHTING_WORK: usize = 1_000_000;
 
 #[derive(Default)]
 pub(super) struct Cache {
@@ -51,35 +53,36 @@ struct Source {
     effect: String,
     origin: Vec3,
     launch_up: Result<Vec3, String>,
-    rotation: Option<Rotation>,
+    motion: Option<Motion>,
     control_points: Vec<ControlPoint>,
 }
 
 struct ParentModels<'a> {
+    document: &'a Document,
     game: &'a GameFs,
     evaluation: &'a Evaluation,
     tool_textures: bool,
-    rotations: HashMap<u32, Result<Rotation, String>>,
+    motions: HashMap<u32, Result<Motion, String>>,
 }
 
 impl ParentModels<'_> {
     fn validate(
         &mut self,
+        context: &ParentContext<'_>,
         child: &Entity,
         parent: &Entity,
         attachment: Option<&str>,
         direct: bool,
-    ) -> Result<Option<Rotation>, String> {
-        if !parent
-            .classname()
-            .is_some_and(|class| class.eq_ignore_ascii_case("func_rotating"))
-        {
+    ) -> Result<Option<Motion>, String> {
+        let class = parent.classname().unwrap_or_default();
+        let rotating = class.eq_ignore_ascii_case("func_rotating");
+        if !rotating && !class.eq_ignore_ascii_case("func_tracktrain") {
             model_parent(self.evaluation, child, parent, attachment)?;
             return Ok(None);
         }
         if !direct || attachment.is_some() {
             return Err(
-                "A rotating brush must be the direct Parent, without an attachment name".into(),
+                "A moving brush must be the direct Parent, without an attachment name".into(),
             );
         }
         if !self
@@ -87,20 +90,68 @@ impl ParentModels<'_> {
             .objects
             .contains(&ObjectId::Entity(parent.id))
         {
-            return Err("Show the rotating parent in the working view".into());
+            return Err("Show the moving parent in the working view".into());
         }
-        let rotation = *self
-            .rotations
+        let motion = *self
+            .motions
             .entry(parent.id)
-            .or_insert_with(|| rotation::resolve(self.game, parent, self.tool_textures))
+            .or_insert_with(|| {
+                if rotating {
+                    rotation::resolve(self.game, parent, self.tool_textures).map(Motion::Rotation)
+                } else {
+                    track::resolve(
+                        self.document,
+                        context,
+                        self.evaluation,
+                        self.game,
+                        parent,
+                        self.tool_textures,
+                    )
+                    .map(Motion::Track)
+                }
+            })
             .as_ref()
             .map_err(Clone::clone)?;
         let origin = child
             .origin()
             .ok_or("Particle attachment child requires an authored origin")?;
-        rotation.validate(origin.as_vec3())?;
-        Ok(Some(rotation))
+        motion.validate(origin.as_vec3())?;
+        Ok(Some(motion))
     }
+}
+
+fn unique_property<'a>(entity: &'a Entity, key: &str) -> Result<Option<&'a str>, String> {
+    let mut field = None;
+    for (name, value) in entity.properties.iter() {
+        let trimmed = name.trim_end_matches(' ');
+        let base = trimmed.split_once('#').map_or(trimmed, |(base, _)| base);
+        if base.eq_ignore_ascii_case(key)
+            && (base.len() != name.len() || field.replace(value).is_some())
+        {
+            return Err(format!(
+                "Entity {} needs one unambiguous {key} field",
+                entity.id
+            ));
+        }
+    }
+    Ok(field)
+}
+
+fn require_rest_pose(entity: &Entity) -> Result<(), String> {
+    let angles = unique_property(entity, "angles")?;
+    let angle = unique_property(entity, "angle")?;
+    if (angles.is_some() && angle.is_some())
+        || map_core::query::point_entity_angles(entity) != Some(DVec3::ZERO)
+    {
+        return Err("Moving parents require an authored starting angle of zero".into());
+    }
+    for key in ["velocity", "basevelocity", "avelocity"] {
+        if unique_property(entity, key)?.is_some_and(|value| parse_vec3(value) != Some(DVec3::ZERO))
+        {
+            return Err(format!("Moving parents require zero initial {key}"));
+        }
+    }
+    Ok(())
 }
 
 fn launch_up(entity: &Entity) -> Result<Vec3, String> {
@@ -212,10 +263,10 @@ fn control_point(
     parent: u8,
     models: &mut ParentModels<'_>,
 ) -> Result<ControlPoint, String> {
-    let mut rotation = None;
+    let mut motion = None;
     let (target, origin) =
         context.client_point_with(name, &mut |child, parent, attachment, direct| {
-            rotation = models.validate(child, parent, attachment, direct)?;
+            motion = models.validate(context, child, parent, attachment, direct)?;
             Ok(())
         })?;
     if origin.abs().max_element() > SOURCE_COORDINATE_LIMIT {
@@ -224,7 +275,7 @@ fn control_point(
     Ok(ControlPoint {
         position: origin.as_vec3(),
         up: launch_up(target)?,
-        rotation,
+        motion,
         parent,
     })
 }
@@ -300,7 +351,7 @@ fn source<'a>(
         })
         .ok_or("Particle preview needs an origin within Source map coordinates")?;
     let parented = fixed_parent_binding(entity)?.is_some();
-    let mut rotation = None;
+    let mut motion = None;
     let control_points = if parented || !bindings.is_empty() {
         let context = fixed_targets
             .get_or_insert_with(|| ParentContext::new(vmf))
@@ -308,7 +359,7 @@ fn source<'a>(
             .map_err(Clone::clone)?;
         if parented {
             context.parent_chain_with(entity, &mut |child, parent, attachment, direct| {
-                rotation = models.validate(child, parent, attachment, direct)?;
+                motion = models.validate(context, child, parent, attachment, direct)?;
                 Ok(())
             })?;
         }
@@ -327,13 +378,13 @@ fn source<'a>(
         effect: effect.to_owned(),
         origin: origin.as_vec3(),
         launch_up: launch_up(entity),
-        rotation,
+        motion,
         control_points,
     })
 }
 
 pub(in crate::session) fn targets(
-    vmf: &Vmf,
+    document: &Document,
     game: &GameFs,
     view: ViewOptions,
     evaluation: &Evaluation,
@@ -348,11 +399,13 @@ pub(in crate::session) fn targets(
     let mut targets = Vec::new();
     let mut fixed_targets = None;
     let mut models = ParentModels {
+        document,
         game,
         evaluation,
         tool_textures: view.tool_textures,
-        rotations: HashMap::new(),
+        motions: HashMap::new(),
     };
+    let vmf = document.vmf();
     for entity in &vmf.entities {
         let id = ObjectId::Entity(entity.id);
         if entity.hidden
@@ -440,6 +493,7 @@ impl Session {
         &mut self,
         mesh: &mut SceneMesh,
         targets: Result<Vec<Target>, String>,
+        showing_baked_surfaces: bool,
     ) {
         let targets = match targets {
             Ok(targets) => targets,
@@ -451,6 +505,7 @@ impl Session {
                 return;
             }
         };
+        let mut lighting_work = MAX_LIGHTING_WORK;
         for Target { id, source } in targets {
             let emitter = source.and_then(|source| {
                 self.particle_preview_asset(&source.effect)
@@ -460,6 +515,16 @@ impl Session {
                         } else {
                             Vec3::Z
                         };
+                        let tint = if asset.uses_lighting_tint() {
+                            self.baked_particle_tint(
+                                showing_baked_surfaces,
+                                source.origin.to_array(),
+                                source.motion.is_some(),
+                                &mut lighting_work,
+                            )?
+                        } else {
+                            particle_preview::Tint::Standalone
+                        };
                         Emitter::new(
                             asset,
                             id.max(1),
@@ -467,9 +532,10 @@ impl Session {
                                 position: source.origin,
                                 up,
                                 parent: 0,
-                                rotation: source.rotation,
+                                motion: source.motion,
                             },
                             source.control_points,
+                            tint,
                         )
                     })
                     .map_err(|error| format!("{}: {error}", source.effect))

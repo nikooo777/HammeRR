@@ -81,6 +81,7 @@ fn show_preparation(window: &BakedSurfacesWindow, report: &Value) -> Result<(), 
     let options: PreparationOptions = serde_json::from_value(report["preparation_options"].clone())
         .map_err(|error| format!("Invalid baked surface preparation options: {error}"))?;
     window.set_compiled_static_props(options.compiled_static_props);
+    window.set_compiled_particle_lighting(options.compiled_particle_lighting);
     window.set_draw_lod(i32::from(options.draw_lod));
     Ok(())
 }
@@ -392,6 +393,7 @@ fn perform(
                 Actor::User,
                 PreparationOptions {
                     compiled_static_props: window.get_compiled_static_props(),
+                    compiled_particle_lighting: window.get_compiled_particle_lighting(),
                     draw_lod,
                 },
             )?;

@@ -1,7 +1,9 @@
-use glam::{DVec3, Vec3};
+use glam::Vec3;
 use render::particle_preview::Rotation;
 use source_formats::gamefs::GameFs;
-use source_formats::vmf::{Entity, parse_vec3};
+use source_formats::vmf::Entity;
+
+use super::{require_rest_pose, unique_property};
 
 const START_ON: u32 = 1;
 const REVERSE: u32 = 2;
@@ -15,17 +17,7 @@ const ALLOWED_FLAGS: u32 = REQUIRED_FLAGS | REVERSE | AXES | SOUND_RADII;
 const DEFAULT_SPEED: f32 = 100.0;
 
 fn property<'a>(entity: &'a Entity, key: &str) -> Result<Option<&'a str>, String> {
-    let mut field = None;
-    for (name, value) in entity.properties.iter() {
-        let trimmed = name.trim_end_matches(' ');
-        let base = trimmed.split_once('#').map_or(trimmed, |(base, _)| base);
-        if base.eq_ignore_ascii_case(key)
-            && (base.len() != name.len() || field.replace(value.trim()).is_some())
-        {
-            return Err(format!("Rotating parent needs one unambiguous {key} field"));
-        }
-    }
-    Ok(field)
+    Ok(unique_property(entity, key)?.map(str::trim))
 }
 
 pub(super) fn resolve(
@@ -57,18 +49,7 @@ pub(super) fn resolve(
     if property(entity, "solidbsp")?.unwrap_or("0").parse::<u32>() != Ok(0) {
         return Err("Rotating parents require VPhysics Solid Type with Not Solid enabled".into());
     }
-    let angles = property(entity, "angles")?;
-    let angle = property(entity, "angle")?;
-    if (angles.is_some() && angle.is_some())
-        || map_core::query::point_entity_angles(entity) != Some(DVec3::ZERO)
-    {
-        return Err("Rotating parents require an authored starting angle of zero".into());
-    }
-    for key in ["velocity", "basevelocity", "avelocity"] {
-        if property(entity, key)?.is_some_and(|value| parse_vec3(value) != Some(DVec3::ZERO)) {
-            return Err(format!("Rotating parents require zero initial {key}"));
-        }
-    }
+    require_rest_pose(entity)?;
     let speed = property(entity, "maxspeed")?
         .unwrap_or("0")
         .parse::<f32>()

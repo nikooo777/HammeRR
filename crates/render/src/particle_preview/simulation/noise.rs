@@ -6,7 +6,7 @@ use super::Fields;
 const CHANNEL_Y: Vec3 = Vec3::new(100_000.5, 300_000.25, 9_000_001.0);
 const CHANNEL_Z: Vec3 = Vec3::new(110_000.25, 310_000.75, 9_100_000.0);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct VelocityNoise {
     pub(super) min: [f32; 3],
     pub(super) max: [f32; 3],
@@ -16,6 +16,19 @@ pub(super) struct VelocityNoise {
 
 impl VelocityNoise {
     pub(super) fn validate(self, fields: Fields<'_>) -> Result<(), String> {
+        self.validate_world(&fields)?;
+        for key in [
+            "time noise coordinate scale",
+            "spatial noise coordinate scale",
+            "output minimum",
+            "output maximum",
+        ] {
+            fields.require(key)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_world(self, fields: &Fields<'_>) -> Result<(), String> {
         fields.validate(
             &[],
             &[
@@ -30,16 +43,7 @@ impl VelocityNoise {
                 ("control point number", Int(0)),
                 ("apply velocity in local space (0/1)", Bool(false)),
             ],
-        )?;
-        for key in [
-            "time noise coordinate scale",
-            "spatial noise coordinate scale",
-            "output minimum",
-            "output maximum",
-        ] {
-            fields.require(key)?;
-        }
-        Ok(())
+        )
     }
 
     pub(super) fn velocity(self, position: Vec3, born: f32) -> Vec3 {

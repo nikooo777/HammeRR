@@ -275,7 +275,7 @@ fn native_normal_bounds(first: Vec3, second: Vec3) -> Option<[Interval; 3]> {
 
 #[cfg(target_arch = "x86_64")]
 fn native_stab_direction(patch: &TerrainPatch) -> Option<Vec3> {
-    use std::arch::x86_64::{_mm_cvtss_f32, _mm_rsqrt_ss, _mm_set_ss};
+    use source_formats::native_math::inverse_sqrt_refined;
 
     let [a, b, _, d] = patch.base.map(|point| point.as_vec3());
     let cross = (d - a).cross(b - a);
@@ -283,12 +283,7 @@ fn native_stab_direction(patch: &TerrainPatch) -> Option<Vec3> {
     if !cross.is_finite() || !(NATIVE_NORMAL_BIAS..=MAX_NATIVE_NORMAL_Q).contains(&q) {
         return None;
     }
-    let inverse = unsafe { _mm_cvtss_f32(_mm_rsqrt_ss(_mm_set_ss(q))) };
-    let squared = inverse * inverse;
-    let product = squared * q;
-    let correction = (3.0 - product) * 0.5;
-    let scale = inverse * correction;
-    let direction = cross * scale;
+    let direction = cross * inverse_sqrt_refined(q);
     (direction.is_finite() && direction.length_squared() > 0.0).then_some(direction)
 }
 

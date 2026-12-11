@@ -19,10 +19,8 @@ mod shapes;
 mod sprites;
 mod tint;
 
-pub(crate) use assets::{
-    sprite_atlas_texture, validate_capture_model_material, validate_capture_model_texture,
-    validate_sprite_atlas_texture,
-};
+pub use assets::{sprite_atlas_texture, validate_sprite_atlas_texture};
+pub(crate) use assets::{validate_capture_model_material, validate_capture_model_texture};
 pub use scatter::{
     MAX_GENERATED_DETAIL_DICTIONARY_BYTES, generated_detail_dictionary_path,
     parse_generated_detail_dictionary,

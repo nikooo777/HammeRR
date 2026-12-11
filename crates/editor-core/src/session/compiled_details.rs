@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
-use compiler::{Control, FileIdentity, asset_sources::AssetSourceGuard};
+use compiler::{Control, FileIdentity};
 use render::{
     Camera, LightingChannel, ResolvedSceneDisplay, SceneMesh, ViewOptions,
     compiled_details::{
-        BakedLighting, DistanceFade, Lighting, LightingSettings, MapStartStyles, SwaySettings,
+        BakedLighting, DistanceFade, Lighting, LightingSettings, MapStartStyles, ModulationProfile,
+        SwaySettings,
     },
 };
 use serde_json::{Value, json};
@@ -20,6 +21,7 @@ use super::{
 };
 
 mod assets;
+use assets::PreparedAssets;
 
 pub const MAX_ROWS: usize = 64;
 pub const MAX_METADATA_BYTES: usize = 32 * 1024 * 1024;
@@ -27,7 +29,7 @@ const SOURCE_MODE: baked_build::SourceVerification =
     baked_build::SourceVerification::OriginalMetadata {
         maximum_bytes: MAX_METADATA_BYTES,
     };
-const NOTES: &str = "Final native dprp v4 records from the retained successful BSP, including explicit and scattered details; native ordinals have no authored identity. Editor shading is the default preview lighting. Baked LDR adds the shared native base and stored LDR style 0 at editor unity, divides RGBExp32 by 255 as linear modulation, clamps to 0–1 and rounds to 8-bit vertex color, with the editor's sRGB output and no editor lighting. Ordinary runtime styles refuse the complete Baked LDR layer. Cards can apply an authored sway time and amplitude. Cross and tri shapes need an explicit direction. Distance fade uses the native unzoomed range in Textured Perspective. One compatible map detail controller can reduce width and cutoff independently. Baked radiance combines the shared base and selected LDR/HDR style records with manual gains or authored map-start patterns. Independent EV preserves linear range until material multiplication and Reinhard display. Static contribution provenance is reported per record; old shared bases keep their original interpretation. Map-start styles can include settled unnamed point lights in the model and scalar detail contribution. Native fast vertical cards retain their stored lighting. Live light-style mutations, gameplay lighting, runtime shape directions, avoidance, random card mirroring and native display transfer are outside the preview. Exact pole/coincident views use the Source VectorAngles singular basis. Original compiler source guards and separately captured preview asset observations are checked independently. Preview texture reads do not acquire compiler provenance. Preparation verifies exact MDL/VVD/VTX identities in the shared model cache and refreshes requested stable material IDs. Currentness covers the committed map/settings/content epoch and tracked guards, not every world material. Unapplied drafts are not compiled. The layer never participates in authored picking, bounds, selection or Undo.";
+const NOTES: &str = "Final native dprp v4 records from the retained successful BSP, including explicit and scattered details; native ordinals have no authored identity. Editor shading is the default preview lighting. Baked LDR adds the shared native base and stored LDR style 0 at editor unity, divides RGBExp32 by 255 as linear modulation, clamps to 0–1 and rounds to 8-bit vertex color, with the editor's sRGB output and no editor lighting. Ordinary runtime styles refuse the complete Baked LDR layer. Cards can apply an authored sway time and amplitude. Cross and tri shapes need an explicit direction. Distance fade uses the native unzoomed range in Textured Perspective. One compatible map detail controller can reduce width and cutoff independently. Baked radiance combines the shared base and selected LDR/HDR style records with manual gains or authored map-start patterns. Independent EV preserves linear range until material multiplication and Reinhard display. Static contribution provenance is reported per record; old shared bases keep their original interpretation. Map-start styles can include settled unnamed point lights in the model and scalar detail contribution. Native fast vertical cards retain their stored lighting. Native detail modulation applies installed gamma lookup and receiver transfer before editor exposure. Cross and tri avoidance can sample one synthetic player path. Runtime light mutations, gameplay lighting, random shape directions and native display adaptation are outside the preview. Exact pole/coincident views use the Source VectorAngles singular basis. Original compiler source guards and separately captured preview asset observations are checked independently. Preview texture reads do not acquire compiler provenance. Preparation verifies exact MDL/VVD/VTX identities in the shared model cache and refreshes requested stable material IDs. Currentness covers the committed map/settings/content epoch and tracked guards, not every world material. Unapplied drafts are not compiled. The layer never participates in authored picking, bounds, selection or Undo.";
 
 struct Pending {
     token: u64,
@@ -59,9 +61,13 @@ struct Ready {
     authored_styles: Result<AuthoredLightStyles, String>,
     settled_detail_lights: Result<Arc<SettledDetailLights>, String>,
     distance_fade: Result<DistanceFade, String>,
-    geometry: Option<SceneMesh>,
-    asset_guard: Option<AssetSourceGuard>,
-    asset_bytes: usize,
+    assets: Option<PreparedAssets>,
+}
+
+impl Ready {
+    fn geometry(&self) -> Option<&SceneMesh> {
+        self.assets.as_ref().map(|assets| &assets.mesh)
+    }
 }
 
 struct Freshness {
@@ -286,6 +292,10 @@ fn lighting_row(
     display: &Result<ResolvedSceneDisplay, String>,
 ) -> Result<Value, String> {
     let channel = settings.channel;
+    let native = (settings.modulation_profile == ModulationProfile::NativeDetail)
+        .then(|| ready.baked.native_detail_color(prop, settings))
+        .transpose()?;
+    let native_base_only = native.is_some_and(|color| color.uses_stored_base_only);
     let static_weight = settings.gain(0);
     let style_zero_policy = if settings.map_start_styles.is_some() {
         "map_start"
@@ -296,13 +306,16 @@ fn lighting_row(
     let static_contribution = static_color.as_ref().ok().map(|color| json!({
         "source":color.source,"selected_channel":channel,
         "shared_base_source_channel":if prop.lighting.rgb == [0;3] {None}else{ready.baked.base_channel},
-        "style_zero":color.style_zero.map(|color|json!({"rgb":color.rgb,"exponent":color.exponent,"linear":render::compiled_details::baked_ldr_linear(color),"weight":static_weight})),
-        "linear":color.linear.map(|value|value*static_weight),"style_zero_policy":style_zero_policy
+        "style_zero":color.style_zero.map(|color|json!({"rgb":color.rgb,"exponent":color.exponent,"linear":render::compiled_details::baked_ldr_linear(color),"weight":if native_base_only {0.0}else{static_weight}})),
+        "linear":if native_base_only {render::compiled_details::baked_ldr_linear(prop.lighting)}else{color.linear.map(|value|value*static_weight)},"style_zero_policy":if native_base_only {"stored_base_only"}else{style_zero_policy}
     }));
     let effective = match settings.mode {
         Lighting::EditorShading => None,
         Lighting::BakedLdr => Some(static_color.as_ref().map_err(Clone::clone)?.linear),
-        Lighting::BakedRadiance => Some(ready.baked.linear(prop, settings)?),
+        Lighting::BakedRadiance => Some(match native {
+            Some(color) => color.linear.map(f64::from),
+            None => ready.baked.linear(prop, settings)?,
+        }),
     };
     let exposure_ev = display.as_ref().ok().map(|display| {
         if display.active {
@@ -317,7 +330,9 @@ fn lighting_row(
         None
     };
     let exposed = if settings.mode == Lighting::BakedRadiance {
-        effective
+        native
+            .map(|color| color.modulation.map(f64::from))
+            .or(effective)
             .zip(exposure_ev)
             .map(|(color, ev)| color.map(|value| value * 2.0f64.powf(ev)))
     } else if display.as_ref().is_ok_and(|display| display.active) {
@@ -330,13 +345,16 @@ fn lighting_row(
     let extras = ready.baked.extras(prop, channel).ok().map(|entries| entries.iter().map(|entry| json!({
         "style":entry.style,"rgb":entry.lighting.rgb,"exponent":entry.lighting.exponent,
         "linear":render::compiled_details::baked_ldr_linear(entry.lighting),"gain":settings.gain(entry.style),
-        "effective_weight":if settings.mode == Lighting::EditorShading {0.0}else{settings.gain(entry.style)},
+        "effective_weight":if native_base_only || settings.mode == Lighting::EditorShading {0.0}else{settings.gain(entry.style)},
         "role":if entry.style == 0 {"static"}else{"runtime_style"}
     })).collect::<Vec<_>>());
     Ok(json!({
         "rgb":prop.lighting.rgb,"exponent":prop.lighting.exponent,"linear":render::compiled_details::baked_ldr_linear(prop.lighting),
         "static_contribution":static_contribution,"selected_table_unavailable_reason":static_color.err(),
         "effective_linear":effective,"exposed_linear":exposed,"requested_exposure_ev":settings.exposure_ev,"effective_exposure_ev":exposure_ev,"exposure_error":display.as_ref().err(),
+        "native_gamma_bytes":native.map(|color| color.bytes),
+        "native_linear_modulation":native.map(|color| color.modulation),
+        "native_stored_base_only":native.map(|color| color.uses_stored_base_only),
         "hdr_active":display.as_ref().is_ok_and(|display|display.active),"exposure_owner":display.as_ref().ok().map(|display|if display.active {display.exposure_owner()}else if settings.mode == Lighting::BakedRadiance {"compiled_details"}else{"none"}),
         "vertex_color":vertex_color,
         "style_extras":extras
@@ -444,9 +462,7 @@ impl Session {
                         authored_styles: decoded.authored_styles,
                         settled_detail_lights: decoded.settled_detail_lights,
                         distance_fade: decoded.distance_fade,
-                        geometry: None,
-                        asset_guard: None,
-                        asset_bytes: 0,
+                        assets: None,
                     });
                     self.compiled_details.error = None;
                 }
@@ -575,8 +591,11 @@ impl Session {
                 build["current"] = json!(false);
                 build["status"] = json!("unavailable");
             }
-            if let Some(guard) = &ready.asset_guard {
-                match guard.verify_original_metadata(control, MAX_METADATA_BYTES) {
+            if let Some(assets) = &ready.assets {
+                match assets
+                    .guard
+                    .verify_original_metadata(control, MAX_METADATA_BYTES)
+                {
                     Ok(()) => preview_assets["status"] = json!("current"),
                     Err(error) => {
                         preview_assets["status"] = json!("stale");
@@ -597,14 +616,14 @@ impl Session {
 
     pub fn compiled_details_observation(&self) -> Value {
         json!({"build":self.compiled_world_light_observation(),"token":self.detail_token(),
-            "status":if self.compiled_details.requested && self.compiled_details.ready.as_ref().is_some_and(|ready|ready.geometry.is_some()) && !self.detail_context_ready(){"context_suppressed"}else if self.compiled_details.status.is_empty(){"not_loaded"}else{self.compiled_details.status},
+            "status":if self.compiled_details.requested && self.compiled_details.ready.as_ref().is_some_and(|ready|ready.assets.is_some()) && !self.detail_context_ready(){"context_suppressed"}else if self.compiled_details.status.is_empty(){"not_loaded"}else{self.compiled_details.status},
             "worker_active":self.compiled_details.worker.busy(),"requested":self.compiled_details.requested,
             "displayed":self.compiled_details.displayed && self.detail_context_ready(),"error":self.compiled_details.error,
             "lighting":self.compiled_details.lighting.mode.name(),"lighting_options":self.compiled_details.lighting,
             "settled_dynamic_lights":self.compiled_details.lighting.settled_dynamic_lights(),
             "settled_dynamic_lights_unavailable_reason":self.compiled_details.ready.as_ref().and_then(|ready|ready.settled_detail_lights.as_ref().err()),
             "appearance":self.compiled_detail_appearance(),
-            "complete":self.compiled_details.ready.as_ref().is_some_and(|ready|ready.geometry.is_some()),
+            "complete":self.compiled_details.ready.as_ref().is_some_and(|ready|ready.assets.is_some()),
             "context_ready":self.detail_context_ready(),"suppression_reason":self.detail_suppression_reason(),"working_region":self.working_region_configuration(),"total":self.compiled_details.ready.as_ref().map(|ready|ready.records.props.len())})
     }
 
@@ -619,7 +638,8 @@ impl Session {
             "distance_fade_end":distances.map(|[_, end]| end),
             "distance_fade_unavailable_reason":fade.and_then(|fade|fade.as_ref().err()),
             "sway_time_seconds":layer.sway.time,"sway_amplitude":layer.sway.amplitude,
-            "shape_direction_degrees":layer.sway.shape_direction_degrees})
+            "shape_direction_degrees":layer.sway.shape_direction_degrees,
+            "shape_avoidance":layer.sway.shape_avoidance})
     }
 
     pub fn compiled_details_lighting_report(&self) -> Value {
@@ -667,6 +687,7 @@ impl Session {
             .map(MapStartStyles::time_seconds);
         json!({
             "mode":settings.mode.name(),"channel":settings.channel,"exposure_ev":settings.exposure_ev,"style_gains":settings.style_gains,
+            "modulation_profile":settings.modulation_profile,
             "style_mode":if style_time_seconds.is_some() {"map_start"}else{"manual"},"style_time_seconds":style_time_seconds,
             "map_start_available":ready.map(|ready|ready.authored_styles.is_ok()),
             "map_start_unavailable_reason":ready.and_then(|ready|ready.authored_styles.as_ref().err()),
@@ -686,7 +707,7 @@ impl Session {
             "style_zero_policy":if style_time_seconds.is_some() {"map_start"}else{"editor_unity"},
             "channels":channels,"ldr_style_records":ready.and_then(|ready|ready.baked.ldr.as_ref().map(Vec::len)),
             "hdr_style_records":ready.and_then(|ready|ready.baked.hdr.as_ref().map(Vec::len)),
-            "display_policy":if display.as_ref().is_ok_and(|display|display.active) {"The selected detail representation remains linear through scene composition, then receives shared scene exposure and one Reinhard display pass. Baked LDR retains its bounded rounded vertex representation; Baked radiance retains selected-channel unexposed source radiance. No native appearance or adaptation parity"}else{match settings.mode {
+            "display_policy":if settings.modulation_profile == ModulationProfile::NativeDetail {"Native gamma bytes decode through the qualified card or model path to linear modulation before editor exposure and one Reinhard display pass."}else if display.as_ref().is_ok_and(|display|display.active) {"The selected detail representation remains linear through scene composition, then receives shared scene exposure and one Reinhard display pass. Baked LDR retains its bounded rounded vertex representation; Baked radiance retains selected-channel unexposed source radiance. No native appearance or adaptation parity"}else{match settings.mode {
                 Lighting::EditorShading => "ordinary editor material and directional shading; stored baked colors and style extras are not applied",
                 Lighting::BakedLdr => "shared native base plus stored LDR style 0 at editor unity, linear RGB / 255; clamp 0–1; round to 8-bit; editor sRGB output; no editor lighting; native gamma parity unqualified",
                 Lighting::BakedRadiance if style_time_seconds.is_some() => "Authored 10 Hz map-start patterns weight the shared base and selected-channel extras. The editor divides stored RGB by 255 and modulates the linear base texture. Legacy display applies 2^EV, per-channel Reinhard and sRGB output.",
@@ -729,7 +750,7 @@ impl Session {
                 .compiled_details
                 .ready
                 .as_ref()
-                .is_some_and(|ready| ready.geometry.is_some());
+                .is_some_and(|ready| ready.assets.is_some());
         if displayed != self.compiled_details.displayed {
             self.compiled_details.displayed = displayed;
             self.scene_serial += 1;
@@ -779,14 +800,14 @@ impl Session {
             "orientation":prop.orientation,"sway":prop.sway,"shape_angle":prop.shape_angle,"shape_size":prop.shape_size,
             "lighting":lighting_rows.as_ref().map(|rows|&rows[ordinal-offset]),"light_styles":prop.light_styles,"light_style_count":prop.light_style_count,
             "source_association":null,
-            "bounds":ready.geometry.as_ref().and_then(|mesh|mesh.detail_parts.iter().find(|part|part.ordinal==ordinal)).map(|part|part.bounds.map(|point|point.to_array())),
-            "in_working_region":ready.geometry.as_ref().and_then(|mesh|mesh.detail_parts.iter().find(|part|part.ordinal==ordinal)).map(|part|self.working_region_bounds_visible(Some(part.bounds))),
+            "bounds":ready.geometry().and_then(|mesh|mesh.detail_parts.iter().find(|part|part.ordinal==ordinal)).map(|part|part.bounds.map(|point|point.to_array())),
+            "in_working_region":ready.geometry().and_then(|mesh|mesh.detail_parts.iter().find(|part|part.ordinal==ordinal)).map(|part|self.working_region_bounds_visible(Some(part.bounds))),
             "bounds_policy":if matches!(prop.kind, 0 | 1) && prop.orientation!=0 {"conservative_camera_rotation_envelope"}else{"posed_geometry"}
         })).collect::<Vec<_>>()).unwrap_or_default();
         let status = if ready.is_some() && !state.current {
             "stale"
         } else if self.compiled_details.requested
-            && ready.is_some_and(|ready| ready.geometry.is_some())
+            && ready.is_some_and(|ready| ready.assets.is_some())
             && !self.detail_context_ready()
         {
             "context_suppressed"
@@ -797,16 +818,16 @@ impl Session {
         };
         let mut report = json!({"status":status,"token":self.detail_token(),
             "build":state.build,"preview_assets":state.preview_assets,"current":state.current,"requested":self.compiled_details.requested,"displayed":self.compiled_details.displayed,"worker_active":self.compiled_details.worker.busy(),
-            "complete":ready.is_some_and(|ready|ready.geometry.is_some()),"error":self.compiled_details.error,
+            "complete":ready.is_some_and(|ready|ready.assets.is_some()),"error":self.compiled_details.error,
             "lighting":self.compiled_details_lighting_report(),"appearance":self.compiled_detail_appearance(),
             "suppression_reason":self.detail_suppression_reason(),"working_region":self.working_region_summary(),
             "page":{"offset":offset,"limit":limit,"total":total,"returned":rows.len(),"next_offset":total.filter(|total|offset+rows.len()<*total).map(|_|offset+rows.len()),"rows":rows},
             "sprite_material":ready.map(|ready|ready.material.as_str()),"counts":ready.map(|ready|{
                 let mut counts=[0usize;4]; for prop in &ready.records.props { counts[usize::from(prop.kind)]+=1; }
                 json!({"models":counts[0],"cards":counts[1],"cross":counts[2],"tri":counts[3]})}),
-            "geometry":ready.and_then(|ready|ready.geometry.as_ref()).map(|mesh|json!({"vertices":mesh.vertices.len(),"indices":mesh.indices.len(),"wire_vertices":mesh.wire_lines.len()+mesh.detail_billboards.len()*8,"billboard_cards":mesh.detail_billboards.len(),"retained_bytes":mesh.compiled_detail_bytes()})),
-            "preview_resources_bytes":ready.map(|ready|ready.asset_bytes),"notes":NOTES,
-            "view_policy":{"working_region":"whole_compiled_prop_bounds with draw distance and the effective camera-following box; camera-facing models and cards use a conservative rotation envelope","authored_editor_hiding":"independent; native records have no authored owner","authored_query_filter":"suppresses_layer_without_authored_object_identity","eligible_records":ready.and_then(|ready|ready.geometry.as_ref()).map(|mesh|mesh.detail_parts.len()),"region_records":ready.and_then(|ready|ready.geometry.as_ref()).map(|mesh|mesh.detail_parts.iter().filter(|part|self.working_region_bounds_visible(Some(part.bounds))).count())},
+            "geometry":ready.and_then(Ready::geometry).map(|mesh|json!({"vertices":mesh.vertices.len(),"indices":mesh.indices.len(),"wire_vertices":mesh.wire_lines.len()+mesh.detail_billboards.len()*8,"billboard_cards":mesh.detail_billboards.len(),"retained_bytes":mesh.compiled_detail_bytes()})),
+            "preview_resources_bytes":ready.map(|ready|ready.assets.as_ref().map_or(0, |assets| assets.bytes)),"notes":NOTES,
+            "view_policy":{"working_region":"whole_compiled_prop_bounds with draw distance and the effective camera-following box; camera-facing models and cards use a conservative rotation envelope","authored_editor_hiding":"independent; native records have no authored owner","authored_query_filter":"suppresses_layer_without_authored_object_identity","eligible_records":ready.and_then(Ready::geometry).map(|mesh|mesh.detail_parts.len()),"region_records":ready.and_then(Ready::geometry).map(|mesh|mesh.detail_parts.iter().filter(|part|self.working_region_bounds_visible(Some(part.bounds))).count())},
             "limits":{"bsp_bytes":baked_build::MAX_BSP_BYTES,"decoded_bsp_bytes":baked_build::MAX_BSP_BYTES,"rows":MAX_ROWS,"props":source_formats::bsp::MAX_DETAIL_PROPS,"geometry_bytes":render::compiled_details::MAX_BYTES,"preview_source_bytes":assets::MAX_ASSET_BYTES,"model_asset_bytes":assets::MAX_ASSET_BYTES,"texture_payload_bytes":assets::MAX_ASSET_BYTES,"metadata_bytes":MAX_METADATA_BYTES,"active_workers":1}});
         let observed = self.detail_current(&Control::default())?;
         if observed.build["status"] == "unavailable" {
@@ -901,23 +922,28 @@ impl Session {
                 .as_ref()
                 .map_err(Clone::clone)?;
             output.verify(&control).map_err(|error| error.to_string())?;
-            if ready.geometry.is_none() {
-                let (mut mesh, guard, bytes) =
+            if ready.assets.is_none() {
+                let mut assets =
                     self.prepare_detail_assets(&ready.records, &ready.material, &control)?;
-                mesh.set_compiled_detail_lighting_options(
+                if self.compiled_details.lighting.modulation_profile
+                    == ModulationProfile::NativeDetail
+                {
+                    assets.native_modulation.as_ref().map_err(Clone::clone)?;
+                }
+                assets.mesh.set_compiled_detail_lighting_options(
                     &ready.records,
                     &ready.baked,
                     &self.compiled_details.lighting,
                 )?;
                 if self.compiled_details.distance_fade {
-                    mesh.validate_compiled_detail_fade(&ready.records)?;
+                    assets.mesh.validate_compiled_detail_fade(&ready.records)?;
                 }
-                if self.compiled_details.sway.amplitude != 0.0 {
-                    mesh.set_compiled_detail_sway(&ready.records, self.compiled_details.sway)?;
+                if self.compiled_details.sway.active() {
+                    assets
+                        .mesh
+                        .set_compiled_detail_sway(&ready.records, self.compiled_details.sway)?;
                 }
-                ready.geometry = Some(mesh);
-                ready.asset_guard = Some(guard);
-                ready.asset_bytes = bytes;
+                ready.assets = Some(assets);
             }
             let build = self
                 .compiled
@@ -933,8 +959,9 @@ impl Session {
                 .map_err(Clone::clone)?
                 .verify(&control)
                 .map_err(|error| error.to_string())?;
-            if let Some(guard) = &ready.asset_guard {
-                guard
+            if let Some(assets) = &ready.assets {
+                assets
+                    .guard
                     .verify_original_metadata(&control, MAX_METADATA_BYTES)
                     .map_err(|error| error.to_string())?;
             }
@@ -947,8 +974,7 @@ impl Session {
             self.compiled_details.status = "unavailable";
             self.compiled_details.error = Some(baked_build::bounded_message(&error));
             if let Some(ready) = &mut self.compiled_details.ready {
-                ready.geometry = None;
-                ready.asset_guard = None;
+                ready.assets = None;
             }
             self.scene_serial += 1;
             return Err(error);
@@ -996,13 +1022,13 @@ impl Session {
             .ok_or("Prepare compiled details first")?;
         if distance_fade && !layer.distance_fade {
             ready.distance_fade.as_ref().map_err(Clone::clone)?;
-            if let Some(mesh) = &ready.geometry {
+            if let Some(mesh) = ready.geometry() {
                 mesh.validate_compiled_detail_fade(&ready.records)?;
             }
         }
         if sway != layer.sway {
-            if let Some(mesh) = &mut ready.geometry {
-                mesh.set_compiled_detail_sway(&ready.records, sway)?;
+            if let Some(assets) = &mut ready.assets {
+                assets.mesh.set_compiled_detail_sway(&ready.records, sway)?;
             } else {
                 sway.validate(&ready.records)?;
             }
@@ -1054,6 +1080,11 @@ impl Session {
             return Err("Use a map-start time to resolve styles from the prepared build".into());
         }
         lighting.validate()?;
+        if lighting.modulation_profile == ModulationProfile::NativeDetail
+            && style_time_seconds.is_none()
+        {
+            return Err("Native detail modulation requires Map-start styles".into());
+        }
         if settled_dynamic_lights && style_time_seconds.is_none() {
             return Err("Settled dynamic detail lights require Map-start styles".into());
         }
@@ -1114,13 +1145,29 @@ impl Session {
         if let Some(error) = baked_build::source_issue_with_mode(build, SOURCE_MODE, &control) {
             return Err(error);
         }
+        if lighting.modulation_profile == ModulationProfile::NativeDetail {
+            if let Some(assets) = &ready.assets {
+                assets.native_modulation.as_ref().map_err(Clone::clone)?;
+            } else if ready.records.props.iter().any(|prop| prop.kind == 0) {
+                return Err(
+                    "Show details before applying Native detail modulation to model materials"
+                        .into(),
+                );
+            } else {
+                self.validate_native_card_atlas(&ready.material, &control)?;
+            }
+        }
         let ready = self
             .compiled_details
             .ready
             .as_mut()
             .ok_or("Prepare compiled details first")?;
-        if let Some(mesh) = &mut ready.geometry {
-            mesh.set_compiled_detail_lighting_options(&ready.records, &ready.baked, &lighting)?;
+        if let Some(assets) = &mut ready.assets {
+            assets.mesh.set_compiled_detail_lighting_options(
+                &ready.records,
+                &ready.baked,
+                &lighting,
+            )?;
         }
         let mode = lighting.mode;
         self.compiled_details.lighting = lighting;
@@ -1149,7 +1196,7 @@ impl Session {
             .compiled_details
             .ready
             .as_ref()
-            .and_then(|ready| ready.geometry.as_ref())
+            .and_then(Ready::geometry)
             .ok_or("Compiled detail HDR requires prepared geometry for the requested layer")?;
         for part in &mesh.detail_parts {
             if part.vertices.is_empty() || !self.working_region_bounds_visible(Some(part.bounds)) {
@@ -1179,7 +1226,7 @@ impl Session {
         let Some(ready) = self.compiled_details.ready.as_ref() else {
             return;
         };
-        let Some(details) = ready.geometry.as_ref() else {
+        let Some(details) = ready.geometry() else {
             return;
         };
         let included = |part: &render::compiled_details::Part| {
@@ -1202,8 +1249,7 @@ impl Session {
             self.compiled_details.status = "unavailable";
             self.compiled_details.error = Some(baked_build::bounded_message(&error));
             if let Some(ready) = &mut self.compiled_details.ready {
-                ready.geometry = None;
-                ready.asset_guard = None;
+                ready.assets = None;
             }
             self.scene_serial += 1;
         }

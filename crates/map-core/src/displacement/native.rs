@@ -1,4 +1,4 @@
-use glam::DVec3;
+use glam::{DVec3, Vec3};
 use source_formats::{
     bsp,
     vmf::{DispInfo, Solid, Vmf},
@@ -92,6 +92,18 @@ pub fn vertex_position(key: [i64; 3]) -> [f32; 3] {
 
 pub fn stored_vertex(point: DVec3) -> DVec3 {
     DVec3::from_array(vertex_position(vertex_key(point)).map(f64::from))
+}
+
+pub fn stored_base_bounds(face: &Face) -> Result<[Vec3; 2], String> {
+    if face.vertices.is_empty() || face.vertices.iter().any(|point| !point.is_finite()) {
+        return Err("Native terrain BASE bounds require finite face vertices".into());
+    }
+    let points = face
+        .vertices
+        .iter()
+        .map(|&point| stored_vertex(point).as_vec3())
+        .collect::<Vec<_>>();
+    Ok(super::neighbors::native_bounds(&points))
 }
 
 pub fn stored_base_corners(mesh: &DisplacementMesh) -> [DVec3; 4] {

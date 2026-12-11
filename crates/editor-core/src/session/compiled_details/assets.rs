@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use compiler::asset_sources::BuildMaterialSources;
+use compiler::asset_sources::{AssetSourceGuard, BuildMaterialSources};
 use render::{
     MaterialId,
     models::{Asset, Instance},
@@ -8,6 +8,7 @@ use render::{
 use source_formats::{
     gamefs::GameFs,
     vmt::{Material, material_path, texture_path},
+    vtf::Vtf,
 };
 
 use super::*;
@@ -19,6 +20,19 @@ const MAX_MATERIALS: usize = 128;
 const MAX_MODEL_ASSETS: usize = 64;
 const MAX_PATH_BYTES: usize = 1024;
 const MAX_MOUNTS: usize = 128;
+
+pub(super) struct PreparedAssets {
+    pub mesh: SceneMesh,
+    pub guard: AssetSourceGuard,
+    pub bytes: usize,
+    pub native_modulation: Result<(), String>,
+}
+
+#[derive(Clone, Copy)]
+enum Receiver {
+    Card,
+    Model,
+}
 
 fn observe(
     sources: &BuildMaterialSources,
@@ -37,13 +51,64 @@ fn observe(
     Ok(asset.map(|asset| asset.bytes().to_vec()))
 }
 
+impl Receiver {
+    fn native_material(self, name: &str, material: &Material) -> Result<(), String> {
+        if matches!(self, Self::Card) {
+            compiler::detail_sprite_atlas_texture(material)
+                .map_err(|error| format!("Detail material {name}: {error}"))?;
+        }
+        let (enabled, disabled, contract): (&[&str], &[&str], &str) = match self {
+            Self::Card => (
+                &["$vertexcolor", "$vertexalpha", "$translucent", "$nocull"],
+                &[],
+                "a translucent vertex-color and vertex-alpha UnlitGeneric card atlas",
+            ),
+            Self::Model => (
+                &["$model", "$alphatest"],
+                &["$vertexcolor", "$vertexalpha", "$translucent"],
+                "a plain alpha-tested UnlitGeneric model material",
+            ),
+        };
+        if enabled.iter().all(|key| material.get(key) == Some("1"))
+            && disabled
+                .iter()
+                .all(|key| matches!(material.get(key), None | Some("0")))
+            && matches!(material.get("$nocull"), None | Some("0" | "1"))
+        {
+            return Ok(());
+        }
+        Err(format!(
+            "Native detail modulation requires {contract}: {name}"
+        ))
+    }
+}
+
+fn detail_base_texture(name: &str, material: &Material) -> Result<String, String> {
+    let texture = material
+        .get("$basetexture")
+        .filter(|path| !path.is_empty())
+        .ok_or_else(|| format!("Detail material {name} has no base texture"))?;
+    if texture.len() > MAX_PATH_BYTES {
+        return Err("Compiled detail texture paths exceed 1024 bytes".into());
+    }
+    Ok(texture_path(texture))
+}
+
+fn static_detail_texture(texture: &Vtf) -> bool {
+    texture.frames == 1
+        && texture.faces == 1
+        && texture.depth == 1
+        && texture.width <= 4096
+        && texture.height <= 4096
+}
+
 impl Session {
-    fn prepare_detail_material(
-        &mut self,
+    fn read_detail_material(
+        &self,
         name: &str,
         sources: &BuildMaterialSources,
         control: &Control,
-    ) -> Result<MaterialId, String> {
+    ) -> Result<Material, String> {
         if name.len() > MAX_PATH_BYTES {
             return Err("Compiled detail material paths exceed 1024 bytes".into());
         }
@@ -72,14 +137,47 @@ impl Session {
                 "Detail material {name} needs a static UnlitGeneric base texture; effects, overrides and other parameters are unsupported by this preview"
             ));
         }
-        let texture = material
-            .get("$basetexture")
-            .filter(|path| !path.is_empty())
-            .ok_or_else(|| format!("Detail material {name} has no base texture"))?;
-        if texture.len() > MAX_PATH_BYTES {
-            return Err("Compiled detail texture paths exceed 1024 bytes".into());
+        Ok(material)
+    }
+
+    pub(super) fn validate_native_card_atlas(
+        &self,
+        name: &str,
+        control: &Control,
+    ) -> Result<(), String> {
+        if self.game.mounts.len() > MAX_MOUNTS {
+            return Err("Compiled detail previews support at most 128 mounted search paths".into());
         }
-        let texture = texture_path(texture);
+        let sources = BuildMaterialSources::bounded(MAX_ASSET_BYTES, 512, 4096, 8192);
+        let material = self.read_detail_material(name, &sources, control)?;
+        Receiver::Card.native_material(name, &material)?;
+        let texture = detail_base_texture(name, &material)?;
+        let bytes = observe(
+            &sources,
+            &self.game,
+            &texture,
+            MAX_ASSET_FILE_BYTES,
+            control,
+        )
+        .map_err(|error| format!("Detail texture {texture}: {error}"))?
+        .ok_or_else(|| format!("Detail texture {texture} is missing"))?;
+        let texture =
+            Vtf::parse(bytes).map_err(|error| format!("Detail texture {texture}: {error}"))?;
+        compiler::validate_detail_sprite_atlas_texture(&texture)
+            .map_err(|error| format!("Detail material {name}: {error}"))?;
+        control.checkpoint()
+    }
+
+    fn prepare_detail_material(
+        &mut self,
+        name: &str,
+        sources: &BuildMaterialSources,
+        control: &Control,
+        receiver: Receiver,
+    ) -> Result<(MaterialId, Result<(), String>), String> {
+        let material = self.read_detail_material(name, sources, control)?;
+        let native_modulation = receiver.native_material(name, &material);
+        let texture = detail_base_texture(name, &material)?;
         observe(sources, &self.game, &texture, MAX_ASSET_FILE_BYTES, control)
             .map_err(|error| format!("Detail texture {texture}: {error}"))?
             .ok_or_else(|| format!("Detail texture {texture} is missing"))?;
@@ -93,20 +191,26 @@ impl Session {
             || info.missing
             || !info.matches_material(&material)
             || info.display_texture.as_deref() != Some(texture.as_str())
-            || info.base.as_ref().is_none_or(|texture| {
-                texture.frames != 1
-                    || texture.faces != 1
-                    || texture.depth != 1
-                    || texture.width > 4096
-                    || texture.height > 4096
-            })
+            || info
+                .base
+                .as_ref()
+                .is_none_or(|texture| !static_detail_texture(texture))
         {
             return Err(format!(
                 "Detail material {name} has an unavailable or unsupported static 2D display texture"
             ));
         }
         control.checkpoint()?;
-        Ok(id)
+        let native_modulation = native_modulation.and_then(|()| match receiver {
+            Receiver::Card => compiler::validate_detail_sprite_atlas_texture(
+                info.base
+                    .as_ref()
+                    .ok_or("Detail atlas texture is unavailable")?,
+            )
+            .map_err(|error| format!("Detail material {name}: {error}")),
+            Receiver::Model => Ok(()),
+        });
+        Ok((id, native_modulation))
     }
 
     pub(super) fn prepare_detail_assets(
@@ -114,12 +218,13 @@ impl Session {
         records: &DetailProps,
         atlas: &str,
         control: &Control,
-    ) -> Result<(SceneMesh, AssetSourceGuard, usize), String> {
+    ) -> Result<PreparedAssets, String> {
         if self.game.mounts.len() > MAX_MOUNTS {
             return Err("Compiled detail previews support at most 128 mounted search paths".into());
         }
         let sources = BuildMaterialSources::bounded(MAX_ASSET_BYTES, 512, 4096, 8192);
         let mut materials = BTreeMap::new();
+        let mut native_modulation = Ok(());
         let mut assets = BTreeMap::<String, Arc<Asset>>::new();
         let mut instances = Vec::new();
         instances
@@ -196,7 +301,9 @@ impl Session {
                         if materials.len() >= MAX_MATERIALS {
                             return Err("Compiled details exceed 128 materials".into());
                         }
-                        let id = self.prepare_detail_material(name, &sources, control)?;
+                        let (id, support) =
+                            self.prepare_detail_material(name, &sources, control, Receiver::Model)?;
+                        native_modulation = native_modulation.and(support);
                         charge_texture(self.materials.get(id), &mut textures, &mut texture_bytes)?;
                         materials.insert(name.clone(), id);
                     }
@@ -259,7 +366,9 @@ impl Session {
             if !materials.contains_key(atlas) && materials.len() >= MAX_MATERIALS {
                 return Err("Compiled details exceed 128 materials".into());
             }
-            let id = self.prepare_detail_material(atlas, &sources, control)?;
+            let (id, support) =
+                self.prepare_detail_material(atlas, &sources, control, Receiver::Card)?;
+            native_modulation = native_modulation.and(support);
             charge_texture(self.materials.get(id), &mut textures, &mut texture_bytes)?;
             materials.insert(atlas.to_owned(), id);
         }
@@ -332,7 +441,12 @@ impl Session {
             .original_source_guard(control, MAX_METADATA_BYTES)
             .map_err(|error| error.to_string())?;
         control.checkpoint()?;
-        Ok((mesh, guard, asset_bytes + texture_bytes))
+        Ok(PreparedAssets {
+            mesh,
+            guard,
+            bytes: asset_bytes + texture_bytes,
+            native_modulation,
+        })
     }
 }
 

@@ -288,7 +288,7 @@ impl FaceOrigins {
         &mut self,
         vmf: &Vmf,
         region: Option<&crate::RegionSummary>,
-        terrain_side_aliases: Option<&crate::cordons::TerrainSideAliases>,
+        terrain_side_aliases: &[crate::cordons::TerrainSideAliases],
     ) -> Result<(), String> {
         let Some(region) = region else {
             return Ok(());
@@ -301,10 +301,12 @@ impl FaceOrigins {
             .filter(generated)
             .map(|solid| solid.sides.len())
             .sum::<usize>()
-            + terrain_side_aliases.map_or(0, |aliases| aliases.piece_sides.len());
-        if self
-            .sources
-            .len()
+            + terrain_side_aliases
+                .iter()
+                .map(|aliases| aliases.piece_sides.len())
+                .sum::<usize>();
+        let original_count = self.sources.len();
+        if original_count
             .checked_add(count)
             .is_none_or(|count| count > MAX_REFERENCES)
         {
@@ -319,9 +321,8 @@ impl FaceOrigins {
         self.sources
             .try_reserve_exact(count)
             .map_err(|_| "Generated region source metadata cannot be allocated")?;
-        if let Some(aliases) = terrain_side_aliases {
-            let source = self
-                .sources
+        for aliases in terrain_side_aliases {
+            let source = self.sources[..original_count]
                 .binary_search_by_key(&aliases.original_side, |source| source.expanded_side)
                 .ok()
                 .map(|index| &self.sources[index]);
@@ -330,7 +331,10 @@ impl FaceOrigins {
                 ..
             }) = source
             else {
-                return Err("Region terrain piece lost its original root face source".into());
+                return Err(format!(
+                    "Region terrain pieces lost their original root face source (side:{})",
+                    aliases.original_side
+                ));
             };
             let origin = origin.try_clone()?;
             self.sources

@@ -30,11 +30,18 @@ Full and vertical cards and models face the current camera. **Prepare details** 
 5. Select **Manual gains**. Select a **Style** and set **Style gain**. Repeat
    for other styles. To use the map's initial light patterns, select
    **Map-start styles** and enter **Time (s)**.
-6. Click **Apply lighting**. A failed update keeps the previous settings.
+6. For **Map-start styles**, choose **Modulation → Editor linear** or
+   **Native detail**.
+7. Click **Apply lighting**. A failed update keeps the previous settings.
 
 In **Map-start styles**, enable **Settled dynamic lights** to include up to
 four compatible point `light_dynamic` entities. Models and scalar cards
 get the direct contribution. Fast vertical cards keep their stored colors.
+
+**Native detail** uses the Source 1,024-entry lighting lookup and the material's
+card or model colour transfer before editor exposure. Fast vertical cards use
+their stored base colour. **Native detail** can include one settled authored
+light. The default is **Editor linear**.
 
 Manual styles without a gain are off. Gains range from 0 to 2. Map-start
 styles use the compiled patterns at 10 Hz. Exposure ranges from −8 to +8 EV.
@@ -72,7 +79,21 @@ one shared base retain that base for both channels.
 
 Sway affects the upper edges of cards with stored sway. The preview uses the
 chosen direction for crosses and tris. CS:S assigns each shape a random
-direction. A detail controller needs a positive fade start and a valid interval.
+direction. For a fade that starts at zero, scalar cards, crosses and tris
+stay fully opaque until the cutoff. Models and fast vertical cards still fade.
+
+## Preview shape avoidance
+
+1. Enable **Shape avoidance**.
+2. Enter the start and end coordinates in **Player path (X Y)**. Use equal
+   coordinates for a stationary player.
+3. Enter **Draw updates** from 1 to 64 and set **Radius**, **Force**, and
+   **Recovery / update**. Use at least two updates for a path that moves.
+4. Click **Apply appearance**. Clear **Shape avoidance** and apply again to
+   remove the player effect.
+
+The preview starts at rest and moves the upper edges of crosses and tris.
+Draw updates are evenly spaced along the path. They do not measure game time.
 
 ## Limits
 
@@ -82,6 +103,10 @@ direction. A detail controller needs a positive fade start and a valid interval.
 - An authored query filter suppresses the layer because native props have no authored object identity. Clear the filter to restore a requested layer.
 - Only the current session's retained BSP is eligible. Arbitrary BSP import is unavailable.
 - Models use skin 0 and body 0. Materials require supported static `UnlitGeneric` textures.
+- **Native detail** needs a translucent static `UnlitGeneric` card atlas
+  with vertex colour and vertex alpha. Models need plain alpha-tested
+  `UnlitGeneric` materials. Click **Show details** first to resolve model
+  materials. Scene exposure and tone mapping use the editor display pipeline.
 - **Baked LDR** uses the LDR static colour, including stored style 0 at full weight. A record with runtime light styles stops the complete mode; the previous mode stays active.
 - **Baked LDR** clamps colours to an 8-bit display range. **Baked radiance** needs a lit build; HDR needs a dual-channel build. Missing selected style tables and invalid records reject.
 - HDR scene display does not turn **Baked LDR** or **Editor shading** into an
@@ -89,8 +114,10 @@ direction. A detail controller needs a positive fade start and a valid interval.
   Unavailable or excessive HDR radiance reports an error; it does not replace
   the requested content with LDR. A Legacy pane can retain its valid display.
 - Settled lights must be unnamed, unparented style-0 points with no target.
-  Gameplay light changes, avoidance, random card mirroring and native
-  exposure adaptation are unavailable.
+  Live gameplay light changes, player-driven motion, random card mirroring
+  and native exposure adaptation are unavailable.
+- **Shape avoidance** uses one synthetic player and requires x86-64 for
+  force at or above 0.1. Radius is 1–1,024 units. Force and recovery are 0–32.
 - A changed model still in use requires **Reload models**, another build and preparation.
 - The layer accepts at most 16,384 records, 64 model assets and 128 materials. Exceeded asset or geometry budgets fail explicitly.
 

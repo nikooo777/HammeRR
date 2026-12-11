@@ -132,7 +132,7 @@ pub(crate) fn native_bounds(points: &[Vec3]) -> [Vec3; 2] {
     ]
 }
 
-pub(crate) fn native_bounds_touch(first: [Vec3; 2], second: [Vec3; 2]) -> bool {
+pub fn native_bounds_touch(first: [Vec3; 2], second: [Vec3; 2]) -> bool {
     first[0].cmple(second[1]).all() && second[0].cmple(first[1]).all()
 }
 

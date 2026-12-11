@@ -133,7 +133,7 @@ pub(crate) fn validate_capture_model_texture(texture: &Vtf) -> Result<(), String
     Ok(())
 }
 
-pub(crate) fn sprite_atlas_texture(material: &Material) -> Result<String, String> {
+pub fn sprite_atlas_texture(material: &Material) -> Result<String, String> {
     if material.shader != "unlitgeneric"
         || ["$translucent", "$nocull", "$vertexcolor", "$vertexalpha"]
             .iter()
@@ -166,7 +166,7 @@ pub(crate) fn sprite_atlas_texture(material: &Material) -> Result<String, String
     Ok(texture_path(&texture))
 }
 
-pub(crate) fn validate_sprite_atlas_texture(atlas: &Vtf) -> Result<(), String> {
+pub fn validate_sprite_atlas_texture(atlas: &Vtf) -> Result<(), String> {
     atlas
         .validate_native_mips()
         .map_err(|error| error.to_string())?;

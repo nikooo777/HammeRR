@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { FieldRow, Segmented } from "kit.slint";
-import { Button, CheckBox, ComboBox, LineEdit, Slider, TextEdit } from "widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Slider, TextEdit } from "widgets.slint";
 
 export component CompiledDetailsWindow inherits Window {
     default-font-size: Theme.font;
@@ -29,6 +29,7 @@ export component CompiledDetailsWindow inherits Window {
     in-out property <int> style-index;
     in-out property <float> style-gain;
     in-out property <int> style-mode-index;
+    in-out property <int> modulation-index;
     in-out property <string> style-time: "0";
     in-out property <bool> settled-dynamic-lights;
     in property <string> settled-lights-error;
@@ -36,7 +37,15 @@ export component CompiledDetailsWindow inherits Window {
     in-out property <string> sway-time: "0";
     in-out property <string> sway-amplitude: "0";
     in-out property <string> shape-direction;
+    in-out property <bool> shape-avoidance-enabled;
+    in-out property <string> avoidance-start;
+    in-out property <string> avoidance-end;
+    in-out property <string> avoidance-updates;
+    in-out property <string> avoidance-radius;
+    in-out property <string> avoidance-force;
+    in-out property <string> avoidance-recovery;
     in property <string> appearance-status;
+    private property <bool> appearance-editable: root.has-token && !root.worker-active;
     callback choose-style(int);
     callback apply-lighting();
     callback apply-appearance();
@@ -70,80 +79,126 @@ export component CompiledDetailsWindow inherits Window {
                 Button { text: "Show details"; enabled: root.has-token && !root.worker-active; clicked => { root.show-details(); } }
                 Button { text: "Hide details"; enabled: root.has-token; clicked => { root.hide-details(); } }
             }
-            HorizontalLayout {
-                spacing: 8px;
-                Text { text: "Preview lighting"; vertical-alignment: center; }
-                lighting := ComboBox {
-                    width: 200px;
-                    model: ["Editor shading", "Baked LDR", "Baked radiance"];
-                    current-index <=> root.lighting-index;
-                    enabled: root.has-token && !root.worker-active;
-                    selected(value) => { root.change-lighting(lighting.current-index); }
-                }
-                Text { text: root.lighting-state; wrap: word-wrap; horizontal-stretch: 1; }
-            }
-            if root.lighting-index == 2: VerticalLayout {
-                spacing: 8px;
-                FieldRow {
-                    inset: false; label: "Lighting channel"; label-width: 132px;
-                    ComboBox { model: ["LDR", "HDR"]; current-index <=> root.lighting-channel-index; enabled: root.has-token && !root.worker-active; }
-                }
-                FieldRow {
-                    inset: false; label: root.legacy-exposure-enabled ? "Exposure (EV)" : "Legacy EV (inactive)"; label-width: 132px;
-                    Slider { minimum: -8; maximum: 8; value <=> root.exposure-ev; enabled: root.has-token && !root.worker-active && root.legacy-exposure-enabled; accessible-label: "Compiled details legacy exposure EV"; horizontal-stretch: 1; }
-                    Text { text: "\{round(root.exposure-ev * 100) / 100}"; width: 55px; vertical-alignment: center; }
-                }
-                if root.exposure-context != "": Text { text: root.exposure-context; wrap: word-wrap; color: Theme.text-muted; }
-                FieldRow {
-                    inset: false; label: "Style mode"; label-width: 132px;
-                    Segmented {
-                        options: ["Manual gains", "Map-start styles"];
-                        current: root.style-mode-index;
-                        enabled: root.has-token && !root.worker-active;
-                        label: "detail style mode";
-                        activated(index) => { root.style-mode-index = index; }
+            ScrollView {
+                content-width: self.width;
+                horizontal-scrollbar-policy: always-off;
+                vertical-stretch: 0;
+                min-height: min(170px, options.preferred-height);
+                preferred-height: options.preferred-height;
+                max-height: options.preferred-height;
+                options := VerticalLayout {
+                    alignment: start;
+                    padding-right: Theme.space-lg;
+                    spacing: Theme.space;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "Preview lighting"; vertical-alignment: center; }
+                        lighting := ComboBox {
+                            width: 200px;
+                            model: ["Editor shading", "Baked LDR", "Baked radiance"];
+                            current-index <=> root.lighting-index;
+                            enabled: root.has-token && !root.worker-active;
+                            selected(value) => { root.change-lighting(lighting.current-index); }
+                        }
+                        Text { text: root.lighting-state; wrap: word-wrap; horizontal-stretch: 1; }
+                    }
+                    if root.lighting-index == 2: VerticalLayout {
+                        spacing: 8px;
+                        FieldRow {
+                            inset: false; label: "Lighting channel"; label-width: 132px;
+                            ComboBox { model: ["LDR", "HDR"]; current-index <=> root.lighting-channel-index; enabled: root.has-token && !root.worker-active; }
+                        }
+                        FieldRow {
+                            inset: false; label: root.legacy-exposure-enabled ? "Exposure (EV)" : "Legacy EV (inactive)"; label-width: 132px;
+                            Slider { minimum: -8; maximum: 8; value <=> root.exposure-ev; enabled: root.has-token && !root.worker-active && root.legacy-exposure-enabled; accessible-label: "Compiled details legacy exposure EV"; horizontal-stretch: 1; }
+                            Text { text: "\{round(root.exposure-ev * 100) / 100}"; width: 55px; vertical-alignment: center; }
+                        }
+                        if root.exposure-context != "": Text { text: root.exposure-context; wrap: word-wrap; color: Theme.text-muted; }
+                        FieldRow {
+                            inset: false; label: "Style mode"; label-width: 132px;
+                            Segmented {
+                                options: ["Manual gains", "Map-start styles"];
+                                current: root.style-mode-index;
+                                enabled: root.has-token && !root.worker-active;
+                                label: "detail style mode";
+                                activated(index) => { root.style-mode-index = index; }
+                            }
+                        }
+                        if root.style-mode-index == 0: HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "Style"; vertical-alignment: center; }
+                            styles := ComboBox { model: root.style-options; current-index <=> root.style-index; enabled: root.has-token && !root.worker-active && root.style-options.length > 0; selected => { root.choose-style(styles.current-index); } }
+                            Text { text: "Style gain"; vertical-alignment: center; }
+                            Slider { minimum: 0; maximum: 2; value <=> root.style-gain; enabled: root.has-token && !root.worker-active && root.style-options.length > 0; horizontal-stretch: 1; }
+                            Text { text: "\{round(root.style-gain * 100) / 100}"; width: 55px; vertical-alignment: center; }
+                        }
+                        if root.style-mode-index == 1: FieldRow {
+                            inset: false; label: "Modulation"; label-width: 132px;
+                            Segmented {
+                                options: ["Editor linear", "Native detail"];
+                                current: root.modulation-index;
+                                enabled: root.has-token && !root.worker-active;
+                                label: "detail modulation";
+                                activated(index) => { root.modulation-index = index; }
+                            }
+                        }
+                        if root.style-mode-index == 1: FieldRow {
+                            inset: false; label: "Time (s)"; label-width: 132px;
+                            LineEdit { text <=> root.style-time; accessible-label: "Map-start detail style time in seconds"; enabled: root.has-token && !root.worker-active; accepted => { root.apply-lighting(); } }
+                            CheckBox { text: "Settled dynamic lights"; checked <=> root.settled-dynamic-lights; enabled: root.has-token && !root.worker-active && root.settled-lights-error == ""; }
+                        }
+                        if root.style-mode-index == 1 && root.settled-lights-error != "": Text { text: root.settled-lights-error; wrap: word-wrap; color: Theme.text-muted; }
+                        HorizontalLayout {
+                            spacing: Theme.space;
+                            Rectangle { horizontal-stretch: 1; }
+                            Button { text: "Apply lighting"; enabled: root.has-token && !root.worker-active; clicked => { root.apply-lighting(); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space;
+                        CheckBox {
+                            text: "Distance fade (3D Textured)";
+                            checked <=> root.distance-fade;
+                            enabled: root.has-token && !root.worker-active && root.appearance-status == "";
+                        }
+                        CheckBox {
+                            text: "Shape avoidance";
+                            checked <=> root.shape-avoidance-enabled;
+                            enabled: root.has-token && !root.worker-active;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    if root.appearance-status != "": Text { text: root.appearance-status; color: Theme.text-muted; wrap: word-wrap; }
+                    if root.shape-avoidance-enabled: VerticalLayout {
+                        spacing: Theme.space;
+                        FieldRow {
+                            inset: false; label: "Player path (X Y)"; label-width: 132px;
+                            LineEdit { text <=> root.avoidance-start; placeholder-text: "Start X Y"; accessible-label: "Player path start X Y"; enabled: root.appearance-editable; }
+                            LineEdit { text <=> root.avoidance-end; placeholder-text: "End X Y"; accessible-label: "Player path end X Y"; enabled: root.appearance-editable; }
+                        }
+                        FieldRow {
+                            inset: false; label: "Draw updates"; label-width: 132px;
+                            LineEdit { text <=> root.avoidance-updates; placeholder-text: "1–64"; accessible-label: "Number of draw updates"; enabled: root.appearance-editable; }
+                            Text { text: "Radius"; vertical-alignment: center; }
+                            LineEdit { text <=> root.avoidance-radius; placeholder-text: "1–1024"; accessible-label: "Avoidance radius in units"; enabled: root.appearance-editable; }
+                            Text { text: "Force"; vertical-alignment: center; }
+                            LineEdit { text <=> root.avoidance-force; placeholder-text: "0–32"; accessible-label: "Avoidance force"; enabled: root.appearance-editable; }
+                            Text { text: "Recovery / update"; vertical-alignment: center; }
+                            LineEdit { text <=> root.avoidance-recovery; placeholder-text: "0–32"; accessible-label: "Avoidance recovery per draw update"; enabled: root.appearance-editable; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space;
+                        Text { text: "Sway time (s)"; vertical-alignment: center; }
+                        LineEdit { text <=> root.sway-time; accessible-label: "Sway time in seconds"; enabled: root.has-token && !root.worker-active; }
+                        Text { text: "Amplitude (units)"; vertical-alignment: center; }
+                        LineEdit { text <=> root.sway-amplitude; accessible-label: "Sway amplitude in units"; enabled: root.has-token && !root.worker-active; }
+                        Text { text: "Shape direction (°)"; vertical-alignment: center; }
+                        LineEdit { text <=> root.shape-direction; placeholder-text: "0–180"; accessible-label: "Cross and tri sway direction in degrees"; enabled: root.has-token && !root.worker-active; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Button { text: "Apply appearance"; enabled: root.has-token && !root.worker-active; clicked => { root.apply-appearance(); } }
                     }
                 }
-                if root.style-mode-index == 0: HorizontalLayout {
-                    spacing: 8px;
-                    Text { text: "Style"; vertical-alignment: center; }
-                    styles := ComboBox { model: root.style-options; current-index <=> root.style-index; enabled: root.has-token && !root.worker-active && root.style-options.length > 0; selected => { root.choose-style(styles.current-index); } }
-                    Text { text: "Style gain"; vertical-alignment: center; }
-                    Slider { minimum: 0; maximum: 2; value <=> root.style-gain; enabled: root.has-token && !root.worker-active && root.style-options.length > 0; horizontal-stretch: 1; }
-                    Text { text: "\{round(root.style-gain * 100) / 100}"; width: 55px; vertical-alignment: center; }
-                }
-                if root.style-mode-index == 1: FieldRow {
-                    inset: false; label: "Time (s)"; label-width: 132px;
-                    LineEdit { text <=> root.style-time; accessible-label: "Map-start detail style time in seconds"; enabled: root.has-token && !root.worker-active; accepted => { root.apply-lighting(); } }
-                    CheckBox { text: "Settled dynamic lights"; checked <=> root.settled-dynamic-lights; enabled: root.has-token && !root.worker-active && root.settled-lights-error == ""; }
-                }
-                if root.style-mode-index == 1 && root.settled-lights-error != "": Text { text: root.settled-lights-error; wrap: word-wrap; color: Theme.text-muted; }
-                HorizontalLayout {
-                    spacing: Theme.space;
-                    Rectangle { horizontal-stretch: 1; }
-                    Button { text: "Apply lighting"; enabled: root.has-token && !root.worker-active; clicked => { root.apply-lighting(); } }
-                }
-            }
-            HorizontalLayout {
-                spacing: Theme.space;
-                CheckBox {
-                    text: "Distance fade (3D Textured)";
-                    checked <=> root.distance-fade;
-                    enabled: root.has-token && !root.worker-active && root.appearance-status == "";
-                }
-                Rectangle { horizontal-stretch: 1; }
-            }
-            if root.appearance-status != "": Text { text: root.appearance-status; color: Theme.text-muted; wrap: word-wrap; }
-            HorizontalLayout {
-                spacing: Theme.space;
-                Text { text: "Sway time (s)"; vertical-alignment: center; }
-                LineEdit { text <=> root.sway-time; accessible-label: "Sway time in seconds"; enabled: root.has-token && !root.worker-active; }
-                Text { text: "Amplitude (units)"; vertical-alignment: center; }
-                LineEdit { text <=> root.sway-amplitude; accessible-label: "Sway amplitude in units"; enabled: root.has-token && !root.worker-active; }
-                Text { text: "Shape direction (°)"; vertical-alignment: center; }
-                LineEdit { text <=> root.shape-direction; placeholder-text: "0–180"; accessible-label: "Cross and tri sway direction in degrees"; enabled: root.has-token && !root.worker-active; }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: "Apply appearance"; enabled: root.has-token && !root.worker-active; clicked => { root.apply-appearance(); } }
             }
             HorizontalLayout {
                 spacing: 8px;
@@ -152,7 +207,7 @@ export component CompiledDetailsWindow inherits Window {
                 Button { text: "Next records"; enabled: root.next; clicked => { root.page-records(1); } }
                 Text { text: root.page; vertical-alignment: center; color: Theme.text-muted; horizontal-stretch: 1; }
             }
-            TextEdit { text: root.rows; read-only: true; vertical-stretch: 1; }
+            TextEdit { text: root.rows; read-only: true; vertical-stretch: 1; min-height: 84px; }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.warning; }
             HorizontalLayout {
                 spacing: Theme.space;

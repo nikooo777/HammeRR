@@ -1,7 +1,9 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, str::FromStr};
 
 use render::LightingChannel;
-use render::compiled_details::{Lighting, LightingSettings, StyleGain, SwaySettings};
+use render::compiled_details::{
+    Lighting, LightingSettings, ModulationProfile, ShapeAvoidance, StyleGain, SwaySettings,
+};
 use serde_json::Value;
 use slint::ComponentHandle;
 
@@ -61,6 +63,8 @@ fn read_lighting(value: &Value) -> Result<LightingSettings, String> {
         exposure_ev: value["exposure_ev"]
             .as_f64()
             .ok_or("Missing detail exposure")?,
+        modulation_profile: serde_json::from_value(value["modulation_profile"].clone())
+            .map_err(|error| format!("Invalid detail modulation profile: {error}"))?,
         style_gains: serde_json::from_value(value["style_gains"].clone())
             .map_err(|error| format!("Invalid detail style settings: {error}"))?,
         ..Default::default()
@@ -77,6 +81,9 @@ fn show_lighting(
     window.set_lighting_channel_index(i32::from(settings.channel == LightingChannel::Hdr));
     window.set_exposure_ev(settings.exposure_ev as f32);
     window.set_style_mode_index(i32::from(style_time_seconds.is_some()));
+    window.set_modulation_index(i32::from(
+        settings.modulation_profile == ModulationProfile::NativeDetail,
+    ));
     window.set_style_time(style_time_seconds.unwrap_or_default().to_string().into());
     window.set_settled_dynamic_lights(settled_dynamic_lights);
 }
@@ -87,7 +94,7 @@ fn show_exposure_context(window: &CompiledDetailsWindow, session: &Session) {
     window.set_exposure_context(context.into());
 }
 
-fn show_appearance(window: &CompiledDetailsWindow, value: &Value) {
+fn show_appearance(window: &CompiledDetailsWindow, value: &Value) -> Result<(), String> {
     window.set_distance_fade(value["distance_fade"] == true);
     window.set_sway_time(value["sway_time_seconds"].to_string().into());
     window.set_sway_amplitude(value["sway_amplitude"].to_string().into());
@@ -104,6 +111,70 @@ fn show_appearance(window: &CompiledDetailsWindow, value: &Value) {
             .unwrap_or_default()
             .into(),
     );
+    let avoidance: Option<ShapeAvoidance> =
+        serde_json::from_value(value["shape_avoidance"].clone())
+            .map_err(|error| format!("Invalid detail shape avoidance: {error}"))?;
+    window.set_shape_avoidance_enabled(avoidance.is_some());
+    if let Some(avoidance) = avoidance {
+        let [x, y] = avoidance.start_xy;
+        window.set_avoidance_start(format!("{x} {y}").into());
+        let [x, y] = avoidance.end_xy;
+        window.set_avoidance_end(format!("{x} {y}").into());
+        window.set_avoidance_updates(avoidance.updates.to_string().into());
+        window.set_avoidance_radius(avoidance.radius.to_string().into());
+        window.set_avoidance_force(avoidance.force.to_string().into());
+        window.set_avoidance_recovery(avoidance.recovery_per_update.to_string().into());
+    } else {
+        window.set_avoidance_start(Default::default());
+        window.set_avoidance_end(Default::default());
+        window.set_avoidance_updates(Default::default());
+        window.set_avoidance_radius(Default::default());
+        window.set_avoidance_force(Default::default());
+        window.set_avoidance_recovery(Default::default());
+    }
+    Ok(())
+}
+
+fn parse_appearance_number<T: FromStr>(value: &str, error: &'static str) -> Result<T, String> {
+    value.trim().parse().map_err(|_| error.into())
+}
+
+fn parse_player_position(value: &str, error: &'static str) -> Result<[f32; 2], String> {
+    let mut coordinates = value.split_ascii_whitespace();
+    let (Some(x), Some(y), None) = (coordinates.next(), coordinates.next(), coordinates.next())
+    else {
+        return Err(error.into());
+    };
+    Ok([
+        parse_appearance_number(x, error)?,
+        parse_appearance_number(y, error)?,
+    ])
+}
+
+fn chosen_shape_avoidance(window: &CompiledDetailsWindow) -> Result<ShapeAvoidance, String> {
+    Ok(ShapeAvoidance {
+        start_xy: parse_player_position(
+            &window.get_avoidance_start(),
+            "Enter the player path start as X Y",
+        )?,
+        end_xy: parse_player_position(
+            &window.get_avoidance_end(),
+            "Enter the player path end as X Y",
+        )?,
+        updates: parse_appearance_number(
+            &window.get_avoidance_updates(),
+            "Enter the number of draw updates",
+        )?,
+        radius: parse_appearance_number(
+            &window.get_avoidance_radius(),
+            "Enter the avoidance radius in units",
+        )?,
+        force: parse_appearance_number(&window.get_avoidance_force(), "Enter the avoidance force")?,
+        recovery_per_update: parse_appearance_number(
+            &window.get_avoidance_recovery(),
+            "Enter the recovery per draw update",
+        )?,
+    })
 }
 
 fn show_style(window: &CompiledDetailsWindow, state: &State) {
@@ -181,6 +252,11 @@ fn chosen_lighting(
         }
         _ => return Err("Unknown compiled detail style mode".into()),
     };
+    let modulation_profile = match (style_time_seconds.is_some(), window.get_modulation_index()) {
+        (false, _) | (true, 0) => ModulationProfile::EditorLinear,
+        (true, 1) => ModulationProfile::NativeDetail,
+        _ => return Err("Unknown compiled detail modulation profile".into()),
+    };
     Ok((
         LightingSettings {
             mode,
@@ -190,6 +266,7 @@ fn chosen_lighting(
             } else {
                 f64::from(window.get_exposure_ev())
             },
+            modulation_profile,
             style_gains,
             ..Default::default()
         },
@@ -233,6 +310,12 @@ fn lighting_text(lighting: &Value) -> String {
             contribution["style_zero"]["rgb"],
             contribution["style_zero"]["exponent"],
             contribution["style_zero"]["weight"]
+        ));
+    }
+    if lighting["native_gamma_bytes"].is_array() {
+        text.push_str(&format!(
+            "\n    native gamma bytes {} · linear modulation {}",
+            lighting["native_gamma_bytes"], lighting["native_linear_modulation"]
         ));
     }
     if !lighting["exposed_linear"].is_null() {
@@ -303,7 +386,7 @@ fn present(
             .unwrap_or("")
             .into(),
     );
-    show_appearance(window, &report["appearance"]);
+    show_appearance(window, &report["appearance"])?;
     show_style(window, state);
     let lighting_state = if report["lighting"]["baked_ldr_available"].is_null() {
         "Prepare details to inspect lighting".to_owned()
@@ -321,7 +404,9 @@ fn present(
                     format!(
                         "{} · {}",
                         state.lighting.channel.name().to_ascii_uppercase(),
-                        if style_time_seconds.is_some() {
+                        if state.lighting.modulation_profile == ModulationProfile::NativeDetail {
+                            "Native detail"
+                        } else if style_time_seconds.is_some() {
                             "Map-start styles"
                         } else {
                             "Manual gains"
@@ -524,6 +609,10 @@ fn perform(
                     time,
                     amplitude,
                     shape_direction_degrees,
+                    shape_avoidance: window
+                        .get_shape_avoidance_enabled()
+                        .then(|| chosen_shape_avoidance(window))
+                        .transpose()?,
                 },
             )?;
         }

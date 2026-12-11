@@ -2738,6 +2738,15 @@ patterns at 10 Hz. EV is −8 to +8. Legacy lighting modes reject radiance optio
 For `style_mode:"map_start"`, `settled_dynamic_lights:true` adds the direct
 term from up to four compatible fixed, unnamed, style-0 point lights. Fast
 vertical cards retain their stored lighting. The default is `false`.
+Set `modulation_profile:"native_detail"` with `style_mode:"map_start"`. Cards
+need a translucent static `UnlitGeneric` atlas with vertex colour and alpha.
+Models need plain alpha-tested `UnlitGeneric` materials and `action:"show"`
+to resolve them first. The default is `editor_linear`. The per-record
+`lighting.effective_linear` is the source sum before quantization,
+`lighting.native_gamma_bytes` is the native lookup result, and
+`lighting.native_linear_modulation` is the decoded value used for display.
+Native detail accepts at most one settled authored light. Exposure and tone
+mapping use the editor display pipeline.
 New dual builds retain separate static LDR/HDR colours when they differ.
 Inspection reports options, available channels, raw extras, effective linear
 colour and exposed colour. Exposed values use the resolved pane's scene EV in
@@ -2754,8 +2763,14 @@ For `action:"appearance"`, pass the preparation token, `distance_fade`,
 units by default in Textured Perspective. One supported `env_detail_controller`
 can limit the width with `fademindist` and cutoff with `fademaxdist`.
 Read the effective `appearance.distance_fade_start` and `distance_fade_end`.
-Nonzero sway requires every swaying record to be a plain card. These settings
-are separate from lighting. A failed update preserves the current appearance.
+If crosses or tris have stored sway, pass `shape_direction_degrees` from 0 to
+180 for nonzero amplitude. A failed update preserves the current appearance.
+
+For cross or tri avoidance, pass `shape_avoidance` with `start_xy:[x,y]`,
+`end_xy:[x,y]`, `updates` (1–64), `radius` (1–1,024), `force` (0–32), and
+`recovery_per_update` (0–32). The preview samples one synthetic player's
+path from rest at each application. A one-update path needs equal endpoints.
+Omit `shape_avoidance` to remove the player effect.
 
 To compare raw static channels, apply Baked radiance with `channel:"ldr"`,
 `exposure_ev:0` and `style_gains:[]`, inspect using the preparation token, then

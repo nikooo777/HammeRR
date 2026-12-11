@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, HashSet},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -25,7 +25,7 @@ mod model_facing;
 mod sway;
 
 pub(crate) use model_facing::{ModelWireRange, ModelWires, draw_sort_position};
-pub use sway::SwaySettings;
+pub use sway::{ShapeAvoidance, SwaySettings};
 
 pub const MAX_VERTICES: usize = 262_144;
 pub const MAX_INDICES: usize = 786_432;
@@ -174,7 +174,7 @@ impl HdrRadiance {
             .map_err(|_| HdrRadianceTableIssue::Allocation)?;
         for prop in &records.props {
             let outcome = baked
-                .linear(prop, settings)
+                .modulation(prop, settings)
                 .map_err(|_| HdrRadianceIssue::SourceUnavailable)
                 .and_then(Self::pack);
             match outcome {
@@ -389,9 +389,36 @@ pub struct LightingSettings {
     pub mode: Lighting,
     pub channel: crate::LightingChannel,
     pub exposure_ev: f64,
+    pub modulation_profile: ModulationProfile,
     pub style_gains: Vec<StyleGain>,
     #[serde(flatten)]
     pub map_start_styles: Option<MapStartStyles>,
+}
+
+#[derive(
+    Debug,
+    Default,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ModulationProfile {
+    #[default]
+    EditorLinear,
+    NativeDetail,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct NativeDetailColor {
+    pub linear: [f32; 3],
+    pub bytes: [u8; 3],
+    pub modulation: [f32; 3],
+    pub uses_stored_base_only: bool,
 }
 
 impl LightingSettings {
@@ -430,10 +457,13 @@ impl LightingSettings {
         if self.mode != Lighting::BakedRadiance
             && (self.channel != crate::LightingChannel::Ldr
                 || self.exposure_ev != 0.0
+                || self.modulation_profile != ModulationProfile::EditorLinear
                 || !self.style_gains.is_empty()
                 || self.map_start_styles.is_some())
         {
-            return Err("Channel, exposure and style options require Baked radiance".into());
+            return Err(
+                "Channel, exposure, modulation and style options require Baked radiance".into(),
+            );
         }
         Ok(())
     }
@@ -595,6 +625,95 @@ impl BakedLighting {
         Ok(color)
     }
 
+    pub fn native_detail_color(
+        &self,
+        prop: &DetailProp,
+        settings: &LightingSettings,
+    ) -> Result<NativeDetailColor, String> {
+        let styles = settings
+            .map_start_styles
+            .as_ref()
+            .ok_or("Native detail modulation requires Map-start styles")?;
+        if prop.kind > 3 {
+            return Err("Native detail modulation requires supported model or card records".into());
+        }
+        if styles
+            .dynamic_lights
+            .as_ref()
+            .is_some_and(|lights| lights.source_count() > 1)
+        {
+            return Err(
+                "Native detail modulation supports at most one settled dynamic light".into(),
+            );
+        }
+        let base_scale = native_texlight_scale(prop.lighting.exponent);
+        let mut linear = prop.lighting.rgb.map(|byte| f32::from(byte) * base_scale);
+        let uses_stored_base_only = prop.uses_fast_sprite_path();
+        if !uses_stored_base_only {
+            let dynamic = styles
+                .dynamic_lights
+                .as_ref()
+                .map_or(Ok([0.0; 3]), |lights| {
+                    lights
+                        .sample(prop.origin)
+                        .map_err(|error| error.to_string())
+                })?;
+            for (value, dynamic) in linear.iter_mut().zip(dynamic) {
+                *value = *value * styles.gains[0] + dynamic;
+            }
+            for entry in self.extras(prop, settings.channel)? {
+                let gain = *styles
+                    .gains
+                    .get(usize::from(entry.style))
+                    .ok_or("Native detail style exceeds the 64-style range")?;
+                if gain == 0.0 {
+                    continue;
+                }
+                let scale = native_texlight_scale(entry.lighting.exponent);
+                for (total, byte) in linear.iter_mut().zip(entry.lighting.rgb) {
+                    *total += (f32::from(byte) * gain) * scale;
+                }
+            }
+        }
+        let scaled = linear.map(|value| value * (NATIVE_GAMMA_ENTRIES - 1) as f32);
+        if scaled
+            .iter()
+            .any(|value| !(0.0..2_147_483_648.0).contains(value))
+        {
+            return Err(
+                "Compiled detail lighting exceeds the native gamma lookup input range".into(),
+            );
+        }
+        let transfer = NATIVE_DETAIL_TRANSFER.get_or_init(NativeDetailTransfer::new);
+        let bytes =
+            scaled.map(|value| transfer.encode[(value as usize).min(NATIVE_GAMMA_ENTRIES - 1)]);
+        let decode = if prop.kind == 0 {
+            &transfer.decode_model
+        } else {
+            &transfer.decode_card
+        };
+        let modulation = bytes.map(|byte| decode[usize::from(byte)]);
+        Ok(NativeDetailColor {
+            linear,
+            bytes,
+            modulation,
+            uses_stored_base_only,
+        })
+    }
+
+    fn modulation(
+        &self,
+        prop: &DetailProp,
+        settings: &LightingSettings,
+    ) -> Result<[f64; 3], String> {
+        match settings.modulation_profile {
+            ModulationProfile::EditorLinear => self.linear(prop, settings),
+            ModulationProfile::NativeDetail => self
+                .native_detail_color(prop, settings)
+                .map(|color| color.modulation.map(f64::from)),
+        }
+    }
+
     pub fn static_lighting(
         &self,
         prop: &DetailProp,
@@ -665,6 +784,11 @@ impl BakedLighting {
         if let Some(issue) = self.channel_issue(records, settings.channel) {
             return Err(issue);
         }
+        if settings.modulation_profile == ModulationProfile::NativeDetail
+            && records.props.is_empty()
+        {
+            return Err("Native detail modulation requires compiled detail records".into());
+        }
         let available = self.available_styles(records);
         if settings
             .style_gains
@@ -678,7 +802,9 @@ impl BakedLighting {
         let exposure = 2.0f64.powf(settings.exposure_ev);
         let mut colors = Vec::with_capacity(records.props.len());
         for (ordinal, prop) in records.props.iter().enumerate() {
-            let exposed = self.linear(prop, settings)?.map(|value| value * exposure);
+            let exposed = self
+                .modulation(prop, settings)?
+                .map(|value| value * exposure);
             if exposed
                 .iter()
                 .any(|value| !value.is_finite() || *value > f64::from(f32::MAX))
@@ -695,6 +821,44 @@ impl BakedLighting {
 
 pub fn baked_ldr_linear(color: RgbExp32) -> [f64; 3] {
     color.linear().map(|channel| channel / 255.0)
+}
+
+fn native_texlight_scale(exponent: i8) -> f32 {
+    (2.0f64.powi(i32::from(exponent)) / 255.0) as f32
+}
+
+const NATIVE_GAMMA_ENTRIES: usize = 1024;
+const NATIVE_DETAIL_GAMMA: f32 = 2.2;
+static NATIVE_DETAIL_TRANSFER: OnceLock<NativeDetailTransfer> = OnceLock::new();
+
+struct NativeDetailTransfer {
+    encode: [u8; NATIVE_GAMMA_ENTRIES],
+    decode_card: [f32; 256],
+    decode_model: [f32; 256],
+}
+
+impl NativeDetailTransfer {
+    fn new() -> Self {
+        let step = 1.0 / (NATIVE_GAMMA_ENTRIES - 1) as f64;
+        let encoding_gamma = 1.0 / f64::from(NATIVE_DETAIL_GAMMA);
+        Self {
+            encode: std::array::from_fn(|index| {
+                (255.0 * (index as f64 * step).powf(encoding_gamma)) as u8
+            }),
+            decode_card: std::array::from_fn(|byte| {
+                (byte as f32 / 255.0).powf(NATIVE_DETAIL_GAMMA)
+            }),
+            decode_model: std::array::from_fn(|byte| {
+                let gamma = byte as f32 * (1.0 / 255.0);
+                // UnlitGeneric's scalar material GammaToLinear saturates before indexing its table.
+                if gamma >= 0.95 {
+                    1.0
+                } else {
+                    gamma.powf(NATIVE_DETAIL_GAMMA)
+                }
+            }),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -739,12 +903,12 @@ impl DistanceFade {
             );
         }
         let cutoff = cutoff.min(NATIVE_DETAIL_DISTANCE);
-        let start = cutoff - fade_width.min(NATIVE_DETAIL_FADE_WIDTH);
+        let start = (cutoff - fade_width.min(NATIVE_DETAIL_FADE_WIDTH)).max(0.0);
         let cutoff_squared = cutoff * cutoff;
         let start_squared = start * start;
-        if start <= 0.0 || start_squared > cutoff_squared - 1.0 {
+        if start_squared > cutoff_squared - 1.0 {
             return Err(
-                "Detail controller needs a positive fade start and at least one square unit between its effective squared start and cutoff"
+                "Detail controller needs a cutoff of at least 1 unit and a squared fade interval of at least 1 square unit"
                     .into(),
             );
         }
@@ -771,7 +935,9 @@ impl DistanceFade {
                 return 0;
             }
         }
-        if distance_squared <= self.start_squared {
+        if distance_squared <= self.start_squared
+            || (self.start_squared == 0.0 && placement.scalar_sprite)
+        {
             return u8::MAX;
         }
         let span = self.cutoff_squared - self.start_squared;
@@ -788,13 +954,16 @@ impl DistanceFade {
 pub(crate) struct FadePlacement {
     pub(crate) origin: Vec3,
     fast_sprite: bool,
+    scalar_sprite: bool,
 }
 
 impl FadePlacement {
     fn new(prop: &DetailProp) -> Self {
+        let fast_sprite = prop.uses_fast_sprite_path();
         Self {
             origin: Vec3::from_array(prop.origin),
-            fast_sprite: prop.uses_fast_sprite_path(),
+            fast_sprite,
+            scalar_sprite: prop.kind != 0 && !fast_sprite,
         }
     }
 }

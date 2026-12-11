@@ -1,15 +1,137 @@
-use glam::{DVec3, Vec3};
+use glam::{DVec3, Vec2, Vec3};
 use source_formats::bsp::{DetailProp, DetailProps, DetailSprite, MAX_DETAIL_PROPS};
+#[cfg(target_arch = "x86_64")]
+use source_formats::native_math::inverse_sqrt_refined;
 
 use crate::SceneMesh;
 
 use super::{Billboard, CARD_WIRE_EDGES, authored_card_rotation, rest_quads};
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct ShapeAvoidance {
+    pub start_xy: [f32; 2],
+    pub end_xy: [f32; 2],
+    #[schemars(range(min = 1, max = 64))]
+    pub updates: u8,
+    #[schemars(range(min = 1, max = 1024))]
+    pub radius: f32,
+    #[schemars(range(min = 0, max = 32))]
+    pub force: f32,
+    #[schemars(range(min = 0, max = 32))]
+    pub recovery_per_update: f32,
+}
+
+impl ShapeAvoidance {
+    const MAX_UPDATES: u8 = 64;
+    const MAX_RADIUS: f32 = 1024.0;
+    const MAX_FORCE: f32 = 32.0;
+    const MAX_RECOVERY: f32 = 32.0;
+    const MIN_ACTIVE_FORCE: f32 = 0.1;
+
+    fn validate(self) -> Result<(), String> {
+        let limit = map_core::checks::SOURCE_COORDINATE_LIMIT as f32;
+        if self
+            .start_xy
+            .into_iter()
+            .chain(self.end_xy)
+            .any(|value| !(-limit..=limit).contains(&value))
+        {
+            return Err(format!(
+                "Shape avoidance player coordinates must fit ±{limit} Source units"
+            ));
+        }
+        if !(1..=Self::MAX_UPDATES).contains(&self.updates) {
+            return Err("Shape avoidance needs 1–64 draw updates".into());
+        }
+        if self.updates == 1 && self.start_xy != self.end_xy {
+            return Err(
+                "Shape avoidance needs at least two updates for different endpoints".into(),
+            );
+        }
+        if !(1.0..=Self::MAX_RADIUS).contains(&self.radius)
+            || !(0.0..=Self::MAX_FORCE).contains(&self.force)
+            || !(0.0..=Self::MAX_RECOVERY).contains(&self.recovery_per_update)
+        {
+            return Err(
+                "Shape avoidance needs a radius of 1–1024 units and force and recovery of 0–32"
+                    .into(),
+            );
+        }
+        if !cfg!(target_arch = "x86_64") && self.force >= Self::MIN_ACTIVE_FORCE {
+            return Err("Native shape avoidance requires x86-64".into());
+        }
+        Ok(())
+    }
+
+    fn sample(self, origin: [f32; 3]) -> Vec3 {
+        if self.force < Self::MIN_ACTIVE_FORCE {
+            return Vec3::ZERO;
+        }
+        let origin = Vec2::new(origin[0], origin[1]);
+        let start = Vec2::from_array(self.start_xy);
+        let end = Vec2::from_array(self.end_xy);
+        let travel = end - start;
+        let last = self.updates - 1;
+        let inverse_radius = self.radius.recip();
+        let mut current = Vec2::ZERO;
+        for update in 0..=last {
+            let player = if update == last {
+                end
+            } else {
+                start + travel * (f32::from(update) / f32::from(last))
+            };
+            let direction = origin - player;
+            let squared_distance = direction.length_squared();
+            let distance = squared_distance.sqrt();
+            let strength = if distance <= self.radius {
+                (1.0 - (distance * inverse_radius).clamp(0.0, 1.0)) * self.force
+            } else {
+                0.0
+            };
+            let target = if strength > 0.0 {
+                direction * strength * inverse_sqrt_refined(squared_distance + 1.0e-10)
+            } else {
+                Vec2::ZERO
+            };
+            let speed = if target.length_squared() > current.length_squared() {
+                10.0
+            } else {
+                self.recovery_per_update
+            };
+            current = Vec2::new(
+                approach(target.x, current.x, speed),
+                approach(target.y, current.y, speed),
+            );
+        }
+        current.extend(0.0)
+    }
+}
+
+fn approach(target: f32, current: f32, speed: f32) -> f32 {
+    let delta = target - current;
+    if delta > speed {
+        current + speed
+    } else if delta < -speed {
+        current - speed
+    } else {
+        target
+    }
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn inverse_sqrt_refined(_: f32) -> f32 {
+    unreachable!("Shape avoidance checks the architecture before sampling")
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SwaySettings {
     pub time: f32,
     pub amplitude: f32,
     pub shape_direction_degrees: Option<f32>,
+    pub shape_avoidance: Option<ShapeAvoidance>,
 }
 
 impl SwaySettings {
@@ -17,11 +139,15 @@ impl SwaySettings {
     pub const MAX_AMPLITUDE: f32 = 32.0;
     pub const MAX_SHAPE_DIRECTION_DEGREES: f32 = 180.0;
 
+    pub fn active(self) -> bool {
+        self.amplitude > 0.0 || self.shape_avoidance.is_some()
+    }
+
     pub fn validate(self, records: &DetailProps) -> Result<(), String> {
         self.validate_options(records)?;
-        if self.amplitude > 0.0 {
+        if self.active() {
             for (ordinal, prop) in records.props.iter().enumerate() {
-                if swaying_sprite(prop) {
+                if supports_motion(prop) {
                     self.record_pose(records, prop, ordinal)?;
                 }
             }
@@ -49,6 +175,12 @@ impl SwaySettings {
         }
         if records.props.len() > MAX_DETAIL_PROPS {
             return Err("Detail sway exceeds the native detail record limit".into());
+        }
+        if let Some(avoidance) = self.shape_avoidance {
+            avoidance.validate()?;
+            if !records.props.iter().any(|prop| matches!(prop.kind, 2 | 3)) {
+                return Err("Shape avoidance requires at least one compiled cross or tri".into());
+            }
         }
         if self.amplitude > 0.0
             && self.shape_direction_degrees.is_none()
@@ -91,19 +223,38 @@ impl SwaySettings {
                 .into_iter()
                 .map(|quad| quad.map(|point| point.as_vec3()))
                 .collect::<Vec<_>>();
-            if amplitude > 0.0 {
+            let avoidance = self.shape_avoidance.map_or(Vec3::ZERO, |settings| {
+                let offset = settings.sample(prop.origin);
+                if prop.kind == 2 {
+                    let half_width =
+                        ((sprite.lower_right[0] - sprite.upper_left[0]) * 0.5) * prop.scale;
+                    (offset * 2.0) * half_width
+                } else {
+                    let scaled_width =
+                        sprite.lower_right[0] * prop.scale - sprite.upper_left[0] * prop.scale;
+                    offset * scaled_width
+                }
+            });
+            let sway = if amplitude > 0.0 {
                 let direction = self.shape_direction_degrees.ok_or(
                     "Detail sway needs an explicit shape direction for a cross or tri with stored sway",
                 )?;
                 let (sin, cos) = direction.to_radians().sin_cos();
-                let sway = Vec3::new(cos, sin, 0.0) * amplitude;
-                for (branch, corners) in quads.iter_mut().enumerate() {
+                Some(Vec3::new(cos, sin, 0.0) * amplitude)
+            } else {
+                None
+            };
+            for (branch, corners) in quads.iter_mut().enumerate() {
+                let mut shift = avoidance;
+                if let Some(sway) = sway {
                     let phase = if prop.kind == 3 {
                         phase + branch as f32
                     } else {
                         phase
                     };
-                    let shift = sway * phase.sin();
+                    shift += sway * phase.sin();
+                }
+                if shift != Vec3::ZERO {
                     corners[0] += shift;
                     corners[3] += shift;
                 }
@@ -128,13 +279,13 @@ impl SwaySettings {
             }
             CardPose::Billboard(billboard)
         };
-        if self.amplitude > 0.0
+        if self.active()
             && pose.bounds().iter().any(|point| {
                 !point.is_finite()
                     || point.abs().max_element() > map_core::checks::SOURCE_COORDINATE_LIMIT
             })
         {
-            return Err("Detail sway leaves finite Source map coordinates".into());
+            return Err("Detail sprite motion leaves finite Source map coordinates".into());
         }
         Ok(pose)
     }
@@ -169,8 +320,8 @@ impl CardPose {
     }
 }
 
-fn swaying_sprite(prop: &DetailProp) -> bool {
-    matches!(prop.kind, 1..=3) && prop.sway != 0
+fn supports_motion(prop: &DetailProp) -> bool {
+    matches!(prop.kind, 2 | 3) || prop.kind == 1 && prop.sway != 0
 }
 
 impl SceneMesh {
@@ -189,7 +340,7 @@ impl SceneMesh {
                 records
                     .props
                     .iter()
-                    .filter(|prop| swaying_sprite(prop))
+                    .filter(|prop| supports_motion(prop))
                     .count(),
             )
             .map_err(|_| "Detail sway pose allocation failed")?;
@@ -202,7 +353,7 @@ impl SceneMesh {
             if std::mem::replace(&mut seen[part.ordinal], true) {
                 return Err("Detail sway record ranges repeat an ordinal".into());
             }
-            if !swaying_sprite(prop) {
+            if !supports_motion(prop) {
                 continue;
             }
             let pose = settings.record_pose(records, prop, part.ordinal)?;

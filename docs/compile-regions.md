@@ -23,14 +23,17 @@ Use **Preview clear** to remove stored bounds entirely.
 ## Include terrain and liquids
 
 Keep full terrain parents and structural-world water or slime inside the region.
-A single isolated world displacement can cross one side of the region.
-Place the boundary at the exact grid midpoint for power 3, or the exact
-midpoint or quarter line for power 4. The base must be horizontal and
-axis-aligned, with integral corners and vertical offsets. The compiler
+Up to four world displacements can each cross one lateral boundary.
+Place each boundary at the exact grid midpoint for power 3, or the exact
+midpoint or quarter line for power 4. Use horizontal, axis-aligned bases
+with integral corners and vertical offsets. One connected pair of power-3
+displacements can cross the same midpoint plane if their bases share a
+complete coplanar edge across the plane. Leave clearance from every other
+visible terrain base, including terrain outside the region. The compiler
 scatters detail props on the retained pieces.
 
-This cut requires a map without expanded instances or affected overlay and
-manual cubemap side bindings. Other crossings report a build error.
+Cuts require a map without expanded instances or affected overlay and
+manual cubemap side bindings. Other terrain crossings report a build error.
 
 ## Include overlays and visibility helpers
 

@@ -9,6 +9,7 @@ pub mod keyvalues;
 pub mod mdl;
 pub mod model;
 pub mod model_scale;
+pub mod native_math;
 pub mod particle;
 pub mod render_color;
 pub mod sound;

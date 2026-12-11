@@ -141,6 +141,10 @@ impl SettledDetailLights {
         Ok(Self { lights })
     }
 
+    pub fn source_count(&self) -> usize {
+        self.lights.len()
+    }
+
     pub fn sample(&self, origin: Point) -> io::Result<[f32; 3]> {
         if !world_point(origin) {
             return Err(invalid(

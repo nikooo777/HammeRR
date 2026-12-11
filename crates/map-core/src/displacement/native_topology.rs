@@ -42,23 +42,6 @@ fn invalid(message: impl Into<String>) -> EditError {
     EditError::Invalid(message.into())
 }
 
-fn bounds(face: &Face) -> Result<[Vec3; 2], EditError> {
-    if face.vertices.is_empty() {
-        return Err(invalid("Native terrain topology requires base face points"));
-    }
-    let mut points = Vec::with_capacity(face.vertices.len());
-    for &point in &face.vertices {
-        let point = native::stored_vertex(point).as_vec3();
-        if !point.is_finite() {
-            return Err(invalid(
-                "Native terrain topology needs finite stored corners",
-            ));
-        }
-        points.push(point);
-    }
-    Ok(neighbors::native_bounds(&points))
-}
-
 fn collect<'a>(
     solid: &'a Solid,
     origin: Option<FaceId>,
@@ -83,7 +66,7 @@ fn collect<'a>(
             side: side.id,
         };
         result.push(Source {
-            bounds: bounds(&face)?,
+            bounds: native::stored_base_bounds(&face).map_err(invalid)?,
             face,
             info,
             selected: selected.contains(&source),

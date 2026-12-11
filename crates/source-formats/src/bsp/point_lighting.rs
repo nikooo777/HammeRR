@@ -1,5 +1,8 @@
 use std::io;
 
+#[cfg(target_arch = "x86_64")]
+pub(super) use crate::native_math::inverse_sqrt_refined;
+
 use super::{
     Bsp, LUMP_COUNT, Leaf, LeafAmbient, LeafAmbientIndex, LeafAmbientSample, LightingKind,
     MAX_VISIBILITY_BYTES, Record, Visibility, VisibilityKind, WorldLight, invalid, leaf_flags,
@@ -1073,16 +1076,6 @@ fn charge(remaining: &mut usize, work: usize) -> io::Result<()> {
         .checked_sub(work)
         .ok_or_else(|| invalid("Compiled point lighting exhausted its work budget"))?;
     Ok(())
-}
-
-#[cfg(target_arch = "x86_64")]
-pub(super) fn inverse_sqrt_refined(value: f32) -> f32 {
-    use core::arch::x86_64::{_mm_cvtss_f32, _mm_rsqrt_ss, _mm_set_ss};
-
-    // SSE is guaranteed by x86-64.
-    let estimate = unsafe { _mm_cvtss_f32(_mm_rsqrt_ss(_mm_set_ss(value))) };
-    let correction = (3.0 - (estimate * estimate) * value) * 0.5;
-    estimate * correction
 }
 
 #[cfg(not(target_arch = "x86_64"))]

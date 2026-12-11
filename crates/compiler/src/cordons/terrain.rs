@@ -1,24 +1,28 @@
-use glam::DVec3;
+use glam::{DVec3, Vec3};
 use map_core::{
     BrushGeometry, Document, ObjectId, Plane,
     clip::{self, Keep},
     compile_region::Bounds,
-    displacement::native,
+    displacement::{native, neighbors},
     surface::FaceId,
 };
 use source_formats::{
     bsp,
     keyvalues::Node,
-    vmf::{Solid, Vmf},
+    vmf::{Entity, Solid, Vmf},
 };
 
 use crate::Control;
 
-use super::{SHELL_MATERIAL, TerrainSideAliases};
+use super::{MAX_SIDES_PER_BRUSH, SHELL_MATERIAL, TerrainSideAliases};
+
+const MAX_BASE_WORK: usize = 16_000_000;
 
 pub(super) struct Cut<'a> {
     pub solid: &'a Solid,
     face: FaceId,
+    base_bounds: [Vec3; 2],
+    base_extents: [DVec3; 2],
     plane: Plane,
     source_power: u32,
     layout: Layout,
@@ -47,7 +51,6 @@ impl Layout {
 
 impl<'a> Cut<'a> {
     pub(super) fn prepare(
-        vmf: &Vmf,
         solid: &'a Solid,
         geometry: &BrushGeometry,
         [mins, maxs]: [DVec3; 2],
@@ -62,9 +65,9 @@ impl<'a> Cut<'a> {
             )
         };
         control.checkpoint()?;
-        if has_expanded_instances || native::visible_terrain_sources(vmf).take(2).count() != 1 {
+        if has_expanded_instances {
             return Err(unsupported(
-                "a cut requires one visible root-world displacement and no expanded instances",
+                "a cut requires a map without expanded instances",
             ));
         }
 
@@ -154,6 +157,8 @@ impl<'a> Cut<'a> {
                 solid: solid.id,
                 side,
             },
+            base_bounds: native::stored_base_bounds(face)?,
+            base_extents: [base_min, base_max],
             plane: Plane {
                 normal,
                 dist: sign * coordinate,
@@ -164,6 +169,20 @@ impl<'a> Cut<'a> {
                 power_three,
             },
         })
+    }
+
+    fn shares_midpoint_edge(&self, other: &Self) -> bool {
+        if self.source_power != 3 || other.source_power != 3 || self.plane != other.plane {
+            return false;
+        }
+        let cut_axis = usize::from(self.plane.normal.x == 0.0);
+        let across = 1 - cut_axis;
+        let [min, max] = self.base_extents;
+        let [other_min, other_max] = other.base_extents;
+        min.z == other_min.z
+            && min[cut_axis] == other_min[cut_axis]
+            && max[cut_axis] == other_max[cut_axis]
+            && (max[across] == other_min[across] || other_max[across] == min[across])
     }
 
     pub(super) fn diagnostic(&self) -> String {
@@ -226,45 +245,36 @@ impl<'a> Cut<'a> {
         Ok(())
     }
 
-    pub(super) fn apply(
+    fn pieces(
         &self,
-        document: &mut Document,
+        vmf: &Vmf,
+        result: &clip::ClipResult,
         bounds: Bounds,
+        expected_links: usize,
         control: &Control,
     ) -> Result<Pieces, String> {
-        control.checkpoint()?;
-        let result = document
-            .edit("compile region terrain", |tx| {
-                clip::clip(
-                    tx,
-                    &[ObjectId::Solid(self.solid.id)],
-                    self.plane,
-                    Keep::Back,
-                    Some(SHELL_MATERIAL),
-                )
-            })
-            .map_err(|error| {
-                format!(
-                    "Compile region terrain cut (solid:{}): {error}",
-                    self.solid.id
-                )
-            })?;
-        control.checkpoint()?;
         let unexpected = || {
             format!(
                 "Compile region terrain cut did not produce its exact grid pieces (solid:{})",
                 self.solid.id
             )
         };
-        let [terrain] = <[_; 1]>::try_from(result.terrain).map_err(|_| unexpected())?;
-        let [cut] = <[_; 1]>::try_from(result.cuts).map_err(|_| unexpected())?;
+        let terrain = result
+            .terrain
+            .iter()
+            .find(|terrain| terrain.source == self.face)
+            .ok_or_else(unexpected)?;
+        let cut = result
+            .cuts
+            .iter()
+            .find(|cut| cut.source == self.face.solid)
+            .ok_or_else(unexpected)?;
         let [original, pieces @ ..] = terrain.faces.as_slice() else {
             return Err(unexpected());
         };
-        if terrain.source != self.face
+        if terrain.partitioned
             || terrain.source_power != self.source_power
             || *original != self.face
-            || cut.source != original.solid
             || !cut
                 .solids
                 .iter()
@@ -282,23 +292,187 @@ impl<'a> Cut<'a> {
             || pieces
                 .iter()
                 .any(|piece| piece.side == original.side || piece.solid == original.solid)
-            || !self.layout.matches(&terrain)
+            || !self.layout.matches(terrain)
             || terrain.verified_neighbors != 0
+            || terrain.preserved_links != expected_links
         {
             return Err(unexpected());
         }
         for &face in &terrain.faces {
             control.checkpoint()?;
-            validate_piece(document.vmf(), face, bounds, control)?;
+            validate_piece(vmf, face, self, bounds, control)?;
         }
         Ok(Pieces {
-            solids: cut.solids,
+            solids: cut.solids.clone(),
             aliases: TerrainSideAliases {
                 original_side: original.side,
                 piece_sides: pieces.iter().map(|piece| piece.side).collect(),
             },
         })
     }
+}
+
+pub(super) fn apply(
+    cuts: &[&Cut<'_>],
+    document: &mut Document,
+    bounds: Bounds,
+    retained: impl Fn(Option<u32>, u32) -> bool,
+    control: &Control,
+) -> Result<Vec<Pieces>, String> {
+    control.checkpoint()?;
+    let first = cuts[0];
+    let context = retained_context(document.vmf(), retained);
+    let ids = cuts
+        .iter()
+        .map(|cut| ObjectId::Solid(cut.solid.id))
+        .collect::<Vec<_>>();
+    let result = document
+        .edit("compile region terrain", |tx| match &context {
+            Some(context) => clip::clip_with_terrain_context(
+                tx,
+                &ids,
+                first.plane,
+                Keep::Back,
+                Some(SHELL_MATERIAL),
+                context,
+            ),
+            None => clip::clip(tx, &ids, first.plane, Keep::Back, Some(SHELL_MATERIAL)),
+        })
+        .map_err(|error| {
+            format!(
+                "Compile region terrain cut (solid:{}): {error}",
+                first.solid.id
+            )
+        })?;
+    control.checkpoint()?;
+    if result.cuts.len() != cuts.len()
+        || result.terrain.len() != cuts.len()
+        || !result.unchanged.is_empty()
+    {
+        return Err(format!(
+            "Compile region terrain cut returned unexpected source brushes (solid:{})",
+            first.solid.id
+        ));
+    }
+    cuts.iter()
+        .map(|cut| cut.pieces(document.vmf(), &result, bounds, cuts.len() - 1, control))
+        .collect()
+}
+
+fn retained_context(vmf: &Vmf, retained: impl Fn(Option<u32>, u32) -> bool) -> Option<Vmf> {
+    let terrain = |solid: &&Solid| {
+        !solid.hidden && solid.sides.iter().any(|side| side.displacement.is_some())
+    };
+    let world = vmf.world.solids.iter().filter(terrain);
+    let entities = vmf.entities.iter().filter(|entity| !entity.hidden);
+    let omitted = world.clone().any(|solid| !retained(None, solid.id))
+        || entities.clone().any(|entity| {
+            entity
+                .solids
+                .iter()
+                .filter(terrain)
+                .any(|solid| !retained(Some(entity.id), solid.id))
+        });
+    if !omitted {
+        return None;
+    }
+    let mut context = Document::empty().into_vmf();
+    context.world.id = vmf.world.id;
+    context
+        .world
+        .solids
+        .extend(world.filter(|solid| retained(None, solid.id)).cloned());
+    for entity in entities {
+        let solids = entity
+            .solids
+            .iter()
+            .filter(terrain)
+            .filter(|solid| retained(Some(entity.id), solid.id))
+            .cloned()
+            .collect::<Vec<_>>();
+        if !solids.is_empty() {
+            let mut owner = Entity::new(entity.id, entity.classname().unwrap_or(""));
+            owner.solids = solids;
+            context.entities.push(owner);
+        }
+    }
+    Some(context)
+}
+
+pub(super) fn connected_pair(
+    vmf: &Vmf,
+    cuts: &[Cut<'_>],
+    control: &Control,
+) -> Result<Option<[usize; 2]>, String> {
+    if cuts.is_empty() {
+        return Ok(None);
+    }
+    let mut connected = None;
+    let mut work = 0usize;
+    let mut faces = 0usize;
+    for (solid, _) in native::visible_terrain_sources(vmf) {
+        control.checkpoint()?;
+        if solid.sides.len() > MAX_SIDES_PER_BRUSH {
+            return Err(format!(
+                "Compile region cannot check terrain isolation above {MAX_SIDES_PER_BRUSH} sides per brush (solid:{})",
+                solid.id
+            ));
+        }
+        work = work
+            .checked_add(solid.sides.len().pow(3))
+            .filter(|&work| work <= MAX_BASE_WORK)
+            .ok_or_else(|| {
+                format!(
+                    "Compile region terrain isolation exceeds its geometry work limit (solid:{})",
+                    solid.id
+                )
+            })?;
+        let geometry = BrushGeometry::from_solid(solid).map_err(|error| {
+            format!(
+                "Compile region cannot check terrain isolation (solid:{}): {error}",
+                solid.id
+            )
+        })?;
+        for face in &geometry.faces {
+            let side = &solid.sides[face.side];
+            if side.displacement.is_none() {
+                continue;
+            }
+            faces += 1;
+            if faces > bsp::MAX_DISPLACEMENTS {
+                return Err(format!(
+                    "Compile region terrain isolation exceeds the native displacement limit (solid:{}, side:{})",
+                    solid.id, side.id
+                ));
+            }
+            let other = FaceId {
+                solid: solid.id,
+                side: side.id,
+            };
+            let base = native::stored_base_bounds(face)?;
+            for (index, cut) in cuts.iter().enumerate().filter(|(_, cut)| {
+                cut.face != other && neighbors::native_bounds_touch(cut.base_bounds, base)
+            }) {
+                let Some(other_index) = cuts.iter().position(|source| source.face == other) else {
+                    return Err(format!(
+                        "Compile region cannot cut terrain whose native base bounds touch an uncut visible displacement (cut solid:{}, side:{}, other solid:{}, side:{})",
+                        cut.face.solid, cut.face.side, other.solid, other.side
+                    ));
+                };
+                let pair = [index.min(other_index), index.max(other_index)];
+                if !cut.shares_midpoint_edge(&cuts[other_index])
+                    || connected.is_some_and(|existing| existing != pair)
+                {
+                    return Err(format!(
+                        "Compile region supports one connected power-3 midpoint pair with a full shared edge at the same cut plane (cut solid:{}, side:{}, other solid:{}, side:{})",
+                        cut.face.solid, cut.face.side, other.solid, other.side
+                    ));
+                }
+                connected = Some(pair);
+            }
+        }
+    }
+    Ok(connected)
 }
 
 fn nested_children<'a>(nodes: &'a [Node], key: &'a str) -> impl Iterator<Item = &'a [Node]> {
@@ -308,7 +482,13 @@ fn nested_children<'a>(nodes: &'a [Node], key: &'a str) -> impl Iterator<Item = 
         .filter_map(Node::children)
 }
 
-fn validate_piece(vmf: &Vmf, id: FaceId, bounds: Bounds, control: &Control) -> Result<(), String> {
+fn validate_piece(
+    vmf: &Vmf,
+    id: FaceId,
+    source: &Cut<'_>,
+    bounds: Bounds,
+    control: &Control,
+) -> Result<(), String> {
     let missing = || {
         format!(
             "Compile region terrain cut lost a retained displacement (solid:{}, side:{})",
@@ -339,6 +519,13 @@ fn validate_piece(vmf: &Vmf, id: FaceId, bounds: Bounds, control: &Control) -> R
             side.displacement.as_ref().map(|info| (face, info))
         })
         .ok_or_else(missing)?;
+    let [min, max] = native::stored_base_bounds(face)?;
+    if !min.cmpge(source.base_bounds[0]).all() || !max.cmple(source.base_bounds[1]).all() {
+        return Err(format!(
+            "Compile region terrain piece exceeds its source native base bounds (piece solid:{}, side:{}, source solid:{}, side:{})",
+            id.solid, id.side, source.face.solid, source.face.side
+        ));
+    }
     let (base, mesh) = native::checked_mesh(face, info)?;
     if [geometry.mins, geometry.maxs]
         .into_iter()

@@ -16,6 +16,7 @@ mod terrain;
 const MAX_OBJECTS: usize = 16_384;
 const MAX_SIDES: usize = 65_536;
 const MAX_SIDES_PER_BRUSH: usize = 128;
+const MAX_TERRAIN_CUTS: usize = 4;
 const SHELL_MATERIAL: &str = "tools/toolsblack";
 const BOUNDARY_LIGHTMAP_SCALE: u32 = 256;
 
@@ -39,7 +40,7 @@ pub(super) fn is_global(classname: &str) -> bool {
 pub(super) struct Prepared<'a> {
     pub vmf: Cow<'a, Vmf>,
     pub region: Option<RegionSummary>,
-    pub terrain_side_aliases: Option<TerrainSideAliases>,
+    pub terrain_side_aliases: Vec<TerrainSideAliases>,
 }
 
 pub(super) struct TerrainSideAliases {
@@ -202,7 +203,7 @@ pub(super) fn prepare_with_material_sources<'a>(
         return Ok(Prepared {
             vmf: Cow::Borrowed(source),
             region: None,
-            terrain_side_aliases: None,
+            terrain_side_aliases: Vec::new(),
         });
     };
     if source.object_ids().take(MAX_OBJECTS + 1).count() > MAX_OBJECTS
@@ -230,12 +231,17 @@ pub(super) fn prepare_with_material_sources<'a>(
     }
     let mut world = BTreeSet::new();
     let mut entities = BTreeMap::new();
-    let mut terrain_cut = None;
+    let mut terrain_cuts = Vec::new();
     for solid in &source.world.solids {
         if let Some(geometry) = selected_geometry(solid, bounds, report, control)? {
             if let Some(extents) = geometry.crossing {
-                terrain_cut = Some(terrain::Cut::prepare(
-                    source,
+                if terrain_cuts.len() == MAX_TERRAIN_CUTS {
+                    return Err(format!(
+                        "Compile regions support up to {MAX_TERRAIN_CUTS} terrain cuts (solid:{})",
+                        solid.id
+                    ));
+                }
+                terrain_cuts.push(terrain::Cut::prepare(
                     solid,
                     &geometry.brush,
                     extents,
@@ -326,7 +332,8 @@ pub(super) fn prepare_with_material_sources<'a>(
             entities.insert(entity.id, None);
         }
     }
-    if let Some(cut) = &terrain_cut {
+    let connected = terrain::connected_pair(source, &terrain_cuts, control)?;
+    for cut in &terrain_cuts {
         cut.check_side_bindings(source, |id| entities.contains_key(&id), control)?;
     }
     let mut summary = RegionSummary {
@@ -355,18 +362,32 @@ pub(super) fn prepare_with_material_sources<'a>(
         list.push(format!("entity:{}", entity.id));
     }
     let mut document = Document::try_new(source.clone()).map_err(|error| error.to_string())?;
-    let terrain_side_aliases = if let Some(cut) = terrain_cut {
-        let pieces = cut.apply(&mut document, bounds, control)?;
-        world.extend(pieces.solids);
-        report.diagnostics.push(Diagnostic::info(
-            cut.diagnostic(),
-            Some(format!("solid:{}", cut.solid.id)),
-            None,
-        ));
-        Some(pieces.aliases)
-    } else {
-        None
-    };
+    let mut terrain_side_aliases = Vec::with_capacity(terrain_cuts.len());
+    for (index, cut) in terrain_cuts.iter().enumerate() {
+        let batch = match connected {
+            Some([first, second]) if index == first => vec![cut, &terrain_cuts[second]],
+            Some([_, second]) if index == second => continue,
+            _ => vec![cut],
+        };
+        let retained = |owner, solid| match owner {
+            None => world.contains(&solid),
+            Some(owner) => entities.get(&owner).is_some_and(|brushes| {
+                brushes
+                    .as_ref()
+                    .is_none_or(|brushes| brushes.contains(&solid))
+            }),
+        };
+        let pieces = terrain::apply(&batch, &mut document, bounds, retained, control)?;
+        for (cut, pieces) in batch.into_iter().zip(pieces) {
+            world.extend(pieces.solids);
+            report.diagnostics.push(Diagnostic::info(
+                cut.diagnostic(),
+                Some(format!("solid:{}", cut.solid.id)),
+                None,
+            ));
+            terrain_side_aliases.push(pieces.aliases);
+        }
+    }
     let shell = document
         .edit("compile region boundary", |tx| {
             bounds
@@ -395,10 +416,10 @@ pub(super) fn prepare_with_material_sources<'a>(
     });
     summary.generated_brushes = shell.iter().map(|solid| solid.id).collect();
     vmf.world.solids.extend(shell);
-    let brushes = if terrain_side_aliases.is_some() {
-        "Intersecting ordinary world/detail brushes and included brush models stay whole."
-    } else {
+    let brushes = if terrain_side_aliases.is_empty() {
         "Intersecting world/detail brushes and included brush models stay whole."
+    } else {
+        "Intersecting ordinary world/detail brushes and included brush models stay whole."
     };
     report.diagnostics.push(Diagnostic::warning(format!("Sealed compile region uses a black solid boundary, includes {} source objects and omits {}. {brushes} References are unchanged and outside targets may be absent. Disable the region to check full-map leaks.", summary.included.len(), summary.omitted.len()), None, None));
     Ok(Prepared {

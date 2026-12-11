@@ -70,7 +70,8 @@ pub use cubemap_assets::{
 pub use detail_props::{
     GENERATED_DETAIL_LIGHTING_TINT_KEY, MAX_GENERATED_DETAIL_DICTIONARY_BYTES,
     generated_detail_dictionary_path, parse_generated_detail_dictionary,
-    validate_generated_detail_lighting_tint,
+    sprite_atlas_texture as detail_sprite_atlas_texture, validate_generated_detail_lighting_tint,
+    validate_sprite_atlas_texture as validate_detail_sprite_atlas_texture,
 };
 pub use lighting::emission::{
     MATERIAL_EMISSION_EXACT_VISIBILITY_KEY, MATERIAL_EMISSION_FILE_KEY,
@@ -1310,7 +1311,7 @@ fn build(
         origins.add_region(
             prepared.vmf.as_ref(),
             prepared.region.as_ref(),
-            prepared.terrain_side_aliases.as_ref(),
+            &prepared.terrain_side_aliases,
         )?;
         Ok(origins)
     });

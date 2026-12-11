@@ -14,7 +14,8 @@ mod native;
 mod normals;
 mod spans;
 
-pub(crate) use discovery::{native_bounds, native_bounds_touch, native_corner_contact};
+pub use discovery::native_bounds_touch;
+pub(crate) use discovery::{native_bounds, native_corner_contact};
 pub use native::{NativeConnections, native_connections, native_neighborhood};
 pub(crate) use normals::corner_links;
 pub use spans::find_spans;

@@ -95,7 +95,10 @@ impl ParentModels<'_> {
     ) -> Result<Option<Motion>, String> {
         let class = parent.classname().unwrap_or_default();
         let rotating = class.eq_ignore_ascii_case("func_rotating");
-        if !rotating && !class.eq_ignore_ascii_case("func_tracktrain") {
+        if !rotating
+            && !class.eq_ignore_ascii_case("func_tracktrain")
+            && !class.eq_ignore_ascii_case("func_train")
+        {
             let instance = parent_instance(self.evaluation, parent)?;
             let Some(sequence) = parent_model_sequence(parent)? else {
                 let frame = fixed_parent_frame(instance, attachment, SOURCE_COORDINATE_LIMIT)?;

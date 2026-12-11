@@ -144,6 +144,7 @@ impl Spread {
             spread: Some(spread),
             dust: None,
             impact: None,
+            vista_smoke: None,
             bubble: None,
         })
     }

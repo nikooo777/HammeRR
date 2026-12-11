@@ -278,6 +278,7 @@ impl Kind {
             spread: None,
             dust: None,
             bubble: None,
+            vista_smoke: None,
             impact: Some(Impact {
                 animation_rate: if uses_sequence_lifetime {
                     SpriteRate::FramesPerSecond(animation_rate)

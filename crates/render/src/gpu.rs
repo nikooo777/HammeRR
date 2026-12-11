@@ -2424,7 +2424,7 @@ impl Renderer {
                     matches!(
                         draw.pipeline,
                         particles::Pipeline::Unlit(crate::icons::Blend::Additive)
-                            | particles::Pipeline::SpriteCard(crate::icons::Blend::Additive)
+                            | particles::Pipeline::SpriteCard(particle_card::CardBlend::Additive)
                     )
                 })
                 .map(|draw| f64::from((draw.vertices.end - draw.vertices.start) / 6))

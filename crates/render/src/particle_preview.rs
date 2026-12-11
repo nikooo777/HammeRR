@@ -353,11 +353,22 @@ struct AngularStep {
     speed: f32,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct TrackMotion {
-    pub pivot: Vec3,
-    pub displacement: Vec3,
-    pub duration: f32,
+    pivot: Vec3,
+    route: TrainRoute,
+}
+
+#[derive(Debug, Clone)]
+enum TrainRoute {
+    Straight { displacement: Vec3, duration: f32 },
+    Corners(Arc<[TrainCorner]>),
+}
+
+#[derive(Debug)]
+struct TrainCorner {
+    displacement: Vec3,
+    time: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -381,28 +392,7 @@ impl Motion {
                 let (position, pivot) = motion_frame(position, rotation.pivot)?;
                 rotation.validate_orbit(position, position - pivot)
             }
-            Self::Track(track) => {
-                let (position, pivot) = motion_frame(position, track.pivot)?;
-                if !track.duration.is_finite()
-                    || track.duration <= 0.0
-                    || track.displacement == Vec3::ZERO
-                {
-                    return Err(
-                        "Particle track needs a nonzero segment and finite positive duration"
-                            .into(),
-                    );
-                }
-                let displacement = track.displacement.as_dvec3();
-                if [pivot + displacement, position + displacement]
-                    .iter()
-                    .any(|point| {
-                        !point.is_finite() || point.abs().max_element() > SOURCE_COORDINATE_LIMIT
-                    })
-                {
-                    return Err("Particle parent track leaves Source map coordinates".into());
-                }
-                Ok(())
-            }
+            Self::Track(track) => track.validate_path(position),
             Self::Model(model) => model.validate_path(position),
         }
     }
@@ -421,6 +411,95 @@ fn motion_frame(position: Vec3, pivot: Vec3) -> Result<(DVec3, DVec3), String> {
         return Err("Particle parent-local offset exceeds Source coordinates".into());
     }
     Ok((position, pivot))
+}
+
+impl TrackMotion {
+    pub fn straight(pivot: Vec3, displacement: Vec3, speed: f32) -> Result<Self, String> {
+        let duration = displacement.length() / speed;
+        if !duration.is_finite() || duration <= 0.0 {
+            return Err("Tracktrain path needs a finite positive travel duration".into());
+        }
+        Ok(Self {
+            pivot,
+            route: TrainRoute::Straight {
+                displacement,
+                duration,
+            },
+        })
+    }
+
+    pub fn corners(pivot: Vec3, points: &[Vec3], speed: f32) -> Result<Self, String> {
+        use map_core::linked_path::{MAX_POINTS, MIN_POINTS};
+        if !(MIN_POINTS..=MAX_POINTS).contains(&points.len()) || points[0] != pivot {
+            return Err("Corner train needs a bounded path starting at its pivot".into());
+        }
+        let mut time = 0.0;
+        let mut corners = Vec::with_capacity(points.len() - 1);
+        for pair in points.windows(2) {
+            let [x, y, z] = (pair[1] - pair[0]).to_array();
+            let duration = ((y * y + z * z) + x * x).sqrt() / speed;
+            let arrival = time + duration;
+            if !arrival.is_finite() || arrival <= time {
+                return Err("Corner train needs finite positive travel time on each leg".into());
+            }
+            corners.push(TrainCorner {
+                displacement: pair[1] - pivot,
+                time: arrival,
+            });
+            time = arrival;
+        }
+        Ok(Self {
+            pivot,
+            route: TrainRoute::Corners(corners.into()),
+        })
+    }
+
+    fn is_straight_tracktrain(&self) -> bool {
+        matches!(self.route, TrainRoute::Straight { .. })
+    }
+
+    fn validate_path(&self, position: Vec3) -> Result<(), String> {
+        let (position, pivot) = motion_frame(position, self.pivot)?;
+        let fits = |displacement: Vec3| {
+            let displacement = displacement.as_dvec3();
+            [pivot + displacement, position + displacement]
+                .into_iter()
+                .all(|point| {
+                    point.is_finite() && point.abs().max_element() <= SOURCE_COORDINATE_LIMIT
+                })
+        };
+        let valid = match &self.route {
+            TrainRoute::Straight { displacement, .. } => fits(*displacement),
+            TrainRoute::Corners(corners) => corners.iter().all(|corner| fits(corner.displacement)),
+        };
+        if !valid {
+            return Err("Particle parent track leaves Source map coordinates".into());
+        }
+        Ok(())
+    }
+
+    fn displacement_at(&self, seconds: f32) -> Vec3 {
+        match &self.route {
+            TrainRoute::Straight {
+                displacement,
+                duration,
+            } => *displacement * ((seconds - 0.1) / duration).clamp(0.0, 1.0),
+            TrainRoute::Corners(corners) => {
+                let time = (seconds - 0.2).max(0.0);
+                let index = corners.partition_point(|corner| corner.time < time);
+                let (from, start) = index.checked_sub(1).map_or((Vec3::ZERO, 0.0), |prior| {
+                    (corners[prior].displacement, corners[prior].time)
+                });
+                let Some(destination) = corners.get(index) else {
+                    return from;
+                };
+                from.lerp(
+                    destination.displacement,
+                    (time - start) / (destination.time - start),
+                )
+            }
+        }
+    }
 }
 
 impl ModelMotion {
@@ -656,11 +735,7 @@ impl ControlPoint {
                     pose.up = orientation * self.up;
                 }
             }
-            Some(Motion::Track(track)) => {
-                const START_DELAY: f32 = 0.1;
-                let fraction = ((seconds - START_DELAY) / track.duration).clamp(0.0, 1.0);
-                pose.position += track.displacement * fraction;
-            }
+            Some(Motion::Track(track)) => pose.position += track.displacement_at(seconds),
             Some(Motion::Model(model)) => {
                 let (offset, orientation) = model.sample_at(seconds);
                 if let Some(rotation) = &model.rotation
@@ -752,7 +827,8 @@ impl TimelineTint {
     fn validate_source(&self, asset: &Asset, source: &ControlPoint) -> Result<(), String> {
         let authored = matches!(&self.styles, TintStyles::Authored(_));
         let fixed_authored = authored && source.motion.is_none();
-        if (fixed_authored || matches!(&source.motion, Some(Motion::Track(_))))
+        if (fixed_authored
+            || matches!(&source.motion, Some(Motion::Track(track)) if track.is_straight_tracktrain()))
             && asset.supports_timeline_tint(fixed_authored)
         {
             return Ok(());
@@ -1034,6 +1110,7 @@ impl Emitter {
                     Some(sprite_card_frames(
                         card,
                         collection.animation_rate,
+                        collection.second_animation_rate,
                         &particle,
                     )?),
                 )
@@ -1082,6 +1159,7 @@ struct Collection {
     mins: Vec3,
     maxs: Vec3,
     animation_rate: Option<simulation::SpriteRate>,
+    second_animation_rate: Option<simulation::SpriteRate>,
     billboard: bool,
 }
 
@@ -1127,12 +1205,42 @@ impl Collection {
             mins,
             maxs,
             animation_rate,
+            second_animation_rate: simulation.second_sprite_card_animation_rate(),
             billboard,
         })
     }
 }
 
 fn sprite_card_frames(
+    card: &appearance::SpriteCard,
+    rate: Option<simulation::SpriteRate>,
+    second_rate: Option<simulation::SpriteRate>,
+    particle: &Sample,
+) -> Result<SpriteFrames, String> {
+    let primary = primary_sprite_card_frames(card, rate, particle)?;
+    let secondary = match (card.dual_sequence_zoom(), second_rate) {
+        (Some(zoom), Some(rate)) => {
+            let sheet = card
+                .animated_atlas
+                .as_ref()
+                .and_then(|atlas| atlas.sequence(0))
+                .ok_or("Dual SpriteCard requires a default second sequence")?;
+            let mut pair = sprite_card_frame_pair(sheet, rate, particle.age)?;
+            let final_scale = 1.0 / zoom;
+            let middle_scale = 0.5 * (1.0 + final_scale);
+            let old_scale = middle_scale + (final_scale - middle_scale) * pair.blend;
+            let new_scale = 1.0 + (middle_scale - 1.0) * pair.blend;
+            pair.first = zoomed_sprite_rect(pair.first, old_scale);
+            pair.second = zoomed_sprite_rect(pair.second, new_scale);
+            Some(pair)
+        }
+        (None, None) => None,
+        _ => return Err("Dual SpriteCard requires independent animation rates".into()),
+    };
+    Ok(SpriteFrames { primary, secondary })
+}
+
+fn primary_sprite_card_frames(
     card: &appearance::SpriteCard,
     rate: Option<simulation::SpriteRate>,
     particle: &Sample,
@@ -1157,19 +1265,7 @@ fn sprite_card_frames(
     };
     match (sheet, rate) {
         (Some(sheet), Some(rate)) => {
-            let sample_count = f32::from(PARTICLE_SHEET_SAMPLE_COUNT);
-            let age_scale = match rate {
-                simulation::SpriteRate::CyclesPerSecond(rate) => rate * sample_count,
-                simulation::SpriteRate::FramesPerSecond(rate) => {
-                    rate * sample_count / f32::from(sheet.frame_count())
-                }
-            };
-            let age = particle.age * age_scale;
-            if !age.is_finite() || age < 0.0 {
-                return Err("SpriteCard frame sampling requires a finite nonnegative age".into());
-            }
-            let index = (age as u32).min(u32::from(PARTICLE_SHEET_SAMPLE_COUNT - 1));
-            let mut frames = sheet.frame_pair(index as u16);
+            let mut frames = sprite_card_frame_pair(sheet, rate, particle.age)?;
             if card.kind == CardKind::VerticalSplash {
                 frames.second = frames.first;
                 frames.blend = 0.0;
@@ -1186,6 +1282,36 @@ fn sprite_card_frames(
         }
         _ => Err("SpriteCard sheet and animation must use the same profile".into()),
     }
+}
+
+fn sprite_card_frame_pair(
+    sheet: &source_formats::vtf::ParticleSheet,
+    rate: simulation::SpriteRate,
+    age: f32,
+) -> Result<SheetFramePair, String> {
+    let sample_count = f32::from(PARTICLE_SHEET_SAMPLE_COUNT);
+    let age_scale = match rate {
+        simulation::SpriteRate::CyclesPerSecond(rate) => rate * sample_count,
+        simulation::SpriteRate::FramesPerSecond(rate) => {
+            rate * sample_count / f32::from(sheet.frame_count())
+        }
+    };
+    let index = age * age_scale;
+    if !index.is_finite() || index < 0.0 {
+        return Err("SpriteCard frame sampling requires a finite nonnegative age".into());
+    }
+    Ok(sheet.frame_pair_at(index as u32))
+}
+
+fn zoomed_sprite_rect([left, top, right, bottom]: [f32; 4], scale: f32) -> [f32; 4] {
+    let inner = 0.5 + 0.5 * scale;
+    let outer = 0.5 - 0.5 * scale;
+    [
+        right + (left - right) * inner,
+        bottom + (top - bottom) * inner,
+        right + (left - right) * outer,
+        bottom + (top - bottom) * outer,
+    ]
 }
 
 fn sprite_card_tint(distance: f32, radius: f32, start: f32, end: f32) -> f32 {
@@ -1225,6 +1351,12 @@ fn sprite_card_corners(
     Ok(corners)
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SpriteFrames {
+    pub(crate) primary: SheetFramePair,
+    pub(crate) secondary: Option<SheetFramePair>,
+}
+
 #[derive(Debug)]
 pub(crate) struct Quad {
     pub(crate) center: [f32; 3],
@@ -1232,6 +1364,6 @@ pub(crate) struct Quad {
     pub(crate) radius: f32,
     pub(crate) opacity: f32,
     pub(crate) color: [u8; 3],
-    pub(crate) frames: Option<SheetFramePair>,
+    pub(crate) frames: Option<SpriteFrames>,
     pub(crate) card_tint: f32,
 }

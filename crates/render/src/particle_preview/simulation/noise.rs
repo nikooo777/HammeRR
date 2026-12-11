@@ -3,8 +3,8 @@ use source_formats::particle::Property::{Bool, Float, Int, Vector};
 
 use super::Fields;
 
-const CHANNEL_Y: Vec3 = Vec3::new(100_000.5, 300_000.25, 9_000_001.0);
-const CHANNEL_Z: Vec3 = Vec3::new(110_000.25, 310_000.75, 9_100_000.0);
+pub(super) const CHANNEL_Y: Vec3 = Vec3::new(100_000.5, 300_000.25, 9_000_001.0);
+pub(super) const CHANNEL_Z: Vec3 = Vec3::new(110_000.25, 310_000.75, 9_100_000.0);
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct VelocityNoise {

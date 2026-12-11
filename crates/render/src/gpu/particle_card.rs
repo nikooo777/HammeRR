@@ -1,6 +1,5 @@
 use std::collections::VecDeque;
 
-use crate::icons::Blend;
 use crate::scene::water::{NATIVE_FAR, NATIVE_NEAR};
 
 use super::{
@@ -30,11 +29,20 @@ pub(super) struct CardVertex {
     pub(super) material_factors: [f32; 3],
     pub(super) tint: f32,
     pub(super) color: [u8; 4],
+    pub(super) secondary_uv: [[f32; 2]; 2],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CardBlend {
+    Alpha,
+    Additive,
+    DualAlpha,
 }
 
 pub(super) struct Pipeline {
     alpha: wgpu::RenderPipeline,
     additive: wgpu::RenderPipeline,
+    dual_alpha: wgpu::RenderPipeline,
     depth_layout: wgpu::BindGroupLayout,
     depth_capture: DepthCapture,
 }
@@ -155,7 +163,7 @@ impl Pipeline {
                         attributes: &wgpu::vertex_attr_array![
                             0 => Float32x3, 1 => Float32x2, 2 => Float32x2,
                             3 => Float32, 4 => Float32, 5 => Float32x3, 6 => Float32,
-                            7 => Unorm8x4
+                            7 => Unorm8x4, 8 => Float32x2, 9 => Float32x2
                         ],
                     })],
                 },
@@ -195,6 +203,11 @@ impl Pipeline {
             "fs_additive",
             ADDITIVE_BLEND,
         );
+        let dual_alpha = create_pipeline(
+            "Dual-sequence SpriteCard particles",
+            "fs_dual_alpha",
+            wgpu::BlendState::ALPHA_BLENDING,
+        );
         let depth_capture = DepthCapture::new(
             device,
             globals_layout,
@@ -213,15 +226,17 @@ impl Pipeline {
         Ok(Self {
             alpha,
             additive,
+            dual_alpha,
             depth_layout,
             depth_capture,
         })
     }
 
-    pub(super) fn render(&self, blend: Blend) -> &wgpu::RenderPipeline {
+    pub(super) fn render(&self, blend: CardBlend) -> &wgpu::RenderPipeline {
         match blend {
-            Blend::Alpha => &self.alpha,
-            Blend::Additive => &self.additive,
+            CardBlend::Alpha => &self.alpha,
+            CardBlend::Additive => &self.additive,
+            CardBlend::DualAlpha => &self.dual_alpha,
         }
     }
 

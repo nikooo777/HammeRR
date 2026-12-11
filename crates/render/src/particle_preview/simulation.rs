@@ -16,6 +16,7 @@ mod impact;
 mod noise;
 mod splash;
 mod spread;
+mod vista_smoke;
 
 pub(crate) const MAX_SECONDS: f32 = 20.0;
 pub(crate) const MAX_PARTICLES: usize = 160;
@@ -136,6 +137,7 @@ pub(crate) struct Simulation {
     dust: Option<dust::Dust>,
     bubble: Option<bubble::Bubble>,
     impact: Option<impact::Impact>,
+    vista_smoke: Option<vista_smoke::VistaSmoke>,
 }
 
 #[derive(Debug)]
@@ -312,9 +314,14 @@ impl Simulation {
         let puff = dust::Kind::classify(program);
         let is_bubble = bubble::Bubble::matches(program);
         let impact = impact::Kind::classify(program);
+        let is_vista_smoke = vista_smoke::VistaSmoke::matches(program);
         let sprite = match (splash, renderer.values.get("orientation_type")) {
             (None, Some(Int(0))) if is_spread => Some(SpriteProfile::Embers),
-            (None, Some(Int(0))) if puff.is_some() || is_bubble || impact.is_some() => None,
+            (None, Some(Int(0)))
+                if puff.is_some() || is_bubble || impact.is_some() || is_vista_smoke =>
+            {
+                None
+            }
             (None, Some(Int(0))) => Some(SpriteProfile::compile(program)?),
             (None, Some(Int(2))) | (Some(_), _) => None,
             _ => return Err("Particle preview has an unsupported sprite orientation".into()),
@@ -337,6 +344,8 @@ impl Simulation {
         let is_small_fire = is_small || is_flameouts;
         let (min_padding, max_padding) = if is_bubble {
             bubble::BOUNDS_PADDING
+        } else if is_vista_smoke {
+            vista_smoke::BOUNDS_PADDING
         } else {
             puff.map_or_else(|| bounds_padding(sprite), dust::Kind::bounds_padding)
         };
@@ -410,6 +419,7 @@ impl Simulation {
                     "emitters" | "initializers" | "operators" | "renderers"
                 ) || (is_gib
                     || is_embers
+                    || is_vista_smoke
                     || matches!(puff, Some(dust::Kind::Smoke | dust::Kind::BoxSmoke)))
                     && group == "forces"
                     || is_bubble && group == "constraints")
@@ -456,6 +466,15 @@ impl Simulation {
         }
         if let Some(kind) = impact {
             return kind.compile(
+                program,
+                renderer,
+                material,
+                capacity,
+                max_draw_distance * max_draw_distance,
+            );
+        }
+        if is_vista_smoke {
+            return vista_smoke::VistaSmoke::compile(
                 program,
                 renderer,
                 material,
@@ -828,6 +847,7 @@ impl Simulation {
             dust: None,
             bubble: None,
             impact: None,
+            vista_smoke: None,
         })
     }
 
@@ -865,10 +885,19 @@ impl Simulation {
     }
 
     pub(super) fn sprite_card_animation_rate(&self) -> Option<SpriteRate> {
+        if let Some(smoke) = &self.vista_smoke {
+            return Some(SpriteRate::CyclesPerSecond(smoke.rates()[0]));
+        }
         self.impact
             .as_ref()
             .map(impact::Impact::animation_rate)
             .or_else(|| self.sprite_card_animation().map(|(_, rate)| rate))
+    }
+
+    pub(super) fn second_sprite_card_animation_rate(&self) -> Option<SpriteRate> {
+        self.vista_smoke
+            .as_ref()
+            .map(|smoke| SpriteRate::CyclesPerSecond(smoke.rates()[1]))
     }
 
     pub(super) fn bind_sequence_lifetimes(
@@ -888,6 +917,9 @@ impl Simulation {
     }
 
     pub(super) fn sprite_card_sequences(&self) -> Option<RangeInclusive<u8>> {
+        if let Some(smoke) = &self.vista_smoke {
+            return Some(smoke.sequences());
+        }
         if let Some(impact) = &self.impact {
             return Some(impact.sequences());
         }
@@ -899,6 +931,9 @@ impl Simulation {
     }
 
     pub(super) fn sprite_card_kind(&self) -> Option<CardKind> {
+        if self.vista_smoke.is_some() {
+            return Some(CardKind::VistaSmoke);
+        }
         if self.impact.is_some() {
             return Some(CardKind::ImpactDroplet);
         }
@@ -949,6 +984,8 @@ impl Simulation {
     pub(crate) fn bounds_padding(&self) -> ([f32; 3], [f32; 3]) {
         if self.is_ambient_bubble() {
             bubble::BOUNDS_PADDING
+        } else if self.vista_smoke.is_some() {
+            vista_smoke::BOUNDS_PADDING
         } else {
             self.dust.as_ref().map_or_else(
                 || bounds_padding(self.sprite_profile()),
@@ -1071,6 +1108,10 @@ impl Simulation {
             return impact.step(self, state, dt).map_err(Into::into);
         }
         self.emit(state, dt)?;
+        if let Some(smoke) = &self.vista_smoke {
+            smoke.step(self, state, dt);
+            return Ok(());
+        }
         if let Some(bubble) = &self.bubble {
             bubble.step(state, dt);
             return Ok(());
@@ -1232,6 +1273,10 @@ impl Simulation {
     }
 
     fn spawn(&self, state: &mut Timeline<'_>, born: f32, step_start: f32) {
+        if let Some(smoke) = &self.vista_smoke {
+            smoke.spawn(self, state, born, step_start);
+            return;
+        }
         if let Some(bubble) = &self.bubble {
             bubble.spawn(self, state, born, step_start);
             return;
@@ -1730,6 +1775,22 @@ impl RadiusScale {
         start_range: std::ops::RangeInclusive<f32>,
         end_max: f32,
     ) -> Result<Self, String> {
+        Self::compile_bounded(
+            scaling,
+            maximum_radius,
+            start_range,
+            end_max,
+            MAX_SCALED_WATER_RADIUS,
+        )
+    }
+
+    fn compile_bounded(
+        scaling: Fields<'_>,
+        maximum_radius: f32,
+        start_range: RangeInclusive<f32>,
+        end_max: f32,
+        scaled_limit: f32,
+    ) -> Result<Self, String> {
         use Property::{Bool, Float};
         scaling.validate(
             &["radius_start_scale", "radius_end_scale", "scale_bias"],
@@ -1741,9 +1802,9 @@ impl RadiusScale {
         )?;
         let start = scaling.float("radius_start_scale", start_range, 1.0)?;
         let end = scaling.float("radius_end_scale", 0.125..=end_max, 1.0)?;
-        if maximum_radius * start.max(end) > MAX_SCALED_WATER_RADIUS {
+        if maximum_radius * start.max(end) > scaled_limit {
             return Err(format!(
-                "Scaled water particle radius exceeds {MAX_SCALED_WATER_RADIUS} units"
+                "Scaled particle radius exceeds {scaled_limit} units"
             ));
         }
         let bias = scaling.float("scale_bias", 0.125..=0.875, 0.5)?;
@@ -2347,6 +2408,24 @@ fn validate_renderer(
     fit_lifetime: bool,
     use_fps: bool,
 ) -> Result<(), String> {
+    validate_renderer_with_secondary(
+        renderer,
+        orientation,
+        animation_rate,
+        fit_lifetime,
+        use_fps,
+        0.0,
+    )
+}
+
+fn validate_renderer_with_secondary(
+    renderer: &Fields<'_>,
+    orientation: i32,
+    animation_rate: f32,
+    fit_lifetime: bool,
+    use_fps: bool,
+    secondary_rate: f32,
+) -> Result<(), String> {
     use Property::{Bool, Float, Int};
     renderer.validate(
         &[],
@@ -2354,7 +2433,7 @@ fn validate_renderer(
             ("orientation_type", Int(orientation)),
             ("orientation control point", Int(-1)),
             ("animation rate", Float(animation_rate)),
-            ("second sequence animation rate", Float(0.0)),
+            ("second sequence animation rate", Float(secondary_rate)),
             ("animation_fit_lifetime", Bool(fit_lifetime)),
             ("use animation rate as fps", Bool(use_fps)),
             ("visibility proxy input control point number", Int(-1)),

@@ -518,12 +518,16 @@ pub struct Connection {
 
 impl Connection {
     pub fn fields(&self) -> impl Iterator<Item = &str> {
-        let separator = if self.value.contains('\u{1b}') {
+        Self::fields_in(&self.value)
+    }
+
+    pub fn fields_in(value: &str) -> impl Iterator<Item = &str> {
+        let separator = if value.contains('\u{1b}') {
             '\u{1b}'
         } else {
             ','
         };
-        self.value.split(separator)
+        value.split(separator)
     }
 }
 

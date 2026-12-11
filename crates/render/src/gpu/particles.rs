@@ -3,10 +3,10 @@ use std::ops::Range;
 use source_formats::vtf::SheetFramePair;
 
 use crate::icons::Blend;
-use crate::particle_preview::{self, MAX_ENTITIES, MAX_QUADS, Quad, SampleError};
+use crate::particle_preview::{self, MAX_ENTITIES, MAX_QUADS, Quad, SampleError, SpriteFrames};
 use crate::scene::SceneIssue;
 
-use super::particle_card::CardVertex;
+use super::particle_card::{CardBlend, CardVertex};
 use super::{GpuContext, IconVertex};
 
 const MAX_VERTICES: usize = MAX_QUADS * 6;
@@ -19,7 +19,7 @@ pub(super) struct Emitter {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Pipeline {
     Unlit(Blend),
-    SpriteCard(Blend),
+    SpriteCard(CardBlend),
     Refract,
 }
 
@@ -82,7 +82,17 @@ pub(super) fn prepare<'a>(
             let appearance = collection.appearance;
             let sprite_card = appearance.sprite_card.as_ref();
             let pipeline = match (sprite_card, appearance.refractive) {
-                (Some(_), false) => Pipeline::SpriteCard(appearance.blend),
+                (Some(material), false) => {
+                    let blend = if material.dual_sequence_zoom().is_some() {
+                        CardBlend::DualAlpha
+                    } else {
+                        match appearance.blend {
+                            Blend::Alpha => CardBlend::Alpha,
+                            Blend::Additive => CardBlend::Additive,
+                        }
+                    };
+                    Pipeline::SpriteCard(blend)
+                }
                 (None, false) => Pipeline::Unlit(appearance.blend),
                 (None, true) => Pipeline::Refract,
                 (Some(_), true) => {
@@ -168,22 +178,26 @@ fn oriented_quad(quad: &Quad, refract_amount: f32) -> [IconVertex; 6] {
     })
 }
 
-fn card_quad(quad: &Quad, frames: SheetFramePair, material_factors: [f32; 3]) -> [CardVertex; 6] {
+fn card_quad(quad: &Quad, frames: SpriteFrames, material_factors: [f32; 3]) -> [CardVertex; 6] {
     const UV_INDICES: [[usize; 2]; 4] = [[0, 1], [2, 1], [2, 3], [0, 3]];
     let [red, green, blue] = quad.color;
     [0, 1, 2, 0, 2, 3].map(|index| {
         let [u, v] = UV_INDICES[index];
+        let pair_uv = |pair: SheetFramePair| {
+            [
+                [pair.first[u], pair.first[v]],
+                [pair.second[u], pair.second[v]],
+            ]
+        };
         CardVertex {
             position: quad.corners[index],
-            uv: [
-                [frames.first[u], frames.first[v]],
-                [frames.second[u], frames.second[v]],
-            ],
+            uv: pair_uv(frames.primary),
             opacity: quad.opacity,
-            mix: frames.blend,
+            mix: frames.primary.blend,
             material_factors,
             tint: quad.card_tint,
             color: [red, green, blue, 255],
+            secondary_uv: frames.secondary.map_or([[0.0; 2]; 2], pair_uv),
         }
     })
 }

@@ -296,20 +296,36 @@ fn bone_tracks(
     reference: &[DAffine3],
     parents: &[Option<usize>],
 ) -> io::Result<Box<[RigidBone]>> {
-    let mut decoded = Vec::<RigidBone>::with_capacity(bones.len);
-    for (index, (&reference, &parent)) in reference.iter().zip(parents).enumerate() {
+    let mut tracks = vec![None; bones.len];
+    let mut previous = None;
+    loop {
+        let index = usize::from(reader.byte(track)?);
         let next = reader.short(track + 2)? as i16;
-        let last = index + 1 == bones.len;
-        if usize::from(reader.byte(track)?) != index || (last && next != 0) || (!last && next < 4) {
+        if index >= bones.len
+            || previous.is_some_and(|previous| index <= previous)
+            || (next != 0 && (next < 4 || index + 1 == bones.len))
+        {
             return Err(invalid(
-                "Rigid animation needs one ordered embedded track per bone",
+                "Rigid animation needs ordered embedded tracks with valid bone indices and offsets",
             ));
         }
-        let limit = if last {
+        let limit = if next == 0 {
             usize::MAX
         } else {
             track + next as usize
         };
+        tracks[index] = Some(track..limit);
+        if next == 0 {
+            break;
+        }
+        previous = Some(index);
+        track = limit;
+    }
+
+    let mut decoded = Vec::<RigidBone>::with_capacity(bones.len);
+    for (index, ((&reference, &parent), track)) in
+        reference.iter().zip(parents).zip(tracks).enumerate()
+    {
         let parent = parent.map(|index| &decoded[index]);
         let reference_local =
             parent.map_or(reference, |parent| parent.reference.inverse() * reference);
@@ -317,14 +333,21 @@ fn bone_tracks(
             mut start,
             mut translations,
             mut rotations,
-        } = bone_track(
-            reader,
-            bones.at(index)?,
-            track,
-            limit,
-            frames,
-            reference_local,
-        )?;
+        } = match track {
+            Some(track) => bone_track(
+                reader,
+                bones.at(index)?,
+                track.start,
+                track.end,
+                frames,
+                reference_local,
+            )?,
+            None => BoneTrack {
+                start: reference_local,
+                translations: vec![DVec3::ZERO; frames].into_boxed_slice(),
+                rotations: None,
+            },
+        };
         if let Some(parent) = parent {
             if parent.rotations.is_some() {
                 return Err(invalid(
@@ -357,7 +380,6 @@ fn bone_tracks(
             translations,
             rotations,
         });
-        track = limit;
     }
     Ok(decoded.into_boxed_slice())
 }

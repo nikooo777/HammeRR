@@ -695,6 +695,11 @@ positive `speed` and `target` naming the first of 2–64 linked `path_track`
 points in straight travel order. Align the pivot to the first point plus
 `height`. Bind `parentname` as for a rotator.
 
+For a corner train, tie a centered nodraw `func_train` with `spawnflags: "8"`
+at the first point of an open zero-wait `path_corner` chain. Use
+`set_linked_path` with `action: "train"` and `start_on: true` to create
+its sole startup helper. Apply the draft, then bind `parentname`.
+
 The stock green and yellow impact droplets require a fixed source with
 `angles: "0 0 0"`.
 

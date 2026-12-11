@@ -259,6 +259,7 @@ impl Bubble {
             spread: None,
             dust: None,
             impact: None,
+            vista_smoke: None,
             bubble: Some(Self {
                 plane,
                 fade_in,

@@ -23,6 +23,8 @@ struct CardOut {
     @location(3) @interpolate(flat) blend: f32,
     @location(4) @interpolate(flat) material_factors: vec3<f32>,
     @location(5) @interpolate(flat) tint: vec3<f32>,
+    @location(6) secondary_uv0: vec2<f32>,
+    @location(7) secondary_uv1: vec2<f32>,
 }
 
 @vertex
@@ -35,6 +37,8 @@ fn vs_main(
     @location(5) material_factors: vec3<f32>,
     @location(6) tint: f32,
     @location(7) color: vec4<f32>,
+    @location(8) secondary_uv0: vec2<f32>,
+    @location(9) secondary_uv1: vec2<f32>,
 ) -> CardOut {
     var out: CardOut;
     out.position = globals.view_proj * vec4<f32>(position, 1.0);
@@ -44,6 +48,8 @@ fn vs_main(
     out.blend = blend;
     out.material_factors = material_factors;
     out.tint = pow(color.rgb, vec3<f32>(2.2)) * tint;
+    out.secondary_uv0 = secondary_uv0;
+    out.secondary_uv1 = secondary_uv1;
     return out;
 }
 
@@ -148,4 +154,24 @@ fn fs_additive(in: CardOut) -> @location(0) vec4<f32> {
         discard;
     }
     return vec4<f32>(sampled.rgb * in.material_factors.y * in.tint, alpha);
+}
+
+
+@fragment
+fn fs_dual_alpha(in: CardOut) -> @location(0) vec4<f32> {
+    let primary_a = textureSample(atlas, atlas_sampler, in.uv0).a;
+    let primary_b = textureSample(atlas, atlas_sampler, in.uv1).a;
+    let secondary_a = textureSample(atlas, atlas_sampler, in.secondary_uv0).rgb;
+    let secondary_b = textureSample(atlas, atlas_sampler, in.secondary_uv1).rgb;
+    let alpha = mix(primary_a, primary_b, in.blend)
+        * (in.opacity * depth_fade(in.position, in.material_factors.z));
+    if !passes_alpha_test(alpha) {
+        discard;
+    }
+    // The native secondary max-luminance branch compares using the primary blend phase.
+    let luminance = vec3<f32>(0.3, 0.59, 0.11);
+    let first = dot(luminance, secondary_a * (1.0 - in.blend));
+    let second = dot(luminance, secondary_b * in.blend);
+    let rgb = select(secondary_b, secondary_a, first > second);
+    return vec4<f32>(rgb * in.material_factors.y * in.tint, alpha);
 }

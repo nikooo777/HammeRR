@@ -120,6 +120,15 @@ pub(crate) fn prepare_origins(
 }
 
 pub fn nodraw_brush_model_origin(game: &GameFs, entity: &Entity) -> Result<DVec3, String> {
+    Ok(nodraw_brush_model(game, entity)?.origin)
+}
+
+pub struct NodrawBrushModel {
+    pub origin: DVec3,
+    pub local_bounds: [DVec3; 2],
+}
+
+pub fn nodraw_brush_model(game: &GameFs, entity: &Entity) -> Result<NodrawBrushModel, String> {
     if entity.solids.len() > map_core::subobject::MAX_SOLIDS {
         return Err("Nodraw brush model exceeds the preview brush limit".into());
     }
@@ -135,6 +144,8 @@ pub fn nodraw_brush_model_origin(game: &GameFs, entity: &Entity) -> Result<DVec3
     let mut report = Report::default();
     let plan = prepare_brush_model_origins(&mut materials, entity, &mut report, &control)?;
     let mut carriers = 0;
+    let mut mins = DVec3::MAX;
+    let mut maxs = DVec3::MIN;
     for solid in solids {
         let origin_volume = plan.volumes.contains(&solid.id);
         for side in &solid.sides {
@@ -160,12 +171,16 @@ pub fn nodraw_brush_model_origin(game: &GameFs, entity: &Entity) -> Result<DVec3
         if !origin_volume {
             if let Some(geometry) = checked_geometry(solid, &mut report)
                 && let Some(origin) = plan.position
-                && (!within_compile_bounds(geometry.mins - origin)
-                    || !within_compile_bounds(geometry.maxs - origin))
             {
-                return Err(
-                    "Nodraw brush model local geometry exceeds Source map coordinates".into(),
-                );
+                let low = geometry.mins - origin;
+                let high = geometry.maxs - origin;
+                if !within_compile_bounds(low) || !within_compile_bounds(high) {
+                    return Err(
+                        "Nodraw brush model local geometry exceeds Source map coordinates".into(),
+                    );
+                }
+                mins = mins.min(low);
+                maxs = maxs.max(high);
             }
             carriers += 1;
         }
@@ -182,8 +197,12 @@ pub fn nodraw_brush_model_origin(game: &GameFs, entity: &Entity) -> Result<DVec3
             "Nodraw brush model needs a carrier brush in addition to any origin brush".into(),
         );
     }
-    plan.position
-        .ok_or_else(|| "Nodraw brush model needs an explicit origin or one origin brush".into())
+    Ok(NodrawBrushModel {
+        origin: plan
+            .position
+            .ok_or("Nodraw brush model needs an explicit origin or one origin brush")?,
+        local_bounds: [mins, maxs],
+    })
 }
 
 fn prepare_brush_model_origins(

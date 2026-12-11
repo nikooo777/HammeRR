@@ -2,7 +2,7 @@ use source_formats::gamefs::{AssetOrigin, GameFs, asset_relative};
 use source_formats::keyvalues;
 use source_formats::vmt::{Material, texture_path};
 use source_formats::vtf::{
-    ImageFormat, ParticleAnimatedAtlas, ParticleSheet, ParticleStaticAtlas, Vtf,
+    FLAG_NOMIP, ImageFormat, ParticleAnimatedAtlas, ParticleSheet, ParticleStaticAtlas, Vtf,
 };
 
 use crate::icons::Blend;
@@ -18,6 +18,8 @@ const REFRACT_FLAGS: [&str; 4] = [
     "$nofog",
     "$vertexcolormodulate",
 ];
+const VISTA_SMOKE_ZOOM: f32 = 4.0;
+const VISTA_SMOKE_FRAMES: u8 = 16;
 const RING_REFRACT_AMOUNT: f32 = -0.2;
 const SPLASH_REFRACT_AMOUNT: f32 = -0.175;
 const VTF_SRGB: u32 = 0x0040;
@@ -40,6 +42,7 @@ pub(super) enum CardKind {
     ImpactDroplet,
     Dust,
     Smoke,
+    VistaSmoke,
 }
 
 impl CardKind {
@@ -48,6 +51,7 @@ impl CardKind {
             Self::VerticalSplash => [0.675, 0.75, 0.85],
             Self::Dust => [0.4, 0.65, 20.0],
             Self::Smoke => [0.9, 1.3, 20.0],
+            Self::VistaSmoke => [1.0, 1.4, 20.0],
             Self::ImpactDroplet => [10.0, 20.0, 0.35],
             _ => [10.0, 20.0, 20.0],
         }
@@ -85,6 +89,12 @@ pub(crate) struct SpriteCard {
     pub(crate) add_self: f32,
     pub(crate) overbright: f32,
     pub(crate) depth_scale: f32,
+}
+
+impl SpriteCard {
+    pub(crate) fn dual_sequence_zoom(&self) -> Option<f32> {
+        (self.kind == CardKind::VistaSmoke).then_some(VISTA_SMOKE_ZOOM)
+    }
 }
 
 #[derive(Debug)]
@@ -268,6 +278,19 @@ fn parse_material(
                 key.as_str(),
                 "$blendframes" | "$maxsize" | "$startfadesize" | "$endfadesize" | "$depthblend"
             ),
+            Some(CardKind::VistaSmoke) => matches!(
+                key.as_str(),
+                "$dualsequence"
+                    | "$sequence_blend_mode"
+                    | "$maxlumframeblend1"
+                    | "$maxlumframeblend2"
+                    | "$zoomanimateseq2"
+                    | "$depthblend"
+                    | "$blendframes"
+                    | "!srgb?$overbrightfactor"
+                    | "$startfadesize"
+                    | "$endfadesize"
+            ),
             Some(CardKind::Dust | CardKind::Smoke) => match key.as_str() {
                 "$startfadesize" | "$endfadesize" => true,
                 "lowfill?$blendframes" | "lowfill?$depthblend" => value == "0",
@@ -423,6 +446,13 @@ impl<'a> SpriteCardProfile<'a> {
                 (CardKind::ImpactDroplet, [_, ..]) => {
                     ([1024, 1024], VTF_SRGB | VTF_EIGHT_BIT_ALPHA, 0, 0.0, 1.0)
                 }
+                (CardKind::VistaSmoke, [_, ..]) => (
+                    [1024, 1024],
+                    FLAG_NOMIP | VTF_NOLOD | VTF_EIGHT_BIT_ALPHA,
+                    VISTA_SMOKE_FRAMES,
+                    0.0,
+                    1.0,
+                ),
                 (CardKind::Dust | CardKind::Smoke, [_, ..]) => {
                     ([1024, 256], VTF_EIGHT_BIT_ALPHA, 1, 0.0, 1.0)
                 }
@@ -484,6 +514,24 @@ impl<'a> SpriteCardProfile<'a> {
                     return Err("Vertical splash SpriteCard needs no frame blending, the native splash size limits and depth blending".into());
                 }
             }
+            CardKind::VistaSmoke => {
+                if material.get("$dualsequence") != Some("1")
+                    || material.get("$sequence_blend_mode") != Some("1")
+                    || material.get("$maxlumframeblend1") != Some("0")
+                    || material.get("$maxlumframeblend2") != Some("1")
+                    || material
+                        .get("$blendframes")
+                        .is_some_and(|value| value != "1")
+                    || material.get("$depthblend") != Some("1")
+                    || factor("$zoomanimateseq2") != Some(VISTA_SMOKE_ZOOM)
+                    || factor("$startfadesize") != Some(fade_start)
+                    || factor("$endfadesize") != Some(fade_end)
+                    || material.get("!srgb?$overbrightfactor").is_some()
+                        && factor("!srgb?$overbrightfactor") != Some(1.2)
+                {
+                    return Err("Vista smoke SpriteCard requires the native dual-sequence alpha mask, secondary max-luminance and zoom parameters, depth blending, and near-fade sizes".into());
+                }
+            }
             CardKind::Dust | CardKind::Smoke => {
                 if REQUIRED_FLAGS.iter().any(|key| material.get(key).is_none())
                     || material.get("$nocull") != Some("1")
@@ -525,6 +573,16 @@ impl<'a> SpriteCardProfile<'a> {
             ));
         }
         let (sheet, static_atlas, animated_atlas) = match self.texture.kind {
+            CardKind::VistaSmoke => (
+                None,
+                None,
+                Some(
+                    texture
+                        .particle_looping_atlas(self.texture.sequences, self.frames)
+                        .map_err(|error| error.to_string())?
+                        .ok_or("Vista smoke requires a looping VTF particle sheet")?,
+                ),
+            ),
             CardKind::ImpactDroplet => (
                 None,
                 None,

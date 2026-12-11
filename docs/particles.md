@@ -104,6 +104,10 @@ the `hammer` attachment. The loop repeats every 2.83 seconds.
 For a rotating nozzle, use `models/props_lab/airlockscanner.mdl` with
 `spray` and the `spray_attachment_M` attachment.
 
+For an arm that moves a package, use
+`models/props_combine/combine_dispenser.mdl` with `dispense_package`
+and the `Package_attachment` attachment.
+
 Object picking follows the displayed model. Placement, snapping and selection
 bounds use the authored pose.
 
@@ -133,6 +137,20 @@ friction when the value is zero.
    **Off**.
 4. Set the source or point's **Parent** to the train. Turn off **Tool textures**
    and move **Particle time**. The train stops at the last point.
+
+## Follow a corner train
+
+1. Make an open `path_corner` chain without waits. Center a nodraw
+   `func_train` on its first corner. Set its **Name** and **Origin (X Y Z)**.
+   Set `spawnflags` to `8` for a passable train.
+2. In **Linked paths… → Set up train**, set **Speed**, enable **Start moving**,
+   then click **Preview** and **Apply**. Keep the startup helper visible in
+   the working view.
+3. Set the particle source or point's **Parent** to the train. Turn off
+   **Tool textures** and move **Particle time**.
+
+The train holds for 0.2 seconds, follows each leg at the set speed and stops
+at the last corner. Additional I/O on the train or corners is unavailable.
 
 ## Use compiled light for particle tint
 
@@ -169,6 +187,8 @@ In-game triggers and dynamic lights are unavailable.
 - `blood_impact_synth_01_dust`, `smoke_small_01b` and `smoke_medium_01` use
   the original smoke atlas. They fade near the camera and opaque surfaces.
   Medium smoke uses box emission, XYZ gravity and two ordered twist axes.
+- `smoke_medium_02c` uses two looping sheet tracks. The first supplies the
+  alpha mask and the second supplies the zoomed smoke color.
 - `blood_impact_green_01_droplets` and `blood_impact_green_02_droplets` use
   animated and static sprites in one effect. `blood_impact_yellow_01` uses
   each sequence's length for its frame timing and lifetime. For these
@@ -177,8 +197,8 @@ In-game triggers and dynamic lights are unavailable.
 - Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use the default far plane or set `farz` above 7 units. Underwater fog is unavailable.
 - Visible 2D and 3D skies use far depth for soft fading. Solid surfaces still occlude particles.
 - Fixed parents need unique names. Preview supports up to 16 parents in a chain. A model parent must be visible and unscaled.
-- Rotators and tracktrains use a direct nodraw parent. Tracktrains use fixed
-  speed. Collision, network timing and runtime I/O are unavailable.
+- Rotators and trains use a direct nodraw parent. Trains use fixed speed.
+  Collision, server tick timing and runtime I/O are unavailable.
 - Model animation needs a direct named attachment, one embedded clip and one
   bone per vertex. Up to 16 bones can translate in parent-first chains.
   A nonlooping clip can rotate leaf bones through its first playback.

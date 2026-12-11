@@ -81,13 +81,13 @@ enum SmokeSpawn {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum TwistAxis {
+pub(super) enum TwistAxis {
     Z,
     X,
 }
 
 #[derive(Debug)]
-struct Twist {
+pub(super) struct Twist {
     axis: TwistAxis,
     amount: f32,
 }
@@ -344,6 +344,7 @@ impl Kind {
             splash: None,
             spread: None,
             impact: None,
+            vista_smoke: None,
             bubble: None,
             dust: Some(Dust {
                 sequence_min: sequence_min as u8,
@@ -576,7 +577,7 @@ fn sphere_spawn(position: Fields<'_>, kind: Kind) -> Result<(Bounds, Bounds, [f3
     Ok((distance, radial_speed, local_z))
 }
 
-fn position_bounds(
+pub(super) fn position_bounds(
     fields: &Fields<'_>,
     min_key: &str,
     max_key: &str,
@@ -662,7 +663,7 @@ impl Smoke {
 }
 
 impl Twist {
-    fn compile(fields: Fields<'_>, axis: TwistAxis) -> Result<Self, String> {
+    pub(super) fn compile(fields: Fields<'_>, axis: TwistAxis) -> Result<Self, String> {
         let direction = match axis {
             TwistAxis::Z => [0.0, 0.0, 1.0],
             TwistAxis::X => [1.0, 0.0, 0.0],
@@ -682,7 +683,7 @@ impl Twist {
         })
     }
 
-    fn accumulate(&self, offset: Vec3, acceleration: &mut [f32; 3]) {
+    pub(super) fn accumulate(&self, offset: Vec3, acceleration: &mut [f32; 3]) {
         let [x, y, z] = offset.to_array();
         let distance_squared = x * x + y * y + z * z;
         if distance_squared <= f32::EPSILON {

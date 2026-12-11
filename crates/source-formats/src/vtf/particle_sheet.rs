@@ -20,6 +20,7 @@ pub const PARTICLE_SHEET_SAMPLE_COUNT: u16 = 1024;
 pub struct ParticleSheet {
     frames: [[f32; 4]; MAX_PREVIEW_FRAMES],
     length: u8,
+    looping: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -47,17 +48,39 @@ impl ParticleSheet {
     }
 
     pub fn frame_pair(&self, index: u16) -> SheetFramePair {
+        self.frame_pair_at(u32::from(index))
+    }
+
+    pub fn frame_pair_at(&self, index: u32) -> SheetFramePair {
         let length = usize::from(self.length);
-        let sample = f32::from(index.min(PARTICLE_SHEET_SAMPLE_COUNT - 1));
-        let scale = f32::from(PARTICLE_SHEET_SAMPLE_COUNT) / f32::from(self.length);
+        if length == 1 {
+            return SheetFramePair {
+                first: self.frames[0],
+                second: self.frames[0],
+                blend: 1.0,
+            };
+        }
+        let sample_count = u32::from(PARTICLE_SHEET_SAMPLE_COUNT);
+        let sample = if self.looping {
+            index % sample_count
+        } else {
+            index.min(sample_count - 1)
+        } as f32;
+        let scale = sample_count as f32 / f32::from(self.length);
         let (first, second, blend) = match (0..length).find(|&frame| frame as f32 * scale >= sample)
         {
+            Some(0) if self.looping => (length - 1, 0, 1.0),
             Some(0) => (0, 0, 1.0),
             Some(second) => {
                 let first = second - 1;
                 let start = first as f32 * scale;
                 let end = second as f32 * scale;
                 (first, second, (sample - start) / (end - start))
+            }
+            None if self.looping => {
+                let last = length - 1;
+                let start = last as f32 * scale;
+                (last, 0, (sample - start) / (sample_count as f32 - start))
             }
             None => (length - 1, length - 1, 1.0),
         };
@@ -71,19 +94,29 @@ impl ParticleSheet {
     fn parse(data: &[u8], sequences: &[u8], length: u8) -> Result<Self, Error> {
         let mut frames = [[0.0; 4]; MAX_PREVIEW_FRAMES];
         let mut shared_records = None;
-        parse_sequences(data, sequences, Some(length), |_, records, selected| {
-            if shared_records.is_some_and(|shared| shared != records) {
-                return Err(Error::UnsupportedParticleSheet(
-                    "requested sequences have different frame data",
-                ));
-            }
-            if shared_records.is_none() {
-                frames = selected.frames;
-                shared_records = Some(records);
-            }
-            Ok(())
-        })?;
-        Ok(Self { frames, length })
+        parse_sequences(
+            data,
+            sequences,
+            Some(length),
+            false,
+            |_, records, selected| {
+                if shared_records.is_some_and(|shared| shared != records) {
+                    return Err(Error::UnsupportedParticleSheet(
+                        "requested sequences have different frame data",
+                    ));
+                }
+                if shared_records.is_none() {
+                    frames = selected.frames;
+                    shared_records = Some(records);
+                }
+                Ok(())
+            },
+        )?;
+        Ok(Self {
+            frames,
+            length,
+            looping: false,
+        })
     }
 }
 
@@ -106,7 +139,7 @@ impl ParticleStaticAtlas {
 
     fn parse(data: &[u8], sequences: &[u8]) -> Result<Self, Error> {
         let mut frames = Box::new([[0.0; 4]; MAX_SEQUENCES as usize]);
-        let present = parse_sequences(data, sequences, Some(1), |sequence, _, selected| {
+        let present = parse_sequences(data, sequences, Some(1), false, |sequence, _, selected| {
             frames[sequence as usize] = selected.frames[0];
             Ok(())
         })?;
@@ -126,13 +159,24 @@ impl ParticleAnimatedAtlas {
         self.sequences.capacity() * size_of::<(u8, ParticleSheet)>()
     }
 
-    fn parse(data: &[u8], sequences: &[u8]) -> Result<Self, Error> {
+    fn parse(
+        data: &[u8],
+        sequences: &[u8],
+        frame_count: Option<u8>,
+        looping: bool,
+    ) -> Result<Self, Error> {
         let mut selected_sequences =
             Vec::with_capacity(sequences.len().min(MAX_SEQUENCES as usize));
-        parse_sequences(data, sequences, None, |sequence, _, selected| {
-            selected_sequences.push((sequence as u8, selected));
-            Ok(())
-        })?;
+        parse_sequences(
+            data,
+            sequences,
+            frame_count,
+            looping,
+            |sequence, _, selected| {
+                selected_sequences.push((sequence as u8, selected));
+                Ok(())
+            },
+        )?;
         selected_sequences.sort_unstable_by_key(|&(id, _)| id);
         Ok(Self {
             sequences: selected_sequences,
@@ -144,6 +188,7 @@ fn parse_sequences<'a>(
     mut data: &'a [u8],
     sequences: &[u8],
     length: Option<u8>,
+    looping: bool,
     mut record_sequence: impl FnMut(u32, &'a [u8], ParticleSheet) -> Result<(), Error>,
 ) -> Result<u64, Error> {
     if sequences.is_empty()
@@ -197,10 +242,12 @@ fn parse_sequences<'a>(
                 "sequence duration must be finite and positive",
             ));
         }
-        if selected && clamp != 1 {
-            return Err(Error::UnsupportedParticleSheet(
-                "requested sequences must clamp",
-            ));
+        if selected && clamp != u32::from(!looping) {
+            return Err(Error::UnsupportedParticleSheet(if looping {
+                "requested sequences must loop"
+            } else {
+                "requested sequences must clamp"
+            }));
         }
         if selected
             && (count > MAX_PREVIEW_FRAMES || length.is_some_and(|n| count != usize::from(n)))
@@ -253,6 +300,7 @@ fn parse_sequences<'a>(
                 ParticleSheet {
                     frames,
                     length: count as u8,
+                    looping,
                 },
             )?;
         }
@@ -291,7 +339,19 @@ impl Vtf {
         sequences: &[u8],
     ) -> Result<Option<ParticleAnimatedAtlas>, Error> {
         self.particle_sheet_payload()?
-            .map(|payload| ParticleAnimatedAtlas::parse(payload, sequences))
+            .map(|payload| ParticleAnimatedAtlas::parse(payload, sequences, None, false))
+            .transpose()
+    }
+
+    pub fn particle_looping_atlas(
+        &self,
+        sequences: &[u8],
+        frame_count: u8,
+    ) -> Result<Option<ParticleAnimatedAtlas>, Error> {
+        self.particle_sheet_payload()?
+            .map(|payload| {
+                ParticleAnimatedAtlas::parse(payload, sequences, Some(frame_count), true)
+            })
             .transpose()
     }
 

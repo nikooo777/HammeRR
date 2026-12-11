@@ -171,6 +171,7 @@ impl Kind {
             spread: None,
             dust: None,
             impact: None,
+            vista_smoke: None,
             bubble: None,
         })
     }

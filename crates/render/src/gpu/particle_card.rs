@@ -8,6 +8,7 @@ use super::{
     PARTICLE_FRAMEBUFFER_AXIS, particle_framebuffer_size, scene_display, scene_shader,
 };
 
+pub(super) const SKY_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 const LDR_DEPTH_RANGE: f64 = 192.0;
 const HDR_DEPTH_RANGE: f64 = 8192.0;
 pub(super) const MAX_TARGET_BYTES: u64 = MAX_SCRATCH_TARGETS as u64
@@ -41,6 +42,7 @@ pub(super) struct Pipeline {
 struct DepthCapture {
     format: wgpu::TextureFormat,
     source_layout: wgpu::BindGroupLayout,
+    no_sky: wgpu::TextureView,
     stretch: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     captures: VecDeque<((u32, u32), wgpu::TextureView)>,
@@ -227,6 +229,7 @@ impl Pipeline {
         &mut self,
         ctx: &GpuContext,
         depth: &wgpu::TextureView,
+        sky_depth: Option<&wgpu::TextureView>,
         viewport: (u32, u32),
     ) -> Result<DepthFrame, String> {
         let device = &ctx.device;
@@ -249,10 +252,18 @@ impl Pipeline {
         let source = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("SpriteCard scene depth"),
             layout: &capture.source_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::TextureView(depth),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(depth),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(
+                        sky_depth.unwrap_or(&capture.no_sky),
+                    ),
+                },
+            ],
         });
         Ok(DepthFrame {
             binding,
@@ -273,7 +284,17 @@ impl DepthCapture {
     ) -> Self {
         let source_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("SpriteCard depth-alpha copy source"),
-            entries: &[depth_entry(3)],
+            entries: &[
+                depth_entry(3),
+                wgpu::BindGroupLayoutEntry {
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    ..depth_entry(4)
+                },
+            ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("SpriteCard depth-alpha copy"),
@@ -314,9 +335,26 @@ impl DepthCapture {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let no_sky = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("SpriteCard clear sky classification"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: SKY_DEPTH_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
         Self {
             format,
             source_layout,
+            no_sky,
             stretch,
             sampler,
             captures: Default::default(),

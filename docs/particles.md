@@ -62,7 +62,7 @@ pose. In CS:S, the target's transmission also depends on player visibility.
 - `fire_medium_burst` and `fire_small_02` use animated, camera-facing sprites. `fire_small_02` includes its `fire_small_flameouts` child. Fire fades near opaque surfaces and is hidden behind them. These effects require GPU support for reading scene depth.
 - `burning_gib_01b` previews its pull toward the emitter and its position oscillation.
 - Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use the default far plane or set `farz` above 7 units. Underwater fog is unavailable.
-- Soft particles can fade where they touch a sky brush. The editor uses the brush depth at that edge.
+- Visible 2D and 3D skies use far depth for soft fading. Solid surfaces still occlude particles.
 - Fixed parents need unique visible `info_target` names. Preview supports up to 16 parents in a chain. Moving parents and model attachments are unavailable.
 - The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state.
 - Other child graphs, force operators, sprite sheet layouts, in-game lighting and further control points are unavailable.

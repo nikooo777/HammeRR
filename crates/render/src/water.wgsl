@@ -39,7 +39,7 @@ fn vs_main(in: VertexIn) -> VertexOut {
 }
 
 @fragment
-fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+fn fs_main(in: VertexOut) -> SurfaceOutput {
     let uv = in.clip.xy * water.screen.xy;
     let unwarped = textureSample(refraction_capture, capture_sampler, uv);
     let packed = textureSample(normal_map, normal_sampler, in.uv);
@@ -60,5 +60,5 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let squared = grazing * grazing;
     let fresnel = edge * squared * squared * grazing;
     let color = mix(mix(refracted.rgb, water.fog_color.rgb, depth), reflected, fresnel);
-    return vec4<f32>(apply_fog(in.world_position, color), 1.0);
+    return ordinary_surface(vec4<f32>(apply_fog(in.world_position, color), 1.0));
 }

@@ -1,6 +1,7 @@
 @group(1) @binding(0) var atlas: texture_2d<f32>;
 @group(1) @binding(2) var atlas_sampler: sampler;
 @group(1) @binding(3) var source_depth: texture_depth_2d;
+@group(1) @binding(4) var source_sky_depth: texture_2d<f32>;
 @group(2) @binding(1) var scene_alpha: texture_2d<f32>;
 @group(2) @binding(2) var scene_alpha_sampler: sampler;
 
@@ -8,6 +9,8 @@ override viewport_near: f32;
 override source_depth_range: f32;
 
 const DEPTH_BLEND_SCALE: f32 = 50.0;
+const CLEAR_DEPTH_ALPHA: f32 = 1.0;
+const HDR_SKY_DEPTH_ALPHA: f32 = 65504.0;
 const ALPHA_BYTE_MAX: f32 = 255.0;
 const ADDITIVE_ALPHA_REFERENCE: f32 = 2.0;
 const HDR_ALPHA_TEST_MAX: f32 = 32767.0;
@@ -59,14 +62,14 @@ fn scene_view_depth(reverse_z: f32) -> f32 {
 
 fn encoded_depth_alpha(reverse_z: f32) -> f32 {
     if reverse_z <= 0.0 {
-        return 1.0;
+        return CLEAR_DEPTH_ALPHA;
     }
     let depth_min = globals.viewport.z;
     let view_depth = scene_view_depth(max(reverse_z - depth_min, 0.0) / (1.0 - depth_min));
     let alpha = source_depth_alpha(view_depth);
     if globals.scene_display.x > 0.5 {
         if globals.fog_range.w <= 0.0 && view_depth > source_far {
-            return 1.0;
+            return CLEAR_DEPTH_ALPHA;
         }
         return quantizeToF16(max(0.0, alpha));
     }
@@ -86,8 +89,12 @@ fn vs_copy_depth(@builtin(vertex_index) vertex: u32) -> DepthCopyOut {
 }
 
 fn encoded_source_pixel(pixel: vec2<i32>, last: vec2<i32>) -> f32 {
-    let reverse_z = textureLoad(source_depth, clamp(pixel, vec2<i32>(0), last), 0);
-    return encoded_depth_alpha(reverse_z);
+    let source_pixel = clamp(pixel, vec2<i32>(0), last);
+    let sky_last = vec2<i32>(textureDimensions(source_sky_depth)) - 1;
+    if textureLoad(source_sky_depth, min(source_pixel, sky_last), 0).r > 0.0 {
+        return select(CLEAR_DEPTH_ALPHA, HDR_SKY_DEPTH_ALPHA, globals.scene_display.x > 0.5);
+    }
+    return encoded_depth_alpha(textureLoad(source_depth, source_pixel, 0));
 }
 
 @fragment

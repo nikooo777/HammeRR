@@ -30,6 +30,15 @@ struct Globals {
 
 @group(0) @binding(1) var<storage, read> detail_hdr_radiance: array<vec4<f32>>;
 
+struct SurfaceOutput {
+    @location(0) color: vec4<f32>,
+    @location(1) sky_depth: vec4<f32>,
+}
+
+fn ordinary_surface(color: vec4<f32>) -> SurfaceOutput {
+    return SurfaceOutput(color, vec4<f32>(0.0));
+}
+
 fn particle_screen_copy_uv(position: vec2<f32>) -> vec2<f32> {
     // The installed DXVK path shifts the raster viewport by 63/128 pixel.
     return (position - 63.0 / 128.0) / globals.viewport.xy;

@@ -255,7 +255,11 @@ fn surface_diagnostic(in: VertexOut, grid_width: vec2<f32>) -> vec4<f32> {
 }
 
 @fragment
-fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+fn fs_main(in: VertexOut) -> SurfaceOutput {
+    return ordinary_surface(shade_main(in));
+}
+
+fn shade_main(in: VertexOut) -> vec4<f32> {
     var base_uv = in.uv;
     if (in.texture_flags & BASE_TEXTURE_TRANSFORM) != 0u {
         base_uv = affine_uv(base_uv, material.base_uv_transform);
@@ -533,7 +537,11 @@ fn baked_diffuse(in: VertexOut, first: vec4<f32>) -> vec3<f32> {
 }
 
 @fragment
-fn fs_baked(in: VertexOut) -> @location(0) vec4<f32> {
+fn fs_baked(in: VertexOut) -> SurfaceOutput {
+    return ordinary_surface(shade_baked(in));
+}
+
+fn shade_baked(in: VertexOut) -> vec4<f32> {
     let surface_overlay = surface_diagnostic(in, max(fwidth(in.lightmap.xy), vec2<f32>(0.00001)));
     if surface_overlay.a > 0.0 { return surface_overlay; }
     let first = baked_base(in);
@@ -559,7 +567,11 @@ fn fs_baked(in: VertexOut) -> @location(0) vec4<f32> {
 }
 
 @fragment
-fn fs_baked_unlit(in: VertexOut) -> @location(0) vec4<f32> {
+fn fs_baked_unlit(in: VertexOut) -> SurfaceOutput {
+    return ordinary_surface(shade_baked_unlit(in));
+}
+
+fn shade_baked_unlit(in: VertexOut) -> vec4<f32> {
     let surface_overlay = surface_diagnostic(in, max(fwidth(in.lightmap.xy), vec2<f32>(0.00001)));
     if surface_overlay.a > 0.0 { return surface_overlay; }
     let first = baked_base(in);
@@ -570,7 +582,11 @@ fn fs_baked_unlit(in: VertexOut) -> @location(0) vec4<f32> {
 }
 
 @fragment
-fn fs_baked_vertex(in: VertexOut) -> @location(0) vec4<f32> {
+fn fs_baked_vertex(in: VertexOut) -> SurfaceOutput {
+    return ordinary_surface(shade_baked_vertex(in));
+}
+
+fn shade_baked_vertex(in: VertexOut) -> vec4<f32> {
     let first = baked_base(in);
     let alpha = baked_coverage(first.a);
     if globals.surface_view.x != 0u {
@@ -595,6 +611,6 @@ fn vs_line(@location(0) position: vec3<f32>, @location(1) color: vec4<f32>) -> L
 }
 
 @fragment
-fn fs_line(in: LineOut) -> @location(0) vec4<f32> {
-    return in.color;
+fn fs_line(in: LineOut) -> SurfaceOutput {
+    return ordinary_surface(in.color);
 }

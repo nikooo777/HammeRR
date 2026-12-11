@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use wgpu::util::DeviceExt;
 
-use super::{COLOR_FORMAT, DEPTH_FORMAT, GpuContext, MAX_SCRATCH_TARGETS};
+use super::{COLOR_FORMAT, DEPTH_FORMAT, GpuContext, MAX_SCRATCH_TARGETS, particle_card};
 
 pub(super) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const MAX_HDR_BYTES: u64 = 128 * 1024 * 1024;
@@ -14,13 +14,14 @@ pub(super) const MAX_READBACK_BYTES: u64 = 80 * 1024 * 1024;
 const PRESENTATION_AND_REPLACEMENT_BYTES: u64 = 192 * 1024 * 1024;
 const DRIVER_HEADROOM_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PARTICLE_TARGET_BYTES: u64 =
-    super::particle_card::MAX_TARGET_BYTES + super::particle_refract::MAX_TARGET_BYTES;
+    particle_card::MAX_TARGET_BYTES + super::particle_refract::MAX_TARGET_BYTES + MAX_CANVAS_PIXELS;
 const MAX_FRAME_RESOURCE_BYTES: u64 = 640 * 1024 * 1024 + MAX_PARTICLE_TARGET_BYTES;
 
 #[derive(Default)]
 pub(super) struct Targets {
     hdr: VecDeque<Color>,
     depth: VecDeque<Depth>,
+    sky_depth: Option<((u32, u32), wgpu::TextureView)>,
     display: Option<Display>,
 }
 
@@ -144,6 +145,43 @@ impl Targets {
             bytes,
             sampleable,
         });
+        Ok(view)
+    }
+
+    pub(super) fn sky_depth(
+        &mut self,
+        ctx: &GpuContext,
+        size: (u32, u32),
+    ) -> Result<wgpu::TextureView, String> {
+        if let Some((extent, view)) = &self.sky_depth {
+            if *extent == size {
+                return Ok(view.clone());
+            }
+            drain(ctx)?;
+            self.sky_depth = None;
+        }
+        target_bytes(ctx, size, 1)?;
+        let allocation = ctx.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let internal = ctx.device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let validation = ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let view = create_texture(
+            ctx,
+            "SpriteCard sky classification",
+            size,
+            particle_card::SKY_DEPTH_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let completion = drain(ctx);
+        let validation = pollster::block_on(validation.pop());
+        let internal = pollster::block_on(internal.pop());
+        let allocation = pollster::block_on(allocation.pop());
+        if let Some(error) = validation.or(internal).or(allocation) {
+            return Err(format!(
+                "SpriteCard sky classification allocation failed: {error}"
+            ));
+        }
+        completion?;
+        self.sky_depth = Some((size, view.clone()));
         Ok(view)
     }
 

@@ -5,8 +5,8 @@ use wgpu::util::DeviceExt;
 use crate::materials::water::{Asset, Reflection};
 
 use super::{
-    COLOR_FORMAT, DEPTH_FORMAT, GpuContext, Vertex, scene_display, scene_shader, uniform_entry,
-    upload_vtf_color_space,
+    COLOR_FORMAT, DEPTH_FORMAT, GpuContext, SurfacePipeline, Vertex, scene_display, scene_shader,
+    uniform_entry, upload_vtf_color_space,
 };
 
 pub(super) const CAPTURE_SIZE: (u32, u32) = (1024, 1024);
@@ -31,7 +31,7 @@ pub(super) struct Capture<'a> {
 
 struct Pipeline {
     layout: wgpu::BindGroupLayout,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: SurfacePipeline,
     capture_sampler: wgpu::Sampler,
     normal_sampler: wgpu::Sampler,
 }
@@ -164,6 +164,7 @@ impl State {
         ctx: &GpuContext,
         surface: &Surface,
         main_size: (u32, u32),
+        has_sky_depth: bool,
     ) -> Result<Draw<'_>, String> {
         let refraction = self
             .refraction
@@ -236,7 +237,7 @@ impl State {
             ],
         });
         Ok(Draw {
-            pipeline: &pipeline.pipeline,
+            pipeline: pipeline.pipeline.select(has_sky_depth),
             binding: bindings,
         })
     }
@@ -290,7 +291,7 @@ impl Pipeline {
             "Water surface shader",
             include_str!("../water.wgsl"),
         );
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let descriptor = wgpu::RenderPipelineDescriptor {
             label: Some("Water surface"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -345,7 +346,8 @@ impl Pipeline {
             }),
             multiview_mask: None,
             cache: None,
-        });
+        };
+        let pipeline = SurfacePipeline::new(device, &descriptor);
         let capture_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Water capture clamp"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,

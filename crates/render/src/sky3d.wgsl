@@ -8,7 +8,9 @@ fn vs_main(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
 }
 
 @fragment
-fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+fn fs_main(@builtin(position) position: vec4<f32>) -> SurfaceOutput {
     let pixel = clamp(position.xy / target_size.xy * target_size.zw, vec2<f32>(0.5), target_size.zw - vec2<f32>(0.5));
-    return textureSampleLevel(miniature, miniature_sampler, pixel / vec2<f32>(textureDimensions(miniature)), 0.0);
+    let color = textureSampleLevel(miniature, miniature_sampler, pixel / vec2<f32>(textureDimensions(miniature)), 0.0);
+    let coverage = select(0.0, 1.0, color.a > 0.0);
+    return SurfaceOutput(color, vec4<f32>(coverage));
 }

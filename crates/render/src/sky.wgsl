@@ -30,7 +30,7 @@ fn vs_main(@location(0) position: vec3<f32>) -> VertexOut {
 }
 
 @fragment
-fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+fn fs_main(in: VertexOut) -> SurfaceOutput {
     let d = in.direction;
     let a = abs(d);
     var texel: vec4<f32>;
@@ -53,7 +53,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
     if globals.sky_params.x > 0.5 && globals.scene_display.x < 0.5 {
         let exposed = texel.rgb * globals.sky_params.y;
-        return vec4<f32>(exposed / (vec3<f32>(1.0) + exposed), 1.0);
+        return SurfaceOutput(vec4<f32>(exposed / (vec3<f32>(1.0) + exposed), 1.0), vec4<f32>(1.0));
     }
-    return vec4<f32>(texel.rgb, 1.0);
+    return SurfaceOutput(vec4<f32>(texel.rgb, 1.0), vec4<f32>(1.0));
 }

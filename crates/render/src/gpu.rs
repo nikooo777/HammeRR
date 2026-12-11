@@ -675,18 +675,119 @@ impl GpuScene {
     }
 }
 
+fn surface_pipeline_descriptor<'a>(
+    label: &'a str,
+    layout: &'a wgpu::PipelineLayout,
+    shader: &'a wgpu::ShaderModule,
+    entry_point: &'a str,
+    cull_mode: Option<wgpu::Face>,
+    depth_write: bool,
+    targets: &'a [Option<wgpu::ColorTargetState>],
+) -> wgpu::RenderPipelineDescriptor<'a> {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 11] = wgpu::vertex_attr_array![
+        0 => Float32x3,
+        1 => Float32x3,
+        2 => Float32x2,
+        3 => Unorm8x4,
+        4 => Float32x3,
+        5 => Uint32,
+        6 => Float32,
+        7 => Uint32,
+        8 => Float32x4,
+        9 => Uint32,
+        10 => Float32x3,
+    ];
+    const VERTEX_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 1] =
+        [Some(wgpu::VertexBufferLayout {
+            array_stride: size_of::<Vertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &ATTRIBUTES,
+        })];
+    wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &VERTEX_BUFFERS,
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            // VMF faces wind clockwise when seen from outside.
+            front_face: wgpu::FrontFace::Cw,
+            cull_mode,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(depth_write),
+            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(entry_point),
+            compilation_options: Default::default(),
+            targets,
+        }),
+        multiview_mask: None,
+        cache: None,
+    }
+}
+
+struct SurfacePipeline {
+    color: wgpu::RenderPipeline,
+    with_sky_depth: wgpu::RenderPipeline,
+}
+
+impl SurfacePipeline {
+    fn new(device: &wgpu::Device, descriptor: &wgpu::RenderPipelineDescriptor<'_>) -> Self {
+        let color = device.create_render_pipeline(descriptor);
+        let mut fragment = descriptor.fragment.clone().unwrap();
+        let targets = [
+            fragment.targets[0].clone(),
+            fragment.targets[0]
+                .clone()
+                .map(|target| wgpu::ColorTargetState {
+                    format: particle_card::SKY_DEPTH_FORMAT,
+                    ..target
+                }),
+        ];
+        fragment.targets = &targets;
+        let with_sky_depth = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            fragment: Some(fragment),
+            ..descriptor.clone()
+        });
+        Self {
+            color,
+            with_sky_depth,
+        }
+    }
+
+    fn select(&self, has_sky_depth: bool) -> &wgpu::RenderPipeline {
+        if has_sky_depth {
+            &self.with_sky_depth
+        } else {
+            &self.color
+        }
+    }
+}
+
 struct ScenePipelines {
-    sky3d_pipeline: wgpu::RenderPipeline,
+    sky3d_pipeline: SurfacePipeline,
     sky3d_surface_pipeline: wgpu::RenderPipeline,
     sky3d_translucent_pipeline: wgpu::RenderPipeline,
-    sky3d_error_pipeline: wgpu::RenderPipeline,
-    opaque_pipeline: wgpu::RenderPipeline,
-    translucent_pipeline: wgpu::RenderPipeline,
-    baked_surface_pipeline: wgpu::RenderPipeline,
-    baked_translucent_surface_pipeline: wgpu::RenderPipeline,
-    unlit_surface_pipeline: wgpu::RenderPipeline,
-    vertex_surface_pipeline: wgpu::RenderPipeline,
-    sky_pipeline: wgpu::RenderPipeline,
+    sky3d_error_pipeline: SurfacePipeline,
+    opaque_pipeline: SurfacePipeline,
+    translucent_pipeline: SurfacePipeline,
+    baked_surface_pipeline: SurfacePipeline,
+    baked_translucent_surface_pipeline: SurfacePipeline,
+    unlit_surface_pipeline: SurfacePipeline,
+    vertex_surface_pipeline: SurfacePipeline,
+    sky_pipeline: SurfacePipeline,
     translucent_particle_pipeline: wgpu::RenderPipeline,
     additive_particle_pipeline: wgpu::RenderPipeline,
 }
@@ -713,6 +814,7 @@ pub struct Renderer {
     icon_bindings: std::collections::HashMap<u64, wgpu::BindGroup>,
     reference_image_bindings: std::collections::HashMap<String, wgpu::BindGroup>,
     line_pipeline: wgpu::RenderPipeline,
+    sky_depth_line_pipeline: wgpu::RenderPipeline,
     depth_grid_pipeline: wgpu::RenderPipeline,
     sky_layout: wgpu::BindGroupLayout,
     sky_sampler: wgpu::Sampler,
@@ -955,59 +1057,21 @@ impl Renderer {
                         layout: &wgpu::PipelineLayout,
                         shader: &wgpu::ShaderModule,
                         format| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(layout),
-                vertex: wgpu::VertexState {
-                    module: shader,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: size_of::<Vertex>() as u64,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &wgpu::vertex_attr_array![
-                            0 => Float32x3,
-                            1 => Float32x3,
-                            2 => Float32x2,
-                            3 => Unorm8x4,
-                            4 => Float32x3,
-                            5 => Uint32,
-                            6 => Float32,
-                            7 => Uint32,
-                            8 => Float32x4,
-                            9 => Uint32,
-                            10 => Float32x3,
-                        ],
-                    })],
-                },
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    // VMF faces wind clockwise when seen from outside.
-                    front_face: wgpu::FrontFace::Cw,
-                    cull_mode: Some(wgpu::Face::Back),
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(depth_write),
-                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: shader,
-                    entry_point: Some("fs_main"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+            let targets = [Some(wgpu::ColorTargetState {
+                format,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })];
+            let descriptor = surface_pipeline_descriptor(
+                label,
+                layout,
+                shader,
+                "fs_main",
+                Some(wgpu::Face::Back),
+                depth_write,
+                &targets,
+            );
+            SurfacePipeline::new(device, &descriptor)
         };
         let icon_shader = scene_shader(device, "icon shader", include_str!("icons.wgsl"));
         let icon_pipeline =
@@ -1063,22 +1127,28 @@ impl Renderer {
             ("source_far", f64::from(crate::scene::water::NATIVE_FAR)),
         ];
         let scene_pipelines = |format| {
+            let miniature_pipeline = |label, blend, depth_write| {
+                let targets = [Some(wgpu::ColorTargetState {
+                    format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })];
+                device.create_render_pipeline(&surface_pipeline_descriptor(
+                    label,
+                    &layout,
+                    &sky3d_surface_shader,
+                    "fs_main",
+                    Some(wgpu::Face::Back),
+                    depth_write,
+                    &targets,
+                ))
+            };
             let opaque_pipeline = pipeline("opaque", None, true, &layout, &shader, format);
-            let sky3d_surface_pipeline = pipeline(
-                "3D sky surfaces",
-                None,
-                true,
-                &layout,
-                &sky3d_surface_shader,
-                format,
-            );
-            let sky3d_translucent_pipeline = pipeline(
+            let sky3d_surface_pipeline = miniature_pipeline("3D sky surfaces", None, true);
+            let sky3d_translucent_pipeline = miniature_pipeline(
                 "translucent 3D sky surfaces",
                 Some(wgpu::BlendState::ALPHA_BLENDING),
                 false,
-                &layout,
-                &sky3d_surface_shader,
-                format,
             );
             let sky_pipeline = pipeline(
                 "2D sky",
@@ -1127,42 +1197,21 @@ impl Renderer {
                                   cull_mode,
                                   translucent: bool,
                                   format| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(label),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Unorm8x4, 4 => Float32x3, 5 => Uint32, 6 => Float32, 7 => Uint32, 8 => Float32x4, 9 => Uint32, 10 => Float32x3],
-                })],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                front_face: wgpu::FrontFace::Cw,
-                cull_mode,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(!translucent),
-                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(entry_point),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format, blend: translucent.then_some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
+                let targets = [Some(wgpu::ColorTargetState {
+                    format,
+                    blend: translucent.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })];
+                let descriptor = surface_pipeline_descriptor(
+                    label,
+                    layout,
+                    &shader,
+                    entry_point,
+                    cull_mode,
+                    !translucent,
+                    &targets,
+                );
+                SurfacePipeline::new(device, &descriptor)
             };
             let baked_surface_pipeline = baked_pipeline(
                 "baked surfaces",
@@ -1313,7 +1362,10 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         };
-        let line_pipeline = device.create_render_pipeline(&line_descriptor);
+        let SurfacePipeline {
+            color: line_pipeline,
+            with_sky_depth: sky_depth_line_pipeline,
+        } = SurfacePipeline::new(device, &line_descriptor);
         line_descriptor.label = Some("Depth-tested perspective grid");
         line_descriptor
             .depth_stencil
@@ -1344,6 +1396,7 @@ impl Renderer {
             icon_bindings: std::collections::HashMap::new(),
             reference_image_bindings: std::collections::HashMap::new(),
             line_pipeline,
+            sky_depth_line_pipeline,
             depth_grid_pipeline,
             sky_layout,
             sky_sampler,
@@ -2384,24 +2437,6 @@ impl Renderer {
             )?;
         }
         let depth = self.targets.depth(ctx, size, has_cards)?;
-        let card = if has_cards {
-            let cache = if hdr {
-                &mut self.hdr_particle_card_pipeline
-            } else {
-                &mut self.particle_card_pipeline
-            };
-            if cache.is_none() {
-                *cache = Some(particle_card::Pipeline::new(
-                    ctx,
-                    &self.globals_layout,
-                    &self.material_layout,
-                    hdr,
-                )?);
-            }
-            Some(cache.as_mut().unwrap().prepare_depth(ctx, &depth, size)?)
-        } else {
-            None
-        };
         let aspect = size.0 as f32 / size.1.max(1) as f32;
         let light = glam::Vec3::new(0.35, 0.55, 0.75).normalize();
         let fog = crate::fog::for_color(options.fog, camera, options.surface);
@@ -2519,6 +2554,36 @@ impl Renderer {
         } else {
             None
         };
+        let sky_depth = (has_cards
+            && (sky3d_target.is_some()
+                || (options.sky_preview
+                    && scene.skybox.is_some()
+                    && scene.sky_channel == options.sky_channel)))
+            .then(|| self.targets.sky_depth(ctx, size))
+            .transpose()?;
+        let card = if has_cards {
+            let cache = if hdr {
+                &mut self.hdr_particle_card_pipeline
+            } else {
+                &mut self.particle_card_pipeline
+            };
+            if cache.is_none() {
+                *cache = Some(particle_card::Pipeline::new(
+                    ctx,
+                    &self.globals_layout,
+                    &self.material_layout,
+                    hdr,
+                )?);
+            }
+            Some(
+                cache
+                    .as_mut()
+                    .unwrap()
+                    .prepare_depth(ctx, &depth, sky_depth.as_ref(), size)?,
+            )
+        } else {
+            None
+        };
         let water = scene
             .water_for_view(camera, options, size, display)
             .ok()
@@ -2526,7 +2591,8 @@ impl Renderer {
         let water_draw = if let Some(frame) = water {
             self.capture_water(ctx, scene, camera, aspect, &globals, &frame, &mut encoder)?;
             Some((
-                self.water.draw(ctx, &frame.surface.surface, size)?,
+                self.water
+                    .draw(ctx, &frame.surface.surface, size, sky_depth.is_some())?,
                 frame.surface.top,
             ))
         } else {
@@ -2555,9 +2621,8 @@ impl Renderer {
             }
         };
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("map"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            let attachments = [
+                Some(wgpu::RenderPassColorAttachment {
                     view: scene_target,
                     depth_slice: None,
                     resolve_target: None,
@@ -2565,7 +2630,23 @@ impl Renderer {
                         load: wgpu::LoadOp::Clear(CLEAR_COLOR),
                         store: wgpu::StoreOp::Store,
                     },
-                })],
+                }),
+                sky_depth
+                    .as_ref()
+                    .map(|view| wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+            ];
+            let has_sky_depth = sky_depth.is_some();
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("map"),
+                color_attachments: &attachments[..if has_sky_depth { 2 } else { 1 }],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &depth,
                     depth_ops: Some(wgpu::Operations {
@@ -2585,7 +2666,11 @@ impl Renderer {
             set_viewport(&mut pass);
             pass.set_bind_group(0, &scene.globals_binding, &[]);
             if grid_count > 0 && !hdr && first_refract.is_none() {
-                pass.set_pipeline(&self.line_pipeline);
+                pass.set_pipeline(if has_sky_depth {
+                    &self.sky_depth_line_pipeline
+                } else {
+                    &self.line_pipeline
+                });
                 pass.set_vertex_buffer(0, self.overlay.slice(..));
                 pass.draw(0..grid_count as u32, 0..1);
             }
@@ -2599,6 +2684,7 @@ impl Renderer {
                 sky3d_error.is_some(),
                 hdr.then_some(false),
                 water_draw.as_ref(),
+                has_sky_depth,
             );
             self.draw_particles(
                 &mut pass,
@@ -2719,6 +2805,7 @@ impl Renderer {
                 false,
                 Some(true),
                 None,
+                false,
             );
             self.draw_overlays(&mut pass, scene, camera, options, overlay.len(), grid_count);
         }
@@ -2880,7 +2967,7 @@ impl Renderer {
             }),
             ..Default::default()
         });
-        pass.set_pipeline(&self.legacy_pipelines.opaque_pipeline);
+        pass.set_pipeline(&self.legacy_pipelines.opaque_pipeline.color);
         pass.set_bind_group(0, &bind, &[]);
         pass.set_vertex_buffer(0, scene.vertices.slice(..));
         pass.set_index_buffer(scene.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -2912,6 +2999,7 @@ impl Renderer {
         sky3d_error: bool,
         helper_only: Option<bool>,
         water_draw: Option<&(water::Draw<'_>, Batch)>,
+        has_sky_depth: bool,
     ) {
         pass.set_vertex_buffer(0, scene.vertices.slice(..));
         pass.set_index_buffer(scene.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -2964,14 +3052,15 @@ impl Renderer {
                     let material = scene.baked_face_materials[draw.batch.material]
                         .as_ref()
                         .expect("validated baked surface material");
-                    pass.set_pipeline(match material.lighting {
+                    let pipeline = match material.lighting {
                         MaterialLighting::Unlit => &pipelines.unlit_surface_pipeline,
                         MaterialLighting::Lightmap { .. } if draw.batch.model_translucent => {
                             &pipelines.baked_translucent_surface_pipeline
                         }
                         MaterialLighting::Lightmap { .. } => &pipelines.baked_surface_pipeline,
                         MaterialLighting::Vertex => &pipelines.vertex_surface_pipeline,
-                    });
+                    };
+                    pass.set_pipeline(pipeline.select(has_sky_depth));
                     pass.set_bind_group(1, &material.binding, &[]);
                     let lighting = match material.lighting {
                         MaterialLighting::Unlit | MaterialLighting::Vertex => {
@@ -2997,7 +3086,7 @@ impl Renderer {
                 let material = material.frame(options);
                 let sky3d_draw = draw.sky3d_eligible && options.sky3d_active(camera);
                 if sky3d_draw && sky3d_error {
-                    pass.set_pipeline(&pipelines.sky3d_error_pipeline);
+                    pass.set_pipeline(pipelines.sky3d_error_pipeline.select(has_sky_depth));
                     let batch = draw.batch;
                     pass.draw_indexed(
                         batch.first_index..batch.first_index + batch.index_count,
@@ -3013,7 +3102,7 @@ impl Renderer {
                     && camera.projection == crate::Projection::Perspective
                     && let Some(skybox) = &scene.skybox
                 {
-                    pass.set_pipeline(&pipelines.sky_pipeline);
+                    pass.set_pipeline(pipelines.sky_pipeline.select(has_sky_depth));
                     pass.set_bind_group(1, skybox, &[]);
                     let batch = draw.batch;
                     pass.draw_indexed(
@@ -3022,11 +3111,12 @@ impl Renderer {
                         0..1,
                     );
                 } else {
-                    pass.set_pipeline(if options.surface == SurfaceView::Textured || draw.helper {
+                    let pipeline = if options.surface == SurfaceView::Textured || draw.helper {
                         pipeline
                     } else {
                         &pipelines.opaque_pipeline
-                    });
+                    };
+                    pass.set_pipeline(pipeline.select(has_sky_depth));
                     pass.set_bind_group(1, material, &[]);
                     let batch = draw.batch;
                     pass.draw_indexed(
@@ -3036,7 +3126,7 @@ impl Renderer {
                     );
                 }
                 if sky3d_draw && let Some(binding) = sky3d_target {
-                    pass.set_pipeline(&pipelines.sky3d_pipeline);
+                    pass.set_pipeline(pipelines.sky3d_pipeline.select(has_sky_depth));
                     pass.set_bind_group(1, binding, &[]);
                 } else {
                     continue;

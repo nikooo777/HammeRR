@@ -665,6 +665,8 @@ Set `particle_preview` to `off` to hide the preview. See [Particle effects](part
 Use `set_entity_properties` with `set: {"angles": "90 0 0"}` to pitch the
 launch direction of a supported fire emitter. Set `parentname` to a unique
 fixed `info_target` to preview the emitter at its authored world pose.
+For a fixed rigid model parent, use a unique `prop_dynamic` or
+`prop_dynamic_override` name, or `name,attachment` for a named attachment.
 For `env_embers_tiny`, `env_embers_small`, `env_embers_medium` or
 `env_embers_large`, set `cpoint1` to a unique `info_target` with `spawnflags: "1"`
 to add a fixed spawn point.

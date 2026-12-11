@@ -29,6 +29,8 @@ pub struct ParentContext<'a> {
     ids: BTreeMap<u32, Target<'a>>,
 }
 
+type ModelParent<'a> = dyn Fn(&Entity, &Entity, Option<&str>) -> Result<(), String> + 'a;
+
 fn identifier<'a>(entity: &'a Entity, key: &str) -> Result<Option<&'a str>, String> {
     let value = raw_property(entity, key)?;
     if let Some(raw) = value {
@@ -182,19 +184,51 @@ impl<'a> ParentContext<'a> {
     }
 
     pub fn fixed_parent_chain(&self, entity: &Entity) -> Result<Vec<u32>, String> {
+        self.checked_parent_chain(entity, None)
+    }
+
+    pub fn fixed_parent_chain_with_model(
+        &self,
+        entity: &Entity,
+        model_parent: &ModelParent<'_>,
+    ) -> Result<Vec<u32>, String> {
+        self.checked_parent_chain(entity, Some(model_parent))
+    }
+
+    fn checked_parent_chain(
+        &self,
+        entity: &Entity,
+        model_parent: Option<&ModelParent<'_>>,
+    ) -> Result<Vec<u32>, String> {
         if !matches!(self.ids.get(&entity.id), Some(Target::Unique(source)) if std::ptr::eq(*source, entity))
         {
             return Err("Source entity is missing or duplicated in its parent context".into());
         }
         pose(entity)?;
         let mut remaining = MAX_NAME_MATCH_BYTES;
-        self.parent_chain(entity, &mut remaining)
+        self.parent_chain(entity, &mut remaining, model_parent)
+    }
+
+    pub fn fixed_client_point_with_model(
+        &self,
+        name: &str,
+        model_parent: &ModelParent<'_>,
+    ) -> Result<(&'a Entity, DVec3), String> {
+        self.checked_client_point(name, Some(model_parent))
     }
 
     pub fn fixed_client_point(&self, name: &str) -> Result<(&'a Entity, DVec3), String> {
+        self.checked_client_point(name, None)
+    }
+
+    fn checked_client_point(
+        &self,
+        name: &str,
+        model_parent: Option<&ModelParent<'_>>,
+    ) -> Result<(&'a Entity, DVec3), String> {
         let mut remaining = MAX_NAME_MATCH_BYTES;
-        let (target, origin, flags) =
-            self.find_fixed_point(name, "Point binding", &mut remaining)?;
+        let target = self.find_point(name, "Point binding", &mut remaining)?;
+        let (origin, flags) = fixed_point(target, "Point binding")?;
         if flags == 0 {
             return Err("Enable Transmit to client on the named info_target".into());
         }
@@ -212,11 +246,16 @@ impl<'a> ParentContext<'a> {
             return Err("Remove EF_NODRAW from the named info_target".into());
         }
         let origin = origin.ok_or("Fixed info_target requires an authored origin")?;
-        self.parent_chain(target, &mut remaining)?;
+        self.parent_chain(target, &mut remaining, model_parent)?;
         Ok((target, origin))
     }
 
-    fn parent_chain(&self, entity: &Entity, remaining: &mut usize) -> Result<Vec<u32>, String> {
+    fn parent_chain(
+        &self,
+        entity: &Entity,
+        remaining: &mut usize,
+        model_parent: Option<&ModelParent<'_>>,
+    ) -> Result<Vec<u32>, String> {
         let mut visited = BTreeSet::from([entity.id]);
         let mut chain = Vec::new();
         let mut current = entity;
@@ -226,22 +265,43 @@ impl<'a> ParentContext<'a> {
                     "Fixed parent chain exceeds {MAX_PARENT_DEPTH} parents"
                 ));
             }
-            let (parent, _, _) = self.find_fixed_point(binding, "parentname", remaining)?;
+            let (name, attachment) = match binding.split_once(',') {
+                Some((name, attachment)) if model_parent.is_some() => {
+                    validate_identifier(attachment, "Parent attachment")?;
+                    if attachment.is_empty() || attachment.contains(',') {
+                        return Err("parentname needs exactly one attachment name".into());
+                    }
+                    (name, Some(attachment))
+                }
+                _ => (binding, None),
+            };
+            let parent = self.find_point(name, "parentname", remaining)?;
             if !visited.insert(parent.id) {
                 return Err("Fixed parent chain contains a cycle".into());
             }
             chain.push(parent.id);
+            if let Some(check_model) = model_parent
+                && (attachment.is_some() || !is_info_target(parent)?)
+            {
+                if fixed_parent_binding(parent)?.is_some() {
+                    return Err("Fixed model parents must be root entities".into());
+                }
+                pose(parent)?;
+                check_model(current, parent, attachment)?;
+                break;
+            }
+            fixed_point(parent, "parentname")?;
             current = parent;
         }
         Ok(chain)
     }
 
-    fn find_fixed_point(
+    fn find_point(
         &self,
         name: &str,
         key: &str,
         remaining: &mut usize,
-    ) -> Result<(&'a Entity, Option<DVec3>, u32), String> {
+    ) -> Result<&'a Entity, String> {
         validate_identifier(name, key)?;
         if name.contains(',') {
             return Err(format!("{key} does not support model attachments"));
@@ -269,19 +329,7 @@ impl<'a> ParentContext<'a> {
         if target.hidden || !target.solids.is_empty() {
             return Err(format!("{key} requires a visible point entity"));
         }
-        if !identifier(target, "classname")?
-            .is_some_and(|class| class.eq_ignore_ascii_case("info_target"))
-        {
-            return Err(format!("{key} requires an ordinary fixed info_target"));
-        }
-        let flags = property(target, "spawnflags")?
-            .unwrap_or("0")
-            .parse::<u32>()
-            .map_err(|_| "Fixed info_target spawnflags must be an unsigned integer")?;
-        if flags & !1 != 0 {
-            return Err("Fixed info_target admits only transmission spawnflag 1".into());
-        }
-        Ok((target, pose(target)?, flags))
+        Ok(target)
     }
 
     pub fn parse_controller(&self, entity: &Entity) -> Result<ParsedController, String> {
@@ -293,6 +341,25 @@ impl<'a> ParentContext<'a> {
         parsed.parent_chain = chain;
         Ok(parsed)
     }
+}
+
+fn is_info_target(entity: &Entity) -> Result<bool, String> {
+    Ok(identifier(entity, "classname")?
+        .is_some_and(|class| class.eq_ignore_ascii_case("info_target")))
+}
+
+fn fixed_point(entity: &Entity, key: &str) -> Result<(Option<DVec3>, u32), String> {
+    if !is_info_target(entity)? {
+        return Err(format!("{key} requires an ordinary fixed info_target"));
+    }
+    let flags = property(entity, "spawnflags")?
+        .unwrap_or("0")
+        .parse::<u32>()
+        .map_err(|_| "Fixed info_target spawnflags must be an unsigned integer")?;
+    if flags & !1 != 0 {
+        return Err("Fixed info_target admits only transmission spawnflag 1".into());
+    }
+    Ok((pose(entity)?, flags))
 }
 
 pub fn parse_controller_in(vmf: &Vmf, entity: &Entity) -> Result<ParsedController, String> {

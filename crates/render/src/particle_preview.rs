@@ -5,12 +5,13 @@ use std::sync::{
 
 use glam::Vec3;
 use source_formats::gamefs::GameFs;
+use source_formats::particle::{MAX_PREVIEW_COLLECTIONS, Program};
 use source_formats::vtf::{PARTICLE_SHEET_SAMPLE_COUNT, SheetFramePair};
 
 mod appearance;
 mod simulation;
 pub(crate) use appearance::Appearance;
-use appearance::CardTexture;
+use appearance::{CardKind, CardTexture};
 use simulation::{Sample, Simulation};
 
 pub const MAX_TIME: f64 = simulation::MAX_SECONDS as f64;
@@ -59,96 +60,113 @@ pub fn checked_time(seconds: f64) -> Result<f32, String> {
 
 #[derive(Debug)]
 pub struct Asset {
-    simulation: Simulation,
-    child: Option<Child>,
-    appearance: Appearance,
+    collections: Vec<CollectionAsset>,
+    appearances: Vec<Appearance>,
     bytes: usize,
     pub(crate) id: u64,
 }
 
 #[derive(Debug)]
-struct Child {
+struct CollectionAsset {
     simulation: Simulation,
-    appearance: Option<Appearance>,
+    appearance: usize,
+    seed_offset: u64,
+    parent: Option<usize>,
+}
+
+struct AppearanceRequest<'a> {
+    material: &'a str,
+    card: Option<CardKind>,
+    sequences: Vec<u8>,
 }
 
 impl Asset {
-    pub fn load(
-        fs: &GameFs,
-        program: &source_formats::particle::Program,
-    ) -> Result<Arc<Self>, String> {
+    pub fn load(fs: &GameFs, program: &Program) -> Result<Arc<Self>, String> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-        let simulation = Simulation::compile(program)?;
-        let child = program
-            .child
-            .as_deref()
-            .map(|program| {
-                if program.child.is_some() {
-                    return Err("Particle preview excludes nested child systems".into());
-                }
-                Simulation::compile(program)
-                    .map_err(|error| format!("Child system {}: {error}", program.name))
-            })
-            .transpose()?;
-        if child.as_ref().is_some_and(|child| {
-            simulation.maximum_live_particles() + child.maximum_live_particles()
-                > simulation::MAX_PARTICLES
-        }) {
-            return Err("Particle parent and child exceed the per-source particle budget".into());
+        let mut collections = Vec::new();
+        compile_collections(program, 0, None, &mut collections)?;
+        let peak: usize = collections
+            .iter()
+            .map(|collection| collection.simulation.maximum_live_particles())
+            .sum();
+        if peak > simulation::MAX_PARTICLES {
+            return Err("Particle hierarchy exceeds the per-source particle budget".into());
         }
-        let sequences = [&simulation]
-            .into_iter()
-            .chain(child.as_ref())
-            .filter_map(|simulation| {
-                simulation
-                    .sprite_card_animation()
-                    .map(|(sequence, _)| sequence)
-            })
-            .collect::<Vec<_>>();
-        let shared_card = child
-            .as_ref()
-            .is_some_and(|child| sequences == [2, 1] && child.material() == simulation.material());
-        let card = if simulation.is_static_sprite_card() {
-            Some(CardTexture::StaticAdditive)
-        } else if sequences.is_empty() {
-            None
-        } else {
-            Some(CardTexture::Animated(&sequences))
-        };
-        let appearance = Appearance::load(fs, simulation.material(), card)?;
-        let child = child
-            .map(|simulation| -> Result<Child, String> {
-                let appearance = if shared_card {
-                    None
-                } else {
-                    if !appearance.refractive
-                        || simulation.sprite_card_animation().is_some()
-                        || simulation.is_static_sprite_card()
-                    {
-                        return Err("Particle preview requires a shared SpriteCard atlas or a Refract parent with an additive Unlit child".into());
-                    }
-                    let appearance = Appearance::load(fs, simulation.material(), None)
-                        .map_err(|error| format!("Child material: {error}"))?;
-                    if appearance.refractive || appearance.blend != crate::icons::Blend::Additive {
-                        return Err("Refract particle preview requires an additive Unlit child".into());
-                    }
-                    Some(appearance)
-                };
-                Ok(Child { simulation, appearance })
-            })
-            .transpose()?;
-        let mut bytes =
-            size_of::<Self>() + simulation.material().len() + texture_bytes(&appearance)?;
-        if let Some(child) = &child {
-            bytes += child.simulation.material().len();
-            if let Some(appearance) = &child.appearance {
-                bytes += texture_bytes(appearance)?;
+
+        let mut requests: Vec<AppearanceRequest<'_>> = Vec::new();
+        let mut assignments = Vec::with_capacity(collections.len());
+        for collection in &collections {
+            let simulation = &collection.simulation;
+            let material = simulation.material();
+            let sequence = simulation
+                .sprite_card_animation()
+                .map(|(sequence, _)| sequence);
+            let card = if simulation.is_vertical_sprite_card() {
+                Some(CardKind::VerticalSplash)
+            } else if simulation.is_droplet_sprite_card() {
+                Some(CardKind::Droplet)
+            } else if simulation.is_static_sprite_card() {
+                Some(CardKind::Ember)
+            } else {
+                sequence.map(|sequence| match sequence {
+                    0 => CardKind::MediumFire,
+                    _ => CardKind::SmallFire,
+                })
+            };
+            let index = match requests
+                .iter()
+                .position(|request| request.material == material && request.card == card)
+            {
+                Some(index) => index,
+                None => {
+                    let index = requests.len();
+                    requests.push(AppearanceRequest {
+                        material,
+                        card,
+                        sequences: Vec::new(),
+                    });
+                    index
+                }
+            };
+            if let Some(sequence) = sequence
+                && !requests[index].sequences.contains(&sequence)
+            {
+                requests[index].sequences.push(sequence);
             }
+            assignments.push(index);
+        }
+        let appearances = requests
+            .into_iter()
+            .map(|request| {
+                let card = request.card.map(|kind| CardTexture {
+                    kind,
+                    sequences: &request.sequences,
+                });
+                Appearance::load(fs, request.material, card)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if assignments[1..]
+            .iter()
+            .any(|&index| appearances[index].refractive)
+        {
+            return Err("Particle refraction requires the root collection".into());
+        }
+        for (collection, appearance) in collections.iter_mut().zip(assignments) {
+            collection.appearance = appearance;
+        }
+        let mut bytes = size_of::<Self>()
+            + collections.capacity() * size_of::<CollectionAsset>()
+            + appearances.capacity() * size_of::<Appearance>();
+        bytes += collections
+            .iter()
+            .map(|collection| collection.simulation.material().len())
+            .sum::<usize>();
+        for appearance in &appearances {
+            bytes += texture_bytes(appearance)?;
         }
         Ok(Arc::new(Self {
-            simulation,
-            child,
-            appearance,
+            collections,
+            appearances,
             bytes,
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
         }))
@@ -159,26 +177,51 @@ impl Asset {
     }
 
     pub fn uses_launch_orientation(&self) -> bool {
-        self.simulation.uses_launch_orientation()
-            || self
-                .child
-                .as_ref()
-                .is_some_and(|child| child.simulation.uses_launch_orientation())
+        self.collections
+            .iter()
+            .any(|collection| collection.simulation.uses_launch_orientation())
     }
 
     pub fn supports_control_point_one(&self) -> bool {
-        self.simulation.supports_control_point_one()
+        self.collections
+            .iter()
+            .any(|collection| collection.simulation.supports_control_point_one())
     }
 
-    pub(crate) fn primary_appearance(&self) -> &Appearance {
-        &self.appearance
+    pub(crate) fn appearances(&self) -> &[Appearance] {
+        &self.appearances
     }
+}
 
-    pub(crate) fn child_appearance(&self) -> Option<&Appearance> {
-        self.child
-            .as_ref()
-            .and_then(|child| child.appearance.as_ref())
+fn compile_collections(
+    program: &Program,
+    seed_offset: u64,
+    parent: Option<usize>,
+    collections: &mut Vec<CollectionAsset>,
+) -> Result<(), String> {
+    let index = collections.len();
+    if index == MAX_PREVIEW_COLLECTIONS {
+        return Err(format!(
+            "Particle preview permits up to {MAX_PREVIEW_COLLECTIONS} collections"
+        ));
     }
+    let simulation =
+        Simulation::compile(program).map_err(|error| format!("{}: {error}", program.name))?;
+    collections.push(CollectionAsset {
+        simulation,
+        appearance: 0,
+        seed_offset,
+        parent,
+    });
+    for (sibling, child) in program.children.iter().enumerate() {
+        compile_collections(
+            child,
+            seed_offset + (sibling as u64 + 1) * CHILD_SEED_OFFSET,
+            Some(index),
+            collections,
+        )?;
+    }
+    Ok(())
 }
 
 fn texture_bytes(appearance: &Appearance) -> Result<usize, String> {
@@ -213,7 +256,7 @@ pub struct Emitter {
 
 pub(crate) struct CollectionQuads<'a> {
     pub(crate) appearance: &'a Appearance,
-    pub(crate) uses_child_material: bool,
+    pub(crate) material_index: usize,
     pub(crate) quads: Vec<Quad>,
 }
 
@@ -223,69 +266,71 @@ impl Emitter {
         camera: &crate::Camera,
         seconds: f32,
     ) -> Result<Vec<CollectionQuads<'_>>, String> {
+        if self.seed == 0 {
+            return Err("Particle preview requires a nonzero seed".into());
+        }
         let origin = Vec3::from_array(self.origin);
         let control_point_one = self.control_point_one.map(|point| ControlPoint {
             position: point.position - origin,
             ..point
         });
-        let root = Collection::sample(
-            &self.asset.simulation,
-            origin,
-            seconds,
-            self.seed,
-            self.launch_up,
-            control_point_one,
-        )?;
-        let child = self
-            .asset
-            .child
-            .as_ref()
-            .map(|child| {
-                let seed = (u64::from(self.seed) - 1 + CHILD_SEED_OFFSET) % u64::from(u32::MAX);
-                Collection::sample(
-                    &child.simulation,
-                    origin,
-                    seconds,
-                    seed as u32 + 1,
-                    self.launch_up,
-                    None,
-                )
-            })
-            .transpose()?;
-        let count = root.samples.len() + child.as_ref().map_or(0, |child| child.samples.len());
+        let mut count = 0;
+        let mut sampled = Vec::with_capacity(self.asset.collections.len());
+        for collection in &self.asset.collections {
+            let simulation = &collection.simulation;
+            let seed = (u64::from(self.seed) - 1 + collection.seed_offset) % u64::from(u32::MAX);
+            let control_point = if simulation.supports_control_point_one() {
+                control_point_one
+            } else {
+                None
+            };
+            let result = Collection::sample(
+                simulation,
+                origin,
+                seconds,
+                seed as u32 + 1,
+                self.launch_up,
+                control_point,
+            )?;
+            count += result.samples.len();
+            sampled.push((result, collection.appearance));
+        }
         if count == 0 {
             return Ok(Vec::new());
         }
         if count > simulation::MAX_PARTICLES {
             return Err("Particle preview exceeds its per-source particle budget".into());
         }
-        let (mins, maxs) = child.as_ref().map_or((root.mins, root.maxs), |child| {
-            (root.mins.min(child.mins), root.maxs.max(child.maxs))
-        });
+        for (index, collection) in self.asset.collections.iter().enumerate().rev() {
+            if let Some(parent) = collection.parent {
+                let (mins, maxs) = (sampled[index].0.mins, sampled[index].0.maxs);
+                sampled[parent].0.mins = sampled[parent].0.mins.min(mins);
+                sampled[parent].0.maxs = sampled[parent].0.maxs.max(maxs);
+            }
+        }
         let eye = camera.position;
-        let nearest = eye.clamp(mins, maxs);
-        if eye.distance_squared(nearest) > self.asset.simulation.max_draw_distance_squared() {
+        let root = &sampled[0].0;
+        let nearest = eye.clamp(root.mins, root.maxs);
+        if eye.distance_squared(nearest)
+            > self.asset.collections[0]
+                .simulation
+                .max_draw_distance_squared()
+        {
             return Ok(Vec::new());
         }
-        let appearance = self.asset.primary_appearance();
-        let mut collections = vec![CollectionQuads {
-            appearance,
-            uses_child_material: false,
-            quads: self.collection_quads(root, appearance, camera, eye == nearest)?,
-        }];
-        if let Some(child) = child
-            && !child.samples.is_empty()
-        {
-            let inside = eye == eye.clamp(child.mins, child.maxs);
-            let child_appearance = self.asset.child_appearance();
-            let appearance = child_appearance.unwrap_or(appearance);
-            collections.push(CollectionQuads {
-                appearance,
-                uses_child_material: child_appearance.is_some(),
-                quads: self.collection_quads(child, appearance, camera, inside)?,
-            });
-        }
-        Ok(collections)
+        sampled
+            .into_iter()
+            .filter(|(collection, _)| !collection.samples.is_empty())
+            .map(|(collection, material_index)| {
+                let appearance = &self.asset.appearances[material_index];
+                let inside = eye == eye.clamp(collection.mins, collection.maxs);
+                Ok(CollectionQuads {
+                    appearance,
+                    material_index,
+                    quads: self.collection_quads(collection, appearance, camera, inside)?,
+                })
+            })
+            .collect()
     }
 
     fn collection_quads(
@@ -312,14 +357,38 @@ impl Emitter {
             let opacity = alpha / 255.0;
             let (corners, opacity, card_tint, frames) = if let Some(card) = card {
                 let distance = eye.distance(center);
-                let tint = sprite_card_tint(distance, particle.radius);
+                let (fade_start, fade_end, size_limit) = match card.kind {
+                    CardKind::VerticalSplash => (0.675, 0.75, 0.85),
+                    _ => (
+                        SPRITE_CARD_SIZE_FADE,
+                        SPRITE_CARD_SIZE_LIMIT,
+                        SPRITE_CARD_SIZE_LIMIT,
+                    ),
+                };
+                let tint = sprite_card_tint(distance, particle.radius, fade_start, fade_end);
                 let opacity = opacity * tint;
                 if opacity < 1.0 / 255.0 {
                     continue;
                 }
-                let radius = particle.radius.min(SPRITE_CARD_SIZE_LIMIT * distance);
+                let radius = particle.radius.min(size_limit * distance);
+                let (right, up) = if card.kind == CardKind::VerticalSplash {
+                    let Some(right) = Vec3::Z.cross(center - eye).try_normalize() else {
+                        continue;
+                    };
+                    let (sine, cosine) = particle.yaw.sin_cos();
+                    (
+                        Vec3::new(
+                            -right.x * cosine - right.y * sine,
+                            right.x * sine - right.y * cosine,
+                            0.0,
+                        ),
+                        Vec3::Z,
+                    )
+                } else {
+                    (camera.right(), camera.up())
+                };
                 (
-                    sprite_card_corners(camera, center, radius, particle.rotation)?,
+                    sprite_card_corners(center, radius, particle.rotation, right, up)?,
                     opacity,
                     tint,
                     Some(sprite_card_frames(
@@ -370,7 +439,7 @@ impl Collection {
         launch_up: Vec3,
         control_point_one: Option<ControlPoint>,
     ) -> Result<Self, String> {
-        let samples = simulation.sample(seconds, seed, launch_up, control_point_one)?;
+        let samples = simulation.sample(seconds, seed, launch_up, control_point_one, origin)?;
         let animation_rate = simulation.sprite_card_animation().map(|(_, rate)| rate);
         let (mut mins, mut maxs) = samples
             .iter()
@@ -411,12 +480,21 @@ fn sprite_card_frames(
     match (&card.sheet, rate) {
         (Some(sheet), Some(rate)) => {
             let sample_count = f32::from(PARTICLE_SHEET_SAMPLE_COUNT);
-            let age = particle_age * (rate * sample_count);
+            let mut age_scale = rate * sample_count;
+            if card.kind == CardKind::VerticalSplash {
+                age_scale /= f32::from(sheet.frame_count());
+            }
+            let age = particle_age * age_scale;
             if !age.is_finite() || age < 0.0 {
                 return Err("SpriteCard frame sampling requires a finite nonnegative age".into());
             }
             let index = (age as u32).min(u32::from(PARTICLE_SHEET_SAMPLE_COUNT - 1));
-            Ok(sheet.frame_pair(index as u16))
+            let mut frames = sheet.frame_pair(index as u16);
+            if card.kind == CardKind::VerticalSplash {
+                frames.second = frames.first;
+                frames.blend = 0.0;
+            }
+            Ok(frames)
         }
         (None, None) => {
             const WHOLE_TEXTURE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
@@ -430,13 +508,13 @@ fn sprite_card_frames(
     }
 }
 
-fn sprite_card_tint(distance: f32, radius: f32) -> f32 {
-    let fade_start = SPRITE_CARD_SIZE_FADE * distance;
-    let size_limit = SPRITE_CARD_SIZE_LIMIT * distance;
-    let near = if radius > size_limit {
+fn sprite_card_tint(distance: f32, radius: f32, start: f32, end: f32) -> f32 {
+    let fade_start = start * distance;
+    let fade_end = end * distance;
+    let near = if radius > fade_end {
         0.0
     } else if radius > fade_start {
-        (size_limit - radius) / (size_limit - fade_start)
+        (fade_end - radius) / (fade_end - fade_start)
     } else {
         1.0
     };
@@ -445,14 +523,15 @@ fn sprite_card_tint(distance: f32, radius: f32) -> f32 {
 }
 
 fn sprite_card_corners(
-    camera: &crate::Camera,
     center: Vec3,
     radius: f32,
     rotation: f32,
+    right: Vec3,
+    up: Vec3,
 ) -> Result<[[f32; 3]; 4], String> {
     let (sine, cosine) = rotation.sin_cos();
-    let right = camera.right() * radius;
-    let up = camera.up() * radius;
+    let right = right * radius;
+    let up = up * radius;
     let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|[u, v]| {
         (center + right * (cosine * u + sine * v) + up * (sine * u - cosine * v)).to_array()
     });

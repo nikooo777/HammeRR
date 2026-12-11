@@ -12,9 +12,9 @@ const DEPTH_BLEND_SCALE: f32 = 50.0;
 const CLEAR_DEPTH_ALPHA: f32 = 1.0;
 const HDR_SKY_DEPTH_ALPHA: f32 = 65504.0;
 const ALPHA_BYTE_MAX: f32 = 255.0;
-const ADDITIVE_ALPHA_REFERENCE: f32 = 2.0;
+const ALPHA_REFERENCE: f32 = 2.0;
 const HDR_ALPHA_TEST_MAX: f32 = 32767.0;
-const HDR_ADDITIVE_ALPHA_REFERENCE: f32 = 257.0;
+const HDR_ALPHA_REFERENCE: f32 = 257.0;
 
 struct CardOut {
     @builtin(position) position: vec4<f32>,
@@ -117,6 +117,13 @@ fn depth_fade(position: vec4<f32>) -> f32 {
     return saturate(max(smoothstep(0.75, 1.0, scene), feather));
 }
 
+fn passes_alpha_test(alpha: f32) -> bool {
+    let hdr = globals.scene_display.x > 0.5;
+    let scale = select(ALPHA_BYTE_MAX, HDR_ALPHA_TEST_MAX, hdr);
+    let reference = select(ALPHA_REFERENCE, HDR_ALPHA_REFERENCE, hdr);
+    return round(alpha * scale) > reference;
+}
+
 @fragment
 fn fs_main(in: CardOut) -> @location(0) vec4<f32> {
     let a = textureSample(atlas, atlas_sampler, in.uv0);
@@ -127,6 +134,9 @@ fn fs_main(in: CardOut) -> @location(0) vec4<f32> {
     let add_self = in.material_factors.x;
     let overbright = in.material_factors.y;
     let alpha = frame.a * opacity;
+    if add_self == 0.0 && !passes_alpha_test(alpha) {
+        discard;
+    }
     let rgb = frame.rgb * overbright * alpha * (1.0 + overbright * add_self * opacity) * in.tint;
     return vec4<f32>(rgb, alpha);
 }
@@ -135,10 +145,7 @@ fn fs_main(in: CardOut) -> @location(0) vec4<f32> {
 fn fs_additive(in: CardOut) -> @location(0) vec4<f32> {
     let sampled = textureSample(atlas, atlas_sampler, in.uv0);
     let alpha = sampled.a * (in.opacity * depth_fade(in.position));
-    let hdr = globals.scene_display.x > 0.5;
-    let scale = select(ALPHA_BYTE_MAX, HDR_ALPHA_TEST_MAX, hdr);
-    let reference = select(ADDITIVE_ALPHA_REFERENCE, HDR_ADDITIVE_ALPHA_REFERENCE, hdr);
-    if round(alpha * scale) <= reference {
+    if !passes_alpha_test(alpha) {
         discard;
     }
     return vec4<f32>(sampled.rgb * in.material_factors.y * in.tint, alpha);

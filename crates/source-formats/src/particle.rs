@@ -5,6 +5,10 @@ use std::{
 
 use crate::{gamefs::asset_relative, keyvalues};
 
+mod preview;
+
+pub use preview::{MAX_PREVIEW_COLLECTIONS, Operator, Program, program};
+
 pub const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 const MAX_ELEMENTS: usize = 16384;
@@ -12,8 +16,6 @@ const MAX_ATTRIBUTES: usize = 262144;
 const MAX_VALUES: usize = 1048576;
 const MAX_STRING: usize = 4096;
 const MAX_METADATA_BYTES: usize = 8 * 1024 * 1024;
-const MAX_PROGRAM_BYTES: usize = 1024 * 1024;
-const MAX_OPERATORS_PER_CATEGORY: usize = 32;
 
 #[derive(Clone, Debug)]
 pub struct ManifestFile {
@@ -45,20 +47,6 @@ pub enum Property {
     Color([u8; 4]),
     Vector([f32; 3]),
     Unsupported,
-}
-
-#[derive(Debug)]
-pub struct Operator {
-    pub name: String,
-    pub properties: BTreeMap<String, Property>,
-}
-
-#[derive(Debug)]
-pub struct Program {
-    pub name: String,
-    pub properties: BTreeMap<String, Property>,
-    pub functions: BTreeMap<String, Vec<Operator>>,
-    pub child: Option<Box<Program>>,
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -184,9 +172,10 @@ enum Field {
     Forces,
     Constraints,
     Delay,
+    PreventNameLookup,
 }
 
-const FIELD_NAMES: [&str; 13] = [
+const FIELD_NAMES: [&str; 14] = [
     "particlesystemdefinitions",
     "material",
     "max_particles",
@@ -200,6 +189,7 @@ const FIELD_NAMES: [&str; 13] = [
     "forces",
     "constraints",
     "delay",
+    "preventnamebasedlookup",
 ];
 type FieldKeys = [Option<usize>; FIELD_NAMES.len()];
 
@@ -215,6 +205,7 @@ const FUNCTION_FIELDS: [(Field, &str); 6] = [
 struct Element {
     kind: usize,
     name: String,
+    identity: [u8; 16],
     attributes: BTreeMap<usize, Attribute>,
 }
 
@@ -287,10 +278,11 @@ fn decode(data: &[u8]) -> io::Result<Decoded> {
     for _ in 0..element_count {
         let kind = reader.index(&strings)?;
         let name = reader.string()?;
-        reader.take(16)?;
+        let identity = reader.take(16)?.try_into().unwrap();
         elements.push(Element {
             kind,
             name,
+            identity,
             attributes: BTreeMap::new(),
         });
     }
@@ -440,36 +432,8 @@ fn function_name<'a>(
     Ok(name)
 }
 
-fn properties(
-    element: &Element,
-    strings: &[String],
-    omit: &[Option<usize>],
-    remaining: &mut usize,
-) -> io::Result<BTreeMap<String, Property>> {
-    let mut result = BTreeMap::new();
-    for (&key, value) in &element.attributes {
-        if omit.contains(&Some(key)) {
-            continue;
-        }
-        let name = &strings[key];
-        let text_bytes = match value {
-            Attribute::Value(Property::Text(text)) => text.len(),
-            _ => 0,
-        };
-        *remaining = remaining
-            .checked_sub(name.len() + text_bytes + size_of::<(String, Property)>())
-            .ok_or_else(|| invalid("Particle preview program exceeds 1 MiB"))?;
-        let property = match value {
-            Attribute::Value(property) => property.clone(),
-            _ => Property::Unsupported,
-        };
-        result.insert(name.to_ascii_lowercase(), property);
-    }
-    Ok(result)
-}
-
 impl Decoded {
-    fn child_definition(&self, index: Option<usize>) -> io::Result<(&Element, usize)> {
+    fn child_definition(&self, index: Option<usize>) -> io::Result<(usize, usize)> {
         let index = index.ok_or_else(|| invalid("Particle child reference is null"))?;
         let descriptor = &self.elements[index];
         if self.strings[descriptor.kind] != "DmeParticleChild" {
@@ -481,139 +445,8 @@ impl Decoded {
         };
         definition_name(&self.elements[*child], &self.strings)
             .map_err(|_| invalid("Particle child definition type or name is invalid"))?;
-        Ok((descriptor, *child))
+        Ok((index, *child))
     }
-
-    fn preview_child(&self, root: usize) -> io::Result<Option<usize>> {
-        let reference = match self.elements[root].references(&self.fields, Field::Children)? {
-            [] => return Ok(None),
-            [reference] => *reference,
-            _ => {
-                return Err(invalid(
-                    "Particle preview permits only one direct child system",
-                ));
-            }
-        };
-        let (descriptor, child) = self.child_definition(reference)?;
-        if child == root {
-            return Err(invalid(
-                "Particle preview child refers to its parent definition",
-            ));
-        }
-        let fields = match descriptor.field(&self.fields, Field::Delay) {
-            None => 1,
-            Some(Attribute::Value(Property::Float(delay))) if *delay == 0.0 => 2,
-            _ => return Err(invalid("Particle preview child requires zero delay")),
-        };
-        if descriptor.attributes.len() != fields {
-            return Err(invalid(
-                "Particle preview child has unsupported descriptor attributes",
-            ));
-        }
-        if !self.elements[child]
-            .references(&self.fields, Field::Children)?
-            .is_empty()
-        {
-            return Err(invalid("Particle preview excludes nested child systems"));
-        }
-        Ok(Some(child))
-    }
-
-    fn build_program(
-        &self,
-        root: usize,
-        remaining: &mut usize,
-        operations: &mut [usize; FUNCTION_FIELDS.len()],
-    ) -> io::Result<Program> {
-        let root = &self.elements[root];
-        let fields = &self.fields;
-        if !root.references(fields, Field::Constraints)?.is_empty() {
-            return Err(invalid("Particle preview excludes constraints"));
-        }
-        let mut functions = BTreeMap::new();
-        let mut seen = BTreeSet::new();
-        for ((field, category), available) in FUNCTION_FIELDS.into_iter().zip(operations) {
-            let mut operators = Vec::new();
-            let refs = root.references(fields, field)?;
-            *available = available.checked_sub(refs.len()).ok_or_else(|| {
-                invalid("Particle preview permits up to 32 operations per category")
-            })?;
-            for index in refs {
-                let index = index.ok_or_else(|| invalid("Particle function reference is null"))?;
-                if !seen.insert(index) {
-                    return Err(invalid("Particle preview repeats an operator element"));
-                }
-                let function = &self.elements[index];
-                if function.field(fields, Field::FunctionName).is_none() {
-                    return Err(invalid(
-                        "Particle preview operator requires an explicit functionName",
-                    ));
-                }
-                let name = function_name(function, &self.strings, fields)?;
-                *remaining = remaining
-                    .checked_sub(name.len())
-                    .ok_or_else(|| invalid("Particle preview program exceeds 1 MiB"))?;
-                operators.push(Operator {
-                    name: name.to_owned(),
-                    properties: properties(
-                        function,
-                        &self.strings,
-                        &[fields[Field::FunctionName as usize]],
-                        remaining,
-                    )?,
-                });
-            }
-            functions.insert(category.to_owned(), operators);
-        }
-        let omitted = [
-            Field::Children,
-            Field::Renderers,
-            Field::Operators,
-            Field::Initializers,
-            Field::Emitters,
-            Field::Forces,
-            Field::Constraints,
-        ]
-        .map(|field| fields[field as usize]);
-        Ok(Program {
-            name: root.name.clone(),
-            properties: properties(root, &self.strings, &omitted, remaining)?,
-            functions,
-            child: None,
-        })
-    }
-}
-
-pub fn program(data: &[u8], name: &str) -> io::Result<Program> {
-    let decoded = decode(data)?;
-    let mut selected = None;
-    let definitions = decoded.elements[0].references(&decoded.fields, Field::Definitions)?;
-    for index in definitions {
-        let index = index.ok_or_else(|| invalid("Particle definition root is null"))?;
-        let root = &decoded.elements[index];
-        definition_name(root, &decoded.strings)?;
-        if root.name.eq_ignore_ascii_case(name) && selected.replace(index).is_some() {
-            return Err(invalid("Particle preview definition is ambiguous"));
-        }
-    }
-    let root = selected.ok_or_else(|| invalid("Particle preview definition was not found"))?;
-    let child = decoded.preview_child(root)?;
-    if child.is_some() && !definitions.contains(&child) {
-        return Err(invalid(
-            "Particle preview child must be a named definition in the same file",
-        ));
-    }
-    let mut remaining = MAX_PROGRAM_BYTES;
-    let mut operations = [MAX_OPERATORS_PER_CATEGORY; FUNCTION_FIELDS.len()];
-    let mut program = decoded.build_program(root, &mut remaining, &mut operations)?;
-    if let Some(child) = child {
-        program.child = Some(Box::new(decoded.build_program(
-            child,
-            &mut remaining,
-            &mut operations,
-        )?));
-    }
-    Ok(program)
 }
 
 pub fn parse(data: &[u8]) -> io::Result<File> {

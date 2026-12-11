@@ -44,6 +44,9 @@ scene's exposure setting.
 `water_splash_01_surface2` emits for the first half-second.
 Rings, fire and embers can share a Legacy or HDR view.
 
+Assign `water_splash_02_continuous` to preview rings, vertical spray, droplets
+and froth together.
+
 ## Add a second ember point
 
 1. Assign `env_embers_tiny`, `env_embers_small`, `env_embers_medium` or
@@ -55,6 +58,15 @@ Rings, fire and embers can share a Legacy or HDR view.
 The target can have fixed `info_target` parents. The preview uses its authored
 pose. In CS:S, the target's transmission also depends on player visibility.
 
+## Attach an effect to a fixed model
+
+1. Place a `prop_dynamic` or `prop_dynamic_override`. Choose a rigid model
+   with a fixed pose, then set **Name**.
+2. Select the particle source or its `info_target`. Set **Parent** to the
+   model's name. To use a model attachment, enter `name,attachment`.
+3. Turn on the preview and set **Particle time**. Adding a fixed parent
+   preserves the source's authored world pose.
+
 ## Limits
 
 - Up to 64 compatible whole entities per captured choice. Apply rechecks the current manifest and PCF definition before writing any entity.
@@ -63,9 +75,9 @@ pose. In CS:S, the target's transmission also depends on player visibility.
 - `burning_gib_01b` previews its pull toward the emitter and its position oscillation.
 - Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use the default far plane or set `farz` above 7 units. Underwater fog is unavailable.
 - Visible 2D and 3D skies use far depth for soft fading. Solid surfaces still occlude particles.
-- Fixed parents need unique visible `info_target` names. Preview supports up to 16 parents in a chain. Moving parents and model attachments are unavailable.
+- Fixed parents need unique names. Preview supports up to 16 parents in a chain. A model parent must be visible and unscaled. Animated models, moving parents and runtime attachment changes are unavailable.
 - The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state.
-- Other child graphs, force operators, sprite sheet layouts, in-game lighting and further control points are unavailable.
+- Preview supports compatible child graphs of up to five collections at three levels. Other force operators, sprite sheet layouts, in-game lighting and further control points are unavailable.
 - Discovery uses the active `particles/particles_manifest.txt` and mounted content order.
 - Supported PCFs use DMX binary 2, format pcf 1.
 - Map-specific manifests, unlisted files, include/base directives and external references are unsupported.

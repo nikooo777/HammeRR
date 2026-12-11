@@ -12,8 +12,7 @@ const MAX_VERTICES: usize = MAX_QUADS * 6;
 
 pub(super) struct Emitter {
     pub(super) source: particle_preview::Emitter,
-    pub(super) binding: wgpu::BindGroup,
-    pub(super) child_binding: Option<wgpu::BindGroup>,
+    pub(super) bindings: Vec<wgpu::BindGroup>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -107,13 +106,12 @@ pub(super) fn prepare<'a>(
                 Pipeline::SpriteCard(_) => (first_card, card_vertices.len()),
             };
             if first != end {
-                let binding = if collection.uses_child_material {
-                    emitter.child_binding.as_ref().ok_or_else(|| {
-                        format!("Particle source entity {seed}: Child material binding is missing")
-                    })?
-                } else {
-                    &emitter.binding
-                };
+                let binding = emitter
+                    .bindings
+                    .get(collection.material_index)
+                    .ok_or_else(|| {
+                        format!("Particle source entity {seed}: Material binding is missing")
+                    })?;
                 draws.push(Draw {
                     binding,
                     vertices: first as u32..end as u32,

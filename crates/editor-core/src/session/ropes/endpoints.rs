@@ -11,10 +11,10 @@ use render::ropes::{
 use source_formats::gamefs::GameFs;
 use source_formats::vmf::Entity;
 
+use super::super::model_attachments::{
+    FRAME_TOLERANCE, fixed_parent_frame, validate_fixed_parent_properties,
+};
 use super::super::models::Models;
-
-const FRAME_TOLERANCE: f64 = 0.0001;
-const MAX_PARENT_ATTACHMENT: usize = 63;
 
 enum Target<'a> {
     Missing,
@@ -161,7 +161,7 @@ fn required_parent<'a>(
         point_basis(document, parent)?;
         return Ok(None);
     }
-    model_parent_properties(parent)?;
+    validate_fixed_parent_properties(parent)?;
     Ok(Some(parent))
 }
 
@@ -402,71 +402,7 @@ fn parent_frame(
         ));
     }
     let instance = fixed_model(models, parent, sources)?;
-    let frame = match attachment {
-        Some(name) => {
-            let mut attachments = instance
-                .asset
-                .model
-                .attachments
-                .iter()
-                .enumerate()
-                .filter(|(_, attachment)| attachment.name.eq_ignore_ascii_case(name));
-            let (index, _) = attachments
-                .next()
-                .ok_or("Rope parent model has no attachment with the authored name")?;
-            if attachments.next().is_some() {
-                return Err("Rope parent model attachment name is ambiguous".into());
-            }
-            if index >= MAX_PARENT_ATTACHMENT {
-                return Err(
-                    "Rope parent attachment index exceeds the native parent attachment field"
-                        .into(),
-                );
-            }
-            instance
-                .attachment(index + 1)
-                .ok_or("Rope parent model attachment transform is unavailable")?
-        }
-        None => DAffine3::from_rotation_translation(instance.rotation, instance.origin),
-    };
-    let basis = frame.matrix3;
-    if !frame.is_finite()
-        || frame.translation.abs().max_element() > MAX_EXTENT
-        || !(basis.transpose() * basis).abs_diff_eq(DMat3::IDENTITY, FRAME_TOLERANCE)
-        || (basis.determinant() - 1.0).abs() > FRAME_TOLERANCE
-    {
-        return Err(
-            "Rope parent attachment needs a finite proper rigid frame within ±65536".into(),
-        );
-    }
-    Ok(frame)
-}
-
-fn model_parent_properties(entity: &Entity) -> Result<(), String> {
-    for key in [
-        "model",
-        "origin",
-        "angles",
-        "angle",
-        "modelscale",
-        "skin",
-        "body",
-    ] {
-        property(entity, key)?;
-    }
-    if property(entity, "DefaultAnim")?.is_some_and(|value| !value.is_empty())
-        || property(entity, "RandomAnimation")?.is_some_and(|value| value != "0")
-        || property(entity, "parentattachment")?
-            .is_some_and(|value| !value.is_empty() && value != "0")
-    {
-        return Err("Animated or separately attached model parents are unsupported".into());
-    }
-    if render::models::scale(entity)? != 1.0 {
-        return Err(
-            "Scaled rope attachment parents are outside the fixed rigid binding profile".into(),
-        );
-    }
-    Ok(())
+    fixed_parent_frame(instance, attachment, MAX_EXTENT)
 }
 
 fn fixed_model<'a>(
@@ -474,7 +410,7 @@ fn fixed_model<'a>(
     entity: &Entity,
     sources: &mut BTreeMap<String, Arc<Asset>>,
 ) -> Result<&'a Instance, String> {
-    model_parent_properties(entity)?;
+    validate_fixed_parent_properties(entity)?;
     let mut instances = models
         .instances
         .iter()
@@ -497,13 +433,5 @@ fn fixed_model<'a>(
         return Err("Rope parents refer to different cached sources of the same model".into());
     }
     sources.insert(asset.path.clone(), asset.clone());
-    if !instance.asset.model.header.is_static_prop() {
-        return Err("Rope parent model needs fixed static-prop bones; reference poses of animated models are unsupported".into());
-    }
-    if instance.scale != 1.0 {
-        return Err(
-            "Scaled rope attachment parents are outside the fixed rigid binding profile".into(),
-        );
-    }
     Ok(instance)
 }

@@ -31,6 +31,10 @@ pub struct SheetFramePair {
 }
 
 impl ParticleSheet {
+    pub fn frame_count(&self) -> u8 {
+        self.length
+    }
+
     pub fn frame_pair(&self, index: u16) -> SheetFramePair {
         let length = usize::from(self.length);
         let sample = f32::from(index.min(PARTICLE_SHEET_SAMPLE_COUNT - 1));
@@ -53,19 +57,21 @@ impl ParticleSheet {
         }
     }
 
-    fn parse(mut data: &[u8], sequences: &[u8]) -> Result<Self, Error> {
-        let length = match sequences {
-            [0] => 18,
-            [1] | [2] | [2, 1] => 16,
-            _ => {
+    fn parse(mut data: &[u8], sequences: &[u8], length: u8) -> Result<Self, Error> {
+        if sequences.is_empty() || !(1..=MAX_PREVIEW_FRAMES).contains(&usize::from(length)) {
+            return Err(Error::UnsupportedParticleSheet(
+                "invalid requested sequence layout",
+            ));
+        }
+        let mut requested = 0u64;
+        for &sequence in sequences {
+            if u32::from(sequence) >= MAX_SEQUENCES || requested & (1 << sequence) != 0 {
                 return Err(Error::UnsupportedParticleSheet(
-                    "requires sequence 0, sequence 1 or 2, or sequences 2 and 1 in that order",
+                    "invalid requested sequence number",
                 ));
             }
-        };
-        let requested = sequences
-            .iter()
-            .fold(0u64, |mask, &sequence| mask | (1 << sequence));
+            requested |= 1 << sequence;
+        }
         let header = take(&mut data, 8)?;
         let version = u32_at(header, 0)?;
         if version != 1 {
@@ -105,7 +111,7 @@ impl ParticleSheet {
             }
             if selected && (clamp != 1 || count != usize::from(length)) {
                 return Err(Error::UnsupportedParticleSheet(
-                    "requested sequences must clamp, with 18 frames for sequence 0 or 16 for sequences 1 and 2",
+                    "requested sequences must clamp and match the expected frame count",
                 ));
             }
 
@@ -174,7 +180,11 @@ impl Vtf {
             .any(|entry| entry.tag == RESOURCE_SHEET)
     }
 
-    pub fn particle_sheet(&self, sequences: &[u8]) -> Result<Option<ParticleSheet>, Error> {
+    pub fn particle_sheet(
+        &self,
+        sequences: &[u8],
+        frame_count: u8,
+    ) -> Result<Option<ParticleSheet>, Error> {
         if !self.has_particle_sheet() {
             return Ok(None);
         }
@@ -225,7 +235,7 @@ impl Vtf {
             }
         }
         payload
-            .map(|range| ParticleSheet::parse(&self.data[range], sequences))
+            .map(|range| ParticleSheet::parse(&self.data[range], sequences, frame_count))
             .transpose()
     }
 

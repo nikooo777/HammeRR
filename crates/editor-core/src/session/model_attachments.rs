@@ -1,8 +1,13 @@
-use glam::{DAffine3, DVec3};
+use glam::{DAffine3, DMat3, DVec3};
 use map_core::ObjectId;
+use render::models::Instance;
 use serde_json::{Value, json};
+use source_formats::vmf::Entity;
 
 use super::{Actor, Session};
+
+pub(super) const FRAME_TOLERANCE: f64 = 0.0001;
+const MAX_PARENT_ATTACHMENT: usize = 63;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -18,6 +23,102 @@ struct Guide {
     entity: u32,
     attachment: usize,
     model_choice: Option<u64>,
+}
+
+pub(super) fn fixed_parent_frame(
+    instance: &Instance,
+    attachment: Option<&str>,
+    extent: f64,
+) -> Result<DAffine3, String> {
+    if !instance.asset.model.header.is_static_prop() {
+        return Err("Parent model needs fixed static-prop bones; reference poses of animated models are unsupported".into());
+    }
+    if instance.scale != 1.0 {
+        return Err("Fixed model parents require modelscale 1".into());
+    }
+    let frame = if let Some(name) = attachment {
+        let mut attachments = instance
+            .asset
+            .model
+            .attachments
+            .iter()
+            .enumerate()
+            .filter(|(_, attachment)| attachment.name.eq_ignore_ascii_case(name));
+        let (index, _) = attachments
+            .next()
+            .ok_or("Parent model has no attachment with the authored name")?;
+        if attachments.next().is_some() {
+            return Err("Parent model attachment name is ambiguous".into());
+        }
+        if index >= MAX_PARENT_ATTACHMENT {
+            return Err(
+                "Parent attachment index exceeds the native parent attachment field".into(),
+            );
+        }
+        instance
+            .attachment(index + 1)
+            .ok_or("Parent model attachment transform is unavailable")?
+    } else {
+        DAffine3::from_rotation_translation(instance.rotation, instance.origin)
+    };
+    let basis = frame.matrix3;
+    if !frame.is_finite()
+        || frame.translation.abs().max_element() > extent
+        || !(basis.transpose() * basis).abs_diff_eq(DMat3::IDENTITY, FRAME_TOLERANCE)
+        || (basis.determinant() - 1.0).abs() > FRAME_TOLERANCE
+    {
+        return Err(format!(
+            "Parent attachment needs a finite proper rigid frame within ±{extent}"
+        ));
+    }
+    Ok(frame)
+}
+
+pub(super) fn validate_fixed_parent_properties(entity: &Entity) -> Result<(), String> {
+    for key in [
+        "model",
+        "origin",
+        "angles",
+        "angle",
+        "modelscale",
+        "skin",
+        "body",
+    ] {
+        model_property(entity, key)?;
+    }
+    if model_property(entity, "DefaultAnim")?.is_some_and(|value| !value.is_empty())
+        || model_property(entity, "RandomAnimation")?.is_some_and(|value| value != "0")
+        || model_property(entity, "parentattachment")?
+            .is_some_and(|value| !value.is_empty() && value != "0")
+    {
+        return Err("Animated or separately attached model parents are unsupported".into());
+    }
+    if render::models::scale(entity)? != 1.0 {
+        return Err("Fixed model parents require modelscale 1".into());
+    }
+    Ok(())
+}
+
+fn model_property<'a>(entity: &'a Entity, key: &str) -> Result<Option<&'a str>, String> {
+    if entity.properties.iter().any(|(name, _)| {
+        name.split_once('#')
+            .is_some_and(|(base, _)| base.eq_ignore_ascii_case(key))
+    }) {
+        return Err(format!(
+            "Fixed model parent frames require an unsuffixed {key} property"
+        ));
+    }
+    let mut values = entity
+        .properties
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case(key));
+    let value = values.next().map(|(_, value)| value.trim());
+    if values.next().is_some() {
+        return Err(format!(
+            "{key} has ambiguous case-insensitive duplicate keys"
+        ));
+    }
+    Ok(value)
 }
 
 pub(super) fn report(

@@ -2,12 +2,20 @@ use std::{collections::HashMap, sync::Arc};
 
 use glam::Vec3;
 use map_core::ObjectId;
+use map_core::checks::SOURCE_COORDINATE_LIMIT;
 use map_core::fog::{ParentContext, fixed_parent_binding};
 use render::particle_preview::{self, Asset, ControlPoint, Emitter, Scope};
 use render::scene::SceneIssue;
 use render::{SceneMesh, ViewOptions};
-use source_formats::vmf::{Entity, Vmf};
+use source_formats::{
+    particle::Program,
+    vmf::{Entity, Vmf},
+};
 
+use super::super::model_attachments::{
+    FRAME_TOLERANCE, fixed_parent_frame, validate_fixed_parent_properties,
+};
+use super::super::working_region::Evaluation;
 use super::{Session, catalog, is_particle_entity, validate_particle_entity};
 
 const MAX_ASSETS: usize = 32;
@@ -104,9 +112,13 @@ fn control_point_one_binding(entity: &Entity) -> Result<Option<&str>, String> {
     Ok(binding.filter(|name| !name.is_empty()))
 }
 
-fn control_point_one(context: &ParentContext<'_>, name: &str) -> Result<ControlPoint, String> {
-    let (target, origin) = context.fixed_client_point(name)?;
-    if origin.abs().max_element() > map_core::checks::SOURCE_COORDINATE_LIMIT {
+fn control_point_one(
+    context: &ParentContext<'_>,
+    name: &str,
+    check_model: &impl Fn(&Entity, &Entity, Option<&str>) -> Result<(), String>,
+) -> Result<ControlPoint, String> {
+    let (target, origin) = context.fixed_client_point_with_model(name, check_model)?;
+    if origin.abs().max_element() > SOURCE_COORDINATE_LIMIT {
         return Err("Target needs an origin within Source map coordinates".into());
     }
     Ok(ControlPoint {
@@ -115,9 +127,54 @@ fn control_point_one(context: &ParentContext<'_>, name: &str) -> Result<ControlP
     })
 }
 
+fn model_parent(
+    evaluation: &Evaluation,
+    child: &Entity,
+    parent: &Entity,
+    attachment: Option<&str>,
+) -> Result<(), String> {
+    if !parent.classname().is_some_and(|class| {
+        class.eq_ignore_ascii_case("prop_dynamic")
+            || class.eq_ignore_ascii_case("prop_dynamic_override")
+    }) {
+        return Err("Particle model attachments require a fixed prop_dynamic or prop_dynamic_override parent".into());
+    }
+    validate_fixed_parent_properties(parent)?;
+    let id = ObjectId::Entity(parent.id);
+    if !evaluation.objects.contains(&id) {
+        return Err("Show the fixed model parent in the working view".into());
+    }
+    let instance = evaluation
+        .models
+        .instances
+        .iter()
+        .find(|instance| instance.id == id)
+        .ok_or_else(|| {
+            evaluation
+                .models
+                .issues
+                .get(&parent.id)
+                .cloned()
+                .unwrap_or("Particle model parent needs an available model".into())
+        })?;
+    let frame = fixed_parent_frame(instance, attachment, SOURCE_COORDINATE_LIMIT)?;
+    let origin = child
+        .origin()
+        .ok_or("Particle attachment child requires an authored origin")?;
+    let local_origin = frame.inverse().transform_point3(origin);
+    if !local_origin.is_finite()
+        || local_origin.abs().max_element() > SOURCE_COORDINATE_LIMIT
+        || frame.transform_point3(local_origin).distance(origin) > FRAME_TOLERANCE
+    {
+        return Err("Particle parent attachment offset exceeds Source map coordinates".into());
+    }
+    Ok(())
+}
+
 fn source<'a>(
     vmf: &'a Vmf,
     entity: &Entity,
+    evaluation: &Evaluation,
     fixed_targets: &mut Option<Result<ParentContext<'a>, String>>,
 ) -> Result<Source, String> {
     validate_particle_entity(entity)?;
@@ -137,8 +194,7 @@ fn source<'a>(
     let origin = entity
         .origin()
         .filter(|origin| {
-            origin.is_finite()
-                && origin.abs().max_element() <= map_core::checks::SOURCE_COORDINATE_LIMIT
+            origin.is_finite() && origin.abs().max_element() <= SOURCE_COORDINATE_LIMIT
         })
         .ok_or("Particle preview needs an origin within Source map coordinates")?;
     let parented = fixed_parent_binding(entity)?.is_some();
@@ -147,12 +203,15 @@ fn source<'a>(
             .get_or_insert_with(|| ParentContext::new(vmf))
             .as_ref()
             .map_err(Clone::clone)?;
+        let check_model = |child: &Entity, parent: &Entity, attachment: Option<&str>| {
+            model_parent(evaluation, child, parent, attachment)
+        };
         if parented {
-            context.fixed_parent_chain(entity)?;
+            context.fixed_parent_chain_with_model(entity, &check_model)?;
         }
         binding
             .map(|name| {
-                control_point_one(context, name)
+                control_point_one(context, name, &check_model)
                     .map_err(|error| format!("Control Point 1: {error}"))
             })
             .transpose()?
@@ -167,10 +226,10 @@ fn source<'a>(
     })
 }
 
-pub(crate) fn targets(
+pub(in crate::session) fn targets(
     vmf: &Vmf,
     view: ViewOptions,
-    contains: impl Fn(ObjectId) -> bool,
+    evaluation: &Evaluation,
     selected: impl Fn(ObjectId) -> bool,
 ) -> Result<Vec<Target>, String> {
     if view.particle_preview == Scope::Off {
@@ -185,7 +244,7 @@ pub(crate) fn targets(
         let id = ObjectId::Entity(entity.id);
         if entity.hidden
             || !is_particle_entity(entity)
-            || !contains(id)
+            || !evaluation.objects.contains(&id)
             || view.particle_preview == Scope::Selected && !selected(id)
         {
             continue;
@@ -198,7 +257,7 @@ pub(crate) fn targets(
         }
         targets.push(Target {
             id: entity.id,
-            source: source(vmf, entity, &mut fixed_targets),
+            source: source(vmf, entity, evaluation, &mut fixed_targets),
         });
     }
     Ok(targets)
@@ -260,20 +319,7 @@ impl Session {
         }
         let program = source_formats::particle::program(&data, &entry.definition.name)
             .map_err(|error| format!("{}: {error}", entry.source))?;
-        if let Some(child) = &program.child {
-            let child_entry = self
-                .particle_catalog()?
-                .unique_entry(&child.name.to_ascii_lowercase())
-                .map_err(|error| {
-                    format!("Child system {}: {}", child.name, error.preview_message())
-                })?;
-            if child_entry.source != entry.source {
-                return Err(format!(
-                    "Child system {} must resolve to {}",
-                    child.name, entry.source
-                ));
-            }
-        }
+        validate_mounted_children(self.particle_catalog()?, &entry, &program)?;
         Asset::load(&self.game, &program)
     }
 
@@ -326,4 +372,24 @@ impl Session {
             }
         }
     }
+}
+
+fn validate_mounted_children(
+    catalog: &catalog::Catalog,
+    root: &catalog::Entry,
+    program: &Program,
+) -> Result<(), String> {
+    for child in &program.children {
+        let mounted = catalog
+            .unique_entry(&child.name.to_ascii_lowercase())
+            .map_err(|error| format!("Child system {}: {}", child.name, error.preview_message()))?;
+        if mounted.source != root.source || mounted.fingerprint != root.fingerprint {
+            return Err(format!(
+                "Child system {} must resolve to {}",
+                child.name, root.source
+            ));
+        }
+        validate_mounted_children(catalog, root, child)?;
+    }
+    Ok(())
 }

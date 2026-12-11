@@ -822,7 +822,7 @@ pub struct Renderer {
         std::collections::HashMap<(String, crate::sky::Channel, u64), Option<wgpu::BindGroup>>,
     /// Bind groups by [`MaterialId`], uploaded on first use.
     materials: Vec<Option<MaterialBinding>>,
-    particle_bindings: std::collections::HashMap<(u64, bool), wgpu::BindGroup>,
+    particle_bindings: std::collections::HashMap<(u64, usize), wgpu::BindGroup>,
     particle_vertices: Option<wgpu::Buffer>,
     particle_card_pipeline: Option<particle_card::Pipeline>,
     hdr_particle_card_pipeline: Option<particle_card::Pipeline>,
@@ -1732,20 +1732,18 @@ impl Renderer {
             .retain(|(id, _), _| mesh.particles.iter().any(|emitter| emitter.asset.id == *id));
         let mut particles = Vec::with_capacity(mesh.particles.len());
         for emitter in &mesh.particles {
+            let bindings = emitter
+                .asset
+                .appearances()
+                .iter()
+                .enumerate()
+                .map(|(index, appearance)| {
+                    self.particle_binding(ctx, (emitter.asset.id, index), appearance)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             particles.push(particles::Emitter {
                 source: emitter.clone(),
-                binding: self.particle_binding(
-                    ctx,
-                    (emitter.asset.id, false),
-                    emitter.asset.primary_appearance(),
-                )?,
-                child_binding: emitter
-                    .asset
-                    .child_appearance()
-                    .map(|appearance| {
-                        self.particle_binding(ctx, (emitter.asset.id, true), appearance)
-                    })
-                    .transpose()?,
+                bindings,
             });
         }
         let icons = (!icon_vertices.is_empty()).then(|| {
@@ -2096,7 +2094,7 @@ impl Renderer {
     fn particle_binding(
         &mut self,
         ctx: &GpuContext,
-        key: (u64, bool),
+        key: (u64, usize),
         appearance: &crate::particle_preview::Appearance,
     ) -> Result<wgpu::BindGroup, String> {
         if let Some(binding) = self.particle_bindings.get(&key) {

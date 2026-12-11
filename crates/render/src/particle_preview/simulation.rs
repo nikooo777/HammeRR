@@ -7,9 +7,12 @@ use source_formats::vmt::material_path;
 
 use super::ControlPoint;
 
+mod splash;
+
 pub(crate) const MAX_SECONDS: f32 = 20.0;
-pub(crate) const MAX_PARTICLES: usize = 128;
+pub(crate) const MAX_PARTICLES: usize = 160;
 pub(crate) const BOUNDS_PADDING: f32 = 10.0;
+const MAX_LEGACY_PARTICLES: usize = 128;
 const MIN_PADDING: [f32; 3] = [-BOUNDS_PADDING; 3];
 const WATER_MAX_PADDING: [f32; 3] = [BOUNDS_PADDING; 3];
 const FIRE_MAX_PADDING: [f32; 3] = [BOUNDS_PADDING, BOUNDS_PADDING, 128.0];
@@ -66,6 +69,7 @@ pub(crate) struct Sample {
     pub(crate) radius: f32,
     pub(crate) alpha: f32,
     pub(crate) rotation: f32,
+    pub(crate) yaw: f32,
     pub(crate) color: [u8; 3],
 }
 
@@ -83,10 +87,12 @@ pub(crate) struct Simulation {
     radius_scale: Option<RadiusScale>,
     color: Option<ColorRandom>,
     random_rotation: bool,
+    rotate_before_position: bool,
     random_fades: Option<RandomFades>,
     fire: Option<Fire>,
     world_offset: Option<WorldOffset>,
     ember_alpha_oscillation: bool,
+    splash: Option<splash::Splash>,
 }
 
 #[derive(Debug)]
@@ -243,10 +249,12 @@ impl Simulation {
 
         let ([renderer], []) = operators(program, "renderers", ["render_animated_sprites"], [])?;
         renderer.require("orientation_type")?;
-        let sprite = match renderer.values.get("orientation_type") {
-            Some(Int(0)) => Some(SpriteProfile::compile(&renderer)?),
-            Some(Int(2)) => None,
-            _ => return Err("Particle preview supports sprite orientations 0 and 2".into()),
+        let splash = splash::Kind::classify(&program.name);
+        let is_splash_ring = program.name == "water_splash_02_continuous";
+        let sprite = match (splash, renderer.values.get("orientation_type")) {
+            (None, Some(Int(0))) => Some(SpriteProfile::compile(&renderer)?),
+            (None, Some(Int(2))) | (Some(_), _) => None,
+            _ => return Err("Particle preview has an unsupported sprite orientation".into()),
         };
         let is_fire = sprite.is_some();
         let is_small = sprite == Some(SpriteProfile::Small);
@@ -318,6 +326,15 @@ impl Simulation {
             }
         }
 
+        if let Some(kind) = splash {
+            return kind.compile(
+                program,
+                renderer,
+                material,
+                capacity,
+                max_draw_distance * max_draw_distance,
+            );
+        }
         let emission = Emission::compile(program, sprite)?;
         if is_fire && !matches!(emission, Emission::Continuous { .. }) {
             return Err("Fire particle preview requires continuous emission".into());
@@ -405,6 +422,28 @@ impl Simulation {
                 Some(rotation),
                 None,
             )
+        } else if is_splash_ring {
+            let ([lifetime, alpha, radius, rotation, position], []) = operators(
+                program,
+                "initializers",
+                [
+                    "Lifetime Random",
+                    "Alpha Random",
+                    "Radius Random",
+                    "Rotation Random",
+                    "Position Within Sphere Random",
+                ],
+                [],
+            )?;
+            (
+                lifetime,
+                Some(alpha),
+                radius,
+                position,
+                None,
+                Some(rotation),
+                None,
+            )
         } else {
             let ([lifetime, alpha, radius, position], [color, rotation]) = operators(
                 program,
@@ -462,8 +501,14 @@ impl Simulation {
                 lifetime.label,
             )?
         };
-        if (is_small_fire || is_gib)
-            && capacity.min(MAX_PARTICLES) < emission.pre_decay_peak(lifetime)
+        let maximum_live = emission.pre_decay_peak(lifetime);
+        let capacity = if is_splash_ring {
+            capacity
+        } else {
+            capacity.min(MAX_LEGACY_PARTICLES)
+        };
+        if ((is_small_fire || is_gib) && capacity < maximum_live)
+            || (is_splash_ring && capacity.min(maximum_live) > MAX_LEGACY_PARTICLES)
         {
             return Err(format!(
                 "{} exceeds the active particle preview budget",
@@ -471,16 +516,7 @@ impl Simulation {
             ));
         }
         let alpha = if let Some(alpha) = alpha {
-            alpha.validate(
-                &["alpha_min", "alpha_max"],
-                &[("alpha_random_exponent", Float(1.0))],
-            )?;
-            Bounds::new(
-                alpha.integer("alpha_min", 0..=255, 255)? as f32,
-                alpha.integer("alpha_max", 0..=255, 255)? as f32,
-                alpha.label,
-            )?
-            .normalized_byte()
+            alpha_bounds(alpha)?
         } else {
             Bounds { min: 1.0, max: 1.0 }
         };
@@ -498,7 +534,7 @@ impl Simulation {
             radius.float("radius_max", radius_max, 1.0)?,
             radius.label,
         )?;
-        let (distance, positive_z) = sphere(&position, sprite)?;
+        let (distance, positive_z) = sphere(&position, sprite, is_splash_ring)?;
         let color = color
             .map(|color| ColorRandom::compile(color, sprite))
             .transpose()?;
@@ -609,7 +645,9 @@ impl Simulation {
         };
         decay.validate(&[], &[])?;
         match emission {
-            Emission::Continuous { .. } if !is_fire && color.is_some() != fade_in.is_some() => {
+            Emission::Continuous { .. }
+                if !is_fire && !is_splash_ring && color.is_some() != fade_in.is_some() =>
+            {
                 return Err(
                     "Continuous particle preview requires Color Random and Alpha Fade In Random together"
                         .into(),
@@ -621,48 +659,28 @@ impl Simulation {
             _ => {}
         }
         let proportional = !(is_small || is_gib);
-        fade_out.validate(
-            &[FADE_OUT_MIN, FADE_OUT_MAX],
-            &[
-                ("fade out time exponent", Float(1.0)),
-                ("proportional 0/1", Bool(proportional)),
-                ("ease in and out", Bool(true)),
-                ("fade bias", Float(0.5)),
-            ],
-        )?;
-        if !proportional {
-            fade_out.require("proportional 0/1")?;
-        }
-        let fade_out = fade_out.fade_duration(FADE_OUT_MIN, FADE_OUT_MAX)?;
+        let fade_out = fade_out_bounds(fade_out, proportional)?;
         let random_fades = match fade_in {
-            Some(fade_in) => Some(RandomFades::compile(fade_in, fade_out, sprite)?),
+            Some(fade_in) => Some(RandomFades::compile(
+                fade_in,
+                fade_out,
+                sprite,
+                is_splash_ring,
+            )?),
             None if fade_out.min == 1.0 && fade_out.max == 1.0 => None,
             None => return Err("Fade-out without fade-in must span the whole lifetime".into()),
         };
         let radius_scale = scaling
-            .map(|scaling| RadiusScale::compile_water(scaling, emission, radius.max))
+            .map(|scaling| {
+                RadiusScale::compile_water(scaling, emission, radius.max, is_splash_ring)
+            })
             .transpose()?;
-        renderer.validate(
-            &[],
-            &[
-                ("orientation_type", Int(if is_fire { 0 } else { 2 })),
-                ("orientation control point", Int(-1)),
-                (
-                    "animation rate",
-                    Float(sprite.map_or(0.1, SpriteProfile::animation_rate)),
-                ),
-                ("second sequence animation rate", Float(0.0)),
-                ("animation_fit_lifetime", Bool(is_fire && !is_embers)),
-                ("use animation rate as fps", Bool(false)),
-                ("visibility proxy input control point number", Int(-1)),
-                ("visibility proxy radius", Float(1.0)),
-                ("visibility input minimum", Float(0.0)),
-                ("visibility input maximum", Float(1.0)),
-                ("visibility alpha scale minimum", Float(0.0)),
-                ("visibility alpha scale maximum", Float(1.0)),
-                ("visibility radius scale minimum", Float(1.0)),
-                ("visibility radius scale maximum", Float(1.0)),
-            ],
+        validate_renderer(
+            &renderer,
+            if is_fire { 0 } else { 2 },
+            sprite.map_or(0.1, SpriteProfile::animation_rate),
+            is_fire && !is_embers,
+            false,
         )?;
         if is_fire && !is_embers {
             renderer.require("animation_fit_lifetime")?;
@@ -671,7 +689,7 @@ impl Simulation {
             material,
             emission,
             max_draw_distance_squared: max_draw_distance * max_draw_distance,
-            capacity: capacity.min(MAX_PARTICLES),
+            capacity,
             lifetime,
             alpha,
             radius,
@@ -680,10 +698,12 @@ impl Simulation {
             radius_scale,
             color,
             random_rotation: rotation.is_some(),
+            rotate_before_position: is_splash_ring,
             random_fades,
             fire,
             world_offset,
             ember_alpha_oscillation,
+            splash: None,
         })
     }
 
@@ -701,12 +721,23 @@ impl Simulation {
     }
 
     pub(crate) fn sprite_card_animation(&self) -> Option<(u8, f32)> {
+        if self.is_vertical_sprite_card() {
+            return Some((0, splash::VERTICAL_FPS));
+        }
         let profile = self.sprite_profile()?;
         Some((profile.sequence()?, profile.animation_rate()))
     }
 
     pub(super) fn is_static_sprite_card(&self) -> bool {
-        self.sprite_profile() == Some(SpriteProfile::Embers)
+        self.sprite_profile() == Some(SpriteProfile::Embers) || self.is_droplet_sprite_card()
+    }
+
+    pub(super) fn is_vertical_sprite_card(&self) -> bool {
+        matches!(self.splash, Some(splash::Splash::Vertical))
+    }
+
+    pub(super) fn is_droplet_sprite_card(&self) -> bool {
+        matches!(self.splash, Some(splash::Splash::Droplets { .. }))
     }
 
     pub(super) fn supports_control_point_one(&self) -> bool {
@@ -722,9 +753,11 @@ impl Simulation {
     }
 
     pub(super) fn uses_launch_orientation(&self) -> bool {
-        self.fire
-            .as_ref()
-            .is_some_and(|fire| fire.local_z_speed.max > 0.0)
+        self.is_droplet_sprite_card()
+            || self
+                .fire
+                .as_ref()
+                .is_some_and(|fire| fire.local_z_speed.max > 0.0)
     }
 
     pub(crate) fn sample(
@@ -733,6 +766,7 @@ impl Simulation {
         seed: u32,
         launch_up: Vec3,
         control_point_one: Option<ControlPoint>,
+        origin: Vec3,
     ) -> Result<Vec<Sample>, String> {
         if !(0.0..=MAX_SECONDS).contains(&seconds) {
             return Err(format!(
@@ -744,6 +778,9 @@ impl Simulation {
         }
         if !launch_up.is_normalized() {
             return Err("Particle launch direction requires a finite unit vector".into());
+        }
+        if !origin.is_finite() {
+            return Err("Particle origin must be finite".into());
         }
         if let Some(point) = &control_point_one {
             if !self.supports_control_point_one() {
@@ -762,6 +799,7 @@ impl Simulation {
             },
             launch_up,
             control_point_one,
+            origin,
             time: 0.0,
             previous_dt: STEP,
             births: 0.0,
@@ -787,6 +825,10 @@ impl Simulation {
     fn step(&self, state: &mut Timeline, dt: f32) {
         state.time += dt;
         self.emit(state, dt);
+        if let Some(splash) = &self.splash {
+            splash.step(self, state, dt);
+            return;
+        }
 
         let sprite = self.sprite_profile();
         let is_gib = sprite == Some(SpriteProfile::BurningGib);
@@ -921,6 +963,10 @@ impl Simulation {
     }
 
     fn spawn(&self, state: &mut Timeline, born: f32) {
+        if let Some(splash) = &self.splash {
+            splash.spawn(self, state, born);
+            return;
+        }
         let random = &mut state.random;
         let sequence = state.spawned;
         let sprite = self.sprite_profile();
@@ -950,6 +996,9 @@ impl Simulation {
             let radius = self.radius.at(random.next());
             (lifetime, alpha, Some(radius), 0.0)
         };
+        if self.rotate_before_position {
+            rotation = random.rotation();
+        }
         let control_point = if is_embers && random.next() >= 0.5 {
             state.control_point_one.as_ref()
         } else {
@@ -997,7 +1046,7 @@ impl Simulation {
                 *previous += delta;
             }
         }
-        if sprite.is_none() && self.random_rotation {
+        if sprite.is_none() && self.random_rotation && !self.rotate_before_position {
             rotation = random.rotation();
         }
         let fade = self.random_fades.as_ref().map(|fades| {
@@ -1030,6 +1079,7 @@ impl Simulation {
                 alpha,
                 radius,
                 rotation,
+                yaw: 0.0,
                 color,
             },
             previous_offset,
@@ -1351,6 +1401,21 @@ impl RadiusScale {
         scaling: Fields<'_>,
         emission: Emission,
         maximum_radius: f32,
+        splash_ring: bool,
+    ) -> Result<Self, String> {
+        let (start_range, end_max) = match emission {
+            Emission::Continuous { .. } if splash_ring => (0.0..=2.0, 12.0),
+            Emission::Continuous { .. } => (1.0..=2.0, 12.0),
+            Emission::Instantaneous => (0.0..=1.0, 8.0),
+        };
+        Self::compile(scaling, maximum_radius, start_range, end_max)
+    }
+
+    fn compile(
+        scaling: Fields<'_>,
+        maximum_radius: f32,
+        start_range: std::ops::RangeInclusive<f32>,
+        end_max: f32,
     ) -> Result<Self, String> {
         use Property::{Bool, Float};
         scaling.validate(
@@ -1361,10 +1426,6 @@ impl RadiusScale {
                 ("ease_in_and_out", Bool(false)),
             ],
         )?;
-        let (start_range, end_max) = match emission {
-            Emission::Continuous { .. } => (1.0..=2.0, 12.0),
-            Emission::Instantaneous => (0.0..=1.0, 8.0),
-        };
         let start = scaling.float("radius_start_scale", start_range, 1.0)?;
         let end = scaling.float("radius_end_scale", 0.125..=end_max, 1.0)?;
         if maximum_radius * start.max(end) > MAX_SCALED_WATER_RADIUS {
@@ -1406,7 +1467,7 @@ impl Emission {
     }
 
     fn compile(program: &Program, sprite: Option<SpriteProfile>) -> Result<Self, String> {
-        use Property::{Bool, Float, Int};
+        use Property::{Float, Int};
 
         let [operator] = program
             .functions
@@ -1420,23 +1481,7 @@ impl Emission {
         match operator.name.as_str() {
             "emit_continuously" => {
                 let is_embers = sprite == Some(SpriteProfile::Embers);
-                emitter.validate(
-                    &["emission_rate", "emission_duration"],
-                    &[
-                        ("emission_start_time", Float(0.0)),
-                        (
-                            "scale emission to used control points",
-                            Float(if is_embers { 1.0 } else { 0.0 }),
-                        ),
-                        ("use parent particles for emission scaling", Bool(false)),
-                        ("emission count scale control point", Int(-1)),
-                        ("emission count scale control point field", Int(0)),
-                        ("emit particles for killed parent particles", Bool(false)),
-                    ],
-                )?;
-                if is_embers {
-                    emitter.require("scale emission to used control points")?;
-                }
+                validate_continuous(&emitter, is_embers)?;
                 let max_duration = if sprite.is_none() {
                     MAX_FINITE_WATER_DURATION
                 } else {
@@ -1484,6 +1529,56 @@ impl Emission {
             )),
         }
     }
+}
+
+fn validate_continuous(emitter: &Fields<'_>, scale_to_control_points: bool) -> Result<(), String> {
+    use Property::{Bool, Float, Int};
+    let scale = if scale_to_control_points { 1.0 } else { 0.0 };
+    emitter.validate(
+        &["emission_rate", "emission_duration"],
+        &[
+            ("emission_start_time", Float(0.0)),
+            ("scale emission to used control points", Float(scale)),
+            ("use parent particles for emission scaling", Bool(false)),
+            ("emission count scale control point", Int(-1)),
+            ("emission count scale control point field", Int(0)),
+            ("emit particles for killed parent particles", Bool(false)),
+        ],
+    )?;
+    if scale_to_control_points {
+        emitter.require("scale emission to used control points")?;
+    }
+    Ok(())
+}
+
+fn alpha_bounds(alpha: Fields<'_>) -> Result<Bounds, String> {
+    alpha.validate(
+        &["alpha_min", "alpha_max"],
+        &[("alpha_random_exponent", Property::Float(1.0))],
+    )?;
+    Ok(Bounds::new(
+        alpha.integer("alpha_min", 0..=255, 255)? as f32,
+        alpha.integer("alpha_max", 0..=255, 255)? as f32,
+        alpha.label,
+    )?
+    .normalized_byte())
+}
+
+fn fade_out_bounds(fade: Fields<'_>, proportional: bool) -> Result<Bounds, String> {
+    use Property::{Bool, Float};
+    fade.validate(
+        &[FADE_OUT_MIN, FADE_OUT_MAX],
+        &[
+            ("fade out time exponent", Float(1.0)),
+            ("proportional 0/1", Bool(proportional)),
+            ("ease in and out", Bool(true)),
+            ("fade bias", Float(0.5)),
+        ],
+    )?;
+    if !proportional {
+        fade.require("proportional 0/1")?;
+    }
+    fade.fade_duration(FADE_OUT_MIN, FADE_OUT_MAX)
 }
 
 fn spline(age: f32, duration: f32) -> f32 {
@@ -1543,6 +1638,7 @@ impl RandomFades {
         fade_in: Fields<'_>,
         fade_out: Bounds,
         sprite: Option<SpriteProfile>,
+        allow_fixed_fade_in: bool,
     ) -> Result<Self, String> {
         use Property::{Bool, Float};
         let proportional = sprite != Some(SpriteProfile::Small);
@@ -1575,7 +1671,7 @@ impl RandomFades {
         {
             return Err("Ember fades must each span a quarter of the particle lifetime".into());
         }
-        if (!gib && !embers && fade_in.min == fade_in.max)
+        if (!gib && !embers && !allow_fixed_fade_in && fade_in.min == fade_in.max)
             || (!flameouts && !embers && fade_out.min == fade_out.max)
         {
             return Err("Particle random fades require nonconstant durations".into());
@@ -1604,6 +1700,7 @@ struct Timeline {
     force_random: Random,
     launch_up: Vec3,
     control_point_one: Option<ControlPoint>,
+    origin: Vec3,
     time: f32,
     previous_dt: f32,
     births: f32,
@@ -1714,45 +1811,22 @@ impl Random {
     }
 }
 
-fn sphere(position: &Fields<'_>, sprite: Option<SpriteProfile>) -> Result<(Bounds, bool), String> {
-    use Property::{Bool, Float, Int, Vector};
+fn sphere(
+    position: &Fields<'_>,
+    sprite: Option<SpriteProfile>,
+    splash_ring: bool,
+) -> Result<(Bounds, bool), String> {
+    use Property::Vector;
 
     let is_embers = sprite == Some(SpriteProfile::Embers);
-    position.validate(
-        &[
-            "distance_min",
-            "distance_max",
-            "distance_bias_absolute_value",
-            "speed_min",
-            "speed_max",
-            "speed_in_local_coordinate_system_min",
-            "speed_in_local_coordinate_system_max",
-        ],
-        &[
-            ("control_point_number", Int(0)),
-            ("create in model", Int(0)),
-            ("bias in local system", Bool(false)),
-            (
-                "distance_bias",
-                Vector(if is_embers {
-                    EMBER_SPAWN_BIAS
-                } else if sprite.is_some_and(SpriteProfile::planar_spawn) {
-                    [1.0, 1.0, 0.0]
-                } else {
-                    [1.0; 3]
-                }),
-            ),
-            (
-                "randomly distribute to highest supplied control point",
-                Bool(is_embers),
-            ),
-            ("randomly distribution growth time", Float(0.0)),
-            ("speed_random_exponent", Float(1.0)),
-        ],
-    )?;
-    if is_embers {
-        position.require("randomly distribute to highest supplied control point")?;
-    }
+    let bias = if is_embers {
+        EMBER_SPAWN_BIAS
+    } else if splash_ring || sprite.is_some_and(SpriteProfile::planar_spawn) {
+        [1.0, 1.0, 0.0]
+    } else {
+        [1.0; 3]
+    };
+    validate_sphere(position, bias, is_embers)?;
     if sprite.is_none() {
         position.float("speed_min", 0.0..=0.0, 0.0)?;
         position.float("speed_max", 0.0..=0.0, 0.0)?;
@@ -1768,6 +1842,7 @@ fn sphere(position: &Fields<'_>, sprite: Option<SpriteProfile>) -> Result<(Bound
     let max_distance = match sprite {
         Some(SpriteProfile::Small | SpriteProfile::Flameouts) => 0.0,
         Some(SpriteProfile::BurningGib) => 1.0,
+        _ if splash_ring => 0.0,
         _ => 128.0,
     };
     let (min_range, max_range) = if is_embers {
@@ -1781,6 +1856,70 @@ fn sphere(position: &Fields<'_>, sprite: Option<SpriteProfile>) -> Result<(Bound
         position.label,
     )?;
     Ok((distance, positive_z))
+}
+
+fn validate_sphere(
+    position: &Fields<'_>,
+    bias: [f32; 3],
+    distribute_to_control_points: bool,
+) -> Result<(), String> {
+    use Property::{Bool, Float, Int, Vector};
+    position.validate(
+        &[
+            "distance_min",
+            "distance_max",
+            "distance_bias_absolute_value",
+            "speed_min",
+            "speed_max",
+            "speed_in_local_coordinate_system_min",
+            "speed_in_local_coordinate_system_max",
+        ],
+        &[
+            ("control_point_number", Int(0)),
+            ("create in model", Int(0)),
+            ("bias in local system", Bool(false)),
+            ("distance_bias", Vector(bias)),
+            (
+                "randomly distribute to highest supplied control point",
+                Bool(distribute_to_control_points),
+            ),
+            ("randomly distribution growth time", Float(0.0)),
+            ("speed_random_exponent", Float(1.0)),
+        ],
+    )?;
+    if distribute_to_control_points {
+        position.require("randomly distribute to highest supplied control point")?;
+    }
+    Ok(())
+}
+
+fn validate_renderer(
+    renderer: &Fields<'_>,
+    orientation: i32,
+    animation_rate: f32,
+    fit_lifetime: bool,
+    use_fps: bool,
+) -> Result<(), String> {
+    use Property::{Bool, Float, Int};
+    renderer.validate(
+        &[],
+        &[
+            ("orientation_type", Int(orientation)),
+            ("orientation control point", Int(-1)),
+            ("animation rate", Float(animation_rate)),
+            ("second sequence animation rate", Float(0.0)),
+            ("animation_fit_lifetime", Bool(fit_lifetime)),
+            ("use animation rate as fps", Bool(use_fps)),
+            ("visibility proxy input control point number", Int(-1)),
+            ("visibility proxy radius", Float(1.0)),
+            ("visibility input minimum", Float(0.0)),
+            ("visibility input maximum", Float(1.0)),
+            ("visibility alpha scale minimum", Float(0.0)),
+            ("visibility alpha scale maximum", Float(1.0)),
+            ("visibility radius scale minimum", Float(1.0)),
+            ("visibility radius scale maximum", Float(1.0)),
+        ],
+    )
 }
 
 fn operators<'a, const N: usize, const T: usize>(

@@ -54,10 +54,7 @@ enum Dynamics {
 struct Smoke {
     local_z: [f32; 2],
     offset: WorldOffset,
-    alpha_in: Bounds,
-    alpha_out: Bounds,
-    start_alpha: f32,
-    end_alpha: f32,
+    alpha: FadeAndDecay,
     color: [f32; 3],
     color_start: f32,
     color_scale: f32,
@@ -292,6 +289,7 @@ impl Kind {
             ember_alpha_oscillation: false,
             splash: None,
             spread: None,
+            impact: None,
             bubble: None,
             dust: Some(Dust {
                 sequence_min: sequence_min as u8,
@@ -424,7 +422,7 @@ impl Dust {
             if particle.sample.age >= particle.lifetime {
                 return false;
             }
-            smoke.fade_alpha(particle);
+            smoke.alpha.apply(particle);
             true
         });
         let dt_ratio = (dt / state.previous_dt) * (dt * 29.999998 * self.log_drag).exp();
@@ -478,28 +476,7 @@ impl Smoke {
         };
         validate_world_offset(offset, offset_bounds.min, offset_bounds.max)?;
 
-        fade.validate(
-            &[
-                "end_fade_in_time",
-                "start_fade_out_time",
-                "start_alpha",
-                "end_alpha",
-            ],
-            &[
-                ("start_fade_in_time", Float(0.0)),
-                ("end_fade_out_time", Float(1.0)),
-            ],
-        )?;
-        let alpha_in = Bounds {
-            min: 0.0,
-            max: fade.float("end_fade_in_time", 0.01..=0.98, 0.5)?,
-        };
-        let alpha_out = Bounds {
-            min: fade.float("start_fade_out_time", alpha_in.max..=0.99, 0.5)?,
-            max: 1.0,
-        };
-        let start_alpha = fade.float("start_alpha", 0.0..=1.0, 1.0)?;
-        let end_alpha = fade.float("end_alpha", 0.0..=1.0, 0.0)?;
+        let alpha = FadeAndDecay::compile(fade)?;
 
         roll.validate(
             &["spin_rate_degrees", "spin_rate_min"],
@@ -537,33 +514,13 @@ impl Smoke {
         Ok(Self {
             local_z,
             offset: offset_bounds,
-            alpha_in,
-            alpha_out,
-            start_alpha,
-            end_alpha,
+            alpha,
             color,
             color_start,
             color_scale: 1.0 / (color_end - color_start),
             roll_speed,
             twist,
         })
-    }
-
-    fn fade_alpha(&self, particle: &mut Particle) {
-        let life = particle.sample.age * native_math::reciprocal(particle.lifetime);
-        let initial_alpha = particle.initial_alpha;
-        if (self.alpha_in.min..self.alpha_in.max).contains(&life) {
-            let rate = native_math::reciprocal(self.alpha_in.max - self.alpha_in.min);
-            let t = ((life - self.alpha_in.min) * rate).clamp(0.0, 1.0);
-            let start_alpha = self.start_alpha * initial_alpha;
-            particle.sample.alpha =
-                (initial_alpha - start_alpha) * (3.0 - t * 2.0) * t * t + start_alpha;
-        } else if (self.alpha_out.min..self.alpha_out.max).contains(&life) {
-            let rate = native_math::reciprocal(self.alpha_out.max - self.alpha_out.min);
-            let t = ((life - self.alpha_out.min) * rate).clamp(0.0, 1.0);
-            particle.sample.alpha =
-                t * t * (self.end_alpha - 1.0) * initial_alpha * (3.0 - t * 2.0) + initial_alpha;
-        }
     }
 
     fn fade_color(&self, particle: &mut Particle) {
@@ -599,5 +556,63 @@ impl Smoke {
             (0.0 - axis * x * scale) * self.twist,
             gravity,
         ]
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct FadeAndDecay {
+    alpha_in: Bounds,
+    alpha_out: Bounds,
+    start_alpha: f32,
+    end_alpha: f32,
+}
+
+impl FadeAndDecay {
+    pub(super) fn compile(fade: Fields<'_>) -> Result<Self, String> {
+        fade.validate(
+            &[
+                "end_fade_in_time",
+                "start_fade_out_time",
+                "start_alpha",
+                "end_alpha",
+            ],
+            &[
+                ("start_fade_in_time", Float(0.0)),
+                ("end_fade_out_time", Float(1.0)),
+            ],
+        )?;
+        let alpha_in = Bounds {
+            min: 0.0,
+            max: fade.float("end_fade_in_time", 0.01..=0.98, 0.5)?,
+        };
+        let alpha_out = Bounds {
+            min: fade.float("start_fade_out_time", alpha_in.max..=0.99, 0.5)?,
+            max: 1.0,
+        };
+        let start_alpha = fade.float("start_alpha", 0.0..=1.0, 1.0)?;
+        let end_alpha = fade.float("end_alpha", 0.0..=1.0, 0.0)?;
+        Ok(Self {
+            alpha_in,
+            alpha_out,
+            start_alpha,
+            end_alpha,
+        })
+    }
+
+    pub(super) fn apply(&self, particle: &mut Particle) {
+        let life = particle.sample.age * native_math::reciprocal(particle.lifetime);
+        let initial_alpha = particle.initial_alpha;
+        if (self.alpha_in.min..self.alpha_in.max).contains(&life) {
+            let rate = native_math::reciprocal(self.alpha_in.max - self.alpha_in.min);
+            let t = ((life - self.alpha_in.min) * rate).clamp(0.0, 1.0);
+            let start_alpha = self.start_alpha * initial_alpha;
+            particle.sample.alpha =
+                (initial_alpha - start_alpha) * (3.0 - t * 2.0) * t * t + start_alpha;
+        } else if (self.alpha_out.min..self.alpha_out.max).contains(&life) {
+            let rate = native_math::reciprocal(self.alpha_out.max - self.alpha_out.min);
+            let t = ((life - self.alpha_out.min) * rate).clamp(0.0, 1.0);
+            particle.sample.alpha =
+                t * t * (self.end_alpha - 1.0) * initial_alpha * (3.0 - t * 2.0) + initial_alpha;
+        }
     }
 }

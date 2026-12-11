@@ -172,6 +172,12 @@ impl Asset {
             .any(|collection| collection.simulation.uses_launch_orientation())
     }
 
+    pub fn requires_fixed_launch_basis(&self) -> bool {
+        self.collections
+            .iter()
+            .any(|collection| collection.simulation.requires_fixed_launch_basis())
+    }
+
     pub fn uses_lighting_tint(&self) -> bool {
         self.collections
             .iter()
@@ -282,11 +288,15 @@ fn texture_bytes(appearance: &Appearance) -> Result<usize, String> {
             width as usize * height as usize * 4
         })
         .sum();
-    let atlas = appearance
-        .sprite_card
-        .as_ref()
-        .and_then(|card| card.static_atlas.as_ref())
-        .map_or(0, source_formats::vtf::ParticleStaticAtlas::retained_bytes);
+    let atlas = appearance.sprite_card.as_ref().map_or(0, |card| {
+        card.static_atlas
+            .as_ref()
+            .map_or(0, source_formats::vtf::ParticleStaticAtlas::retained_bytes)
+            + card.animated_atlas.as_ref().map_or(
+                0,
+                source_formats::vtf::ParticleAnimatedAtlas::retained_bytes,
+            )
+    });
     Ok(texture.encoded_size() + decoded + atlas)
 }
 
@@ -644,6 +654,10 @@ impl Emitter {
         if source.parent != 0 {
             return Err("Particle source control point requires parent index zero".into());
         }
+        if asset.requires_fixed_launch_basis() && (source.up != Vec3::Z || source.motion.is_some())
+        {
+            return Err("Particle impact droplets require a static source with zero angles".into());
+        }
         if matches!(&tint, Tint::MovingCompiled(_))
             && (!matches!(&source.motion, Some(Motion::Track(_))) || !asset.supports_moving_tint())
         {
@@ -870,7 +884,7 @@ impl Collection {
         let origin = poses.source.position;
         let (samples, active_steps) =
             simulation.sample(start, seconds, seed, poses, moving_tint, remaining)?;
-        let animation_rate = simulation.sprite_card_animation().map(|(_, rate)| rate);
+        let animation_rate = simulation.sprite_card_animation_rate();
         let (mut mins, mut maxs) = samples
             .iter()
             .map(|particle| origin + Vec3::from_array(particle.offset))
@@ -916,7 +930,17 @@ fn sprite_card_frames(
             )
         });
     }
-    match (&card.sheet, rate) {
+    let sheet = if let Some(atlas) = &card.animated_atlas {
+        Some(atlas.sequence(particle.sequence).ok_or_else(|| {
+            format!(
+                "SpriteCard sheet has no particle sequence {}",
+                particle.sequence
+            )
+        })?)
+    } else {
+        card.sheet.as_ref()
+    };
+    match (sheet, rate) {
         (Some(sheet), Some(rate)) => {
             let sample_count = f32::from(PARTICLE_SHEET_SAMPLE_COUNT);
             let mut age_scale = rate * sample_count;

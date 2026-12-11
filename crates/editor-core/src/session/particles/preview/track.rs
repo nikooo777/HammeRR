@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use glam::Vec3;
+use glam::{DVec3, Vec3};
 use map_core::checks::SOURCE_COORDINATE_LIMIT;
 use map_core::fog::ParentContext;
 use map_core::{Document, ObjectId, linked_path};
@@ -37,6 +37,27 @@ fn origin(entity: &Entity) -> Result<Vec3, String> {
                 entity.id
             )
         })
+}
+
+fn straight_segment(points: &[Vec3]) -> Result<(Vec3, Vec3), String> {
+    let [start, interior @ .., end] = points else {
+        return Err("Tracktrain preview needs at least two linked path_track nodes".into());
+    };
+    let origin = start.as_dvec3();
+    let direction = end.as_dvec3() - origin;
+    let terminal = direction.length_squared();
+    let mut previous = 0.0;
+    for point in interior {
+        let offset = point.as_dvec3() - origin;
+        let distance = offset.dot(direction);
+        if offset.cross(direction) != DVec3::ZERO || distance <= previous || distance >= terminal {
+            return Err(
+                "Tracktrain path nodes must follow one straight line in travel order".into(),
+            );
+        }
+        previous = distance;
+    }
+    Ok((*start, *end))
 }
 
 pub(super) fn resolve(
@@ -81,24 +102,27 @@ pub(super) fn resolve(
         unique_property(entity, "target")?.ok_or("Set the tracktrain’s First Stop Target")?;
     let first = context.named_entity(first_name, "First Stop Target")?;
     let graph = linked_path::inspect(document, first.id).map_err(|error| error.to_string())?;
-    let [first_id, second_id] = graph.nodes.as_slice() else {
-        return Err("Tracktrain preview requires exactly two linked path_track nodes".into());
-    };
-    if graph.classname != "path_track" || graph.closed || *first_id != first.id {
-        return Err("Tracktrain First Stop Target must start an open path_track pair".into());
+    if graph.classname != "path_track" || graph.closed || graph.nodes.first() != Some(&first.id) {
+        return Err("Tracktrain First Stop Target must start an open path_track chain".into());
     }
-    let second_name =
-        unique_property(first, "target")?.ok_or("Set the first path_track’s Next Stop Target")?;
-    let second = context.named_entity(second_name, "Next Stop Target")?;
-    if second.id != *second_id
-        || unique_property(second, "target")?.is_some_and(|name| !name.is_empty())
-    {
-        return Err(
-            "Tracktrain preview requires one unambiguous link to a terminal path_track".into(),
-        );
-    }
-    for node in [first, second] {
-        for key in ["origin", "parentname", "parentattachment", "altpath"] {
+    let mut points = Vec::with_capacity(graph.nodes.len());
+    for id in graph.nodes {
+        let node = document
+            .entity(id)
+            .ok_or("Tracktrain path node is unavailable")?;
+        let name =
+            unique_property(node, "targetname")?.ok_or("Tracktrain path node needs a name")?;
+        if context.named_entity(name, "Path Track Name")?.id != id {
+            return Err("Tracktrain path node name resolves to a different entity".into());
+        }
+        for key in [
+            "classname",
+            "target",
+            "origin",
+            "parentname",
+            "parentattachment",
+            "altpath",
+        ] {
             unique_property(node, key)?;
         }
         if !evaluation.objects.contains(&ObjectId::Entity(node.id))
@@ -109,14 +133,23 @@ pub(super) fn resolve(
                 "Tracktrain path nodes must be visible with zero flags and no speed changes".into(),
             );
         }
+        points.push(origin(node)?);
     }
+    straight_segment(&points)?;
     let height = number(entity, "height", 0.0_f32)?;
     if !height.is_finite() {
         return Err("Tracktrain Height above track must be finite".into());
     }
     let lift = Vec3::new(0.0, 0.0, height);
-    let start = origin(first)? + lift;
-    let end = origin(second)? + lift;
+    for point in &mut points {
+        *point += lift;
+        if !point.is_finite() || point.as_dvec3().abs().max_element() > SOURCE_COORDINATE_LIMIT {
+            return Err(
+                "Tracktrain path leaves Source map coordinates at its authored height".into(),
+            );
+        }
+    }
+    let (start, end) = straight_segment(&points)?;
     let pivot = compiler::map::nodraw_brush_model_origin(game, entity)?.as_vec3();
     if pivot != start {
         return Err(

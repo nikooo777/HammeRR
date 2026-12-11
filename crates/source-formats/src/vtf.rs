@@ -5,7 +5,8 @@ use std::ops::Range;
 mod particle_sheet;
 
 pub use particle_sheet::{
-    PARTICLE_SHEET_SAMPLE_COUNT, ParticleSheet, ParticleStaticAtlas, SheetFramePair,
+    PARTICLE_SHEET_SAMPLE_COUNT, ParticleAnimatedAtlas, ParticleSheet, ParticleStaticAtlas,
+    SheetFramePair,
 };
 
 const SIGNATURE: &[u8; 4] = b"VTF\0";

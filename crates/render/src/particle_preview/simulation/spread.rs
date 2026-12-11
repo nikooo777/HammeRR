@@ -143,6 +143,7 @@ impl Spread {
             splash: None,
             spread: Some(spread),
             dust: None,
+            impact: None,
             bubble: None,
         })
     }

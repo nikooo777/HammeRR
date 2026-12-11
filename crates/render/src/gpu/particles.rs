@@ -104,7 +104,7 @@ pub(super) fn prepare<'a>(
                     (Some(material), Some(frames)) => card_vertices.extend(card_quad(
                         &quad,
                         frames,
-                        [material.add_self, material.overbright],
+                        [material.add_self, material.overbright, material.depth_scale],
                     )),
                     (None, None) => {
                         unlit_vertices.extend(oriented_quad(&quad, appearance.refract_amount));
@@ -168,7 +168,7 @@ fn oriented_quad(quad: &Quad, refract_amount: f32) -> [IconVertex; 6] {
     })
 }
 
-fn card_quad(quad: &Quad, frames: SheetFramePair, material_factors: [f32; 2]) -> [CardVertex; 6] {
+fn card_quad(quad: &Quad, frames: SheetFramePair, material_factors: [f32; 3]) -> [CardVertex; 6] {
     const UV_INDICES: [[usize; 2]; 4] = [[0, 1], [2, 1], [2, 3], [0, 3]];
     let [red, green, blue] = quad.color;
     [0, 1, 2, 0, 2, 3].map(|index| {

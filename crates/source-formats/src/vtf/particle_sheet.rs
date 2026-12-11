@@ -23,6 +23,11 @@ pub struct ParticleSheet {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct ParticleAnimatedAtlas {
+    sequences: Vec<(u8, ParticleSheet)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ParticleStaticAtlas {
     frames: Box<[[f32; 4]; MAX_SEQUENCES as usize]>,
     present: u64,
@@ -66,14 +71,14 @@ impl ParticleSheet {
     fn parse(data: &[u8], sequences: &[u8], length: u8) -> Result<Self, Error> {
         let mut frames = [[0.0; 4]; MAX_PREVIEW_FRAMES];
         let mut shared_records = None;
-        parse_sequences(data, sequences, length, |_, records, selected| {
+        parse_sequences(data, sequences, Some(length), |_, records, selected| {
             if shared_records.is_some_and(|shared| shared != records) {
                 return Err(Error::UnsupportedParticleSheet(
                     "requested sequences have different frame data",
                 ));
             }
             if shared_records.is_none() {
-                frames = selected;
+                frames = selected.frames;
                 shared_records = Some(records);
             }
             Ok(())
@@ -101,21 +106,49 @@ impl ParticleStaticAtlas {
 
     fn parse(data: &[u8], sequences: &[u8]) -> Result<Self, Error> {
         let mut frames = Box::new([[0.0; 4]; MAX_SEQUENCES as usize]);
-        let present = parse_sequences(data, sequences, 1, |sequence, _, selected| {
-            frames[sequence as usize] = selected[0];
+        let present = parse_sequences(data, sequences, Some(1), |sequence, _, selected| {
+            frames[sequence as usize] = selected.frames[0];
             Ok(())
         })?;
         Ok(Self { frames, present })
     }
 }
 
+impl ParticleAnimatedAtlas {
+    pub fn sequence(&self, sequence: u8) -> Option<&ParticleSheet> {
+        self.sequences
+            .binary_search_by_key(&sequence, |&(id, _)| id)
+            .ok()
+            .map(|index| &self.sequences[index].1)
+    }
+
+    pub fn retained_bytes(&self) -> usize {
+        self.sequences.capacity() * size_of::<(u8, ParticleSheet)>()
+    }
+
+    fn parse(data: &[u8], sequences: &[u8]) -> Result<Self, Error> {
+        let mut selected_sequences =
+            Vec::with_capacity(sequences.len().min(MAX_SEQUENCES as usize));
+        parse_sequences(data, sequences, None, |sequence, _, selected| {
+            selected_sequences.push((sequence as u8, selected));
+            Ok(())
+        })?;
+        selected_sequences.sort_unstable_by_key(|&(id, _)| id);
+        Ok(Self {
+            sequences: selected_sequences,
+        })
+    }
+}
+
 fn parse_sequences<'a>(
     mut data: &'a [u8],
     sequences: &[u8],
-    length: u8,
-    mut record_sequence: impl FnMut(u32, &'a [u8], [[f32; 4]; MAX_PREVIEW_FRAMES]) -> Result<(), Error>,
+    length: Option<u8>,
+    mut record_sequence: impl FnMut(u32, &'a [u8], ParticleSheet) -> Result<(), Error>,
 ) -> Result<u64, Error> {
-    if sequences.is_empty() || !(1..=MAX_PREVIEW_FRAMES).contains(&usize::from(length)) {
+    if sequences.is_empty()
+        || length.is_some_and(|value| !(1..=MAX_PREVIEW_FRAMES).contains(&usize::from(value)))
+    {
         return Err(Error::UnsupportedParticleSheet(
             "invalid requested sequence layout",
         ));
@@ -164,9 +197,16 @@ fn parse_sequences<'a>(
                 "sequence duration must be finite and positive",
             ));
         }
-        if selected && (clamp != 1 || count != usize::from(length)) {
+        if selected && clamp != 1 {
             return Err(Error::UnsupportedParticleSheet(
-                "requested sequences must clamp and match the expected frame count",
+                "requested sequences must clamp",
+            ));
+        }
+        if selected
+            && (count > MAX_PREVIEW_FRAMES || length.is_some_and(|n| count != usize::from(n)))
+        {
+            return Err(Error::UnsupportedParticleSheet(
+                "requested sequences exceed the preview frame count or disagree with the requested count",
             ));
         }
 
@@ -207,7 +247,14 @@ fn parse_sequences<'a>(
             ));
         }
         if selected {
-            record_sequence(sequence, records, frames)?;
+            record_sequence(
+                sequence,
+                records,
+                ParticleSheet {
+                    frames,
+                    length: count as u8,
+                },
+            )?;
         }
     }
     if !data.is_empty() {
@@ -236,6 +283,15 @@ impl Vtf {
     ) -> Result<Option<ParticleSheet>, Error> {
         self.particle_sheet_payload()?
             .map(|payload| ParticleSheet::parse(payload, sequences, frame_count))
+            .transpose()
+    }
+
+    pub fn particle_animated_atlas(
+        &self,
+        sequences: &[u8],
+    ) -> Result<Option<ParticleAnimatedAtlas>, Error> {
+        self.particle_sheet_payload()?
+            .map(|payload| ParticleAnimatedAtlas::parse(payload, sequences))
             .transpose()
     }
 

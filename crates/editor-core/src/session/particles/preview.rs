@@ -67,7 +67,7 @@ pub(crate) struct Target {
 struct Source {
     effect: String,
     origin: Vec3,
-    launch_up: Result<Vec3, String>,
+    launch_angles: Result<Vec3, String>,
     motion: Option<Motion>,
     control_points: Vec<ControlPoint>,
 }
@@ -192,7 +192,7 @@ fn require_rest_pose(entity: &Entity) -> Result<(), String> {
     Ok(())
 }
 
-fn launch_up(entity: &Entity) -> Result<Vec3, String> {
+fn launch_angles(entity: &Entity) -> Result<Vec3, String> {
     let alternate_key = entity.properties.iter().any(|(key, _)| {
         key.eq_ignore_ascii_case("angle")
             || key.split_once('#').is_some_and(|(base, _)| {
@@ -203,7 +203,7 @@ fn launch_up(entity: &Entity) -> Result<Vec3, String> {
         return Err("Particle launch direction requires one unambiguous angles property".into());
     }
     let Some(value) = entity.properties.get("angles") else {
-        return Ok(Vec3::Z);
+        return Ok(Vec3::ZERO);
     };
     const INVALID_ANGLES: &str = "Particle launch direction needs three finite native angles";
     let mut components = value.split_ascii_whitespace();
@@ -218,11 +218,13 @@ fn launch_up(entity: &Entity) -> Result<Vec3, String> {
     if components.next().is_some() {
         return Err(INVALID_ANGLES.into());
     }
-    Ok(
-        map_core::query::source_angle_basis(glam::DVec3::from_array(angles.map(f64::from)))
-            .z_axis
-            .as_vec3(),
-    )
+    Ok(Vec3::from_array(angles))
+}
+
+fn launch_up(angles: Vec3) -> Vec3 {
+    map_core::query::source_angle_basis(angles.as_dvec3())
+        .z_axis
+        .as_vec3()
 }
 
 fn control_point_bindings(entity: &Entity) -> Result<Vec<(&str, u8)>, String> {
@@ -312,7 +314,7 @@ fn control_point(
     }
     Ok(ControlPoint {
         position: origin.as_vec3(),
-        up: launch_up(target)?,
+        up: launch_up(launch_angles(target)?),
         motion,
         parent,
     })
@@ -416,7 +418,7 @@ fn source<'a>(
     Ok(Source {
         effect: effect.to_owned(),
         origin: origin.as_vec3(),
-        launch_up: launch_up(entity),
+        launch_angles: launch_angles(entity),
         motion,
         control_points,
     })
@@ -675,8 +677,13 @@ impl Session {
             let emitter = source.and_then(|source| {
                 self.particle_preview_asset(&source.effect)
                     .and_then(|asset| {
-                        let up = if asset.uses_launch_orientation() {
-                            source.launch_up?
+                        let up = if asset.requires_fixed_launch_basis() {
+                            if source.motion.is_some() || source.launch_angles? != Vec3::ZERO {
+                                return Err("This particle effect needs a fixed source with zero authored angles".into());
+                            }
+                            Vec3::Z
+                        } else if asset.uses_launch_orientation() {
+                            launch_up(source.launch_angles?)
                         } else {
                             Vec3::Z
                         };

@@ -8,7 +8,6 @@
 override viewport_near: f32;
 override source_depth_range: f32;
 
-const DEPTH_BLEND_SCALE: f32 = 50.0;
 const CLEAR_DEPTH_ALPHA: f32 = 1.0;
 const HDR_SKY_DEPTH_ALPHA: f32 = 65504.0;
 const ALPHA_BYTE_MAX: f32 = 255.0;
@@ -22,7 +21,7 @@ struct CardOut {
     @location(1) uv1: vec2<f32>,
     @location(2) @interpolate(flat) opacity: f32,
     @location(3) @interpolate(flat) blend: f32,
-    @location(4) @interpolate(flat) material_factors: vec2<f32>,
+    @location(4) @interpolate(flat) material_factors: vec3<f32>,
     @location(5) @interpolate(flat) tint: vec3<f32>,
 }
 
@@ -33,7 +32,7 @@ fn vs_main(
     @location(2) uv1: vec2<f32>,
     @location(3) opacity: f32,
     @location(4) blend: f32,
-    @location(5) material_factors: vec2<f32>,
+    @location(5) material_factors: vec3<f32>,
     @location(6) tint: f32,
     @location(7) color: vec4<f32>,
 ) -> CardOut {
@@ -109,11 +108,11 @@ fn fs_copy_depth(in: DepthCopyOut) -> @location(0) f32 {
     return mix(upper, lower, weight.y);
 }
 
-fn depth_fade(position: vec4<f32>) -> f32 {
+fn depth_fade(position: vec4<f32>, depth_scale: f32) -> f32 {
     let uv = particle_screen_copy_uv(position.xy);
     let scene = textureSampleLevel(scene_alpha, scene_alpha_sampler, uv, 0.0).r;
     let card = source_depth_alpha(1.0 / position.w);
-    let feather = abs(scene - card) * (source_depth_range / DEPTH_BLEND_SCALE);
+    let feather = abs(scene - card) * (source_depth_range / depth_scale);
     return saturate(max(smoothstep(0.75, 1.0, scene), feather));
 }
 
@@ -129,7 +128,7 @@ fn fs_main(in: CardOut) -> @location(0) vec4<f32> {
     let a = textureSample(atlas, atlas_sampler, in.uv0);
     let b = textureSample(atlas, atlas_sampler, in.uv1);
     let frame = mix(a, b, in.blend);
-    let opacity = in.opacity * depth_fade(in.position);
+    let opacity = in.opacity * depth_fade(in.position, in.material_factors.z);
 
     let add_self = in.material_factors.x;
     let overbright = in.material_factors.y;
@@ -144,7 +143,7 @@ fn fs_main(in: CardOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_additive(in: CardOut) -> @location(0) vec4<f32> {
     let sampled = textureSample(atlas, atlas_sampler, in.uv0);
-    let alpha = sampled.a * (in.opacity * depth_fade(in.position));
+    let alpha = sampled.a * (in.opacity * depth_fade(in.position, in.material_factors.z));
     if !passes_alpha_test(alpha) {
         discard;
     }

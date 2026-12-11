@@ -12,6 +12,7 @@ use super::{MovingTint, SampleError, SourcePoses};
 
 mod bubble;
 mod dust;
+mod impact;
 mod noise;
 mod splash;
 mod spread;
@@ -134,6 +135,7 @@ pub(crate) struct Simulation {
     spread: Option<spread::Spread>,
     dust: Option<dust::Dust>,
     bubble: Option<bubble::Bubble>,
+    impact: Option<impact::Impact>,
 }
 
 #[derive(Debug)]
@@ -303,9 +305,10 @@ impl Simulation {
         let is_spread = spread::Spread::matches(program);
         let puff = dust::Kind::classify(program);
         let is_bubble = bubble::Bubble::matches(program);
+        let is_impact = impact::Impact::matches(program);
         let sprite = match (splash, renderer.values.get("orientation_type")) {
             (None, Some(Int(0))) if is_spread => Some(SpriteProfile::Embers),
-            (None, Some(Int(0))) if puff.is_some() || is_bubble => None,
+            (None, Some(Int(0))) if puff.is_some() || is_bubble || is_impact => None,
             (None, Some(Int(0))) => Some(SpriteProfile::compile(program)?),
             (None, Some(Int(2))) | (Some(_), _) => None,
             _ => return Err("Particle preview has an unsupported sprite orientation".into()),
@@ -436,6 +439,15 @@ impl Simulation {
         }
         if is_bubble {
             return bubble::Bubble::compile(
+                program,
+                renderer,
+                material,
+                capacity,
+                max_draw_distance * max_draw_distance,
+            );
+        }
+        if is_impact {
+            return impact::Impact::compile(
                 program,
                 renderer,
                 material,
@@ -807,6 +819,7 @@ impl Simulation {
             spread: None,
             dust: None,
             bubble: None,
+            impact: None,
         })
     }
 
@@ -832,7 +845,7 @@ impl Simulation {
         self.max_draw_distance_squared
     }
 
-    pub(crate) fn sprite_card_animation(&self) -> Option<(u8, f32)> {
+    fn sprite_card_animation(&self) -> Option<(u8, f32)> {
         if let Some(splash::Splash::Vertical { animation_rate, .. }) = self.splash {
             return Some((0, animation_rate));
         }
@@ -840,7 +853,17 @@ impl Simulation {
         Some((animation.sequence, animation.rate))
     }
 
+    pub(super) fn sprite_card_animation_rate(&self) -> Option<f32> {
+        self.impact
+            .as_ref()
+            .map(impact::Impact::animation_rate)
+            .or_else(|| self.sprite_card_animation().map(|(_, rate)| rate))
+    }
+
     pub(super) fn sprite_card_sequences(&self) -> Option<RangeInclusive<u8>> {
+        if let Some(impact) = &self.impact {
+            return Some(impact.sequences());
+        }
         if let Some(dust) = &self.dust {
             return Some(dust.sequences());
         }
@@ -849,6 +872,9 @@ impl Simulation {
     }
 
     pub(super) fn sprite_card_kind(&self) -> Option<CardKind> {
+        if self.impact.is_some() {
+            return Some(CardKind::ImpactDroplet);
+        }
         match self.splash {
             Some(splash::Splash::Vertical { .. }) => return Some(CardKind::VerticalSplash),
             Some(splash::Splash::Droplets { .. }) => return Some(CardKind::Droplet),
@@ -921,6 +947,10 @@ impl Simulation {
                 .is_some_and(|fire| fire.local_z_speed.max > 0.0)
     }
 
+    pub(super) fn requires_fixed_launch_basis(&self) -> bool {
+        self.impact.is_some()
+    }
+
     pub(super) fn uses_lighting_tint(&self) -> bool {
         self.color.as_ref().is_some_and(|color| color.tint > 0.0)
     }
@@ -985,7 +1015,14 @@ impl Simulation {
         let particles = state
             .particles
             .into_iter()
-            .map(|particle| particle.sample)
+            .map(|particle| {
+                let mut sample = particle.sample;
+                if self.impact.is_some() {
+                    sample.offset =
+                        (Vec3::from_array(sample.offset) - poses.source.position).to_array();
+                }
+                sample
+            })
             .collect();
         Ok((
             particles,
@@ -997,6 +1034,9 @@ impl Simulation {
         state.time += dt;
         let scene_time = state.scene_step[1] + dt;
         state.scene_step = [scene_time - dt, scene_time];
+        if let Some(impact) = &self.impact {
+            return impact.step(self, state, dt).map_err(Into::into);
+        }
         self.emit(state, dt)?;
         if let Some(bubble) = &self.bubble {
             bubble.step(state, dt);

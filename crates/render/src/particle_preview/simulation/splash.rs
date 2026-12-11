@@ -170,6 +170,7 @@ impl Kind {
             splash: Some(initializers.profile),
             spread: None,
             dust: None,
+            impact: None,
             bubble: None,
         })
     }

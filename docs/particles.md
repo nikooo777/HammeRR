@@ -116,8 +116,8 @@ bounds use the authored pose.
 
 ## Follow a straight track
 
-1. Place two `path_track` points. Give both a **Name** and set the first
-   point's **Next Stop Target** to the second point's name.
+1. Place 2–64 `path_track` points on a straight line. Give each a **Name**
+   and set **Next Stop Target** in travel order. Leave it blank on the last point.
 2. Tie a nodraw brush to `func_tracktrain`. Set **Name**, **First Stop Target**
    and a positive **Initial Speed (units / second)**. Put the pivot at the
    first point plus **Height above track**.
@@ -125,7 +125,7 @@ bounds use the authored pose.
    **Change Velocity** to **Instantaneously** and **Manual Train Speed** to
    **Off**.
 4. Set the source or point's **Parent** to the train. Turn off **Tool textures**
-   and move **Particle time**. The train stops at the second point.
+   and move **Particle time**. The train stops at the last point.
 
 ## Use compiled light for particle tint
 
@@ -153,6 +153,9 @@ and after the source moves 32 units. Each particle keeps its birth tint. See
 - `fire_medium_burst` and `fire_small_02` use animated, camera-facing sprites. `fire_small_02` includes its `fire_small_flameouts` child. Fire fades near opaque surfaces and is hidden behind them. These effects require GPU support for reading scene depth.
 - `blood_impact_synth_01_dust` and `smoke_small_01b` use the original smoke
   atlas. They fade near the camera and opaque surfaces.
+- `blood_impact_green_01_droplets` and `blood_impact_green_02_droplets` use
+  animated and static sprites in one effect. Set **Pitch Yaw Roll (Y Z X)**
+  to `0 0 0` and keep the source fixed.
 - `burning_gib_01b` previews its pull toward the emitter and its position oscillation.
 - Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use the default far plane or set `farz` above 7 units. Underwater fog is unavailable.
 - Visible 2D and 3D skies use far depth for soft fading. Solid surfaces still occlude particles.

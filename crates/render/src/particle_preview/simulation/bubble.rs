@@ -258,6 +258,7 @@ impl Bubble {
             splash: None,
             spread: None,
             dust: None,
+            impact: None,
             bubble: Some(Self {
                 plane,
                 fade_in,

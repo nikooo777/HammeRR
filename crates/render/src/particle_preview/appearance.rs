@@ -1,7 +1,9 @@
 use source_formats::gamefs::{AssetOrigin, GameFs, asset_relative};
 use source_formats::keyvalues;
 use source_formats::vmt::{Material, texture_path};
-use source_formats::vtf::{ImageFormat, ParticleSheet, ParticleStaticAtlas, Vtf};
+use source_formats::vtf::{
+    ImageFormat, ParticleAnimatedAtlas, ParticleSheet, ParticleStaticAtlas, Vtf,
+};
 
 use crate::icons::Blend;
 use crate::materials::{MaterialInfo, validate_static_color_texture};
@@ -35,6 +37,7 @@ pub(super) enum CardKind {
     Ember,
     VerticalSplash,
     Droplet,
+    ImpactDroplet,
     Dust,
     Smoke,
 }
@@ -45,7 +48,15 @@ impl CardKind {
             Self::VerticalSplash => [0.675, 0.75, 0.85],
             Self::Dust => [0.4, 0.65, 20.0],
             Self::Smoke => [0.9, 1.3, 20.0],
+            Self::ImpactDroplet => [10.0, 20.0, 0.35],
             _ => [10.0, 20.0, 20.0],
+        }
+    }
+
+    fn depth_scale(self) -> f32 {
+        match self {
+            Self::ImpactDroplet => 8.0,
+            _ => 50.0,
         }
     }
 }
@@ -70,8 +81,10 @@ pub(crate) struct SpriteCard {
     pub(super) kind: CardKind,
     pub(crate) sheet: Option<ParticleSheet>,
     pub(super) static_atlas: Option<ParticleStaticAtlas>,
+    pub(super) animated_atlas: Option<ParticleAnimatedAtlas>,
     pub(crate) add_self: f32,
     pub(crate) overbright: f32,
+    pub(crate) depth_scale: f32,
 }
 
 #[derive(Debug)]
@@ -244,6 +257,13 @@ fn parse_material(
                 value == "1" && (REQUIRED_FLAGS.contains(&key.as_str()) || key == "$additive")
             }
             Some(CardKind::Droplet) => value == "1" && REQUIRED_FLAGS.contains(&key.as_str()),
+            Some(CardKind::ImpactDroplet) => {
+                value == "1" && REQUIRED_FLAGS.contains(&key.as_str())
+                    || matches!(
+                        key.as_str(),
+                        "$maxsize" | "$depthblendscale" | "$depthblend" | "$blendframes"
+                    )
+            }
             Some(CardKind::VerticalSplash) => matches!(
                 key.as_str(),
                 "$blendframes" | "$maxsize" | "$startfadesize" | "$endfadesize" | "$depthblend"
@@ -400,6 +420,9 @@ impl<'a> SpriteCardProfile<'a> {
                 (CardKind::Droplet, []) => {
                     ([128, 128], VTF_SRGB | VTF_EIGHT_BIT_ALPHA, 0, 0.0, 1.0)
                 }
+                (CardKind::ImpactDroplet, [_, ..]) => {
+                    ([1024, 1024], VTF_SRGB | VTF_EIGHT_BIT_ALPHA, 0, 0.0, 1.0)
+                }
                 (CardKind::Dust | CardKind::Smoke, [_, ..]) => {
                     ([1024, 256], VTF_EIGHT_BIT_ALPHA, 1, 0.0, 1.0)
                 }
@@ -435,6 +458,20 @@ impl<'a> SpriteCardProfile<'a> {
                         return Err("Ember SpriteCard requires explicit $additive 1".into());
                     }
                     return Ok(Blend::Additive);
+                }
+            }
+            CardKind::ImpactDroplet => {
+                if REQUIRED_FLAGS.iter().any(|key| material.get(key).is_none())
+                    || material
+                        .get("$depthblend")
+                        .is_some_and(|value| value != "1")
+                    || material
+                        .get("$blendframes")
+                        .is_some_and(|value| value != "1")
+                    || factor("$maxsize") != Some(size_limit)
+                    || factor("$depthblendscale") != Some(self.texture.kind.depth_scale())
+                {
+                    return Err("Impact droplet SpriteCard requires vertex color and alpha, translucency, frame and depth blending, $maxsize 0.35 and $depthblendscale 8".into());
                 }
             }
             CardKind::VerticalSplash => {
@@ -487,7 +524,17 @@ impl<'a> SpriteCardProfile<'a> {
                 "SpriteCard requires a {width}×{height} {encoding} texture with eight-bit alpha and repeat sampling"
             ));
         }
-        let (sheet, static_atlas) = match self.texture.kind {
+        let (sheet, static_atlas, animated_atlas) = match self.texture.kind {
+            CardKind::ImpactDroplet => (
+                None,
+                None,
+                Some(
+                    texture
+                        .particle_animated_atlas(self.texture.sequences)
+                        .map_err(|error| error.to_string())?
+                        .ok_or("Impact droplet SpriteCard requires a VTF particle sheet")?,
+                ),
+            ),
             CardKind::Dust | CardKind::Smoke => (
                 None,
                 Some(
@@ -496,6 +543,7 @@ impl<'a> SpriteCardProfile<'a> {
                         .map_err(|error| error.to_string())?
                         .ok_or("Smoke and dust SpriteCards require a VTF particle sheet")?,
                 ),
+                None,
             ),
             _ if self.frames != 0 => (
                 Some(
@@ -505,18 +553,21 @@ impl<'a> SpriteCardProfile<'a> {
                         .ok_or("SpriteCard requires a VTF particle sheet")?,
                 ),
                 None,
+                None,
             ),
             _ if texture.has_particle_sheet() => {
                 return Err("Static SpriteCard requires a VTF without a particle sheet".into());
             }
-            _ => (None, None),
+            _ => (None, None, None),
         };
         Ok(SpriteCard {
             kind: self.texture.kind,
             sheet,
             static_atlas,
+            animated_atlas,
             add_self: self.add_self,
             overbright: self.overbright,
+            depth_scale: self.texture.kind.depth_scale(),
         })
     }
 }

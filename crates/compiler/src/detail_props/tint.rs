@@ -12,14 +12,14 @@ pub fn validate_generated_detail_lighting_tint(raw: Option<&str>) -> Result<(), 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Tint {
     color: [u8; 3],
-    entry: [u8; 3],
+    dictionary: [u8; 3],
 }
 
 impl Default for Tint {
     fn default() -> Self {
         Self {
             color: [255; 3],
-            entry: [255; 3],
+            dictionary: [255; 3],
         }
     }
 }
@@ -52,9 +52,12 @@ impl Tint {
         Self::parse_key(raw, KEY)
     }
 
-    pub(super) fn with_entry(self, raw: Option<&str>) -> Result<Self, String> {
+    pub(super) fn with_dictionary_override(self, raw: Option<&str>) -> Result<Self, String> {
+        let Some(raw) = raw else {
+            return Ok(self);
+        };
         Ok(Self {
-            entry: Self::parse(raw)?.color,
+            dictionary: Self::parse(Some(raw))?.color,
             ..self
         })
     }
@@ -85,17 +88,19 @@ impl Tint {
     }
 
     fn single_color(self) -> Option<[u8; 3]> {
-        if self.entry == [255; 3] {
+        if self.dictionary == [255; 3] {
             Some(self.color)
         } else if self.color == [255; 3] {
-            Some(self.entry)
+            Some(self.dictionary)
         } else {
             None
         }
     }
 
     fn product(self) -> [u32; 3] {
-        std::array::from_fn(|index| u32::from(self.color[index]) * u32::from(self.entry[index]))
+        std::array::from_fn(|index| {
+            u32::from(self.color[index]) * u32::from(self.dictionary[index])
+        })
     }
 
     pub(crate) fn fullbright(self) -> Result<RgbExp32, String> {

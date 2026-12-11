@@ -8,7 +8,9 @@ use std::{
 
 use glam::{DQuat, DVec3, EulerRot, Vec3};
 use source_formats::{
-    bsp::{DetailProp, DetailPropLighting, DetailProps, DetailSprite, RgbExp32},
+    bsp::{
+        AuthoredLightStyles, DetailProp, DetailPropLighting, DetailProps, DetailSprite, RgbExp32,
+    },
     gamefs::GameFs,
 };
 
@@ -18,11 +20,15 @@ use crate::{
     scene::{Batch, LineVertex, Vertex},
 };
 
+mod sway;
+pub use sway::SwaySettings;
+
 pub const MAX_VERTICES: usize = 262_144;
 pub const MAX_INDICES: usize = 786_432;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const FULL_BILLBOARD_TAG: f32 = -2.5;
 const VERTICAL_BILLBOARD_TAG: f32 = -3.5;
+const CARD_WIRE_EDGES: [(usize, usize); 4] = [(0, 1), (1, 2), (2, 3), (3, 0)];
 pub const BAKED_LIGHTING_RECEIVER: u32 = 2;
 pub const BAKED_RADIANCE_RECEIVER: u32 = 3;
 pub const LIGHTING_RECEIVER_KIND_BITS: u32 = 4;
@@ -341,12 +347,40 @@ pub struct StyleGain {
     pub gain: f64,
 }
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct MapStartStyles {
+    style_time_seconds: f64,
+    #[serde(skip)]
+    gains: Box<[f32; 64]>,
+}
+
+impl MapStartStyles {
+    pub fn new(patterns: &AuthoredLightStyles, seconds: f64) -> Result<Self, String> {
+        if !seconds.is_finite() || seconds < 0.0 {
+            return Err("Map-start detail style time must be finite and nonnegative".into());
+        }
+        let gains = patterns
+            .gains_at(seconds as f32)
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            style_time_seconds: seconds,
+            gains: Box::new(gains),
+        })
+    }
+
+    pub fn time_seconds(&self) -> f64 {
+        self.style_time_seconds
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, serde::Serialize)]
 pub struct LightingSettings {
     pub mode: Lighting,
     pub channel: crate::LightingChannel,
     pub exposure_ev: f64,
     pub style_gains: Vec<StyleGain>,
+    #[serde(flatten)]
+    pub map_start_styles: Option<MapStartStyles>,
 }
 
 impl LightingSettings {
@@ -358,6 +392,9 @@ impl LightingSettings {
         }
         if self.style_gains.len() > 63 {
             return Err("Compiled detail preview accepts at most 63 style gains".into());
+        }
+        if self.map_start_styles.is_some() && !self.style_gains.is_empty() {
+            return Err("Map-start detail styles cannot use manual gains".into());
         }
         let mut seen = [false; 64];
         for entry in &self.style_gains {
@@ -376,14 +413,22 @@ impl LightingSettings {
         if self.mode != Lighting::BakedRadiance
             && (self.channel != crate::LightingChannel::Ldr
                 || self.exposure_ev != 0.0
-                || !self.style_gains.is_empty())
+                || !self.style_gains.is_empty()
+                || self.map_start_styles.is_some())
         {
-            return Err("Channel, exposure and style gains require Baked radiance".into());
+            return Err("Channel, exposure and style options require Baked radiance".into());
         }
         Ok(())
     }
 
     pub fn gain(&self, style: u8) -> f64 {
+        if let Some(styles) = &self.map_start_styles {
+            return styles
+                .gains
+                .get(usize::from(style))
+                .copied()
+                .map_or(0.0, f64::from);
+        }
         if style == 0 {
             return 1.0;
         }
@@ -508,6 +553,9 @@ impl BakedLighting {
         settings: &LightingSettings,
     ) -> Result<[f64; 3], String> {
         let mut color = self.static_lighting(prop, settings.channel)?.linear;
+        if settings.map_start_styles.is_some() {
+            color = color.map(|value| value * settings.gain(0));
+        }
         for entry in self.extras(prop, settings.channel)? {
             if entry.style == 0 {
                 continue;
@@ -637,6 +685,85 @@ impl Part {
     }
 }
 
+const NATIVE_DETAIL_DISTANCE: f32 = 1200.0;
+const NATIVE_DETAIL_FADE_WIDTH: f32 = 400.0;
+
+#[derive(Debug, Clone, Copy)]
+pub struct DistanceFade {
+    cutoff_squared: f32,
+    start_squared: f32,
+}
+
+impl Default for DistanceFade {
+    fn default() -> Self {
+        let start = NATIVE_DETAIL_DISTANCE - NATIVE_DETAIL_FADE_WIDTH;
+        Self {
+            cutoff_squared: NATIVE_DETAIL_DISTANCE * NATIVE_DETAIL_DISTANCE,
+            start_squared: start * start,
+        }
+    }
+}
+
+impl DistanceFade {
+    pub(crate) fn opacity(self, placement: FadePlacement, eye: Vec3, forward: Vec3) -> u8 {
+        let delta = placement.origin - eye;
+        let [x, y, z] = delta.to_array();
+        let distance_squared = (x * x + y * y) + z * z;
+        if !distance_squared.is_finite() || distance_squared >= self.cutoff_squared {
+            return 0;
+        }
+        if placement.fast_sprite {
+            let depth = (x * forward.x + y * forward.y) + z * forward.z;
+            if depth.is_sign_negative() {
+                return 0;
+            }
+        }
+        if distance_squared <= self.start_squared {
+            return u8::MAX;
+        }
+        let span = self.cutoff_squared - self.start_squared;
+        if placement.fast_sprite {
+            let fade = ((distance_squared - self.start_squared) * span.recip()).clamp(0.0, 1.0);
+            ((1.0 - fade) * f32::from(u8::MAX)).round_ties_even() as u8
+        } else {
+            ((self.cutoff_squared - distance_squared) * (f32::from(u8::MAX) / span)) as u8
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FadePlacement {
+    pub(crate) origin: Vec3,
+    fast_sprite: bool,
+}
+
+impl FadePlacement {
+    fn new(prop: &DetailProp) -> Self {
+        Self {
+            origin: Vec3::from_array(prop.origin),
+            fast_sprite: prop.kind == 1
+                && prop.orientation == 2
+                && prop.light_style_count == 0
+                && prop.sway == 0
+                && prop.shape_angle == 0
+                && prop.shape_size == 0,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct FadeDraws {
+    pub(crate) fade: DistanceFade,
+    pub(crate) first_batch: usize,
+    pub(crate) placements: Vec<FadePlacement>,
+}
+
+struct FadedBatches {
+    indices: Vec<u32>,
+    batches: Vec<Batch>,
+    placements: Vec<FadePlacement>,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Billboard {
     pub origin: [f32; 3],
@@ -729,6 +856,11 @@ impl Billboard {
     }
 }
 
+fn authored_card_rotation(angles: [f32; 3]) -> DQuat {
+    let radians = DVec3::from_array(angles.map(f64::from)).map(f64::to_radians);
+    DQuat::from_euler(EulerRot::ZYX, radians.y, radians.x, radians.z)
+}
+
 pub fn rest_quads(prop: &DetailProp, sprite: DetailSprite) -> Result<Vec<[DVec3; 4]>, String> {
     if [
         sprite.upper_left,
@@ -751,8 +883,7 @@ pub fn rest_quads(prop: &DetailProp, sprite: DetailSprite) -> Result<Vec<[DVec3;
         return Err("Unsupported compiled detail card geometry".into());
     }
     let origin = DVec3::from_array(prop.origin.map(f64::from));
-    let radians = DVec3::from_array(prop.angles.map(f64::from)).map(f64::to_radians);
-    let rotation = DQuat::from_euler(EulerRot::ZYX, radians.y, radians.x, radians.z);
+    let rotation = authored_card_rotation(prop.angles);
     let width = f64::from(sprite.lower_right[0]) - f64::from(sprite.upper_left[0]);
     let height = f64::from(sprite.lower_right[1]) - f64::from(sprite.upper_left[1]);
     let mut quads = Vec::with_capacity(4);
@@ -991,7 +1122,7 @@ impl SceneMesh {
             }
             self.indices
                 .extend([0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0].map(|index| first + index));
-            for (a, b) in [(0, 1), (1, 2), (2, 3), (3, 0)] {
+            for (a, b) in CARD_WIRE_EDGES {
                 self.wire_lines.extend([a, b].map(|index| LineVertex {
                     position: quad[index].as_vec3().to_array(),
                     color: [90, 125, 150, 255],
@@ -1109,6 +1240,9 @@ impl SceneMesh {
             + self.wire_lines.capacity() * size_of::<LineVertex>()
             + self.detail_billboards.capacity() * size_of::<Billboard>()
             + self.detail_parts.capacity() * size_of::<Part>()
+            + self.compiled_detail_fade.as_ref().map_or(0, |fade| {
+                fade.placements.capacity() * size_of::<FadePlacement>()
+            })
     }
 
     pub fn compiled_detail_hdr_retained_bytes(&self) -> Result<usize, String> {
@@ -1252,7 +1386,7 @@ impl SceneMesh {
         let included = region
             .map(|region| details.compiled_detail_included(|part| part.intersects(region)))
             .transpose()?;
-        self.append_compiled_details_included(details, included)
+        self.append_compiled_details_included(details, included, None)
     }
 
     pub fn append_compiled_details_filtered(
@@ -1261,7 +1395,87 @@ impl SceneMesh {
         include: impl FnMut(&Part) -> bool,
     ) -> Result<(), String> {
         let included = details.compiled_detail_included(include)?;
-        self.append_compiled_details_included(details, Some(included))
+        self.append_compiled_details_included(details, Some(included), None)
+    }
+
+    pub fn append_compiled_details_faded(
+        &mut self,
+        details: &Self,
+        records: &DetailProps,
+        fade: DistanceFade,
+        include: impl FnMut(&Part) -> bool,
+    ) -> Result<(), String> {
+        let included = details.compiled_detail_included(include)?;
+        self.append_compiled_details_included(details, Some(included), Some((records, fade)))
+    }
+
+    pub fn validate_compiled_detail_fade(&self, records: &DetailProps) -> Result<(), String> {
+        self.validate_compiled_detail_layout()?;
+        self.compiled_detail_fade_batches(records, None).map(drop)
+    }
+
+    fn compiled_detail_fade_batches(
+        &self,
+        records: &DetailProps,
+        included: Option<&[bool]>,
+    ) -> Result<FadedBatches, String> {
+        if records.props.len() != self.detail_parts.len()
+            || records
+                .props
+                .iter()
+                .any(|prop| prop.kind > 3 || !Vec3::from_array(prop.origin).is_finite())
+        {
+            return Err("Compiled detail fading needs complete finite native placements".into());
+        }
+        self.check_compiled_detail_capacity(0, 0)?;
+        let mut faded = FadedBatches {
+            indices: Vec::new(),
+            batches: Vec::new(),
+            placements: Vec::new(),
+        };
+        let allocation_error = "Compiled detail fade draw allocation failed";
+        faded
+            .indices
+            .try_reserve_exact(self.indices.len())
+            .map_err(|_| allocation_error)?;
+        for batch in &self.batches {
+            let mut previous_part = None;
+            let range =
+                batch.first_index as usize..(batch.first_index + batch.index_count) as usize;
+            for triangle in self.indices[range].as_chunks::<3>().0 {
+                let part_index = self
+                    .detail_parts
+                    .partition_point(|part| part.vertices.end <= triangle[0] as usize);
+                if included.is_some_and(|included| !included[part_index]) {
+                    continue;
+                }
+                if self.indices.len() - faded.indices.len() < triangle.len() {
+                    return Err(
+                        "Compiled detail fade batches exceed the retained index count".into(),
+                    );
+                }
+                if previous_part != Some(part_index) {
+                    faded.batches.try_reserve(1).map_err(|_| allocation_error)?;
+                    faded
+                        .placements
+                        .try_reserve(1)
+                        .map_err(|_| allocation_error)?;
+                    faded.batches.push(Batch {
+                        first_index: faded.indices.len() as u32,
+                        index_count: 0,
+                        ..*batch
+                    });
+                    let ordinal = self.detail_parts[part_index].ordinal;
+                    faded
+                        .placements
+                        .push(FadePlacement::new(&records.props[ordinal]));
+                    previous_part = Some(part_index);
+                }
+                faded.indices.extend_from_slice(triangle);
+                faded.batches.last_mut().unwrap().index_count += 3;
+            }
+        }
+        Ok(faded)
     }
 
     fn compiled_detail_included(
@@ -1280,32 +1494,43 @@ impl SceneMesh {
         &mut self,
         details: &Self,
         included: Option<Vec<bool>>,
+        fade: Option<(&DetailProps, DistanceFade)>,
     ) -> Result<(), String> {
         details.validate_compiled_detail_layout()?;
         if self.compiled_detail_hdr.is_some()
             || !self.compiled_detail_hdr_ordinals.is_empty()
             || self.compiled_detail_hdr_draw_issue.is_some()
+            || self.compiled_detail_fade.is_some()
         {
-            return Err("Compiled detail radiance was already appended to the shared scene".into());
+            return Err("Compiled details were already appended to the shared scene".into());
         }
         let mut allowed_vertices = Vec::new();
         if let Some(included) = &included {
             if included.len() != details.detail_parts.len() {
                 return Err("Compiled detail spatial filter omits native records".into());
             }
-            allowed_vertices
-                .try_reserve_exact(details.vertices.len())
-                .map_err(|_| "Compiled detail filter allocation failed")?;
-            allowed_vertices.resize(details.vertices.len(), false);
-            for (part, enabled) in details.detail_parts.iter().zip(included) {
-                if *enabled {
-                    allowed_vertices[part.vertices.clone()].fill(true);
+            if fade.is_none() {
+                allowed_vertices
+                    .try_reserve_exact(details.vertices.len())
+                    .map_err(|_| "Compiled detail filter allocation failed")?;
+                allowed_vertices.resize(details.vertices.len(), false);
+                for (part, enabled) in details.detail_parts.iter().zip(included) {
+                    if *enabled {
+                        allowed_vertices[part.vertices.clone()].fill(true);
+                    }
                 }
             }
             if !included.iter().any(|enabled| *enabled) {
                 return Ok(());
             }
         }
+        let faded = fade
+            .map(|(records, fade)| {
+                details
+                    .compiled_detail_fade_batches(records, included.as_deref())
+                    .map(|batches| (fade, batches))
+            })
+            .transpose()?;
         for (existing, extra) in [
             (self.vertices.len(), details.vertices.len()),
             (self.indices.len(), details.indices.len()),
@@ -1325,7 +1550,11 @@ impl SceneMesh {
             .try_reserve_exact(details.indices.len())
             .map_err(|_| "Compiled detail index allocation failed")?;
         self.batches
-            .try_reserve_exact(details.batches.len())
+            .try_reserve_exact(
+                faded
+                    .as_ref()
+                    .map_or(details.batches.len(), |(_, faded)| faded.batches.len()),
+            )
             .map_err(|_| "Compiled detail batch allocation failed")?;
         self.wire_lines
             .try_reserve_exact(details.wire_lines.len())
@@ -1366,7 +1595,21 @@ impl SceneMesh {
         }
         let first_vertex = self.vertices.len() as u32;
         self.vertices.extend_from_slice(&details.vertices);
-        if let Some(included) = included {
+        if let Some((fade, faded)) = faded {
+            let first_index = self.indices.len() as u32;
+            self.indices
+                .extend(faded.indices.into_iter().map(|index| first_vertex + index));
+            self.compiled_detail_fade = Some(FadeDraws {
+                fade,
+                first_batch: self.batches.len(),
+                placements: faded.placements,
+            });
+            self.batches
+                .extend(faded.batches.into_iter().map(|batch| Batch {
+                    first_index: first_index + batch.first_index,
+                    ..batch
+                }));
+        } else if included.is_some() {
             for batch in &details.batches {
                 let first_index = self.indices.len() as u32;
                 let range =
@@ -1389,6 +1632,17 @@ impl SceneMesh {
                     });
                 }
             }
+        } else {
+            let first_index = self.indices.len() as u32;
+            self.indices
+                .extend(details.indices.iter().map(|index| first_vertex + index));
+            self.batches
+                .extend(details.batches.iter().map(|batch| Batch {
+                    first_index: first_index + batch.first_index,
+                    ..*batch
+                }));
+        }
+        if let Some(included) = included {
             for (part, enabled) in details.detail_parts.iter().zip(included) {
                 if !enabled {
                     continue;
@@ -1401,14 +1655,6 @@ impl SceneMesh {
                 self.maxs = self.maxs.max(part.bounds[1].as_vec3());
             }
         } else {
-            let first_index = self.indices.len() as u32;
-            self.indices
-                .extend(details.indices.iter().map(|index| first_vertex + index));
-            self.batches
-                .extend(details.batches.iter().map(|batch| Batch {
-                    first_index: first_index + batch.first_index,
-                    ..*batch
-                }));
             self.wire_lines.extend_from_slice(&details.wire_lines);
             self.detail_billboards
                 .extend_from_slice(&details.detail_billboards);

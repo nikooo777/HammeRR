@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use render::LightingChannel;
-use render::compiled_details::{Lighting, LightingSettings, StyleGain};
+use render::compiled_details::{Lighting, LightingSettings, StyleGain, SwaySettings};
 use serde_json::Value;
 use slint::ComponentHandle;
 
@@ -34,6 +34,7 @@ enum Action {
     Page(i32),
     Lighting(i32),
     ApplyLighting,
+    ApplyAppearance,
     Style(i32),
 }
 
@@ -62,19 +63,38 @@ fn read_lighting(value: &Value) -> Result<LightingSettings, String> {
             .ok_or("Missing detail exposure")?,
         style_gains: serde_json::from_value(value["style_gains"].clone())
             .map_err(|error| format!("Invalid detail style settings: {error}"))?,
+        ..Default::default()
     })
 }
 
-fn show_lighting(window: &CompiledDetailsWindow, settings: &LightingSettings) {
+fn show_lighting(
+    window: &CompiledDetailsWindow,
+    settings: &LightingSettings,
+    style_time_seconds: Option<f64>,
+) {
     window.set_lighting_index(mode_index(settings.mode));
     window.set_lighting_channel_index(i32::from(settings.channel == LightingChannel::Hdr));
     window.set_exposure_ev(settings.exposure_ev as f32);
+    window.set_style_mode_index(i32::from(style_time_seconds.is_some()));
+    window.set_style_time(style_time_seconds.unwrap_or_default().to_string().into());
 }
 
 fn show_exposure_context(window: &CompiledDetailsWindow, session: &Session) {
     let (enabled, context) = crate::ui::scene_exposure_context(session);
     window.set_legacy_exposure_enabled(enabled);
     window.set_exposure_context(context.into());
+}
+
+fn show_appearance(window: &CompiledDetailsWindow, value: &Value) {
+    window.set_distance_fade(value["distance_fade"] == true);
+    window.set_sway_time(value["sway_time_seconds"].to_string().into());
+    window.set_sway_amplitude(value["sway_amplitude"].to_string().into());
+    window.set_appearance_status(
+        value["distance_fade_unavailable_reason"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    );
 }
 
 fn show_style(window: &CompiledDetailsWindow, state: &State) {
@@ -116,7 +136,7 @@ fn chosen_lighting(
     window: &CompiledDetailsWindow,
     state: &mut State,
     index: i32,
-) -> Result<LightingSettings, String> {
+) -> Result<(LightingSettings, Option<f64>), String> {
     let mode = match index {
         0 => Lighting::EditorShading,
         1 => Lighting::BakedLdr,
@@ -124,27 +144,48 @@ fn chosen_lighting(
         _ => return Err("Unknown compiled detail lighting mode".into()),
     };
     if mode != Lighting::BakedRadiance {
-        return Ok(LightingSettings {
-            mode,
-            ..Default::default()
-        });
+        return Ok((
+            LightingSettings {
+                mode,
+                ..Default::default()
+            },
+            None,
+        ));
     }
     let channel = match window.get_lighting_channel_index() {
         0 => LightingChannel::Ldr,
         1 => LightingChannel::Hdr,
         _ => return Err("Unknown compiled detail lighting channel".into()),
     };
-    keep_style_gain(window, state);
-    Ok(LightingSettings {
-        mode,
-        channel,
-        exposure_ev: if window.get_exposure_ev() == state.lighting.exposure_ev as f32 {
-            state.lighting.exposure_ev
-        } else {
-            f64::from(window.get_exposure_ev())
+    let (style_gains, style_time_seconds) = match window.get_style_mode_index() {
+        0 => {
+            keep_style_gain(window, state);
+            (state.lighting.style_gains.clone(), None)
+        }
+        1 => {
+            let seconds = window
+                .get_style_time()
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| "Map-start detail style time must be entered in seconds")?;
+            (Vec::new(), Some(seconds))
+        }
+        _ => return Err("Unknown compiled detail style mode".into()),
+    };
+    Ok((
+        LightingSettings {
+            mode,
+            channel,
+            exposure_ev: if window.get_exposure_ev() == state.lighting.exposure_ev as f32 {
+                state.lighting.exposure_ev
+            } else {
+                f64::from(window.get_exposure_ev())
+            },
+            style_gains,
+            ..Default::default()
         },
-        style_gains: state.lighting.style_gains.clone(),
-    })
+        style_time_seconds,
+    ))
 }
 
 fn static_source_label(source: &str) -> &'static str {
@@ -179,8 +220,10 @@ fn lighting_text(lighting: &Value) -> String {
     ));
     if contribution["style_zero"].is_object() {
         text.push_str(&format!(
-            "\n    stored style 0 RGBExp32 {} exponent {} · editor weight 1",
-            contribution["style_zero"]["rgb"], contribution["style_zero"]["exponent"]
+            "\n    stored style 0 RGBExp32 {} exponent {} · weight {}",
+            contribution["style_zero"]["rgb"],
+            contribution["style_zero"]["exponent"],
+            contribution["style_zero"]["weight"]
         ));
     }
     if !lighting["exposed_linear"].is_null() {
@@ -236,7 +279,9 @@ fn present(
         ))
         .into(),
     );
-    show_lighting(window, &state.lighting);
+    let style_time_seconds = report["lighting"]["style_time_seconds"].as_f64();
+    show_lighting(window, &state.lighting, style_time_seconds);
+    show_appearance(window, &report["appearance"]);
     show_style(window, state);
     let lighting_state = if report["lighting"]["baked_ldr_available"].is_null() {
         "Prepare details to inspect lighting".to_owned()
@@ -252,8 +297,13 @@ fn present(
                 .map(str::to_owned)
                 .unwrap_or_else(|| {
                     format!(
-                        "{} static colours + manual styles · stored style 0 at editor unity",
-                        state.lighting.channel.name().to_ascii_uppercase()
+                        "{} · {}",
+                        state.lighting.channel.name().to_ascii_uppercase(),
+                        if style_time_seconds.is_some() {
+                            "Map-start styles"
+                        } else {
+                            "Manual gains"
+                        }
                     )
                 }),
         }
@@ -411,14 +461,34 @@ fn perform(
                 Action::Lighting(index) => index,
                 _ => window.get_lighting_index(),
             };
-            let settings = chosen_lighting(window, &mut state.borrow_mut(), index)?;
+            let (settings, style_time_seconds) =
+                chosen_lighting(window, &mut state.borrow_mut(), index)?;
             session.set_compiled_details_lighting_options(
                 Actor::User,
                 token.ok_or("Prepare compiled details first")?,
                 settings,
+                style_time_seconds,
             )?;
         }
         Action::Style(_) => unreachable!(),
+        Action::ApplyAppearance => {
+            let time = window
+                .get_sway_time()
+                .trim()
+                .parse()
+                .map_err(|_| "Enter a sway time in seconds")?;
+            let amplitude = window
+                .get_sway_amplitude()
+                .trim()
+                .parse()
+                .map_err(|_| "Enter a sway amplitude in units")?;
+            session.set_compiled_detail_appearance(
+                Actor::User,
+                token.ok_or("Prepare compiled details first")?,
+                window.get_distance_fade(),
+                SwaySettings { time, amplitude },
+            )?;
+        }
         Action::Prepare | Action::Inspect => {}
     }
     let offset = state.borrow().offset;
@@ -506,6 +576,8 @@ pub(super) fn bind(
     window.on_choose_style(handler(&window, access, &state, Action::Style));
     let callback = handler(&window, access, &state, |_| Action::ApplyLighting);
     window.on_apply_lighting(move || callback(0));
+    let callback = handler(&window, access, &state, |_| Action::ApplyAppearance);
+    window.on_apply_appearance(move || callback(0));
     let callback = handler(&window, access, &state, |_| Action::Inspect);
     window.on_refresh_inspection(move || callback(0));
     window.on_page_records(handler(&window, access, &state, Action::Page));
@@ -543,7 +615,11 @@ impl Form {
                 return;
             }
         };
-        show_lighting(&self.window, &settings);
+        show_lighting(
+            &self.window,
+            &settings,
+            observation["lighting_options"]["style_time_seconds"].as_f64(),
+        );
         {
             let mut state = self.state.borrow_mut();
             state.lighting = settings;

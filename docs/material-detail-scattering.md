@@ -16,11 +16,22 @@ Generate noncolliding detail models and sprites from exposed ground materials.
 The absent dictionary path uses `detail.vbsp`.
 A declared type must exist exactly once in that dictionary.
 
+## Edit a mounted dictionary
+
+1. Set **Detail.vbsp file** in **World settings…**. Click **Apply properties**.
+2. Open **World settings… → Edit applied detail dictionary…**.
+3. Edit the text and click **Save dictionary**. Compile again to use the changes.
+
+Save replaces the mounted file. Other maps can use the same file. Map Undo
+cannot restore it. VPK and packaged dictionaries open read-only.
+
 ## Dictionary structure
 
 A named type contains `density` and groups. Groups contain `alpha` and weighted entries.
 Model entries specify `model`; sprite entries use the [detail atlas fields](detail-sprites.md).
 Model details require static-prop models with supported `UnlitGeneric` materials.
+For a fixed plain card, `spritesize` anchors can extend outside 0–1. For
+example, `0.5 -0.5 20 40` places the lower edge 20 units above the origin.
 
 ## Terrain blends
 
@@ -37,11 +48,12 @@ Geometry, source materials and authored blend rows remain unchanged by compilati
 If the field is absent, enter `_generated_detail_lighting_tint` in **Custom property key**,
 enter the triple in **Value**, then click **Stage value** before applying.
 
-White (`255 255 255`) preserves baked lighting; 128 approximately halves a
-linear channel. The tint applies to generated models, cards and shapes and
-multiplies any dictionary-entry `_detail_lighting_tint`. Explicit detail
-entities retain their own tint. Use **Remove override**, then **Apply properties**,
-to restore the default white tint.
+White (`255 255 255`) preserves baked lighting. A value of 128 approximately
+halves a linear channel. The world tint multiplies the closest
+`_detail_lighting_tint` in the dictionary. Set it on the root, type, alpha group
+or entry. White clears the inherited dictionary tint at that level. Explicit
+detail entities keep their own tint. Use **Remove override** and **Apply properties**
+to restore the default world tint.
 
 ## Capture details in reflections
 
@@ -60,6 +72,8 @@ changed consumed assets stop publication.
 - Generation runs during compilation. The editor can show final placements and static baked styles. Runtime motion, style animation and native appearance require the game.
 - Hidden geometry is excluded. Placement and output use bounded deterministic sampling.
 - Missing types, malformed dictionaries, unsupported assets or exceeded budgets fail explicitly.
+- The dictionary editor accepts up to 2 MiB of UTF-8. Save checks the file's
+  structure and source. Compile checks the used types and referenced assets.
 - Changes to consumed dictionaries, models, materials or sprite atlases require a new build.
 - A mounted HL2 material can name a detail type absent from the CS:S dictionary; inspect and correct that mismatch.
 - Dual-channel builds keep separate static LDR and HDR lighting.

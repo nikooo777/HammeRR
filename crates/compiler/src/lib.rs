@@ -68,7 +68,9 @@ pub use cubemap_assets::{
     read_generated_cubemaps, rebase_generated_cubemaps, verify_generated_cubemaps,
 };
 pub use detail_props::{
-    GENERATED_DETAIL_LIGHTING_TINT_KEY, validate_generated_detail_lighting_tint,
+    GENERATED_DETAIL_LIGHTING_TINT_KEY, MAX_GENERATED_DETAIL_DICTIONARY_BYTES,
+    generated_detail_dictionary_path, parse_generated_detail_dictionary,
+    validate_generated_detail_lighting_tint,
 };
 pub use lighting::emission::{
     MATERIAL_EMISSION_EXACT_VISIBILITY_KEY, MATERIAL_EMISSION_FILE_KEY,

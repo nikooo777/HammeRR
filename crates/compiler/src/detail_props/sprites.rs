@@ -70,14 +70,14 @@ impl Definition {
         let mut lower_right = [10.0, 0.0];
         if let Some(raw) = value(nodes, "spritesize")? {
             let [anchor_x, anchor_y, width, height] = vector::<4>(raw, "spritesize")?;
-            if !(0.0..=1.0).contains(&anchor_x)
-                || !(0.0..=1.0).contains(&anchor_y)
-                || width <= 0.0
-                || height <= 0.0
+            if width <= 0.0 || height <= 0.0 {
+                return Err("Detail spritesize requires positive width and height".into());
+            }
+            if (orientation != 0 || shape.is_some())
+                && (!(0.0..=1.0).contains(&anchor_x) || !(0.0..=1.0).contains(&anchor_y))
             {
                 return Err(
-                    "Detail spritesize requires anchors within 0–1 and positive width and height"
-                        .into(),
+                    "Detail spritesize anchors outside 0–1 require a fixed plain card".into(),
                 );
             }
             upper_left = [-width * anchor_x, height - height * anchor_y];

@@ -500,6 +500,7 @@ struct DrawBatch {
     helper: bool,
     sky: bool,
     sky3d_eligible: bool,
+    opacity: u8,
 }
 
 fn surface_shading_material(info: &MaterialInfo, editor: bool) -> bool {
@@ -525,6 +526,62 @@ fn sort_back_to_front<T>(draws: &mut [T], camera: &Camera, center: impl Fn(&T) -
     draws.sort_by(|a, b| depth(b).total_cmp(&depth(a)));
 }
 
+struct DetailFadeDraw {
+    draw: DrawBatch,
+    placement: crate::compiled_details::FadePlacement,
+    translucent: bool,
+}
+
+struct SurfaceBatches<'a> {
+    opaque_details: Vec<DrawBatch>,
+    translucent: std::borrow::Cow<'a, [DrawBatch]>,
+}
+
+fn surface_batches<'a>(
+    scene: &'a GpuScene,
+    camera: &Camera,
+    options: &ViewOptions,
+) -> Result<SurfaceBatches<'a>, String> {
+    let Some((fade, draws)) = &scene.compiled_detail_fade else {
+        return Ok(SurfaceBatches {
+            opaque_details: Vec::new(),
+            translucent: translucent_order(&scene.translucent, camera),
+        });
+    };
+    let active = options.surface == SurfaceView::Textured
+        && camera.projection == crate::Projection::Perspective;
+    let allocation_error = "Compiled detail frame draw allocation failed";
+    let mut opaque_details = Vec::new();
+    let mut translucent = Vec::new();
+    translucent
+        .try_reserve_exact(scene.translucent.len())
+        .map_err(|_| allocation_error)?;
+    translucent.extend_from_slice(&scene.translucent);
+    let forward = camera.forward();
+    for detail in draws {
+        let mut draw = detail.draw;
+        if active {
+            draw.opacity = fade.opacity(detail.placement, camera.position, forward);
+            draw.center = detail.placement.origin;
+        }
+        if draw.opacity == 0 {
+            continue;
+        }
+        let batches = if detail.translucent || draw.opacity != u8::MAX {
+            &mut translucent
+        } else {
+            &mut opaque_details
+        };
+        batches.try_reserve(1).map_err(|_| allocation_error)?;
+        batches.push(draw);
+    }
+    sort_back_to_front(&mut translucent, camera, |draw| draw.center);
+    Ok(SurfaceBatches {
+        opaque_details,
+        translucent: std::borrow::Cow::Owned(translucent),
+    })
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct IconVertex {
@@ -546,6 +603,7 @@ struct IconDraw {
 pub struct GpuScene {
     water: Option<(crate::scene::water::Pool, Result<WaterSurface, String>)>,
     globals_binding: wgpu::BindGroup,
+    compiled_detail_fade: Option<(crate::compiled_details::DistanceFade, Vec<DetailFadeDraw>)>,
     compiled_detail_hdr: Option<std::sync::Arc<crate::compiled_details::HdrRadiance>>,
     compiled_detail_hdr_ordinals: Vec<u32>,
     _detail_radiance_reservation: Option<detail_radiance::Reservation>,
@@ -1559,6 +1617,19 @@ impl Renderer {
 
         let (mut opaque, mut projected_overlays, mut translucent) =
             (Vec::new(), Vec::new(), Vec::new());
+        let mut detail_fade_draws = Vec::new();
+        if let Some(fade) = &mesh.compiled_detail_fade {
+            if fade
+                .first_batch
+                .checked_add(fade.placements.len())
+                .is_none_or(|end| end > mesh.batches.len())
+            {
+                return Err("Compiled detail fade placements exceed the draw range".into());
+            }
+            detail_fade_draws
+                .try_reserve_exact(fade.placements.len())
+                .map_err(|_| "Compiled detail GPU draw allocation failed")?;
+        }
         let wire_buffer = |label, lines: &[LineVertex]| {
             (!lines.is_empty()).then(|| {
                 (
@@ -1600,10 +1671,23 @@ impl Renderer {
                 sky: info.is_some_and(|info| info.sky),
                 sky3d_eligible: info.is_some_and(|info| info.sky3d_eligible),
                 helper: !baked_surface && batch.material == MaterialLibrary::EDITOR,
+                opacity: u8::MAX,
             };
+            let translucent_material =
+                info.is_some_and(|info| info.translucent) || batch.model_translucent;
+            let detail_placement = mesh.compiled_detail_fade.as_ref().and_then(|fade| {
+                let index = batch_index.checked_sub(fade.first_batch)?;
+                fade.placements.get(index).copied()
+            });
             if projected {
                 projected_overlays.push(draw);
-            } else if info.is_some_and(|info| info.translucent) || batch.model_translucent {
+            } else if let Some(placement) = detail_placement {
+                detail_fade_draws.push(DetailFadeDraw {
+                    draw,
+                    placement,
+                    translucent: translucent_material,
+                });
+            } else if translucent_material {
                 translucent.push(draw);
             } else {
                 opaque.push(draw);
@@ -1787,6 +1871,10 @@ impl Renderer {
         let scene = GpuScene {
             water,
             globals_binding,
+            compiled_detail_fade: mesh
+                .compiled_detail_fade
+                .as_ref()
+                .map(|fade| (fade.fade, detail_fade_draws)),
             compiled_detail_hdr: mesh.compiled_detail_hdr.clone(),
             compiled_detail_hdr_ordinals,
             _detail_radiance_reservation: detail_radiance_reservation,
@@ -2623,6 +2711,7 @@ impl Renderer {
         } else {
             &self.legacy_pipelines
         };
+        let surface_batches = surface_batches(scene, camera, options)?;
         let deferred_start = if card_binding.is_some() {
             0
         } else {
@@ -2691,6 +2780,7 @@ impl Renderer {
             self.draw_surfaces(
                 &mut pass,
                 scene,
+                &surface_batches,
                 camera,
                 options,
                 pipelines,
@@ -2812,6 +2902,7 @@ impl Renderer {
             self.draw_surfaces(
                 &mut pass,
                 scene,
+                &surface_batches,
                 camera,
                 options,
                 &self.legacy_pipelines,
@@ -3006,6 +3097,7 @@ impl Renderer {
         &'pass self,
         pass: &mut wgpu::RenderPass<'pass>,
         scene: &'pass GpuScene,
+        surface_batches: &SurfaceBatches<'_>,
         camera: &Camera,
         options: &ViewOptions,
         pipelines: &'pass ScenePipelines,
@@ -3017,7 +3109,6 @@ impl Renderer {
     ) {
         pass.set_vertex_buffer(0, scene.vertices.slice(..));
         pass.set_index_buffer(scene.indices.slice(..), wgpu::IndexFormat::Uint32);
-        let translucent = translucent_order(&scene.translucent, camera);
         let projected_overlays = if options.surface == SurfaceView::Textured {
             scene.projected_overlays.as_slice()
         } else {
@@ -3025,8 +3116,15 @@ impl Renderer {
         };
         for (pipeline, batches) in [
             (&pipelines.opaque_pipeline, scene.opaque.as_slice()),
+            (
+                &pipelines.opaque_pipeline,
+                surface_batches.opaque_details.as_slice(),
+            ),
             (&pipelines.translucent_pipeline, projected_overlays),
-            (&pipelines.translucent_pipeline, translucent.as_ref()),
+            (
+                &pipelines.translucent_pipeline,
+                surface_batches.translucent.as_ref(),
+            ),
         ] {
             for draw in batches {
                 if helper_only.is_some_and(|helper| draw.helper != helper) {
@@ -3133,10 +3231,15 @@ impl Renderer {
                     pass.set_pipeline(pipeline.select(has_sky_depth));
                     pass.set_bind_group(1, material, &[]);
                     let batch = draw.batch;
+                    let instance = if draw.opacity == u8::MAX {
+                        0
+                    } else {
+                        u32::from(draw.opacity)
+                    };
                     pass.draw_indexed(
                         batch.first_index..batch.first_index + batch.index_count,
                         0,
-                        0..1,
+                        instance..instance + 1,
                     );
                 }
                 if sky3d_draw && let Some(binding) = sky3d_target {

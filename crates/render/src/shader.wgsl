@@ -194,7 +194,7 @@ fn detail_billboard_basis(origin: vec3<f32>, vertical: bool) -> mat2x3<f32> {
 }
 
 @vertex
-fn vs_main(v: VertexIn) -> VertexOut {
+fn vs_main(v: VertexIn, @builtin(instance_index) instance: u32) -> VertexOut {
     var out: VertexOut;
     var position = v.position;
     var normal = v.normal;
@@ -212,6 +212,10 @@ fn vs_main(v: VertexIn) -> VertexOut {
     out.lightmap = v.lightmap;
     out.smoothing = v.smoothing;
     out.opacity = v.opacity;
+    // Faded detail draws pass their native alpha byte in the instance index.
+    if instance != 0u {
+        out.opacity *= f32(instance) / 255.0;
+    }
     out.texture_flags = v.texture_flags;
     out.tangent = v.tangent;
     out.lighting_receiver = v.lighting_receiver;

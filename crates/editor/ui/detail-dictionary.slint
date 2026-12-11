@@ -1,0 +1,54 @@
+import { Theme } from "theme.slint";
+import { Button, TextEdit } from "widgets.slint";
+
+export component DetailDictionaryWindow inherits Window {
+    default-font-size: Theme.font;
+    background: Theme.panel;
+    title: "Detail dictionary - HammeRR";
+    preferred-width: 800px;
+    preferred-height: 660px;
+    min-width: 430px;
+    min-height: 350px;
+    in property <string> path;
+    in property <string> file;
+    in property <string> status;
+    in property <string> token;
+    in property <string> original;
+    in-out property <string> source;
+    callback save();
+    callback dismiss();
+
+    VerticalLayout {
+        padding: Theme.space-xl;
+        spacing: Theme.space;
+        Text { text: "Detail dictionary"; font-size: Theme.font-display; font-weight: 600; }
+        Text { text: root.path; wrap: word-wrap; }
+        Text { text: root.file; color: Theme.text-muted; wrap: word-wrap; }
+        TextEdit {
+            text <=> root.source;
+            read-only: root.token == "";
+            font-family: "monospace";
+            wrap: word-wrap;
+            vertical-stretch: 1;
+            accessible-label: "Detail dictionary source";
+        }
+        if root.token != "": Text {
+            text: "Save updates the shared file. Map Undo cannot restore it.";
+            color: Theme.text-muted;
+            wrap: word-wrap;
+        }
+        if root.status != "": Text { text: root.status; color: Theme.text-muted; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: Theme.space;
+            if root.token != "": Button { text: "Cancel"; clicked => { root.dismiss(); } }
+            Rectangle { horizontal-stretch: 1; }
+            if root.token != "": Button {
+                text: "Save dictionary";
+                primary: true;
+                enabled: root.source != root.original;
+                clicked => { root.save(); }
+            }
+            if root.token == "": Button { text: "Close"; clicked => { root.dismiss(); } }
+        }
+    }
+}

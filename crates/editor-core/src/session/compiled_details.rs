@@ -3,11 +3,13 @@ use std::sync::Arc;
 use compiler::{Control, FileIdentity, asset_sources::AssetSourceGuard};
 use render::{
     Camera, LightingChannel, ResolvedSceneDisplay, SceneMesh, ViewOptions,
-    compiled_details::{BakedLighting, Lighting, LightingSettings},
+    compiled_details::{
+        BakedLighting, DistanceFade, Lighting, LightingSettings, MapStartStyles, SwaySettings,
+    },
 };
 use serde_json::{Value, json};
 use source_formats::{
-    bsp::{Bsp, DetailProp, DetailProps, lump},
+    bsp::{AuthoredLightStyles, Bsp, DetailProp, DetailProps, lump},
     gamefs::asset_relative,
     keyvalues::{FlatBlockLimits, parse_flat_blocks_controlled},
 };
@@ -25,7 +27,7 @@ const SOURCE_MODE: baked_build::SourceVerification =
     baked_build::SourceVerification::OriginalMetadata {
         maximum_bytes: MAX_METADATA_BYTES,
     };
-const NOTES: &str = "Final native dprp v4 records from the retained successful BSP, including explicit and scattered details; native ordinals have no authored identity. Editor shading is the default preview lighting. Baked LDR adds the shared native base and stored LDR style 0 at editor unity, divides RGBExp32 by 255 as linear modulation, clamps to 0–1 and rounds to 8-bit vertex color, with the editor's sRGB output and no editor lighting. Ordinary runtime styles refuse the complete Baked LDR layer. Fixed native card/cross/tri forms and live full/vertical camera-facing cards remain static. Baked radiance adds the shared base and selected LDR/HDR style 0 at editor unity, then ordinary stored style contributions with explicit gains and independent EV, preserving linear range until material multiplication and Reinhard display. Static contribution provenance is reported per record; old shared bases keep their original interpretation. Dynamic lights, runtime style patterns including native style-0 modulation, sway, avoidance, runtime random card mirroring, fades, animation, native gamma and native appearance parity are not simulated. Exact pole/coincident views use the Source VectorAngles singular basis. Original compiler source guards and separately captured preview asset observations are checked independently. Preview texture reads do not acquire compiler provenance. Preparation verifies exact MDL/VVD/VTX identities in the shared model cache and refreshes requested stable material IDs. Currentness covers the committed map/settings/content epoch and tracked guards, not every world material. Unapplied drafts are not compiled. The layer never participates in authored picking, bounds, selection or Undo.";
+const NOTES: &str = "Final native dprp v4 records from the retained successful BSP, including explicit and scattered details; native ordinals have no authored identity. Editor shading is the default preview lighting. Baked LDR adds the shared native base and stored LDR style 0 at editor unity, divides RGBExp32 by 255 as linear modulation, clamps to 0–1 and rounds to 8-bit vertex color, with the editor's sRGB output and no editor lighting. Ordinary runtime styles refuse the complete Baked LDR layer. Plain cards can apply an authored sway time and amplitude. Distance fade uses the native unzoomed default range in Textured Perspective without a map detail controller. Baked radiance combines the shared base and selected LDR/HDR style records with manual gains or authored map-start patterns. Independent EV preserves linear range until material multiplication and Reinhard display. Static contribution provenance is reported per record; old shared bases keep their original interpretation. Live light-style mutations, dynamic lights, cross/tri sway, avoidance, random card mirroring, native gamma and native appearance parity are outside the preview. Exact pole/coincident views use the Source VectorAngles singular basis. Original compiler source guards and separately captured preview asset observations are checked independently. Preview texture reads do not acquire compiler provenance. Preparation verifies exact MDL/VVD/VTX identities in the shared model cache and refreshes requested stable material IDs. Currentness covers the committed map/settings/content epoch and tracked guards, not every world material. Unapplied drafts are not compiled. The layer never participates in authored picking, bounds, selection or Undo.";
 
 struct Pending {
     token: u64,
@@ -45,6 +47,8 @@ pub(super) struct State {
     status: &'static str,
     error: Option<String>,
     lighting: LightingSettings,
+    distance_fade: bool,
+    sway: SwaySettings,
 }
 
 struct Ready {
@@ -52,6 +56,8 @@ struct Ready {
     records: DetailProps,
     material: String,
     baked: BakedLighting,
+    authored_styles: Result<AuthoredLightStyles, String>,
+    distance_fade: Result<DistanceFade, String>,
     geometry: Option<SceneMesh>,
     asset_guard: Option<AssetSourceGuard>,
     asset_bytes: usize,
@@ -86,6 +92,8 @@ struct Decoded {
     records: DetailProps,
     material: String,
     baked: BakedLighting,
+    authored_styles: Result<AuthoredLightStyles, String>,
+    distance_fade: Result<DistanceFade, String>,
 }
 
 impl Request {
@@ -141,17 +149,41 @@ fn decode(
         },
     };
     baked.validate(&records)?;
+    let authored_styles = if baked.base_channel.is_some() {
+        AuthoredLightStyles::from_bsp_controlled(&bsp, false, &mut || {
+            control.checkpoint().map_err(std::io::Error::other)
+        })
+        .map_err(|error| baked_build::bounded_message(&format!("Map-start detail styles: {error}")))
+    } else {
+        Err("Map-start detail styles require a lit build".into())
+    };
+    let blocks = bsp
+        .entities()
+        .and_then(|entities| {
+            parse_flat_blocks_controlled(
+                entities,
+                FlatBlockLimits {
+                    max_bytes: 1024 * 1024,
+                    max_blocks: 8192,
+                    max_pairs: 65_536,
+                },
+                &mut || control.checkpoint().map_err(std::io::Error::other),
+            )
+        })
+        .map_err(|error| baked_build::bounded_message(&error.to_string()));
+    let distance_fade = blocks.as_ref().map_err(Clone::clone).and_then(|blocks| {
+        if blocks.iter().flatten().any(|(key, value)| {
+            key.eq_ignore_ascii_case("classname")
+                && value.eq_ignore_ascii_case("env_detail_controller")
+        }) {
+            return Err(
+                "Distance fade does not support a map with an env_detail_controller".into(),
+            );
+        }
+        Ok(DistanceFade::default())
+    });
     let material = if records.props.iter().any(|prop| prop.kind != 0) {
-        let blocks = parse_flat_blocks_controlled(
-            bsp.entities().map_err(|error| error.to_string())?,
-            FlatBlockLimits {
-                max_bytes: 1024 * 1024,
-                max_blocks: 8192,
-                max_pairs: 65_536,
-            },
-            &mut || control.checkpoint().map_err(std::io::Error::other),
-        )
-        .map_err(|error| error.to_string())?;
+        let blocks = blocks?;
         let world = blocks
             .iter()
             .filter(|block| {
@@ -185,6 +217,8 @@ fn decode(
         records,
         material,
         baked,
+        authored_styles,
+        distance_fade,
     })
 }
 
@@ -195,12 +229,18 @@ fn lighting_row(
     display: &Result<ResolvedSceneDisplay, String>,
 ) -> Result<Value, String> {
     let channel = settings.channel;
+    let static_weight = settings.gain(0);
+    let style_zero_policy = if settings.map_start_styles.is_some() {
+        "map_start"
+    } else {
+        "editor_unity"
+    };
     let static_color = ready.baked.static_lighting(prop, channel);
     let static_contribution = static_color.as_ref().ok().map(|color| json!({
         "source":color.source,"selected_channel":channel,
         "shared_base_source_channel":if prop.lighting.rgb == [0;3] {None}else{ready.baked.base_channel},
-        "style_zero":color.style_zero.map(|color|json!({"rgb":color.rgb,"exponent":color.exponent,"linear":render::compiled_details::baked_ldr_linear(color),"weight":1.0})),
-        "linear":color.linear,"style_zero_policy":"editor_unity"
+        "style_zero":color.style_zero.map(|color|json!({"rgb":color.rgb,"exponent":color.exponent,"linear":render::compiled_details::baked_ldr_linear(color),"weight":static_weight})),
+        "linear":color.linear.map(|value|value*static_weight),"style_zero_policy":style_zero_policy
     }));
     let effective = match settings.mode {
         Lighting::EditorShading => None,
@@ -283,6 +323,8 @@ impl Session {
         self.compiled_details.error = None;
         self.compiled_details.displayed = false;
         self.compiled_details.lighting = LightingSettings::default();
+        self.compiled_details.distance_fade = false;
+        self.compiled_details.sway = SwaySettings::default();
         self.compiled_details.pending = Some(Pending {
             token,
             build,
@@ -342,6 +384,8 @@ impl Session {
                         records: decoded.records,
                         material: decoded.material,
                         baked: decoded.baked,
+                        authored_styles: decoded.authored_styles,
+                        distance_fade: decoded.distance_fade,
                         geometry: None,
                         asset_guard: None,
                         asset_bytes: 0,
@@ -423,6 +467,8 @@ impl Session {
         self.compiled_details.status = "not_loaded";
         self.compiled_details.error = None;
         self.compiled_details.lighting = LightingSettings::default();
+        self.compiled_details.distance_fade = false;
+        self.compiled_details.sway = SwaySettings::default();
         self.compiled_details.serial = self.compiled_details.serial.wrapping_add(1);
         self.scene_serial += 1;
     }
@@ -497,8 +543,16 @@ impl Session {
             "worker_active":self.compiled_details.worker.busy(),"requested":self.compiled_details.requested,
             "displayed":self.compiled_details.displayed && self.detail_context_ready(),"error":self.compiled_details.error,
             "lighting":self.compiled_details.lighting.mode.name(),"lighting_options":self.compiled_details.lighting,
+            "appearance":self.compiled_detail_appearance(),
             "complete":self.compiled_details.ready.as_ref().is_some_and(|ready|ready.geometry.is_some()),
             "context_ready":self.detail_context_ready(),"suppression_reason":self.detail_suppression_reason(),"working_region":self.working_region_configuration(),"total":self.compiled_details.ready.as_ref().map(|ready|ready.records.props.len())})
+    }
+
+    fn compiled_detail_appearance(&self) -> Value {
+        let layer = &self.compiled_details;
+        json!({"distance_fade":layer.distance_fade,
+            "distance_fade_unavailable_reason":layer.ready.as_ref().and_then(|ready|ready.distance_fade.as_ref().err()),
+            "sway_time_seconds":layer.sway.time,"sway_amplitude":layer.sway.amplitude})
     }
 
     pub fn compiled_details_lighting_report(&self) -> Value {
@@ -540,8 +594,15 @@ impl Session {
             ready.and_then(|ready| ready.baked.channel_issue(&ready.records, settings.channel));
         let channel_static =
             ready.is_some_and(|ready| ready.baked.has_channel_static(&ready.records));
+        let style_time_seconds = settings
+            .map_start_styles
+            .as_ref()
+            .map(MapStartStyles::time_seconds);
         json!({
             "mode":settings.mode.name(),"channel":settings.channel,"exposure_ev":settings.exposure_ev,"style_gains":settings.style_gains,
+            "style_mode":if style_time_seconds.is_some() {"map_start"}else{"manual"},"style_time_seconds":style_time_seconds,
+            "map_start_available":ready.map(|ready|ready.authored_styles.is_ok()),
+            "map_start_unavailable_reason":ready.and_then(|ready|ready.authored_styles.as_ref().err()),
             "requested_channel":settings.channel,"effective_channel":match settings.mode {Lighting::BakedRadiance if ready.is_some() && radiance_issue.is_none()=>Some(settings.channel), Lighting::BakedLdr if ready.is_some_and(|ready|ready.baked.baked_ldr_issue(&ready.records).is_none())=>Some(LightingChannel::Ldr), _=>None},
             "requested_exposure_ev":settings.exposure_ev,"effective_exposure_ev":display.as_ref().ok().map(|display|if display.active {f64::from(display.effective_exposure_ev(settings.exposure_ev as f32))}else{settings.exposure_ev}),
             "hdr_active":display.as_ref().is_ok_and(|display|display.active),"exposure_owner":display.as_ref().ok().map(|display|if display.active {display.exposure_owner()}else if settings.mode == Lighting::BakedRadiance {"compiled_details"}else{"none"}),
@@ -552,13 +613,14 @@ impl Session {
             "available_styles":ready.map(|ready|ready.baked.available_styles(&ready.records)),
             "base_source_channel":ready.filter(|_|!channel_static).and_then(|ready|ready.baked.base_channel),
             "base_policy":if channel_static {"per_record_static_contributions"}else{"shared_native_base"},
-            "style_zero_policy":"editor_unity",
+            "style_zero_policy":if style_time_seconds.is_some() {"map_start"}else{"editor_unity"},
             "channels":channels,"ldr_style_records":ready.and_then(|ready|ready.baked.ldr.as_ref().map(Vec::len)),
             "hdr_style_records":ready.and_then(|ready|ready.baked.hdr.as_ref().map(Vec::len)),
             "display_policy":if display.as_ref().is_ok_and(|display|display.active) {"The selected detail representation remains linear through scene composition, then receives shared scene exposure and one Reinhard display pass. Baked LDR retains its bounded rounded vertex representation; Baked radiance retains selected-channel unexposed source radiance. No native appearance or adaptation parity"}else{match settings.mode {
                 Lighting::EditorShading => "ordinary editor material and directional shading; stored baked colors and style extras are not applied",
                 Lighting::BakedLdr => "shared native base plus stored LDR style 0 at editor unity, linear RGB / 255; clamp 0–1; round to 8-bit; editor sRGB output; no editor lighting; native gamma parity unqualified",
-                Lighting::BakedRadiance => "shared native base plus selected-channel stored style 0 at editor unity, then ordinary stored style extras times explicit gain; RGB / 255; omitted ordinary gains zero; linear base texture times lighting times 2^EV, per-channel Reinhard, one editor sRGB output; no native gamma or runtime-style parity",
+                Lighting::BakedRadiance if style_time_seconds.is_some() => "Authored 10 Hz map-start patterns weight the shared base and selected-channel extras. The editor divides stored RGB by 255 and modulates the linear base texture. Legacy display applies 2^EV, per-channel Reinhard and sRGB output.",
+                Lighting::BakedRadiance => "shared native base plus selected-channel stored style 0 at editor unity, then ordinary stored style extras times explicit gain; RGB / 255; omitted ordinary gains zero; linear base texture times lighting times 2^EV, per-channel Reinhard, one editor sRGB output; native gamma parity unqualified",
             }}
         })
     }
@@ -666,7 +728,7 @@ impl Session {
         let mut report = json!({"status":status,"token":self.detail_token(),
             "build":state.build,"preview_assets":state.preview_assets,"current":state.current,"requested":self.compiled_details.requested,"displayed":self.compiled_details.displayed,"worker_active":self.compiled_details.worker.busy(),
             "complete":ready.is_some_and(|ready|ready.geometry.is_some()),"error":self.compiled_details.error,
-            "lighting":self.compiled_details_lighting_report(),
+            "lighting":self.compiled_details_lighting_report(),"appearance":self.compiled_detail_appearance(),
             "suppression_reason":self.detail_suppression_reason(),"working_region":self.working_region_summary(),
             "page":{"offset":offset,"limit":limit,"total":total,"returned":rows.len(),"next_offset":total.filter(|total|offset+rows.len()<*total).map(|_|offset+rows.len()),"rows":rows},
             "sprite_material":ready.map(|ready|ready.material.as_str()),"counts":ready.map(|ready|{
@@ -701,6 +763,8 @@ impl Session {
                 "channels",
                 "radiance_available",
                 "radiance_unavailable_reason",
+                "map_start_available",
+                "map_start_unavailable_reason",
             ] {
                 report["lighting"][field] = Value::Null;
             }
@@ -773,6 +837,12 @@ impl Session {
                     &ready.baked,
                     &self.compiled_details.lighting,
                 )?;
+                if self.compiled_details.distance_fade {
+                    mesh.validate_compiled_detail_fade(&ready.records)?;
+                }
+                if self.compiled_details.sway.amplitude != 0.0 {
+                    mesh.set_compiled_detail_sway(&ready.records, self.compiled_details.sway)?;
+                }
                 ready.geometry = Some(mesh);
                 ready.asset_guard = Some(guard);
                 ready.asset_bytes = bytes;
@@ -820,6 +890,60 @@ impl Session {
         self.inspect_compiled_details(None, 0, MAX_ROWS)
     }
 
+    pub fn set_compiled_detail_appearance(
+        &mut self,
+        actor: Actor,
+        token: u64,
+        distance_fade: bool,
+        sway: SwaySettings,
+    ) -> Result<Value, String> {
+        self.ensure_not_closing()?;
+        self.check_detail_token(token)?;
+        if self.compiled_details.worker.busy() {
+            return Err("Wait for the compiled detail worker before applying appearance".into());
+        }
+        let control = Control::default();
+        if !self.detail_current(&control)?.current {
+            return Err(
+                "Detail appearance requires the current build and unchanged preview assets".into(),
+            );
+        }
+        self.compiled
+            .as_ref()
+            .ok_or("The successful build is no longer retained")?
+            .lightmap_identity
+            .output
+            .as_ref()
+            .map_err(Clone::clone)?
+            .verify(&control)
+            .map_err(|error| error.to_string())?;
+        let layer = &mut self.compiled_details;
+        let ready = layer
+            .ready
+            .as_mut()
+            .ok_or("Prepare compiled details first")?;
+        if distance_fade && !layer.distance_fade {
+            ready.distance_fade.as_ref().map_err(Clone::clone)?;
+            if let Some(mesh) = &ready.geometry {
+                mesh.validate_compiled_detail_fade(&ready.records)?;
+            }
+        }
+        if sway != layer.sway {
+            if let Some(mesh) = &mut ready.geometry {
+                mesh.set_compiled_detail_sway(&ready.records, sway)?;
+            } else {
+                sway.validate(&ready.records)?;
+            }
+        }
+        if layer.distance_fade != distance_fade || layer.sway != sway {
+            layer.distance_fade = distance_fade;
+            layer.sway = sway;
+            self.scene_serial += 1;
+            self.log(actor, "Apply compiled detail appearance");
+        }
+        self.inspect_compiled_details(None, 0, MAX_ROWS)
+    }
+
     pub fn set_compiled_details_lighting(
         &mut self,
         actor: Actor,
@@ -829,7 +953,7 @@ impl Session {
         let mode = Lighting::parse(lighting)?;
         if mode == Lighting::BakedRadiance {
             return Err(
-                "Baked radiance requires explicit channel, exposure and style gains".into(),
+                "Baked radiance requires explicit channel, exposure and style options".into(),
             );
         }
         self.set_compiled_details_lighting_options(
@@ -839,6 +963,7 @@ impl Session {
                 mode,
                 ..Default::default()
             },
+            None,
         )
     }
 
@@ -847,10 +972,22 @@ impl Session {
         actor: Actor,
         token: u64,
         mut lighting: LightingSettings,
+        style_time_seconds: Option<f64>,
     ) -> Result<Value, String> {
         self.ensure_not_closing()?;
         self.check_detail_token(token)?;
+        if lighting.map_start_styles.is_some() {
+            return Err("Use a map-start time to resolve styles from the prepared build".into());
+        }
         lighting.validate()?;
+        if style_time_seconds.is_some() {
+            if lighting.mode != Lighting::BakedRadiance {
+                return Err("Map-start detail styles require Baked radiance".into());
+            }
+            if !lighting.style_gains.is_empty() {
+                return Err("Map-start detail styles cannot use manual gains".into());
+            }
+        }
         self.validate_legacy_exposure_change(
             self.compiled_details.lighting.exposure_ev,
             lighting.exposure_ev,
@@ -868,6 +1005,10 @@ impl Session {
             .ready
             .as_ref()
             .ok_or("Prepare compiled details first")?;
+        if let Some(seconds) = style_time_seconds {
+            let patterns = ready.authored_styles.as_ref().map_err(Clone::clone)?;
+            lighting.map_start_styles = Some(MapStartStyles::new(patterns, seconds)?);
+        }
         ready.baked.colors(&ready.records, &lighting)?;
         let control = Control::default();
         if !self.detail_current(&control)?.current {
@@ -949,15 +1090,27 @@ impl Session {
         if !self.compiled_details.displayed {
             return;
         }
-        if let Some(details) = self
-            .compiled_details
-            .ready
-            .as_ref()
-            .and_then(|ready| ready.geometry.as_ref())
-            && let Err(error) = mesh.append_compiled_details_filtered(details, |part| {
-                self.working_region_bounds_visible(Some(part.bounds))
-            })
-        {
+        let Some(ready) = self.compiled_details.ready.as_ref() else {
+            return;
+        };
+        let Some(details) = ready.geometry.as_ref() else {
+            return;
+        };
+        let included = |part: &render::compiled_details::Part| {
+            self.working_region_bounds_visible(Some(part.bounds))
+        };
+        let result = if self.compiled_details.distance_fade {
+            ready
+                .distance_fade
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|&fade| {
+                    mesh.append_compiled_details_faded(details, &ready.records, fade, included)
+                })
+        } else {
+            mesh.append_compiled_details_filtered(details, included)
+        };
+        if let Err(error) = result {
             self.compiled_details.requested = false;
             self.compiled_details.displayed = false;
             self.compiled_details.status = "unavailable";

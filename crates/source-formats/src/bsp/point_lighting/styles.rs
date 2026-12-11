@@ -167,6 +167,11 @@ impl AuthoredLightStyles {
             })
         }))
     }
+
+    pub fn gains_at(&self, seconds: f32) -> io::Result<[f32; STYLE_COUNT]> {
+        self.values_at(seconds)
+            .map(|values| values.map(|units| f32::from(units) * STYLE_UNIT_SCALE))
+    }
 }
 
 fn spawn_pattern(entity: &FlatBlock) -> io::Result<Option<(usize, &[u8])>> {

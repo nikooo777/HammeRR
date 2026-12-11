@@ -7,7 +7,8 @@ use crate::identity::parse_id;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use crate::session::{Actor, ObjectFilter, PropertyChange, PropertyTarget, SelectMode, Session};
 use crate::{
-    ColorWindow, ManagedFieldRow, MaterialWindow, ObjectReportRow, PropertiesWindow, ReportWindow,
+    ColorWindow, DetailDictionaryWindow, ManagedFieldRow, MaterialWindow, ObjectReportRow,
+    PropertiesWindow, ReportWindow,
 };
 
 fn token(window: &PropertiesWindow) -> Result<u64, String> {
@@ -198,12 +199,14 @@ pub(crate) struct PropertyPickers {
     pub(crate) color: ColorWindow,
     pub(crate) material: MaterialWindow,
     pub(crate) sky: Rc<RefCell<Option<crate::sky_assets_ui::Controller>>>,
+    detail_dictionary: DetailDictionaryWindow,
 }
 
 impl PropertyPickers {
     pub(crate) fn hide_windows(&self, errors: &mut Vec<String>) {
         crate::ui::hide_window("Properties Color", self.color.window(), errors);
         crate::ui::hide_window("Properties Material", self.material.window(), errors);
+        crate::ui::hide_window("Detail dictionary", self.detail_dictionary.window(), errors);
         match self.sky.try_borrow() {
             Ok(sky) => {
                 if let Some(sky) = sky.as_ref() {
@@ -342,11 +345,105 @@ pub(crate) fn bind_properties_with_access(
     let color = bind_color(window, access)?;
     let sky = crate::sky_assets_ui::bind_with_access(window, access);
     let material = bind_material(window, access)?;
+    let detail_dictionary = bind_detail_dictionary(window, access)?;
     Ok(PropertyPickers {
         color,
         material,
         sky,
+        detail_dictionary,
     })
+}
+
+fn bind_detail_dictionary(
+    parent: &PropertiesWindow,
+    access: &DocumentAccess,
+) -> Result<DetailDictionaryWindow, slint::PlatformError> {
+    let window = DetailDictionaryWindow::new()?;
+    parent.on_edit_detail_dictionary({
+        let (parent, access, window) =
+            (parent.as_weak(), access.downgrade(), window.clone_strong());
+        move || {
+            if window.window().is_visible() {
+                return;
+            }
+            with_properties(&parent, &access, |parent, session| {
+                let result = session.open_detail_dictionary().and_then(|edit| {
+                    window.set_path(edit.path.into());
+                    window.set_file(edit.file.into());
+                    window.set_token(edit.token.unwrap_or_default().into());
+                    let text: slint::SharedString = edit.text.into();
+                    window.set_source(text.clone());
+                    window.set_original(text);
+                    window.set_status(edit.read_only_reason.unwrap_or_default().into());
+                    window.show().map_err(|error| error.to_string())
+                });
+                if let Err(error) = result {
+                    parent.set_message(error.into());
+                }
+            });
+        }
+    });
+    window.on_save({
+        let (window, access) = (window.as_weak(), access.downgrade());
+        move || {
+            let Some(window) = window.upgrade() else {
+                return;
+            };
+            let result = window
+                .get_token()
+                .parse()
+                .map_err(|_| "Open the detail dictionary again".to_owned())
+                .and_then(|token| {
+                    access.upgrade().and_then(|access| {
+                        access.with_session(|session| {
+                            session.save_detail_dictionary(
+                                Actor::User,
+                                token,
+                                window.get_source().as_str(),
+                            )
+                        })
+                    })
+                });
+            match result {
+                Ok(saved) => {
+                    window.set_token("".into());
+                    if let Some(warning) = saved.warning {
+                        window.set_status(warning.into());
+                    } else if let Err(error) = window.hide() {
+                        window.set_status(error.to_string().into());
+                    }
+                }
+                Err(error) => window.set_status(error.into()),
+            }
+        }
+    });
+    window.on_dismiss({
+        let (window, access) = (window.as_weak(), access.downgrade());
+        move || {
+            let Some(window) = window.upgrade() else {
+                return;
+            };
+            if let Ok(token) = window.get_token().parse() {
+                let _ = access.upgrade().and_then(|access| {
+                    access.with_session(|session| session.cancel_detail_dictionary(token))
+                });
+            }
+            window.set_token("".into());
+            window.set_source("".into());
+            window.set_original("".into());
+            let _ = window.hide();
+        }
+    });
+    window.window().on_close_requested({
+        let handle = window.as_weak();
+        move || {
+            if let Some(window) = handle.upgrade() {
+                window.invoke_dismiss();
+            }
+            slint::CloseRequestResponse::HideWindow
+        }
+    });
+    Ok(window)
 }
 
 fn bind_color(

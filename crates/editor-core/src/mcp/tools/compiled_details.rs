@@ -17,6 +17,15 @@ pub enum Action {
     Show,
     Hide,
     Lighting,
+    Appearance,
+}
+
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum StyleMode {
+    #[default]
+    Manual,
+    MapStart,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -31,12 +40,18 @@ pub struct SetCompiledDetailsArgs {
     exposure_ev: Option<f64>,
     #[schemars(length(max = 63))]
     style_gains: Option<Vec<render::compiled_details::StyleGain>>,
+    style_mode: Option<StyleMode>,
+    #[schemars(range(min = 0))]
+    style_time_seconds: Option<f64>,
+    distance_fade: Option<bool>,
+    sway_time_seconds: Option<f32>,
+    sway_amplitude: Option<f32>,
 }
 
 #[tool_router(router=compiled_details_tools,vis="pub(in crate::mcp)")]
 impl EditorServer {
     #[tool(
-        description = "Inspect the explicitly prepared final native detail-prop records from the retained successful BSP without loading assets or initializing graphics. Returns preparation token, native leaf-ordered ordinal/kind/dictionary/model/origin/angles/scale/orientation/sway/shape, exact base RGBExp32 and normalized linear lighting, native style ranges, preview lighting mode and Baked LDR availability/refusal reason, complete layer coverage, separate build freshness and preview observations, explicit loading/prepared/ready/stale/cancelled/unavailable/context_suppressed states and 1–64-row pages. Baked LDR accepts shared base plus stored LDR style 0, rejects ordinary runtime-style extras and keeps its existing 8-bit display. Baked radiance reports exact selected LDR/HDR table availability, per-record shared-base and stored-static provenance, exact style-0 bytes at editor unity, manual gains for styles 1..63, independent exposure and effective/exposed normalized linear colors. Independent static channels use selected stored style 0; legacy shared bases retain their original interpretation. No native tone-map, runtime-style or dynamic-light parity. No authored source identity is inferred. Nonzero pages require the returned preparation token. Output replacement invalidates retained records. Does not select, pick, edit or frame authored objects."
+        description = "Inspect the explicitly prepared final native detail-prop records from the retained successful BSP without loading assets or initializing graphics. Returns preparation token, native leaf-ordered ordinal/kind/dictionary/model/origin/angles/scale/orientation/sway/shape, exact base RGBExp32 and normalized linear lighting, native style ranges, preview lighting mode and Baked LDR availability/refusal reason, complete layer coverage, separate build freshness and preview observations, explicit loading/prepared/ready/stale/cancelled/unavailable/context_suppressed states and 1–64-row pages. Baked LDR accepts shared base plus stored LDR style 0, rejects ordinary runtime-style extras and keeps its existing 8-bit display. Baked radiance reports exact selected LDR/HDR table availability, per-record shared-base and stored-static provenance, exact style-0 bytes and effective weight, manual gains or authored map-start time, independent exposure and effective/exposed normalized linear colors. Independent static channels use selected stored style 0; legacy shared bases retain their original interpretation. Live style mutations, dynamic lights and native display transfer are outside the preview. No authored source identity is inferred. Nonzero pages require the returned preparation token. Output replacement invalidates retained records. Does not select, pick, edit or frame authored objects."
     )]
     pub(in crate::mcp) fn inspect_compiled_details(
         &self,
@@ -53,7 +68,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Manage the read-only Compiled details… editor layer through the same Session operations. prepare requires a current successful owned build, retires the previous layer, resets preview lighting to editor_shading and reads exact owned BSP bytes on one cancellable worker; background defaults false. cancel/clear/show/hide/lighting require the returned preparation token and reject background. Only action lighting accepts lighting: editor_shading, baked_ldr or baked_radiance. Baked radiance requires explicit channel ldr/hdr, exposure_ev -8..8 and style_gains [{style,gain}] with distinct present styles 1..63, finite gains 0..2 and omitted ordinary styles at zero. Stored style 0 always contributes at editor unity and is excluded from manual gains. The full settings update is atomic even before Show or while hidden; invalid or unavailable channels/tables preserve the previous settings. Lighting is shared native base plus selected-channel full-strength stored style 0 at editor unity plus ordinary stored extras times manual gains, divided by 255. Linear base texture times lighting times 2^EV receives per-channel Reinhard and one editor sRGB conversion. Static provenance is per record; legacy shared bases retain their original interpretation. Zero-count lit records need no table, while nonzero-count records require the selected table. No LDR/HDR substitution. Legacy modes reject channel/exposure/gains. Baked LDR accepts only shared base plus stored LDR style 0 and atomically refuses ordinary runtime styles or missing selected tables, preserving the previous mode. It modulates models and all card forms with that full static contribution / 255, clamped to 0–1 and rounded to 8-bit linear color with editor sRGB output, style 0 fixed at unity and no additional editor directional/authored lights. clear cancels pending work and releases retained geometry; hide preserves preparation and lighting mode. show validates original compiler/output identities and separately observes verified shared model/material assets before atomically enabling the complete set. Missing assets, unsupported material effects and resource limits refuse the whole layer. Full/vertical cards face the actual render camera. Pole/coincident views use the Source VectorAngles singular basis. Dynamic lights, runtime style patterns, sway, avoidance, runtime random card mirroring, fades, native gamma and native appearance parity are not simulated. Layer display is suppressed during editing tools/drafts and outside Objects mode. Working region intersects whole compiled-prop geometry bounds, with conservative rotation envelopes for camera-facing cards. Temporary authored-ID hiding is independent of this compiler-owned layer; no authored owner is guessed. No authored geometry, selection, picking, camera or Undo changes."
+        description = "Manage the read-only Compiled details… editor layer through the same Session operations. prepare requires a current successful owned build, retires the previous layer, resets preview lighting to editor_shading and reads exact owned BSP bytes on one cancellable worker; background defaults false. cancel/clear/show/hide/lighting/appearance require the returned preparation token and reject background. Only action lighting accepts lighting: editor_shading, baked_ldr or baked_radiance. Baked radiance requires explicit channel ldr/hdr and exposure_ev -8..8. The default style_mode manual needs style_gains [{style,gain}] with distinct present styles 1..63, finite gains 0..2 and omitted ordinary styles at zero. Manual gives the shared base and stored style 0 unity weight. style_mode map_start requires finite nonnegative style_time_seconds in the native clock range and forbids style_gains. It samples the retained BSP’s initial styles at 10 Hz, applying the authored weights to the base and selected style records. The full settings update is atomic even before Show or while hidden; invalid or unavailable channels/tables preserve the previous settings. Lighting combines the shared native base and weighted selected-channel extras, divided by 255. Linear base texture times lighting times 2^EV receives per-channel Reinhard and one editor sRGB conversion. Static provenance is per record; legacy shared bases retain their original interpretation. Zero-count lit records need no table, while nonzero-count records require the selected table. No LDR/HDR substitution. Legacy modes reject channel, exposure and style options. Baked LDR accepts only shared base plus stored LDR style 0 and atomically refuses ordinary runtime styles or missing selected tables, preserving the previous mode. It modulates models and all card forms with that full static contribution / 255, clamped to 0–1 and rounded to 8-bit linear color with editor sRGB output, style 0 fixed at unity and no additional editor directional/authored lights. clear cancels pending work and releases retained geometry; hide preserves preparation and lighting mode. show validates original compiler/output identities and separately observes verified shared model/material assets before atomically enabling the complete set. Missing assets, unsupported material effects and resource limits refuse the whole layer. Full/vertical cards face the actual render camera. Pole/coincident views use the Source VectorAngles singular basis. appearance requires distance_fade, sway_time_seconds 0–60 and sway_amplitude 0–32. In Textured Perspective the optional fade uses the native unzoomed 800–1200 unit defaults and rejects map detail controllers. Sway affects the tops of compatible cards and rejects cross/tri records with nonzero stored sway. Zero amplitude restores the rest pose. Live I/O, dynamic lights, avoidance, random card mirroring and native display transfer are outside the preview. Layer display is suppressed during editing tools/drafts and outside Objects mode. Working region intersects whole compiled-prop geometry bounds, with conservative rotation envelopes for camera-facing cards. Temporary authored-ID hiding is independent of this compiler-owned layer; no authored owner is guessed. No authored geometry, selection, picking, camera or Undo changes."
     )]
     pub(in crate::mcp) fn set_compiled_details(
         &self,
@@ -64,12 +79,21 @@ impl EditorServer {
                 && (args.lighting.is_some()
                     || args.channel.is_some()
                     || args.exposure_ev.is_some()
-                    || args.style_gains.is_some())
+                    || args.style_gains.is_some()
+                    || args.style_mode.is_some()
+                    || args.style_time_seconds.is_some())
             {
                 return Err(
-                    "Only the lighting action accepts lighting, channel, exposure and style gains"
+                    "Only the lighting action accepts lighting, channel, exposure and style options"
                         .into(),
                 );
+            }
+            if !matches!(args.action, Action::Appearance)
+                && (args.distance_fade.is_some()
+                    || args.sway_time_seconds.is_some()
+                    || args.sway_amplitude.is_some())
+            {
+                return Err("Only the appearance action accepts distance fade and sway".into());
             }
             match args.action {
                 Action::Prepare => {
@@ -120,45 +144,94 @@ impl EditorServer {
                         Action::Hide => {
                             session.set_compiled_details_visible(Actor::Agent, token, false)
                         }
+                        Action::Appearance => session.set_compiled_detail_appearance(
+                            Actor::Agent,
+                            token,
+                            args.distance_fade
+                                .ok_or("Appearance requires distance_fade")?,
+                            render::compiled_details::SwaySettings {
+                                time: args
+                                    .sway_time_seconds
+                                    .ok_or("Appearance requires sway_time_seconds")?,
+                                amplitude: args
+                                    .sway_amplitude
+                                    .ok_or("Appearance requires sway_amplitude")?,
+                            },
+                        ),
                         Action::Lighting => {
                             use render::compiled_details::{Lighting, LightingSettings};
                             let mode = Lighting::parse(args.lighting.as_deref().ok_or(
                                 "Lighting requires editor_shading, baked_ldr or baked_radiance",
                             )?)?;
-                            let settings = if mode == Lighting::BakedRadiance {
-                                LightingSettings {
-                                    mode,
-                                    channel: render::LightingChannel::parse(
-                                        args.channel
-                                            .as_deref()
-                                            .ok_or("Baked radiance requires channel")?,
-                                    )?,
-                                    exposure_ev: args
-                                        .exposure_ev
-                                        .ok_or("Baked radiance requires exposure_ev")?,
-                                    style_gains: args
-                                        .style_gains
-                                        .ok_or("Baked radiance requires style_gains")?,
-                                }
+                            let (settings, style_time_seconds) = if mode == Lighting::BakedRadiance
+                            {
+                                let (style_gains, time) = match args.style_mode.unwrap_or_default()
+                                {
+                                    StyleMode::Manual => {
+                                        if args.style_time_seconds.is_some() {
+                                            return Err(
+                                                "style_time_seconds requires style_mode map_start"
+                                                    .into(),
+                                            );
+                                        }
+                                        (
+                                            args.style_gains.ok_or(
+                                                "Manual detail styles require style_gains",
+                                            )?,
+                                            None,
+                                        )
+                                    }
+                                    StyleMode::MapStart => {
+                                        if args.style_gains.is_some() {
+                                            return Err(
+                                                "Map-start detail styles cannot use style_gains"
+                                                    .into(),
+                                            );
+                                        }
+                                        (Vec::new(), Some(args.style_time_seconds.ok_or("Map-start detail styles require style_time_seconds")?))
+                                    }
+                                };
+                                (
+                                    LightingSettings {
+                                        mode,
+                                        channel: render::LightingChannel::parse(
+                                            args.channel
+                                                .as_deref()
+                                                .ok_or("Baked radiance requires channel")?,
+                                        )?,
+                                        exposure_ev: args
+                                            .exposure_ev
+                                            .ok_or("Baked radiance requires exposure_ev")?,
+                                        style_gains,
+                                        ..Default::default()
+                                    },
+                                    time,
+                                )
                             } else {
                                 if args.channel.is_some()
                                     || args.exposure_ev.is_some()
                                     || args.style_gains.is_some()
+                                    || args.style_mode.is_some()
+                                    || args.style_time_seconds.is_some()
                                 {
                                     return Err(
-                                        "Channel, exposure and style gains require Baked radiance"
+                                        "Channel, exposure and style options require Baked radiance"
                                             .into(),
                                     );
                                 }
-                                LightingSettings {
-                                    mode,
-                                    ..Default::default()
-                                }
+                                (
+                                    LightingSettings {
+                                        mode,
+                                        ..Default::default()
+                                    },
+                                    None,
+                                )
                             };
                             session.set_compiled_details_lighting_options(
                                 Actor::Agent,
                                 token,
                                 settings,
+                                style_time_seconds,
                             )
                         }
                         Action::Prepare => unreachable!(),

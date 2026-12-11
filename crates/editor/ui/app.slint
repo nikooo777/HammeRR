@@ -14,6 +14,7 @@ export { EntityGraphWindow, EntityGraphRow, EntityGraphNode, EntityGraphEdge } f
 export { OpenDocumentsWindow, OpenDocumentRow } from "open-documents.slint";
 export { InstanceContentsWindow } from "instance-contents.slint";
 export { MaterialSourceWindow } from "material-source.slint";
+export { DetailDictionaryWindow } from "detail-dictionary.slint";
 export { AtlasWindow, AtlasIslandOverlay } from "atlas.slint";
 export { SkyAssetsWindow, SkyAssetFaceRow } from "sky-assets.slint";
 export { HistoryWindow, HistoryRow } from "history.slint";
@@ -1570,6 +1571,7 @@ export component PropertiesWindow inherits Window {
     callback pick-color(string);
     callback pick-material(string);
     callback inspect-sky-assets();
+    callback edit-detail-dictionary();
     callback apply();
     callback cancel();
     forward-focus: dialog-focus;
@@ -1581,9 +1583,14 @@ export component PropertiesWindow inherits Window {
             Text { text: root.heading; font-size: Theme.font-display; font-weight: 600; wrap: word-wrap; }
             if root.summary != "": Text { text: root.summary; wrap: word-wrap; color: Theme.text-muted; }
             if root.world-settings: HorizontalLayout {
+                spacing: Theme.space;
                 Button {
                     text: "Inspect applied sky…";
                     clicked => { root.inspect-sky-assets(); }
+                }
+                Button {
+                    text: "Edit applied detail dictionary…";
+                    clicked => { root.edit-detail-dictionary(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }

@@ -11,7 +11,7 @@ use crate::{Control, Diagnostic, Report, emit, faces::Face, map::Map};
 
 mod terrain;
 
-const MAX_DICTIONARY_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_GENERATED_DETAIL_DICTIONARY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DICTIONARY_NODES: usize = 32_768;
 const MAX_SAMPLES: usize = 65_536;
 const MAX_TERRAIN_WORK: usize = 4_000_000;
@@ -168,7 +168,7 @@ fn model(nodes: &[Node], lighting_tint: Tint) -> Result<Model, String> {
             ));
         }
     }
-    let lighting_tint = lighting_tint.with_entry(value(nodes, tint::KEY)?)?;
+    let lighting_tint = lighting_tint.with_dictionary_override(value(nodes, tint::KEY)?)?;
     let asset = if sprite {
         if value(nodes, "model")?.is_some() {
             return Err("Detail dictionary entry must select exactly one model or sprite".into());
@@ -217,22 +217,38 @@ fn model(nodes: &[Node], lighting_tint: Tint) -> Result<Model, String> {
 }
 
 fn definition(nodes: &[Node], lighting_tint: Tint) -> Result<Definition, String> {
+    let lighting_tint = lighting_tint.with_dictionary_override(value(nodes, tint::KEY)?)?;
     let density = number(nodes, "density", 0.0, 0.0, DENSITY_AREA)?;
     let mut groups = Vec::new();
     for node in nodes {
         let Some(children) = node.children() else {
-            if !node.key.eq_ignore_ascii_case("density") {
+            if !node.key.eq_ignore_ascii_case("density")
+                && !node.key.eq_ignore_ascii_case(tint::KEY)
+            {
                 return Err(format!("Unsupported detail type field {}", node.key));
             }
             continue;
         };
         let alpha = number(children, "alpha", 1.0, 0.0, 1.0)?;
+        let group_tint =
+            value(children, tint::KEY).and_then(|raw| lighting_tint.with_dictionary_override(raw));
         let mut models = Vec::new();
         let mut error = None;
+        let group_tint = match group_tint {
+            Ok(tint) => tint,
+            Err(message) => {
+                groups.push(Group {
+                    alpha,
+                    models,
+                    error: Some(format!("Detail group {}: {message}", node.key)),
+                });
+                continue;
+            }
+        };
         let mut total = 0.0;
         for entry in children {
             if let Some(fields) = entry.children() {
-                match model(fields, lighting_tint) {
+                match model(fields, group_tint) {
                     Ok(mut parsed) => {
                         total += parsed.amount;
                         parsed.amount = total;
@@ -242,7 +258,9 @@ fn definition(nodes: &[Node], lighting_tint: Tint) -> Result<Definition, String>
                         error.get_or_insert(message);
                     }
                 }
-            } else if !entry.key.eq_ignore_ascii_case("alpha") {
+            } else if !entry.key.eq_ignore_ascii_case("alpha")
+                && !entry.key.eq_ignore_ascii_case(tint::KEY)
+            {
                 error
                     .get_or_insert_with(|| format!("Unsupported detail group field {}", entry.key));
             }
@@ -465,7 +483,7 @@ fn emit_face(
     Ok(())
 }
 
-fn dictionary(vmf: &Vmf, builder: &Builder) -> Result<Vec<Node>, String> {
+pub fn generated_detail_dictionary_path(vmf: &Vmf) -> Result<String, String> {
     let raw = vmf
         .world
         .properties
@@ -477,31 +495,35 @@ fn dictionary(vmf: &Vmf, builder: &Builder) -> Result<Vec<Node>, String> {
     if !path.ends_with(".vbsp") {
         return Err("World detailvbsp must name a game-relative .vbsp dictionary".into());
     }
-    let bytes = builder
-        .sources
-        .read_asset(builder.fs, &path, MAX_DICTIONARY_BYTES)
-        .map_err(|error| format!("Detail dictionary {path}: {error}"))?
-        .ok_or_else(|| format!("Detail dictionary {path} was not found"))?;
-    let text = std::str::from_utf8(bytes.bytes()).map_err(|error| format!("{path}: {error}"))?;
+    Ok(path)
+}
+
+pub fn parse_generated_detail_dictionary(bytes: &[u8]) -> Result<Vec<Node>, String> {
+    if bytes.len() > MAX_GENERATED_DETAIL_DICTIONARY_BYTES {
+        return Err("Detail dictionary exceeds 2 MiB".into());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
     let nodes =
         keyvalues::parse_bounded(text.trim_start_matches('\u{feff}'), 8, MAX_DICTIONARY_NODES)
-            .map_err(|error| format!("Detail dictionary {path}: {error}"))?;
-    if nodes.len() != 1 {
-        return Err("Detail dictionary requires one root block".into());
+            .map_err(|error| error.to_string())?;
+    let [root]: [Node; 1] = nodes
+        .try_into()
+        .map_err(|_| "Detail dictionary requires one root block")?;
+    match root.value {
+        keyvalues::Value::Block(nodes) => Ok(nodes),
+        _ => Err("Detail dictionary requires one root block".into()),
     }
-    let fields = nodes[0]
-        .children()
-        .ok_or("Detail dictionary requires one root block")?;
-    if fields
-        .iter()
-        .any(|node| node.key.eq_ignore_ascii_case(tint::KEY) && node.as_str().is_some())
-    {
-        return Err(format!(
-            "Detail dictionary {} is only supported inside an entry",
-            tint::KEY
-        ));
-    }
-    Ok(fields.to_vec())
+}
+
+fn dictionary(vmf: &Vmf, builder: &Builder) -> Result<Vec<Node>, String> {
+    let path = generated_detail_dictionary_path(vmf)?;
+    let bytes = builder
+        .sources
+        .read_asset(builder.fs, &path, MAX_GENERATED_DETAIL_DICTIONARY_BYTES)
+        .map_err(|error| format!("Detail dictionary {path}: {error}"))?
+        .ok_or_else(|| format!("Detail dictionary {path} was not found"))?;
+    parse_generated_detail_dictionary(bytes.bytes())
+        .map_err(|error| format!("Detail dictionary {path}: {error}"))
 }
 
 pub(super) fn bake(
@@ -517,8 +539,12 @@ pub(super) fn bake(
         return Ok(());
     }
     control.checkpoint()?;
-    let nodes = match dictionary(vmf, builder) {
-        Ok(nodes) => nodes,
+    let dictionary = dictionary(vmf, builder).and_then(|nodes| {
+        let lighting_tint = lighting_tint.with_dictionary_override(value(&nodes, tint::KEY)?)?;
+        Ok((nodes, lighting_tint))
+    });
+    let (nodes, lighting_tint) = match dictionary {
+        Ok(dictionary) => dictionary,
         Err(message) => {
             report.diagnostics.push(Diagnostic::error(
                 message,

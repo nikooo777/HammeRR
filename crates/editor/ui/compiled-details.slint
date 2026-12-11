@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
-import { FieldRow } from "kit.slint";
-import { Button, ComboBox, Slider, TextEdit } from "widgets.slint";
+import { FieldRow, Segmented } from "kit.slint";
+import { Button, CheckBox, ComboBox, LineEdit, Slider, TextEdit } from "widgets.slint";
 
 export component CompiledDetailsWindow inherits Window {
     default-font-size: Theme.font;
@@ -28,8 +28,15 @@ export component CompiledDetailsWindow inherits Window {
     in property <[string]> style-options;
     in-out property <int> style-index;
     in-out property <float> style-gain;
+    in-out property <int> style-mode-index;
+    in-out property <string> style-time: "0";
+    in-out property <bool> distance-fade;
+    in-out property <string> sway-time: "0";
+    in-out property <string> sway-amplitude: "0";
+    in property <string> appearance-status;
     callback choose-style(int);
     callback apply-lighting();
+    callback apply-appearance();
     callback prepare-details();
     callback cancel-preparation();
     callback clear-details();
@@ -84,18 +91,53 @@ export component CompiledDetailsWindow inherits Window {
                     Text { text: "\{round(root.exposure-ev * 100) / 100}"; width: 55px; vertical-alignment: center; }
                 }
                 if root.exposure-context != "": Text { text: root.exposure-context; wrap: word-wrap; color: Theme.text-muted; }
-                HorizontalLayout {
+                FieldRow {
+                    inset: false; label: "Style mode"; label-width: 132px;
+                    Segmented {
+                        options: ["Manual gains", "Map-start styles"];
+                        current: root.style-mode-index;
+                        enabled: root.has-token && !root.worker-active;
+                        label: "detail style mode";
+                        activated(index) => { root.style-mode-index = index; }
+                    }
+                }
+                if root.style-mode-index == 0: HorizontalLayout {
                     spacing: 8px;
                     Text { text: "Style"; vertical-alignment: center; }
                     styles := ComboBox { model: root.style-options; current-index <=> root.style-index; enabled: root.has-token && !root.worker-active && root.style-options.length > 0; selected => { root.choose-style(styles.current-index); } }
                     Text { text: "Style gain"; vertical-alignment: center; }
                     Slider { minimum: 0; maximum: 2; value <=> root.style-gain; enabled: root.has-token && !root.worker-active && root.style-options.length > 0; horizontal-stretch: 1; }
                     Text { text: "\{round(root.style-gain * 100) / 100}"; width: 55px; vertical-alignment: center; }
+                }
+                if root.style-mode-index == 1: FieldRow {
+                    inset: false; label: "Time (s)"; label-width: 132px;
+                    LineEdit { text <=> root.style-time; accessible-label: "Map-start detail style time in seconds"; enabled: root.has-token && !root.worker-active; accepted => { root.apply-lighting(); } }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space;
+                    Rectangle { horizontal-stretch: 1; }
                     Button { text: "Apply lighting"; enabled: root.has-token && !root.worker-active; clicked => { root.apply-lighting(); } }
                 }
-                Text { text: "Set style gains, then Apply lighting. Component exposure applies in Legacy panes. Runtime styles without a gain are off. Static light stays at full weight; dual builds retain separate LDR/HDR static colours when they differ."; wrap: word-wrap; color: Theme.text-muted; }
             }
-            Text { text: "Shows final BSP placements. Baked radiance previews stored style contributions with the active pane's scene display. Motion and native appearance are not simulated. Details cannot be selected."; wrap: word-wrap; color: Theme.text-muted; }
+            HorizontalLayout {
+                spacing: Theme.space;
+                CheckBox {
+                    text: "Distance fade (3D Textured)";
+                    checked <=> root.distance-fade;
+                    enabled: root.has-token && !root.worker-active && root.appearance-status == "";
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if root.appearance-status != "": Text { text: root.appearance-status; color: Theme.text-muted; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: Theme.space;
+                Text { text: "Sway time (s)"; vertical-alignment: center; }
+                LineEdit { text <=> root.sway-time; accessible-label: "Sway time in seconds"; enabled: root.has-token && !root.worker-active; }
+                Text { text: "Amplitude (units)"; vertical-alignment: center; }
+                LineEdit { text <=> root.sway-amplitude; accessible-label: "Sway amplitude in units"; enabled: root.has-token && !root.worker-active; }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Apply appearance"; enabled: root.has-token && !root.worker-active; clicked => { root.apply-appearance(); } }
+            }
             HorizontalLayout {
                 spacing: 8px;
                 Button { text: "Refresh inspection"; clicked => { root.refresh-inspection(); } }

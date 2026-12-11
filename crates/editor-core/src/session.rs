@@ -62,6 +62,7 @@ pub mod content_refresh;
 pub mod context;
 pub mod cubemap_bindings;
 pub mod definitions;
+mod detail_dictionary;
 pub mod entity_gallery;
 pub mod entity_graph;
 pub mod entity_placement;
@@ -414,6 +415,7 @@ pub struct Session {
     compiled: Option<CompiledMap>,
     compiled_visibility: compiled_visibility::State,
     compiled_details: compiled_details::State,
+    detail_dictionary: detail_dictionary::State,
     baked_surfaces: baked_surfaces::State,
     compiled_prop_leaf_bounds: baked_prop_vertices::leaf_bounds::State,
     leak: Option<(Snapshot, compiler::Leak)>,
@@ -758,6 +760,7 @@ impl Session {
             compiled: None,
             compiled_visibility: compiled_visibility::State::default(),
             compiled_details: compiled_details::State::default(),
+            detail_dictionary: detail_dictionary::State::default(),
             baked_surfaces: baked_surfaces::State::default(),
             compiled_prop_leaf_bounds: baked_prop_vertices::leaf_bounds::State::default(),
             leak: None,
@@ -1729,6 +1732,7 @@ impl Session {
         self.reset_fog_preview();
         self.saved_cameras = [None; 4];
         self.document_generation += 1;
+        self.detail_dictionary.clear();
         self.compiled = None;
         self.compiled_visibility = compiled_visibility::State::default();
         self.compiled_prop_leaf_bounds = baked_prop_vertices::leaf_bounds::State::default();
@@ -2799,6 +2803,7 @@ impl Session {
 
     pub fn shutdown(&mut self) {
         self.closing = true;
+        self.detail_dictionary.clear();
         if let Some(origin) = &self.pending_launch {
             origin.cancel();
         }

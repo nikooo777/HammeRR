@@ -27,13 +27,15 @@ Full and vertical cards face the current camera. **Prepare details** and **Clear
 2. Compile, prepare and show the details.
 3. Set **Preview lighting → Baked radiance**.
 4. Choose **Lighting channel**. In Legacy display, set **Exposure (EV)**.
-5. Select a **Style** and set **Style gain**. Repeat for other styles.
+5. Select **Manual gains**. Select a **Style** and set **Style gain**. Repeat
+   for other styles. To use the map's initial light patterns, select
+   **Map-start styles** and enter **Time (s)**.
 6. Click **Apply lighting**. A failed update keeps the previous settings.
 
-Runtime styles without a gain are off. Gains range from 0 to 2; exposure ranges from
-−8 to +8 EV. The preview multiplies the linear material colour by stored light,
-then applies exposure and Reinhard tone mapping in Legacy display. It keeps
-values above 1 until that step.
+Manual styles without a gain are off. Gains range from 0 to 2. Map-start
+styles use the compiled patterns at 10 Hz. Exposure ranges from −8 to +8 EV.
+The preview multiplies the linear material colour by stored light, then applies
+exposure and Reinhard tone mapping in Legacy display.
 
 For HDR scene display, use **Fog preview… → Scene display → Scene exposure EV**,
 then click **Apply scene display**. This exposure controls details with the other
@@ -44,13 +46,26 @@ shows the active Scene exposure.
 Channel and style updates do not change scene exposure.
 
 A new dual build retains separate static colours when LDR and HDR differ.
-Choose **Lighting channel** to see each result. Static light stays at full
-weight; **Style gain** controls only styles 1–63. Inspection reports the static
+Choose **Lighting channel** to see each result. In **Manual gains**, static
+light stays at full weight and **Style gain** controls styles 1–63. Inspection reports the static
 source, raw records and effective colour for each placement. Older builds with
 one shared base retain that base for both channels.
 **Prepare details** and **Clear details** reset all preview lighting settings.
 
 ![Compiled cards, shapes and a model use the selected HDR style contributions](images/compiled-detail-radiance.png)
+
+## Preview fade and sway
+
+1. Prepare and show the details.
+2. Enable **Distance fade (3D Textured)** to fade details as the camera moves
+   from 800 to 1,200 units from their placement origins.
+3. Enter **Sway time (s)** from 0 to 60 and **Amplitude (units)** from 0 to 32.
+   A value of 0 for amplitude restores the rest shape.
+4. Click **Apply appearance**.
+
+Sway affects the upper edge of plain cards with stored sway. A map detail
+controller disables distance fade. A cross or tri with stored sway makes
+the sway request unavailable.
 
 ## Limits
 
@@ -66,8 +81,8 @@ one shared base retain that base for both channels.
   HDR lighting source. **Baked radiance** uses the explicitly selected channel.
   Unavailable or excessive HDR radiance reports an error; it does not replace
   the requested content with LDR. A Legacy pane can retain its valid display.
-- Static gains do not animate runtime light patterns. Dynamic lights, native exposure adaptation and exact native appearance are not simulated.
-- Sway, avoidance, runtime mirroring and fading are not displayed.
+- Gameplay light changes, dynamic lights, avoidance, random card mirroring
+  and native exposure adaptation are unavailable in this preview.
 - A changed model still in use requires **Reload models**, another build and preparation.
 - The layer accepts at most 16,384 records, 64 model assets and 128 materials. Exceeded asset or geometry budgets fail explicitly.
 

@@ -2703,8 +2703,17 @@ use the shared World property draft:
 
 The three integer linear channels range from 0 to 255; white preserves baked
 lighting. Action `remove` restores white, and `cancel_property_edit` discards
-the draft. The World tint multiplies dictionary-entry tint on generated models,
-cards and shapes; explicit detail entities use their own `_detail_lighting_tint`.
+the draft. The World tint multiplies the closest `_detail_lighting_tint` from
+the dictionary root, type, alpha group or entry. Explicit detail entities
+keep their own tint.
+
+Use `open_detail_dictionary` to read the applied World dictionary. A loose
+file returns a token. Send that token and the whole `text` to
+`save_detail_dictionary`, or the token alone to `cancel_detail_dictionary`.
+Save checks current source identity and KeyValues structure. Compile checks
+used types and assets. The file is outside map Undo. VPK and packaged sources
+are read-only. The dictionary limit is 2 MiB. If JSON encoding exceeds the
+HTTP request limit, use stdio or the desktop editor.
 
 For [final detail placements](compiled-details.md), call `set_compiled_details`
 with `action:"prepare"`. Set `background:true` to read the owned BSP in a worker.
@@ -2721,9 +2730,11 @@ For radiance, send one complete update:
 {"action":"lighting","token":"…","lighting":"baked_radiance","channel":"hdr","exposure_ev":0,"style_gains":[{"style":1,"gain":0},{"style":2,"gain":1}]}
 ```
 
-All three radiance fields are required. Unlisted runtime styles are off; gains are 0–2
-for distinct available styles 1–63. EV is −8 to +8. Legacy modes reject these
-extra fields. Static style 0 stays at unity and does not accept a gain.
+Manual radiance requires the channel, exposure and gains. Unlisted runtime
+styles are off. Gains are 0–2 for available styles 1–63. Static style 0
+keeps unity weight. For `style_mode:"map_start"`, keep the channel and exposure,
+send `style_time_seconds`, and omit `style_gains`. The preview samples compiled
+patterns at 10 Hz. EV is −8 to +8. Legacy lighting modes reject radiance options.
 New dual builds retain separate static LDR/HDR colours when they differ.
 Inspection reports options, available channels, raw extras, effective linear
 colour and exposed colour. Exposed values use the resolved pane's scene EV in
@@ -2734,6 +2745,12 @@ its shared base and selected-channel style 0. Such builds report
 `base_policy:"per_record_static_contributions"`; older shared-base builds keep
 `base_policy:"shared_native_base"`. Missing selected tables reject styled
 records; valid zero-style builds need no tables.
+
+For `action:"appearance"`, pass the preparation token, `distance_fade`,
+`sway_time_seconds` (0–60) and `sway_amplitude` (0–32 units). Fade uses 800–1,200
+units in Textured Perspective and requires a map without a detail controller.
+Nonzero sway requires every swaying record to be a plain card. These settings
+are separate from lighting. A failed update preserves the current appearance.
 
 To compare raw static channels, apply Baked radiance with `channel:"ldr"`,
 `exposure_ev:0` and `style_gains:[]`, inspect using the preparation token, then

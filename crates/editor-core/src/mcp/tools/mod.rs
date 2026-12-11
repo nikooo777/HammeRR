@@ -15,6 +15,7 @@ mod content_profiles;
 mod content_refresh;
 mod context;
 mod cubemap_bindings;
+mod detail_dictionary;
 mod entities;
 mod entity_gallery;
 mod entity_graph;

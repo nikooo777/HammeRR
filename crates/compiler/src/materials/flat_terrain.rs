@@ -16,11 +16,12 @@ const MAX_TEXTURE_EDGE: u32 = 32768;
 const MAX_DETAIL_SCALAR_BYTES: usize = 32;
 const MAX_DETAIL_BLEND_MODE: u32 = 3;
 const UNSUPPORTED_TEXTURE_FLAGS: u32 = 0x80 | 0x800 | 0x4000 | 0x8000 | 0x1_0000 | 0x800_0000;
-const MATERIAL_PARAMETERS: [&str; 6] = [
+const MATERIAL_PARAMETERS: [&str; 7] = [
     "$basetexture",
     "$surfaceprop",
     "$surfaceprop2",
     "$reflectivity",
+    "%detailtype",
     "%keywords",
     "%tooltexture",
 ];

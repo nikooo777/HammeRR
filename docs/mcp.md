@@ -1042,7 +1042,8 @@ rounding modes. Material reports include `has_secondary_surface`.
 Materials require guarded direct static `LightmappedGeneric` or plain
 `WorldVertexTransition` base textures with ordinary single-frame power-of-two VTF dimensions no larger than 32768. Transition
 materials require both original base textures; both share the primary mapping
-size. Detail controls remain limited to `LightmappedGeneric`. Optional
+size. Both shaders keep `%detailtype` for scatter on the retiled surfaces.
+Detail texture controls remain limited to `LightmappedGeneric`. Optional
 static `$detail` textures support modes 0–3, factor 0–1 and an exactly representable
 normal f32 scale. Scale literals have at most 32 ASCII characters, no exponent;
 the verified native default is 4. Every source/child scaled UV sample must also

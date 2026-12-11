@@ -311,6 +311,8 @@ stay unchanged; missing selection or insufficient native power rejects the
 complete request.
 All terrain cut modes accept valid ten-word VMF vertex caches and reset present
 caches only on new patches. Native LOD masks remain guarded.
+Retiling keeps the material’s detail scatter type. The build places new detail
+props on the retained surface.
 
 Choose [**Retile grid cells**](brush-tools.md#retile-grid-cells) to cut curved
 terrain at any complete original row or column, including power 2. It refines

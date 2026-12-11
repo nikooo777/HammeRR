@@ -600,6 +600,7 @@ impl Session {
     }
 
     fn particle_preview_asset(&mut self, name: &str) -> Result<Arc<Asset>, String> {
+        self.refresh_particle_catalog_scope()?;
         let key = name.to_ascii_lowercase();
         if let Some(asset) = self.particles.previews.entries.get(&key) {
             return Ok(asset.clone());

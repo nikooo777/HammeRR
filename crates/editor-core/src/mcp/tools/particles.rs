@@ -3,7 +3,7 @@ use super::super::*;
 #[tool_router(router = particles_tools, vis = "pub(in crate::mcp)")]
 impl EditorServer {
     #[tool(
-        description = "Search named systems parsed from the mounted global particles/particles_manifest.txt and supported DMX binary2/pcf1 definitions. Query matches names, PCF paths and materials. Groups: all, used, folder:… or file:…. Page limit1–100, default60. Errors on missing/corrupt/unsupported active data. Definition metadata only, no animation.",
+        description = "Search named systems parsed from the mounted global particles/particles_manifest.txt, the saved map’s mounted maps/<stem>_particles.txt sidecar and supported DMX binary2/pcf1 definitions. Query matches names, PCF paths and materials. Groups: all, used, folder:… or file:…. Page limit1–100, default60. Errors on missing/corrupt/unsupported active data. Definition metadata only, no animation.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn browse_particles(
@@ -100,7 +100,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Clear the particle definition catalog and invalidate owned choices. The next search/inspection reloads the mounted global manifest. Failed loads are never cached as successful/empty catalogs. Does not change source/history. UI: Reload particles."
+        description = "Clear the particle definition catalog and invalidate owned choices. The next search or preview reloads the active global and mounted saved-map manifests. Failed loads are never cached as successful/empty catalogs. Does not change source/history. UI: Reload particles."
     )]
     pub(in crate::mcp) fn reload_particle_assets(&self) -> ToolResult {
         self.session().reload_particle_assets();

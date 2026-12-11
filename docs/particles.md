@@ -16,6 +16,15 @@ asset automatically.
 
 Use **Reload particles** after changing assets. Reopen the browser afterward.
 
+## Use a map particle manifest
+
+1. Save the map. In a mounted content root, put `<map name>_particles.txt`
+   in `maps/`, using the map name without `.vmf`.
+2. List the `particles/*.pcf` files in the manifest. Put the PCFs directly in
+   the mounted `particles/` folder.
+3. Click **Reload particles** and reopen the browser. A map definition takes
+   precedence over a global definition with the same name.
+
 ## Preview in the viewport
 
 1. Choose **Perspective** and **Textured**.
@@ -168,9 +177,9 @@ The tint uses indexed probes, point lights, spotlights, native surface emitters
 and direct sun. In **Fixed gains**, Normal keeps gain 1 and other gains stay
 fixed as you seek.
 
-Standalone splashwake and water droplet effects can use compiled tint on a
-straight tracktrain. Tint refreshes at the first emission and after the
-source moves 32 units. Each particle keeps its birth tint.
+Standalone splashwake and water droplet effects can use compiled tint with
+the supported moving attachments. Tint refreshes at the first emission and
+after the source moves 32 units. Each particle keeps its birth tint.
 See [Baked surfaces](baked-surfaces.md#tint-particles).
 
 **Map-start styles** also work at a fixed splashwake or droplet source.
@@ -211,11 +220,12 @@ unavailable.
   sequences, spread ember settings and child start delays. Up to five
   collections can span three levels. Repeated children count separately.
   Other force operators, sheet layouts and live lighting are unavailable.
-- Discovery uses the active `particles/particles_manifest.txt` and mounted content order.
+- Discovery uses mounted content order, the global `particles/particles_manifest.txt`
+  and the saved map's sidecar, when present. An unnamed map uses the global list.
 - Supported PCFs use DMX binary 2, format pcf 1.
-- Map-specific manifests, unlisted files, include/base directives and external references are unsupported.
+- BSP-packed manifests, unlisted files, include/base directives and external references are unavailable.
 - Missing, corrupt or over-budget active data fails explicitly. Ambiguous system names cannot be chosen.
-- Limits: 128 manifest files, 16 MiB per PCF, 64 MiB total and 16,384 systems.
+- Limits include 128 global files, 64 map files, 16 MiB per PCF, 64 MiB total and 16,384 systems.
 
 <!-- page-nav -->
 

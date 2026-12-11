@@ -51,9 +51,8 @@ initial patterns for standalone splashwake, water droplets and fixed
 See [particle tint and its limits](particles.md#use-compiled-light-for-particle-tint).
 
 A sun ray needs a clear path to a compiled sky surface. Rays respect terrain
-**Ray collision** and can hit the inside of a triangle on a regular power 2
-or 3 grid with an axis-aligned projection. This includes flat grids and
-ramps sloped along one grid direction. Unsupported terrain intersections
+**Ray collision** on regular power 2 or 3 grids. This includes flat terrain,
+ramps and sculpted terrain with a regular XY grid. Unsupported intersections
 report an error. Gameplay light changes and native cache history are unavailable.
 
 ### Use settled dynamic lights

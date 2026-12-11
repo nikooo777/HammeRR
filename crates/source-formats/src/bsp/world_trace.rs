@@ -484,7 +484,7 @@ impl WorldOpaqueTrace {
                     if !regular.linked_to(leaf_index) {
                         continue;
                     }
-                    let Some(fraction) = regular.proven_hit(segment, remaining)? else {
+                    let Some(fraction) = regular.proven_fraction(segment, remaining)? else {
                         terrain.status = DisplacementStatus::Unsupported;
                         continue;
                     };

@@ -31,15 +31,23 @@ impl State {
     }
 }
 
-pub(super) const LIMITS: &str = "The catalog reports definition metadata from the active global particle manifest. Map manifests, includes, external element references and other DMX encodings or versions are unsupported.";
+pub(super) const LIMITS: &str = "The catalog reads the global manifest and the mounted maps/<saved map stem>_particles.txt sidecar. Map definitions take precedence over global definitions. An unnamed map uses the global manifest. BSP-packed manifests, includes, external element references and other DMX encodings or versions are unsupported.";
 
 #[derive(Default)]
 pub(super) struct State {
     catalog: Option<catalog::Catalog>,
+    catalog_scope: Option<CatalogScope>,
     pub(super) assets: u64,
     serial: u64,
     draft: Option<Draft>,
     previews: preview::Cache,
+}
+
+#[derive(PartialEq, Eq)]
+struct CatalogScope {
+    document: u64,
+    content: u64,
+    map_manifest: Option<String>,
 }
 
 struct Draft {
@@ -51,6 +59,7 @@ struct Draft {
     scene: u64,
     assets: u64,
     content: u64,
+    map_manifest: Option<String>,
     choice: Option<Value>,
 }
 
@@ -96,9 +105,33 @@ fn validate_particle_entity(entity: &Entity) -> Result<(), String> {
 }
 
 impl Session {
+    fn particle_map_manifest(&self) -> Result<Option<String>, String> {
+        self.path().map(catalog::map_manifest_path).transpose()
+    }
+
+    fn refresh_particle_catalog_scope(&mut self) -> Result<(), String> {
+        let scope = CatalogScope {
+            document: self.document_generation,
+            content: self.content_epoch,
+            map_manifest: self.particle_map_manifest()?,
+        };
+        if self.particles.catalog_scope.as_ref() != Some(&scope) {
+            self.particles.catalog = None;
+            self.particles.previews.clear();
+            self.particles.catalog_scope = Some(scope);
+        }
+        Ok(())
+    }
+
     fn particle_catalog(&mut self) -> Result<&catalog::Catalog, String> {
+        self.refresh_particle_catalog_scope()?;
         if self.particles.catalog.is_none() {
-            self.particles.catalog = Some(catalog::load(&self.game)?);
+            let map_manifest = self
+                .particles
+                .catalog_scope
+                .as_ref()
+                .and_then(|scope| scope.map_manifest.as_deref());
+            self.particles.catalog = Some(catalog::load(&self.game, map_manifest)?);
         }
         Ok(self.particles.catalog.as_ref().unwrap())
     }
@@ -180,9 +213,9 @@ impl Session {
                 _ => entry.source == group[5..],
             })
             .collect::<Vec<_>>();
-        let entries = selected.iter().skip(offset).take(limit).map(|entry|json!({"name":entry.definition.name,"source":entry.source,"material":entry.definition.material,"precache":entry.precache,"ambiguous":catalog.ambiguous.contains(&entry.definition.name.to_ascii_lowercase())})).collect::<Vec<_>>();
+        let entries = selected.iter().skip(offset).take(limit).map(|entry|json!({"name":entry.definition.name,"source":entry.source,"manifest":entry.manifest.as_ref(),"material":entry.definition.material,"precache":entry.precache,"ambiguous":catalog.ambiguous.contains(&entry.definition.name.to_ascii_lowercase())})).collect::<Vec<_>>();
         Ok(
-            json!({"entries":entries,"groups":groups,"total":selected.len(),"offset":offset,"limit":limit,"manifest":"particles/particles_manifest.txt","files":catalog.files,"limits":LIMITS}),
+            json!({"entries":entries,"groups":groups,"total":selected.len(),"offset":offset,"limit":limit,"manifest":catalog::GLOBAL_MANIFEST,"map_manifest":catalog.map_manifest.as_deref(),"files":catalog.files,"limits":LIMITS}),
         )
     }
 
@@ -196,12 +229,12 @@ impl Session {
             .cloned()
             .map_err(|error| match error {
                 catalog::LookupError::Ambiguous => "This particle name has multiple definitions in the active manifest; resolve the duplicate definitions before choosing it".into(),
-                catalog::LookupError::Missing => "Particle system was not found in the global active manifest".into(),
+                catalog::LookupError::Missing => "Particle system was not found in the active particle manifests".into(),
             })
     }
 
     fn particle_report(entry: &catalog::Entry) -> Value {
-        json!({"name":entry.definition.name,"source":entry.source,"precache":entry.precache,"material":entry.definition.material,"max_particles":entry.definition.max_particles,"functions":entry.definition.functions,"children":entry.definition.children,"encoded_bytes":entry.encoded_bytes,"elements":entry.elements,"fingerprint":format!("{:016x}",entry.fingerprint),"encoding":"binary","encoding_version":2,"format":"pcf","format_version":1,"limits":LIMITS})
+        json!({"name":entry.definition.name,"source":entry.source,"manifest":entry.manifest.as_ref(),"precache":entry.precache,"material":entry.definition.material,"max_particles":entry.definition.max_particles,"functions":entry.definition.functions,"children":entry.definition.children,"encoded_bytes":entry.encoded_bytes,"elements":entry.elements,"fingerprint":format!("{:016x}",entry.fingerprint),"encoding":"binary","encoding_version":2,"format":"pcf","format_version":1,"limits":LIMITS})
     }
 
     pub fn inspect_particle(&mut self, name: &str) -> Result<Value, String> {
@@ -222,6 +255,7 @@ impl Session {
             || draft.scene != self.scene_serial
             || draft.assets != self.particles.assets
             || draft.content != self.content_epoch
+            || draft.map_manifest != self.particle_map_manifest()?
             || !std::ptr::eq(self.render_document(), &self.document)
         {
             return Err("Map, selection, definitions, content, particles or geometry preview changed; reopen the particle browser".into());
@@ -316,6 +350,7 @@ impl Session {
             MAX_CHOICE_SNAPSHOT_BYTES,
             &mut || Ok(()),
         )?;
+        let map_manifest = self.particle_map_manifest()?;
         let token = self
             .particles
             .serial
@@ -331,6 +366,7 @@ impl Session {
             scene: self.scene_serial,
             assets: self.particles.assets,
             content: self.content_epoch,
+            map_manifest,
             choice: None,
         });
         self.view_serial += 1;
@@ -427,7 +463,7 @@ impl Session {
             .ok_or("Choose a particle system first")?;
         let name = choice["name"].as_str().unwrap().to_owned();
         let changes = self.checked_particle_changes(&entities, &name)?;
-        let fresh = catalog::load(&self.game)?;
+        let fresh = catalog::load(&self.game, draft.map_manifest.as_deref())?;
         let entry =
             fresh
                 .unique_entry(&name.to_ascii_lowercase())

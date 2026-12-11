@@ -454,10 +454,6 @@ impl TrackMotion {
         })
     }
 
-    fn is_straight_tracktrain(&self) -> bool {
-        matches!(self.route, TrainRoute::Straight { .. })
-    }
-
     fn validate_path(&self, position: Vec3) -> Result<(), String> {
         let (position, pivot) = motion_frame(position, self.pivot)?;
         let fits = |displacement: Vec3| {
@@ -827,16 +823,13 @@ impl TimelineTint {
     fn validate_source(&self, asset: &Asset, source: &ControlPoint) -> Result<(), String> {
         let authored = matches!(&self.styles, TintStyles::Authored(_));
         let fixed_authored = authored && source.motion.is_none();
-        if (fixed_authored
-            || matches!(&source.motion, Some(Motion::Track(track)) if track.is_straight_tracktrain()))
-            && asset.supports_timeline_tint(fixed_authored)
-        {
+        if (authored || source.motion.is_some()) && asset.supports_timeline_tint(fixed_authored) {
             return Ok(());
         }
         Err(if authored {
-            "Authored compiled particle lighting requires a fixed water splash tree or a standalone splashwake or water droplet effect with a fixed source or a straight tracktrain"
+            "Authored compiled particle lighting requires a fixed water splash tree or a supported standalone splashwake or water droplet effect"
         } else {
-            "Moving compiled particle lighting requires a standalone splashwake or water droplet effect on a straight tracktrain"
+            "Moving compiled particle lighting requires a supported standalone splashwake or water droplet effect"
         }
         .into())
     }

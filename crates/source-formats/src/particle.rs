@@ -11,6 +11,8 @@ pub use preview::{Child, MAX_PREVIEW_COLLECTIONS, Operator, Program, program};
 
 pub const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
+const MAX_GLOBAL_MANIFEST_FILES: usize = 128;
+const MAX_MAP_MANIFEST_FILES: usize = 64;
 const MAX_ELEMENTS: usize = 16384;
 const MAX_ATTRIBUTES: usize = 262144;
 const MAX_VALUES: usize = 1048576;
@@ -26,6 +28,7 @@ pub struct ManifestFile {
 #[derive(Clone, Debug)]
 pub struct Definition {
     pub name: String,
+    pub name_based_lookup: bool,
     pub material: Option<String>,
     pub max_particles: Option<i32>,
     pub functions: BTreeMap<String, Vec<String>>,
@@ -54,23 +57,43 @@ fn invalid(message: &str) -> io::Error {
 }
 
 pub fn manifest(data: &[u8]) -> io::Result<Vec<ManifestFile>> {
+    parse_manifest(data, false)
+}
+
+pub fn map_manifest(data: &[u8]) -> io::Result<Vec<ManifestFile>> {
+    parse_manifest(data, true)
+}
+
+fn parse_manifest(data: &[u8], map: bool) -> io::Result<Vec<ManifestFile>> {
     if data.len() > MAX_MANIFEST_BYTES {
         return Err(invalid("Particle manifest exceeds 1 MiB"));
     }
     let text = std::str::from_utf8(data).map_err(|_| invalid("Particle manifest is not UTF-8"))?;
-    let nodes =
-        keyvalues::parse_bounded(text, 1, 129).map_err(|error| invalid(&error.to_string()))?;
-    if nodes.len() != 1 || !nodes[0].key.eq_ignore_ascii_case("particles_manifest") {
+    let max_files = if map {
+        MAX_MAP_MANIFEST_FILES
+    } else {
+        MAX_GLOBAL_MANIFEST_FILES
+    };
+    let nodes = keyvalues::parse_bounded(text, 1, max_files + 1)
+        .map_err(|error| invalid(&error.to_string()))?;
+    let [root] = nodes.as_slice() else {
+        return Err(invalid("Expected one particle manifest block"));
+    };
+    if root.key.starts_with('#') || !map && !root.key.eq_ignore_ascii_case("particles_manifest") {
         return Err(invalid("Expected one particles_manifest block"));
     }
-    let fields = nodes[0]
+    let fields = root
         .children()
         .ok_or_else(|| invalid("Particle manifest has no file block"))?;
-    if fields.is_empty() || fields.len() > 128 {
+    if map {
+        if fields.len() > MAX_MAP_MANIFEST_FILES {
+            return Err(invalid("Map particle manifest may list up to 64 files"));
+        }
+    } else if fields.is_empty() || fields.len() > MAX_GLOBAL_MANIFEST_FILES {
         return Err(invalid("Particle manifest must list 1 to 128 files"));
     }
     let mut seen = BTreeSet::new();
-    let mut files = Vec::new();
+    let mut files = Vec::with_capacity(fields.len());
     for field in fields {
         if !field.key.eq_ignore_ascii_case("file") {
             return Err(invalid(
@@ -82,6 +105,15 @@ pub fn manifest(data: &[u8]) -> io::Result<Vec<ManifestFile>> {
             .ok_or_else(|| invalid("Particle manifest file must be a path"))?;
         let precache = value.starts_with('!');
         let value = value.strip_prefix('!').unwrap_or(value);
+        if map
+            && !value
+                .rsplit_once(['/', '\\'])
+                .is_some_and(|(directory, _)| directory.eq_ignore_ascii_case("particles"))
+        {
+            return Err(invalid(
+                "Map particle manifest files must be directly under particles/",
+            ));
+        }
         let path = asset_relative(value)?;
         if !path.starts_with("particles/") || !path.ends_with(".pcf") || path.len() > 1024 {
             return Err(invalid(
@@ -501,12 +533,18 @@ pub fn parse(data: &[u8]) -> io::Result<File> {
             None => None,
             _ => return Err(invalid("Particle maximum count must be an integer")),
         };
+        let name_based_lookup = match element.field(field_keys, Field::PreventNameLookup) {
+            Some(Attribute::Value(Property::Bool(disabled))) => !*disabled,
+            None => true,
+            _ => return Err(invalid("Particle name-based lookup flag must be boolean")),
+        };
         metadata_bytes += element.name.len() + material.as_ref().map_or(0, String::len);
         if metadata_bytes > MAX_METADATA_BYTES {
             return Err(invalid("Particle definition metadata exceeds 8 MiB"));
         }
         definitions.push(Definition {
             name: element.name.clone(),
+            name_based_lookup,
             material,
             max_particles,
             functions,

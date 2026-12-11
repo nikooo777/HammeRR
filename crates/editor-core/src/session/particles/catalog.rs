@@ -1,9 +1,16 @@
-use source_formats::{gamefs::GameFs, particle};
+use source_formats::{
+    gamefs::{GameFs, asset_relative},
+    particle,
+};
 use std::{
     collections::{BTreeMap, BTreeSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
+    path::Path,
+    sync::Arc,
 };
 
+pub(super) const GLOBAL_MANIFEST: &str = "particles/particles_manifest.txt";
+const MAX_NATIVE_MAP_MANIFEST_PATH: usize = 259;
 const MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SYSTEMS: usize = 16384;
 const MAX_METADATA_BYTES: usize = 16 * 1024 * 1024;
@@ -12,6 +19,7 @@ const MAX_METADATA_BYTES: usize = 16 * 1024 * 1024;
 pub(super) struct Entry {
     pub definition: particle::Definition,
     pub source: String,
+    pub manifest: Arc<str>,
     pub precache: bool,
     pub encoded_bytes: usize,
     pub elements: usize,
@@ -23,6 +31,7 @@ pub(super) struct Catalog {
     aliases: BTreeMap<String, usize>,
     pub ambiguous: BTreeSet<String>,
     pub files: usize,
+    pub map_manifest: Option<Arc<str>>,
 }
 
 pub(super) enum LookupError {
@@ -63,23 +72,55 @@ pub(super) fn fingerprint(data: &[u8]) -> u64 {
     hasher.finish()
 }
 
-pub(super) fn load(game: &GameFs) -> Result<Catalog, String> {
-    let manifest = read(
-        game,
-        "particles/particles_manifest.txt",
-        particle::MAX_MANIFEST_BYTES,
-    )?;
-    let files =
-        particle::manifest(&manifest).map_err(|error| format!("Particle manifest: {error}"))?;
+pub(super) fn map_manifest_path(path: &Path) -> Result<String, String> {
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty() && !stem.contains(['/', '\\']))
+        .filter(|stem| !stem.chars().any(char::is_control))
+        .ok_or("The saved map name cannot form a particle manifest path")?;
+    let path = format!("maps/{stem}_particles.txt");
+    if path.len() > MAX_NATIVE_MAP_MANIFEST_PATH {
+        return Err("The map particle manifest path exceeds 259 bytes".into());
+    }
+    asset_relative(&path).map_err(|error| format!("Map particle manifest path: {error}"))
+}
+
+pub(super) fn load(game: &GameFs, map_manifest: Option<&str>) -> Result<Catalog, String> {
+    let global = read(game, GLOBAL_MANIFEST, particle::MAX_MANIFEST_BYTES)?;
+    let mut files =
+        particle::manifest(&global).map_err(|error| format!("{GLOBAL_MANIFEST}: {error}"))?;
+    let mut map_files = Vec::new();
+    let mut active_map_manifest = None;
+    if let Some(path) = map_manifest
+        && let Some(data) = game
+            .read_limited(path, particle::MAX_MANIFEST_BYTES)
+            .map_err(|error| format!("{path}: {error}"))?
+    {
+        map_files = particle::map_manifest(&data).map_err(|error| format!("{path}: {error}"))?;
+        active_map_manifest = Some(Arc::<str>::from(path));
+        let paths = map_files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<BTreeSet<_>>();
+        files.retain(|file| !paths.contains(file.path.as_str()));
+    }
     let mut catalog = Catalog {
         entries: Vec::new(),
         aliases: BTreeMap::new(),
         ambiguous: BTreeSet::new(),
-        files: files.len(),
+        files: files.len() + map_files.len(),
+        map_manifest: active_map_manifest.clone(),
     };
+    let global_manifest = Arc::<str>::from(GLOBAL_MANIFEST);
     let mut total = 0usize;
     let mut metadata_bytes = 0usize;
-    for file in files {
+    let map_source = active_map_manifest.as_ref().unwrap_or(&global_manifest);
+    for (file, manifest) in files
+        .into_iter()
+        .map(|file| (file, &global_manifest))
+        .chain(map_files.into_iter().map(|file| (file, map_source)))
+    {
         let data = read(
             game,
             &file.path,
@@ -87,11 +128,14 @@ pub(super) fn load(game: &GameFs) -> Result<Catalog, String> {
         )?;
         total += data.len();
         let parsed = particle::parse(&data).map_err(|error| format!("{}: {error}", file.path))?;
-        if catalog.entries.len() + parsed.definitions.len() > MAX_SYSTEMS {
-            return Err("Particle catalog exceeds 16,384 named systems".into());
-        }
         let fingerprint = fingerprint(&data);
         for definition in parsed.definitions {
+            if !definition.name_based_lookup {
+                continue;
+            }
+            if catalog.entries.len() == MAX_SYSTEMS {
+                return Err("Particle catalog exceeds 16,384 named systems".into());
+            }
             metadata_bytes += definition.name.len()
                 + file.path.len()
                 + definition.material.as_ref().map_or(0, String::len)
@@ -108,12 +152,25 @@ pub(super) fn load(game: &GameFs) -> Result<Catalog, String> {
             catalog.entries.push(Entry {
                 definition,
                 source: file.path.clone(),
+                manifest: manifest.clone(),
                 precache: file.precache,
                 encoded_bytes: data.len(),
                 elements: parsed.elements,
                 fingerprint,
             });
         }
+    }
+    if let Some(manifest) = &active_map_manifest {
+        let map_names = catalog
+            .entries
+            .iter()
+            .filter(|entry| Arc::ptr_eq(&entry.manifest, manifest))
+            .map(|entry| entry.definition.name.to_ascii_lowercase())
+            .collect::<BTreeSet<_>>();
+        catalog.entries.retain(|entry| {
+            Arc::ptr_eq(&entry.manifest, manifest)
+                || !map_names.contains(&entry.definition.name.to_ascii_lowercase())
+        });
     }
     catalog.entries.sort_by_cached_key(|entry| {
         (

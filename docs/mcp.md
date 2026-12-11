@@ -661,6 +661,11 @@ See [Water and slime](water.md#preview-water-reflections-and-refraction).
 3. Read `render_view.preview_issues` for unavailable effects. Call
    `reload_particle_assets` after changing the mounted particle assets.
 
+`browse_particles` returns the active `map_manifest`, or `null`. Browse and
+`inspect_particle` give each definition's `manifest` and PCF `source`. A
+mounted `maps/<saved map stem>_particles.txt` takes precedence for matching
+system names. Save As and Open update the active manifest.
+
 Set `particle_preview` to `off` to hide the preview. See [Particle effects](particles.md#preview-in-the-viewport).
 Use `set_entity_properties` with `set: {"angles": "90 0 0"}` to pitch the
 launch direction of a supported fire emitter. Set `parentname` to a unique
@@ -712,8 +717,8 @@ Use `action: "lighting"` with the token, an available `channel`,
 channel supplies indexed ambient, point lights, spotlights, native surface
 emitters and visible sun. Nonzero style IDs can come from faces or prepared
 point and spot WorldLights. Their gains stay fixed as you seek.
-Standalone splashwake and water droplet effects also accept a supported
-straight tracktrain.
+Standalone splashwake and water droplet effects also accept the supported
+moving attachments.
 
 For standalone splashwake and water droplet effects, pass
 `authored_particle_styles: true` on Prepare with `particle_lighting_only: true`.

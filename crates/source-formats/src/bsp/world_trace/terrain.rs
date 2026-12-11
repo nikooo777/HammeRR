@@ -18,7 +18,7 @@ const LEAF_LINK_QUEUE_CAPACITY: usize = 1024;
 
 pub(super) struct RegularDisplacement {
     positions: Box<[[f32; 3]]>,
-    triangles: Box<[[u16; 3]]>,
+    cells: Box<[[[u16; 3]; 2]]>,
     leaves: Box<[u16]>,
     bounds: Bounds,
 }
@@ -55,10 +55,14 @@ impl RegularDisplacement {
                 return Ok(None);
             }
         }
-        let triangles = data.infos[0]
-            .collision_triangle_indices()?
-            .into_iter()
-            .map(|[a, b, c]| [a as u16, c as u16, b as u16])
+        let triangles = data.infos[0].collision_triangle_indices()?;
+        let (cells, remainder) = triangles.as_chunks::<2>();
+        if !remainder.is_empty() {
+            return Ok(None);
+        }
+        let cells = cells
+            .iter()
+            .map(|cell| cell.map(|[a, b, c]| [a as u16, c as u16, b as u16]))
             .collect();
         let mut bounds = point_bounds(&positions);
         bounds.mins = bounds
@@ -72,21 +76,21 @@ impl RegularDisplacement {
         };
         Ok(Some(Self {
             positions: positions.into_boxed_slice(),
-            triangles,
+            cells,
             leaves,
             bounds,
         }))
     }
 
     pub(super) fn retained_bytes(&self) -> usize {
-        size_of_val(&*self.positions) + size_of_val(&*self.triangles) + size_of_val(&*self.leaves)
+        size_of_val(&*self.positions) + size_of_val(&*self.cells) + size_of_val(&*self.leaves)
     }
 
     pub(super) fn linked_to(&self, leaf: usize) -> bool {
         u16::try_from(leaf).is_ok_and(|leaf| self.leaves.binary_search(&leaf).is_ok())
     }
 
-    pub(super) fn proven_hit(
+    pub(super) fn proven_fraction(
         &self,
         segment: Segment,
         remaining: &mut usize,
@@ -108,25 +112,26 @@ impl RegularDisplacement {
         if inverse.iter().any(|value| !value.is_finite()) {
             return Ok(None);
         }
-        let mut hit = None;
-        for indices in &self.triangles {
-            consume(remaining, TRIANGLE_WORK)?;
-            let points = indices.map(|index| self.positions[usize::from(index)]);
-            if !cell_intersects(point_bounds(&points), segment.start, inverse) {
+        let mut fraction = 1.0_f32;
+        for cell in &self.cells {
+            consume(remaining, TRIANGLE_WORK * 2)?;
+            let triangles =
+                cell.map(|indices| indices.map(|index| self.positions[usize::from(index)]));
+            let bounds = point_bounds(triangles.as_slice().as_flattened());
+            if !cell_intersects(bounds, segment.start, inverse) {
                 continue;
             }
-            let Some([fraction, u, v]) = triangle_crossing(segment, points) else {
-                return Ok(None);
-            };
-            if !(0.0..=1.0).contains(&u) || v < 0.0 || u + v > 1.0 {
-                continue;
+            for points in triangles {
+                let Some([candidate, u, v]) = triangle_crossing(segment, points) else {
+                    return Ok(None);
+                };
+                if !(0.0..=1.0).contains(&u) || v < 0.0 || u + v > 1.0 {
+                    continue;
+                }
+                fraction = fraction.min(candidate);
             }
-            if u == 0.0 || v == 0.0 || u + v == 1.0 || hit.is_some() {
-                return Ok(None);
-            }
-            hit = Some(fraction);
         }
-        Ok(hit)
+        Ok(Some(fraction))
     }
 }
 
@@ -136,19 +141,9 @@ fn regular_grid(positions: &[[f32; 3]], width: usize) -> bool {
         std::array::from_fn(|axis| f64::from(positions[1][axis]) - first[axis]);
     let row_step: [f64; 3] =
         std::array::from_fn(|axis| f64::from(positions[width][axis]) - first[axis]);
-    if !positions.iter().enumerate().all(|(index, position)| {
-        position.iter().enumerate().all(|(axis, &value)| {
-            let expected = first[axis]
-                + col_step[axis] * (index % width) as f64
-                + row_step[axis] * (index / width) as f64;
-            value.abs() <= super::COORDINATE_LIMIT && f64::from(value) == expected
-        })
-    }) {
-        return false;
-    }
     (0..3).any(|height| {
-        // Each triangle must span the same height interval as its native cell.
-        if col_step[height] != 0.0 && row_step[height] != 0.0 {
+        let vertical_height = height == 2;
+        if !vertical_height && col_step[height] != 0.0 && row_step[height] != 0.0 {
             return false;
         }
         let a = (height + 1) % 3;
@@ -159,7 +154,21 @@ fn regular_grid(positions: &[[f32; 3]], width: usize) -> bool {
                 && col_step[row] == 0.0
                 && row_step[col] == 0.0
         };
-        axial(a, b) || axial(b, a)
+        (axial(a, b) || axial(b, a))
+            && positions.iter().enumerate().all(|(index, position)| {
+                position.iter().enumerate().all(|(axis, &value)| {
+                    if value.abs() > super::COORDINATE_LIMIT || !value.is_finite() {
+                        return false;
+                    }
+                    if vertical_height && axis == height {
+                        return true;
+                    }
+                    let expected = first[axis]
+                        + col_step[axis] * (index % width) as f64
+                        + row_step[axis] * (index / width) as f64;
+                    f64::from(value) == expected
+                })
+            })
     })
 }
 

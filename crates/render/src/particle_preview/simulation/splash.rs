@@ -1,18 +1,20 @@
 use glam::Vec3;
 use source_formats::particle::Property::{Bool, Float, Int, Vector};
+use std::ops::RangeInclusive;
 
+use super::super::appearance::VERTICAL_SEQUENCE_FRAMES;
+use super::noise::{self, VelocityNoise};
 use super::{
     Bounds, ColorRandom, Emission, Fade, Fields, OPERATOR_RANDOM_STRIDE, Particle, Program,
     RadiusScale, RandomFades, Sample, Simulation, Timeline, alpha_bounds, fade_out_bounds,
-    native_math, operators, validate_continuous, validate_renderer, validate_sphere,
+    has_initializer_order, native_math, operators, validate_continuous, validate_renderer,
+    validate_sphere,
 };
 
-mod noise;
-
-pub(super) const VERTICAL_FPS: f32 = 32.0;
-const VERTICAL_SEQUENCE_DURATION: f32 = 16.0;
+const VERTICAL_FPS_RANGE: RangeInclusive<f32> = 24.0..=40.0;
+const MAX_VERTICAL_EMISSION_RATE: f32 = 12.0;
 const VERTICAL_RADIUS_EXPONENT: f32 = 1.25;
-const VERTICAL_YAW: f32 = 45.0;
+const VERTICAL_YAW_LIMIT: f32 = 180.0;
 const VERTICAL_ROLL: f32 = 8.0;
 const VERTICAL_TIME_SCALE: f32 = 3.0;
 const VERTICAL_FADE: f32 = 0.125;
@@ -23,12 +25,22 @@ const DROPLET_LOCAL_Z: Bounds = Bounds {
     min: 50.0,
     max: 20.0,
 };
-const DROPLET_NOISE_MIN: [f32; 3] = [-30.0, -30.0, 35.0];
-const DROPLET_NOISE_MAX: [f32; 3] = [30.0, 30.0, 75.0];
-const DROPLET_SPATIAL_SCALE: f32 = 0.01;
-const DROPLET_TIME_SCALE: f32 = 30.0;
-const NOISE_Y: Vec3 = Vec3::new(100_000.5, 300_000.25, 9_000_001.0);
-const NOISE_Z: Vec3 = Vec3::new(110_000.25, 310_000.75, 9_100_000.0);
+const DROPLET_NOISE: VelocityNoise = VelocityNoise {
+    min: [-30.0, -30.0, 35.0],
+    max: [30.0, 30.0, 75.0],
+    spatial_scale: 0.01,
+    time_scale: 30.0,
+};
+const DROPLET_INITIALIZERS: [&str; 8] = [
+    "Color Random",
+    "Lifetime Random",
+    "Alpha Random",
+    "Radius Random",
+    "Rotation Random",
+    "Position Within Sphere Random",
+    "Velocity Noise",
+    "Sequence Random",
+];
 
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
@@ -38,8 +50,13 @@ pub(super) enum Kind {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Splash {
-    Vertical,
-    Droplets { radial_speed: Bounds },
+    Vertical {
+        animation_rate: f32,
+        yaw: Option<Bounds>,
+    },
+    Droplets {
+        radial_speed: Bounds,
+    },
 }
 
 struct Initializers {
@@ -52,10 +69,12 @@ struct Initializers {
 }
 
 impl Kind {
-    pub(super) fn classify(name: &str) -> Option<Self> {
-        match name {
-            "water_splash_02_vertical" => Some(Self::Vertical),
-            "water_splash_02_droplets" => Some(Self::Droplets),
+    pub(super) fn classify(program: &Program, renderer: &Fields<'_>) -> Option<Self> {
+        match renderer.values.get("orientation_type") {
+            Some(Int(1)) => Some(Self::Vertical),
+            Some(Int(0)) if has_initializer_order(program, &DROPLET_INITIALIZERS) => {
+                Some(Self::Droplets)
+            }
             _ => None,
         }
     }
@@ -70,11 +89,12 @@ impl Kind {
     ) -> Result<Simulation, String> {
         let (initializers, emission, radius_scale, fade_out, capacity) = match self {
             Self::Vertical => {
-                validate_renderer(&renderer, 1, VERTICAL_FPS, false, true)?;
                 renderer.require("animation rate")?;
+                let animation_rate = renderer.float("animation rate", VERTICAL_FPS_RANGE, 0.0)?;
+                validate_renderer(&renderer, 1, animation_rate, false, true)?;
                 renderer.require("use animation rate as fps")?;
-                let emission = continuous(program, 9.0)?;
-                let initializers = Initializers::vertical(program)?;
+                let emission = continuous(program, f32::MIN_POSITIVE..=MAX_VERTICAL_EMISSION_RATE)?;
+                let initializers = Initializers::vertical(program, animation_rate)?;
                 let ([decay, fade_out, movement], []) = operators(
                     program,
                     "operators",
@@ -99,7 +119,7 @@ impl Kind {
                         "Splash droplets require an authored limit of {DROPLET_CAPACITY} particles"
                     ));
                 }
-                let emission = continuous(program, 500.0)?;
+                let emission = continuous(program, 500.0..=500.0)?;
                 let initializers = Initializers::droplets(program)?;
                 let ([decay, fade_out, movement, radius_scale], []) = operators(
                     program,
@@ -148,13 +168,14 @@ impl Kind {
             world_offset: None,
             ember_alpha_oscillation: false,
             splash: Some(initializers.profile),
+            spread: None,
         })
     }
 }
 
 impl Initializers {
-    fn vertical(program: &Program) -> Result<Self, String> {
-        let ([color, alpha, radius, position, offset, lifetime, noise, yaw], []) = operators(
+    fn vertical(program: &Program, animation_rate: f32) -> Result<Self, String> {
+        let ([color, alpha, radius, position, offset, lifetime, noise], [yaw]) = operators(
             program,
             "initializers",
             [
@@ -165,9 +186,8 @@ impl Initializers {
                 "Position Modify Offset Random",
                 "lifetime from sequence",
                 "Remap Noise to Scalar",
-                "Rotation Yaw Random",
             ],
-            [],
+            ["Rotation Yaw Random"],
         )?;
         offset.validate(
             &[],
@@ -182,8 +202,10 @@ impl Initializers {
         offset.require("offset min")?;
         offset.require("offset max")?;
         offset.require("offset proportional to radius 0/1")?;
-        lifetime.validate(&[], &[("frames per second", Float(VERTICAL_FPS))])?;
+        lifetime.validate(&["frames per second"], &[])?;
         lifetime.require("frames per second")?;
+        let lifetime = f32::from(VERTICAL_SEQUENCE_FRAMES)
+            / lifetime.float("frames per second", VERTICAL_FPS_RANGE, 0.0)?;
         noise.validate(
             &[],
             &[
@@ -208,22 +230,14 @@ impl Initializers {
         ] {
             noise.require(key)?;
         }
-        yaw.validate(
-            &[],
-            &[
-                ("yaw_initial", Float(0.0)),
-                ("yaw_offset_min", Float(-VERTICAL_YAW)),
-                ("yaw_offset_max", Float(VERTICAL_YAW)),
-                ("yaw_random_exponent", Float(1.0)),
-            ],
-        )?;
-        yaw.require("yaw_offset_min")?;
-        yaw.require("yaw_offset_max")?;
+        let yaw = yaw.map(yaw_bounds).transpose()?;
         let distance = position_bounds(&position, true)?;
         radial_speed(&position, false)?;
-        let lifetime = VERTICAL_SEQUENCE_DURATION / VERTICAL_FPS;
         Ok(Self {
-            profile: Splash::Vertical,
+            profile: Splash::Vertical {
+                animation_rate,
+                yaw,
+            },
             color: ColorRandom::compile(color, None)?,
             lifetime: Bounds {
                 min: lifetime,
@@ -248,21 +262,7 @@ impl Initializers {
                 sequence,
             ],
             [],
-        ) = operators(
-            program,
-            "initializers",
-            [
-                "Color Random",
-                "Lifetime Random",
-                "Alpha Random",
-                "Radius Random",
-                "Rotation Random",
-                "Position Within Sphere Random",
-                "Velocity Noise",
-                "Sequence Random",
-            ],
-            [],
-        )?;
+        ) = operators(program, "initializers", DROPLET_INITIALIZERS, [])?;
         lifetime.validate(
             &["lifetime_min", "lifetime_max"],
             &[("lifetime_random_exponent", Float(1.0))],
@@ -281,32 +281,7 @@ impl Initializers {
                 ("rotation_random_exponent", Float(1.0)),
             ],
         )?;
-        noise.validate(
-            &[],
-            &[
-                ("time noise coordinate scale", Float(DROPLET_TIME_SCALE)),
-                (
-                    "spatial noise coordinate scale",
-                    Float(DROPLET_SPATIAL_SCALE),
-                ),
-                ("time coordinate offset", Float(0.0)),
-                ("spatial coordinate offset", Vector([0.0; 3])),
-                ("absolute value", Vector([0.0; 3])),
-                ("invert abs value", Vector([0.0; 3])),
-                ("output minimum", Vector(DROPLET_NOISE_MIN)),
-                ("output maximum", Vector(DROPLET_NOISE_MAX)),
-                ("control point number", Int(0)),
-                ("apply velocity in local space (0/1)", Bool(false)),
-            ],
-        )?;
-        for key in [
-            "time noise coordinate scale",
-            "spatial noise coordinate scale",
-            "output minimum",
-            "output maximum",
-        ] {
-            noise.require(key)?;
-        }
+        DROPLET_NOISE.validate(noise)?;
         sequence.validate(&[], &[("sequence_min", Int(0)), ("sequence_max", Int(31))])?;
         sequence.require("sequence_max")?;
         let distance = position_bounds(&position, false)?;
@@ -323,11 +298,20 @@ impl Initializers {
 }
 
 impl Splash {
-    pub(super) fn spawn(self, simulation: &Simulation, state: &mut Timeline, born: f32) {
+    pub(super) fn spawn(
+        self,
+        simulation: &Simulation,
+        state: &mut Timeline<'_>,
+        born: f32,
+        step_start: f32,
+    ) {
+        let source = state.poses.source;
+        let pose = source.at_birth(born, step_start, state.time);
+        let displacement = pose.position - source.position;
         let random = &mut state.random;
         let color = simulation.sample_color(random);
         let (lifetime, alpha, radius, offset, previous_offset, rotation, yaw) = match self {
-            Self::Vertical => {
+            Self::Vertical { yaw, .. } => {
                 let alpha = simulation.alpha.at(random.next());
                 let radius = simulation
                     .radius
@@ -336,15 +320,11 @@ impl Splash {
                 random.skip(3);
                 offset[2] += radius;
                 random.skip(1);
-                let point = state.origin
+                let point = pose.position
                     + Vec3::from_array(offset)
                     + Vec3::splat(born * VERTICAL_TIME_SCALE);
                 let rotation = (f64::from(VERTICAL_ROLL).to_radians() as f32) * noise::at(point);
-                let yaw = Bounds {
-                    min: -VERTICAL_YAW,
-                    max: VERTICAL_YAW,
-                }
-                .at(random.next());
+                let yaw = yaw.map_or(0.0, |bounds| bounds.at(random.next()).to_radians());
                 (
                     simulation.lifetime.min,
                     alpha,
@@ -352,7 +332,7 @@ impl Splash {
                     offset,
                     offset,
                     rotation,
-                    yaw.to_radians(),
+                    yaw,
                 )
             }
             Self::Droplets { radial_speed } => {
@@ -364,13 +344,11 @@ impl Splash {
                 let radial_speed = radial_speed.at(random.next());
                 random.skip(2);
                 let local_speed = DROPLET_LOCAL_Z.at(random.next());
-                let velocity =
-                    Vec3::from_array(direction) * radial_speed + state.launch_up * local_speed;
-                let point = (state.origin + Vec3::from_array(offset)) * DROPLET_SPATIAL_SCALE
-                    + Vec3::splat(born * DROPLET_TIME_SCALE);
+                let velocity = Vec3::from_array(direction) * radial_speed + pose.up * local_speed;
+                let noise = DROPLET_NOISE.velocity(pose.position + Vec3::from_array(offset), born);
                 let prev = Vec3::from_array(offset)
                     - velocity * state.previous_dt
-                    - droplet_velocity_noise(point) * state.previous_dt;
+                    - noise * state.previous_dt;
                 random.skip(1);
                 (
                     lifetime,
@@ -391,7 +369,7 @@ impl Splash {
         });
         state.particles.push(Particle {
             sample: Sample {
-                offset,
+                offset: (displacement + Vec3::from_array(offset)).to_array(),
                 age: 0.0,
                 radius,
                 alpha,
@@ -399,7 +377,7 @@ impl Splash {
                 yaw,
                 color,
             },
-            previous_offset,
+            previous_offset: (displacement + Vec3::from_array(previous_offset)).to_array(),
             born,
             lifetime,
             initial_radius: radius,
@@ -410,7 +388,7 @@ impl Splash {
         state.spawned += 1;
     }
 
-    pub(super) fn step(self, simulation: &Simulation, state: &mut Timeline, dt: f32) {
+    pub(super) fn step(self, simulation: &Simulation, state: &mut Timeline<'_>, dt: f32) {
         let mut index = 0;
         while index < state.particles.len() {
             let particle = &mut state.particles[index];
@@ -445,13 +423,38 @@ impl Splash {
     }
 }
 
-fn continuous(program: &Program, rate: f32) -> Result<Emission, String> {
+fn continuous(program: &Program, rate: RangeInclusive<f32>) -> Result<Emission, String> {
     let ([emitter], []) = operators(program, "emitters", ["emit_continuously"], [])?;
     validate_continuous(&emitter, false)?;
     Ok(Emission::Continuous {
-        rate: emitter.float("emission_rate", rate..=rate, 100.0)?,
+        rate: emitter.float("emission_rate", rate, 100.0)?,
         duration: emitter.float("emission_duration", 0.0..=0.0, 0.0)?,
     })
+}
+
+fn yaw_bounds(yaw: Fields<'_>) -> Result<Bounds, String> {
+    yaw.validate(
+        &["yaw_offset_min", "yaw_offset_max"],
+        &[
+            ("yaw_initial", Float(0.0)),
+            ("yaw_random_exponent", Float(1.0)),
+        ],
+    )?;
+    yaw.require("yaw_offset_min")?;
+    yaw.require("yaw_offset_max")?;
+    Bounds::new(
+        yaw.float(
+            "yaw_offset_min",
+            -VERTICAL_YAW_LIMIT..=VERTICAL_YAW_LIMIT,
+            0.0,
+        )?,
+        yaw.float(
+            "yaw_offset_max",
+            -VERTICAL_YAW_LIMIT..=VERTICAL_YAW_LIMIT,
+            0.0,
+        )?,
+        yaw.label,
+    )
 }
 
 fn radius_bounds(radius: Fields<'_>, vertical: bool) -> Result<Bounds, String> {
@@ -476,7 +479,7 @@ fn radius_bounds(radius: Fields<'_>, vertical: bool) -> Result<Bounds, String> {
 
 fn position_bounds(position: &Fields<'_>, planar: bool) -> Result<Bounds, String> {
     let (bias, absolute_bias, max_distance) = if planar {
-        ([1.0, 1.0, 0.0], [0.0; 3], 7.0)
+        ([1.0, 1.0, 0.0], [0.0; 3], 20.0)
     } else {
         ([1.0; 3], [0.0, 0.0, 1.0], 18.0)
     };
@@ -527,16 +530,4 @@ fn validate_movement(movement: Fields<'_>, gravity: f32, drag: f32) -> Result<()
         movement.require("drag")?;
     }
     Ok(())
-}
-
-fn droplet_velocity_noise(point: Vec3) -> Vec3 {
-    let noise = [
-        noise::at(point),
-        noise::at(point + NOISE_Y),
-        noise::at(point + NOISE_Z),
-    ];
-    Vec3::from_array(std::array::from_fn(|axis| {
-        let range = (DROPLET_NOISE_MAX[axis] - DROPLET_NOISE_MIN[axis]) * 0.5;
-        DROPLET_NOISE_MIN[axis] + range + range * noise[axis]
-    }))
 }

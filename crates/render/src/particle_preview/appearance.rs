@@ -23,6 +23,7 @@ const VTF_SRGB: u32 = 0x0040;
 const VTF_NORMAL: u32 = 0x0080;
 const VTF_NOLOD: u32 = 0x0200;
 const VTF_EIGHT_BIT_ALPHA: u32 = 0x2000;
+pub(super) const VERTICAL_SEQUENCE_FRAMES: u8 = 16;
 const DIRECT_MATERIAL_REQUIRED: &str =
     "Requires one direct UnlitGeneric, SpriteCard or Refract block";
 
@@ -299,7 +300,13 @@ impl<'a> SpriteCardProfile<'a> {
                 (CardKind::SmallFire, [1] | [2] | [1, 2] | [2, 1]) => {
                     ([2048, 128], VTF_EIGHT_BIT_ALPHA, 16, 0.75, 3.5)
                 }
-                (CardKind::VerticalSplash, [0]) => ([512, 256], VTF_EIGHT_BIT_ALPHA, 16, 0.0, 1.0),
+                (CardKind::VerticalSplash, [0]) => (
+                    [512, 256],
+                    VTF_EIGHT_BIT_ALPHA,
+                    VERTICAL_SEQUENCE_FRAMES,
+                    0.0,
+                    1.0,
+                ),
                 (CardKind::Ember, []) => ([256, 256], VTF_SRGB | VTF_EIGHT_BIT_ALPHA, 0, 0.0, 1.0),
                 (CardKind::Droplet, []) => {
                     ([128, 128], VTF_SRGB | VTF_EIGHT_BIT_ALPHA, 0, 0.0, 1.0)

@@ -45,7 +45,8 @@ scene's exposure setting.
 Rings, fire and embers can share a Legacy or HDR view.
 
 Assign `water_splash_02_continuous` to preview rings, vertical spray, droplets
-and froth together.
+and froth together. Assign `water_splash_leakypipe_vertical` for vertical
+spray and its droplet child.
 
 ## Add a second ember point
 
@@ -58,6 +59,16 @@ and froth together.
 The target can have fixed `info_target` parents. The preview uses its authored
 pose. In CS:S, the target's transmission also depends on player visibility.
 
+### Spread embers along several paths
+
+1. Assign `env_embers_small_spread` or `env_embers_medium_spread`.
+2. Place named `info_target` points with **Transmit to client** enabled.
+3. Set **Control Point 1** through **Control Point 7** in order. For each
+   point's **Parent** index, enter `0` for the source or the number of
+   another assigned control point. For example, set **Control Point 2's Parent**
+   to `1` to send embers from Point 1 toward Point 2.
+4. Move **Particle time** to see the paths grow and emit.
+
 ## Attach an effect to a fixed model
 
 1. Place a `prop_dynamic` or `prop_dynamic_override`. Choose a rigid model
@@ -67,6 +78,16 @@ pose. In CS:S, the target's transmission also depends on player visibility.
 3. Turn on the preview and set **Particle time**. Adding a fixed parent
    preserves the source's authored world pose.
 
+## Follow a rotating brush
+
+1. Tie a `tools/toolsnodraw` brush to `func_rotating`. Set **Name** and
+   **Origin (X Y Z)**, or include one `tools/toolsorigin` brush for the pivot.
+2. Enable **Start ON** and **Not Solid**. Use **Solid Type** → **VPhysics**,
+   zero initial angles and **Max Rotation Speed** up to 360°/s. Turn off
+   **Tool textures**.
+3. Set **Parent** on the source or a named control-point target. Move
+   **Particle time** to see new particles follow the rotation.
+
 ## Limits
 
 - Up to 64 compatible whole entities per captured choice. Apply rechecks the current manifest and PCF definition before writing any entity.
@@ -75,9 +96,10 @@ pose. In CS:S, the target's transmission also depends on player visibility.
 - `burning_gib_01b` previews its pull toward the emitter and its position oscillation.
 - Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use the default far plane or set `farz` above 7 units. Underwater fog is unavailable.
 - Visible 2D and 3D skies use far depth for soft fading. Solid surfaces still occlude particles.
-- Fixed parents need unique names. Preview supports up to 16 parents in a chain. A model parent must be visible and unscaled. Animated models, moving parents and runtime attachment changes are unavailable.
+- Fixed parents need unique names. Preview supports up to 16 parents in a chain. A model parent must be visible and unscaled.
+- Rotation uses a direct nodraw parent and starts after 0.2 seconds. It omits collision, network timing, acceleration and runtime I/O. Other moving parents and animated models are unavailable.
 - The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state.
-- Preview supports compatible child graphs of up to five collections at three levels. Other force operators, sprite sheet layouts, in-game lighting and further control points are unavailable.
+- Preview supports compatible child graphs of up to five collections at three levels. Other force operators, sprite sheet layouts and in-game lighting are unavailable.
 - Discovery uses the active `particles/particles_manifest.txt` and mounted content order.
 - Supported PCFs use DMX binary 2, format pcf 1.
 - Map-specific manifests, unlisted files, include/base directives and external references are unsupported.

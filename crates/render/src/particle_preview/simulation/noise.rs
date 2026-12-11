@@ -1,4 +1,56 @@
 use glam::Vec3;
+use source_formats::particle::Property::{Bool, Float, Int, Vector};
+
+use super::Fields;
+
+const CHANNEL_Y: Vec3 = Vec3::new(100_000.5, 300_000.25, 9_000_001.0);
+const CHANNEL_Z: Vec3 = Vec3::new(110_000.25, 310_000.75, 9_100_000.0);
+
+#[derive(Clone, Copy)]
+pub(super) struct VelocityNoise {
+    pub(super) min: [f32; 3],
+    pub(super) max: [f32; 3],
+    pub(super) spatial_scale: f32,
+    pub(super) time_scale: f32,
+}
+
+impl VelocityNoise {
+    pub(super) fn validate(self, fields: Fields<'_>) -> Result<(), String> {
+        fields.validate(
+            &[],
+            &[
+                ("time noise coordinate scale", Float(self.time_scale)),
+                ("spatial noise coordinate scale", Float(self.spatial_scale)),
+                ("time coordinate offset", Float(0.0)),
+                ("spatial coordinate offset", Vector([0.0; 3])),
+                ("absolute value", Vector([0.0; 3])),
+                ("invert abs value", Vector([0.0; 3])),
+                ("output minimum", Vector(self.min)),
+                ("output maximum", Vector(self.max)),
+                ("control point number", Int(0)),
+                ("apply velocity in local space (0/1)", Bool(false)),
+            ],
+        )?;
+        for key in [
+            "time noise coordinate scale",
+            "spatial noise coordinate scale",
+            "output minimum",
+            "output maximum",
+        ] {
+            fields.require(key)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn velocity(self, position: Vec3, born: f32) -> Vec3 {
+        let point = position * self.spatial_scale + Vec3::splat(born * self.time_scale);
+        let channels = [at(point), at(point + CHANNEL_Y), at(point + CHANNEL_Z)];
+        Vec3::from_array(std::array::from_fn(|axis| {
+            let range = (self.max[axis] - self.min[axis]) * 0.5;
+            self.min[axis] + range + range * channels[axis]
+        }))
+    }
+}
 
 pub(super) fn at(point: Vec3) -> f32 {
     let [x, y, z] = point

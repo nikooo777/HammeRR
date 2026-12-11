@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use source_formats::bsp::surf;
 use source_formats::vmf::{Entity, Solid};
 
 use super::*;
@@ -118,6 +119,105 @@ pub(crate) fn prepare_origins(
     Ok(plan)
 }
 
+pub fn nodraw_brush_model_origin(game: &GameFs, entity: &Entity) -> Result<DVec3, String> {
+    if entity.solids.len() > map_core::subobject::MAX_SOLIDS {
+        return Err("Nodraw brush model exceeds the preview brush limit".into());
+    }
+    let solids = entity.solids.iter().filter(|solid| !solid.hidden);
+    if solids.clone().any(|solid| {
+        !(4..=map_core::subobject::MAX_SIDES).contains(&solid.sides.len())
+            || solid.sides.iter().any(|side| side.displacement.is_some())
+    }) {
+        return Err("Nodraw brush model needs bounded brush solids without displacements".into());
+    }
+    let control = Control::default();
+    let mut materials = Materials::with_requirements(game, Requirements::GeometrySemantics);
+    let mut report = Report::default();
+    let plan = prepare_brush_model_origins(&mut materials, entity, &mut report, &control)?;
+    let mut carriers = 0;
+    for solid in solids {
+        let origin_volume = plan.volumes.contains(&solid.id);
+        for side in &solid.sides {
+            let material = materials.load(&side.material)?;
+            let material = materials.get(material);
+            let expected = if origin_volume {
+                contents::ORIGIN
+            } else {
+                contents::SOLID
+            };
+            if !material.found
+                || material.draws
+                || material.contents != expected
+                || material.surface & surf::NODRAW == 0
+                || material.surface & (surf::SKY | surf::SKY2D) != 0
+                || !material.unsupported_flags.is_empty()
+            {
+                return Err(
+                    "Use nodraw faces on the carrier and origin faces on its origin brush".into(),
+                );
+            }
+        }
+        if !origin_volume {
+            if let Some(geometry) = checked_geometry(solid, &mut report)
+                && let Some(origin) = plan.position
+                && (!within_compile_bounds(geometry.mins - origin)
+                    || !within_compile_bounds(geometry.maxs - origin))
+            {
+                return Err(
+                    "Nodraw brush model local geometry exceeds Source map coordinates".into(),
+                );
+            }
+            carriers += 1;
+        }
+    }
+    if let Some(error) = report
+        .diagnostics
+        .iter()
+        .find(|item| item.level == crate::Level::Error)
+    {
+        return Err(error.message.clone());
+    }
+    if carriers == 0 {
+        return Err(
+            "Nodraw brush model needs a carrier brush in addition to any origin brush".into(),
+        );
+    }
+    plan.position
+        .ok_or_else(|| "Nodraw brush model needs an explicit origin or one origin brush".into())
+}
+
+fn prepare_brush_model_origins(
+    materials: &mut Materials<'_>,
+    entity: &Entity,
+    report: &mut Report,
+    control: &Control,
+) -> Result<OriginPlan, String> {
+    let brush_model = entity.solids.iter().any(|solid| !solid.hidden);
+    if brush_model {
+        if entity
+            .properties
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("origin") && key != "origin")
+        {
+            return Err("Brush-model origin requires canonical property origin".into());
+        }
+        crate::brush_model_pose::initial_offset(&entity.properties.0)?;
+        for connection in entity.connections.iter().flatten() {
+            if crate::brush_model_pose::pose_key(&connection.output)?.eq_ignore_ascii_case("origin")
+            {
+                return Err(
+                    "Brush-model origin cannot be supplied through a connection output".into(),
+                );
+            }
+        }
+    }
+    let mut plan = prepare_origins(materials, entity, report, control)?;
+    if brush_model {
+        plan.position = plan.position.map(native_position).transpose()?;
+    }
+    Ok(plan)
+}
+
 impl Map<'_> {
     pub(super) fn origin_material(
         &mut self,
@@ -132,30 +232,6 @@ impl Map<'_> {
         report: &mut Report,
         control: &Control,
     ) -> Result<OriginPlan, String> {
-        let brush_model = entity.solids.iter().any(|solid| !solid.hidden);
-        if brush_model {
-            if entity
-                .properties
-                .iter()
-                .any(|(key, _)| key.eq_ignore_ascii_case("origin") && key != "origin")
-            {
-                return Err("Brush-model origin requires canonical property origin".into());
-            }
-            crate::brush_model_pose::initial_offset(&entity.properties.0)?;
-            for connection in entity.connections.iter().flatten() {
-                if crate::brush_model_pose::pose_key(&connection.output)?
-                    .eq_ignore_ascii_case("origin")
-                {
-                    return Err(
-                        "Brush-model origin cannot be supplied through a connection output".into(),
-                    );
-                }
-            }
-        }
-        let mut plan = prepare_origins(&mut self.materials, entity, report, control)?;
-        if brush_model {
-            plan.position = plan.position.map(native_position).transpose()?;
-        }
-        Ok(plan)
+        prepare_brush_model_origins(&mut self.materials, entity, report, control)
     }
 }

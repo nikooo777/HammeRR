@@ -29,7 +29,8 @@ pub struct ParentContext<'a> {
     ids: BTreeMap<u32, Target<'a>>,
 }
 
-type ModelParent<'a> = dyn Fn(&Entity, &Entity, Option<&str>) -> Result<(), String> + 'a;
+type ParentValidator<'a> =
+    dyn FnMut(&Entity, &Entity, Option<&str>, bool) -> Result<(), String> + 'a;
 
 fn identifier<'a>(entity: &'a Entity, key: &str) -> Result<Option<&'a str>, String> {
     let value = raw_property(entity, key)?;
@@ -78,7 +79,7 @@ pub fn fixed_parent_binding(entity: &Entity) -> Result<Option<&str>, String> {
     Ok(identifier(entity, "parentname")?.filter(|name| !name.is_empty()))
 }
 
-fn pose(entity: &Entity) -> Result<Option<DVec3>, String> {
+fn validate_pose_properties(entity: &Entity) -> Result<(), String> {
     if entity.properties.0.len() > MAX_FRAME_PROPERTIES {
         return Err("Fixed parent frame exceeds 256 properties".into());
     }
@@ -110,6 +111,11 @@ fn pose(entity: &Entity) -> Result<Option<DVec3>, String> {
             ));
         }
     }
+    Ok(())
+}
+
+fn pose(entity: &Entity) -> Result<Option<DVec3>, String> {
+    validate_pose_properties(entity)?;
     let origin = if let Some(origin) = property(entity, "origin")? {
         if origin.len() > MAX_NAME_BYTES {
             return Err("Fixed parent origin exceeds 256 bytes".into());
@@ -187,18 +193,18 @@ impl<'a> ParentContext<'a> {
         self.checked_parent_chain(entity, None)
     }
 
-    pub fn fixed_parent_chain_with_model(
+    pub fn parent_chain_with(
         &self,
         entity: &Entity,
-        model_parent: &ModelParent<'_>,
+        validate_parent: &mut ParentValidator<'_>,
     ) -> Result<Vec<u32>, String> {
-        self.checked_parent_chain(entity, Some(model_parent))
+        self.checked_parent_chain(entity, Some(validate_parent))
     }
 
     fn checked_parent_chain(
         &self,
         entity: &Entity,
-        model_parent: Option<&ModelParent<'_>>,
+        validate_parent: Option<&mut ParentValidator<'_>>,
     ) -> Result<Vec<u32>, String> {
         if !matches!(self.ids.get(&entity.id), Some(Target::Unique(source)) if std::ptr::eq(*source, entity))
         {
@@ -206,15 +212,15 @@ impl<'a> ParentContext<'a> {
         }
         pose(entity)?;
         let mut remaining = MAX_NAME_MATCH_BYTES;
-        self.parent_chain(entity, &mut remaining, model_parent)
+        self.parent_chain(entity, &mut remaining, validate_parent)
     }
 
-    pub fn fixed_client_point_with_model(
+    pub fn client_point_with(
         &self,
         name: &str,
-        model_parent: &ModelParent<'_>,
+        validate_parent: &mut ParentValidator<'_>,
     ) -> Result<(&'a Entity, DVec3), String> {
-        self.checked_client_point(name, Some(model_parent))
+        self.checked_client_point(name, Some(validate_parent))
     }
 
     pub fn fixed_client_point(&self, name: &str) -> Result<(&'a Entity, DVec3), String> {
@@ -224,10 +230,10 @@ impl<'a> ParentContext<'a> {
     fn checked_client_point(
         &self,
         name: &str,
-        model_parent: Option<&ModelParent<'_>>,
+        validate_parent: Option<&mut ParentValidator<'_>>,
     ) -> Result<(&'a Entity, DVec3), String> {
         let mut remaining = MAX_NAME_MATCH_BYTES;
-        let target = self.find_point(name, "Point binding", &mut remaining)?;
+        let target = self.find_entity(name, "Point binding", &mut remaining)?;
         let (origin, flags) = fixed_point(target, "Point binding")?;
         if flags == 0 {
             return Err("Enable Transmit to client on the named info_target".into());
@@ -246,7 +252,7 @@ impl<'a> ParentContext<'a> {
             return Err("Remove EF_NODRAW from the named info_target".into());
         }
         let origin = origin.ok_or("Fixed info_target requires an authored origin")?;
-        self.parent_chain(target, &mut remaining, model_parent)?;
+        self.parent_chain(target, &mut remaining, validate_parent)?;
         Ok((target, origin))
     }
 
@@ -254,7 +260,7 @@ impl<'a> ParentContext<'a> {
         &self,
         entity: &Entity,
         remaining: &mut usize,
-        model_parent: Option<&ModelParent<'_>>,
+        mut validate_parent: Option<&mut ParentValidator<'_>>,
     ) -> Result<Vec<u32>, String> {
         let mut visited = BTreeSet::from([entity.id]);
         let mut chain = Vec::new();
@@ -266,7 +272,7 @@ impl<'a> ParentContext<'a> {
                 ));
             }
             let (name, attachment) = match binding.split_once(',') {
-                Some((name, attachment)) if model_parent.is_some() => {
+                Some((name, attachment)) if validate_parent.is_some() => {
                     validate_identifier(attachment, "Parent attachment")?;
                     if attachment.is_empty() || attachment.contains(',') {
                         return Err("parentname needs exactly one attachment name".into());
@@ -275,19 +281,23 @@ impl<'a> ParentContext<'a> {
                 }
                 _ => (binding, None),
             };
-            let parent = self.find_point(name, "parentname", remaining)?;
+            let parent = self.find_entity(name, "parentname", remaining)?;
             if !visited.insert(parent.id) {
                 return Err("Fixed parent chain contains a cycle".into());
             }
             chain.push(parent.id);
-            if let Some(check_model) = model_parent
-                && (attachment.is_some() || !is_info_target(parent)?)
+            if let Some(check_parent) = validate_parent.as_mut()
+                && (attachment.is_some() || !parent.solids.is_empty() || !is_info_target(parent)?)
             {
                 if fixed_parent_binding(parent)?.is_some() {
-                    return Err("Fixed model parents must be root entities".into());
+                    return Err("Model and brush parents must be root entities".into());
                 }
-                pose(parent)?;
-                check_model(current, parent, attachment)?;
+                if parent.solids.is_empty() {
+                    pose(parent)?;
+                } else {
+                    validate_pose_properties(parent)?;
+                }
+                check_parent(current, parent, attachment, chain.len() == 1)?;
                 break;
             }
             fixed_point(parent, "parentname")?;
@@ -296,7 +306,7 @@ impl<'a> ParentContext<'a> {
         Ok(chain)
     }
 
-    fn find_point(
+    fn find_entity(
         &self,
         name: &str,
         key: &str,
@@ -326,8 +336,8 @@ impl<'a> ParentContext<'a> {
             return Err("Fixed info_target entity ID is duplicated".into());
         }
         identifier(target, "targetname")?;
-        if target.hidden || !target.solids.is_empty() {
-            return Err(format!("{key} requires a visible point entity"));
+        if target.hidden {
+            return Err(format!("{key} requires a visible entity"));
         }
         Ok(target)
     }
@@ -349,6 +359,9 @@ fn is_info_target(entity: &Entity) -> Result<bool, String> {
 }
 
 fn fixed_point(entity: &Entity, key: &str) -> Result<(Option<DVec3>, u32), String> {
+    if !entity.solids.is_empty() {
+        return Err(format!("{key} requires a visible point entity"));
+    }
     if !is_info_target(entity)? {
         return Err(format!("{key} requires an ordinary fixed info_target"));
     }

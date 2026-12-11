@@ -47,10 +47,7 @@ pub(super) fn prepare<'a>(
     let eye = camera.position;
     let mut ordered = emitters.iter().collect::<Vec<_>>();
     super::sort_back_to_front(&mut ordered, camera, |emitter| {
-        let source = &emitter.source;
-        source
-            .control_point_one
-            .map_or_else(|| source.origin.into(), |point| point.position)
+        emitter.source.sort_origin(time)
     });
     for emitter in ordered {
         let seed = emitter.source.seed;

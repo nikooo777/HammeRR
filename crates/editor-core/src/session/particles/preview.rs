@@ -4,10 +4,13 @@ use glam::Vec3;
 use map_core::ObjectId;
 use map_core::checks::SOURCE_COORDINATE_LIMIT;
 use map_core::fog::{ParentContext, fixed_parent_binding};
-use render::particle_preview::{self, Asset, ControlPoint, Emitter, Scope};
+use render::particle_preview::{
+    self, Asset, ControlPoint, Emitter, MAX_NAMED_CONTROL_POINTS, Rotation, Scope,
+};
 use render::scene::SceneIssue;
 use render::{SceneMesh, ViewOptions};
 use source_formats::{
+    gamefs::GameFs,
     particle::Program,
     vmf::{Entity, Vmf},
 };
@@ -17,6 +20,8 @@ use super::super::model_attachments::{
 };
 use super::super::working_region::Evaluation;
 use super::{Session, catalog, is_particle_entity, validate_particle_entity};
+
+mod rotation;
 
 const MAX_ASSETS: usize = 32;
 const MAX_REJECTIONS: usize = 64;
@@ -44,9 +49,58 @@ pub(crate) struct Target {
 
 struct Source {
     effect: String,
-    origin: [f32; 3],
+    origin: Vec3,
     launch_up: Result<Vec3, String>,
-    control_point_one: Option<ControlPoint>,
+    rotation: Option<Rotation>,
+    control_points: Vec<ControlPoint>,
+}
+
+struct ParentModels<'a> {
+    game: &'a GameFs,
+    evaluation: &'a Evaluation,
+    tool_textures: bool,
+    rotations: HashMap<u32, Result<Rotation, String>>,
+}
+
+impl ParentModels<'_> {
+    fn validate(
+        &mut self,
+        child: &Entity,
+        parent: &Entity,
+        attachment: Option<&str>,
+        direct: bool,
+    ) -> Result<Option<Rotation>, String> {
+        if !parent
+            .classname()
+            .is_some_and(|class| class.eq_ignore_ascii_case("func_rotating"))
+        {
+            model_parent(self.evaluation, child, parent, attachment)?;
+            return Ok(None);
+        }
+        if !direct || attachment.is_some() {
+            return Err(
+                "A rotating brush must be the direct Parent, without an attachment name".into(),
+            );
+        }
+        if !self
+            .evaluation
+            .objects
+            .contains(&ObjectId::Entity(parent.id))
+        {
+            return Err("Show the rotating parent in the working view".into());
+        }
+        let rotation = *self
+            .rotations
+            .entry(parent.id)
+            .or_insert_with(|| rotation::resolve(self.game, parent, self.tool_textures))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let origin = child
+            .origin()
+            .ok_or("Particle attachment child requires an authored origin")?;
+        rotation.validate(origin.as_vec3())?;
+        Ok(Some(rotation))
+    }
 }
 
 fn launch_up(entity: &Entity) -> Result<Vec3, String> {
@@ -82,48 +136,96 @@ fn launch_up(entity: &Entity) -> Result<Vec3, String> {
     )
 }
 
-fn control_point_one_binding(entity: &Entity) -> Result<Option<&str>, String> {
-    let mut binding = None;
+fn control_point_bindings(entity: &Entity) -> Result<Vec<(&str, u8)>, String> {
+    let mut names = [None; MAX_NAMED_CONTROL_POINTS];
+    let mut parents = [None; MAX_NAMED_CONTROL_POINTS];
     for (key, value) in entity.properties.iter() {
         let key = key.to_ascii_lowercase();
-        let Some(control_point) = key.strip_prefix("cpoint") else {
+        let Some(point) = key.strip_prefix("cpoint") else {
             continue;
         };
-        if control_point.contains('#') {
+        if point.contains('#') {
             return Err("Particle control point bindings require unsuffixed properties".into());
         }
-        if control_point == "1" {
-            if binding.replace(value).is_some() {
-                return Err("Control Point 1 has duplicate cpoint1 properties".into());
-            }
-        } else if control_point
+        let (digits, parent) = point
             .strip_suffix("_parent")
-            .and_then(|index| index.parse::<u8>().ok())
-            .is_some_and(|index| (1..=7).contains(&index))
-        {
-            let value = value.trim();
-            if !value.is_empty() && value.parse::<u8>() != Ok(0) {
-                return Err("Particle preview requires zero control point parent indices".into());
+            .map_or((point, false), |digits| (digits, true));
+        let index = digits.parse::<usize>().ok().filter(|number| {
+            !digits.starts_with('0')
+                && digits.bytes().all(|digit| digit.is_ascii_digit())
+                && (1..=MAX_NAMED_CONTROL_POINTS).contains(number)
+        });
+        let Some(index) = index else {
+            if value.is_empty() {
+                continue;
             }
-        } else if !value.is_empty() {
-            return Err("Particle preview supports only Control Point 1 as a named binding".into());
+            return Err(format!(
+                "Particle preview permits only Control Points 1–{MAX_NAMED_CONTROL_POINTS}"
+            ));
+        };
+        let replaced = if parent {
+            let parent = value.trim();
+            let parent = if parent.is_empty() {
+                0
+            } else {
+                parent.parse::<u8>().map_err(|_| {
+                    format!("Control Point {index} needs a nonnegative integer parent index")
+                })?
+            };
+            parents[index - 1].replace(parent).is_some()
+        } else {
+            names[index - 1].replace(value).is_some()
+        };
+        if replaced {
+            return Err(format!(
+                "Control Point {index} has duplicate {key} properties"
+            ));
         }
     }
-    Ok(binding.filter(|name| !name.is_empty()))
+    let highest = names
+        .iter()
+        .rposition(|name| name.is_some_and(|name| !name.is_empty()));
+    let mut bindings = Vec::new();
+    for (index, (name, parent)) in names.into_iter().zip(parents).enumerate() {
+        let parent = parent.unwrap_or(0);
+        if highest.is_some_and(|last| index <= last) {
+            let name = name.filter(|value| !value.is_empty()).ok_or_else(|| {
+                format!(
+                    "Set Control Point {} before adding higher points",
+                    index + 1
+                )
+            })?;
+            bindings.push((name, parent));
+        } else if parent != 0 {
+            return Err(format!(
+                "Control Point {} needs a target before setting its parent index",
+                index + 1
+            ));
+        }
+    }
+    Ok(bindings)
 }
 
-fn control_point_one(
+fn control_point(
     context: &ParentContext<'_>,
     name: &str,
-    check_model: &impl Fn(&Entity, &Entity, Option<&str>) -> Result<(), String>,
+    parent: u8,
+    models: &mut ParentModels<'_>,
 ) -> Result<ControlPoint, String> {
-    let (target, origin) = context.fixed_client_point_with_model(name, check_model)?;
+    let mut rotation = None;
+    let (target, origin) =
+        context.client_point_with(name, &mut |child, parent, attachment, direct| {
+            rotation = models.validate(child, parent, attachment, direct)?;
+            Ok(())
+        })?;
     if origin.abs().max_element() > SOURCE_COORDINATE_LIMIT {
         return Err("Target needs an origin within Source map coordinates".into());
     }
     Ok(ControlPoint {
         position: origin.as_vec3(),
         up: launch_up(target)?,
+        rotation,
+        parent,
     })
 }
 
@@ -174,11 +276,11 @@ fn model_parent(
 fn source<'a>(
     vmf: &'a Vmf,
     entity: &Entity,
-    evaluation: &Evaluation,
+    models: &mut ParentModels<'_>,
     fixed_targets: &mut Option<Result<ParentContext<'a>, String>>,
 ) -> Result<Source, String> {
     validate_particle_entity(entity)?;
-    let binding = control_point_one_binding(entity)?;
+    let bindings = control_point_bindings(entity)?;
     if entity
         .properties
         .get("flag_as_weather")
@@ -198,36 +300,41 @@ fn source<'a>(
         })
         .ok_or("Particle preview needs an origin within Source map coordinates")?;
     let parented = fixed_parent_binding(entity)?.is_some();
-    let control_point_one = if parented || binding.is_some() {
+    let mut rotation = None;
+    let control_points = if parented || !bindings.is_empty() {
         let context = fixed_targets
             .get_or_insert_with(|| ParentContext::new(vmf))
             .as_ref()
             .map_err(Clone::clone)?;
-        let check_model = |child: &Entity, parent: &Entity, attachment: Option<&str>| {
-            model_parent(evaluation, child, parent, attachment)
-        };
         if parented {
-            context.fixed_parent_chain_with_model(entity, &check_model)?;
+            context.parent_chain_with(entity, &mut |child, parent, attachment, direct| {
+                rotation = models.validate(child, parent, attachment, direct)?;
+                Ok(())
+            })?;
         }
-        binding
-            .map(|name| {
-                control_point_one(context, name, &check_model)
-                    .map_err(|error| format!("Control Point 1: {error}"))
+        bindings
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, parent))| {
+                control_point(context, name, parent, models)
+                    .map_err(|error| format!("Control Point {}: {error}", index + 1))
             })
-            .transpose()?
+            .collect::<Result<Vec<_>, _>>()?
     } else {
-        None
+        Vec::new()
     };
     Ok(Source {
         effect: effect.to_owned(),
-        origin: origin.as_vec3().to_array(),
+        origin: origin.as_vec3(),
         launch_up: launch_up(entity),
-        control_point_one,
+        rotation,
+        control_points,
     })
 }
 
 pub(in crate::session) fn targets(
     vmf: &Vmf,
+    game: &GameFs,
     view: ViewOptions,
     evaluation: &Evaluation,
     selected: impl Fn(ObjectId) -> bool,
@@ -240,6 +347,12 @@ pub(in crate::session) fn targets(
     }
     let mut targets = Vec::new();
     let mut fixed_targets = None;
+    let mut models = ParentModels {
+        game,
+        evaluation,
+        tool_textures: view.tool_textures,
+        rotations: HashMap::new(),
+    };
     for entity in &vmf.entities {
         let id = ObjectId::Entity(entity.id);
         if entity.hidden
@@ -257,7 +370,7 @@ pub(in crate::session) fn targets(
         }
         targets.push(Target {
             id: entity.id,
-            source: source(vmf, entity, evaluation, &mut fixed_targets),
+            source: source(vmf, entity, &mut models, &mut fixed_targets),
         });
     }
     Ok(targets)
@@ -342,24 +455,22 @@ impl Session {
             let emitter = source.and_then(|source| {
                 self.particle_preview_asset(&source.effect)
                     .and_then(|asset| {
-                        if source.control_point_one.is_some() && !asset.supports_control_point_one()
-                        {
-                            return Err(
-                                "Particle system does not support a named Control Point 1".into()
-                            );
-                        }
-                        let launch_up = if asset.uses_launch_orientation() {
+                        let up = if asset.uses_launch_orientation() {
                             source.launch_up?
                         } else {
                             Vec3::Z
                         };
-                        Ok(Emitter {
+                        Emitter::new(
                             asset,
-                            origin: source.origin,
-                            seed: id.max(1),
-                            launch_up,
-                            control_point_one: source.control_point_one,
-                        })
+                            id.max(1),
+                            ControlPoint {
+                                position: source.origin,
+                                up,
+                                parent: 0,
+                                rotation: source.rotation,
+                            },
+                            source.control_points,
+                        )
                     })
                     .map_err(|error| format!("{}: {error}", source.effect))
             });

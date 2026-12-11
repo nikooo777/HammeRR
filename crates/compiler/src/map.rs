@@ -29,6 +29,7 @@ mod support;
 
 #[path = "origins.rs"]
 pub(crate) mod origins;
+pub use origins::nodraw_brush_model_origin;
 
 #[path = "cubemaps.rs"]
 mod cubemaps;

@@ -5,13 +5,16 @@ use source_formats::gamefs::asset_relative;
 use source_formats::particle::{Operator, Program, Property};
 use source_formats::vmt::material_path;
 
-use super::ControlPoint;
+use super::SourcePoses;
 
+mod noise;
 mod splash;
+mod spread;
 
 pub(crate) const MAX_SECONDS: f32 = 20.0;
 pub(crate) const MAX_PARTICLES: usize = 160;
 pub(crate) const BOUNDS_PADDING: f32 = 10.0;
+pub const MAX_NAMED_CONTROL_POINTS: usize = 7;
 const MAX_LEGACY_PARTICLES: usize = 128;
 const MIN_PADDING: [f32; 3] = [-BOUNDS_PADDING; 3];
 const WATER_MAX_PADDING: [f32; 3] = [BOUNDS_PADDING; 3];
@@ -47,6 +50,13 @@ const MAX_RATE: f32 = 6.0;
 const MAX_FINITE_WATER_RATE: f32 = 8.0;
 const MAX_FINITE_WATER_DURATION: f32 = 0.5;
 const MAX_SCALED_WATER_RADIUS: f32 = 512.0;
+const SPLASH_RING_INITIALIZERS: [&str; 5] = [
+    "Lifetime Random",
+    "Alpha Random",
+    "Radius Random",
+    "Rotation Random",
+    "Position Within Sphere Random",
+];
 const NORMALIZE_BYTE: f32 = 1.0 / 255.0;
 const OPERATOR_RANDOM_STRIDE: u32 = 17;
 const GIB_PULL: f32 = 200.0;
@@ -73,6 +83,12 @@ pub(crate) struct Sample {
     pub(crate) color: [u8; 3],
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct BirthControlPoints {
+    pub(super) positions: [Vec3; MAX_NAMED_CONTROL_POINTS + 1],
+    pub(super) parents: [u8; MAX_NAMED_CONTROL_POINTS + 1],
+}
+
 #[derive(Debug)]
 pub(crate) struct Simulation {
     material: String,
@@ -93,6 +109,7 @@ pub(crate) struct Simulation {
     world_offset: Option<WorldOffset>,
     ember_alpha_oscillation: bool,
     splash: Option<splash::Splash>,
+    spread: Option<spread::Spread>,
 }
 
 #[derive(Debug)]
@@ -249,18 +266,23 @@ impl Simulation {
 
         let ([renderer], []) = operators(program, "renderers", ["render_animated_sprites"], [])?;
         renderer.require("orientation_type")?;
-        let splash = splash::Kind::classify(&program.name);
-        let is_splash_ring = program.name == "water_splash_02_continuous";
+        let splash = splash::Kind::classify(program, &renderer);
+        let spread = spread::Spread::classify(&program.name);
         let sprite = match (splash, renderer.values.get("orientation_type")) {
             (None, Some(Int(0))) => Some(SpriteProfile::compile(&renderer)?),
             (None, Some(Int(2))) | (Some(_), _) => None,
             _ => return Err("Particle preview has an unsupported sprite orientation".into()),
         };
+        let is_splash_ring = matches!(renderer.values.get("orientation_type"), Some(Int(2)))
+            && has_initializer_order(program, &SPLASH_RING_INITIALIZERS);
         let is_fire = sprite.is_some();
         let is_small = sprite == Some(SpriteProfile::Small);
         let is_flameouts = sprite == Some(SpriteProfile::Flameouts);
         let is_gib = sprite == Some(SpriteProfile::BurningGib);
         let is_embers = sprite == Some(SpriteProfile::Embers);
+        if spread.is_some() && !is_embers {
+            return Err("Ember spread requires its stock SpriteCard renderer".into());
+        }
         let is_small_fire = is_small || is_flameouts;
         let (min_padding, max_padding) = bounds_padding(sprite);
         let definition = Fields::definition(program);
@@ -309,7 +331,13 @@ impl Simulation {
             definition.require("bounding_box_min")?;
         }
         let material = definition.material()?;
-        let capacity_range = if is_embers { 15..=15 } else { 1..=1000 };
+        let capacity_range = if spread.is_some() {
+            spread::AUTHORED_CAPACITY..=spread::AUTHORED_CAPACITY
+        } else if is_embers {
+            15..=15
+        } else {
+            1..=1000
+        };
         let capacity = definition.integer("max_particles", capacity_range, 1000)? as usize;
         let max_draw_distance =
             definition.float("maximum draw distance", 0.0..=100_000.0, 100_000.0)?;
@@ -328,6 +356,15 @@ impl Simulation {
 
         if let Some(kind) = splash {
             return kind.compile(
+                program,
+                renderer,
+                material,
+                capacity,
+                max_draw_distance * max_draw_distance,
+            );
+        }
+        if let Some(spread) = spread {
+            return spread.compile(
                 program,
                 renderer,
                 material,
@@ -423,18 +460,8 @@ impl Simulation {
                 None,
             )
         } else if is_splash_ring {
-            let ([lifetime, alpha, radius, rotation, position], []) = operators(
-                program,
-                "initializers",
-                [
-                    "Lifetime Random",
-                    "Alpha Random",
-                    "Radius Random",
-                    "Rotation Random",
-                    "Position Within Sphere Random",
-                ],
-                [],
-            )?;
+            let ([lifetime, alpha, radius, rotation, position], []) =
+                operators(program, "initializers", SPLASH_RING_INITIALIZERS, [])?;
             (
                 lifetime,
                 Some(alpha),
@@ -704,6 +731,7 @@ impl Simulation {
             world_offset,
             ember_alpha_oscillation,
             splash: None,
+            spread: None,
         })
     }
 
@@ -711,9 +739,18 @@ impl Simulation {
         &self.material
     }
 
-    pub(super) fn maximum_live_particles(&self) -> usize {
-        self.capacity
-            .min(self.emission.pre_decay_peak(self.lifetime))
+    pub(super) fn maximum_live_particles_for(&self, highest: usize) -> usize {
+        let peak = if let Some(spread) = self.spread {
+            spread.maximum_live(highest, self.lifetime)
+        } else {
+            self.emission.pre_decay_peak(self.lifetime)
+        };
+        self.capacity.min(peak)
+    }
+
+    fn emission_for(&self, highest: usize) -> Emission {
+        self.spread
+            .map_or(self.emission, |spread| spread.emission(highest))
     }
 
     pub(crate) fn max_draw_distance_squared(&self) -> f32 {
@@ -721,8 +758,8 @@ impl Simulation {
     }
 
     pub(crate) fn sprite_card_animation(&self) -> Option<(u8, f32)> {
-        if self.is_vertical_sprite_card() {
-            return Some((0, splash::VERTICAL_FPS));
+        if let Some(splash::Splash::Vertical { animation_rate, .. }) = self.splash {
+            return Some((0, animation_rate));
         }
         let profile = self.sprite_profile()?;
         Some((profile.sequence()?, profile.animation_rate()))
@@ -733,15 +770,25 @@ impl Simulation {
     }
 
     pub(super) fn is_vertical_sprite_card(&self) -> bool {
-        matches!(self.splash, Some(splash::Splash::Vertical))
+        matches!(self.splash, Some(splash::Splash::Vertical { .. }))
     }
 
     pub(super) fn is_droplet_sprite_card(&self) -> bool {
         matches!(self.splash, Some(splash::Splash::Droplets { .. }))
     }
 
-    pub(super) fn supports_control_point_one(&self) -> bool {
-        self.sprite_profile() == Some(SpriteProfile::Embers)
+    pub(super) fn named_points(&self, supplied: usize) -> usize {
+        if self.supports_control_point_hierarchy() {
+            supplied
+        } else {
+            supplied.min(usize::from(
+                self.sprite_profile() == Some(SpriteProfile::Embers),
+            ))
+        }
+    }
+
+    pub(super) fn supports_control_point_hierarchy(&self) -> bool {
+        self.spread.is_some()
     }
 
     fn sprite_profile(&self) -> Option<SpriteProfile> {
@@ -760,35 +807,16 @@ impl Simulation {
                 .is_some_and(|fire| fire.local_z_speed.max > 0.0)
     }
 
-    pub(crate) fn sample(
+    pub(super) fn sample(
         &self,
         seconds: f32,
         seed: u32,
-        launch_up: Vec3,
-        control_point_one: Option<ControlPoint>,
-        origin: Vec3,
+        poses: SourcePoses<'_>,
     ) -> Result<Vec<Sample>, String> {
         if !(0.0..=MAX_SECONDS).contains(&seconds) {
             return Err(format!(
                 "Particle preview time must be finite and within 0–{MAX_SECONDS} seconds"
             ));
-        }
-        if seed == 0 {
-            return Err("Particle preview requires a nonzero seed".into());
-        }
-        if !launch_up.is_normalized() {
-            return Err("Particle launch direction requires a finite unit vector".into());
-        }
-        if !origin.is_finite() {
-            return Err("Particle origin must be finite".into());
-        }
-        if let Some(point) = &control_point_one {
-            if !self.supports_control_point_one() {
-                return Err("Particle preview excludes control point 1 for this graph".into());
-            }
-            if !point.position.is_finite() || !point.up.is_normalized() {
-                return Err("Particle control point 1 requires a finite offset and unit up".into());
-            }
         }
         let mut state = Timeline {
             particles: Vec::new(),
@@ -797,9 +825,8 @@ impl Simulation {
                 seed: seed ^ 0x9e3779b9,
                 query: 0,
             },
-            launch_up,
-            control_point_one,
-            origin,
+            poses,
+            emission: self.emission_for(poses.named.len()),
             time: 0.0,
             previous_dt: STEP,
             births: 0.0,
@@ -822,7 +849,7 @@ impl Simulation {
             .collect())
     }
 
-    fn step(&self, state: &mut Timeline, dt: f32) {
+    fn step(&self, state: &mut Timeline<'_>, dt: f32) {
         state.time += dt;
         self.emit(state, dt);
         if let Some(splash) = &self.splash {
@@ -836,13 +863,22 @@ impl Simulation {
         if let Some(fire) = &self.fire {
             let dt_ratio = (dt / state.previous_dt) * (dt * 29.999998 * fire.log_drag).exp();
             let dt_squared = dt * dt;
+            let source = state.poses.source;
+            let pull_origin = if is_gib {
+                source.at(state.time).position - source.position
+            } else {
+                Vec3::ZERO
+            };
             let force_random = &mut state.force_random;
             for block in state.particles.chunks_mut(SIMD_LANES) {
                 let accelerations =
                     is_embers.then(|| force_random.ember_accelerations(fire.gravity));
                 for (lane, particle) in block.iter_mut().enumerate() {
                     let acceleration = if is_gib {
-                        gib_acceleration(particle.sample.offset, fire.gravity)
+                        gib_acceleration(
+                            (Vec3::from_array(particle.sample.offset) - pull_origin).to_array(),
+                            fire.gravity,
+                        )
                     } else if let Some(accelerations) = &accelerations {
                         accelerations[lane]
                     } else {
@@ -929,15 +965,15 @@ impl Simulation {
         }
     }
 
-    fn emit(&self, state: &mut Timeline, dt: f32) {
-        let Emission::Continuous { rate, duration } = self.emission else {
+    fn emit(&self, state: &mut Timeline<'_>, dt: f32) {
+        let previous_time = state.time - dt;
+        let Emission::Continuous { rate, duration } = state.emission else {
             if state.spawned == 0 {
-                self.spawn(state, 0.0);
+                self.spawn(state, 0.0, previous_time);
             }
             return;
         };
 
-        let previous_time = state.time - dt;
         let (start, end) = if duration > 0.0 {
             (previous_time.max(0.0), state.time.min(duration))
         } else {
@@ -957,14 +993,18 @@ impl Simulation {
             let mut born = start;
             for _ in 0..emit {
                 born = (born + interval).min(end);
-                self.spawn(state, born);
+                self.spawn(state, born, previous_time);
             }
         }
     }
 
-    fn spawn(&self, state: &mut Timeline, born: f32) {
+    fn spawn(&self, state: &mut Timeline<'_>, born: f32, step_start: f32) {
         if let Some(splash) = &self.splash {
-            splash.spawn(self, state, born);
+            splash.spawn(self, state, born, step_start);
+            return;
+        }
+        if let Some(spread) = self.spread {
+            spread.spawn(self, state, born, step_start);
             return;
         }
         let random = &mut state.random;
@@ -999,11 +1039,13 @@ impl Simulation {
         if self.rotate_before_position {
             rotation = random.rotation();
         }
-        let control_point = if is_embers && random.next() >= 0.5 {
-            state.control_point_one.as_ref()
+        let source = state.poses.source;
+        let point = if is_embers && random.next() >= 0.5 {
+            state.poses.named.first().copied().unwrap_or(source)
         } else {
-            None
+            source
         };
+        let pose = point.at_birth(born, step_start, state.time);
         let xy_bias = if is_embers { EMBER_SPAWN_BIAS[0] } else { 1.0 };
         let (mut offset, direction) = random.sphere(
             self.distance,
@@ -1011,9 +1053,7 @@ impl Simulation {
             sprite.is_some_and(SpriteProfile::planar_spawn),
             xy_bias,
         );
-        if let Some(point) = control_point {
-            offset = (point.position + Vec3::from_array(offset)).to_array();
-        }
+        offset = (pose.position - source.position + Vec3::from_array(offset)).to_array();
         let mut previous_offset = if let Some(fire) = &self.fire {
             let radial_speed = if fire.radial_speed.max > 0.0 {
                 fire.radial_speed.at(random.next())
@@ -1022,8 +1062,7 @@ impl Simulation {
             };
             random.skip(2);
             let local_z_speed = fire.local_z_speed.at(random.next());
-            let up = control_point.map_or(state.launch_up, |point| point.up);
-            let velocity = Vec3::from_array(direction) * radial_speed + up * local_z_speed;
+            let velocity = Vec3::from_array(direction) * radial_speed + pose.up * local_z_speed;
             (Vec3::from_array(offset) - velocity * state.previous_dt).to_array()
         } else {
             random.skip(3);
@@ -1049,22 +1088,16 @@ impl Simulation {
         if sprite.is_none() && self.random_rotation && !self.rotate_before_position {
             rotation = random.rotation();
         }
-        let fade = self.random_fades.as_ref().map(|fades| {
-            let (fade_in, fade_out) = match sprite {
-                Some(SpriteProfile::BurningGib) => (3, 4),
-                Some(SpriteProfile::Embers) => (1, 3),
-                Some(_) => (2, 3),
-                None => (4, 1),
-            };
-            Fade {
-                fade_in: fades
-                    .fade_in
-                    .at(random.for_operator(sequence, fade_in * OPERATOR_RANDOM_STRIDE)),
-                fade_out: fades
-                    .fade_out
-                    .at(random.for_operator(sequence, fade_out * OPERATOR_RANDOM_STRIDE)),
-            }
-        });
+        let fade_operators = match sprite {
+            Some(SpriteProfile::BurningGib) => [3, 4],
+            Some(SpriteProfile::Embers) => [1, 3],
+            Some(_) => [2, 3],
+            None => [4, 1],
+        };
+        let fade = self
+            .random_fades
+            .as_ref()
+            .map(|fades| fades.sample(random, sequence, fade_operators));
         let oscillation = if sprite == Some(SpriteProfile::BurningGib) {
             Some(Oscillation::position_sample(random, sequence))
         } else if self.ember_alpha_oscillation {
@@ -1678,6 +1711,17 @@ impl RandomFades {
         }
         Ok(Self { fade_in, fade_out })
     }
+
+    fn sample(&self, random: &Random, sequence: u32, [fade_in, fade_out]: [u32; 2]) -> Fade {
+        Fade {
+            fade_in: self
+                .fade_in
+                .at(random.for_operator(sequence, fade_in * OPERATOR_RANDOM_STRIDE)),
+            fade_out: self
+                .fade_out
+                .at(random.for_operator(sequence, fade_out * OPERATOR_RANDOM_STRIDE)),
+        }
+    }
 }
 
 impl Fade {
@@ -1694,13 +1738,12 @@ impl Fade {
     }
 }
 
-struct Timeline {
+struct Timeline<'a> {
     particles: Vec<Particle>,
     random: Random,
     force_random: Random,
-    launch_up: Vec3,
-    control_point_one: Option<ControlPoint>,
-    origin: Vec3,
+    poses: SourcePoses<'a>,
+    emission: Emission,
     time: f32,
     previous_dt: f32,
     births: f32,
@@ -1920,6 +1963,18 @@ fn validate_renderer(
             ("visibility radius scale maximum", Float(1.0)),
         ],
     )
+}
+
+fn has_initializer_order(program: &Program, names: &[&str]) -> bool {
+    program
+        .functions
+        .get("initializers")
+        .is_some_and(|entries| {
+            entries
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .eq(names.iter().copied())
+        })
 }
 
 fn operators<'a, const N: usize, const T: usize>(

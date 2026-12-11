@@ -3,7 +3,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use glam::Vec3;
+use glam::{Quat, Vec3};
+use map_core::checks::SOURCE_COORDINATE_LIMIT;
 use source_formats::gamefs::GameFs;
 use source_formats::particle::{MAX_PREVIEW_COLLECTIONS, Program};
 use source_formats::vtf::{PARTICLE_SHEET_SAMPLE_COUNT, SheetFramePair};
@@ -12,6 +13,7 @@ mod appearance;
 mod simulation;
 pub(crate) use appearance::Appearance;
 use appearance::{CardKind, CardTexture};
+pub use simulation::MAX_NAMED_CONTROL_POINTS;
 use simulation::{Sample, Simulation};
 
 pub const MAX_TIME: f64 = simulation::MAX_SECONDS as f64;
@@ -87,7 +89,7 @@ impl Asset {
         compile_collections(program, 0, None, &mut collections)?;
         let peak: usize = collections
             .iter()
-            .map(|collection| collection.simulation.maximum_live_particles())
+            .map(|collection| collection.simulation.maximum_live_particles_for(0))
             .sum();
         if peak > simulation::MAX_PARTICLES {
             return Err("Particle hierarchy exceeds the per-source particle budget".into());
@@ -182,10 +184,41 @@ impl Asset {
             .any(|collection| collection.simulation.uses_launch_orientation())
     }
 
-    pub fn supports_control_point_one(&self) -> bool {
-        self.collections
+    fn validate_control_points(&self, points: &[ControlPoint]) -> Result<(), String> {
+        let mut peak = 0;
+        let mut admitted = 0;
+        for collection in &self.collections {
+            let simulation = &collection.simulation;
+            let used = simulation.named_points(points.len());
+            admitted = admitted.max(used);
+            peak += simulation.maximum_live_particles_for(used);
+        }
+        if admitted < points.len() {
+            return Err(format!(
+                "Particle graph supports {admitted} named control points"
+            ));
+        }
+        if peak > simulation::MAX_PARTICLES {
+            return Err("Particle hierarchy exceeds the per-source particle budget".into());
+        }
+        let uses_parents = self
+            .collections
             .iter()
-            .any(|collection| collection.simulation.supports_control_point_one())
+            .any(|collection| collection.simulation.supports_control_point_hierarchy());
+        for point in points {
+            if usize::from(point.parent) > points.len() {
+                return Err(
+                    "Particle graph requires each control point parent to be supplied".into(),
+                );
+            }
+            if point.parent != 0 && !uses_parents {
+                return Err(
+                    "This particle graph requires zero control point parent indices".into(),
+                );
+            }
+            point.validate()?;
+        }
+        Ok(())
     }
 
     pub(crate) fn appearances(&self) -> &[Appearance] {
@@ -243,15 +276,103 @@ fn texture_bytes(appearance: &Appearance) -> Result<usize, String> {
 pub struct ControlPoint {
     pub position: Vec3,
     pub up: Vec3,
+    pub parent: u8,
+    pub rotation: Option<Rotation>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Rotation {
+    pub pivot: Vec3,
+    pub axis: Vec3,
+    pub degrees_per_second: f32,
+}
+
+impl Rotation {
+    pub fn validate(self, position: Vec3) -> Result<(), String> {
+        let speed = self.degrees_per_second.abs();
+        if !self.axis.is_normalized() || !speed.is_finite() || speed == 0.0 || speed > 360.0 {
+            return Err("Particle rotation needs a unit axis and a speed of up to 360°/s".into());
+        }
+        let limit = SOURCE_COORDINATE_LIMIT as f32;
+        if !position.is_finite()
+            || !self.pivot.is_finite()
+            || position.abs().max_element() > limit
+            || self.pivot.abs().max_element() > limit
+        {
+            return Err(
+                "Particle rotation needs a position and pivot within Source coordinates".into(),
+            );
+        }
+        let axis = self.axis.as_dvec3().normalize();
+        let offset = position.as_dvec3() - self.pivot.as_dvec3();
+        if offset.abs().max_element() > SOURCE_COORDINATE_LIMIT {
+            return Err("Particle parent-local offset exceeds Source coordinates".into());
+        }
+        let radial_offset = offset.reject_from_normalized(axis);
+        let center = position.as_dvec3() - radial_offset;
+        let radius = radial_offset.length();
+        let extent = axis.map(|component| radius * (1.0 - component * component).max(0.0).sqrt());
+        if (center.abs() + extent).max_element() > SOURCE_COORDINATE_LIMIT {
+            return Err("Particle parent rotation leaves Source map coordinates".into());
+        }
+        Ok(())
+    }
+
+    fn orientation(self, seconds: f32) -> Quat {
+        const START_DELAY: f32 = 0.2;
+        let elapsed = (seconds - START_DELAY).max(0.0);
+        let angle = (elapsed * self.degrees_per_second).to_radians();
+        Quat::from_axis_angle(self.axis, angle)
+    }
+}
+
+impl ControlPoint {
+    fn validate(self) -> Result<(), String> {
+        if !self.position.is_finite() || !self.up.is_normalized() {
+            return Err("Particle control point requires a finite position and unit up".into());
+        }
+        if let Some(rotation) = self.rotation {
+            rotation.validate(self.position)?;
+        }
+        Ok(())
+    }
+
+    fn at(self, seconds: f32) -> ControlPoint {
+        if let Some(rotation) = self.rotation {
+            let orientation = rotation.orientation(seconds);
+            if orientation != Quat::IDENTITY {
+                return ControlPoint {
+                    position: rotation.pivot + orientation * (self.position - rotation.pivot),
+                    up: orientation * self.up,
+                    ..self
+                };
+            }
+        }
+        self
+    }
+
+    fn at_birth(self, born: f32, step_start: f32, step_end: f32) -> ControlPoint {
+        let mut pose = self.at(step_end);
+        if self.rotation.is_some() && step_end > step_start {
+            let fraction = ((born - step_start) / (step_end - step_start)).clamp(0.0, 1.0);
+            pose.position = self.at(step_start).position.lerp(pose.position, fraction);
+        }
+        pose
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SourcePoses<'a> {
+    source: ControlPoint,
+    named: &'a [ControlPoint],
 }
 
 #[derive(Debug, Clone)]
 pub struct Emitter {
-    pub asset: Arc<Asset>,
-    pub origin: [f32; 3],
-    pub seed: u32,
-    pub launch_up: Vec3,
-    pub control_point_one: Option<ControlPoint>,
+    pub(crate) asset: Arc<Asset>,
+    pub(crate) seed: u32,
+    source: ControlPoint,
+    named: Vec<ControlPoint>,
 }
 
 pub(crate) struct CollectionQuads<'a> {
@@ -261,36 +382,60 @@ pub(crate) struct CollectionQuads<'a> {
 }
 
 impl Emitter {
+    pub fn new(
+        asset: Arc<Asset>,
+        seed: u32,
+        source: ControlPoint,
+        named: Vec<ControlPoint>,
+    ) -> Result<Self, String> {
+        if seed == 0 {
+            return Err("Particle preview requires a nonzero seed".into());
+        }
+        if named.len() > MAX_NAMED_CONTROL_POINTS {
+            return Err(format!(
+                "Particle preview supports up to {MAX_NAMED_CONTROL_POINTS} named control points"
+            ));
+        }
+        if source.parent != 0 {
+            return Err("Particle source control point requires parent index zero".into());
+        }
+        source.validate()?;
+        asset.validate_control_points(&named)?;
+        Ok(Self {
+            asset,
+            seed,
+            source,
+            named,
+        })
+    }
+
+    pub(crate) fn sort_origin(&self, seconds: f32) -> Vec3 {
+        self.named
+            .last()
+            .copied()
+            .unwrap_or(self.source)
+            .at(seconds)
+            .position
+    }
+
     pub(crate) fn sample(
         &self,
         camera: &crate::Camera,
         seconds: f32,
     ) -> Result<Vec<CollectionQuads<'_>>, String> {
-        if self.seed == 0 {
-            return Err("Particle preview requires a nonzero seed".into());
-        }
-        let origin = Vec3::from_array(self.origin);
-        let control_point_one = self.control_point_one.map(|point| ControlPoint {
-            position: point.position - origin,
-            ..point
-        });
         let mut count = 0;
         let mut sampled = Vec::with_capacity(self.asset.collections.len());
         for collection in &self.asset.collections {
             let simulation = &collection.simulation;
             let seed = (u64::from(self.seed) - 1 + collection.seed_offset) % u64::from(u32::MAX);
-            let control_point = if simulation.supports_control_point_one() {
-                control_point_one
-            } else {
-                None
-            };
             let result = Collection::sample(
                 simulation,
-                origin,
                 seconds,
                 seed as u32 + 1,
-                self.launch_up,
-                control_point,
+                SourcePoses {
+                    source: self.source,
+                    named: &self.named[..simulation.named_points(self.named.len())],
+                },
             )?;
             count += result.samples.len();
             sampled.push((result, collection.appearance));
@@ -342,7 +487,7 @@ impl Emitter {
     ) -> Result<Vec<Quad>, String> {
         let eye = camera.position;
         let forward = camera.forward();
-        let origin = Vec3::from_array(self.origin);
+        let origin = self.source.position;
         let card = appearance.sprite_card.as_ref();
         let mut quads = Vec::with_capacity(collection.samples.len());
         for particle in collection.samples {
@@ -433,13 +578,12 @@ struct Collection {
 impl Collection {
     fn sample(
         simulation: &Simulation,
-        origin: Vec3,
         seconds: f32,
         seed: u32,
-        launch_up: Vec3,
-        control_point_one: Option<ControlPoint>,
+        poses: SourcePoses<'_>,
     ) -> Result<Self, String> {
-        let samples = simulation.sample(seconds, seed, launch_up, control_point_one, origin)?;
+        let origin = poses.source.position;
+        let samples = simulation.sample(seconds, seed, poses)?;
         let animation_rate = simulation.sprite_card_animation().map(|(_, rate)| rate);
         let (mut mins, mut maxs) = samples
             .iter()
@@ -455,10 +599,8 @@ impl Collection {
         if (animation_rate.is_some() || simulation.is_static_sprite_card())
             && seconds > 2.0 * simulation::STEP
         {
-            mins = mins.min(origin);
-            maxs = maxs.max(origin);
-            if let Some(point) = control_point_one {
-                let center = origin + point.position;
+            for point in std::iter::once(poses.source).chain(poses.named.iter().copied()) {
+                let center = point.at(seconds).position;
                 mins = mins.min(center);
                 maxs = maxs.max(center);
             }

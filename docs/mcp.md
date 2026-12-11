@@ -670,6 +670,15 @@ For a fixed rigid model parent, use a unique `prop_dynamic` or
 For `env_embers_tiny`, `env_embers_small`, `env_embers_medium` or
 `env_embers_large`, set `cpoint1` to a unique `info_target` with `spawnflags: "1"`
 to add a fixed spawn point.
+For `env_embers_small_spread` or `env_embers_medium_spread`, use `cpoint1`
+through `cpoint7` with no gaps. Set `cpointN_parent` to `0` or the index of
+another supplied point.
+
+To follow a rotating carrier, use `tie_to_entity` with `func_rotating`, one
+or more nodraw brushes, a literal `targetname`, `spawnflags: "65"`, and an
+`origin` or a separate origin brush. Set `parentname` on the source or its
+control-point target. Turn off `tool_textures` and set `particle_time`.
+See [rotation limits](particles.md#follow-a-rotating-brush).
 
 The refractive water trail and splash rings can share a Legacy or HDR view
 with fire and embers.

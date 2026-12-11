@@ -333,8 +333,8 @@ pub(super) fn prepare_with_material_sources<'a>(
         }
     }
     let terrain_batches = terrain::batches(source, &terrain_cuts, &world, bounds, control)?;
-    for cut in &terrain_cuts {
-        cut.check_side_bindings(source, |id| entities.contains_key(&id), control)?;
+    for planned in terrain_batches.iter().flatten() {
+        planned.check_side_bindings(source, |id| entities.contains_key(&id), control)?;
     }
     let mut summary = RegionSummary {
         mins: bounds.mins.to_array(),
@@ -373,13 +373,15 @@ pub(super) fn prepare_with_material_sources<'a>(
             }),
         };
         let pieces = terrain::apply(&batch, &mut document, bounds, retained, control)?;
-        for (planned, pieces) in batch.into_iter().zip(pieces) {
-            world.extend(pieces.solids);
+        for planned in batch {
             report.diagnostics.push(Diagnostic::info(
                 planned.cut.diagnostic(),
                 Some(format!("solid:{}", planned.cut.solid.id)),
                 None,
             ));
+        }
+        for pieces in pieces {
+            world.extend(pieces.solids);
             terrain_side_aliases.push(pieces.aliases);
         }
     }

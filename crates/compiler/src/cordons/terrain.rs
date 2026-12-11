@@ -38,13 +38,25 @@ pub(super) struct Pieces {
 pub(super) struct BatchCut<'a, 'source> {
     pub cut: &'a Cut<'source>,
     expected_links: usize,
-    whole_neighbor: Option<&'source Solid>,
+    whole_neighbor: Option<WholeNeighbor<'source>>,
 }
 
+#[derive(Clone, Copy)]
 struct WholeNeighbor<'a> {
     solid: &'a Solid,
     face: FaceId,
     base_bounds: [Vec3; 2],
+    partition: bool,
+}
+
+struct ExpectedPieces<'a> {
+    face: FaceId,
+    base_bounds: [Vec3; 2],
+    power: u32,
+    layout: &'a Layout,
+    partitioned: bool,
+    links: usize,
+    uncut: usize,
 }
 
 struct Layout {
@@ -231,14 +243,13 @@ impl<'a> Cut<'a> {
         format!("Compile region retains {pieces} of this power-4 displacement")
     }
 
-    pub(super) fn check_side_bindings(
-        &self,
+    fn check_side_bindings(
+        solid: &Solid,
         vmf: &Vmf,
         retained: impl Fn(u32) -> bool,
         control: &Control,
     ) -> Result<(), String> {
-        let sides = self
-            .solid
+        let sides = solid
             .sides
             .iter()
             .map(|side| side.id)
@@ -271,7 +282,7 @@ impl<'a> Cut<'a> {
             if bound {
                 return Err(format!(
                     "Compile region terrain cut cannot remap {classname} side bindings (entity:{}, solid:{})",
-                    entity.id, self.solid.id
+                    entity.id, solid.id
                 ));
             }
         }
@@ -279,36 +290,34 @@ impl<'a> Cut<'a> {
     }
 
     fn pieces(
-        &self,
         vmf: &Vmf,
         result: &clip::ClipResult,
+        expected: ExpectedPieces<'_>,
         bounds: Bounds,
-        expected_links: usize,
-        expected_uncut: usize,
         control: &Control,
     ) -> Result<Pieces, String> {
         let unexpected = || {
             format!(
                 "Compile region terrain cut did not produce its exact grid pieces (solid:{})",
-                self.solid.id
+                expected.face.solid
             )
         };
         let terrain = result
             .terrain
             .iter()
-            .find(|terrain| terrain.source == self.face)
+            .find(|terrain| terrain.source == expected.face)
             .ok_or_else(unexpected)?;
         let cut = result
             .cuts
             .iter()
-            .find(|cut| cut.source == self.face.solid)
+            .find(|cut| cut.source == expected.face.solid)
             .ok_or_else(unexpected)?;
         let [original, pieces @ ..] = terrain.faces.as_slice() else {
             return Err(unexpected());
         };
-        if terrain.partitioned
-            || terrain.source_power != self.source_power
-            || *original != self.face
+        if terrain.partitioned != expected.partitioned
+            || terrain.source_power != expected.power
+            || *original != expected.face
             || !cut
                 .solids
                 .iter()
@@ -316,7 +325,7 @@ impl<'a> Cut<'a> {
                 .eq(terrain.faces.iter().map(|face| face.solid))
             || result
                 .side_mapping
-                .get(&self.face.side)
+                .get(&expected.face.side)
                 .is_none_or(|sides| {
                     !sides
                         .iter()
@@ -326,15 +335,22 @@ impl<'a> Cut<'a> {
             || pieces
                 .iter()
                 .any(|piece| piece.side == original.side || piece.solid == original.solid)
-            || !self.layout.matches(terrain)
-            || terrain.verified_neighbors != expected_uncut
-            || terrain.preserved_links != expected_links
+            || !expected.layout.matches(terrain)
+            || terrain.verified_neighbors != expected.uncut
+            || terrain.preserved_links != expected.links
         {
             return Err(unexpected());
         }
         for &face in &terrain.faces {
             control.checkpoint()?;
-            validate_piece(vmf, face, self, bounds, control)?;
+            validate_piece(
+                vmf,
+                face,
+                expected.face,
+                expected.base_bounds,
+                bounds,
+                control,
+            )?;
         }
         Ok(Pieces {
             solids: cut.solids.clone(),
@@ -343,6 +359,21 @@ impl<'a> Cut<'a> {
                 piece_sides: pieces.iter().map(|piece| piece.side).collect(),
             },
         })
+    }
+}
+
+impl BatchCut<'_, '_> {
+    pub(super) fn check_side_bindings(
+        &self,
+        vmf: &Vmf,
+        retained: impl Fn(u32) -> bool,
+        control: &Control,
+    ) -> Result<(), String> {
+        Cut::check_side_bindings(self.cut.solid, vmf, &retained, control)?;
+        if let Some(whole) = self.whole_neighbor.filter(|whole| whole.partition) {
+            Cut::check_side_bindings(whole.solid, vmf, retained, control)?;
+        }
+        Ok(())
     }
 }
 
@@ -356,21 +387,28 @@ pub(super) fn apply(
     control.checkpoint()?;
     let first = cuts[0].cut;
     let context = retained_context(document.vmf(), retained);
-    let ids = cuts
+    let partition = cuts[0].whole_neighbor.filter(|whole| whole.partition);
+    let mut ids = cuts
         .iter()
         .map(|planned| ObjectId::Solid(planned.cut.solid.id))
         .collect::<Vec<_>>();
+    if let Some(whole) = partition {
+        ids.push(ObjectId::Solid(whole.solid.id));
+    }
     let result = document
-        .edit("compile region terrain", |tx| match &context {
-            Some(context) => clip::clip_with_terrain_context(
+        .edit("compile region terrain", |tx| {
+            clip::clip_with_options(
                 tx,
                 &ids,
                 first.plane,
                 Keep::Back,
                 Some(SHELL_MATERIAL),
-                context,
-            ),
-            None => clip::clip(tx, &ids, first.plane, Keep::Back, Some(SHELL_MATERIAL)),
+                clip::ClipOptions {
+                    partition_neighbors: partition.is_some(),
+                    terrain_context: context.as_ref(),
+                    ..Default::default()
+                },
+            )
         })
         .map_err(|error| {
             format!(
@@ -379,8 +417,8 @@ pub(super) fn apply(
             )
         })?;
     control.checkpoint()?;
-    if result.cuts.len() != cuts.len()
-        || result.terrain.len() != cuts.len()
+    if result.cuts.len() != ids.len()
+        || result.terrain.len() != ids.len()
         || !result.unchanged.is_empty()
     {
         return Err(format!(
@@ -388,32 +426,60 @@ pub(super) fn apply(
             first.solid.id
         ));
     }
-    cuts.iter()
-        .map(|planned| {
-            if let Some(whole) = planned.whole_neighbor
-                && document
-                    .vmf()
-                    .world
-                    .solids
-                    .iter()
-                    .find(|solid| solid.id == whole.id)
-                    != Some(whole)
-            {
-                return Err(format!(
-                    "Compile region terrain cut changed its whole neighbor (solid:{})",
-                    whole.id
-                ));
-            }
-            planned.cut.pieces(
-                document.vmf(),
-                &result,
-                bounds,
-                planned.expected_links,
-                usize::from(planned.whole_neighbor.is_some()),
-                control,
-            )
-        })
-        .collect()
+    let mut pieces = Vec::with_capacity(ids.len());
+    for planned in cuts {
+        let whole = planned.whole_neighbor.filter(|whole| !whole.partition);
+        if let Some(whole) = whole
+            && document
+                .vmf()
+                .world
+                .solids
+                .iter()
+                .find(|solid| solid.id == whole.solid.id)
+                != Some(whole.solid)
+        {
+            return Err(format!(
+                "Compile region terrain cut changed its whole neighbor (solid:{})",
+                whole.solid.id
+            ));
+        }
+        pieces.push(Cut::pieces(
+            document.vmf(),
+            &result,
+            ExpectedPieces {
+                face: planned.cut.face,
+                base_bounds: planned.cut.base_bounds,
+                power: planned.cut.source_power,
+                layout: &planned.cut.layout,
+                partitioned: false,
+                links: planned.expected_links,
+                uncut: usize::from(whole.is_some()),
+            },
+            bounds,
+            control,
+        )?);
+    }
+    if let Some(whole) = partition {
+        pieces.push(Cut::pieces(
+            document.vmf(),
+            &result,
+            ExpectedPieces {
+                face: whole.face,
+                base_bounds: whole.base_bounds,
+                power: 4,
+                layout: &Layout {
+                    power_two: 0,
+                    power_three: 4,
+                },
+                partitioned: true,
+                links: 1,
+                uncut: 0,
+            },
+            bounds,
+            control,
+        )?);
+    }
+    Ok(pieces)
 }
 
 fn retained_context(vmf: &Vmf, retained: impl Fn(Option<u32>, u32) -> bool) -> Option<Vmf> {
@@ -530,17 +596,22 @@ pub(super) fn batches<'a, 'source>(
                             cut.face.solid, cut.face.side, other.solid, other.side
                         ));
                     }
-                    if cut.source_power == 4 && cut.layout.power_three == 0 {
-                        return Err(format!(
-                            "Compile region short power-4 quarter cuts require unsupported quarter spans along a whole neighbor (cut solid:{}, side:{}, other solid:{}, side:{})",
-                            cut.face.solid, cut.face.side, other.solid, other.side
-                        ));
+                    let partition = cut.source_power == 4 && cut.layout.power_three == 0;
+                    if partition {
+                        let (_, mesh) = native::checked_mesh(face, info)?;
+                        if info.power != 4 || mesh.positions != mesh.base_positions {
+                            return Err(format!(
+                                "Compile region short power-4 quarter cuts can partition only a flat whole power-4 far neighbor (cut solid:{}, side:{}, other solid:{}, side:{})",
+                                cut.face.solid, cut.face.side, other.solid, other.side
+                            ));
+                        }
                     }
                     validate_contained(&geometry, face, info, other, bounds, control)?;
                     whole_by_cut[index] = Some(WholeNeighbor {
                         solid,
                         face: other,
                         base_bounds: base,
+                        partition,
                     });
                     continue;
                 };
@@ -600,7 +671,7 @@ pub(super) fn batches<'a, 'source>(
             batch
                 .into_iter()
                 .map(|index| {
-                    let whole_neighbor = whole_by_cut[index].as_ref().map(|whole| whole.solid);
+                    let whole_neighbor = whole_by_cut[index];
                     BatchCut {
                         cut: &cuts[index],
                         expected_links: peers[index].len() + usize::from(whole_neighbor.is_some()),
@@ -645,7 +716,8 @@ fn nested_children<'a>(nodes: &'a [Node], key: &'a str) -> impl Iterator<Item = 
 fn validate_piece(
     vmf: &Vmf,
     id: FaceId,
-    source: &Cut<'_>,
+    source: FaceId,
+    base_bounds: [Vec3; 2],
     bounds: Bounds,
     control: &Control,
 ) -> Result<(), String> {
@@ -674,10 +746,10 @@ fn validate_piece(
         })
         .ok_or_else(missing)?;
     let [min, max] = native::stored_base_bounds(face)?;
-    if !min.cmpge(source.base_bounds[0]).all() || !max.cmple(source.base_bounds[1]).all() {
+    if !min.cmpge(base_bounds[0]).all() || !max.cmple(base_bounds[1]).all() {
         return Err(format!(
             "Compile region terrain piece exceeds its source native base bounds (piece solid:{}, side:{}, source solid:{}, side:{})",
-            id.solid, id.side, source.face.solid, source.face.side
+            id.solid, id.side, source.solid, source.side
         ));
     }
     validate_contained(&geometry, face, info, id, bounds, control)

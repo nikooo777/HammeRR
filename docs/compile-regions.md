@@ -33,10 +33,11 @@ the same plane. A strip with both powers uses the midpoint. Leave clearance
 from other visible terrain bases, including terrain outside the build region.
 
 Each isolated horizontal cut can keep one whole power-3 or power-4 world
-neighbor inside the region along its complete far retained edge. Use a
-midpoint or keep the longer side of a power-4 quarter cut. Both bases need
-integer corners and clearance from other terrain. Detail props scatter on the
-retained pieces.
+neighbor inside the region along its complete far retained edge. For a short
+power-4 quarter, use a flat power-4 neighbor. The build divides that neighbor
+into four exact patches in its private copy and keeps the whole surface.
+Both bases need integer corners and clearance from other terrain. Detail props
+scatter on the retained pieces.
 
 Cuts require a map without expanded instances or affected overlay and
 manual cubemap side bindings. Other terrain crossings report a build error.

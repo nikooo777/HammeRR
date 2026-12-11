@@ -378,6 +378,7 @@ pub struct SceneKey {
     pub instance_contents_serial: u64,
     pub rope_preview_serial: u64,
     pub particle_preview_serial: u64,
+    pub particle_model_time: Option<u32>,
     selection_tint: bool,
     sky_channel: crate::sky::Channel,
     entity_images: bool,
@@ -461,6 +462,7 @@ impl ViewOptions {
             instance_contents_serial: 0,
             rope_preview_serial: 0,
             particle_preview_serial: 0,
+            particle_model_time: None,
             particles: if self.particle_preview != crate::particle_preview::Scope::Off {
                 (self.particle_preview, self.particle_surfaces())
             } else {

@@ -1,6 +1,10 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
-use glam::{DVec3, Vec3};
+use glam::{DAffine3, DVec3, Vec3};
 use map_core::checks::SOURCE_COORDINATE_LIMIT;
 use map_core::fog::{ParentContext, fixed_parent_binding};
 use map_core::{Document, ObjectId};
@@ -8,7 +12,7 @@ use render::particle_preview::{
     self, Asset, ControlPoint, Emitter, MAX_NAMED_CONTROL_POINTS, Motion, Scope,
 };
 use render::scene::SceneIssue;
-use render::{SceneMesh, ViewOptions};
+use render::{SceneMesh, ViewOptions, models::Instance};
 use source_formats::{
     gamefs::GameFs,
     particle::Program,
@@ -16,11 +20,12 @@ use source_formats::{
 };
 
 use super::super::model_attachments::{
-    FRAME_TOLERANCE, fixed_parent_frame, validate_fixed_parent_properties,
+    FRAME_TOLERANCE, fixed_parent_frame, parent_model_sequence, unique_property,
 };
 use super::super::working_region::Evaluation;
 use super::{Session, catalog, is_particle_entity, validate_particle_entity};
 
+mod animated;
 mod rotation;
 mod track;
 
@@ -34,6 +39,8 @@ pub(super) struct Cache {
     entries: HashMap<String, Arc<Asset>>,
     rejections: HashMap<String, String>,
     bytes: usize,
+    animations: RefCell<animated::Cache>,
+    animation_hint: RefCell<Option<(AnimationHint, bool)>>,
 }
 
 impl Cache {
@@ -41,7 +48,15 @@ impl Cache {
         self.entries.clear();
         self.rejections.clear();
         self.bytes = 0;
+        *self.animations.get_mut() = animated::Cache::default();
+        self.animation_hint.get_mut().take();
     }
+}
+
+#[derive(Default)]
+pub(in crate::session) struct Plan {
+    targets: Vec<Target>,
+    pub(in crate::session) models: HashMap<ObjectId, Instance>,
 }
 
 pub(crate) struct Target {
@@ -61,8 +76,12 @@ struct ParentModels<'a> {
     document: &'a Document,
     game: &'a GameFs,
     evaluation: &'a Evaluation,
-    tool_textures: bool,
+    view: ViewOptions,
+    epoch: u64,
+    clips: &'a mut animated::Cache,
     motions: HashMap<u32, Result<Motion, String>>,
+    animated: HashMap<ObjectId, Result<(animated::Parent, Instance), String>>,
+    bound_this_source: HashSet<ObjectId>,
 }
 
 impl ParentModels<'_> {
@@ -77,8 +96,43 @@ impl ParentModels<'_> {
         let class = parent.classname().unwrap_or_default();
         let rotating = class.eq_ignore_ascii_case("func_rotating");
         if !rotating && !class.eq_ignore_ascii_case("func_tracktrain") {
-            model_parent(self.evaluation, child, parent, attachment)?;
-            return Ok(None);
+            let instance = parent_instance(self.evaluation, parent)?;
+            let Some(sequence) = parent_model_sequence(parent)? else {
+                let frame = fixed_parent_frame(instance, attachment, SOURCE_COORDINATE_LIMIT)?;
+                checked_parent_offset(frame, child)?;
+                return Ok(None);
+            };
+            if !class.eq_ignore_ascii_case("prop_dynamic_override") {
+                return Err("Animated particle parents require prop_dynamic_override".into());
+            }
+            let attachment = attachment
+                .filter(|_| direct)
+                .ok_or("Animated particle parents need a direct name,attachment binding")?;
+            if !self.view.authored_models {
+                return Err(
+                    "Turn on Authored models to preview an animated particle parent".into(),
+                );
+            }
+            let id = ObjectId::Entity(parent.id);
+            let (animated, _) = self
+                .animated
+                .entry(id)
+                .or_insert_with(|| {
+                    let animated = animated::Parent::resolve(
+                        self.clips, self.game, self.epoch, parent, instance, sequence,
+                    )?;
+                    let posed = animated.at(self.view.particle_time)?;
+                    Ok((animated, posed))
+                })
+                .as_ref()
+                .map_err(Clone::clone)?;
+            let motion = Motion::Model(animated.attached_motion(child, attachment)?);
+            let origin = child
+                .origin()
+                .ok_or("Particle source needs an authored origin")?;
+            motion.validate(origin.as_vec3())?;
+            self.bound_this_source.insert(id);
+            return Ok(Some(motion));
         }
         if !direct || attachment.is_some() {
             return Err(
@@ -92,12 +146,13 @@ impl ParentModels<'_> {
         {
             return Err("Show the moving parent in the working view".into());
         }
-        let motion = *self
+        let motion = self
             .motions
             .entry(parent.id)
             .or_insert_with(|| {
                 if rotating {
-                    rotation::resolve(self.game, parent, self.tool_textures).map(Motion::Rotation)
+                    rotation::resolve(self.game, parent, self.view.tool_textures)
+                        .map(Motion::Rotation)
                 } else {
                     track::resolve(
                         self.document,
@@ -105,7 +160,7 @@ impl ParentModels<'_> {
                         self.evaluation,
                         self.game,
                         parent,
-                        self.tool_textures,
+                        self.view.tool_textures,
                     )
                     .map(Motion::Track)
                 }
@@ -116,25 +171,8 @@ impl ParentModels<'_> {
             .origin()
             .ok_or("Particle attachment child requires an authored origin")?;
         motion.validate(origin.as_vec3())?;
-        Ok(Some(motion))
+        Ok(Some(motion.clone()))
     }
-}
-
-fn unique_property<'a>(entity: &'a Entity, key: &str) -> Result<Option<&'a str>, String> {
-    let mut field = None;
-    for (name, value) in entity.properties.iter() {
-        let trimmed = name.trim_end_matches(' ');
-        let base = trimmed.split_once('#').map_or(trimmed, |(base, _)| base);
-        if base.eq_ignore_ascii_case(key)
-            && (base.len() != name.len() || field.replace(value).is_some())
-        {
-            return Err(format!(
-                "Entity {} needs one unambiguous {key} field",
-                entity.id
-            ));
-        }
-    }
-    Ok(field)
 }
 
 fn require_rest_pose(entity: &Entity) -> Result<(), String> {
@@ -280,24 +318,23 @@ fn control_point(
     })
 }
 
-fn model_parent(
-    evaluation: &Evaluation,
-    child: &Entity,
+fn parent_instance<'a>(
+    evaluation: &'a Evaluation,
     parent: &Entity,
-    attachment: Option<&str>,
-) -> Result<(), String> {
+) -> Result<&'a Instance, String> {
     if !parent.classname().is_some_and(|class| {
         class.eq_ignore_ascii_case("prop_dynamic")
             || class.eq_ignore_ascii_case("prop_dynamic_override")
     }) {
-        return Err("Particle model attachments require a fixed prop_dynamic or prop_dynamic_override parent".into());
+        return Err(
+            "Particle attachments require a prop_dynamic or prop_dynamic_override parent".into(),
+        );
     }
-    validate_fixed_parent_properties(parent)?;
     let id = ObjectId::Entity(parent.id);
     if !evaluation.objects.contains(&id) {
-        return Err("Show the fixed model parent in the working view".into());
+        return Err("Show the model parent in the working view".into());
     }
-    let instance = evaluation
+    evaluation
         .models
         .instances
         .iter()
@@ -309,8 +346,10 @@ fn model_parent(
                 .get(&parent.id)
                 .cloned()
                 .unwrap_or("Particle model parent needs an available model".into())
-        })?;
-    let frame = fixed_parent_frame(instance, attachment, SOURCE_COORDINATE_LIMIT)?;
+        })
+}
+
+fn checked_parent_offset(frame: DAffine3, child: &Entity) -> Result<(), String> {
     let origin = child
         .origin()
         .ok_or("Particle attachment child requires an authored origin")?;
@@ -383,53 +422,178 @@ fn source<'a>(
     })
 }
 
-pub(in crate::session) fn targets(
-    document: &Document,
-    game: &GameFs,
-    view: ViewOptions,
-    evaluation: &Evaluation,
-    selected: impl Fn(ObjectId) -> bool,
-) -> Result<Vec<Target>, String> {
-    if view.particle_preview == Scope::Off {
-        return Ok(Vec::new());
-    }
-    if !view.particle_surfaces() {
-        return Err("Particle preview requires a Textured view".into());
-    }
-    let mut targets = Vec::new();
-    let mut fixed_targets = None;
-    let mut models = ParentModels {
-        document,
-        game,
-        evaluation,
-        tool_textures: view.tool_textures,
-        motions: HashMap::new(),
-    };
-    let vmf = document.vmf();
-    for entity in &vmf.entities {
-        let id = ObjectId::Entity(entity.id);
-        if entity.hidden
-            || !is_particle_entity(entity)
-            || !evaluation.objects.contains(&id)
-            || view.particle_preview == Scope::Selected && !selected(id)
-        {
-            continue;
-        }
-        if targets.len() == particle_preview::MAX_ENTITIES {
-            return Err(format!(
-                "Particle preview supports at most {} visible sources",
-                particle_preview::MAX_ENTITIES
-            ));
-        }
-        targets.push(Target {
-            id: entity.id,
-            source: source(vmf, entity, &mut models, &mut fixed_targets),
-        });
-    }
-    Ok(targets)
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AnimationHint {
+    document: usize,
+    revision: u64,
+    scene: u64,
+    scope: Scope,
 }
 
 impl Session {
+    pub(in crate::session) fn may_animate_particle_models(
+        &self,
+        document: &Document,
+        view: ViewOptions,
+    ) -> bool {
+        if view.particle_preview == Scope::Off || !view.authored_models || !view.particle_surfaces()
+        {
+            return false;
+        }
+        let hint = AnimationHint {
+            document: std::ptr::from_ref(document) as usize,
+            revision: document.revision(),
+            scene: self.scene_serial(),
+            scope: view.particle_preview,
+        };
+        if let Some((previous, animated)) = *self.particles.previews.animation_hint.borrow()
+            && previous == hint
+        {
+            return animated;
+        }
+
+        let entities = &document.vmf().entities;
+        let animated_names = entities
+            .iter()
+            .filter(|entity| {
+                !entity.hidden
+                    && entity
+                        .classname()
+                        .is_some_and(|class| class.eq_ignore_ascii_case("prop_dynamic_override"))
+                    && entity
+                        .properties
+                        .get("DefaultAnim")
+                        .is_some_and(|name| !name.is_empty())
+            })
+            .filter_map(|entity| entity.properties.get("targetname"))
+            .map(str::to_ascii_lowercase)
+            .collect::<HashSet<_>>();
+        let has_animated_parent = |entity: &Entity| {
+            entity
+                .properties
+                .get("parentname")
+                .and_then(|name| name.split_once(','))
+                .is_some_and(|(name, _)| animated_names.contains(&name.to_ascii_lowercase()))
+        };
+        let mut animated = false;
+        if !animated_names.is_empty() {
+            let selected =
+                (view.particle_preview == Scope::Selected).then(|| self.displayed_selection().0);
+            let mut named_points = HashSet::new();
+            for source in entities.iter().filter(|entity| {
+                !entity.hidden
+                    && is_particle_entity(entity)
+                    && selected
+                        .as_ref()
+                        .is_none_or(|ids| ids.contains(&ObjectId::Entity(entity.id)))
+            }) {
+                if has_animated_parent(source) {
+                    animated = true;
+                    break;
+                }
+                if let Ok(bindings) = control_point_bindings(source) {
+                    named_points.extend(
+                        bindings
+                            .into_iter()
+                            .map(|(name, _)| name.to_ascii_lowercase()),
+                    );
+                }
+            }
+            if !animated && !named_points.is_empty() {
+                animated = entities.iter().any(|entity| {
+                    !entity.hidden
+                        && entity
+                            .classname()
+                            .is_some_and(|class| class.eq_ignore_ascii_case("info_target"))
+                        && entity
+                            .properties
+                            .get("targetname")
+                            .is_some_and(|name| named_points.contains(&name.to_ascii_lowercase()))
+                        && has_animated_parent(entity)
+                });
+            }
+        }
+        *self.particles.previews.animation_hint.borrow_mut() = Some((hint, animated));
+        animated
+    }
+
+    pub(in crate::session) fn posed_particle_models(
+        &self,
+        document: &Document,
+        view: ViewOptions,
+        evaluation: &Evaluation,
+    ) -> HashMap<ObjectId, Instance> {
+        if !self.may_animate_particle_models(document, view) {
+            return HashMap::new();
+        }
+        let (selected, _) = self.displayed_selection();
+        match self.prepare_particle_preview(document, view, evaluation, |id| selected.contains(&id))
+        {
+            Ok(plan) => plan.models,
+            Err(_) => HashMap::new(),
+        }
+    }
+
+    pub(in crate::session) fn prepare_particle_preview(
+        &self,
+        document: &Document,
+        view: ViewOptions,
+        evaluation: &Evaluation,
+        selected: impl Fn(ObjectId) -> bool,
+    ) -> Result<Plan, String> {
+        if view.particle_preview == Scope::Off {
+            return Ok(Plan::default());
+        }
+        if !view.particle_surfaces() {
+            return Err("Particle preview requires a Textured view".into());
+        }
+        let mut clips = self.particles.previews.animations.borrow_mut();
+        let mut plan = Plan::default();
+        let mut fixed_targets = None;
+        let mut models = ParentModels {
+            document,
+            game: &self.game,
+            view,
+            epoch: self.build_content_epoch(),
+            clips: &mut clips,
+            evaluation,
+            motions: HashMap::new(),
+            animated: HashMap::new(),
+            bound_this_source: HashSet::new(),
+        };
+        let vmf = document.vmf();
+        for entity in &vmf.entities {
+            let id = ObjectId::Entity(entity.id);
+            if entity.hidden
+                || !is_particle_entity(entity)
+                || !evaluation.objects.contains(&id)
+                || view.particle_preview == Scope::Selected && !selected(id)
+            {
+                continue;
+            }
+            if plan.targets.len() == particle_preview::MAX_ENTITIES {
+                return Err(format!(
+                    "Particle preview supports at most {} visible sources",
+                    particle_preview::MAX_ENTITIES
+                ));
+            }
+            models.bound_this_source.clear();
+            let source = source(vmf, entity, &mut models, &mut fixed_targets);
+            if source.is_ok() {
+                for &id in &models.bound_this_source {
+                    if let Some(Ok((_, instance))) = models.animated.get(&id) {
+                        plan.models.entry(id).or_insert_with(|| instance.clone());
+                    }
+                }
+            }
+            plan.targets.push(Target {
+                id: entity.id,
+                source,
+            });
+        }
+        Ok(plan)
+    }
+
     fn particle_preview_asset(&mut self, name: &str) -> Result<Arc<Asset>, String> {
         let key = name.to_ascii_lowercase();
         if let Some(asset) = self.particles.previews.entries.get(&key) {
@@ -489,14 +653,15 @@ impl Session {
         Asset::load(&self.game, &program)
     }
 
-    pub(crate) fn append_particle_preview(
+    pub(in crate::session) fn append_particle_preview(
         &mut self,
         mesh: &mut SceneMesh,
-        targets: Result<Vec<Target>, String>,
+        preview: Result<Plan, String>,
         showing_baked_surfaces: bool,
+        time: f32,
     ) {
-        let targets = match targets {
-            Ok(targets) => targets,
+        let targets = match preview {
+            Ok(plan) => plan.targets,
             Err(message) => {
                 mesh.issues.push(SceneIssue::Particle {
                     entity: None,
@@ -525,7 +690,7 @@ impl Session {
                         } else {
                             particle_preview::Tint::Standalone
                         };
-                        Emitter::new(
+                        let emitter = Emitter::new(
                             asset,
                             id.max(1),
                             ControlPoint {
@@ -536,7 +701,9 @@ impl Session {
                             },
                             source.control_points,
                             tint,
-                        )
+                        )?;
+                        emitter.validate_time(time)?;
+                        Ok(emitter)
                     })
                     .map_err(|error| format!("{}: {error}", source.effect))
             });

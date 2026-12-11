@@ -44,6 +44,9 @@ impl Session {
         key.rope_preview_serial = self.rope_preview_serial();
         if view.particle_preview != render::particle_preview::Scope::Off {
             key.particle_preview_serial = self.particles.assets;
+            if self.may_animate_particle_models(self.render_document(), view) {
+                key.particle_model_time = Some(view.particle_time.to_bits());
+            }
         }
         key
     }

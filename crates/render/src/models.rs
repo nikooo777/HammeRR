@@ -101,18 +101,37 @@ impl Asset {
     }
 
     pub fn verify_source(&self, fs: &GameFs) -> Result<(), String> {
+        self.verified_source_files(fs).map(|_| ())
+    }
+
+    pub fn rigid_animation(
+        &self,
+        fs: &GameFs,
+        sequence: &str,
+    ) -> Result<source_formats::model::RigidAnimation, String> {
+        let [mdl, vvd, _] = self.verified_source_files(fs)?;
+        source_formats::model::RigidAnimation::parse(&mdl.data, &vvd.data, sequence)
+            .map_err(|error| format!("{}: {error}", self.path))
+    }
+
+    fn verified_source_files(&self, fs: &GameFs) -> Result<[MountedAsset; 3], String> {
         let stem = self.path.strip_suffix(".mdl").unwrap();
         let mdl = read(fs, &self.path)?;
         let vvd = read(fs, &format!("{stem}.vvd"))?;
         let vtx = read(fs, &format!("{stem}.dx90.vtx"))?;
         if self.source_identity != Some(source_identity(&mdl.data, &vvd.data, &vtx.data))
-            || self.source_origins.as_ref() != Some(&[mdl.origin, vvd.origin, vtx.origin])
+            || self.source_origins.as_ref().is_none_or(|origins| {
+                origins
+                    .iter()
+                    .zip([&mdl.origin, &vvd.origin, &vtx.origin])
+                    .any(|(a, b)| a != b)
+            })
         {
             return Err(
                 "Model sources changed since loading; Reload models and choose again".into(),
             );
         }
-        Ok(())
+        Ok([mdl, vvd, vtx])
     }
 
     pub fn memory_bytes(&self) -> usize {

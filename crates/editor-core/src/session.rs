@@ -2866,11 +2866,18 @@ impl Session {
         rope_preview: Option<bool>,
         instance_contents: Option<bool>,
     ) -> Option<Hit> {
-        self.pick_filtered_with_previews(ray, rope_preview, instance_contents, false)
+        let mut view = self.view;
+        if let Some(rope_preview) = rope_preview {
+            view.rope_preview = rope_preview;
+        }
+        if let Some(instance_contents) = instance_contents {
+            view.instance_contents = instance_contents;
+        }
+        self.pick_filtered_with_previews(ray, view, false)
     }
 
     pub fn pick_for_selection(&mut self, ray: &Ray) -> Option<Hit> {
-        self.pick_filtered_with_previews(ray, None, None, true)
+        self.pick_filtered_with_previews(ray, self.view, true)
     }
 
     pub fn view_far_z(&self, camera: &Camera) -> Result<Option<f32>, String> {
@@ -2890,24 +2897,18 @@ impl Session {
         let fog = self.fog_render_state_for_render(view, camera, overrides, display)?;
         let far_z = render::fog::far_z(fog.fog, camera);
         Ok(self
-            .pick_filtered_with_previews(
-                ray,
-                Some(view.rope_preview),
-                Some(view.instance_contents),
-                selection_only,
-            )
+            .pick_filtered_with_previews(ray, view, selection_only)
             .filter(|hit| camera.within_far_plane(hit.point, far_z)))
     }
 
     fn pick_filtered_with_previews(
         &mut self,
         ray: &Ray,
-        rope_preview: Option<bool>,
-        instance_contents: Option<bool>,
+        view: ViewOptions,
         selection_only: bool,
     ) -> Option<Hit> {
         self.preflight_instance_contents();
-        let references = self.instance_contents_hits(ray, instance_contents);
+        let references = self.instance_contents_hits(ray, Some(view.instance_contents));
         let hidden = self.hidden_tool_brushes();
         let document = self.render_document();
         let filters = self.selection_filters();
@@ -2919,6 +2920,7 @@ impl Session {
         } else {
             let evaluation = self.working_evaluation(document);
             let models = &evaluation.models;
+            let posed = self.posed_particle_models(document, view, &evaluation);
             let ids = models
                 .instances
                 .iter()
@@ -2950,11 +2952,12 @@ impl Session {
                         .instances
                         .iter()
                         .filter(|instance| evaluation.objects.contains(&instance.id))
-                        .filter_map(|instance| instance.pick(ray)),
+                        .filter_map(|instance| {
+                            posed.get(&instance.id).unwrap_or(instance).pick(ray)
+                        }),
                 )
                 .chain(
-                    rope_preview
-                        .unwrap_or(self.view.rope_preview)
+                    view.rope_preview
                         .then(|| self.rope_preview_geometry())
                         .into_iter()
                         .flat_map(|preview| {
@@ -3095,10 +3098,8 @@ impl Session {
             .document(self)
             .unwrap_or(self.geometry.document(&self.document));
         let evaluation = self.working_evaluation(document);
-        let particle_targets =
-            particles::preview_targets(document, &self.game, view, &evaluation, |id| {
-                selected.contains(&id)
-            });
+        let particle_preview =
+            self.prepare_particle_preview(document, view, &evaluation, |id| selected.contains(&id));
         let icons = self.fgd_icon_instances(
             document,
             &evaluation,
@@ -3109,9 +3110,16 @@ impl Session {
         let model_guides = self.fgd_model_guides(document, &evaluation, view.entity_model_guides);
         let mut lighting = lighting_preview::prepare(document.vmf(), &evaluation.objects, view);
         let baked_surfaces = allow_baked_surfaces && self.baked_surfaces_visible();
-        let root_models = (baked_surfaces || !view.authored_models).then(|| {
+        let posed_models = particle_preview.as_ref().ok().map(|plan| &plan.models);
+        let root_models = (baked_surfaces
+            || !view.authored_models
+            || posed_models.is_some_and(|poses| !poses.is_empty()))
+        .then(|| {
             let mut models = evaluation.models.instances.clone();
             for instance in &mut models {
+                if let Some(posed) = posed_models.and_then(|poses| poses.get(&instance.id)) {
+                    *instance = posed.clone();
+                }
                 instance.draw_surface = view.authored_models
                     && !self.baked_static_prop_replaces(|origin| {
                         matches!(origin, compiler::entity_origins::Origin::Root { entity }
@@ -3286,7 +3294,12 @@ impl Session {
         self.append_carve_preview_diagnostic(&mut mesh);
         self.append_terrain_removal_diagnostic(&mut mesh);
         self.append_face_terrain_context_diagnostic(&mut mesh);
-        self.append_particle_preview(&mut mesh, particle_targets, baked_surfaces);
+        self.append_particle_preview(
+            &mut mesh,
+            particle_preview,
+            baked_surfaces,
+            view.particle_time,
+        );
         mesh
     }
 

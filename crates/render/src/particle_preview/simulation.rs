@@ -1089,7 +1089,7 @@ impl Simulation {
         }
         let source = state.poses.source;
         let point = if is_embers && random.next() >= 0.5 {
-            state.poses.named.first().copied().unwrap_or(source)
+            state.poses.named.first().unwrap_or(source)
         } else {
             source
         };

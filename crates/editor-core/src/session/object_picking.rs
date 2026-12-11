@@ -69,6 +69,7 @@ impl Session {
         let document = self.render_document();
         let evaluation = self.working_evaluation(document);
         let models = &evaluation.models;
+        let posed = self.posed_particle_models(document, self.view(), &evaluation);
         let model_ids = models
             .instances
             .iter()
@@ -110,7 +111,7 @@ impl Session {
             .iter()
             .filter(|instance| evaluation.objects.contains(&instance.id))
         {
-            if let Some(hit) = instance.pick(ray) {
+            if let Some(hit) = posed.get(&instance.id).unwrap_or(instance).pick(ray) {
                 retain(hit);
             }
         }

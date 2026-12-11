@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod catalog;
 mod preview;
-pub(super) use preview::targets as preview_targets;
 
 const MAX_CHOICE_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
 type EntityChanges = Vec<(u32, Vec<(String, Option<String>)>)>;

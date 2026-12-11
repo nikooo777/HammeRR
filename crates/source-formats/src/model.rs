@@ -8,6 +8,7 @@ mod hardware;
 
 mod portable;
 mod reader;
+mod rigid_animation;
 
 mod vtx;
 mod vvd;
@@ -19,6 +20,7 @@ pub use hardware::{
 pub use portable::{
     validate_fixed_static_geometry, validate_portable_physics, validate_portable_static,
 };
+pub use rigid_animation::{MAX_RIGID_ANIMATION_FRAMES, RigidAnimation};
 
 pub fn material_candidates<'a>(
     name: &'a str,

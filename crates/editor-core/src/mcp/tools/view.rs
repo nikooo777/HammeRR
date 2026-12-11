@@ -643,7 +643,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Identify the object and face at a pixel of render_view using the same camera, size, surface and temporary fog overrides. Uses the shared camera-aware fog query and camera-forward far plane; fog color does not hide geometry. Optional pane selects its configured camera without activation. Pause moving previews when pairing an exact rendered pose with a pick.",
+        description = "Identify the object and face at a pixel of render_view using the same camera, size, surface and temporary fog overrides. Uses the shared camera-aware fog query and camera-forward far plane; fog color does not hide geometry. Optional pane selects its configured camera without activation. Match particle_preview and particle_time when picking a rigid animated model. Pause real-time rope motion when pairing an exact rendered pose with a pick.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn pick_at_pixel(
@@ -691,6 +691,8 @@ impl EditorServer {
                 crate::session::ViewUpdate {
                     instance_contents: args.instance_contents,
                     rope_preview: args.rope_preview,
+                    particle_preview: args.particle_preview.as_deref(),
+                    particle_time: args.particle_time,
                     surface: args.surface.as_deref(),
                     scene_display: args.scene_display.as_deref(),
                     scene_exposure_ev: args.scene_exposure_ev,

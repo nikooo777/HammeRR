@@ -3,9 +3,10 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use glam::{Quat, Vec3};
+use glam::{DVec3, Quat, Vec3};
 use map_core::checks::SOURCE_COORDINATE_LIMIT;
 use source_formats::gamefs::GameFs;
+use source_formats::model::MAX_RIGID_ANIMATION_FRAMES;
 use source_formats::particle::{MAX_PREVIEW_COLLECTIONS, Program};
 use source_formats::vtf::{PARTICLE_SHEET_SAMPLE_COUNT, SheetFramePair};
 
@@ -266,7 +267,7 @@ fn texture_bytes(appearance: &Appearance) -> Result<usize, String> {
     Ok(texture.encoded_size() + decoded)
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ControlPoint {
     pub position: Vec3,
     pub up: Vec3,
@@ -274,10 +275,11 @@ pub struct ControlPoint {
     pub motion: Option<Motion>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum Motion {
     Rotation(Rotation),
     Track(TrackMotion),
+    Model(ModelMotion),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -294,29 +296,21 @@ pub struct TrackMotion {
     pub duration: f32,
 }
 
+#[derive(Debug, Clone)]
+pub struct ModelMotion {
+    duration: f32,
+    offsets: Arc<[Vec3]>,
+}
+
 impl Motion {
-    pub fn validate(self, position: Vec3) -> Result<(), String> {
-        let pivot = match self {
-            Self::Rotation(rotation) => rotation.pivot,
-            Self::Track(track) => track.pivot,
-        };
-        let position = position.as_dvec3();
-        let pivot = pivot.as_dvec3();
-        if [position, pivot]
-            .iter()
-            .any(|point| !point.is_finite() || point.abs().max_element() > SOURCE_COORDINATE_LIMIT)
-        {
-            return Err(
-                "Particle motion needs a position and pivot within Source coordinates".into(),
-            );
-        }
-        let offset = position - pivot;
-        if offset.abs().max_element() > SOURCE_COORDINATE_LIMIT {
-            return Err("Particle parent-local offset exceeds Source coordinates".into());
-        }
+    pub fn validate(&self, position: Vec3) -> Result<(), String> {
         match self {
-            Self::Rotation(rotation) => rotation.validate_orbit(position, offset),
+            Self::Rotation(rotation) => {
+                let (position, pivot) = motion_frame(position, rotation.pivot)?;
+                rotation.validate_orbit(position, position - pivot)
+            }
             Self::Track(track) => {
+                let (position, pivot) = motion_frame(position, track.pivot)?;
                 if !track.duration.is_finite()
                     || track.duration <= 0.0
                     || track.displacement == Vec3::ZERO
@@ -337,12 +331,95 @@ impl Motion {
                 }
                 Ok(())
             }
+            Self::Model(model) => model.validate_path(position),
         }
     }
 }
 
+fn motion_frame(position: Vec3, pivot: Vec3) -> Result<(DVec3, DVec3), String> {
+    let position = position.as_dvec3();
+    let pivot = pivot.as_dvec3();
+    if [position, pivot]
+        .iter()
+        .any(|point| !point.is_finite() || point.abs().max_element() > SOURCE_COORDINATE_LIMIT)
+    {
+        return Err("Particle motion needs a position and pivot within Source coordinates".into());
+    }
+    if (position - pivot).abs().max_element() > SOURCE_COORDINATE_LIMIT {
+        return Err("Particle parent-local offset exceeds Source coordinates".into());
+    }
+    Ok((position, pivot))
+}
+
+impl ModelMotion {
+    pub fn new(duration: f32, offsets: Vec<Vec3>) -> Result<Self, String> {
+        if !duration.is_finite() || duration <= 0.0 {
+            return Err(
+                "Particle model motion requires a finite positive playback duration".into(),
+            );
+        }
+        if !(2..=MAX_RIGID_ANIMATION_FRAMES).contains(&offsets.len()) {
+            return Err(format!(
+                "Particle model motion requires 2–{MAX_RIGID_ANIMATION_FRAMES} frames"
+            ));
+        }
+        if offsets[0] != Vec3::ZERO {
+            return Err("Particle model motion must start with zero displacement".into());
+        }
+        if offsets.iter().any(|offset| {
+            !offset.is_finite()
+                || offset.as_dvec3().abs().max_element() > 2.0 * SOURCE_COORDINATE_LIMIT
+        }) {
+            return Err(
+                "Particle model motion requires finite offsets within Source coordinates".into(),
+            );
+        }
+        Ok(Self {
+            duration,
+            offsets: offsets.into(),
+        })
+    }
+
+    pub fn displacement(&self, seconds: f32) -> Result<Vec3, String> {
+        self.validate_time(seconds)?;
+        Ok(self.offset_at(seconds))
+    }
+
+    fn validate_time(&self, seconds: f32) -> Result<(), String> {
+        if !(0.0..=self.duration).contains(&seconds) {
+            return Err(format!(
+                "Particle model motion requires time within its first playback (0–{} seconds)",
+                self.duration
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_path(&self, position: Vec3) -> Result<(), String> {
+        let position = position.as_dvec3();
+        if !position.is_finite()
+            || self.offsets.iter().any(|offset| {
+                (position + offset.as_dvec3()).abs().max_element() > SOURCE_COORDINATE_LIMIT
+            })
+        {
+            return Err("Particle model motion leaves Source map coordinates".into());
+        }
+        Ok(())
+    }
+
+    fn offset_at(&self, seconds: f32) -> Vec3 {
+        let last = self.offsets.len() - 1;
+        let frame = (seconds / self.duration) * last as f32;
+        let index = frame as usize;
+        if index >= last {
+            return self.offsets[last];
+        }
+        self.offsets[index].lerp(self.offsets[index + 1], frame.fract())
+    }
+}
+
 impl Rotation {
-    fn validate_orbit(self, position: glam::DVec3, offset: glam::DVec3) -> Result<(), String> {
+    fn validate_orbit(self, position: DVec3, offset: DVec3) -> Result<(), String> {
         let speed = self.degrees_per_second.abs();
         if !self.axis.is_normalized() || !speed.is_finite() || speed == 0.0 || speed > 360.0 {
             return Err("Particle rotation needs a unit axis and a speed of up to 360°/s".into());
@@ -366,37 +443,48 @@ impl Rotation {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Pose {
+    position: Vec3,
+    up: Vec3,
+}
+
 impl ControlPoint {
-    fn validate(self) -> Result<(), String> {
+    fn validate(&self) -> Result<(), String> {
         if !self.position.is_finite() || !self.up.is_normalized() {
             return Err("Particle control point requires a finite position and unit up".into());
         }
-        if let Some(motion) = self.motion {
+        if let Some(motion) = &self.motion {
             motion.validate(self.position)?;
         }
         Ok(())
     }
 
-    fn at(mut self, seconds: f32) -> ControlPoint {
-        match self.motion {
+    fn at(&self, seconds: f32) -> Pose {
+        let mut pose = Pose {
+            position: self.position,
+            up: self.up,
+        };
+        match &self.motion {
             Some(Motion::Rotation(rotation)) => {
                 let orientation = rotation.orientation(seconds);
                 if orientation != Quat::IDENTITY {
-                    self.position = rotation.pivot + orientation * (self.position - rotation.pivot);
-                    self.up = orientation * self.up;
+                    pose.position = rotation.pivot + orientation * (self.position - rotation.pivot);
+                    pose.up = orientation * self.up;
                 }
             }
             Some(Motion::Track(track)) => {
                 const START_DELAY: f32 = 0.1;
                 let fraction = ((seconds - START_DELAY) / track.duration).clamp(0.0, 1.0);
-                self.position += track.displacement * fraction;
+                pose.position += track.displacement * fraction;
             }
+            Some(Motion::Model(model)) => pose.position += model.offset_at(seconds),
             None => {}
         }
-        self
+        pose
     }
 
-    fn at_birth(self, born: f32, step_start: f32, step_end: f32) -> ControlPoint {
+    fn at_birth(&self, born: f32, step_start: f32, step_end: f32) -> Pose {
         let mut pose = self.at(step_end);
         if self.motion.is_some() && step_end > step_start {
             let fraction = ((born - step_start) / (step_end - step_start)).clamp(0.0, 1.0);
@@ -408,7 +496,7 @@ impl ControlPoint {
 
 #[derive(Clone, Copy)]
 struct SourcePoses<'a> {
-    source: ControlPoint,
+    source: &'a ControlPoint,
     named: &'a [ControlPoint],
     tint: Tint,
 }
@@ -476,10 +564,19 @@ impl Emitter {
     pub(crate) fn sort_origin(&self, seconds: f32) -> Vec3 {
         self.named
             .last()
-            .copied()
-            .unwrap_or(self.source)
+            .unwrap_or(&self.source)
             .at(seconds)
             .position
+    }
+
+    pub fn validate_time(&self, seconds: f32) -> Result<(), String> {
+        checked_time(f64::from(seconds))?;
+        for point in std::iter::once(&self.source).chain(&self.named) {
+            if let Some(Motion::Model(model)) = &point.motion {
+                model.validate_time(seconds)?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn sample(
@@ -487,6 +584,7 @@ impl Emitter {
         camera: &crate::Camera,
         seconds: f32,
     ) -> Result<Vec<CollectionQuads<'_>>, String> {
+        self.validate_time(seconds)?;
         let mut count = 0;
         let mut sampled = Vec::with_capacity(self.asset.collections.len());
         for collection in &self.asset.collections {
@@ -497,7 +595,7 @@ impl Emitter {
                 seconds,
                 seed as u32 + 1,
                 SourcePoses {
-                    source: self.source,
+                    source: &self.source,
                     named: &self.named[..simulation.named_points(self.named.len())],
                     tint: self.tint,
                 },
@@ -664,7 +762,7 @@ impl Collection {
         if (animation_rate.is_some() || simulation.is_static_sprite_card())
             && seconds > 2.0 * simulation::STEP
         {
-            for point in std::iter::once(poses.source).chain(poses.named.iter().copied()) {
+            for point in std::iter::once(poses.source).chain(poses.named) {
                 let center = point.at(seconds).position;
                 mins = mins.min(center);
                 maxs = maxs.max(center);

@@ -667,6 +667,10 @@ launch direction of a supported fire emitter. Set `parentname` to a unique
 fixed `info_target` to preview the emitter at its authored world pose.
 For a fixed rigid model parent, use a unique `prop_dynamic` or
 `prop_dynamic_override` name, or `name,attachment` for a named attachment.
+For a rigid animated `prop_dynamic_override`, set `DefaultAnim` and bind
+`parentname` as `name,attachment`. Enable `authored_models` and seek within
+the first playback. Pass the same `particle_preview` and `particle_time`
+to `pick_at_pixel` to use the displayed pose.
 For `env_embers_tiny`, `env_embers_small`, `env_embers_medium` or
 `env_embers_large`, set `cpoint1` to a unique `info_target` with `spawnflags: "1"`
 to add a fixed spawn point.
@@ -688,7 +692,7 @@ as for a rotator.
 Use `set_baked_surfaces` with `action: "prepare"` and
 `compiled_particle_lighting: true`, then `action: "show"` with the token.
 This enables compiled LDR tint on supported fixed effects while the baked
-layer is shown. It needs indexed ambient probes and Normal point lights. Indoor areas of
+layer is shown. It needs indexed ambient probes and Normal lights. Indoor areas of
 light_environment maps can take tint without direct sun. The default uses
 standalone tint.
 

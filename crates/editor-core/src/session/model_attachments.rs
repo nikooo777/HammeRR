@@ -33,6 +33,14 @@ pub(super) fn fixed_parent_frame(
     if !instance.asset.model.header.is_static_prop() {
         return Err("Parent model needs fixed static-prop bones; reference poses of animated models are unsupported".into());
     }
+    parent_frame(instance, attachment, extent)
+}
+
+pub(super) fn parent_frame(
+    instance: &Instance,
+    attachment: Option<&str>,
+    extent: f64,
+) -> Result<DAffine3, String> {
     if instance.scale != 1.0 {
         return Err("Fixed model parents require modelscale 1".into());
     }
@@ -75,6 +83,13 @@ pub(super) fn fixed_parent_frame(
 }
 
 pub(super) fn validate_fixed_parent_properties(entity: &Entity) -> Result<(), String> {
+    if parent_model_sequence(entity)?.is_some() {
+        return Err("Animated or separately attached model parents are unsupported".into());
+    }
+    Ok(())
+}
+
+pub(super) fn parent_model_sequence(entity: &Entity) -> Result<Option<&str>, String> {
     for key in [
         "model",
         "origin",
@@ -84,41 +99,44 @@ pub(super) fn validate_fixed_parent_properties(entity: &Entity) -> Result<(), St
         "skin",
         "body",
     ] {
-        model_property(entity, key)?;
+        unique_property(entity, key)?;
     }
-    if model_property(entity, "DefaultAnim")?.is_some_and(|value| !value.is_empty())
-        || model_property(entity, "RandomAnimation")?.is_some_and(|value| value != "0")
-        || model_property(entity, "parentattachment")?
-            .is_some_and(|value| !value.is_empty() && value != "0")
+    if unique_property(entity, "RandomAnimation")?.is_some_and(|value| value.trim() != "0")
+        || unique_property(entity, "parentattachment")?
+            .is_some_and(|value| !matches!(value.trim(), "" | "0"))
     {
         return Err("Animated or separately attached model parents are unsupported".into());
     }
     if render::models::scale(entity)? != 1.0 {
         return Err("Fixed model parents require modelscale 1".into());
     }
-    Ok(())
+    let sequence = unique_property(entity, "DefaultAnim")?.filter(|value| !value.is_empty());
+    if sequence.is_some_and(|value| value != value.trim()) {
+        return Err(
+            "Default Animation needs a literal sequence name without surrounding whitespace".into(),
+        );
+    }
+    Ok(sequence)
 }
 
-fn model_property<'a>(entity: &'a Entity, key: &str) -> Result<Option<&'a str>, String> {
-    if entity.properties.iter().any(|(name, _)| {
-        name.split_once('#')
-            .is_some_and(|(base, _)| base.eq_ignore_ascii_case(key))
-    }) {
-        return Err(format!(
-            "Fixed model parent frames require an unsuffixed {key} property"
-        ));
+pub(super) fn unique_property<'a>(
+    entity: &'a Entity,
+    key: &str,
+) -> Result<Option<&'a str>, String> {
+    let mut field = None;
+    for (name, value) in entity.properties.iter() {
+        let trimmed = name.trim_end_matches(' ');
+        let base = trimmed.split_once('#').map_or(trimmed, |(base, _)| base);
+        if base.eq_ignore_ascii_case(key)
+            && (base.len() != name.len() || field.replace(value).is_some())
+        {
+            return Err(format!(
+                "Entity {} needs one unambiguous {key} field",
+                entity.id
+            ));
+        }
     }
-    let mut values = entity
-        .properties
-        .iter()
-        .filter(|(name, _)| name.eq_ignore_ascii_case(key));
-    let value = values.next().map(|(_, value)| value.trim());
-    if values.next().is_some() {
-        return Err(format!(
-            "{key} has ambiguous case-insensitive duplicate keys"
-        ));
-    }
-    Ok(value)
+    Ok(field)
 }
 
 pub(super) fn report(

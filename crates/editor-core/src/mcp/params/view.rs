@@ -628,6 +628,10 @@ pub struct PickArgs {
     /// Match render_view.pane; does not activate the pane or publish its camera.
     pub pane: Option<usize>,
     pub instance_contents: Option<bool>,
+    /// Match a temporary render_view particle scope for posed models.
+    pub particle_preview: Option<String>,
+    /// Match a temporary render_view particle seek for posed models.
+    pub particle_time: Option<f64>,
     /// Pixel column and row in an image rendered with the same camera and size.
     pub x: f32,
     pub y: f32,

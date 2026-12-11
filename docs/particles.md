@@ -80,6 +80,19 @@ pose. In CS:S, the target's transmission also depends on player visibility.
 3. Turn on the preview and set **Particle time**. Adding a fixed parent
    preserves the source's authored world pose.
 
+### Follow a rigid animation
+
+1. Place a `prop_dynamic_override`. Set **Name**, **Model** and
+   **Default Animation**. For example, use `models/props_doors/doorklab01.mdl`
+   with `open`.
+2. Set the source or named point's **Parent** to `name,attachment`. The example
+   door has `corkboard_attachment`.
+3. Turn on **Authored models** and **Particles**. Use **Particle time** within
+   the first playback. The model and the particle source move together.
+
+Object picking follows the displayed model. Placement, snapping and selection
+bounds use the authored pose.
+
 ## Follow a rotating brush
 
 1. Tie a `tools/toolsnodraw` brush to `func_rotating`. Set **Name** and
@@ -105,13 +118,13 @@ pose. In CS:S, the target's transmission also depends on player visibility.
 
 ## Use compiled light for particle tint
 
-1. Build with **Direct LDR** and Normal point lights.
+1. Build with **Direct LDR** and Normal point lights or spotlights.
 2. Open **Build settings… → Baked surfaces…**. Enable
    **Compiled particle lighting**. Click **Prepare**, then **Show**.
 3. Turn on **Particles** and move **Particle time**. Effects such as
    `water_splash_01_surface4` take their tint from the compiled scene.
 
-The tint uses static LDR probes and point lights at a fixed source. It omits
+The tint uses static LDR probes and lights at a fixed source. It omits
 live game lights and cache history. Keep Normal gain at 1. See
 [Baked surfaces](baked-surfaces.md#tint-particles).
 
@@ -124,7 +137,8 @@ live game lights and cache history. Keep Normal gain at 1. See
 - Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use the default far plane or set `farz` above 7 units. Underwater fog is unavailable.
 - Visible 2D and 3D skies use far depth for soft fading. Solid surfaces still occlude particles.
 - Fixed parents need unique names. Preview supports up to 16 parents in a chain. A model parent must be visible and unscaled.
-- Rotators and tracktrains use a direct nodraw parent. They omit collision, network timing, acceleration and runtime I/O. Other moving parents and animated models are unavailable.
+- Rotators and tracktrains use a direct nodraw parent. They omit collision, network timing, acceleration and runtime I/O.
+- Model animation needs a direct named attachment, one rigid root and one embedded translation clip. Seeks past the first playback report the clip limit. Other motion and skeletal animation are unavailable.
 - The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state by default.
 - Preview supports compatible custom PCFs, including authored sprite rates,
   fixed sequences and spread ember settings. Up to five collections can span

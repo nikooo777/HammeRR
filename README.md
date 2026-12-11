@@ -169,6 +169,6 @@ Menus, a tool rail, a selection-driven Inspector and a live Agent feed. See [Edi
 | [Particle previews](docs/particles.md#preview-in-the-viewport) | |
 | --- | --- |
 | ![A ripple ring and a patch of froth in a lit basin](docs/images/particle-preview.jpg) | |
-| Step through supported particle effects in the viewport. | |
+| Seek particle effects, moving attachments and compiled tint in the viewport. | |
 
 Counter-Strike: Source and its assets are not included.

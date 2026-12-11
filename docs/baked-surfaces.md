@@ -38,9 +38,9 @@ labelled **Legacy EV (inactive)**; the note shows the active Scene exposure.
 2. Click **Show** and use the [particle preview](particles.md#preview-in-the-viewport).
 3. Keep **Channel** on **LDR** and Normal **Gain** at 1.
 
-This mode needs indexed ambient probes and Normal point lights.
+This mode needs indexed ambient probes and Normal point lights or spotlights.
 It tints supported effects at fixed sources. It can use indoor areas of a map
-with `light_environment`. Direct sun under an open sky, spotlights, dynamic
+with `light_environment`. Direct sun under an open sky, dynamic
 lights and live light-cache history are unavailable.
 
 ## Locate a baked prop sample

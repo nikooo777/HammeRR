@@ -171,10 +171,7 @@ impl Spread {
             positions: [Vec3::ZERO; super::MAX_NAMED_CONTROL_POINTS + 1],
             parents: [0; super::MAX_NAMED_CONTROL_POINTS + 1],
         };
-        for (index, point) in std::iter::once(source)
-            .chain(state.poses.named.iter().copied())
-            .enumerate()
-        {
+        for (index, point) in std::iter::once(source).chain(state.poses.named).enumerate() {
             points.positions[index] = point.at_birth(born, step_start, state.time).position;
             points.parents[index] = point.parent;
         }

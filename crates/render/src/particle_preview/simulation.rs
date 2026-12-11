@@ -8,7 +8,7 @@ use source_formats::vmt::material_path;
 use source_formats::vtf::PARTICLE_SHEET_SAMPLE_COUNT;
 
 use super::appearance::CardKind;
-use super::{MovingTint, SampleError, SourcePoses};
+use super::{SampleError, SourcePoses, TimelineTint};
 
 mod bubble;
 mod dust;
@@ -955,7 +955,7 @@ impl Simulation {
         self.color.as_ref().is_some_and(|color| color.tint > 0.0)
     }
 
-    pub(super) fn supports_moving_tint(&self) -> bool {
+    pub(super) fn supports_timeline_tint(&self) -> bool {
         self.material == SPLASHWAKE_MATERIAL
             && self.uses_lighting_tint()
             && matches!(
@@ -970,7 +970,7 @@ impl Simulation {
         seconds: f32,
         seed: u32,
         poses: SourcePoses<'_>,
-        moving_tint: Option<&MovingTint>,
+        timeline_tint: Option<&TimelineTint>,
         remaining: &mut usize,
     ) -> Result<(Vec<Sample>, u32), SampleError> {
         if !(0.0..=MAX_SECONDS).contains(&seconds) {
@@ -993,7 +993,7 @@ impl Simulation {
                 query: 0,
             },
             poses,
-            moving_tint: moving_tint.map(|lighting| TintCache {
+            tint_cache: timeline_tint.map(|lighting| TintCache {
                 lighting,
                 remaining,
                 position: None,
@@ -2067,7 +2067,7 @@ struct Timeline<'a> {
     random: Random,
     force_random: Random,
     poses: SourcePoses<'a>,
-    moving_tint: Option<TintCache<'a>>,
+    tint_cache: Option<TintCache<'a>>,
     emission: Emission,
     time: f32,
     scene_step: [f32; 2],
@@ -2078,23 +2078,26 @@ struct Timeline<'a> {
 }
 
 struct TintCache<'a> {
-    lighting: &'a MovingTint,
+    lighting: &'a TimelineTint,
     remaining: &'a mut usize,
     position: Option<Vec3>,
 }
 
 impl Timeline<'_> {
     fn refresh_tint(&mut self) -> Result<(), SampleError> {
-        let Some(cache) = &mut self.moving_tint else {
+        let Some(cache) = &mut self.tint_cache else {
             return Ok(());
         };
         // Color Random samples CP0 at the end of the current simulation step.
-        let position = self.poses.source.at(self.scene_step[1]).position;
+        let scene_time = self.scene_step[1];
+        let position = self.poses.source.at(scene_time).position;
         if cache
             .position
             .is_none_or(|previous| previous.distance(position) >= TINT_UPDATE_DISTANCE)
         {
-            self.poses.tint = cache.lighting.sample(position, cache.remaining)?;
+            self.poses.tint = cache
+                .lighting
+                .sample(position, scene_time, cache.remaining)?;
             cache.position = Some(position);
         }
         Ok(())

@@ -8,7 +8,7 @@ use render::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use source_formats::{
-    bsp::{Bsp, PointLighting},
+    bsp::{AuthoredLightStyles, Bsp, PointLighting},
     gamefs::GameFs,
 };
 
@@ -44,6 +44,8 @@ pub struct PreparationOptions {
     #[serde(default)]
     pub particle_lighting_only: bool,
     #[serde(default)]
+    pub authored_particle_styles: bool,
+    #[serde(default)]
     #[schemars(range(min = 0, max = 7))]
     pub draw_lod: u8,
 }
@@ -57,6 +59,9 @@ impl PreparationOptions {
                 "Particles only requires Compiled particle lighting without Compiled static props"
                     .into(),
             );
+        }
+        if self.authored_particle_styles && !self.particle_lighting_only {
+            return Err("Map-start styles require Particles only".into());
         }
         if self.draw_lod > 7 {
             return Err("Draw LOD must be 0–7; prepare again to change it".into());
@@ -114,6 +119,7 @@ struct Ready {
     lighting: Option<Arc<LightingData>>,
     props: Option<props::Prepared>,
     particles: Option<Arc<PointLighting>>,
+    authored_styles: Option<Arc<AuthoredLightStyles>>,
     preparation: PreparationOptions,
 }
 
@@ -155,6 +161,9 @@ impl Ready {
     fn validate_settings(&self, options: &LightingSettings) -> Result<(), String> {
         if self.particles.is_some() {
             options.validate()?;
+            if self.preparation.authored_particle_styles && !options.style_gains.is_empty() {
+                return Err("Map-start styles require an empty manual gain list".into());
+            }
             let styles = self.available_styles(options.channel)?;
             if options
                 .style_gains
@@ -189,6 +198,13 @@ impl Ready {
                     self.particles
                         .as_deref()
                         .map_or(0, PointLighting::retained_bytes),
+                )
+            })
+            .and_then(|bytes| {
+                bytes.checked_add(
+                    self.authored_styles
+                        .as_deref()
+                        .map_or(0, AuthoredLightStyles::retained_bytes),
                 )
             })
             .ok_or_else(|| "Baked surface retained size overflow".into())
@@ -277,6 +293,7 @@ struct Decoded {
     lighting: Option<Arc<LightingData>>,
     props: Option<props::Prepared>,
     particles: Option<PointLighting>,
+    authored_styles: Option<AuthoredLightStyles>,
     preparation: PreparationOptions,
 }
 
@@ -362,7 +379,24 @@ fn decode(
             .map_err(|error| format!("Compiled particle lighting: {error}"))
         })
         .transpose()?;
-    let particle_bytes = particles.as_ref().map_or(0, PointLighting::retained_bytes);
+    let authored_styles = options
+        .authored_particle_styles
+        .then(|| {
+            AuthoredLightStyles::from_bsp_controlled(&bsp, &mut || {
+                control.checkpoint().map_err(std::io::Error::other)
+            })
+            .map_err(|error| format!("Compiled particle styles: {error}"))
+        })
+        .transpose()?;
+    let particle_bytes = particles
+        .as_ref()
+        .map_or(0, PointLighting::retained_bytes)
+        .checked_add(
+            authored_styles
+                .as_ref()
+                .map_or(0, AuthoredLightStyles::retained_bytes),
+        )
+        .ok_or("Compiled particle lighting size overflow")?;
     let remaining = remaining
         .checked_sub(particle_bytes)
         .ok_or("Compiled particle lighting exceeds the baked surface CPU budget")?;
@@ -422,6 +456,7 @@ fn decode(
         lighting,
         props,
         particles,
+        authored_styles,
         preparation: options,
     })
 }
@@ -535,6 +570,7 @@ impl Session {
                     lighting: decoded.lighting,
                     props: decoded.props,
                     particles: decoded.particles.map(Arc::new),
+                    authored_styles: decoded.authored_styles.map(Arc::new),
                     preparation: decoded.preparation,
                 });
                 self.baked_surfaces.status = "prepared";
@@ -757,10 +793,11 @@ impl Session {
         let ready = self.baked_surfaces.ready.as_ref();
         let options = &self.baked_surfaces.options;
         let particle_styles = ready.is_some_and(|ready| ready.particles.is_some());
+        let authored_styles = self.baked_surfaces.preparation.authored_particle_styles;
         let available_styles = ready.and_then(|ready| ready.available_styles(options.channel).ok());
         let effective_style_gains = available_styles
             .as_ref()
-            .filter(|_| ready.is_some_and(|ready| ready.lighting.is_some()))
+            .filter(|_| !authored_styles && ready.is_some_and(|ready| ready.lighting.is_some()))
             .map(|styles| {
                 styles
                     .iter()
@@ -782,7 +819,7 @@ impl Session {
             "reconstruction":"auto_material_directional","sampling":"face_isolated_bilinear_native_luxel_centers",
             "material":render::compiled_faces::materials::POLICY,
             "style_zero_policy":if particle_styles {"fixed_unity"}else{"implicit_unity_unless_explicit_gain"},
-            "styles_apply_to":if particle_styles {"faces_and_compiled_particle_tint"}else{"faces"},
+            "styles_apply_to":if authored_styles {"authored_particle_timeline"}else if particle_styles {"faces_and_compiled_particle_tint"}else{"faces"},
             "display_policy":if display.as_ref().is_ok_and(|display|display.active) {"Selected FACE/prop content and style composition remain linear through material multiplication, fog and translucency, then receive shared scene exposure and one Reinhard display pass; no native appearance/adaptation parity"}else{DISPLAY_POLICY},
             "static_props":{"enabled":self.baked_surfaces.preparation.compiled_static_props,"draw_lod":self.baked_surfaces.preparation.draw_lod,"static_weight":1,"style_decomposition":false,"runtime_direct_lighting":"not_simulated","policy":PROP_POLICY}})
     }
@@ -1165,19 +1202,29 @@ impl Session {
         {
             return Ok(Tint::Standalone);
         }
-        let lighting = self
+        let ready = self
             .baked_surfaces
             .ready
             .as_ref()
-            .and_then(|ready| ready.particles.as_ref())
+            .ok_or("Compiled particle lighting preparation is unavailable")?;
+        let lighting = ready
+            .particles
+            .as_ref()
             .ok_or("Compiled particle lighting preparation is unavailable")?;
         let options = &self.baked_surfaces.options;
+        let channel = options.channel.bsp_kind();
+        if ready.preparation.authored_particle_styles {
+            let styles = ready
+                .authored_styles
+                .as_ref()
+                .ok_or("Map-start particle styles are unavailable")?;
+            return Ok(Tint::authored_compiled(lighting, styles, channel));
+        }
         let mut gains = [0.0; 64];
         gains[0] = 1.0;
         for gain in &options.style_gains {
             gains[usize::from(gain.style)] = gain.gain as f32;
         }
-        let channel = options.channel.bsp_kind();
         if moving {
             return Ok(Tint::moving_compiled(lighting, channel, gains));
         }

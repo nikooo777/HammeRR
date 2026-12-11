@@ -4,11 +4,15 @@ use std::ops::Range;
 use bytemuck::Pod;
 
 use super::{
-    Brush, BrushSide, Bsp, DISPLACEMENT_NO_RAY, DisplacementInfo, DisplacementVertex, Edge, Face,
-    LEAF_V0_SIZE, Leaf, MAX_DISPLACEMENT_VERTICES, MAX_DISPLACEMENTS, MAX_LIGHTING_FACES,
-    MAX_POINT_LEAF_RECORDS, Model, Node, Plane, Record, TexData, TexInfo, areas::bounded_data,
-    contents, invalid, lump, point_leaf::walk_point_leaf, surf,
+    Brush, BrushSide, Bsp, DISPLACEMENT_NO_RAY, DisplacementInfo, DisplacementTriangle,
+    DisplacementVertex, Displacements, Edge, Face, LEAF_V0_SIZE, Leaf, MAX_DISPLACEMENT_TRIANGLES,
+    MAX_DISPLACEMENT_VERTICES, MAX_DISPLACEMENTS, MAX_LIGHTING_FACES, MAX_POINT_LEAF_RECORDS,
+    Model, Node, Plane, Record, TexData, TexInfo, areas::bounded_data, contents, invalid, lump,
+    point_leaf::walk_point_leaf, surf,
 };
+
+mod terrain;
+use terrain::FlatDisplacement;
 
 pub(super) const MASK_OPAQUE: i32 = contents::SOLID | contents::MOVEABLE | contents::OPAQUE;
 const DIST_EPSILON: f32 = 1.0 / 32.0;
@@ -57,6 +61,26 @@ struct Bounds {
 struct DisplacementBounds {
     bounds: Bounds,
     no_ray: bool,
+    flat: Option<FlatDisplacement>,
+}
+
+#[derive(Clone, Copy)]
+struct WorldTree<'a> {
+    root: i32,
+    nodes: &'a [Node],
+    planes: &'a [Plane],
+}
+
+struct DisplacementCandidate<'a> {
+    displacement: &'a DisplacementBounds,
+    status: DisplacementStatus,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DisplacementStatus {
+    Unvisited,
+    Unsupported,
+    Resolved,
 }
 
 #[derive(Clone, Copy)]
@@ -188,7 +212,13 @@ impl Bsp {
                 }
             }
         }
-        let displacement_bounds = opaque_displacement_bounds(self, checkpoint)?;
+        let terrain_tree = WorldTree {
+            root,
+            nodes: &nodes,
+            planes: &planes,
+        };
+        let displacement_bounds =
+            opaque_displacement_bounds(self, world, terrain_tree, checkpoint)?;
         let sky_texinfos = qualify_sky
             .then(|| sky_collision_texinfos(self, checkpoint))
             .transpose()?;
@@ -244,6 +274,12 @@ impl WorldOpaqueTrace {
             + size_of_val(&*self.brushes)
             + size_of_val(&*self.sides)
             + size_of_val(&*self.displacement_bounds)
+            + self
+                .displacement_bounds
+                .iter()
+                .filter_map(|displacement| displacement.flat.as_ref())
+                .map(FlatDisplacement::retained_bytes)
+                .sum::<usize>()
             + self.sky_texinfos.as_deref().map_or(0, size_of_val)
     }
 
@@ -309,7 +345,7 @@ impl WorldOpaqueTrace {
 
     fn trace(&self, segment: Segment, remaining: &mut usize) -> io::Result<TraceState> {
         if self.displacement_bounds.is_empty() {
-            return self.trace_brushes(segment, &mut [], remaining);
+            return self.trace_brushes(segment, &mut [], &mut [], remaining);
         }
         let start = segment.start.map(f64::from);
         let delta = segment.delta.map(f64::from);
@@ -326,27 +362,37 @@ impl WorldOpaqueTrace {
             }
             let bounds = &displacement.bounds;
             if bounds.ray_interval(start, delta, 1.0, drift).is_some() {
-                crossed.push(bounds);
+                crossed.push(DisplacementCandidate {
+                    displacement,
+                    status: if displacement.flat.is_some() {
+                        DisplacementStatus::Unvisited
+                    } else {
+                        DisplacementStatus::Unsupported
+                    },
+                });
             }
         }
         if crossed.is_empty() {
-            return self.trace_brushes(segment, &mut [], remaining);
+            return self.trace_brushes(segment, &mut [], &mut [], remaining);
         }
         if !moving {
             return Err(unsupported_displacement());
         }
         consume(remaining, self.leaves.len())?;
         let mut visited = vec![false; self.leaves.len()];
-        let state = self.trace_brushes(segment, &mut visited, remaining)?;
+        let state = self.trace_brushes(segment, &mut visited, &mut crossed, remaining)?;
+        if !state.axial_only || state.hit.start_solid {
+            return Err(unsupported_displacement());
+        }
+        crossed.retain(|terrain| terrain.status == DisplacementStatus::Unsupported);
+        if crossed.is_empty() {
+            return Ok(state);
+        }
         let Some((index, EnterSide::Axial(_))) = state.surface else {
             return Err(unsupported_displacement());
         };
         let fraction = f64::from(state.hit.fraction);
-        if !state.axial_only
-            || state.hit.start_solid
-            || state.hit.all_solid
-            || !(0.0 < fraction && fraction < 1.0)
-        {
+        if state.hit.all_solid || !(0.0 < fraction && fraction < 1.0) {
             return Err(unsupported_displacement());
         }
         let bounds = self.brushes[index]
@@ -362,12 +408,13 @@ impl WorldOpaqueTrace {
         if entry <= 0.0 || through_brush >= exit {
             return Err(unsupported_displacement());
         }
-        for bounds in crossed {
+        for terrain in crossed {
+            let bounds = terrain.displacement.bounds;
             consume(remaining, 1)?;
             if bounds
                 .ray_interval(start, delta, through_brush, drift)
                 .is_some()
-                || self.displacement_links_visited_leaf(*bounds, &visited, remaining)?
+                || self.displacement_links_visited_leaf(bounds, &visited, remaining)?
             {
                 return Err(unsupported_displacement());
             }
@@ -379,6 +426,7 @@ impl WorldOpaqueTrace {
         &self,
         segment: Segment,
         visited: &mut [bool],
+        terrains: &mut [DisplacementCandidate<'_>],
         remaining: &mut usize,
     ) -> io::Result<TraceState> {
         if dot(segment.delta, segment.delta) == 0.0 {
@@ -423,6 +471,27 @@ impl WorldOpaqueTrace {
                     state.apply(index, intersection);
                     if state.hit.fraction == 0.0 {
                         return Ok(state);
+                    }
+                }
+            }
+            if state.axial_only && !state.hit.start_solid {
+                for terrain in &mut *terrains {
+                    consume(remaining, 1)?;
+                    if terrain.status != DisplacementStatus::Unvisited {
+                        continue;
+                    }
+                    let flat = terrain.displacement.flat.as_ref().unwrap();
+                    if !flat.linked_to(leaf_index) {
+                        continue;
+                    }
+                    let Some(fraction) = flat.proven_hit(segment, remaining)? else {
+                        terrain.status = DisplacementStatus::Unsupported;
+                        continue;
+                    };
+                    terrain.status = DisplacementStatus::Resolved;
+                    if fraction < state.hit.fraction {
+                        state.hit.fraction = fraction;
+                        state.surface = None;
                     }
                 }
             }
@@ -1000,6 +1069,8 @@ fn sky_collision_texinfos(
 
 fn opaque_displacement_bounds(
     bsp: &Bsp,
+    model: Model,
+    tree: WorldTree<'_>,
     checkpoint: &mut impl FnMut() -> io::Result<()>,
 ) -> io::Result<Box<[DisplacementBounds]>> {
     let infos = bounded_data::<DisplacementInfo>(
@@ -1023,10 +1094,10 @@ fn opaque_displacement_bounds(
         return Ok(Box::default());
     }
 
-    let face_slot = if bsp.lump(lump::FACES).data.is_empty() {
-        lump::FACES_HDR
-    } else {
+    let face_slot = if bsp.lump(lump::FACES_HDR).data.is_empty() {
         lump::FACES
+    } else {
+        lump::FACES_HDR
     };
     let version = bsp.lump(face_slot).version;
     if ![0, Face::VERSION].contains(&version) {
@@ -1038,7 +1109,28 @@ fn opaque_displacement_bounds(
     let surfedges = displacement_ranges::<i32>(bsp, lump::SURFEDGES)?;
     let edges = displacement_ranges::<Edge>(bsp, lump::EDGES)?;
     let corners = displacement_ranges::<[f32; 3]>(bsp, lump::VERTEXES)?;
+    let triangle_count = if bsp.version == 20 {
+        let triangles = bounded_data::<DisplacementTriangle>(
+            bsp,
+            lump::DISP_TRIS,
+            MAX_DISPLACEMENT_TRIANGLES,
+            DisplacementTriangle::VERSION,
+        )?;
+        Some(triangles.len() / size_of::<DisplacementTriangle>())
+    } else {
+        None
+    };
+    let face_count = usize::try_from(model.face_count)
+        .map_err(|_| invalid("World opaque trace has an invalid world face count"))?;
+    let world_faces = checked_range(
+        model.first_face,
+        face_count,
+        faces.len() / size_of::<Face>(),
+    )?;
     let mut bounds = Vec::new();
+    let mut link_work = MAX_PREPARED_REFERENCES;
+    let mut next_vertex = Some(0);
+    let mut next_triangle = Some(0);
     for (ordinal, bytes) in infos
         .as_chunks::<{ size_of::<DisplacementInfo>() }>()
         .0
@@ -1047,6 +1139,16 @@ fn opaque_displacement_bounds(
     {
         checkpoint()?;
         let info: DisplacementInfo = bytemuck::pod_read_unaligned(bytes);
+        let native_ranges = next_vertex == usize::try_from(info.vertex_start).ok()
+            && next_triangle == usize::try_from(info.triangle_start).ok()
+            && next_vertex.is_some()
+            && next_triangle.is_some();
+        next_vertex = next_vertex
+            .filter(|_| native_ranges)
+            .and_then(|start| start.checked_add(info.vertex_count().ok()?));
+        next_triangle = next_triangle
+            .filter(|_| native_ranges)
+            .and_then(|start| start.checked_add(info.triangle_count().ok()?));
         if info.contents & MASK_OPAQUE == 0 {
             continue;
         }
@@ -1061,6 +1163,7 @@ fn opaque_displacement_bounds(
         let mut base_max = [f64::NEG_INFINITY; 3];
         let mut starts = [0; 4];
         let mut ends = [0; 4];
+        let mut quad = [[0.0; 3]; 4];
         for (corner, index) in range.enumerate() {
             let index = read_at::<i32>(surfedges, index)?;
             let edge = read_at::<Edge>(edges, index.unsigned_abs() as usize)?;
@@ -1068,6 +1171,7 @@ fn opaque_displacement_bounds(
             ends[corner] = edge.0[usize::from(index >= 0)];
             let point = read_at::<[f32; 3]>(corners, usize::from(starts[corner]))?;
             check_point(point)?;
+            quad[corner] = point;
             expand_bounds(&mut base_min, &mut base_max, point.map(f64::from));
         }
         if (0..4).any(|corner| ends[corner] != starts[(corner + 1) % 4]) {
@@ -1080,11 +1184,28 @@ fn opaque_displacement_bounds(
             info.vertex_count()?,
             vertices.len() / size_of::<DisplacementVertex>(),
         )?;
+        let no_ray = info
+            .flags()
+            .is_some_and(|flags| flags & DISPLACEMENT_NO_RAY != 0);
+        let mut active_vertices = None;
+        if !no_ray
+            && native_ranges
+            && matches!(info.power, 2 | 3)
+            && world_faces.contains(&usize::from(info.face))
+            && triangle_count
+                .zip(next_triangle)
+                .is_some_and(|(count, end)| end <= count)
+        {
+            active_vertices = Some(Vec::with_capacity(range.len()));
+        }
         let mut offset_min = [f64::INFINITY; 3];
         let mut offset_max = [f64::NEG_INFINITY; 3];
         for index in range {
             checkpoint()?;
             let vertex = read_at::<DisplacementVertex>(vertices, index)?;
+            if let Some(vertices) = &mut active_vertices {
+                vertices.push(vertex);
+            }
             let offset = vertex
                 .direction
                 .map(|direction| f64::from(direction) * f64::from(vertex.distance));
@@ -1098,6 +1219,19 @@ fn opaque_displacement_bounds(
             }
             expand_bounds(&mut offset_min, &mut offset_max, offset);
         }
+        let flat = if let Some(vertices) = active_vertices {
+            let data = Displacements {
+                infos: vec![DisplacementInfo {
+                    vertex_start: 0,
+                    ..info
+                }],
+                vertices,
+                triangles: Vec::new(),
+            };
+            FlatDisplacement::prepare(&data, quad, tree, &mut link_work, checkpoint)?
+        } else {
+            None
+        };
         // A displaced vertex starts within the quad's convex bounds. Include
         // every stored offset, native tree padding, trace epsilon and f32 rounding.
         let margins: [f64; 3] = std::array::from_fn(|axis| {
@@ -1116,9 +1250,8 @@ fn opaque_displacement_bounds(
                     (base_max[axis] + offset_max[axis] + margins[axis]) as f32
                 }),
             },
-            no_ray: info
-                .flags()
-                .is_some_and(|flags| flags & DISPLACEMENT_NO_RAY != 0),
+            no_ray,
+            flat,
         });
     }
     Ok(bounds.into_boxed_slice())

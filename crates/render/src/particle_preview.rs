@@ -5,7 +5,7 @@ use std::sync::{
 
 use glam::{DVec3, Quat, Vec3};
 use map_core::checks::SOURCE_COORDINATE_LIMIT;
-use source_formats::bsp::{LightingKind, PointLighting};
+use source_formats::bsp::{AuthoredLightStyles, LightingKind, PointLighting};
 use source_formats::gamefs::GameFs;
 use source_formats::model::MAX_RIGID_ANIMATION_FRAMES;
 use source_formats::particle::{MAX_PREVIEW_COLLECTIONS, Program};
@@ -184,12 +184,12 @@ impl Asset {
             .any(|collection| collection.simulation.uses_lighting_tint())
     }
 
-    fn supports_moving_tint(&self) -> bool {
+    fn supports_timeline_tint(&self) -> bool {
         let [collection] = self.collections.as_slice() else {
             return false;
         };
         let appearance = &self.appearances[collection.appearance];
-        collection.simulation.supports_moving_tint()
+        collection.simulation.supports_timeline_tint()
             && appearance.sprite_card.is_none()
             && !appearance.refractive
             && appearance.blend == crate::icons::Blend::Alpha
@@ -562,7 +562,7 @@ struct SourcePoses<'a> {
 pub enum Tint {
     Standalone,
     Compiled([u8; 3]),
-    MovingCompiled(Arc<MovingTint>),
+    Timeline(Arc<TimelineTint>),
 }
 
 impl Tint {
@@ -571,28 +571,78 @@ impl Tint {
         channel: LightingKind,
         gains: [f32; 64],
     ) -> Self {
-        Self::MovingCompiled(Arc::new(MovingTint {
+        Self::Timeline(Arc::new(TimelineTint {
             lighting: Arc::downgrade(lighting),
             channel,
-            gains,
+            styles: TintStyles::Frozen(Box::new(gains)),
+        }))
+    }
+
+    pub fn authored_compiled(
+        lighting: &Arc<PointLighting>,
+        styles: &Arc<AuthoredLightStyles>,
+        channel: LightingKind,
+    ) -> Self {
+        Self::Timeline(Arc::new(TimelineTint {
+            lighting: Arc::downgrade(lighting),
+            channel,
+            styles: TintStyles::Authored(Arc::downgrade(styles)),
         }))
     }
 }
 
 #[derive(Debug)]
-pub struct MovingTint {
+pub struct TimelineTint {
     lighting: Weak<PointLighting>,
     channel: LightingKind,
-    gains: [f32; 64],
+    styles: TintStyles,
 }
 
-impl MovingTint {
-    fn sample(&self, position: Vec3, remaining: &mut usize) -> Result<TintRgb, SampleError> {
+#[derive(Debug)]
+enum TintStyles {
+    Frozen(Box<[f32; 64]>),
+    Authored(Weak<AuthoredLightStyles>),
+}
+
+impl TimelineTint {
+    fn validate_source(&self, asset: &Asset, source: &ControlPoint) -> Result<(), String> {
+        let authored = matches!(&self.styles, TintStyles::Authored(_));
+        if asset.supports_timeline_tint()
+            && (matches!(&source.motion, Some(Motion::Track(_)))
+                || authored && source.motion.is_none())
+        {
+            return Ok(());
+        }
+        Err(if authored {
+            "Authored compiled particle lighting requires a standalone splashwake effect with a fixed source or a straight tracktrain"
+        } else {
+            "Moving compiled particle lighting requires a standalone splashwake effect on a straight tracktrain"
+        }
+        .into())
+    }
+
+    fn sample(
+        &self,
+        position: Vec3,
+        scene_time: f32,
+        remaining: &mut usize,
+    ) -> Result<TintRgb, SampleError> {
         let lighting = self.lighting.upgrade().ok_or_else(|| {
             SampleError::Lighting("Compiled particle lighting preparation was retired".into())
         })?;
-        lighting
-            .sample(self.channel, position.to_array(), &self.gains, remaining)
+        let point = position.to_array();
+        let sample = match &self.styles {
+            TintStyles::Frozen(gains) => lighting.sample(self.channel, point, gains, remaining),
+            TintStyles::Authored(styles) => {
+                let styles = styles.upgrade().ok_or_else(|| {
+                    SampleError::Lighting("Authored light style preparation was retired".into())
+                })?;
+                styles.values_at(scene_time).and_then(|values| {
+                    lighting.sample_authored(self.channel, point, &values, remaining)
+                })
+            }
+        };
+        sample
             .map(TintRgb)
             .map_err(|error| SampleError::Lighting(format!("Compiled particle lighting: {error}")))
     }
@@ -658,12 +708,8 @@ impl Emitter {
         {
             return Err("Particle impact droplets require a static source with zero angles".into());
         }
-        if matches!(&tint, Tint::MovingCompiled(_))
-            && (!matches!(&source.motion, Some(Motion::Track(_))) || !asset.supports_moving_tint())
-        {
-            return Err(
-                "Moving compiled particle lighting requires a standalone splashwake effect on a straight tracktrain".into(),
-            );
+        if let Tint::Timeline(tint) = &tint {
+            tint.validate_source(&asset, &source)?;
         }
         source.validate()?;
         asset.validate_control_points(&named)?;
@@ -703,10 +749,10 @@ impl Emitter {
         self.validate_time(seconds)?;
         let mut count = 0;
         let mut sampled = Vec::with_capacity(self.asset.collections.len());
-        let (tint, moving_tint) = match &self.tint {
+        let (tint, timeline_tint) = match &self.tint {
             Tint::Standalone => (TintRgb::WHITE, None),
             Tint::Compiled(rgb) => (TintRgb(*rgb), None),
-            Tint::MovingCompiled(tint) => (TintRgb::WHITE, Some(tint.as_ref())),
+            Tint::Timeline(tint) => (TintRgb::WHITE, Some(tint.as_ref())),
         };
         for collection in &self.asset.collections {
             let simulation = &collection.simulation;
@@ -721,7 +767,7 @@ impl Emitter {
                     named: &self.named[..simulation.named_points(self.named.len())],
                     tint,
                 },
-                moving_tint,
+                timeline_tint,
                 remaining,
             )?;
             count += result.samples.len();
@@ -878,12 +924,12 @@ impl Collection {
         seconds: f32,
         seed: u32,
         poses: SourcePoses<'_>,
-        moving_tint: Option<&MovingTint>,
+        timeline_tint: Option<&TimelineTint>,
         remaining: &mut usize,
     ) -> Result<Self, SampleError> {
         let origin = poses.source.position;
         let (samples, active_steps) =
-            simulation.sample(start, seconds, seed, poses, moving_tint, remaining)?;
+            simulation.sample(start, seconds, seed, poses, timeline_tint, remaining)?;
         let animation_rate = simulation.sprite_card_animation_rate();
         let (mut mins, mut maxs) = samples
             .iter()

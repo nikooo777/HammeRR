@@ -7,6 +7,10 @@ use super::{
     world_trace::{MASK_OPAQUE, WorldOpaqueTrace},
 };
 
+mod styles;
+pub use styles::AuthoredLightStyles;
+use styles::{MAX_STYLE_UNITS, NORMAL_STYLE_UNITS, STYLE_UNIT_SCALE};
+
 const MAX_SELECTED_LIGHTS: usize = 4;
 const STYLE_MERGE_RANK_LIMIT: f32 = 100_000.0;
 const CELL_AXES: [i32; 3] = [32, 32, 128];
@@ -17,12 +21,17 @@ const SURFACE_FACING_MIN: f32 = 0.01;
 const LDR_RADIUS_LIGHT_LEVEL: f32 = 0.03;
 const HDR_RADIUS_LIGHT_LEVEL: f32 = 0.015;
 const DEFAULT_LIGHT_RADIUS: f32 = 2000.0;
-const STYLE_ZERO_SCALE: f32 = 264.0 * (1.0 / 264.0);
+const STYLE_ZERO_SCALE: f32 = NORMAL_STYLE_UNITS as f32 * STYLE_UNIT_SCALE;
 const DIRECTION_EPSILON: f32 = 1e-10;
 const BYTE_MAX: f32 = u8::MAX as f32;
 
 type Point = [f32; 3];
 type AmbientCube = [[f32; 3]; 6];
+
+enum StyleValues<'a> {
+    Frozen(&'a [f32; 64]),
+    Authored(&'a [u16; 64]),
+}
 
 pub struct PointLighting {
     world: WorldOpaqueTrace,
@@ -130,6 +139,26 @@ impl PointLighting {
         gains: &[f32; 64],
         remaining: &mut usize,
     ) -> io::Result<[u8; 3]> {
+        self.sample_with_styles(kind, point, StyleValues::Frozen(gains), remaining)
+    }
+
+    pub fn sample_authored(
+        &self,
+        kind: LightingKind,
+        point: Point,
+        values: &[u16; 64],
+        remaining: &mut usize,
+    ) -> io::Result<[u8; 3]> {
+        self.sample_with_styles(kind, point, StyleValues::Authored(values), remaining)
+    }
+
+    fn sample_with_styles(
+        &self,
+        kind: LightingKind,
+        point: Point,
+        values: StyleValues<'_>,
+        remaining: &mut usize,
+    ) -> io::Result<[u8; 3]> {
         let channel = self.channel(kind).ok_or_else(|| {
             channel_error(
                 kind,
@@ -141,11 +170,28 @@ impl PointLighting {
                 "Compiled lighting needs a finite, in-range world position",
             ));
         }
-        if gains[0] != 1.0 || gains[1..].iter().any(|gain| !(0.0..=2.0).contains(gain)) {
-            return Err(invalid(
-                "Compiled lighting uses Normal gain 1 and finite style gains from 0 to 2",
-            ));
-        }
+        let authored_gains;
+        let gains = match values {
+            StyleValues::Frozen(gains) => {
+                if gains[0] != 1.0 || gains[1..].iter().any(|gain| !(0.0..=2.0).contains(gain)) {
+                    return Err(invalid(
+                        "Compiled lighting uses Normal gain 1 and finite style gains from 0 to 2",
+                    ));
+                }
+                gains
+            }
+            StyleValues::Authored(values) => {
+                if values[0] != NORMAL_STYLE_UNITS
+                    || values[1..].iter().any(|&units| units > MAX_STYLE_UNITS)
+                {
+                    return Err(invalid(
+                        "Authored light styles require 264 Normal units and 0–550 units per style",
+                    ));
+                }
+                authored_gains = values.map(|units| f32::from(units) * STYLE_UNIT_SCALE);
+                &authored_gains
+            }
+        };
         let world = &self.world;
         let leaf_index = world.leaf_at(point, remaining)?;
         let leaf = world.leaf(leaf_index)?;

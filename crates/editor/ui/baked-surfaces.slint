@@ -37,6 +37,8 @@ export component BakedSurfacesWindow inherits Window {
     in-out property <bool> compiled-static-props;
     in-out property <bool> compiled-particle-lighting;
     in-out property <bool> particle-lighting-only;
+    in-out property <bool> authored-particle-styles;
+    in property <bool> authored-styles-active;
     property <bool> only-particles: compiled-particle-lighting && particle-lighting-only;
     in-out property <int> draw-lod;
     in-out property <int> record-index;
@@ -89,6 +91,17 @@ export component BakedSurfacesWindow inherits Window {
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
+            if root.only-particles: HorizontalLayout {
+                spacing: Theme.space;
+                Segmented {
+                    options: ["Fixed gains", "Map-start styles"];
+                    current: root.authored-particle-styles ? 1 : 0;
+                    label: "particle light styles";
+                    enabled: !root.worker-active;
+                    activated(index) => { root.authored-particle-styles = index == 1; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
             HorizontalLayout {
                 spacing: 8px;
                 Button { text: "Prepare"; enabled: !root.worker-active; clicked => { root.prepare-surfaces(); } }
@@ -114,19 +127,22 @@ export component BakedSurfacesWindow inherits Window {
             if root.exposure-context != "": Text { text: root.exposure-context; wrap: word-wrap; color: Theme.text-muted; }
             HorizontalLayout {
                 spacing: 8px;
-                styles := ComboBox {
+                if !root.authored-styles-active: ComboBox {
                     model: root.style-options;
                     current-index <=> root.style-index;
                     enabled: root.has-token && !root.worker-active && root.style-options.length > 0;
-                    selected => { root.choose-style(styles.current-index); }
+                    selected => { root.choose-style(self.current-index); }
                 }
-                Text { text: "Gain"; vertical-alignment: center; }
-                Slider { minimum: 0; maximum: 2; value <=> root.style-gain; enabled: root.has-token && !root.worker-active && root.style-options.length > 0 && !root.style-gain-fixed; horizontal-stretch: 1; }
-                Text { text: "\{round(root.style-gain * 100) / 100}"; width: 50px; vertical-alignment: center; }
+                if !root.authored-styles-active: Text { text: "Gain"; vertical-alignment: center; }
+                if !root.authored-styles-active: Slider { minimum: 0; maximum: 2; value <=> root.style-gain; enabled: root.has-token && !root.worker-active && root.style-options.length > 0 && !root.style-gain-fixed; horizontal-stretch: 1; }
+                if !root.authored-styles-active: Text { text: "\{round(root.style-gain * 100) / 100}"; width: 50px; vertical-alignment: center; }
+                if root.authored-styles-active: Rectangle { horizontal-stretch: 1; }
                 Button { text: "Apply lighting"; enabled: root.has-token && !root.worker-active; clicked => { root.apply-lighting(); } }
             }
             Text {
-                text: root.particle-style-gains
+                text: root.authored-styles-active
+                    ? "Particles use initial map light patterns. Each particle keeps its birth tint."
+                    : root.particle-style-gains
                     ? "Gains affect matching faces and compiled particle lights. Normal is fixed at 1 and omitted styles are off. Static props keep baked weight 1."
                     : "Gains affect faces. Style 0 defaults to 1 and omitted styles are off. Static props keep baked weight 1.";
                 wrap: word-wrap;

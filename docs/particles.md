@@ -132,19 +132,26 @@ bounds use the authored pose.
 1. Build with **Direct LDR** or **Direct LDR + HDR**.
 2. Open **Build settings… → Baked surfaces…**. Enable
    **Compiled particle lighting**. Select **Particles only** to keep the
-   authored surfaces visible. Click **Prepare**, then **Show**.
-3. Choose an available **Channel**. Set **Gain** for any listed non-Normal
-   style, then click **Apply lighting**.
+   authored surfaces visible. Select **Fixed gains** or **Map-start styles**.
+   Click **Prepare**, then **Show**.
+3. Choose an available **Channel**. In **Fixed gains**, set **Gain** for any
+   listed non-Normal style. Click **Apply lighting**.
 4. Turn on **Particles** and move **Particle time**. Effects such as
    `water_splash_01_surface4` take their tint from the compiled scene.
 
 The tint uses indexed probes, point lights, spotlights, native surface emitters
-and direct sun. Normal keeps gain 1. Other gains stay fixed as you seek.
+and direct sun. In **Fixed gains**, Normal keeps gain 1 and other gains stay
+fixed as you seek.
 
 Standalone splashwake effects, such as `water_splash_02_froth2`, can use
 compiled tint on a straight tracktrain. Tint refreshes at the first emission
 and after the source moves 32 units. Each particle keeps its birth tint. See
 [Baked surfaces](baked-surfaces.md#tint-particles).
+
+**Map-start styles** work with standalone splashwake effects at a fixed source
+or on a straight tracktrain. The preview reads the initial patterns and honors
+lights that start off. It samples the 10 Hz pattern when tint refreshes. A fixed
+source samples once. In-game triggers and dynamic lights are unavailable.
 
 ## Limits
 

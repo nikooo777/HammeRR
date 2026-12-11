@@ -705,6 +705,11 @@ emitters and visible sun. Nonzero style IDs can come from faces or prepared
 point and spot WorldLights. Their gains stay fixed as you seek.
 Standalone splashwake effects also accept a supported straight tracktrain.
 
+For standalone splashwake effects, pass `authored_particle_styles: true` on
+Prepare with `particle_lighting_only: true`. Leave `style_gains: []` on Lighting.
+Tint uses initial compiled light patterns at the first emission and refreshes
+after 32 units of source motion. Each particle keeps its birth tint.
+
 The refractive water trail and splash rings can share a Legacy or HDR view
 with fire and embers.
 

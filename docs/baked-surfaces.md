@@ -37,18 +37,20 @@ labelled **Legacy EV (inactive)**; the note shows the active Scene exposure.
 1. Enable **Compiled particle lighting**.
 2. Select **With baked surfaces** to show both layers, or **Particles only**
    to keep authored surfaces and skip compiled surface materials and props.
+   In **Particles only**, select **Fixed gains** or **Map-start styles**.
 3. Click **Prepare**, then **Show**. Use the [particle preview](particles.md#preview-in-the-viewport).
-4. Choose **LDR** or **HDR** if available. Set **Gain** for any listed
-   non-Normal style, then click **Apply lighting**. Normal keeps gain 1.
+4. Choose **LDR** or **HDR** if available. In **Fixed gains**, set **Gain**
+   for any listed non-Normal style. Click **Apply lighting**.
 
 Supported effects take tint from indexed probes, point lights, spotlights,
-native surface emitters and visible sun. Style gains stay fixed as you seek.
-Standalone splashwake effects can follow a straight tracktrain. See
-[particle preview limits](particles.md#use-compiled-light-for-particle-tint).
+native surface emitters and visible sun. **Map-start styles** use the map's
+initial patterns for standalone splashwake effects.
+See [particle tint and its limits](particles.md#use-compiled-light-for-particle-tint).
 
-A sun ray needs a clear path to a compiled sky surface. Moving rays respect
-terrain **Ray collision**. A ray that may hit unsupported terrain reports an
-error. Dynamic lights, live styles and game cache history are unavailable.
+A sun ray needs a clear path to a compiled sky surface. Rays respect terrain
+**Ray collision** and can hit the inside of a triangle on a regular, flat,
+axis-aligned power 2 or 3 grid. Rays that need unsupported terrain collision
+report an error. Gameplay light changes and native cache history are unavailable.
 
 ## Locate a baked prop sample
 

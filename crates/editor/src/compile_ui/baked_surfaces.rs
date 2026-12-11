@@ -84,6 +84,8 @@ fn show_preparation(window: &BakedSurfacesWindow, report: &Value) -> Result<(), 
     window.set_compiled_static_props(options.compiled_static_props);
     window.set_compiled_particle_lighting(options.compiled_particle_lighting);
     window.set_particle_lighting_only(options.particle_lighting_only);
+    window.set_authored_particle_styles(options.authored_particle_styles);
+    window.set_authored_styles_active(options.authored_particle_styles);
     window.set_draw_lod(i32::from(options.draw_lod));
     Ok(())
 }
@@ -144,7 +146,9 @@ fn chosen_lighting(
         1 => LightingChannel::Hdr,
         _ => return Err("Choose LDR or HDR baked surfaces".into()),
     };
-    keep_style_gain(window, state);
+    if !window.get_authored_styles_active() {
+        keep_style_gain(window, state);
+    }
     Ok(LightingSettings {
         channel,
         exposure_ev: if window.get_exposure_ev() == state.lighting.exposure_ev as f32 {
@@ -407,6 +411,8 @@ fn perform(
                         && window.get_compiled_static_props(),
                     compiled_particle_lighting,
                     particle_lighting_only,
+                    authored_particle_styles: particle_lighting_only
+                        && window.get_authored_particle_styles(),
                     draw_lod,
                 },
             )?;

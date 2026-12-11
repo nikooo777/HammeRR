@@ -35,9 +35,9 @@ Full and vertical cards and models face the current camera. **Prepare details** 
 7. Click **Apply lighting**. A failed update keeps the previous settings.
 
 In **Map-start styles**, enable **Settled dynamic lights** to include up to
-four compatible point `light_dynamic` entities or one hard-cone spotlight.
-Models and scalar cards get the direct contribution. Fast vertical cards
-keep their stored colours.
+four compatible point or hard-cone `light_dynamic` entities. Models and
+scalar cards get the direct contribution in compiled entity order. Fast
+vertical cards keep their stored colours.
 
 For a hard cone, set **Inner (bright) angle** and **Outer (fading) angle** to
 the same positive value. Set the light's angles to aim it. Use either the
@@ -109,9 +109,9 @@ Draw updates are evenly spaced along the path. They do not measure game time.
 - Only the current session's retained BSP is eligible. Arbitrary BSP import is unavailable.
 - Models use skin 0 and body 0. Materials require supported static `UnlitGeneric` textures.
 - **Native detail** needs a translucent static `UnlitGeneric` card atlas
-  with vertex colour and vertex alpha. Models need plain alpha-tested
-  `UnlitGeneric` materials. Click **Show details** first to resolve model
-  materials. Scene exposure and tone mapping use the editor display pipeline.
+  with vertex colour and vertex alpha. Models need plain opaque, alpha-tested
+  or translucent `UnlitGeneric` materials. Click **Show details** first to
+  resolve model materials. Exposure and tone mapping use the editor settings.
 - **Baked LDR** uses the LDR static colour, including stored style 0 at full weight. A record with runtime light styles stops the complete mode; the previous mode stays active.
 - **Baked LDR** clamps colours to an 8-bit display range. **Baked radiance** needs a lit build; HDR needs a dual-channel build. Missing selected style tables and invalid records reject.
 - HDR scene display does not turn **Baked LDR** or **Editor shading** into an

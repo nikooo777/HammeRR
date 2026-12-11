@@ -64,12 +64,20 @@ impl Receiver {
                 "a translucent vertex-color and vertex-alpha UnlitGeneric card atlas",
             ),
             Self::Model => (
-                &["$model", "$alphatest"],
-                &["$vertexcolor", "$vertexalpha", "$translucent"],
-                "a plain alpha-tested UnlitGeneric model material",
+                &["$model"],
+                &["$vertexcolor", "$vertexalpha"],
+                "a plain opaque, alpha-tested or translucent UnlitGeneric model material",
             ),
         };
-        if enabled.iter().all(|key| material.get(key) == Some("1"))
+        let supported_blend = match self {
+            Self::Card => true,
+            Self::Model => matches!(
+                (material.get("$alphatest"), material.get("$translucent")),
+                (None | Some("0"), None | Some("0" | "1")) | (Some("1"), None | Some("0"))
+            ),
+        };
+        if supported_blend
+            && enabled.iter().all(|key| material.get(key) == Some("1"))
             && disabled
                 .iter()
                 .all(|key| matches!(material.get(key), None | Some("0")))

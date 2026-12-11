@@ -332,7 +332,7 @@ pub(super) fn prepare_with_material_sources<'a>(
             entities.insert(entity.id, None);
         }
     }
-    let terrain_batches = terrain::batches(source, &terrain_cuts, control)?;
+    let terrain_batches = terrain::batches(source, &terrain_cuts, &world, bounds, control)?;
     for cut in &terrain_cuts {
         cut.check_side_bindings(source, |id| entities.contains_key(&id), control)?;
     }

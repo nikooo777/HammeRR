@@ -1,6 +1,8 @@
+use std::collections::BTreeSet;
+
 use glam::{DVec3, Vec3};
 use map_core::{
-    BrushGeometry, Document, ObjectId, Plane,
+    BrushGeometry, Document, Face, ObjectId, Plane,
     clip::{self, Keep},
     compile_region::Bounds,
     displacement::{native, neighbors},
@@ -9,7 +11,7 @@ use map_core::{
 use source_formats::{
     bsp,
     keyvalues::Node,
-    vmf::{Entity, Solid, Vmf},
+    vmf::{DispInfo, Entity, Solid, Vmf},
 };
 
 use crate::Control;
@@ -36,6 +38,14 @@ pub(super) struct Pieces {
 pub(super) struct BatchCut<'a, 'source> {
     pub cut: &'a Cut<'source>,
     expected_links: usize,
+    whole_neighbor: Option<&'source Solid>,
+}
+
+struct WholeNeighbor<'a> {
+    cut_index: usize,
+    solid: &'a Solid,
+    face: FaceId,
+    base_bounds: [Vec3; 2],
 }
 
 struct Layout {
@@ -89,28 +99,19 @@ impl<'a> Cut<'a> {
             ));
         }
         let (base, mesh) = native::checked_mesh(face, info)?;
-        let base_min = base.into_iter().reduce(DVec3::min).unwrap();
-        let base_max = base.into_iter().reduce(DVec3::max).unwrap();
-        if base_min.z != base_max.z
-            || base_min.x >= base_max.x
-            || base_min.y >= base_max.y
-            || base.iter().any(|point| {
-                (point.x != base_min.x && point.x != base_max.x)
-                    || (point.y != base_min.y && point.y != base_max.y)
-                    || point
-                        .to_array()
-                        .into_iter()
-                        .any(|value| value.fract() != 0.0)
-            })
-            || mesh
-                .positions
-                .iter()
-                .zip(&mesh.base_positions)
-                .any(|(point, base)| point.x != base.x || point.y != base.y)
-        {
-            return Err(unsupported(
+        let unsupported_base = || {
+            unsupported(
                 "a cut requires a horizontal, axis-aligned base rectangle with integral corners and vertical offsets",
-            ));
+            )
+        };
+        let [base_min, base_max] = integral_base(&base).ok_or_else(unsupported_base)?;
+        if mesh
+            .positions
+            .iter()
+            .zip(&mesh.base_positions)
+            .any(|(point, base)| point.x != base.x || point.y != base.y)
+        {
+            return Err(unsupported_base());
         }
 
         let planes = (0..3).flat_map(|axis| {
@@ -177,7 +178,7 @@ impl<'a> Cut<'a> {
     }
 
     fn shares_cut_edge(&self, other: &Self) -> bool {
-        if self.source_power != other.source_power || self.plane != other.plane {
+        if self.plane != other.plane {
             return false;
         }
         let cut_axis = usize::from(self.plane.normal.x == 0.0);
@@ -188,6 +189,26 @@ impl<'a> Cut<'a> {
             && min[cut_axis] == other_min[cut_axis]
             && max[cut_axis] == other_max[cut_axis]
             && (max[across] == other_min[across] || other_max[across] == min[across])
+    }
+
+    fn shares_far_edge(&self, face: &Face, info: &DispInfo) -> bool {
+        if self.source_power != info.power {
+            return false;
+        }
+        let Some([other_min, other_max]) = integral_base(&face.vertices) else {
+            return false;
+        };
+        let axis = usize::from(self.plane.normal.x == 0.0);
+        let tangent = 1 - axis;
+        let [min, max] = self.base_extents;
+        min.z == other_min.z
+            && min[tangent] == other_min[tangent]
+            && max[tangent] == other_max[tangent]
+            && if self.plane.normal[axis] < 0.0 {
+                max[axis] == other_min[axis]
+            } else {
+                min[axis] == other_max[axis]
+            }
     }
 
     pub(super) fn diagnostic(&self) -> String {
@@ -214,7 +235,7 @@ impl<'a> Cut<'a> {
             .sides
             .iter()
             .map(|side| side.id)
-            .collect::<std::collections::BTreeSet<_>>();
+            .collect::<BTreeSet<_>>();
         let touches = |list: &str| {
             list.split_whitespace()
                 .filter_map(|id| id.parse::<u32>().ok())
@@ -256,6 +277,7 @@ impl<'a> Cut<'a> {
         result: &clip::ClipResult,
         bounds: Bounds,
         expected_links: usize,
+        expected_uncut: usize,
         control: &Control,
     ) -> Result<Pieces, String> {
         let unexpected = || {
@@ -298,7 +320,7 @@ impl<'a> Cut<'a> {
                 .iter()
                 .any(|piece| piece.side == original.side || piece.solid == original.solid)
             || !self.layout.matches(terrain)
-            || terrain.verified_neighbors != 0
+            || terrain.verified_neighbors != expected_uncut
             || terrain.preserved_links != expected_links
         {
             return Err(unexpected());
@@ -361,11 +383,26 @@ pub(super) fn apply(
     }
     cuts.iter()
         .map(|planned| {
+            if let Some(whole) = planned.whole_neighbor
+                && document
+                    .vmf()
+                    .world
+                    .solids
+                    .iter()
+                    .find(|solid| solid.id == whole.id)
+                    != Some(whole)
+            {
+                return Err(format!(
+                    "Compile region terrain cut changed its whole neighbor (solid:{})",
+                    whole.id
+                ));
+            }
             planned.cut.pieces(
                 document.vmf(),
                 &result,
                 bounds,
                 planned.expected_links,
+                usize::from(planned.whole_neighbor.is_some()),
                 control,
             )
         })
@@ -413,8 +450,10 @@ fn retained_context(vmf: &Vmf, retained: impl Fn(Option<u32>, u32) -> bool) -> O
 }
 
 pub(super) fn batches<'a, 'source>(
-    vmf: &Vmf,
+    vmf: &'source Vmf,
     cuts: &'a [Cut<'source>],
+    retained_world: &BTreeSet<u32>,
+    bounds: Bounds,
     control: &Control,
 ) -> Result<Vec<Vec<BatchCut<'a, 'source>>>, String> {
     if cuts.is_empty() {
@@ -422,7 +461,8 @@ pub(super) fn batches<'a, 'source>(
     }
     let mut peers = vec![Vec::new(); cuts.len()];
     let mut work = 0usize;
-    let mut faces = 0usize;
+    let mut bases = Vec::new();
+    let mut whole = None;
     for (solid, _) in native::visible_terrain_sources(vmf) {
         control.checkpoint()?;
         if solid.sides.len() > MAX_SIDES_PER_BRUSH {
@@ -448,11 +488,10 @@ pub(super) fn batches<'a, 'source>(
         })?;
         for face in &geometry.faces {
             let side = &solid.sides[face.side];
-            if side.displacement.is_none() {
+            let Some(info) = &side.displacement else {
                 continue;
-            }
-            faces += 1;
-            if faces > bsp::MAX_DISPLACEMENTS {
+            };
+            if bases.len() == bsp::MAX_DISPLACEMENTS {
                 return Err(format!(
                     "Compile region terrain isolation exceeds the native displacement limit (solid:{}, side:{})",
                     solid.id, side.id
@@ -463,22 +502,68 @@ pub(super) fn batches<'a, 'source>(
                 side: side.id,
             };
             let base = native::stored_base_bounds(face)?;
+            bases.push((other, base));
             for (index, cut) in cuts.iter().enumerate().filter(|(_, cut)| {
                 cut.face != other && neighbors::native_bounds_touch(cut.base_bounds, base)
             }) {
                 let Some(other_index) = cuts.iter().position(|source| source.face == other) else {
-                    return Err(format!(
-                        "Compile region cannot cut terrain whose native base bounds touch an uncut visible displacement (cut solid:{}, side:{}, other solid:{}, side:{})",
-                        cut.face.solid, cut.face.side, other.solid, other.side
-                    ));
+                    if whole.is_some()
+                        || !retained_world.contains(&solid.id)
+                        || !cut.shares_far_edge(face, info)
+                        || solid
+                            .sides
+                            .iter()
+                            .filter(|side| side.displacement.is_some())
+                            .count()
+                            != 1
+                    {
+                        return Err(format!(
+                            "Compile region cut requires clearance or one whole same-power world neighbor along the complete far retained edge (cut solid:{}, side:{}, other solid:{}, side:{})",
+                            cut.face.solid, cut.face.side, other.solid, other.side
+                        ));
+                    }
+                    if cut.source_power == 4 && cut.layout.power_three == 0 {
+                        return Err(format!(
+                            "Compile region short power-4 quarter cuts require unsupported quarter spans along a whole neighbor (cut solid:{}, side:{}, other solid:{}, side:{})",
+                            cut.face.solid, cut.face.side, other.solid, other.side
+                        ));
+                    }
+                    validate_contained(&geometry, face, info, other, bounds, control)?;
+                    whole = Some(WholeNeighbor {
+                        cut_index: index,
+                        solid,
+                        face: other,
+                        base_bounds: base,
+                    });
+                    continue;
                 };
                 if !cut.shares_cut_edge(&cuts[other_index]) {
                     return Err(format!(
-                        "Compile region connected cuts require equal powers and a complete coplanar edge crossing the same cut plane (cut solid:{}, side:{}, other solid:{}, side:{})",
+                        "Compile region connected cuts require a complete coplanar edge crossing the same cut plane (cut solid:{}, side:{}, other solid:{}, side:{})",
                         cut.face.solid, cut.face.side, other.solid, other.side
                     ));
                 }
                 peers[index].push(other_index);
+            }
+        }
+    }
+    if let Some(whole) = &whole {
+        let cut = &cuts[whole.cut_index];
+        if let Some(&third) = peers[whole.cut_index].first() {
+            return Err(format!(
+                "Compile region cut with a whole neighbor must clear every third terrain base (cut solid:{}, side:{}, other solid:{}, side:{})",
+                cut.face.solid, cut.face.side, cuts[third].face.solid, cuts[third].face.side
+            ));
+        }
+        for (other, base) in bases {
+            if other != whole.face
+                && other != cut.face
+                && neighbors::native_bounds_touch(whole.base_bounds, base)
+            {
+                return Err(format!(
+                    "Compile region whole neighbor must clear every third terrain base (whole solid:{}, side:{}, other solid:{}, side:{})",
+                    whole.face.solid, whole.face.side, other.solid, other.side
+                ));
             }
         }
     }
@@ -504,14 +589,41 @@ pub(super) fn batches<'a, 'source>(
         batches.push(
             batch
                 .into_iter()
-                .map(|index| BatchCut {
-                    cut: &cuts[index],
-                    expected_links: peers[index].len(),
+                .map(|index| {
+                    let whole_neighbor = whole
+                        .as_ref()
+                        .filter(|whole| whole.cut_index == index)
+                        .map(|whole| whole.solid);
+                    BatchCut {
+                        cut: &cuts[index],
+                        expected_links: peers[index].len() + usize::from(whole_neighbor.is_some()),
+                        whole_neighbor,
+                    }
                 })
                 .collect(),
         );
     }
     Ok(batches)
+}
+
+fn integral_base(points: &[DVec3]) -> Option<[DVec3; 2]> {
+    let &[a, b, c, d] = points else {
+        return None;
+    };
+    let min = a.min(b).min(c).min(d);
+    let max = a.max(b).max(c).max(d);
+    (min.z == max.z
+        && min.x < max.x
+        && min.y < max.y
+        && points.iter().all(|point| {
+            (point.x == min.x || point.x == max.x)
+                && (point.y == min.y || point.y == max.y)
+                && point
+                    .to_array()
+                    .into_iter()
+                    .all(|value| value.fract() == 0.0)
+        }))
+    .then_some([min, max])
 }
 
 fn nested_children<'a>(nodes: &'a [Node], key: &'a str) -> impl Iterator<Item = &'a [Node]> {
@@ -532,12 +644,6 @@ fn validate_piece(
         format!(
             "Compile region terrain cut lost a retained displacement (solid:{}, side:{})",
             id.solid, id.side
-        )
-    };
-    let outside = || {
-        format!(
-            "Compile region terrain cut leaves a retained cage or grid outside the region (solid:{})",
-            id.solid
         )
     };
     let solid = vmf
@@ -565,6 +671,23 @@ fn validate_piece(
             id.solid, id.side, source.face.solid, source.face.side
         ));
     }
+    validate_contained(&geometry, face, info, id, bounds, control)
+}
+
+fn validate_contained(
+    geometry: &BrushGeometry,
+    face: &Face,
+    info: &DispInfo,
+    id: FaceId,
+    bounds: Bounds,
+    control: &Control,
+) -> Result<(), String> {
+    let outside = || {
+        format!(
+            "Compile region terrain cage or grid lies outside the region (solid:{}, side:{})",
+            id.solid, id.side
+        )
+    };
     let (base, mesh) = native::checked_mesh(face, info)?;
     if [geometry.mins, geometry.maxs]
         .into_iter()

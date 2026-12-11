@@ -230,15 +230,6 @@ impl SettledDetailLights {
                 "Settled detail lighting supports up to {MAX_DETAIL_LIGHTS} active lights"
             )));
         }
-        if lights.len() > 1
-            && lights
-                .iter()
-                .any(|light| light.kind == world_light_kind::SPOT)
-        {
-            return Err(invalid(
-                "Settled detail spotlights require a single active dynamic light",
-            ));
-        }
         Ok(Self { lights })
     }
 

@@ -5,10 +5,14 @@ use super::{
     Bounds, BrushIntersection, DISPLACEMENT_LEAF_PADDING, DIST_EPSILON, Node, Plane, Segment,
     WorldTree, consume, dot,
 };
-use crate::bsp::{Displacements, NativeDisplacementProfile, NativeDisplacementRounding};
+use crate::bsp::{
+    Displacements, NativeDisplacementProfile, NativeDisplacementRounding,
+    point_lighting::inverse_sqrt_refined,
+};
 
 const MIN_TRIANGLE_DETERMINANT: f64 = 1e-6;
 const POINT_TRIANGLE_ENDPOINT_TOLERANCE: f32 = 0.001;
+const NORMAL_LENGTH_EPSILON: f32 = 1e-10;
 const TRIANGLE_WORK: usize = 16;
 const LEAF_LINK_QUEUE_CAPACITY: usize = 1024;
 
@@ -17,12 +21,6 @@ pub(super) struct RegularDisplacement {
     triangles: Box<[[u16; 3]]>,
     leaves: Box<[u16]>,
     bounds: Bounds,
-    projection: GridProjection,
-}
-
-enum GridProjection {
-    Flat,
-    Sloped { ray_axes: u8 },
 }
 
 impl RegularDisplacement {
@@ -39,9 +37,9 @@ impl RegularDisplacement {
         else {
             return Ok(None);
         };
-        let Some(projection) = regular_grid(&positions, data.infos[0].grid_size()?) else {
+        if !regular_grid(&positions, data.infos[0].grid_size()?) {
             return Ok(None);
-        };
+        }
         if !data
             .positions(0, quad)
             .is_ok_and(|display| display == positions)
@@ -77,7 +75,6 @@ impl RegularDisplacement {
             triangles,
             leaves,
             bounds,
-            projection,
         }))
     }
 
@@ -95,19 +92,6 @@ impl RegularDisplacement {
         remaining: &mut usize,
     ) -> io::Result<Option<f32>> {
         consume(remaining, 1)?;
-        if let GridProjection::Sloped { ray_axes } = self.projection {
-            // An axial ray preserves the facing sign of the native normalized plane.
-            let axes = segment
-                .delta
-                .iter()
-                .enumerate()
-                .fold(0_u8, |mask, (axis, &delta)| {
-                    mask | (u8::from(delta != 0.0) << axis)
-                });
-            if !axes.is_power_of_two() || axes & ray_axes == 0 {
-                return Ok(None);
-            }
-        }
         if matches!(
             self.bounds.brush_intersection(segment)?,
             BrushIntersection::Outside
@@ -146,7 +130,7 @@ impl RegularDisplacement {
     }
 }
 
-fn regular_grid(positions: &[[f32; 3]], width: usize) -> Option<GridProjection> {
+fn regular_grid(positions: &[[f32; 3]], width: usize) -> bool {
     let first = positions[0].map(f64::from);
     let col_step: [f64; 3] =
         std::array::from_fn(|axis| f64::from(positions[1][axis]) - first[axis]);
@@ -160,10 +144,13 @@ fn regular_grid(positions: &[[f32; 3]], width: usize) -> Option<GridProjection> 
             value.abs() <= super::COORDINATE_LIMIT && f64::from(value) == expected
         })
     }) {
-        return None;
+        return false;
     }
-    let mut ray_axes = 0;
-    for height in 0..3 {
+    (0..3).any(|height| {
+        // Each triangle must span the same height interval as its native cell.
+        if col_step[height] != 0.0 && row_step[height] != 0.0 {
+            return false;
+        }
         let a = (height + 1) % 3;
         let b = (height + 2) % 3;
         let axial = |col: usize, row: usize| {
@@ -172,17 +159,8 @@ fn regular_grid(positions: &[[f32; 3]], width: usize) -> Option<GridProjection> 
                 && col_step[row] == 0.0
                 && row_step[col] == 0.0
         };
-        if !axial(a, b) && !axial(b, a) {
-            continue;
-        }
-        // Each triangle must span the same height interval as its native cell.
-        match (col_step[height] != 0.0, row_step[height] != 0.0) {
-            (false, false) => return Some(GridProjection::Flat),
-            (true, true) => {}
-            _ => ray_axes |= 1 << height,
-        }
-    }
-    (ray_axes != 0).then_some(GridProjection::Sloped { ray_axes })
+        axial(a, b) || axial(b, a)
+    })
 }
 
 fn linked_leaves(
@@ -237,6 +215,12 @@ fn triangle_crossing(segment: Segment, [a, b, c]: [[f32; 3]; 3]) -> Option<[f32;
     if dot(normal, segment.delta) >= 0.0 {
         return None;
     }
+    let [x, y, z] = normal;
+    let inverse_length = inverse_sqrt_refined((z * z + NORMAL_LENGTH_EPSILON) + (x * x + y * y));
+    let facing = dot(normal.map(|value| value * inverse_length), segment.delta);
+    if !facing.is_finite() || facing > 0.0 {
+        return None;
+    }
     let p = cross(segment.delta, second);
     let determinant = dot(p, first);
     if !determinant.is_finite() || f64::from(determinant.abs()) < MIN_TRIANGLE_DETERMINANT {
@@ -252,8 +236,7 @@ fn triangle_crossing(segment: Segment, [a, b, c]: [[f32; 3]; 3]) -> Option<[f32;
         return None;
     }
     let u = dot(p, from_vertex) * inverse;
-    let [x, y, z] = segment.delta;
-    let v = ((z * q[2] + x * q[0]) + y * q[1]) * inverse;
+    let v = dot(segment.delta, q) * inverse;
     (u.is_finite() && v.is_finite()).then_some([fraction, u, v])
 }
 

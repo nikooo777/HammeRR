@@ -1017,7 +1017,7 @@ fn charge(remaining: &mut usize, work: usize) -> io::Result<()> {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn inverse_sqrt_refined(value: f32) -> f32 {
+pub(super) fn inverse_sqrt_refined(value: f32) -> f32 {
     use core::arch::x86_64::{_mm_cvtss_f32, _mm_rsqrt_ss, _mm_set_ss};
 
     // SSE is guaranteed by x86-64.
@@ -1027,7 +1027,7 @@ fn inverse_sqrt_refined(value: f32) -> f32 {
 }
 
 #[cfg(not(target_arch = "x86_64"))]
-fn inverse_sqrt_refined(_: f32) -> f32 {
+pub(super) fn inverse_sqrt_refined(_: f32) -> f32 {
     unreachable!("PointLighting rejects targets without x86-64")
 }
 

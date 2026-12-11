@@ -9,11 +9,12 @@ const START_ON: u32 = 1;
 const REVERSE: u32 = 2;
 const X_AXIS: u32 = 4;
 const Y_AXIS: u32 = 8;
+const ACCELERATE: u32 = 16;
 const NOT_SOLID: u32 = 64;
 const SOUND_RADII: u32 = 128 | 256 | 512;
 const REQUIRED_FLAGS: u32 = START_ON | NOT_SOLID;
 const AXES: u32 = X_AXIS | Y_AXIS;
-const ALLOWED_FLAGS: u32 = REQUIRED_FLAGS | REVERSE | AXES | SOUND_RADII;
+const ALLOWED_FLAGS: u32 = REQUIRED_FLAGS | REVERSE | AXES | ACCELERATE | SOUND_RADII;
 const DEFAULT_SPEED: f32 = 100.0;
 
 fn property<'a>(entity: &'a Entity, key: &str) -> Result<Option<&'a str>, String> {
@@ -42,9 +43,7 @@ pub(super) fn resolve(
         || flags & !ALLOWED_FLAGS != 0
         || flags & AXES == AXES
     {
-        return Err(
-            "Rotating parents require Start ON, Not Solid and constant speed on one axis".into(),
-        );
+        return Err("Rotating parents require Start ON, Not Solid and one axis".into());
     }
     if property(entity, "solidbsp")?.unwrap_or("0").parse::<u32>() != Ok(0) {
         return Err("Rotating parents require VPhysics Solid Type with Not Solid enabled".into());
@@ -65,9 +64,15 @@ pub(super) fn resolve(
         _ => Vec3::Z,
     };
     let degrees_per_second = if flags & REVERSE == 0 { speed } else { -speed };
-    Ok(Rotation {
-        pivot,
-        axis,
-        degrees_per_second,
-    })
+    let friction = if flags & ACCELERATE == 0 {
+        None
+    } else {
+        Some(
+            property(entity, "fanfriction")?
+                .unwrap_or("0")
+                .parse::<f64>()
+                .map_err(|_| "Rotating parent Friction must be numeric")?,
+        )
+    };
+    Rotation::new(pivot, axis, degrees_per_second, friction)
 }

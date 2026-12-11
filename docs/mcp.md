@@ -684,7 +684,8 @@ For `water_bubble_ambient_1`, set `cpoint1` to a unique `info_target` with
 To follow a rotating carrier, use `tie_to_entity` with `func_rotating`, one
 or more nodraw brushes, a literal `targetname`, `spawnflags: "65"`, and an
 `origin` or a separate origin brush. Set `parentname` on the source or its
-control-point target. Turn off `tool_textures` and set `particle_time`.
+control-point target. For spin-up, include flag 16 and set `fanfriction`.
+Turn off `tool_textures` and set `particle_time`.
 See [rotation limits](particles.md#follow-a-rotating-brush).
 
 For a straight track, tie a nodraw `func_tracktrain` with `spawnflags: "26"`,
@@ -704,12 +705,14 @@ Use `action: "lighting"` with the token, an available `channel`,
 channel supplies indexed ambient, point lights, spotlights, native surface
 emitters and visible sun. Nonzero style IDs can come from faces or prepared
 point and spot WorldLights. Their gains stay fixed as you seek.
-Standalone splashwake effects also accept a supported straight tracktrain.
+Standalone splashwake and water droplet effects also accept a supported
+straight tracktrain.
 
-For standalone splashwake effects, pass `authored_particle_styles: true` on
-Prepare with `particle_lighting_only: true`. Leave `style_gains: []` on Lighting.
-Tint uses initial compiled light patterns at the first emission and refreshes
-after 32 units of source motion. Each particle keeps its birth tint.
+For standalone splashwake and water droplet effects, pass
+`authored_particle_styles: true` on Prepare with `particle_lighting_only: true`.
+Leave `style_gains: []` on Lighting. Tint uses initial compiled light patterns
+at the first emission and refreshes after 32 units of source motion. Each
+particle keeps its birth tint.
 
 The refractive water trail and splash rings can share a Legacy or HDR view
 with fire and embers.

@@ -114,6 +114,10 @@ bounds use the authored pose.
 3. Set **Parent** on the source or a named control-point target. Move
    **Particle time** to see new particles follow the rotation.
 
+To preview spin-up, enable **Acc/Dcc** and set **Friction (0 - 100%)**.
+The startup follows the map-time delay and speed steps. Source uses full
+friction when the value is zero.
+
 ## Follow a straight track
 
 1. Place 2–64 `path_track` points on a straight line. Give each a **Name**
@@ -143,15 +147,15 @@ The tint uses indexed probes, point lights, spotlights, native surface emitters
 and direct sun. In **Fixed gains**, Normal keeps gain 1 and other gains stay
 fixed as you seek.
 
-Standalone splashwake effects, such as `water_splash_02_froth2`, can use
-compiled tint on a straight tracktrain. Tint refreshes at the first emission
-and after the source moves 32 units. Each particle keeps its birth tint. See
-[Baked surfaces](baked-surfaces.md#tint-particles).
+Standalone splashwake and water droplet effects can use compiled tint on a
+straight tracktrain. Tint refreshes at the first emission and after the
+source moves 32 units. Each particle keeps its birth tint.
+See [Baked surfaces](baked-surfaces.md#tint-particles).
 
-**Map-start styles** work with standalone splashwake effects at a fixed source
-or on a straight tracktrain. The preview reads the initial patterns and honors
-lights that start off. It samples the 10 Hz pattern when tint refreshes. A fixed
-source samples once. In-game triggers and dynamic lights are unavailable.
+**Map-start styles** also work at a fixed splashwake or droplet source.
+The preview reads the initial patterns and honors lights that start off.
+It samples the 10 Hz pattern when tint refreshes. A fixed source samples
+once. In-game triggers and dynamic lights are unavailable.
 
 ## Limits
 
@@ -169,7 +173,8 @@ source samples once. In-game triggers and dynamic lights are unavailable.
 - Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use the default far plane or set `farz` above 7 units. Underwater fog is unavailable.
 - Visible 2D and 3D skies use far depth for soft fading. Solid surfaces still occlude particles.
 - Fixed parents need unique names. Preview supports up to 16 parents in a chain. A model parent must be visible and unscaled.
-- Rotators and tracktrains use a direct nodraw parent. They omit collision, network timing, acceleration and runtime I/O.
+- Rotators and tracktrains use a direct nodraw parent. Tracktrains use fixed
+  speed. Collision, network timing and runtime I/O are unavailable.
 - Model animation needs a direct named attachment, one embedded clip, unit
   vertex weights and constant local bone rotations. Up to 16 bones can
   translate in parent-first chains. A loop needs matching start and end

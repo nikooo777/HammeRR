@@ -983,8 +983,11 @@ impl Simulation {
     }
 
     pub(super) fn supports_timeline_tint(&self) -> bool {
-        self.material == SPLASHWAKE_MATERIAL
-            && self.uses_lighting_tint()
+        self.material == SPLASHWAKE_MATERIAL && self.has_continuous_color_tint()
+    }
+
+    pub(super) fn has_continuous_color_tint(&self) -> bool {
+        self.uses_lighting_tint()
             && matches!(
                 self.emission,
                 Emission::Continuous { rate, duration: 0.0 } if rate.is_finite() && rate > 0.0

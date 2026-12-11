@@ -197,10 +197,12 @@ impl Asset {
             return false;
         };
         let appearance = &self.appearances[collection.appearance];
-        collection.simulation.supports_timeline_tint()
-            && appearance.sprite_card.is_none()
-            && !appearance.refractive
-            && appearance.blend == crate::icons::Blend::Alpha
+        let supported = match appearance.sprite_card.as_ref().map(|card| card.kind) {
+            None => collection.simulation.supports_timeline_tint(),
+            Some(CardKind::Droplet) => collection.simulation.has_continuous_color_tint(),
+            _ => false,
+        };
+        supported && !appearance.refractive && appearance.blend == crate::icons::Blend::Alpha
     }
 
     fn validate_control_points(&self, points: &[ControlPoint]) -> Result<(), String> {
@@ -323,11 +325,18 @@ pub enum Motion {
     Model(ModelMotion),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Rotation {
-    pub pivot: Vec3,
-    pub axis: Vec3,
-    pub degrees_per_second: f32,
+    pivot: Vec3,
+    axis: Vec3,
+    degrees_per_second: f32,
+    spin_up: Option<Arc<[AngularStep]>>,
+}
+
+#[derive(Debug)]
+struct AngularStep {
+    angle: f32,
+    speed: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -479,11 +488,56 @@ impl ModelMotion {
 }
 
 impl Rotation {
-    fn validate_orbit(self, position: DVec3, offset: DVec3) -> Result<(), String> {
-        let speed = self.degrees_per_second.abs();
-        if !self.axis.is_normalized() || !speed.is_finite() || speed == 0.0 || speed > 360.0 {
+    const START_DELAY: f32 = 0.2;
+    const SPIN_UP_INTERVAL: f32 = 0.1;
+
+    pub fn new(
+        pivot: Vec3,
+        axis: Vec3,
+        degrees_per_second: f32,
+        friction_percent: Option<f64>,
+    ) -> Result<Self, String> {
+        let speed = degrees_per_second.abs();
+        if !axis.is_normalized() || !speed.is_finite() || speed == 0.0 || speed > 360.0 {
             return Err("Particle rotation needs a unit axis and a speed of up to 360°/s".into());
         }
+        let spin_up = friction_percent
+            .map(|percent| Self::spin_up_steps(speed, percent))
+            .transpose()?;
+        Ok(Self {
+            pivot,
+            axis,
+            degrees_per_second,
+            spin_up,
+        })
+    }
+
+    fn spin_up_steps(target: f32, percent: f64) -> Result<Arc<[AngularStep]>, String> {
+        let friction = (percent * 0.01) as f32;
+        if !friction.is_finite() || !percent.is_finite() || percent < 0.0 {
+            return Err("Rotating parent Friction must be finite and nonnegative".into());
+        }
+        let friction = if friction == 0.0 { 1.0 } else { friction };
+        let increment = (f64::from(target) * f64::from(friction)) * 0.2;
+        if increment as f32 == 0.0 {
+            return Err("Rotating parent Friction cannot advance its startup speed".into());
+        }
+        let mut angle = 0.0;
+        let mut speed = 0.0;
+        let mut steps = Vec::new();
+        let max_steps = (simulation::MAX_SECONDS / Self::SPIN_UP_INTERVAL) as usize + 1;
+        for _ in 0..max_steps {
+            speed = (f64::from(speed) + increment).min(f64::from(target)) as f32;
+            steps.push(AngularStep { angle, speed });
+            if speed == target {
+                break;
+            }
+            angle += speed * Self::SPIN_UP_INTERVAL;
+        }
+        Ok(steps.into())
+    }
+
+    fn validate_orbit(&self, position: DVec3, offset: DVec3) -> Result<(), String> {
         let axis = self.axis.as_dvec3().normalize();
         let radial_offset = offset.reject_from_normalized(axis);
         let center = position - radial_offset;
@@ -495,11 +549,19 @@ impl Rotation {
         Ok(())
     }
 
-    fn orientation(self, seconds: f32) -> Quat {
-        const START_DELAY: f32 = 0.2;
-        let elapsed = (seconds - START_DELAY).max(0.0);
-        let angle = (elapsed * self.degrees_per_second).to_radians();
-        Quat::from_axis_angle(self.axis, angle)
+    fn orientation(&self, seconds: f32) -> Quat {
+        let elapsed = (seconds - Self::START_DELAY).max(0.0);
+        let degrees = match &self.spin_up {
+            Some(steps) => {
+                let time = (elapsed - Self::SPIN_UP_INTERVAL).max(0.0);
+                let index = ((time / Self::SPIN_UP_INTERVAL) as usize).min(steps.len() - 1);
+                let step = &steps[index];
+                let remainder = (time - index as f32 * Self::SPIN_UP_INTERVAL).max(0.0);
+                (step.angle + step.speed * remainder) * self.degrees_per_second.signum()
+            }
+            None => elapsed * self.degrees_per_second,
+        };
+        Quat::from_axis_angle(self.axis, degrees.to_radians())
     }
 }
 
@@ -622,9 +684,9 @@ impl TimelineTint {
             return Ok(());
         }
         Err(if authored {
-            "Authored compiled particle lighting requires a standalone splashwake effect with a fixed source or a straight tracktrain"
+            "Authored compiled particle lighting requires a standalone splashwake or water droplet effect with a fixed source or a straight tracktrain"
         } else {
-            "Moving compiled particle lighting requires a standalone splashwake effect on a straight tracktrain"
+            "Moving compiled particle lighting requires a standalone splashwake or water droplet effect on a straight tracktrain"
         }
         .into())
     }

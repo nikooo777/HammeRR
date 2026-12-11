@@ -3297,7 +3297,7 @@ impl Session {
         self.append_particle_preview(
             &mut mesh,
             particle_preview,
-            baked_surfaces,
+            allow_baked_surfaces,
             view.particle_time,
         );
         mesh

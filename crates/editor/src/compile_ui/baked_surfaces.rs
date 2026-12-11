@@ -82,6 +82,7 @@ fn show_preparation(window: &BakedSurfacesWindow, report: &Value) -> Result<(), 
         .map_err(|error| format!("Invalid baked surface preparation options: {error}"))?;
     window.set_compiled_static_props(options.compiled_static_props);
     window.set_compiled_particle_lighting(options.compiled_particle_lighting);
+    window.set_particle_lighting_only(options.particle_lighting_only);
     window.set_draw_lod(i32::from(options.draw_lod));
     Ok(())
 }
@@ -389,11 +390,16 @@ fn perform(
         Action::Prepare => {
             let draw_lod =
                 u8::try_from(window.get_draw_lod()).map_err(|_| "Choose Draw LOD 0–7")?;
+            let compiled_particle_lighting = window.get_compiled_particle_lighting();
+            let particle_lighting_only =
+                compiled_particle_lighting && window.get_particle_lighting_only();
             let request = lock(shared).begin_baked_surfaces_with_options(
                 Actor::User,
                 PreparationOptions {
-                    compiled_static_props: window.get_compiled_static_props(),
-                    compiled_particle_lighting: window.get_compiled_particle_lighting(),
+                    compiled_static_props: !particle_lighting_only
+                        && window.get_compiled_static_props(),
+                    compiled_particle_lighting,
+                    particle_lighting_only,
                     draw_lod,
                 },
             )?;

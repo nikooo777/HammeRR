@@ -7,7 +7,7 @@ use crate::{gamefs::asset_relative, keyvalues};
 
 mod preview;
 
-pub use preview::{MAX_PREVIEW_COLLECTIONS, Operator, Program, program};
+pub use preview::{Child, MAX_PREVIEW_COLLECTIONS, Operator, Program, program};
 
 pub const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;

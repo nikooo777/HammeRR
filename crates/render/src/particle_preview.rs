@@ -13,9 +13,9 @@ use source_formats::vtf::{PARTICLE_SHEET_SAMPLE_COUNT, SheetFramePair};
 mod appearance;
 mod simulation;
 pub(crate) use appearance::Appearance;
-use appearance::{CardKind, CardTexture};
+use appearance::{CardKind, CardTexture, DUST_FADE_END, DUST_FADE_START};
 pub use simulation::MAX_NAMED_CONTROL_POINTS;
-use simulation::{Sample, Simulation};
+use simulation::{Sample, Simulation, TimelineStart};
 
 pub const MAX_TIME: f64 = simulation::MAX_SECONDS as f64;
 pub const MAX_ENTITIES: usize = 16;
@@ -74,6 +74,7 @@ struct CollectionAsset {
     appearance: usize,
     seed_offset: u64,
     parent: Option<usize>,
+    start: TimelineStart,
 }
 
 struct AppearanceRequest<'a> {
@@ -86,7 +87,7 @@ impl Asset {
     pub fn load(fs: &GameFs, program: &Program) -> Result<Arc<Self>, String> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         let mut collections = Vec::new();
-        compile_collections(program, 0, None, &mut collections)?;
+        compile_collections(program, 0, None, TimelineStart::default(), &mut collections)?;
         let peak: usize = collections
             .iter()
             .map(|collection| collection.simulation.maximum_live_particles_for(0))
@@ -100,9 +101,6 @@ impl Asset {
         for collection in &collections {
             let simulation = &collection.simulation;
             let material = simulation.material();
-            let sequence = simulation
-                .sprite_card_animation()
-                .map(|(sequence, _)| sequence);
             let card = simulation.sprite_card_kind();
             let index = match requests
                 .iter()
@@ -119,10 +117,10 @@ impl Asset {
                     index
                 }
             };
-            if let Some(sequence) = sequence
-                && !requests[index].sequences.contains(&sequence)
-            {
-                requests[index].sequences.push(sequence);
+            for sequence in simulation.sprite_card_sequences().into_iter().flatten() {
+                if !requests[index].sequences.contains(&sequence) {
+                    requests[index].sequences.push(sequence);
+                }
             }
             assignments.push(index);
         }
@@ -225,6 +223,7 @@ fn compile_collections(
     program: &Program,
     seed_offset: u64,
     parent: Option<usize>,
+    start: TimelineStart,
     collections: &mut Vec<CollectionAsset>,
 ) -> Result<(), String> {
     let index = collections.len();
@@ -240,12 +239,14 @@ fn compile_collections(
         appearance: 0,
         seed_offset,
         parent,
+        start,
     });
     for (sibling, child) in program.children.iter().enumerate() {
         compile_collections(
-            child,
+            &child.program,
             seed_offset + (sibling as u64 + 1) * CHILD_SEED_OFFSET,
             Some(index),
+            start.child(child.delay),
             collections,
         )?;
     }
@@ -264,7 +265,12 @@ fn texture_bytes(appearance: &Appearance) -> Result<usize, String> {
             width as usize * height as usize * 4
         })
         .sum();
-    Ok(texture.encoded_size() + decoded)
+    let atlas = appearance
+        .sprite_card
+        .as_ref()
+        .and_then(|card| card.static_atlas.as_ref())
+        .map_or(0, source_formats::vtf::ParticleStaticAtlas::retained_bytes);
+    Ok(texture.encoded_size() + decoded + atlas)
 }
 
 #[derive(Debug, Clone)]
@@ -484,11 +490,16 @@ impl ControlPoint {
         pose
     }
 
-    fn at_birth(&self, born: f32, step_start: f32, step_end: f32) -> Pose {
-        let mut pose = self.at(step_end);
-        if self.motion.is_some() && step_end > step_start {
-            let fraction = ((born - step_start) / (step_end - step_start)).clamp(0.0, 1.0);
-            pose.position = self.at(step_start).position.lerp(pose.position, fraction);
+    fn at_birth(
+        &self,
+        born: f32,
+        [local_start, local_end]: [f32; 2],
+        [scene_start, scene_end]: [f32; 2],
+    ) -> Pose {
+        let mut pose = self.at(scene_end);
+        if self.motion.is_some() && local_end > local_start {
+            let fraction = ((born - local_start) / (local_end - local_start)).clamp(0.0, 1.0);
+            pose.position = self.at(scene_start).position.lerp(pose.position, fraction);
         }
         pose
     }
@@ -592,6 +603,7 @@ impl Emitter {
             let seed = (u64::from(self.seed) - 1 + collection.seed_offset) % u64::from(u32::MAX);
             let result = Collection::sample(
                 simulation,
+                collection.start,
                 seconds,
                 seed as u32 + 1,
                 SourcePoses {
@@ -667,6 +679,7 @@ impl Emitter {
                 let distance = eye.distance(center);
                 let (fade_start, fade_end, size_limit) = match card.kind {
                     CardKind::VerticalSplash => (0.675, 0.75, 0.85),
+                    CardKind::Dust => (DUST_FADE_START, DUST_FADE_END, SPRITE_CARD_SIZE_LIMIT),
                     _ => (
                         SPRITE_CARD_SIZE_FADE,
                         SPRITE_CARD_SIZE_LIMIT,
@@ -702,7 +715,7 @@ impl Emitter {
                     Some(sprite_card_frames(
                         card,
                         collection.animation_rate,
-                        particle.age,
+                        &particle,
                     )?),
                 )
             } else {
@@ -741,12 +754,13 @@ struct Collection {
 impl Collection {
     fn sample(
         simulation: &Simulation,
+        start: TimelineStart,
         seconds: f32,
         seed: u32,
         poses: SourcePoses<'_>,
     ) -> Result<Self, String> {
         let origin = poses.source.position;
-        let samples = simulation.sample(seconds, seed, poses)?;
+        let (samples, active_steps) = simulation.sample(start, seconds, seed, poses)?;
         let animation_rate = simulation.sprite_card_animation().map(|(_, rate)| rate);
         let (mut mins, mut maxs) = samples
             .iter()
@@ -760,7 +774,7 @@ impl Collection {
             maxs += Vec3::from_array(max_padding);
         }
         if (animation_rate.is_some() || simulation.is_static_sprite_card())
-            && seconds > 2.0 * simulation::STEP
+            && start.control_point_bounds(seconds, active_steps)
         {
             for point in std::iter::once(poses.source).chain(poses.named) {
                 let center = point.at(seconds).position;
@@ -780,8 +794,16 @@ impl Collection {
 fn sprite_card_frames(
     card: &appearance::SpriteCard,
     rate: Option<f32>,
-    particle_age: f32,
+    particle: &Sample,
 ) -> Result<SheetFramePair, String> {
+    if let Some(atlas) = &card.static_atlas {
+        return atlas.frame_pair(particle.sequence).ok_or_else(|| {
+            format!(
+                "SpriteCard sheet has no particle sequence {}",
+                particle.sequence
+            )
+        });
+    }
     match (&card.sheet, rate) {
         (Some(sheet), Some(rate)) => {
             let sample_count = f32::from(PARTICLE_SHEET_SAMPLE_COUNT);
@@ -789,7 +811,7 @@ fn sprite_card_frames(
             if card.kind == CardKind::VerticalSplash {
                 age_scale /= f32::from(sheet.frame_count());
             }
-            let age = particle_age * age_scale;
+            let age = particle.age * age_scale;
             if !age.is_finite() || age < 0.0 {
                 return Err("SpriteCard frame sampling requires a finite nonnegative age".into());
             }

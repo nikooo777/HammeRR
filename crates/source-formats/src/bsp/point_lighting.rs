@@ -13,6 +13,7 @@ const LEAF_MARGIN: f32 = 0.5;
 const SHADOW_TOLERANCE: f32 = 8.0;
 const MIN_LIGHT: f32 = 0.0002;
 const LDR_RADIUS_LIGHT_LEVEL: f32 = 0.03;
+const HDR_RADIUS_LIGHT_LEVEL: f32 = 0.015;
 const DEFAULT_LIGHT_RADIUS: f32 = 2000.0;
 const STYLE_ZERO_SCALE: f32 = 264.0 * (1.0 / 264.0);
 const DIRECTION_EPSILON: f32 = 1e-10;
@@ -23,10 +24,16 @@ type AmbientCube = [[f32; 3]; 6];
 
 pub struct PointLighting {
     world: WorldOpaqueTrace,
+    pvs: Option<VisibilityRows>,
+    ldr: ChannelLighting,
+    hdr: Option<ChannelLighting>,
+}
+
+struct ChannelLighting {
     indices: Vec<LeafAmbientIndex>,
     probes: Vec<LeafAmbientSample>,
     lights: Vec<WorldLight>,
-    pvs: Option<VisibilityRows>,
+    has_local_lights: bool,
     has_direct_sky: bool,
 }
 
@@ -50,66 +57,80 @@ impl PointLighting {
                 "Compiled lighting requires a complete BSP lump table",
             ));
         }
-        let Some(LeafAmbient::Indexed { indices, samples }) =
-            bsp.leaf_ambient(LightingKind::Ldr)?
-        else {
-            return Err(invalid(
-                "Compiled lighting requires indexed LDR ambient probes",
-            ));
-        };
-        checkpoint()?;
         if bsp.lump(lump::LEAFS).version != Leaf::VERSION {
             return Err(invalid("Compiled lighting requires version-1 leaves"));
         }
 
-        let mut lights = bsp.world_lights(LightingKind::Ldr)?;
-        let pvs = if lights.iter().any(is_local_light) {
-            let bytes = &bsp.lumps[lump::VISIBILITY].data;
-            if bytes.len() > MAX_VISIBILITY_BYTES || bsp.is_compressed(lump::VISIBILITY) {
-                return Err(invalid(
-                    "Compiled lighting requires uncompressed, bounded PVS data",
-                ));
-            }
-            let visibility = bsp.visibility()?.ok_or_else(|| {
-                invalid("Compiled lighting requires a PVS for point lights and spotlights")
-            })?;
-            Some(VisibilityRows {
-                bytes: bytes.clone(),
-                clusters: visibility.clusters(),
+        let mut ldr = ChannelLighting::read(bsp, LightingKind::Ldr, checkpoint)
+            .map_err(|error| channel_error(LightingKind::Ldr, error))?;
+        let has_hdr = !bsp.lump(lump::FACES_HDR).data.is_empty()
+            || !bsp.lump(lump::LIGHTING_HDR).data.is_empty();
+        let mut hdr = has_hdr
+            .then(|| {
+                ChannelLighting::read(bsp, LightingKind::Hdr, checkpoint)
+                    .map_err(|error| channel_error(LightingKind::Hdr, error))
             })
+            .transpose()?;
+
+        let pvs = if ldr.has_local_lights || hdr.as_ref().is_some_and(|hdr| hdr.has_local_lights) {
+            let kind = if ldr.has_local_lights {
+                LightingKind::Ldr
+            } else {
+                LightingKind::Hdr
+            };
+            Some(VisibilityRows::read(bsp).map_err(|error| channel_error(kind, error))?)
         } else {
             None
         };
-        let mut has_direct_sky = false;
         let clusters = pvs.as_ref().map_or(0, |rows| rows.clusters);
-        for (ordinal, light) in lights.iter_mut().enumerate() {
-            checkpoint()?;
-            prepare_light(light, clusters)
-                .map_err(|error| invalid(format!("World light {ordinal}: {error}")))?;
-            has_direct_sky |= light.kind == world_light_kind::SKY;
+        ldr.prepare_lights(LDR_RADIUS_LIGHT_LEVEL, clusters, checkpoint)
+            .map_err(|error| channel_error(LightingKind::Ldr, error))?;
+        if let Some(hdr) = &mut hdr {
+            hdr.prepare_lights(HDR_RADIUS_LIGHT_LEVEL, clusters, checkpoint)
+                .map_err(|error| channel_error(LightingKind::Hdr, error))?;
         }
-        lights.retain(is_local_light);
+        let has_direct_sky =
+            ldr.has_direct_sky || hdr.as_ref().is_some_and(|hdr| hdr.has_direct_sky);
         checkpoint()?;
         Ok(Self {
-            world: bsp.world_opaque_trace_controlled(checkpoint)?,
-            indices,
-            probes: samples,
-            lights,
+            world: bsp.world_opaque_trace_controlled(has_direct_sky, checkpoint)?,
             pvs,
-            has_direct_sky,
+            ldr,
+            hdr,
         })
     }
 
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() - size_of::<WorldOpaqueTrace>()
             + self.world.retained_bytes()
-            + self.indices.capacity() * size_of::<LeafAmbientIndex>()
-            + self.probes.capacity() * size_of::<LeafAmbientSample>()
-            + self.lights.capacity() * size_of::<WorldLight>()
             + self.pvs.as_ref().map_or(0, |rows| rows.bytes.capacity())
+            + self.ldr.retained_bytes()
+            + self.hdr.as_ref().map_or(0, ChannelLighting::retained_bytes)
     }
 
-    pub fn sample(&self, point: Point, remaining: &mut usize) -> io::Result<[u8; 3]> {
+    pub fn has_channel(&self, kind: LightingKind) -> bool {
+        self.channel(kind).is_some()
+    }
+
+    fn channel(&self, kind: LightingKind) -> Option<&ChannelLighting> {
+        match kind {
+            LightingKind::Ldr => Some(&self.ldr),
+            LightingKind::Hdr => self.hdr.as_ref(),
+        }
+    }
+
+    pub fn sample(
+        &self,
+        kind: LightingKind,
+        point: Point,
+        remaining: &mut usize,
+    ) -> io::Result<[u8; 3]> {
+        let channel = self.channel(kind).ok_or_else(|| {
+            channel_error(
+                kind,
+                invalid("The BSP has no prepared lighting for this channel"),
+            )
+        })?;
         if !world_point(point) {
             return Err(invalid(
                 "Compiled lighting needs a finite, in-range world position",
@@ -124,16 +145,8 @@ impl PointLighting {
             ));
         }
         let representative = self.representative(point, leaf_index, world, remaining)?;
-        if self.has_direct_sky {
-            let representative_leaf = world.leaf(world.leaf_at(representative, remaining)?)?;
-            if representative_leaf.flags() & (leaf_flags::SKY | leaf_flags::SKY2D) != 0 {
-                return Err(invalid(
-                    "Compiled lighting does not support direct sky in this leaf",
-                ));
-            }
-        }
-        let mut cube = self.ambient(leaf_index, representative, remaining)?;
-        self.fold_local_lights(&mut cube, leaf, point, representative, world, remaining)?;
+        let mut cube = self.ambient(channel, leaf_index, representative, remaining)?;
+        self.fold_lights(channel, &mut cube, leaf, point, representative, remaining)?;
         quantize(cube)
     }
 
@@ -171,16 +184,17 @@ impl PointLighting {
 
     fn ambient(
         &self,
+        channel: &ChannelLighting,
         mut leaf_index: usize,
         point: Point,
         remaining: &mut usize,
     ) -> io::Result<AmbientCube> {
-        let mut index = *self.indices.get(leaf_index).ok_or_else(|| {
+        let mut index = *channel.indices.get(leaf_index).ok_or_else(|| {
             invalid("Compiled lighting references a leaf outside its ambient table")
         })?;
         if index.sample_count == 0 && index.first_sample != 0 {
             leaf_index = usize::from(index.first_sample);
-            index = self.indices[leaf_index];
+            index = channel.indices[leaf_index];
         }
         let mut cube = [[0.0; 3]; 6];
         if index.sample_count == 0 {
@@ -200,7 +214,7 @@ impl PointLighting {
             (f32::from(leaf.maxs[axis]) - f32::from(leaf.mins[axis])) * 0.5
         });
         let mut total_weight = 0.0;
-        for probe in &self.probes[first..first + count] {
+        for probe in &channel.probes[first..first + count] {
             let [x, y, z]: Point = std::array::from_fn(|axis| {
                 let extent = half_extent[axis];
                 let offset = f32::from(probe.position[axis]) * extent * (2.0 / BYTE_MAX) - extent;
@@ -223,56 +237,80 @@ impl PointLighting {
         Ok(cube)
     }
 
-    fn fold_local_lights(
+    fn fold_lights(
         &self,
+        channel: &ChannelLighting,
         cube: &mut AmbientCube,
         leaf: &Leaf,
         point: Point,
         representative: Point,
-        world: &WorldOpaqueTrace,
         remaining: &mut usize,
     ) -> io::Result<()> {
-        let Some(pvs) = &self.pvs else {
-            return Ok(());
+        let world = &self.world;
+        let visible = if channel.has_local_lights {
+            let pvs = self.pvs.as_ref().ok_or_else(|| {
+                invalid("Compiled lighting requires a PVS for point lights and spotlights")
+            })?;
+            Some(pvs.visible(leaf, remaining)?)
+        } else {
+            None
         };
-        let cluster = usize::try_from(leaf.cluster)
-            .map_err(|_| invalid("Compiled lighting needs a world leaf with a PVS cluster"))?;
-        charge(remaining, pvs.clusters * 2 + pvs.clusters.div_ceil(8) * 2)?;
-        let visible = Visibility::parse(&pvs.bytes)?.row(cluster, VisibilityKind::Visible)?;
+        let mut admit_sun = channel.has_direct_sky
+            && world
+                .leaf(world.leaf_at(representative, remaining)?)?
+                .flags()
+                & (leaf_flags::SKY | leaf_flags::SKY2D)
+                != 0;
         let (mins, maxs) = cell_bounds(representative);
         let upper_from_point = std::array::from_fn(|axis| maxs[axis] - representative[axis]);
         let cell_radius = squared_length(upper_from_point).sqrt();
         let mut selected: [Option<RankedLight<'_>>; MAX_SELECTED_LIGHTS] =
             [None; MAX_SELECTED_LIGHTS];
         let mut selected_count = 0;
-        for light in &self.lights {
+        for light in &channel.lights {
             charge(remaining, 1)?;
-            let cluster = light.cluster as usize;
-            if visible[cluster / 8] & (1 << (cluster % 8)) == 0 {
-                continue;
-            }
-            let gap: Point = std::array::from_fn(|axis| {
-                let source = light.origin[axis];
-                source - source.clamp(mins[axis], maxs[axis])
-            });
-            if squared_length(gap) > light.radius * light.radius
-                || (light.kind == world_light_kind::SPOT
-                    && !spot_overlaps_cell(light, representative, cell_radius))
-            {
-                continue;
-            }
-            let Some(sample) = PointSample::at(light, representative, true)? else {
-                continue;
+            let sample = if light.kind == world_light_kind::SKY {
+                if !admit_sun {
+                    continue;
+                }
+                let Some(sample) = PointSample::sun(light, representative, world, remaining)?
+                else {
+                    continue;
+                };
+                admit_sun = false;
+                sample
+            } else {
+                let visible = visible
+                    .as_ref()
+                    .ok_or_else(|| invalid("Compiled local lighting has no PVS row"))?;
+                let cluster = light.cluster as usize;
+                if visible[cluster / 8] & (1 << (cluster % 8)) == 0 {
+                    continue;
+                }
+                let gap: Point = std::array::from_fn(|axis| {
+                    let source = light.origin[axis];
+                    source - source.clamp(mins[axis], maxs[axis])
+                });
+                if squared_length(gap) > light.radius * light.radius
+                    || (light.kind == world_light_kind::SPOT
+                        && !spot_overlaps_cell(light, representative, cell_radius))
+                {
+                    continue;
+                }
+                let Some(sample) = PointSample::at(light, representative, true)? else {
+                    continue;
+                };
+                let hit = world.trace_segment(representative, light.origin, remaining)?;
+                if (sample.shadow_length_squared * (1.0 - hit.fraction)) * sample.inverse_length
+                    > SHADOW_TOLERANCE
+                {
+                    continue;
+                }
+                sample
             };
-            let hit = world.trace_segment(representative, light.origin, remaining)?;
-            if (sample.shadow_length_squared * (1.0 - hit.fraction)) * sample.inverse_length
-                > SHADOW_TOLERANCE
-            {
-                continue;
-            }
             let luminance = light_luminance(light) * sample.attenuation;
             if !luminance.is_finite() {
-                return Err(invalid("Compiled local-light rank is nonfinite"));
+                return Err(invalid("Compiled world light rank is nonfinite"));
             }
             if luminance >= MIN_LIGHT {
                 let candidate = RankedLight { light, luminance };
@@ -283,21 +321,119 @@ impl PointLighting {
                 }
                 if let Some(slot) = weakest_below(&selected, luminance) {
                     let evicted = selected[slot].replace(candidate).unwrap();
-                    let attenuation = evicted.luminance / light_luminance(evicted.light);
-                    let delta = light_delta(evicted.light, representative);
-                    PointSample::from_delta(delta, attenuation).fold(cube, evicted.light);
+                    if evicted.light.kind != world_light_kind::SKY {
+                        let attenuation = evicted.luminance / light_luminance(evicted.light);
+                        let delta = light_delta(evicted.light, representative);
+                        PointSample::from_delta(delta, attenuation).fold(cube, evicted.light);
+                    }
                     continue;
                 }
             }
             sample.fold(cube, light);
         }
         for RankedLight { light, .. } in selected.into_iter().flatten() {
-            if let Some(sample) = PointSample::at(light, point, false)? {
+            let sample = if light.kind == world_light_kind::SKY {
+                PointSample::sun(light, point, world, remaining)?
+            } else {
+                PointSample::at(light, point, false)?
+            };
+            if let Some(sample) = sample {
                 sample.fold(cube, light);
             }
         }
         Ok(())
     }
+}
+
+impl ChannelLighting {
+    fn read(
+        bsp: &Bsp,
+        kind: LightingKind,
+        checkpoint: &mut impl FnMut() -> io::Result<()>,
+    ) -> io::Result<Self> {
+        if kind == LightingKind::Hdr {
+            if bsp.version != 20 {
+                return Err(invalid("HDR compiled lighting requires BSP version 20"));
+            }
+            if bsp.lump(lump::FACES_HDR).data.is_empty() || bsp.lighting(kind)?.is_none() {
+                return Err(invalid("HDR requires both FACE and lightmap data"));
+            }
+        }
+        let Some(LeafAmbient::Indexed { indices, samples }) = bsp.leaf_ambient(kind)? else {
+            return Err(invalid("Compiled lighting requires indexed ambient probes"));
+        };
+        checkpoint()?;
+        let lights = bsp.world_lights(kind)?;
+        if kind == LightingKind::Hdr && (samples.is_empty() || lights.is_empty()) {
+            return Err(invalid(
+                "HDR requires nonempty ambient samples and world lights",
+            ));
+        }
+        Ok(Self {
+            has_local_lights: lights.iter().any(is_local_light),
+            has_direct_sky: lights
+                .iter()
+                .any(|light| light.kind == world_light_kind::SKY),
+            indices,
+            probes: samples,
+            lights,
+        })
+    }
+
+    fn prepare_lights(
+        &mut self,
+        radius_light_level: f32,
+        clusters: usize,
+        checkpoint: &mut impl FnMut() -> io::Result<()>,
+    ) -> io::Result<()> {
+        for (ordinal, light) in self.lights.iter_mut().enumerate() {
+            checkpoint()?;
+            prepare_light(light, radius_light_level, clusters)
+                .map_err(|error| invalid(format!("World light {ordinal}: {error}")))?;
+        }
+        self.lights
+            .retain(|light| light.kind != world_light_kind::SKY_AMBIENT);
+        Ok(())
+    }
+
+    fn retained_bytes(&self) -> usize {
+        self.indices.capacity() * size_of::<LeafAmbientIndex>()
+            + self.probes.capacity() * size_of::<LeafAmbientSample>()
+            + self.lights.capacity() * size_of::<WorldLight>()
+    }
+}
+
+impl VisibilityRows {
+    fn read(bsp: &Bsp) -> io::Result<Self> {
+        let bytes = &bsp.lump(lump::VISIBILITY).data;
+        if bytes.len() > MAX_VISIBILITY_BYTES || bsp.is_compressed(lump::VISIBILITY) {
+            return Err(invalid(
+                "Compiled lighting requires uncompressed, bounded PVS data",
+            ));
+        }
+        let visibility = bsp.visibility()?.ok_or_else(|| {
+            invalid("Compiled lighting requires a PVS for point lights and spotlights")
+        })?;
+        Ok(Self {
+            bytes: bytes.clone(),
+            clusters: visibility.clusters(),
+        })
+    }
+
+    fn visible(&self, leaf: &Leaf, remaining: &mut usize) -> io::Result<Vec<u8>> {
+        let cluster = usize::try_from(leaf.cluster)
+            .map_err(|_| invalid("Compiled lighting needs a world leaf with a PVS cluster"))?;
+        charge(remaining, self.clusters * 2 + self.clusters.div_ceil(8) * 2)?;
+        Visibility::parse(&self.bytes)?.row(cluster, VisibilityKind::Visible)
+    }
+}
+
+fn channel_error(kind: LightingKind, error: io::Error) -> io::Error {
+    let name = match kind {
+        LightingKind::Ldr => "LDR",
+        LightingKind::Hdr => "HDR",
+    };
+    io::Error::new(error.kind(), format!("{name} channel: {error}"))
 }
 
 #[derive(Clone, Copy)]
@@ -376,8 +512,32 @@ impl PointSample {
         }
     }
 
+    fn sun(
+        light: &WorldLight,
+        point: Point,
+        world: &WorldOpaqueTrace,
+        remaining: &mut usize,
+    ) -> io::Result<Option<Self>> {
+        let direction = light.normal.map(|component| -component);
+        if !world.trace_reaches_sky(point, direction, remaining)? {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            direction,
+            attenuation: 1.0,
+            shadow_length_squared: 0.0,
+            inverse_length: 0.0,
+        }))
+    }
+
     fn fold(&self, cube: &mut AmbientCube, light: &WorldLight) {
-        let mut angular = squared_length(self.direction);
+        let mut angular = if light.kind == world_light_kind::SKY {
+            let [x, y, z] = self.direction;
+            let [nx, ny, nz] = light.normal;
+            (-((z * nz + y * ny) + x * nx)).max(0.0)
+        } else {
+            squared_length(self.direction)
+        };
         if light.kind == world_light_kind::SPOT {
             let cosine = -dot(self.direction, light.normal);
             if cosine <= light.stop_dot2 {
@@ -486,17 +646,21 @@ fn is_local_light(light: &WorldLight) -> bool {
     matches!(light.kind, world_light_kind::POINT | world_light_kind::SPOT)
 }
 
-fn prepare_light(light: &mut WorldLight, clusters: usize) -> io::Result<()> {
+fn prepare_light(
+    light: &mut WorldLight,
+    radius_light_level: f32,
+    clusters: usize,
+) -> io::Result<()> {
     if light.style != 0 || light.flags != 0 {
         return Err(invalid(
             "Compiled lighting requires unflagged style-zero world lights",
         ));
     }
     match light.kind {
-        world_light_kind::POINT => prepare_local_light(light, clusters),
+        world_light_kind::POINT => prepare_local_light(light, radius_light_level, clusters),
         world_light_kind::SPOT => {
             prepare_spot_cone(light)?;
-            prepare_local_light(light, clusters)
+            prepare_local_light(light, radius_light_level, clusters)
         }
         world_light_kind::SKY | world_light_kind::SKY_AMBIENT => {
             if light.cluster != -1
@@ -512,7 +676,7 @@ fn prepare_light(light: &mut WorldLight, clusters: usize) -> io::Result<()> {
             Ok(())
         }
         _ => Err(invalid(
-            "Compiled lighting supports point lights, spotlights and sky in leaves without direct sky",
+            "Compiled lighting supports point lights, spotlights and sky",
         )),
     }
 }
@@ -538,7 +702,11 @@ fn prepare_spot_cone(light: &mut WorldLight) -> io::Result<()> {
     Ok(())
 }
 
-fn prepare_local_light(light: &mut WorldLight, clusters: usize) -> io::Result<()> {
+fn prepare_local_light(
+    light: &mut WorldLight,
+    radius_light_level: f32,
+    clusters: usize,
+) -> io::Result<()> {
     if !world_point(light.origin) || !(0..clusters as i32).contains(&light.cluster) {
         return Err(invalid(
             "Local light needs an in-range origin and PVS cluster",
@@ -563,7 +731,7 @@ fn prepare_local_light(light: &mut WorldLight, clusters: usize) -> io::Result<()
         light.quadratic_attenuation = 1.0;
     }
     if light.radius == 0.0 {
-        light.radius = inferred_ldr_radius(light)?;
+        light.radius = inferred_radius(light, radius_light_level)?;
     }
     if !(light.radius * light.radius).is_finite() {
         return Err(invalid(
@@ -573,8 +741,8 @@ fn prepare_local_light(light: &mut WorldLight, clusters: usize) -> io::Result<()
     Ok(())
 }
 
-fn inferred_ldr_radius(light: &WorldLight) -> io::Result<f32> {
-    let magnitude = squared_length(light.intensity).sqrt() / LDR_RADIUS_LIGHT_LEVEL;
+fn inferred_radius(light: &WorldLight, radius_light_level: f32) -> io::Result<f32> {
+    let magnitude = squared_length(light.intensity).sqrt() / radius_light_level;
     if !magnitude.is_finite() {
         return Err(invalid(
             "Local light intensity exceeds finite Source radius arithmetic",

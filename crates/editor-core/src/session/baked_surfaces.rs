@@ -42,12 +42,22 @@ pub struct PreparationOptions {
     #[serde(default)]
     pub compiled_particle_lighting: bool,
     #[serde(default)]
+    pub particle_lighting_only: bool,
+    #[serde(default)]
     #[schemars(range(min = 0, max = 7))]
     pub draw_lod: u8,
 }
 
 impl PreparationOptions {
     fn validate(self) -> Result<(), String> {
+        if self.particle_lighting_only
+            && (!self.compiled_particle_lighting || self.compiled_static_props)
+        {
+            return Err(
+                "Particles only requires Compiled particle lighting without Compiled static props"
+                    .into(),
+            );
+        }
         if self.draw_lod > 7 {
             return Err("Draw LOD must be 0–7; prepare again to change it".into());
         }
@@ -100,7 +110,7 @@ pub(super) struct State {
 struct Ready {
     build: Arc<baked_build::RetainedBuild>,
     scene: Scene,
-    assets: assets::Prepared,
+    assets: Option<assets::Prepared>,
     lighting: Option<Arc<LightingData>>,
     props: Option<props::Prepared>,
     particles: Option<PointLighting>,
@@ -109,7 +119,9 @@ struct Ready {
 
 impl Ready {
     fn verify_assets(&self, control: &Control) -> Result<(), String> {
-        self.assets.verify(control)?;
+        if let Some(assets) = &self.assets {
+            assets.verify(control)?;
+        }
         if let Some(props) = &self.props {
             props.verify(control)?;
         }
@@ -118,10 +130,13 @@ impl Ready {
 
     fn validate_settings(&self, options: &LightingSettings) -> Result<(), String> {
         self.scene.validate_settings(options)?;
-        if self.particles.is_some()
-            && (options.channel != LightingChannel::Ldr || options.gain(0) != 1.0)
-        {
-            return Err("Compiled particle lighting requires LDR and Normal light gain 1".into());
+        if let Some(particles) = &self.particles {
+            if !particles.has_channel(options.channel.bsp_kind()) {
+                return Err("The selected particle lighting channel is unavailable".into());
+            }
+            if options.gain(0) != 1.0 {
+                return Err("Compiled particle lighting requires Normal light gain 1".into());
+            }
         }
         if let Some(props) = &self.props {
             props
@@ -134,7 +149,7 @@ impl Ready {
     fn retained_scene_bytes(&self) -> Result<usize, String> {
         self.scene
             .retained_bytes()
-            .checked_add(self.assets.bytes)
+            .checked_add(self.assets.as_ref().map_or(0, |assets| assets.bytes))
             .and_then(|bytes| {
                 bytes.checked_add(
                     self.particles
@@ -189,7 +204,9 @@ impl Ready {
     }
 
     fn channel_available(&self, channel: LightingChannel) -> bool {
-        (self.particles.is_none() || channel == LightingChannel::Ldr)
+        self.particles
+            .as_ref()
+            .is_none_or(|particles| particles.has_channel(channel.bsp_kind()))
             && self.scene.available_styles(channel).is_ok()
             && self
                 .props
@@ -225,7 +242,7 @@ pub struct Preparation {
 
 struct Decoded {
     scene: Scene,
-    assets: assets::Prepared,
+    assets: Option<assets::Prepared>,
     lighting: Option<Arc<LightingData>>,
     props: Option<props::Prepared>,
     particles: Option<PointLighting>,
@@ -235,7 +252,7 @@ struct Decoded {
 pub struct RenderGuard {
     token: u64,
     build: Arc<baked_build::RetainedBuild>,
-    assets: compiler::asset_sources::AssetSourceGuard,
+    assets: Option<compiler::asset_sources::AssetSourceGuard>,
     prop_assets: Option<compiler::asset_sources::AssetSourceGuard>,
     preparation: PreparationOptions,
     options: LightingSettings,
@@ -318,7 +335,9 @@ fn decode(
     let remaining = remaining
         .checked_sub(particle_bytes)
         .ok_or("Compiled particle lighting exceeds the baked surface CPU budget")?;
-    let assets = assets::prepare(game, &bsp, scene.materials(), remaining, control)?;
+    let assets = (!options.particle_lighting_only)
+        .then(|| assets::prepare(game, &bsp, scene.materials(), remaining, control))
+        .transpose()?;
     let lighting = if scene.available_channels().contains(&LightingChannel::Ldr) {
         Some(scene.lighting(&LightingSettings::default())?)
     } else {
@@ -331,7 +350,7 @@ fn decode(
         .unwrap_or(0);
     let other_cpu_bytes = scene
         .retained_bytes()
-        .checked_add(assets.bytes)
+        .checked_add(assets.as_ref().map_or(0, |assets| assets.bytes))
         .and_then(|bytes| bytes.checked_add(lighting_bytes))
         .and_then(|bytes| bytes.checked_add(particle_bytes))
         .ok_or("Baked surface working size overflow")?;
@@ -360,7 +379,9 @@ fn decode(
         return Err("Baked surface retained geometry, materials and lighting exceed the 256 MiB CPU working budget".into());
     }
     build.verify(control, MAX_METADATA_BYTES)?;
-    assets.verify(control)?;
+    if let Some(assets) = &assets {
+        assets.verify(control)?;
+    }
     if let Some(props) = &props {
         props.verify(control)?;
     }
@@ -464,7 +485,9 @@ impl Session {
                     prepared
                         .build
                         .verify(&prepared.control, MAX_METADATA_BYTES)?;
-                    decoded.assets.verify(&prepared.control)?;
+                    if let Some(assets) = &decoded.assets {
+                        assets.verify(&prepared.control)?;
+                    }
                     if let Some(props) = &decoded.props {
                         props.verify(&prepared.control)?;
                     }
@@ -603,7 +626,13 @@ impl Session {
                 build["status"] = json!("unavailable");
             }
             match ready.verify_assets(control) {
-                Ok(()) => assets["status"] = json!("current"),
+                Ok(()) => {
+                    assets["status"] = json!(if ready.assets.is_some() {
+                        "current"
+                    } else {
+                        "not_required"
+                    })
+                }
                 Err(error) => {
                     assets["status"] = json!("stale");
                     assets["diagnostics"] = json!([baked_build::bounded_message(&error)]);
@@ -670,7 +699,7 @@ impl Session {
         display: &Result<ResolvedSceneDisplay, String>,
     ) -> Value {
         json!({"token":self.baked_surface_token(),"status":if self.baked_surfaces.requested && !self.baked_surface_context_ready(){"context_suppressed"}else if self.baked_surfaces.status.is_empty(){"not_loaded"}else{self.baked_surfaces.status},
-            "worker_active":self.baked_surfaces.worker.busy(),"requested":self.baked_surfaces.requested,"displayed":self.baked_surfaces_visible(),
+            "worker_active":self.baked_surfaces.worker.busy(),"requested":self.baked_surfaces.requested,"displayed":self.compiled_preview_visible(),
             "complete":self.baked_surfaces.ready.is_some(),"error":self.baked_surfaces.error,"lighting_options":self.baked_surfaces.options,"preparation_options":self.baked_surfaces.preparation,"prop_sample_guide":self.prop_sample_guide_report_for_display(view.authored_models,display),
             "scene_display":view.scene_display,"camera":super::view_layout::camera_report(&camera),"surface_view":view.surface.name(),
             "effective_exposure_ev":display.as_ref().ok().map(|display|if display.active {f64::from(display.effective_exposure_ev(self.baked_surfaces.options.exposure_ev as f32))}else{self.baked_surfaces.options.exposure_ev}),
@@ -846,7 +875,7 @@ impl Session {
             "record_kind":record_kind,"page":{"record_kind":record_kind,"offset":offset,"limit":limit,"total":total,"returned":rows.len(),"next_offset":total.filter(|total|offset+rows.len()<*total).map(|_|offset+rows.len()),"rows":rows},
             "record_unavailable_reason":if record_kind == RecordKind::StaticProps && prop_scene.is_none(){Some("Prepare with Compiled static props enabled to inspect static props")}else{None},
             "counts":surfaces.map(|surfaces|json!({"faces":surfaces.len(),"world_detail":surfaces.iter().filter(|surface|surface.model==0&&!surface.terrain).count(),"terrain":surfaces.iter().filter(|surface|surface.terrain).count(),"brush_model":surfaces.iter().filter(|surface|surface.model!=0&&!surface.terrain).count()})),
-            "retained_geometry_bytes":ready.map(|ready|ready.scene.retained_bytes()+ready.props.as_ref().map_or(0,|props|props.scene.retained_bytes())),"preview_resources_bytes":ready.map(|ready|ready.assets.bytes+ready.props.as_ref().map_or(0,|props|props.bytes)),
+            "retained_geometry_bytes":ready.map(|ready|ready.scene.retained_bytes()+ready.props.as_ref().map_or(0,|props|props.scene.retained_bytes())),"preview_resources_bytes":ready.map(|ready|ready.assets.as_ref().map_or(0,|assets|assets.bytes)+ready.props.as_ref().map_or(0,|props|props.bytes)),
             "region_faces":surfaces.map(|surfaces|surfaces.iter().filter(|surface|self.baked_surface_in_region(surface)).count()),
             "static_props":{"total":prop_scene.map(|scene|scene.props().len()),"region_props":prop_scene.map(|scene|scene.props().iter().filter(|prop|self.baked_prop_in_region(prop)).count()),"policy":PROP_POLICY},
             "view_policy":VIEW_POLICY,"working_region":self.working_region_summary(),
@@ -1059,19 +1088,26 @@ impl Session {
     }
 
     pub(super) fn baked_surfaces_visible(&self) -> bool {
+        self.compiled_preview_visible() && !self.baked_surfaces.preparation.particle_lighting_only
+    }
+
+    fn compiled_preview_visible(&self) -> bool {
         self.baked_surfaces.displayed && self.baked_surface_context_ready()
     }
 
     pub(super) fn baked_particle_tint(
         &self,
-        showing_baked_surfaces: bool,
+        allow_compiled_preview: bool,
         position: [f32; 3],
         moving: bool,
         remaining: &mut usize,
     ) -> Result<render::particle_preview::Tint, String> {
         use render::particle_preview::Tint;
 
-        if !showing_baked_surfaces || !self.baked_surfaces.preparation.compiled_particle_lighting {
+        if !allow_compiled_preview
+            || !self.compiled_preview_visible()
+            || !self.baked_surfaces.preparation.compiled_particle_lighting
+        {
             return Ok(Tint::Standalone);
         }
         if moving {
@@ -1084,7 +1120,11 @@ impl Session {
             .and_then(|ready| ready.particles.as_ref())
             .ok_or("Compiled particle lighting preparation is unavailable")?;
         lighting
-            .sample(position, remaining)
+            .sample(
+                self.baked_surfaces.options.channel.bsp_kind(),
+                position,
+                remaining,
+            )
             .map(Tint::Compiled)
             .map_err(|error| format!("Compiled particle lighting: {error}"))
     }
@@ -1116,7 +1156,7 @@ impl Session {
         &self,
         view: ViewOptions,
     ) -> Result<Option<RenderGuard>, String> {
-        if !self.baked_surfaces_visible() {
+        if !self.compiled_preview_visible() {
             return Ok(None);
         }
         let ready = self
@@ -1130,7 +1170,7 @@ impl Session {
         Ok(Some(RenderGuard {
             token: self.baked_surfaces.serial,
             build: ready.build.clone(),
-            assets: ready.assets.guard.clone(),
+            assets: ready.assets.as_ref().map(|assets| assets.guard.clone()),
             prop_assets: ready.props.as_ref().map(|props| props.guard.clone()),
             preparation: self.baked_surfaces.preparation,
             options: self.baked_surfaces.options.clone(),
@@ -1149,10 +1189,11 @@ impl Session {
         let control = Control::default();
         let result = (|| {
             guard.build.verify_metadata(&control, MAX_METADATA_BYTES)?;
-            guard
-                .assets
-                .verify_original_metadata(&control, MAX_METADATA_BYTES)
-                .map_err(|error| error.to_string())?;
+            if let Some(assets) = &guard.assets {
+                assets
+                    .verify_original_metadata(&control, MAX_METADATA_BYTES)
+                    .map_err(|error| error.to_string())?;
+            }
             if let Some(assets) = &guard.prop_assets {
                 assets
                     .verify_original_metadata(&control, MAX_METADATA_BYTES)
@@ -1162,7 +1203,7 @@ impl Session {
                 || self.render_scene_key(view) != guard.scene_key
                 || self.baked_surfaces.options != guard.options
                 || self.baked_surfaces.preparation != guard.preparation
-                || !self.baked_surfaces_visible()
+                || !self.compiled_preview_visible()
                 || !self.baked_surface_context_ready()
                 || !self.baked_surface_current(&control)?.2
                 || self
@@ -1211,15 +1252,16 @@ impl Session {
                 .lighting
                 .as_ref()
                 .ok_or("Baked surface lighting is unavailable")?;
+            let assets = ready
+                .assets
+                .as_ref()
+                .ok_or("Compiled surface materials were not prepared")?;
             ready.display_capacity(&self.baked_surfaces.options)?;
             ready
                 .scene
-                .append_prepared_filtered(
-                    mesh,
-                    &ready.assets.materials,
-                    lighting.clone(),
-                    |surface| self.baked_surface_in_region(surface),
-                )
+                .append_prepared_filtered(mesh, &assets.materials, lighting.clone(), |surface| {
+                    self.baked_surface_in_region(surface)
+                })
                 .and_then(|()| {
                     if let Some(props) = &ready.props
                         && authored_models

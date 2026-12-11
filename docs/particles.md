@@ -118,14 +118,16 @@ bounds use the authored pose.
 
 ## Use compiled light for particle tint
 
-1. Build with **Direct LDR** and Normal point lights or spotlights.
+1. Build with **Direct LDR** or **Direct LDR + HDR**.
 2. Open **Build settings… → Baked surfaces…**. Enable
-   **Compiled particle lighting**. Click **Prepare**, then **Show**.
-3. Turn on **Particles** and move **Particle time**. Effects such as
+   **Compiled particle lighting**. Select **Particles only** to keep the
+   authored surfaces visible. Click **Prepare**, then **Show**.
+3. Choose an available **Channel** and click **Apply lighting**.
+4. Turn on **Particles** and move **Particle time**. Effects such as
    `water_splash_01_surface4` take their tint from the compiled scene.
 
-The tint uses static LDR probes and lights at a fixed source. It omits
-live game lights and cache history. Keep Normal gain at 1. See
+The tint uses indexed probes, Normal point lights, spotlights and direct sun
+at a fixed source. Keep Normal **Gain** at 1. See
 [Baked surfaces](baked-surfaces.md#tint-particles).
 
 ## Limits
@@ -133,6 +135,7 @@ live game lights and cache history. Keep Normal gain at 1. See
 - Up to 64 compatible whole entities per captured choice. Apply rechecks the current manifest and PCF definition before writing any entity.
 - Preview up to 16 visible sources. Other supported water effects include `water_trail_medium_b`, `water_splash_01_surface4`, `water_splash_02_surface4`, `water_splash_02_froth` and `water_splash_leakypipe_silo_froth2`.
 - `fire_medium_burst` and `fire_small_02` use animated, camera-facing sprites. `fire_small_02` includes its `fire_small_flameouts` child. Fire fades near opaque surfaces and is hidden behind them. These effects require GPU support for reading scene depth.
+- `blood_impact_synth_01_dust` uses the original smoke atlas. It fades near the camera and opaque surfaces.
 - `burning_gib_01b` previews its pull toward the emitter and its position oscillation.
 - Dry axial and radial fog tint translucent water particles and dim additive water particles. SpriteCards keep their color. Use the default far plane or set `farz` above 7 units. Underwater fog is unavailable.
 - Visible 2D and 3D skies use far depth for soft fading. Solid surfaces still occlude particles.
@@ -140,9 +143,10 @@ live game lights and cache history. Keep Normal gain at 1. See
 - Rotators and tracktrains use a direct nodraw parent. They omit collision, network timing, acceleration and runtime I/O.
 - Model animation needs a direct named attachment, one rigid root and one embedded translation clip. Seeks past the first playback report the clip limit. Other motion and skeletal animation are unavailable.
 - The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state by default.
-- Preview supports compatible custom PCFs, including authored sprite rates,
-  fixed sequences and spread ember settings. Up to five collections can span
-  three levels. Other force operators, sheet layouts and live lighting are unavailable.
+- Preview supports compatible custom PCFs with authored sprite rates, fixed
+  sequences, spread ember settings and child start delays. Up to five
+  collections can span three levels. Repeated children count separately.
+  Other force operators, sheet layouts and live lighting are unavailable.
 - Discovery uses the active `particles/particles_manifest.txt` and mounted content order.
 - Supported PCFs use DMX binary 2, format pcf 1.
 - Map-specific manifests, unlisted files, include/base directives and external references are unsupported.

@@ -142,6 +142,7 @@ impl Spread {
             ember_alpha_oscillation: true,
             splash: None,
             spread: Some(spread),
+            dust: None,
         })
     }
 
@@ -172,7 +173,9 @@ impl Spread {
             parents: [0; super::MAX_NAMED_CONTROL_POINTS + 1],
         };
         for (index, point) in std::iter::once(source).chain(state.poses.named).enumerate() {
-            points.positions[index] = point.at_birth(born, step_start, state.time).position;
+            points.positions[index] = point
+                .at_birth(born, [step_start, state.time], state.scene_step)
+                .position;
             points.parents[index] = point.parent;
         }
         let random = &mut state.random;
@@ -207,6 +210,7 @@ impl Spread {
                 rotation: 0.0,
                 yaw: 0.0,
                 color,
+                sequence: 0,
             },
             previous_offset: previous.to_array(),
             born,

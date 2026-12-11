@@ -691,10 +691,12 @@ as for a rotator.
 
 Use `set_baked_surfaces` with `action: "prepare"` and
 `compiled_particle_lighting: true`, then `action: "show"` with the token.
-This enables compiled LDR tint on supported fixed effects while the baked
-layer is shown. It needs indexed ambient probes and Normal lights. Indoor areas of
-light_environment maps can take tint without direct sun. The default uses
-standalone tint.
+Pass `particle_lighting_only: true` on Prepare to keep authored surfaces and
+omit compiled material preparation. This excludes `compiled_static_props`.
+Use `action: "lighting"` with the token, an available `channel`,
+`exposure_ev` and `style_gains`. Keep Normal gain at 1. The selected BSP
+channel supplies indexed ambient, point lights, spotlights and visible sun
+for supported fixed effects.
 
 The refractive water trail and splash rings can share a Legacy or HDR view
 with fire and embers.

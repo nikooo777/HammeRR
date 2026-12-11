@@ -6,8 +6,8 @@ use bytemuck::Pod;
 use super::{
     Brush, BrushSide, Bsp, DisplacementInfo, DisplacementVertex, Edge, Face, LEAF_V0_SIZE, Leaf,
     MAX_DISPLACEMENT_VERTICES, MAX_DISPLACEMENTS, MAX_LIGHTING_FACES, MAX_POINT_LEAF_RECORDS,
-    Model, Node, Plane, Record, areas::bounded_data, contents, invalid, lump,
-    point_leaf::walk_point_leaf,
+    Model, Node, Plane, Record, TexData, TexInfo, areas::bounded_data, contents, invalid, lump,
+    point_leaf::walk_point_leaf, surf,
 };
 
 pub(super) const MASK_OPAQUE: i32 = contents::SOLID | contents::MOVEABLE | contents::OPAQUE;
@@ -19,6 +19,9 @@ const MAX_LEAF_BRUSHES: usize = 2 * MAX_BRUSHES;
 const MAX_PREPARED_REFERENCES: usize = 1_048_576;
 const MAX_TERRAIN_REFERENCE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_STATIONARY_LEAVES: usize = 1024;
+const MAX_COLLISION_TEXDATA: usize = 2048;
+const MAX_COLLISION_TEXINFO: usize = 12_288;
+const SKY_TRACE_LENGTH: f32 = 57_016.32;
 
 pub(super) struct WorldOpaqueTrace {
     root: i32,
@@ -29,6 +32,7 @@ pub(super) struct WorldOpaqueTrace {
     brushes: Box<[Option<WorldBrush>]>,
     sides: Box<[BrushSide]>,
     displacement_bounds: Box<[Bounds]>,
+    sky_texinfos: Option<Box<[bool]>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,6 +72,13 @@ struct Span {
 struct TraceState {
     hit: WorldOpaqueHit,
     left_solid: f32,
+    surface: Option<(usize, EnterSide)>,
+}
+
+#[derive(Clone, Copy)]
+enum EnterSide {
+    Plane(i16),
+    Axial(usize),
 }
 
 enum BrushIntersection {
@@ -76,6 +87,7 @@ enum BrushIntersection {
         fraction: f32,
         leave: f32,
         all_solid: bool,
+        side: EnterSide,
     },
     Inside {
         leave: f32,
@@ -86,6 +98,7 @@ enum BrushIntersection {
 impl Bsp {
     pub(super) fn world_opaque_trace_controlled(
         &self,
+        qualify_sky: bool,
         checkpoint: &mut impl FnMut() -> io::Result<()>,
     ) -> io::Result<WorldOpaqueTrace> {
         checkpoint()?;
@@ -169,6 +182,9 @@ impl Bsp {
             }
         }
         let displacement_bounds = opaque_displacement_bounds(self, checkpoint)?;
+        let sky_texinfos = qualify_sky
+            .then(|| sky_collision_texinfos(self, checkpoint))
+            .transpose()?;
         checkpoint()?;
         Ok(WorldOpaqueTrace {
             root,
@@ -179,6 +195,7 @@ impl Bsp {
             brushes,
             sides,
             displacement_bounds,
+            sky_texinfos,
         })
     }
 }
@@ -220,6 +237,7 @@ impl WorldOpaqueTrace {
             + size_of_val(&*self.brushes)
             + size_of_val(&*self.sides)
             + size_of_val(&*self.displacement_bounds)
+            + self.sky_texinfos.as_deref().map_or(0, size_of_val)
     }
 
     pub(super) fn trace_segment(
@@ -233,7 +251,56 @@ impl WorldOpaqueTrace {
         let delta = std::array::from_fn(|axis| end[axis] - start[axis]);
         let end = std::array::from_fn(|axis| start[axis] + delta[axis]);
         check_point(end)?;
-        let segment = Segment { start, end, delta };
+        Ok(self.trace(Segment { start, end, delta }, remaining)?.hit)
+    }
+
+    pub(super) fn trace_reaches_sky(
+        &self,
+        start: [f32; 3],
+        toward_sky: [f32; 3],
+        remaining: &mut usize,
+    ) -> io::Result<bool> {
+        let sky_texinfos = self
+            .sky_texinfos
+            .as_deref()
+            .ok_or_else(|| invalid("World trace has no collision sky surfaces"))?;
+        check_point(start)?;
+        let delta = toward_sky.map(|component| component * SKY_TRACE_LENGTH);
+        let end = std::array::from_fn(|axis| start[axis] + delta[axis]);
+        if !end.iter().all(|value| value.is_finite()) {
+            return Err(invalid("World sky trace has a nonfinite endpoint"));
+        }
+        let state = self.trace(Segment { start, end, delta }, remaining)?;
+        let Some((brush_index, side)) = state.surface else {
+            return Ok(false);
+        };
+        let texinfo = match side {
+            EnterSide::Plane(texinfo) => texinfo,
+            EnterSide::Axial(ordinal) => {
+                let brush = self.brushes[brush_index].as_ref().unwrap();
+                let sides = &self.sides[brush.sides.clone()];
+                consume(remaining, sides.len())?;
+                let axis = ordinal % 3;
+                sides
+                    .iter()
+                    .find(|side| {
+                        let plane = self.planes[usize::from(side.plane)];
+                        plane.kind as usize == axis && (plane.normal[axis] > 0.0) == (ordinal >= 3)
+                    })
+                    .ok_or_else(|| invalid("World sky trace axial hit has no matching brush side"))?
+                    .texinfo
+            }
+        };
+        if texinfo < 0 {
+            return Ok(false);
+        }
+        sky_texinfos
+            .get(texinfo as usize)
+            .copied()
+            .ok_or_else(|| invalid("World sky trace hit an invalid brush side texture"))
+    }
+
+    fn trace(&self, segment: Segment, remaining: &mut usize) -> io::Result<TraceState> {
         for bounds in &self.displacement_bounds {
             consume(remaining, 1)?;
             if bounds.intersects(segment) {
@@ -242,15 +309,15 @@ impl WorldOpaqueTrace {
                 ));
             }
         }
-        if dot(delta, delta) == 0.0 {
-            return self.stationary(start, remaining);
+        if dot(segment.delta, segment.delta) == 0.0 {
+            return self.stationary(segment.start, remaining);
         }
         let mut state = TraceState::new();
         let mut seen = vec![false; self.brushes.len()];
         let mut pending = vec![Span {
             reference: self.root,
-            start,
-            end,
+            start: segment.start,
+            end: segment.end,
             first: 0.0,
             last: 1.0,
         }];
@@ -274,17 +341,17 @@ impl WorldOpaqueTrace {
                 if let Some(brush) = &self.brushes[index] {
                     let intersection =
                         brush.intersection(segment, &self.sides, &self.planes, remaining)?;
-                    state.apply(intersection);
+                    state.apply(index, intersection);
                     if state.hit.fraction == 0.0 {
-                        return Ok(state.hit);
+                        return Ok(state);
                     }
                 }
             }
         }
-        Ok(state.hit)
+        Ok(state)
     }
 
-    fn stationary(&self, point: [f32; 3], remaining: &mut usize) -> io::Result<WorldOpaqueHit> {
+    fn stationary(&self, point: [f32; 3], remaining: &mut usize) -> io::Result<TraceState> {
         let mut state = TraceState::new();
         let mut seen = vec![false; self.brushes.len()];
         let mut pending = std::collections::VecDeque::from([self.root]);
@@ -331,14 +398,14 @@ impl WorldOpaqueTrace {
                     && brush.contains(point, &self.sides, &self.planes, remaining)?
                 {
                     state.mark_all_solid();
-                    return Ok(state.hit);
+                    return Ok(state);
                 }
             }
         }
         if !open {
             state.mark_all_solid();
         }
-        Ok(state.hit)
+        Ok(state)
     }
 }
 
@@ -408,6 +475,7 @@ impl TraceState {
                 all_solid: false,
             },
             left_solid: 0.0,
+            surface: None,
         }
     }
 
@@ -418,20 +486,23 @@ impl TraceState {
             all_solid: true,
         };
         self.left_solid = 1.0;
+        self.surface = None;
     }
 
-    fn apply(&mut self, intersection: BrushIntersection) {
+    fn apply(&mut self, brush_index: usize, intersection: BrushIntersection) {
         match intersection {
             BrushIntersection::Outside => {}
             BrushIntersection::Enter {
                 fraction,
                 leave,
                 all_solid,
+                side,
             } => {
                 if fraction < self.left_solid {
                     self.mark_inside(leave, all_solid);
                 } else if fraction < self.hit.fraction {
                     self.hit.fraction = fraction;
+                    self.surface = Some((brush_index, side));
                 }
             }
             BrushIntersection::Inside { leave, all_solid } => self.mark_inside(leave, all_solid),
@@ -448,6 +519,7 @@ impl TraceState {
             self.left_solid = leave;
             if leave >= self.hit.fraction {
                 self.hit.fraction = 1.0;
+                self.surface = None;
             }
         }
     }
@@ -543,7 +615,7 @@ impl WorldBrush {
         if let Some(bounds) = self.bounds {
             return bounds.brush_intersection(segment);
         }
-        let mut enter = None::<f32>;
+        let mut enter = None::<(f32, i16)>;
         let mut leave = 1.0_f32;
         let mut ends_outside = false;
         for side in &sides[self.sides.clone()] {
@@ -561,7 +633,9 @@ impl WorldBrush {
             }
             if first > 0.0 {
                 let fraction = (first - DIST_EPSILON).max(0.0) / (start_dot - end_dot);
-                enter = Some(enter.map_or(fraction, |old| old.max(fraction)));
+                if enter.is_none_or(|(old, _)| fraction > old) {
+                    enter = Some((fraction, side.texinfo));
+                }
             } else if last > 0.0 {
                 ends_outside = true;
                 let fraction =
@@ -570,10 +644,11 @@ impl WorldBrush {
             }
         }
         Ok(match enter {
-            Some(fraction) if fraction < leave => BrushIntersection::Enter {
+            Some((fraction, texinfo)) if fraction < leave => BrushIntersection::Enter {
                 fraction,
                 leave,
                 all_solid: !ends_outside,
+                side: EnterSide::Plane(texinfo),
             },
             Some(_) => BrushIntersection::Outside,
             None => BrushIntersection::Inside {
@@ -591,6 +666,8 @@ impl Bounds {
         let mut enter = 0.0_f32;
         let mut leave = 1.0_f32;
         let mut start_outside = false;
+        let mut side_enter = f32::NEG_INFINITY;
+        let mut enter_side = 0;
         for axis in 0..3 {
             let low = self.mins[axis] - segment.start[axis];
             let high = self.maxs[axis] - segment.start[axis];
@@ -614,7 +691,12 @@ impl Bounds {
                 raw_leave = raw_leave.min(near.max(far));
                 let near = (low - DIST_EPSILON) * inverse;
                 let far = (high + DIST_EPSILON) * inverse;
-                enter = enter.max(near.min(far));
+                let axis_enter = near.min(far);
+                enter = enter.max(axis_enter);
+                if axis_enter >= side_enter {
+                    side_enter = axis_enter;
+                    enter_side = axis + 3 * usize::from(near > far);
+                }
                 leave = leave.min(near.max(far));
             }
         }
@@ -625,6 +707,7 @@ impl Bounds {
                 fraction: enter,
                 leave,
                 all_solid: leave == 1.0,
+                side: EnterSide::Axial(enter_side),
             }
         } else {
             BrushIntersection::Inside {
@@ -753,6 +836,39 @@ fn boxed_records<T: Pod>(bytes: &[u8]) -> Box<[T]> {
 
 fn trace_records<T: Record>(bsp: &Bsp, limit: usize) -> io::Result<Box<[T]>> {
     bounded_data::<T>(bsp, T::LUMP, limit, T::VERSION).map(boxed_records)
+}
+
+fn sky_collision_texinfos(
+    bsp: &Bsp,
+    checkpoint: &mut impl FnMut() -> io::Result<()>,
+) -> io::Result<Box<[bool]>> {
+    if bsp.version != 20 {
+        return Err(invalid("World sky trace requires BSP version 20"));
+    }
+    let texdata =
+        bounded_data::<TexData>(bsp, lump::TEXDATA, MAX_COLLISION_TEXDATA, TexData::VERSION)?;
+    let texinfos =
+        bounded_data::<TexInfo>(bsp, lump::TEXINFO, MAX_COLLISION_TEXINFO, TexInfo::VERSION)?;
+    if texdata.is_empty() || texinfos.is_empty() {
+        return Err(invalid("World sky trace requires collision texture data"));
+    }
+    let mut material_sky = vec![false; texdata.len() / size_of::<TexData>()];
+    let mut materials = Vec::with_capacity(texinfos.len() / size_of::<TexInfo>());
+    for record in texinfos.as_chunks::<{ size_of::<TexInfo>() }>().0 {
+        checkpoint()?;
+        let texinfo: TexInfo = bytemuck::pod_read_unaligned(record);
+        let material = usize::try_from(texinfo.texdata)
+            .map_err(|_| invalid("World sky trace has an invalid texture data index"))?;
+        let sky = material_sky
+            .get_mut(material)
+            .ok_or_else(|| invalid("World sky trace has an invalid texture data index"))?;
+        *sky |= texinfo.flags & surf::SKY != 0;
+        materials.push(material);
+    }
+    Ok(materials
+        .into_iter()
+        .map(|index| material_sky[index])
+        .collect())
 }
 
 fn opaque_displacement_bounds(

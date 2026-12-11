@@ -724,6 +724,7 @@ fn validate_mounted_children(
     program: &Program,
 ) -> Result<(), String> {
     for child in &program.children {
+        let child = &child.program;
         let mounted = catalog
             .unique_entry(&child.name.to_ascii_lowercase())
             .map_err(|error| format!("Child system {}: {}", child.name, error.preview_message()))?;

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 
 use glam::Vec3;
 use source_formats::gamefs::asset_relative;
@@ -9,6 +10,7 @@ use source_formats::vtf::PARTICLE_SHEET_SAMPLE_COUNT;
 use super::SourcePoses;
 use super::appearance::CardKind;
 
+mod dust;
 mod noise;
 mod splash;
 mod spread;
@@ -59,6 +61,7 @@ const EMBER_ALPHA_PHASE: f32 = 0.5;
 const SIMD_LANES: usize = 4;
 const STEPS_PER_SECOND: u32 = 20;
 pub(super) const STEP: f32 = 1.0 / STEPS_PER_SECOND as f32;
+const MAX_STEPS: u32 = (MAX_SECONDS * STEPS_PER_SECOND as f32) as u32;
 const MAX_RATE: f32 = 6.0;
 const MAX_FINITE_WATER_RATE: f32 = 8.0;
 const MAX_FINITE_WATER_DURATION: f32 = 0.5;
@@ -96,6 +99,7 @@ pub(crate) struct Sample {
     pub(crate) rotation: f32,
     pub(crate) yaw: f32,
     pub(crate) color: [u8; 3],
+    pub(crate) sequence: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -125,6 +129,7 @@ pub(crate) struct Simulation {
     ember_alpha_oscillation: bool,
     splash: Option<splash::Splash>,
     spread: Option<spread::Spread>,
+    dust: Option<dust::Dust>,
 }
 
 #[derive(Debug)]
@@ -284,8 +289,10 @@ impl Simulation {
         renderer.require("orientation_type")?;
         let splash = splash::Kind::classify(program, &renderer);
         let is_spread = spread::Spread::matches(program);
+        let is_dust = dust::Dust::matches(program);
         let sprite = match (splash, renderer.values.get("orientation_type")) {
             (None, Some(Int(0))) if is_spread => Some(SpriteProfile::Embers),
+            (None, Some(Int(0))) if is_dust => None,
             (None, Some(Int(0))) => Some(SpriteProfile::compile(program)?),
             (None, Some(Int(2))) | (Some(_), _) => None,
             _ => return Err("Particle preview has an unsupported sprite orientation".into()),
@@ -389,6 +396,15 @@ impl Simulation {
         }
         if is_spread {
             return spread::Spread::compile(
+                program,
+                renderer,
+                material,
+                capacity,
+                max_draw_distance * max_draw_distance,
+            );
+        }
+        if is_dust {
+            return dust::Dust::compile(
                 program,
                 renderer,
                 material,
@@ -758,6 +774,7 @@ impl Simulation {
             ember_alpha_oscillation,
             splash: None,
             spread: None,
+            dust: None,
         })
     }
 
@@ -791,11 +808,22 @@ impl Simulation {
         Some((animation.sequence, animation.rate))
     }
 
+    pub(super) fn sprite_card_sequences(&self) -> Option<RangeInclusive<u8>> {
+        if let Some(dust) = &self.dust {
+            return Some(dust.sequences());
+        }
+        self.sprite_card_animation()
+            .map(|(sequence, _)| sequence..=sequence)
+    }
+
     pub(super) fn sprite_card_kind(&self) -> Option<CardKind> {
         match self.splash {
             Some(splash::Splash::Vertical { .. }) => return Some(CardKind::VerticalSplash),
             Some(splash::Splash::Droplets { .. }) => return Some(CardKind::Droplet),
             None => {}
+        }
+        if self.dust.is_some() {
+            return Some(CardKind::Dust);
         }
         Some(match self.sprite_profile()? {
             SpriteProfile::Medium | SpriteProfile::BurningGib => CardKind::MediumFire,
@@ -807,7 +835,7 @@ impl Simulation {
     pub(super) fn is_static_sprite_card(&self) -> bool {
         matches!(
             self.sprite_card_kind(),
-            Some(CardKind::Ember | CardKind::Droplet)
+            Some(CardKind::Ember | CardKind::Droplet | CardKind::Dust)
         )
     }
 
@@ -851,14 +879,21 @@ impl Simulation {
 
     pub(super) fn sample(
         &self,
+        start: TimelineStart,
         seconds: f32,
         seed: u32,
         poses: SourcePoses<'_>,
-    ) -> Result<Vec<Sample>, String> {
+    ) -> Result<(Vec<Sample>, u32), String> {
         if !(0.0..=MAX_SECONDS).contains(&seconds) {
             return Err(format!(
                 "Particle preview time must be finite and within 0–{MAX_SECONDS} seconds"
             ));
+        }
+        let steps = (f64::from(seconds) * f64::from(STEPS_PER_SECOND)).floor() as u32;
+        let remainder =
+            (f64::from(seconds) - f64::from(steps) / f64::from(STEPS_PER_SECOND)) as f32;
+        if start.frame > steps || (start.frame == steps && remainder < 1e-22) {
+            return Ok((Vec::new(), 0));
         }
         let mut state = Timeline {
             particles: Vec::new(),
@@ -869,30 +904,34 @@ impl Simulation {
             },
             poses,
             emission: self.emission_for(poses.named.len()),
-            time: 0.0,
+            time: start.local_time,
+            scene_step: [start.scene_time; 2],
             previous_dt: STEP,
             births: 0.0,
             emitted: 0,
             spawned: 0,
         };
-        let steps = (f64::from(seconds) * f64::from(STEPS_PER_SECOND)).floor() as u32;
-        for _ in 0..steps {
+        for _ in start.frame..steps {
             self.step(&mut state, STEP);
         }
-        let remainder =
-            (f64::from(seconds) - f64::from(steps) / f64::from(STEPS_PER_SECOND)) as f32;
         if remainder >= 1e-22 {
             self.step(&mut state, remainder);
         }
-        Ok(state
+        let particles = state
             .particles
             .into_iter()
             .map(|particle| particle.sample)
-            .collect())
+            .collect();
+        Ok((
+            particles,
+            steps - start.frame + u32::from(remainder >= 1e-22),
+        ))
     }
 
     fn step(&self, state: &mut Timeline<'_>, dt: f32) {
         state.time += dt;
+        let scene_time = state.scene_step[1] + dt;
+        state.scene_step = [scene_time - dt, scene_time];
         self.emit(state, dt);
         if let Some(splash) = &self.splash {
             splash.step(self, state, dt);
@@ -902,29 +941,33 @@ impl Simulation {
         let sprite = self.sprite_profile();
         let is_gib = sprite == Some(SpriteProfile::BurningGib);
         let is_embers = sprite == Some(SpriteProfile::Embers);
-        if let Some(fire) = &self.fire {
-            let dt_ratio = (dt / state.previous_dt) * (dt * 29.999998 * fire.log_drag).exp();
+        let movement = self
+            .fire
+            .as_ref()
+            .map(|fire| (fire.gravity, fire.log_drag))
+            .or_else(|| self.dust.as_ref().map(dust::Dust::movement));
+        if let Some((gravity, log_drag)) = movement {
+            let dt_ratio = (dt / state.previous_dt) * (dt * 29.999998 * log_drag).exp();
             let dt_squared = dt * dt;
             let source = state.poses.source;
             let pull_origin = if is_gib {
-                source.at(state.time).position - source.position
+                source.at(state.scene_step[1]).position - source.position
             } else {
                 Vec3::ZERO
             };
             let force_random = &mut state.force_random;
             for block in state.particles.chunks_mut(SIMD_LANES) {
-                let accelerations =
-                    is_embers.then(|| force_random.ember_accelerations(fire.gravity));
+                let accelerations = is_embers.then(|| force_random.ember_accelerations(gravity));
                 for (lane, particle) in block.iter_mut().enumerate() {
                     let acceleration = if is_gib {
                         gib_acceleration(
                             (Vec3::from_array(particle.sample.offset) - pull_origin).to_array(),
-                            fire.gravity,
+                            gravity,
                         )
                     } else if let Some(accelerations) = &accelerations {
                         accelerations[lane]
                     } else {
-                        [0.0, 0.0, fire.gravity]
+                        [0.0, 0.0, gravity]
                     };
                     for ((current, previous), axis_acceleration) in particle
                         .sample
@@ -1054,6 +1097,10 @@ impl Simulation {
             spread.spawn(self, state, born, step_start);
             return;
         }
+        if let Some(dust) = &self.dust {
+            dust.spawn(self, state, born, step_start);
+            return;
+        }
         let random = &mut state.random;
         let sequence = state.spawned;
         let sprite = self.sprite_profile();
@@ -1093,7 +1140,7 @@ impl Simulation {
         } else {
             source
         };
-        let pose = point.at_birth(born, step_start, state.time);
+        let pose = point.at_birth(born, [step_start, state.time], state.scene_step);
         let xy_bias = if is_embers { EMBER_SPAWN_BIAS[0] } else { 1.0 };
         let (mut offset, direction) = random.sphere(
             self.distance,
@@ -1162,6 +1209,7 @@ impl Simulation {
                 rotation,
                 yaw: 0.0,
                 color,
+                sequence: 0,
             },
             previous_offset,
             born,
@@ -1824,6 +1872,41 @@ impl Fade {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct TimelineStart {
+    initial_local_time: f32,
+    local_time: f32,
+    scene_time: f32,
+    frame: u32,
+}
+
+impl TimelineStart {
+    pub(super) fn control_point_bounds(self, seconds: f32, active_steps: u32) -> bool {
+        if self.initial_local_time < 0.0 {
+            active_steps >= 2
+        } else {
+            seconds > 2.0 * STEP
+        }
+    }
+
+    pub(super) fn child(self, delay: f32) -> Self {
+        let initial_local_time = self.initial_local_time - delay;
+        let mut start = Self {
+            initial_local_time,
+            local_time: initial_local_time,
+            scene_time: self.scene_time,
+            frame: self.frame,
+        };
+        // Children receive their first step when their parent first runs its operators.
+        while start.local_time < 0.0 && start.frame <= MAX_STEPS {
+            start.local_time += STEP;
+            start.scene_time += STEP;
+            start.frame += 1;
+        }
+        start
+    }
+}
+
 struct Timeline<'a> {
     particles: Vec<Particle>,
     random: Random,
@@ -1831,6 +1914,7 @@ struct Timeline<'a> {
     poses: SourcePoses<'a>,
     emission: Emission,
     time: f32,
+    scene_step: [f32; 2],
     previous_dt: f32,
     births: f32,
     emitted: u32,

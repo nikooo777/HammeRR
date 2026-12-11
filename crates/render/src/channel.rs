@@ -9,6 +9,13 @@ pub enum LightingChannel {
 }
 
 impl LightingChannel {
+    pub fn bsp_kind(self) -> source_formats::bsp::LightingKind {
+        match self {
+            Self::Ldr => source_formats::bsp::LightingKind::Ldr,
+            Self::Hdr => source_formats::bsp::LightingKind::Hdr,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Ldr => "ldr",

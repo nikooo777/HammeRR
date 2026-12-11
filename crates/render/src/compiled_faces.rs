@@ -3,9 +3,7 @@ use std::io;
 use std::sync::Arc;
 
 use glam::{DMat4, DVec3, Vec3};
-use source_formats::bsp::{
-    Bsp, FaceGeometry, LightingKind, RgbExp32, TexData, TexInfo, lump, surf,
-};
+use source_formats::bsp::{Bsp, FaceGeometry, RgbExp32, TexData, TexInfo, lump, surf};
 
 use crate::scene::{Batch, Vertex};
 use crate::{LightingChannel, SceneMesh};
@@ -233,7 +231,7 @@ impl Scene {
         let mut channels = [None, None];
         for channel in [LightingChannel::Ldr, LightingChannel::Hdr] {
             check().map_err(message)?;
-            let kind = kind(channel);
+            let kind = channel.bsp_kind();
             let face_lump = match channel {
                 LightingChannel::Ldr => lump::FACES,
                 LightingChannel::Hdr => lump::FACES_HDR,
@@ -540,13 +538,6 @@ impl Scene {
                     channel.name()
                 )
             })
-    }
-}
-
-fn kind(channel: LightingChannel) -> LightingKind {
-    match channel {
-        LightingChannel::Ldr => LightingKind::Ldr,
-        LightingChannel::Hdr => LightingKind::Hdr,
     }
 }
 

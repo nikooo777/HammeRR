@@ -13,6 +13,7 @@ const MAX_GRAPH_OPERATORS_PER_CATEGORY: usize = 40;
 pub const MAX_PREVIEW_COLLECTIONS: usize = 5;
 const MAX_CHILDREN: usize = 3;
 const MAX_CHILD_DEPTH: usize = 2;
+const MAX_CHILD_DELAY: f32 = 20.0;
 
 #[derive(Debug)]
 pub struct Operator {
@@ -21,11 +22,17 @@ pub struct Operator {
 }
 
 #[derive(Debug)]
+pub struct Child {
+    pub delay: f32,
+    pub program: Program,
+}
+
+#[derive(Debug)]
 pub struct Program {
     pub name: String,
     pub properties: BTreeMap<String, Property>,
     pub functions: BTreeMap<String, Vec<Operator>>,
-    pub children: Vec<Program>,
+    pub children: Vec<Child>,
 }
 
 pub fn program(data: &[u8], name: &str) -> io::Result<Program> {
@@ -48,7 +55,7 @@ pub fn program(data: &[u8], name: &str) -> io::Result<Program> {
         file: &file,
         definitions,
         ancestors: Vec::new(),
-        visited: BTreeSet::new(),
+        collections: 0,
         remaining_bytes: MAX_PROGRAM_BYTES,
         remaining_operations: [MAX_GRAPH_OPERATORS_PER_CATEGORY; FUNCTION_FIELDS.len()],
     }
@@ -59,7 +66,7 @@ struct Preview<'a> {
     file: &'a Decoded,
     definitions: BTreeSet<usize>,
     ancestors: Vec<usize>,
-    visited: BTreeSet<usize>,
+    collections: usize,
     remaining_bytes: usize,
     remaining_operations: [usize; FUNCTION_FIELDS.len()],
 }
@@ -76,15 +83,10 @@ impl Preview<'_> {
         if self.ancestors.contains(&index) {
             return Err(invalid("Particle preview child hierarchy contains a cycle"));
         }
-        if self.visited.contains(&index) {
-            return Err(invalid(
-                "Particle preview child hierarchy reuses a definition",
-            ));
-        }
         if self.ancestors.len() > MAX_CHILD_DEPTH {
             return Err(invalid("Particle preview permits up to two child levels"));
         }
-        if self.visited.len() == MAX_PREVIEW_COLLECTIONS {
+        if self.collections == MAX_PREVIEW_COLLECTIONS {
             return Err(invalid("Particle preview permits up to five collections"));
         }
         if !self.definitions.contains(&index) {
@@ -126,7 +128,7 @@ impl Preview<'_> {
         if !element.references(fields, Field::Constraints)?.is_empty() {
             return Err(invalid("Particle preview excludes constraints"));
         }
-        self.visited.insert(index);
+        self.collections += 1;
 
         let functions = self.build_functions(element)?;
         let omitted = [
@@ -141,14 +143,22 @@ impl Preview<'_> {
         .map(|field| fields[field as usize]);
         charge(
             &mut self.remaining_bytes,
-            size_of::<Program>() + element.name.len(),
+            size_of::<Program>()
+                + (size_of::<Child>() - size_of::<Program>()) * references.len()
+                + element.name.len(),
         )?;
         let properties = properties(element, &file.strings, &omitted, &mut self.remaining_bytes)?;
 
         self.ancestors.push(index);
         let children = references
             .iter()
-            .map(|&reference| self.build(file.preview_child(reference)?))
+            .map(|&reference| {
+                let (child, delay) = file.preview_child(reference)?;
+                Ok(Child {
+                    delay,
+                    program: self.build(child)?,
+                })
+            })
             .collect::<io::Result<Vec<_>>>();
         self.ancestors.pop();
 
@@ -230,21 +240,29 @@ impl Decoded {
         Ok(())
     }
 
-    fn preview_child(&self, reference: Option<usize>) -> io::Result<usize> {
+    fn preview_child(&self, reference: Option<usize>) -> io::Result<(usize, f32)> {
         let (descriptor_index, child) = self.child_definition(reference)?;
         self.check_preview_identity(descriptor_index)?;
         let descriptor = &self.elements[descriptor_index];
-        let fields = match descriptor.field(&self.fields, Field::Delay) {
-            None => 1,
-            Some(Attribute::Value(Property::Float(delay))) if *delay == 0.0 => 2,
-            _ => return Err(invalid("Particle preview child requires zero delay")),
+        let (fields, delay) = match descriptor.field(&self.fields, Field::Delay) {
+            None => (1, 0.0),
+            Some(Attribute::Value(Property::Float(delay)))
+                if (0.0..=MAX_CHILD_DELAY).contains(delay) =>
+            {
+                (2, *delay)
+            }
+            _ => {
+                return Err(invalid(
+                    "Particle preview child delay must be finite and within 0–20 seconds",
+                ));
+            }
         };
         if descriptor.attributes.len() != fields {
             return Err(invalid(
                 "Particle preview child has unsupported descriptor attributes",
             ));
         }
-        Ok(child)
+        Ok((child, delay))
     }
 }
 

@@ -169,6 +169,7 @@ impl Kind {
             ember_alpha_oscillation: false,
             splash: Some(initializers.profile),
             spread: None,
+            dust: None,
         })
     }
 }
@@ -306,7 +307,7 @@ impl Splash {
         step_start: f32,
     ) {
         let source = state.poses.source;
-        let pose = source.at_birth(born, step_start, state.time);
+        let pose = source.at_birth(born, [step_start, state.time], state.scene_step);
         let displacement = pose.position - source.position;
         let random = &mut state.random;
         let color = simulation.sample_color(random, state.poses.tint.rgb());
@@ -376,6 +377,7 @@ impl Splash {
                 rotation,
                 yaw,
                 color,
+                sequence: 0,
             },
             previous_offset: (displacement + Vec3::from_array(previous_offset)).to_array(),
             born,

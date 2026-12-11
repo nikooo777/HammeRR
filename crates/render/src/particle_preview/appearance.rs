@@ -1,7 +1,7 @@
 use source_formats::gamefs::{AssetOrigin, GameFs, asset_relative};
 use source_formats::keyvalues;
 use source_formats::vmt::{Material, texture_path};
-use source_formats::vtf::{ImageFormat, ParticleSheet, Vtf};
+use source_formats::vtf::{ImageFormat, ParticleSheet, ParticleStaticAtlas, Vtf};
 
 use crate::icons::Blend;
 use crate::materials::{MaterialInfo, validate_static_color_texture};
@@ -23,6 +23,8 @@ const VTF_NORMAL: u32 = 0x0080;
 const VTF_NOLOD: u32 = 0x0200;
 const VTF_EIGHT_BIT_ALPHA: u32 = 0x2000;
 pub(super) const VERTICAL_SEQUENCE_FRAMES: u8 = 16;
+pub(super) const DUST_FADE_START: f32 = 0.4;
+pub(super) const DUST_FADE_END: f32 = 0.65;
 const DIRECT_MATERIAL_REQUIRED: &str =
     "Requires one direct UnlitGeneric, SpriteCard or Refract block";
 
@@ -33,6 +35,7 @@ pub(super) enum CardKind {
     Ember,
     VerticalSplash,
     Droplet,
+    Dust,
 }
 
 #[derive(Clone, Copy)]
@@ -54,6 +57,7 @@ struct SpriteCardProfile<'a> {
 pub(crate) struct SpriteCard {
     pub(super) kind: CardKind,
     pub(crate) sheet: Option<ParticleSheet>,
+    pub(super) static_atlas: Option<ParticleStaticAtlas>,
     pub(crate) add_self: f32,
     pub(crate) overbright: f32,
 }
@@ -196,7 +200,13 @@ fn parse_material(
         let value = node
             .as_str()
             .ok_or("Particle material parameters must be scalar")?;
-        let supported = match profile.map(|profile| profile.texture.kind) {
+        let kind = profile.map(|profile| profile.texture.kind);
+        let key = if kind == Some(CardKind::Dust) && key == "!lowfill?$depthblend" {
+            "$depthblend".to_owned()
+        } else {
+            key
+        };
+        let supported = match kind {
             Some(CardKind::MediumFire | CardKind::SmallFire) => matches!(
                 key.as_str(),
                 "$addself" | "$overbrightfactor" | "$depthblend"
@@ -209,6 +219,18 @@ fn parse_material(
                 key.as_str(),
                 "$blendframes" | "$maxsize" | "$startfadesize" | "$endfadesize" | "$depthblend"
             ),
+            Some(CardKind::Dust) => match key.as_str() {
+                "$startfadesize" | "$endfadesize" => true,
+                "lowfill?$blendframes" | "lowfill?$depthblend" => value == "0",
+                "lowfill?$minfadesize" | "lowfill?$maxfadesize" => value
+                    .parse::<f32>()
+                    .is_ok_and(|value| (0.0..=20.0).contains(&value)),
+                _ => {
+                    value == "1"
+                        && (REQUIRED_FLAGS.contains(&key.as_str())
+                            || matches!(key.as_str(), "$nocull" | "$depthblend"))
+                }
+            },
             None if refractive => {
                 key == "$refractamount"
                     || value == "1"
@@ -342,6 +364,7 @@ impl<'a> SpriteCardProfile<'a> {
                 (CardKind::Droplet, []) => {
                     ([128, 128], VTF_SRGB | VTF_EIGHT_BIT_ALPHA, 0, 0.0, 1.0)
                 }
+                (CardKind::Dust, [_, ..]) => ([1024, 256], VTF_EIGHT_BIT_ALPHA, 1, 0.0, 1.0),
                 _ => return Err("Unsupported SpriteCard sequence selection".into()),
             };
         Ok(Self {
@@ -385,6 +408,16 @@ impl<'a> SpriteCardProfile<'a> {
                     return Err("Vertical splash SpriteCard needs no frame blending, the native splash size limits and depth blending".into());
                 }
             }
+            CardKind::Dust => {
+                if REQUIRED_FLAGS.iter().any(|key| material.get(key).is_none())
+                    || material.get("$nocull") != Some("1")
+                    || material.get("$depthblend") != Some("1")
+                    || factor("$startfadesize") != Some(DUST_FADE_START)
+                    || factor("$endfadesize") != Some(DUST_FADE_END)
+                {
+                    return Err("Dust SpriteCard needs vertex color and alpha, translucent two-sided drawing, native near-fade sizes and depth blending".into());
+                }
+            }
             CardKind::MediumFire | CardKind::SmallFire => {
                 if factor("$addself") != Some(self.add_self)
                     || factor("$overbrightfactor") != Some(self.overbright)
@@ -415,22 +448,34 @@ impl<'a> SpriteCardProfile<'a> {
                 "SpriteCard requires a {width}×{height} {encoding} texture with eight-bit alpha and repeat sampling"
             ));
         }
-        let sheet = if self.frames != 0 {
-            Some(
-                texture
-                    .particle_sheet(self.texture.sequences, self.frames)
-                    .map_err(|error| error.to_string())?
-                    .ok_or("SpriteCard requires a VTF particle sheet")?,
-            )
-        } else {
-            if texture.has_particle_sheet() {
+        let (sheet, static_atlas) = match self.texture.kind {
+            CardKind::Dust => (
+                None,
+                Some(
+                    texture
+                        .particle_static_atlas(self.texture.sequences)
+                        .map_err(|error| error.to_string())?
+                        .ok_or("Dust SpriteCard requires a VTF particle sheet")?,
+                ),
+            ),
+            _ if self.frames != 0 => (
+                Some(
+                    texture
+                        .particle_sheet(self.texture.sequences, self.frames)
+                        .map_err(|error| error.to_string())?
+                        .ok_or("SpriteCard requires a VTF particle sheet")?,
+                ),
+                None,
+            ),
+            _ if texture.has_particle_sheet() => {
                 return Err("Static SpriteCard requires a VTF without a particle sheet".into());
             }
-            None
+            _ => (None, None),
         };
         Ok(SpriteCard {
             kind: self.texture.kind,
             sheet,
+            static_atlas,
             add_self: self.add_self,
             overbright: self.overbright,
         })

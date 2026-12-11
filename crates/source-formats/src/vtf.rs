@@ -4,7 +4,9 @@ use std::ops::Range;
 
 mod particle_sheet;
 
-pub use particle_sheet::{PARTICLE_SHEET_SAMPLE_COUNT, ParticleSheet, SheetFramePair};
+pub use particle_sheet::{
+    PARTICLE_SHEET_SAMPLE_COUNT, ParticleSheet, ParticleStaticAtlas, SheetFramePair,
+};
 
 const SIGNATURE: &[u8; 4] = b"VTF\0";
 const FLAG_ENVMAP: u32 = 0x4000;

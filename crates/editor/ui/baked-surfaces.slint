@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { Button, CheckBox, ComboBox, ScrollView, Slider, StandardTableView } from "widgets.slint";
+import { Segmented } from "kit.slint";
 
 export component BakedSurfacesWindow inherits Window {
     default-font-size: Theme.font;
@@ -33,6 +34,8 @@ export component BakedSurfacesWindow inherits Window {
     in-out property <float> style-gain;
     in-out property <bool> compiled-static-props;
     in-out property <bool> compiled-particle-lighting;
+    in-out property <bool> particle-lighting-only;
+    property <bool> only-particles: compiled-particle-lighting && particle-lighting-only;
     in-out property <int> draw-lod;
     in-out property <int> record-index;
     callback prepare-surfaces();
@@ -67,14 +70,21 @@ export component BakedSurfacesWindow inherits Window {
             if root.summary != "": Text { text: root.summary; wrap: word-wrap; }
             HorizontalLayout {
                 spacing: 8px;
-                CheckBox { text: "Compiled static props"; checked <=> root.compiled-static-props; enabled: !root.worker-active; }
+                CheckBox { text: "Compiled static props"; checked <=> root.compiled-static-props; enabled: !root.worker-active && !root.only-particles; }
                 Text { text: "Draw LOD"; vertical-alignment: center; }
-                ComboBox { model: ["0", "1", "2", "3", "4", "5", "6", "7"]; current-index <=> root.draw-lod; enabled: !root.worker-active && root.compiled-static-props; }
+                ComboBox { model: ["0", "1", "2", "3", "4", "5", "6", "7"]; current-index <=> root.draw-lod; enabled: !root.worker-active && root.compiled-static-props && !root.only-particles; }
                 Text { text: "Changing these options requires Prepare."; wrap: word-wrap; color: Theme.text-muted; horizontal-stretch: 1; }
             }
             HorizontalLayout {
                 spacing: Theme.space;
                 CheckBox { text: "Compiled particle lighting"; checked <=> root.compiled-particle-lighting; enabled: !root.worker-active; }
+                if root.compiled-particle-lighting: Segmented {
+                    options: ["With baked surfaces", "Particles only"];
+                    current: root.particle-lighting-only ? 1 : 0;
+                    label: "particle lighting preview layer";
+                    enabled: !root.worker-active;
+                    activated(index) => { root.particle-lighting-only = index == 1; }
+                }
                 Rectangle { horizontal-stretch: 1; }
             }
             HorizontalLayout {

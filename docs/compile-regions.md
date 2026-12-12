@@ -65,8 +65,8 @@ Keep each cut rectangular. Align cuts across joined terrain.
 
 - Cut a rectangular floor, ceiling or wall along either axis of its base.
   Use the top and bottom of the box to cut a wall to height.
-- To cut a rectangle on an isolated ramp, use a rectangular base in
-  the top view. Keep all offsets vertical. Include the full height.
+- For ramps, use a rectangular base in the top view.
+  Keep all offsets vertical. Include the full height.
 - One boundary can cut an isolated skewed quad if all offsets stay
   parallel to the cut plane.
 
@@ -96,10 +96,11 @@ set of cuts can produce up to 128 patches. Inexact cuts stop the build.
 If **Fragments** needs too many patches, move the boundaries to grid lines
 or keep a smaller area.
 
-For connected terrain, put the bases in the same axis-aligned plane.
-Use integer corners. Join complete edges or corners.
-If one grid window needs **Cells**, all connected cuts use **Cells**
-and need equal powers.
+For connected cuts, use the same view for each rectangle.
+Match the corners exactly. You can join two small edges to one long edge.
+The brushes can have different powers. If one grid window needs **Cells**,
+all connected cuts use **Cells**. The build checks the seam at each
+level of detail.
 
 A single cut can keep one whole neighbor along the complete opposite edge.
 **Grid** accepts power 3 or 4. A short power-4 quarter needs a flat power-4

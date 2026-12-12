@@ -1844,6 +1844,7 @@ fn build(
             .ok_or("Detail generation source owner is missing")?,
         &map,
         &models,
+        &prepared.terrain_side_aliases,
         &mut bsp,
         &mut output.report,
         control,

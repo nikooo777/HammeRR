@@ -22,25 +22,31 @@ Use **Preview clear** to remove stored bounds entirely.
 
 ## Include terrain and liquids
 
-Keep full terrain parents and structural-world water or slime inside the region.
-Up to four world displacements can each cross one lateral boundary.
-Place each boundary at the exact grid midpoint for power 3, or the exact
-midpoint or quarter line for power 4. Use an axis-aligned rectangular XY
-footprint and vertical offsets. An isolated base can slope along the boundary.
-Fractional coordinates must pass the native grid check. For a connected strip,
-use horizontal bases with integer corners and a complete shared edge across
-the same plane. A strip with both powers uses the midpoint. Leave clearance
-from other visible terrain bases, including terrain outside the build region.
+1. Keep each water or slime volume fully inside the box. Use structural world brushes.
+2. For terrain cuts, use up to four world or `func_detail` brushes. Each must
+   have one power-2, 3 or 4 displacement, a rectangular XY base and vertical
+   offsets. Keep the cage and grid between the top and bottom of the box.
+3. Place the sides of the box at coordinates the BSP can store exactly.
+   The build selects the cut from the boundary positions.
 
-Each isolated horizontal cut can keep one whole power-3 or power-4 world
-neighbor inside the region along its complete far retained edge. For a short
-power-4 quarter, use a flat power-4 neighbor. The build divides that neighbor
-into four exact patches in its private copy and keeps the whole surface.
-Both bases need integer corners and clearance from other terrain. Detail props
-scatter on the retained pieces.
+| Boundary | Cut in the build copy |
+| --- | --- |
+| One midpoint at power 3 or 4, or one quarter line at power 4 | **Grid** keeps the original sample spacing. |
+| Another interior grid line | **Cells** makes one power-2 patch for each retained cell. A connected cut can produce up to 128 patches. |
+| Between grid lines, a single band over 128 cells, or multiple sides | **Flat** requires one planar sheet with exact geometry, paint, texture mapping and triangle fields. Keep multiple-side cuts isolated. |
 
-Cuts require a map without expanded instances or affected overlay and
-manual cubemap side bindings. Other terrain crossings report a build error.
+An isolated base can slope along the cut. For a connected strip, use horizontal
+bases with integer corners. Cut complete shared edges with one plane and one
+mode. **Cells** also requires equal powers.
+
+A single cut can keep one whole neighbor along the complete opposite edge.
+**Grid** accepts power 3 or 4. A short power-4 quarter needs a flat power-4
+neighbor. **Cells** divides a matching power-2 or power-3 neighbor into cells.
+**Flat** accepts powers 2–4. Each join must pass the native edge checks.
+
+Leave clearance from other visible terrain, including omitted terrain.
+Expanded instances and affected overlay or cubemap bindings prevent cuts.
+If a cut fails, include the complete terrain or disable the region.
 
 ## Include overlays and visibility helpers
 

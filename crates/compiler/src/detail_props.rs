@@ -8,6 +8,7 @@ use source_formats::vmf::{Entity, Vmf};
 use crate::{
     Control, Diagnostic, Report,
     asset_sources::BuildMaterialSources,
+    cordons::TerrainSideAliases,
     emit,
     map::{MAX_COMPILE_COORD, Map},
     static_props,
@@ -357,6 +358,7 @@ pub(crate) fn bake(
     sources: &BuildMaterialSources,
     map: &Map,
     models: &[emit::Model],
+    terrain_side_aliases: &[TerrainSideAliases],
     bsp: &mut Bsp,
     report: &mut Report,
     control: &Control,
@@ -446,6 +448,7 @@ pub(crate) fn bake(
         vmf,
         map,
         models,
+        terrain_side_aliases,
         &mut builder,
         generated_tint,
         report,

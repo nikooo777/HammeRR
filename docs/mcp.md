@@ -2406,6 +2406,12 @@ See [Color correction](color-correction.md) for target and resource limits.
 4. Poll `get_compile_status`.
 5. Inspect diagnostics before calling `launch_game`.
 
+For a [partial build](compile-regions.md), call `get_compile_region`.
+Pass its `snapshot` with `enabled:true`, `mins` and `maxs` to
+`preview_compile_region`. Pass the returned token to `apply_compile_region`.
+The next build cuts eligible world and `func_detail` terrain in a private
+copy. Read `policy` for the Grid, Cells and Flat requirements.
+
 For a [radar overview](compile-and-play.md#radar-overview), set
 `radar_overview:"auto"` or a whole-number Z as a string, such as `"160"`.
 Use `"off"` to disable it. The setting is part of build recipes and content

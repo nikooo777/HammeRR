@@ -2,13 +2,127 @@ use std::collections::BTreeMap;
 
 use glam::{DVec2, DVec3};
 
-use super::{Budget, Builder, DENSITY_AREA, Definition, Random, place, selected_model};
-use crate::{Control, faces::Face, map::Map};
+use super::{Budget, Builder, Definition, Random, place, selected_model};
+use crate::{Control, cordons::TerrainSideAliases, faces::Face, map::Terrain};
 
 const BASE_EPSILON: f64 = 0.02;
 const WEIGHT_EPSILON: f64 = 1e-9;
 const AREA_REL_EPSILON: f64 = 1e-8;
 const ALPHA_RANGE: f64 = 255.0;
+const ALLOCATION_SEED: u32 = 0x85eb_ca6b;
+
+pub(super) struct Scatter<'a> {
+    terrains: &'a [Terrain],
+    source_sides: BTreeMap<u32, u32>,
+    pending: BTreeMap<u32, Vec<&'a Terrain>>,
+    allocated: BTreeMap<u32, usize>,
+}
+
+impl<'a> Scatter<'a> {
+    pub(super) fn new(
+        terrains: &'a [Terrain],
+        aliases: &[TerrainSideAliases],
+        control: &Control,
+    ) -> Result<Self, String> {
+        let mut scatter = Self {
+            terrains,
+            source_sides: BTreeMap::new(),
+            pending: BTreeMap::new(),
+            allocated: BTreeMap::new(),
+        };
+        if aliases.is_empty() {
+            return Ok(scatter);
+        }
+        let by_side: BTreeMap<_, _> = terrains
+            .iter()
+            .map(|terrain| (terrain.side, terrain))
+            .collect();
+        for group in aliases {
+            if group.piece_sides.is_empty() {
+                continue;
+            }
+            let source = group.original_side;
+            let mut pieces = Vec::with_capacity(group.piece_sides.len() + 1);
+            for side in std::iter::once(source).chain(group.piece_sides.iter().copied()) {
+                control.checkpoint()?;
+                let piece = by_side.get(&side).copied().ok_or_else(|| {
+                    format!("Regional terrain detail side:{source} is missing retained side:{side}")
+                })?;
+                if scatter.source_sides.insert(side, source).is_some() {
+                    return Err(format!(
+                        "Regional terrain detail side:{side} has multiple aliases"
+                    ));
+                }
+                pieces.push(piece);
+            }
+            scatter.pending.insert(source, pieces);
+        }
+        Ok(scatter)
+    }
+
+    fn samples(
+        &mut self,
+        side: u32,
+        area: f64,
+        definition: &Definition,
+        budget: &mut Budget,
+        control: &Control,
+    ) -> Result<usize, String> {
+        let Some(&source) = self.source_sides.get(&side) else {
+            return definition.samples(area, budget);
+        };
+        if let Some(pieces) = self.pending.remove(&source) {
+            self.apportion(&pieces, definition, budget, control)?;
+        }
+        self.allocated.remove(&side).ok_or_else(|| {
+            format!("Regional terrain detail allocation is missing or repeated for side:{side}")
+        })
+    }
+
+    fn apportion(
+        &mut self,
+        pieces: &[&Terrain],
+        definition: &Definition,
+        budget: &mut Budget,
+        control: &Control,
+    ) -> Result<(), String> {
+        let mut area = 0.0;
+        let mut roundoff = 0.0;
+        let mut cumulative = Vec::with_capacity(pieces.len());
+        for &piece in pieces {
+            control.checkpoint()?;
+            let corrected = Base::for_terrain(piece)?.area - roundoff;
+            let next = area + corrected;
+            roundoff = (next - area) - corrected;
+            area = next;
+            cumulative.push(area);
+        }
+        if !area.is_finite() || area <= 0.0 {
+            return Err(
+                "Regional terrain detail allocation requires positive retained area".into(),
+            );
+        }
+        let total = definition.samples(area, budget)?;
+        let original = pieces[0];
+        let phase = Random::for_side(original.side ^ ALLOCATION_SEED, &original.base).unit();
+        let mut allocated = 0;
+        // A shared offset on cumulative area preserves the authored side's integer quota.
+        for (piece, prefix) in pieces.iter().zip(cumulative) {
+            let next = (prefix / area * total as f64 + phase).floor() as usize;
+            let count = next
+                .checked_sub(allocated)
+                .ok_or("Regional terrain detail allocation lost cumulative area")?;
+            self.allocated.insert(piece.side, count);
+            allocated = next;
+        }
+        if allocated != total {
+            return Err(
+                "Regional terrain detail allocation changed the source sample total".into(),
+            );
+        }
+        Ok(())
+    }
+}
 
 struct Base {
     area: f64,
@@ -21,6 +135,13 @@ struct Chart {
 }
 
 impl Base {
+    fn for_terrain(terrain: &Terrain) -> Result<Self, String> {
+        Self::new(
+            terrain.base.map(crate::emit::stored_vertex),
+            DVec3::from_array(terrain.info.start.map(f64::from)),
+        )
+    }
+
     fn new(base: [DVec3; 4], start: DVec3) -> Result<Self, String> {
         if base.iter().any(|point| !point.is_finite()) || !start.is_finite() {
             return Err("Terrain detail base chart must be finite".into());
@@ -340,7 +461,7 @@ impl Surface {
 }
 
 pub(super) fn emit(
-    map: &Map,
+    scatter: &mut Scatter<'_>,
     face: &Face,
     index: usize,
     definition: &Definition,
@@ -348,14 +469,11 @@ pub(super) fn emit(
     budget: &mut Budget,
     control: &Control,
 ) -> Result<(), String> {
-    let terrain = map
-        .terrains
+    let terrains = scatter.terrains;
+    let terrain = terrains
         .get(index)
         .ok_or("Terrain detail face has no compiled surface")?;
-    let base = Base::new(
-        terrain.base.map(crate::emit::stored_vertex),
-        DVec3::from_array(terrain.info.start.map(f64::from)),
-    )?;
+    let base = Base::for_terrain(terrain)?;
     if definition
         .groups
         .iter()
@@ -363,7 +481,7 @@ pub(super) fn emit(
     {
         return Ok(());
     }
-    let count = budget.samples((base.area * definition.density / DENSITY_AREA).floor())?;
+    let count = scatter.samples(terrain.side, base.area, definition, budget, control)?;
     if count == 0 {
         return Ok(());
     }

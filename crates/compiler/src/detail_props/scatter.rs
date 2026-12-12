@@ -7,7 +7,9 @@ use source_formats::keyvalues::{self, Node};
 use source_formats::vmf::Vmf;
 
 use super::{Builder, Tint, checked_orientation, sprites, tint};
-use crate::{Control, Diagnostic, Report, emit, faces::Face, map::Map};
+use crate::{
+    Control, Diagnostic, Report, cordons::TerrainSideAliases, emit, faces::Face, map::Map,
+};
 
 mod terrain;
 
@@ -54,6 +56,10 @@ struct Definition {
 }
 
 impl Definition {
+    fn samples(&self, area: f64, budget: &mut Budget) -> Result<usize, String> {
+        budget.samples((area * self.density / DENSITY_AREA).floor())
+    }
+
     fn flat_models(&self) -> Result<&[Model], String> {
         self.groups
             .last()
@@ -311,19 +317,23 @@ struct Random {
 
 impl Random {
     fn face(face: &Face) -> Result<Self, String> {
-        let mut seed = *face
+        let side = *face
             .source_sides
             .first()
             .ok_or("Material detail scattering requires an authored face ID")?;
-        for point in &face.winding.0 {
+        Ok(Self::for_side(side, &face.winding.0))
+    }
+
+    fn for_side(mut seed: u32, points: &[DVec3]) -> Self {
+        for point in points {
             for value in crate::emit::stored_vertex(*point).as_vec3().to_array() {
                 seed = seed.rotate_left(5) ^ value.to_bits();
             }
         }
-        Ok(Self {
+        Self {
             state: seed,
             scale_state: seed.rotate_left(16) ^ SPRITE_SCALE_SEED,
-        })
+        }
     }
 
     fn unit(&mut self) -> f64 {
@@ -423,12 +433,21 @@ fn emit_face(
     map: &Map,
     face: &Face,
     definition: &Definition,
+    terrain_scatter: &mut terrain::Scatter<'_>,
     builder: &mut Builder,
     budget: &mut Budget,
     control: &Control,
 ) -> Result<(), String> {
     if let Some(index) = face.displacement {
-        return terrain::emit(map, face, index, definition, builder, budget, control);
+        return terrain::emit(
+            terrain_scatter,
+            face,
+            index,
+            definition,
+            builder,
+            budget,
+            control,
+        );
     }
     let material = map
         .materials
@@ -459,8 +478,7 @@ fn emit_face(
         let e1 = triangle[0] - first;
         let e2 = triangle[1] - first;
         let area = e1.cross(e2).length() * 0.5;
-        let count = (area * definition.density / DENSITY_AREA).floor();
-        let count = budget.samples(count)?;
+        let count = definition.samples(area, budget)?;
         for _ in 0..count {
             control.checkpoint()?;
             let mut u = random.unit();
@@ -530,10 +548,12 @@ fn dictionary(vmf: &Vmf, builder: &Builder) -> Result<Vec<Node>, String> {
         .map_err(|error| format!("Detail dictionary {path}: {error}"))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn bake(
     vmf: &Vmf,
     map: &Map,
     models: &[emit::Model],
+    terrain_side_aliases: &[TerrainSideAliases],
     builder: &mut Builder,
     lighting_tint: Tint,
     report: &mut Report,
@@ -560,6 +580,7 @@ pub(super) fn bake(
     };
     let mut definitions = BTreeMap::new();
     let mut budget = Budget::default();
+    let mut terrain_scatter = terrain::Scatter::new(&map.terrains, terrain_side_aliases, control)?;
     let mut empty_reported = BTreeSet::new();
     for model in models {
         for face in &model.faces {
@@ -598,7 +619,15 @@ pub(super) fn bake(
                         format!("Material %detailtype {name} selects an empty group for flat-face alpha 1; this type emits no detail models on flat faces"),
                         None, None));
                 }
-                emit_face(map, face, &definitions[name], builder, &mut budget, control)
+                emit_face(
+                    map,
+                    face,
+                    definition,
+                    &mut terrain_scatter,
+                    builder,
+                    &mut budget,
+                    control,
+                )
             })();
             if let Err(message) = result {
                 control.checkpoint()?;

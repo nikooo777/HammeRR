@@ -38,8 +38,10 @@ example, `0.5 -0.5 20 40` places the lower edge 20 units above the origin.
 Paint terrain alpha with **Edit terrain… → Paint blend** or **Fill blend**.
 The material's detail dictionary groups determine how that alpha affects generated choices.
 Geometry, source materials and authored blend rows remain unchanged by compilation.
-For an admitted [compile-region terrain cut](compile-regions.md#include-terrain-and-liquids),
-the same scatter operation uses the retained terrain.
+For a [compile-region cut](compile-regions.md#include-terrain-and-liquids),
+the compiler calculates the candidate count from the retained base area of
+each source side. It then distributes the candidates across the pieces.
+Slope, paint and model choices still determine which candidates appear.
 
 ## Generated lighting tint
 

@@ -1,6 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::io;
 
+use glam::DVec3;
+use map_core::{
+    Document,
+    clip::{MAX_TERRAIN_SOURCES, TerrainTexture},
+    surface::{self, FaceId},
+};
 use source_formats::gamefs::{GameFs, asset_relative};
 use source_formats::vmt::{self, Material};
 use source_formats::vtf::{ImageFormat, Vtf};
@@ -32,69 +38,83 @@ const DETAIL_PARAMETERS: [&str; 4] = [
     "$detailblendmode",
 ];
 
-#[derive(Debug, Clone)]
-pub struct FlatTerrainMaterialCapture {
-    pub dimensions: BTreeMap<String, [u32; 2]>,
-    pub detail_scales: BTreeMap<String, f32>,
-    pub secondary_surfaces: BTreeSet<String>,
-    pub sources: AssetSourceGuard,
+#[derive(Debug, Clone, Copy)]
+pub struct FlatTerrainMaterial {
+    pub mapping_size: [u32; 2],
+    pub detail_scale: Option<f32>,
+    pub has_secondary_surface: bool,
 }
 
-/// Captures static LightmappedGeneric or WorldVertexTransition mapping dimensions and asset guards.
-/// Names are case-insensitive relative references without prefixes or extensions.
-/// Uses geometry-material and metric-texture read limits without retaining payloads.
-/// Detail scales require a separate exact scaled-UV check on every native sample.
-pub fn capture_flat_terrain_materials<'a>(
+#[derive(Debug, Clone)]
+pub struct FlatTerrainMappings {
+    pub textures: BTreeMap<FaceId, TerrainTexture>,
+    pub materials: BTreeMap<String, FlatTerrainMaterial>,
+}
+
+pub fn capture_flat_terrain_materials(
     game: &GameFs,
-    names: impl IntoIterator<Item = &'a str>,
+    document: &Document,
+    faces: &[FaceId],
     control: &Control,
-) -> Result<FlatTerrainMaterialCapture, String> {
+) -> Result<(FlatTerrainMappings, AssetSourceGuard), String> {
     let sources = BuildMaterialSources::without_retained_payloads();
     let mut materials =
         Materials::with_build_sources(game, Requirements::GeometrySemantics, &sources);
-    let mut dimensions = BTreeMap::new();
-    let mut detail_scales = BTreeMap::new();
-    let mut secondary_surfaces = BTreeSet::new();
-    for (index, name) in names.into_iter().enumerate() {
-        control.checkpoint()?;
-        if index >= map_core::clip::MAX_TERRAIN_SOURCES {
-            return Err(format!(
-                "Flat terrain material capture exceeds {} selected names",
-                map_core::clip::MAX_TERRAIN_SOURCES
-            ));
-        }
-        let name = name.trim().to_ascii_lowercase();
-        if name.is_empty() || name.len() > MAX_PATH_BYTES {
-            return Err(format!(
-                "Flat terrain material names require 1..={MAX_PATH_BYTES} bytes"
-            ));
-        }
-        checked_reference(&name, ".vmt")?;
-        if dimensions.contains_key(&name) {
-            continue;
-        }
-        let (size, detail_scale, secondary_surface) =
-            capture_material(&mut materials, &name, control)?;
-        if let Some(scale) = detail_scale {
-            detail_scales.insert(name.clone(), scale);
-        }
-        if secondary_surface {
-            secondary_surfaces.insert(name.clone());
-        }
-        dimensions.insert(name, size);
-    }
-    if dimensions.is_empty() {
-        return Err("Flat terrain material capture requires a selected material".into());
-    }
-    let sources = sources
+    let mappings = materials.terrain_mappings(document, faces, control)?;
+    let guard = sources
         .source_guard(game, control)
         .map_err(|error| format!("Flat terrain material sources changed: {error}"))?;
-    Ok(FlatTerrainMaterialCapture {
-        dimensions,
-        detail_scales,
-        secondary_surfaces,
-        sources,
-    })
+    Ok((mappings, guard))
+}
+
+impl Materials<'_> {
+    pub(crate) fn terrain_mappings(
+        &mut self,
+        document: &Document,
+        faces: &[FaceId],
+        control: &Control,
+    ) -> Result<FlatTerrainMappings, String> {
+        if !(1..=MAX_TERRAIN_SOURCES).contains(&faces.len()) {
+            return Err(format!(
+                "Flat terrain material capture requires 1..={MAX_TERRAIN_SOURCES} source faces"
+            ));
+        }
+        let mut materials = BTreeMap::new();
+        let mut textures = BTreeMap::new();
+        for &face in faces {
+            control.checkpoint()?;
+            let side =
+                surface::side(document, face).ok_or("Retiled terrain source face is missing")?;
+            let name = side.material.trim().to_ascii_lowercase();
+            if name.is_empty() || name.len() > MAX_PATH_BYTES {
+                return Err(format!(
+                    "Flat terrain material names require 1..={MAX_PATH_BYTES} bytes"
+                ));
+            }
+            let material = match materials.entry(name) {
+                Entry::Occupied(entry) => *entry.get(),
+                Entry::Vacant(entry) => {
+                    checked_reference(entry.key(), ".vmt")?;
+                    let material = capture_material(self, entry.key(), control)?;
+                    *entry.insert(material)
+                }
+            };
+            let [texture_vecs, _] = crate::map::native_side_projections(side, DVec3::ZERO)?;
+            textures.insert(
+                face,
+                TerrainTexture {
+                    texture_vecs,
+                    mapping_size: material.mapping_size,
+                    detail_scale: material.detail_scale,
+                    has_secondary_surface: material.has_secondary_surface,
+                },
+            );
+        }
+        Ok(FlatTerrainMappings {
+            textures,
+            materials,
+        })
+    }
 }
 
 fn checked_path(path: &str) -> Result<(), String> {
@@ -141,7 +161,7 @@ fn capture_material(
     materials: &mut Materials<'_>,
     name: &str,
     control: &Control,
-) -> Result<([u32; 2], Option<f32>, bool), String> {
+) -> Result<FlatTerrainMaterial, String> {
     let path = vmt::material_path(name);
     checked_path(&path)?;
     let material = Material::load_with_reader(&path, &mut |path| {
@@ -217,7 +237,11 @@ fn capture_material(
             ));
         }
     };
-    Ok((dimensions, detail_scale, secondary_surface))
+    Ok(FlatTerrainMaterial {
+        mapping_size: dimensions,
+        detail_scale,
+        has_secondary_surface: secondary_surface,
+    })
 }
 
 fn secondary_surface(material: &Material) -> Result<bool, String> {

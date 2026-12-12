@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use glam::{DVec3, Vec3};
 use map_core::{
     BrushGeometry, Document, Face, ObjectId, Plane,
-    clip::{self, Keep},
+    clip::{self, Keep, TerrainMode},
     compile_region::Bounds,
     displacement::{native, neighbors},
     surface::FaceId,
@@ -14,9 +14,9 @@ use source_formats::{
     vmf::{DispInfo, Entity, Solid, Vmf},
 };
 
-use crate::Control;
+use crate::{Control, materials::Materials};
 
-use super::{MAX_SIDES_PER_BRUSH, SHELL_MATERIAL, TerrainSideAliases};
+use super::{MAX_SIDES_PER_BRUSH, SHELL_MATERIAL, Selection, TerrainSideAliases};
 
 const MAX_BASE_WORK: usize = 16_000_000;
 
@@ -25,9 +25,14 @@ pub(super) struct Cut<'a> {
     face: FaceId,
     base_bounds: [Vec3; 2],
     base_extents: [DVec3; 2],
-    plane: Plane,
+    steps: Vec<Step>,
     source_power: u32,
     layout: Layout,
+}
+
+struct Step {
+    plane: Plane,
+    bounds: Bounds,
 }
 
 pub(super) struct Pieces {
@@ -46,32 +51,80 @@ struct WholeNeighbor<'a> {
     solid: &'a Solid,
     face: FaceId,
     base_bounds: [Vec3; 2],
-    partition: bool,
+    partition: Option<Layout>,
 }
 
-struct ExpectedPieces<'a> {
+struct ExpectedPieces {
     face: FaceId,
     base_bounds: [Vec3; 2],
     power: u32,
-    layout: &'a Layout,
+    layout: Layout,
     partitioned: bool,
     links: usize,
     uncut: usize,
 }
 
-struct Layout {
-    power_two: usize,
-    power_three: usize,
+#[derive(Clone, Copy)]
+enum Layout {
+    Grid {
+        power_two: usize,
+        power_three: usize,
+    },
+    Cells(usize),
+    Flat,
 }
 
 impl Layout {
-    fn matches(&self, cut: &clip::TerrainCut) -> bool {
-        cut.faces.len() == self.power_two + self.power_three
+    fn band(power: u32, retained: usize) -> Self {
+        match (power, retained) {
+            (3, 4) => Self::Grid {
+                power_two: 2,
+                power_three: 0,
+            },
+            (4, 8) => Self::Grid {
+                power_two: 0,
+                power_three: 2,
+            },
+            (4, 4) => Self::Grid {
+                power_two: 4,
+                power_three: 0,
+            },
+            (4, 12) => Self::Grid {
+                power_two: 4,
+                power_three: 2,
+            },
+            _ if retained << power <= clip::MAX_TERRAIN_PATCHES => Self::Cells(retained << power),
+            _ => Self::Flat,
+        }
+    }
+
+    fn mode(self) -> TerrainMode {
+        match self {
+            Self::Grid { .. } => TerrainMode::Grid,
+            Self::Cells(_) => TerrainMode::Cells,
+            Self::Flat => TerrainMode::Flat,
+        }
+    }
+
+    fn counts(self) -> (usize, usize) {
+        match self {
+            Self::Grid {
+                power_two,
+                power_three,
+            } => (power_two, power_three),
+            Self::Cells(count) => (count, 0),
+            Self::Flat => (1, 0),
+        }
+    }
+
+    fn matches(self, cut: &clip::TerrainCut) -> bool {
+        let (two, three) = self.counts();
+        cut.faces.len() == two + three
             && cut.face_powers.len() == cut.faces.len()
-            && cut.face_powers.iter().filter(|&&power| power == 2).count() == self.power_two
-            && cut.face_powers.iter().filter(|&&power| power == 3).count() == self.power_three
-            && cut.vertices == self.power_two * 25 + self.power_three * 81
-            && cut.triangles == self.power_two * 32 + self.power_three * 128
+            && cut.face_powers.iter().filter(|&&power| power == 2).count() == two
+            && cut.face_powers.iter().filter(|&&power| power == 3).count() == three
+            && cut.vertices == two * 25 + three * 81
+            && cut.triangles == two * 32 + three * 128
     }
 }
 
@@ -104,9 +157,9 @@ impl<'a> Cut<'a> {
         let Some((face, side, info)) = faces.next() else {
             return Err(unsupported("a cut requires one displacement per brush"));
         };
-        if faces.next().is_some() || !(3..=4).contains(&info.power) {
+        if faces.next().is_some() || !(2..=4).contains(&info.power) {
             return Err(unsupported(
-                "a cut requires one power-3 or power-4 displacement per brush",
+                "a cut requires one power-2, power-3 or power-4 displacement per brush",
             ));
         }
         let (base, mesh) = native::checked_mesh(face, info)?;
@@ -136,41 +189,61 @@ impl<'a> Cut<'a> {
                 (axis, 1.0, bounds.maxs[axis], maxs[axis] > bounds.maxs[axis]),
             ]
         });
-        let mut crossed = planes.filter(|plane| plane.3);
-        let Some((axis, sign, coordinate, _)) = crossed.next() else {
-            return Err(unsupported("a cut requires one crossing side boundary"));
+        let mut steps = Vec::new();
+        let mut current = Bounds {
+            mins: bounds.mins.min(mins),
+            maxs: bounds.maxs.max(maxs),
         };
-        if crossed.next().is_some()
-            || axis == 2
-            || coordinate <= mins[axis]
-            || coordinate >= maxs[axis]
-        {
-            return Err(unsupported(
-                "a cut needs exactly one lateral region boundary crossing the cage and grid",
-            ));
-        }
-        if face.plane.normal[axis] != 0.0 || face.plane.normal.z == 0.0 {
-            return Err(unsupported_base());
-        }
-        let quarter_width = (base_max[axis] - base_min[axis]) * 0.25;
-        let (edge, step) = if sign < 0.0 {
-            (base_max[axis], -quarter_width)
-        } else {
-            (base_min[axis], quarter_width)
-        };
-        let (power_two, power_three) = match info.power {
-            3 if coordinate == edge + 2.0 * step => (2, 0),
-            4 if coordinate == edge + 2.0 * step => (0, 2),
-            4 if coordinate == edge + step => (4, 0),
-            4 if coordinate == edge + 3.0 * step => (4, 2),
-            _ => {
+        for (axis, sign, coordinate, _) in planes.filter(|plane| plane.3) {
+            if axis == 2 || coordinate <= base_min[axis] || coordinate >= base_max[axis] {
                 return Err(unsupported(
-                    "the crossing boundary must follow the exact grid midpoint or a power-4 quarter line",
+                    "each crossing must cut through the terrain base on a lateral region boundary",
                 ));
             }
+            if face.plane.normal[axis] != 0.0 || face.plane.normal.z == 0.0 {
+                return Err(unsupported_base());
+            }
+            if native::stored_vertex(DVec3::splat(coordinate)).x != coordinate {
+                return Err(unsupported(
+                    "the crossing coordinate must survive native vertex storage exactly",
+                ));
+            }
+            if sign < 0.0 {
+                current.mins[axis] = coordinate;
+            } else {
+                current.maxs[axis] = coordinate;
+            }
+            let mut normal = DVec3::ZERO;
+            normal[axis] = sign;
+            steps.push(Step {
+                plane: Plane {
+                    normal,
+                    dist: sign * coordinate,
+                },
+                bounds: current,
+            });
+        }
+        let layout = match steps.as_slice() {
+            [] => return Err(unsupported("a cut requires a crossing side boundary")),
+            [step] => {
+                let axis = usize::from(step.plane.normal.x == 0.0);
+                let sign = step.plane.normal[axis];
+                let cells = mesh.size - 1;
+                let width = (base_max[axis] - base_min[axis]) / cells as f64;
+                let edge = if sign < 0.0 {
+                    base_max[axis]
+                } else {
+                    base_min[axis]
+                };
+                match (1..cells)
+                    .find(|&count| step.plane.dist == sign * edge + count as f64 * width)
+                {
+                    Some(retained) => Layout::band(info.power, retained),
+                    None => Layout::Flat,
+                }
+            }
+            _ => Layout::Flat,
         };
-        let mut normal = DVec3::ZERO;
-        normal[axis] = sign;
         Ok(Self {
             solid,
             face: FaceId {
@@ -179,26 +252,25 @@ impl<'a> Cut<'a> {
             },
             base_bounds: native::stored_base_bounds(face)?,
             base_extents: [base_min, base_max],
-            plane: Plane {
-                normal,
-                dist: sign * coordinate,
-            },
+            steps,
             source_power: info.power,
-            layout: Layout {
-                power_two,
-                power_three,
-            },
+            layout,
         })
     }
 
     fn shares_cut_edge(&self, other: &Self) -> bool {
-        if self.plane != other.plane
+        let ([step], [other_step]) = (self.steps.as_slice(), other.steps.as_slice()) else {
+            return false;
+        };
+        if step.plane != other_step.plane
+            || self.layout.mode() != other.layout.mode()
+            || (self.layout.mode() == TerrainMode::Cells && self.source_power != other.source_power)
             || !horizontal_integral(self.base_extents)
             || !horizontal_integral(other.base_extents)
         {
             return false;
         }
-        let cut_axis = usize::from(self.plane.normal.x == 0.0);
+        let cut_axis = usize::from(step.plane.normal.x == 0.0);
         let across = 1 - cut_axis;
         let [min, max] = self.base_extents;
         let [other_min, other_max] = other.base_extents;
@@ -209,7 +281,15 @@ impl<'a> Cut<'a> {
     }
 
     fn shares_far_edge(&self, face: &Face, info: &DispInfo) -> bool {
-        if !(3..=4).contains(&info.power) || !horizontal_integral(self.base_extents) {
+        let [step] = self.steps.as_slice() else {
+            return false;
+        };
+        let compatible = match self.layout {
+            Layout::Flat => (2..=4).contains(&info.power),
+            Layout::Grid { .. } => (3..=4).contains(&info.power),
+            Layout::Cells(_) => info.power == self.source_power && info.power <= 3,
+        };
+        if !compatible || !horizontal_integral(self.base_extents) {
             return false;
         }
         let Some([other_min, other_max]) =
@@ -217,13 +297,13 @@ impl<'a> Cut<'a> {
         else {
             return false;
         };
-        let axis = usize::from(self.plane.normal.x == 0.0);
+        let axis = usize::from(step.plane.normal.x == 0.0);
         let tangent = 1 - axis;
         let [min, max] = self.base_extents;
         min.z == other_min.z
             && min[tangent] == other_min[tangent]
             && max[tangent] == other_max[tangent]
-            && if self.plane.normal[axis] < 0.0 {
+            && if step.plane.normal[axis] < 0.0 {
                 max[axis] == other_min[axis]
             } else {
                 min[axis] == other_max[axis]
@@ -231,16 +311,17 @@ impl<'a> Cut<'a> {
     }
 
     pub(super) fn diagnostic(&self) -> String {
-        if self.source_power == 3 {
-            return "Compile region retains two exact power-2 pieces of this power-3 displacement"
-                .into();
-        }
-        let pieces = match (self.layout.power_two, self.layout.power_three) {
+        let pieces = match self.layout.counts() {
+            (1, 0) => "one power-2 piece".to_owned(),
             (0, count) => format!("{count} power-3 pieces"),
             (count, 0) => format!("{count} power-2 pieces"),
             (two, three) => format!("{two} power-2 pieces and {three} power-3 pieces"),
         };
-        format!("Compile region retains {pieces} of this power-4 displacement")
+        format!(
+            "Compile region retains {pieces} of this power-{} displacement using {:?}",
+            self.source_power,
+            self.layout.mode()
+        )
     }
 
     fn check_side_bindings(
@@ -292,7 +373,7 @@ impl<'a> Cut<'a> {
     fn pieces(
         vmf: &Vmf,
         result: &clip::ClipResult,
-        expected: ExpectedPieces<'_>,
+        expected: ExpectedPieces,
         bounds: Bounds,
         control: &Control,
     ) -> Result<Pieces, String> {
@@ -370,7 +451,10 @@ impl BatchCut<'_, '_> {
         control: &Control,
     ) -> Result<(), String> {
         Cut::check_side_bindings(self.cut.solid, vmf, &retained, control)?;
-        if let Some(whole) = self.whole_neighbor.filter(|whole| whole.partition) {
+        if let Some(whole) = self
+            .whole_neighbor
+            .filter(|whole| whole.partition.is_some())
+        {
             Cut::check_side_bindings(whole.solid, vmf, retained, control)?;
         }
         Ok(())
@@ -380,137 +464,168 @@ impl BatchCut<'_, '_> {
 pub(super) fn apply(
     cuts: &[BatchCut<'_, '_>],
     document: &mut Document,
-    bounds: Bounds,
-    retained: impl Fn(Option<u32>, u32) -> bool,
+    selected: &Selection,
+    materials: &mut Materials<'_>,
     control: &Control,
 ) -> Result<Vec<Pieces>, String> {
     control.checkpoint()?;
     let first = cuts[0].cut;
-    let context = retained_context(document.vmf(), retained);
-    let partition = cuts[0].whole_neighbor.filter(|whole| whole.partition);
+    let partition = cuts[0]
+        .whole_neighbor
+        .and_then(|whole| whole.partition.map(|layout| (whole, layout)));
     let mut ids = cuts
         .iter()
         .map(|planned| ObjectId::Solid(planned.cut.solid.id))
         .collect::<Vec<_>>();
-    if let Some(whole) = partition {
+    if let Some((whole, _)) = partition {
         ids.push(ObjectId::Solid(whole.solid.id));
     }
-    let result = document
-        .edit("compile region terrain", |tx| {
-            clip::clip_with_options(
-                tx,
-                &ids,
-                first.plane,
-                Keep::Back,
-                Some(SHELL_MATERIAL),
-                clip::ClipOptions {
-                    partition_neighbors: partition.is_some(),
-                    terrain_context: context.as_ref(),
-                    ..Default::default()
-                },
-            )
-        })
-        .map_err(|error| {
-            format!(
-                "Compile region terrain cut (solid:{}): {error}",
-                first.solid.id
-            )
-        })?;
-    control.checkpoint()?;
-    if result.cuts.len() != ids.len()
-        || result.terrain.len() != ids.len()
-        || !result.unchanged.is_empty()
-    {
-        return Err(format!(
-            "Compile region terrain cut returned unexpected source brushes (solid:{})",
-            first.solid.id
-        ));
-    }
+    let terrain_mode = first.layout.mode();
+    let mappings = if terrain_mode != TerrainMode::Grid {
+        let faces = cuts
+            .iter()
+            .map(|planned| planned.cut.face)
+            .chain(partition.map(|(whole, _)| whole.face))
+            .collect::<Vec<_>>();
+        Some(
+            materials
+                .terrain_mappings(document, &faces, control)
+                .map_err(|error| {
+                    format!(
+                        "Compile region terrain mapping (solid:{}): {error}",
+                        first.solid.id
+                    )
+                })?,
+        )
+    } else {
+        None
+    };
     let mut pieces = Vec::with_capacity(ids.len());
-    for planned in cuts {
-        let whole = planned.whole_neighbor.filter(|whole| !whole.partition);
-        if let Some(whole) = whole
-            && document
-                .vmf()
-                .world
-                .solids
-                .iter()
-                .find(|solid| solid.id == whole.solid.id)
-                != Some(whole.solid)
+    for (index, step) in first.steps.iter().enumerate() {
+        let context = retained_context(document.vmf(), selected);
+        let result = document
+            .edit("compile region terrain", |tx| {
+                clip::clip_with_options(
+                    tx,
+                    &ids,
+                    step.plane,
+                    Keep::Back,
+                    Some(SHELL_MATERIAL),
+                    clip::ClipOptions {
+                        terrain_mode,
+                        blend_mode: clip::TerrainBlendMode::Exact,
+                        partition_neighbors: partition.is_some(),
+                        textures: mappings.as_ref().map(|mapping| &mapping.textures),
+                        terrain_context: context.as_ref(),
+                    },
+                )
+            })
+            .map_err(|error| {
+                format!(
+                    "Compile region terrain cut (solid:{}): {error}",
+                    first.solid.id
+                )
+            })?;
+        control.checkpoint()?;
+        if result.cuts.len() != ids.len()
+            || result.terrain.len() != ids.len()
+            || !result.unchanged.is_empty()
         {
             return Err(format!(
-                "Compile region terrain cut changed its whole neighbor (solid:{})",
-                whole.solid.id
+                "Compile region terrain cut returned unexpected source brushes (solid:{})",
+                first.solid.id
             ));
         }
-        pieces.push(Cut::pieces(
-            document.vmf(),
-            &result,
-            ExpectedPieces {
-                face: planned.cut.face,
-                base_bounds: planned.cut.base_bounds,
-                power: planned.cut.source_power,
-                layout: &planned.cut.layout,
-                partitioned: false,
-                links: planned.expected_links,
-                uncut: usize::from(whole.is_some()),
-            },
-            bounds,
-            control,
-        )?);
-    }
-    if let Some(whole) = partition {
-        pieces.push(Cut::pieces(
-            document.vmf(),
-            &result,
-            ExpectedPieces {
-                face: whole.face,
-                base_bounds: whole.base_bounds,
-                power: 4,
-                layout: &Layout {
-                    power_two: 0,
-                    power_three: 4,
+        pieces.clear();
+        for planned in cuts {
+            let whole = planned
+                .whole_neighbor
+                .filter(|whole| whole.partition.is_none());
+            if let Some(whole) = whole
+                && document
+                    .vmf()
+                    .solids()
+                    .find(|solid| solid.id == whole.solid.id)
+                    != Some(whole.solid)
+            {
+                return Err(format!(
+                    "Compile region terrain cut changed its whole neighbor (solid:{})",
+                    whole.solid.id
+                ));
+            }
+            pieces.push(Cut::pieces(
+                document.vmf(),
+                &result,
+                ExpectedPieces {
+                    face: planned.cut.face,
+                    base_bounds: planned.cut.base_bounds,
+                    power: if index == 0 {
+                        planned.cut.source_power
+                    } else {
+                        2
+                    },
+                    layout: planned.cut.layout,
+                    partitioned: false,
+                    links: planned.expected_links,
+                    uncut: usize::from(whole.is_some()),
                 },
-                partitioned: true,
-                links: 1,
-                uncut: 0,
-            },
-            bounds,
-            control,
-        )?);
+                step.bounds,
+                control,
+            )?);
+        }
+        if let Some((whole, layout)) = partition {
+            pieces.push(Cut::pieces(
+                document.vmf(),
+                &result,
+                ExpectedPieces {
+                    face: whole.face,
+                    base_bounds: whole.base_bounds,
+                    power: first.source_power,
+                    layout,
+                    partitioned: true,
+                    links: 1,
+                    uncut: 0,
+                },
+                step.bounds,
+                control,
+            )?);
+        }
     }
     Ok(pieces)
 }
 
-fn retained_context(vmf: &Vmf, retained: impl Fn(Option<u32>, u32) -> bool) -> Option<Vmf> {
+fn retained_context(vmf: &Vmf, selected: &Selection) -> Option<Vmf> {
     let terrain = |solid: &&Solid| {
         !solid.hidden && solid.sides.iter().any(|side| side.displacement.is_some())
     };
     let world = vmf.world.solids.iter().filter(terrain);
     let entities = vmf.entities.iter().filter(|entity| !entity.hidden);
-    let omitted = world.clone().any(|solid| !retained(None, solid.id))
+    let omitted = world
+        .clone()
+        .any(|solid| !selected.solids.contains(&solid.id))
         || entities.clone().any(|entity| {
             entity
                 .solids
                 .iter()
                 .filter(terrain)
-                .any(|solid| !retained(Some(entity.id), solid.id))
+                .any(|solid| !selected.includes(entity, solid.id))
         });
     if !omitted {
         return None;
     }
     let mut context = Document::empty().into_vmf();
     context.world.id = vmf.world.id;
-    context
-        .world
-        .solids
-        .extend(world.filter(|solid| retained(None, solid.id)).cloned());
+    context.world.solids.extend(
+        world
+            .filter(|solid| selected.solids.contains(&solid.id))
+            .cloned(),
+    );
     for entity in entities {
         let solids = entity
             .solids
             .iter()
             .filter(terrain)
-            .filter(|solid| retained(Some(entity.id), solid.id))
+            .filter(|solid| selected.includes(entity, solid.id))
             .cloned()
             .collect::<Vec<_>>();
         if !solids.is_empty() {
@@ -525,7 +640,7 @@ fn retained_context(vmf: &Vmf, retained: impl Fn(Option<u32>, u32) -> bool) -> O
 pub(super) fn batches<'a, 'source>(
     vmf: &'source Vmf,
     cuts: &'a [Cut<'source>],
-    retained_world: &BTreeSet<u32>,
+    retained_solids: &BTreeSet<u32>,
     bounds: Bounds,
     control: &Control,
 ) -> Result<Vec<Vec<BatchCut<'a, 'source>>>, String> {
@@ -582,7 +697,7 @@ pub(super) fn batches<'a, 'source>(
             }) {
                 let Some(other_index) = cuts.iter().position(|source| source.face == other) else {
                     if whole_by_cut[index].is_some()
-                        || !retained_world.contains(&solid.id)
+                        || !retained_solids.contains(&solid.id)
                         || !cut.shares_far_edge(face, info)
                         || solid
                             .sides
@@ -592,20 +707,30 @@ pub(super) fn batches<'a, 'source>(
                             != 1
                     {
                         return Err(format!(
-                            "Compile region cut requires clearance or one whole power-3 or power-4 world neighbor along the complete far retained edge (cut solid:{}, side:{}, other solid:{}, side:{})",
+                            "Compile region cut requires clearance or one compatible whole world or func_detail neighbor along the complete far retained edge (single crossing only, Grid: powers 3–4, Cells: matching power 2 or 3, Flat: powers 2–4) (cut solid:{}, side:{}, other solid:{}, side:{})",
                             cut.face.solid, cut.face.side, other.solid, other.side
                         ));
                     }
-                    let partition = cut.source_power == 4 && cut.layout.power_three == 0;
-                    if partition {
-                        let (_, mesh) = native::checked_mesh(face, info)?;
-                        if info.power != 4 || mesh.positions != mesh.base_positions {
-                            return Err(format!(
-                                "Compile region short power-4 quarter cuts can partition only a flat whole power-4 far neighbor (cut solid:{}, side:{}, other solid:{}, side:{})",
-                                cut.face.solid, cut.face.side, other.solid, other.side
-                            ));
+                    let partition = match cut.layout {
+                        Layout::Cells(_) => Some(Layout::Cells(1 << (2 * info.power))),
+                        Layout::Grid {
+                            power_two: 4,
+                            power_three: 0,
+                        } => {
+                            let (_, mesh) = native::checked_mesh(face, info)?;
+                            if info.power != 4 || mesh.positions != mesh.base_positions {
+                                return Err(format!(
+                                    "Compile region short power-4 quarter cuts can partition only a flat whole power-4 far neighbor (cut solid:{}, side:{}, other solid:{}, side:{})",
+                                    cut.face.solid, cut.face.side, other.solid, other.side
+                                ));
+                            }
+                            Some(Layout::Grid {
+                                power_two: 0,
+                                power_three: 4,
+                            })
                         }
-                    }
+                        Layout::Grid { .. } | Layout::Flat => None,
+                    };
                     validate_contained(&geometry, face, info, other, bounds, control)?;
                     whole_by_cut[index] = Some(WholeNeighbor {
                         solid,
@@ -617,7 +742,7 @@ pub(super) fn batches<'a, 'source>(
                 };
                 if !cut.shares_cut_edge(&cuts[other_index]) {
                     return Err(format!(
-                        "Compile region connected cuts require a complete coplanar edge crossing the same cut plane (cut solid:{}, side:{}, other solid:{}, side:{})",
+                        "Compile region connected cuts require a complete coplanar edge crossing a single shared cut plane and the same cut mode (Cells also requires matching powers) (cut solid:{}, side:{}, other solid:{}, side:{})",
                         cut.face.solid, cut.face.side, other.solid, other.side
                     ));
                 }
@@ -728,9 +853,7 @@ fn validate_piece(
         )
     };
     let solid = vmf
-        .world
-        .solids
-        .iter()
+        .solids()
         .find(|solid| solid.id == id.solid && !solid.hidden)
         .ok_or_else(missing)?;
     let geometry = BrushGeometry::from_solid(solid).map_err(|error| error.to_string())?;

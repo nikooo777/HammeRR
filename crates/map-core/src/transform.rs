@@ -148,15 +148,25 @@ impl Mapping {
         let angles = transform
             .rotation
             .map(|angle| angle.rem_euclid(360.0).to_radians());
-        let local_rotation = DMat3::from_quat(DQuat::from_euler(
-            EulerRot::ZYX,
-            angles.z,
-            angles.y,
-            angles.x,
-        ));
         let rotation_matrix = if angles == DVec3::ZERO {
             DMat3::IDENTITY
         } else {
+            let mut local_rotation = DMat3::from_quat(DQuat::from_euler(
+                EulerRot::ZYX,
+                angles.z,
+                angles.y,
+                angles.x,
+            ));
+            // Exact quarter turns must preserve axial brush planes.
+            if transform
+                .rotation
+                .to_array()
+                .into_iter()
+                .all(|angle| angle % 90.0 == 0.0)
+            {
+                local_rotation =
+                    DMat3::from_cols_array(&local_rotation.to_cols_array().map(f64::round));
+            }
             transform.basis * local_rotation * transform.basis.transpose()
         };
         let rotation = DQuat::from_mat3(&rotation_matrix);

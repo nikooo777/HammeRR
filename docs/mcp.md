@@ -2448,6 +2448,10 @@ Keep the ceiling clear of liquid surfaces.
 For [stationary water](water.md#stationary-invisible-water), use `tie_to_entity`
 on one nodraw box. Choose `func_water_analog` or `func_water`. Use
 `physics:"engine"`. Keep the pivot and one box. Cut only the sides or bottom.
+For [child water boxes](instances.md#include-an-invisible-water-box), keep
+the explicit origin and leave the name empty. Use zero pitch and roll and
+multiples of 90 degrees for yaw on each reference. The build can retain two
+boxes in total. `set_instance_collapse` keeps their classes and pivots.
 Read `policy` for the exact cut limits.
 For repeated instances, query `inspect_baked_lightmaps` with the original
 child side and its `occurrence` path to find each retained piece.

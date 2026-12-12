@@ -5,6 +5,7 @@ use source_formats::gamefs::GameFs;
 use super::*;
 use crate::asset_sources::BuildMaterialSources;
 use crate::materials::{MaterialInfo, Materials, Requirements};
+use crate::water_analog::{self, StationaryWater};
 
 pub(crate) struct Shape {
     pub brushes: usize,
@@ -12,7 +13,7 @@ pub(crate) struct Shape {
     pub geometry_work: usize,
 }
 
-pub(super) fn is_model(entity: &Entity) -> bool {
+pub fn is_model(entity: &Entity) -> bool {
     classname(entity).is_some()
 }
 
@@ -20,7 +21,8 @@ pub(super) fn classname(entity: &Entity) -> Option<&'static str> {
     match entity.classname() {
         Some(class) if class.eq_ignore_ascii_case("func_brush") => Some("func_brush"),
         Some(class) if class.eq_ignore_ascii_case("func_wall") => Some("func_wall"),
-        _ => None,
+        Some(class) => StationaryWater::for_class(class).map(|water| water.classname),
+        None => None,
     }
 }
 
@@ -86,8 +88,19 @@ fn zero_angles(raw: &str) -> Result<(), String> {
 }
 
 pub(super) fn admit(entity: &Entity) -> Result<(), String> {
-    let classname = classname(entity)
-        .ok_or("Child brush model requires canonical classname func_brush or func_wall")?;
+    let classname = classname(entity).ok_or("Unsupported child brush-model class")?;
+    if let Some(kind) = StationaryWater::for_class(classname) {
+        water_analog::source_fields(entity, kind)?;
+        for (key, value) in entity.properties.iter() {
+            field(key)?;
+            field(value)?;
+            if key.eq_ignore_ascii_case("targetname") && !value.is_empty() {
+                return Err("Child water volumes must be unnamed".into());
+            }
+        }
+        origin(entity)?;
+        return Ok(());
+    }
     admit_fields(entity, classname, classname == "func_brush", false)?;
     if shape(entity)?.is_some() {
         crate::brush_model_pose::initial_rotation(classname, &entity.properties.0)?;
@@ -234,10 +247,22 @@ pub(crate) fn origin(entity: &Entity) -> Result<DVec3, String> {
     Ok(point)
 }
 
+fn model_geometry(
+    entity: &Entity,
+    solid: &Solid,
+    control: &Control,
+) -> Result<BrushGeometry, String> {
+    let geometry = checked_solid_geometry_controlled(solid, control)?;
+    if water_analog::declared(entity).is_some() {
+        water_analog::check_box(&geometry)?;
+    }
+    Ok(geometry)
+}
+
 pub(super) fn check_source(entity: &Entity, control: &Control) -> Result<(), String> {
     for solid in entity.solids.iter().filter(|solid| !solid.hidden) {
         control.checkpoint()?;
-        checked_solid_controlled(solid, control)?;
+        model_geometry(entity, solid, control)?;
     }
     Ok(())
 }
@@ -299,7 +324,7 @@ pub(super) fn check_pose(entity: &Entity, control: &Control) -> Result<(), Strin
     let pivot = origin(entity)?;
     for solid in entity.solids.iter().filter(|solid| !solid.hidden) {
         control.checkpoint()?;
-        let geometry = checked_solid_geometry_controlled(solid, control)?;
+        let geometry = model_geometry(entity, solid, control)?;
         let mins = geometry.mins - pivot;
         let maxs = geometry.maxs - pivot;
         if !mins.is_finite()
@@ -369,11 +394,17 @@ fn validate_solid_materials(
     sources: &BuildMaterialSources,
     checked_cutouts: &mut std::collections::BTreeSet<usize>,
 ) -> Result<(), String> {
+    let stationary_water = water_analog::declared(entity).is_some();
+    let mut water_material = None;
     let brush_texture_shadows = brush_texture_shadows && entity.classname() == Some("func_brush");
     for side in &solid.sides {
         control.checkpoint()?;
         let index = materials.load(&side.material)?;
         let info = materials.get(index);
+        if stationary_water {
+            water_analog::check_material(&mut water_material, index, info)?;
+            continue;
+        }
         if !ordinary(info) {
             if brush_texture_shadows {
                 crate::brush_shadow_casters::request(entity)?;

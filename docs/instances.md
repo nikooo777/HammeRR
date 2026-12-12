@@ -22,6 +22,7 @@ Compile supported contents of saved child VMFs into a parent map.
 | Static props | Supported models, skins, transforms and scoped lighting origins. |
 | Player spawns | Supported CS:S spawn classes. |
 | Stationary brush models | `func_brush` with supported pivots and initial poses; ordinary opaque `func_wall` with zero source angles. |
+| [Invisible water](#include-an-invisible-water-box) | Unnamed stationary `func_water` and `func_water_analog` boxes. |
 | Overlays | Supported unnamed projections bound to direct child world/detail or terrain faces. |
 | Cubemap samples | Supported positions and direct ordinary world/detail manual bindings. |
 | Visibility helpers and occluders | Checked static helper classes and supported geometry. |
@@ -139,6 +140,17 @@ Each child catalog uses the same bounded version and validation as the atlas dia
 Valid opaque catalog extensions remain editor-only. Catalogs are never copied into the parent or BSP, and their stored image/material references do not load assets for compilation.
 Malformed or duplicate catalogs, unsupported versions and unknown top-level map blocks reject. Nested and repeated references follow the same rules.
 Changing only a saved region or catalog extension still makes prior previews and builds stale because dependency checks retain the complete original child file.
+
+## Include an invisible water box
+
+1. Make a [stationary water box](water.md#stationary-invisible-water) in the child map.
+2. Leave the name empty. Keep the box origin and save the child.
+3. In the parent, keep each reference upright. Set yaw in steps of 90 degrees.
+   Use the same rule for nested references.
+4. Compile with **CS:S engine physics**.
+
+The box and its pivot move together. Collapse keeps the water class.
+Keep a gap between the box and other geometry in the assembled map.
 
 ## Include a stationary wall
 

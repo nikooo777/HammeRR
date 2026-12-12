@@ -160,10 +160,7 @@ impl Source {
                 seeds.push(entity.id);
                 if prepared.brush_model_preparation() == BrushModelPreparation::Deferred
                     && !entity.solids.is_empty()
-                    && entity.classname().is_some_and(|class| {
-                        class.eq_ignore_ascii_case("func_brush")
-                            || class.eq_ignore_ascii_case("func_wall")
-                    })
+                    && instances::is_brush_model(entity)
                 {
                     deferred.insert(entity.id);
                 }

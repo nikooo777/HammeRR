@@ -799,6 +799,16 @@ impl<'a> Expansion<'a> {
         let classname = brush_models::classname(original).ok_or_else(|| {
             EditError::Invalid("Child brush model has no admitted classname".into())
         })?;
+        if crate::water_analog::StationaryWater::for_class(classname).is_some()
+            && transforms.iter().any(|transform| {
+                let r = transform.rotation;
+                r.x % 360.0 != 0.0 || r.y % 360.0 != 0.0 || r.z % 90.0 != 0.0
+            })
+        {
+            return Err(EditError::Invalid(format!(
+                "Child {classname} needs upright instances with yaw in multiples of 90 degrees"
+            )));
+        }
         let rotation = crate::brush_model_pose::initial_rotation(classname, &original.properties.0)
             .map_err(EditError::Invalid)?;
         let lower_pose = self.purpose.materials().is_some() && rotation.is_some();

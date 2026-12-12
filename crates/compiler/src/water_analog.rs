@@ -94,7 +94,7 @@ fn zero(value: &str, count: usize) -> bool {
     values.next().is_none()
 }
 
-fn source(entity: &Entity, kind: StationaryWater, report: &mut Report) -> Result<(), String> {
+pub(crate) fn source_fields(entity: &Entity, kind: StationaryWater) -> Result<(), String> {
     if entity.solids.len() != 1 || entity.solids[0].hidden {
         return Err("one visible cuboid brush with no hidden children is required".into());
     }
@@ -160,15 +160,22 @@ fn source(entity: &Entity, kind: StationaryWater, report: &mut Report) -> Result
     if !keys.contains("origin") {
         return Err("an explicit finite origin is required".into());
     }
-    let geometry = crate::map::origins::checked_geometry(&entity.solids[0], report)
-        .ok_or("the cuboid geometry is invalid")?;
+    Ok(())
+}
+
+pub(crate) fn check_box(geometry: &map_core::BrushGeometry) -> Result<(), String> {
     geometry
         .check_axis_aligned_cuboid(GEOMETRY_EPSILON)
         .map_err(str::to_owned)
 }
 
 pub(crate) fn admit_source(entity: &Entity, kind: StationaryWater, report: &mut Report) -> bool {
-    match source(entity, kind, report) {
+    let result = source_fields(entity, kind).and_then(|()| {
+        let geometry = crate::map::origins::checked_geometry(&entity.solids[0], report)
+            .ok_or("the cuboid geometry is invalid")?;
+        check_box(&geometry)
+    });
+    match result {
         Ok(()) => true,
         Err(message) => {
             report.diagnostics.push(diagnostic(
@@ -180,6 +187,30 @@ pub(crate) fn admit_source(entity: &Entity, kind: StationaryWater, report: &mut 
             false
         }
     }
+}
+
+pub(crate) fn check_material(
+    previous: &mut Option<usize>,
+    index: usize,
+    material: &crate::materials::MaterialInfo,
+) -> Result<(), String> {
+    if !material.found
+        || material.contents != contents::SOLID
+        || material.draws
+        || material.hint
+        || material.skip
+        || material.surface != (surf::NODRAW | surf::NOLIGHT)
+        || !material.unsupported_flags.is_empty()
+    {
+        return Err(format!(
+            "material {} must be a found ordinary SOLID nodraw material without unsupported compile flags",
+            material.name
+        ));
+    }
+    if previous.replace(index).is_some_and(|other| other != index) {
+        return Err("one uniform ordinary SOLID nodraw material is required".into());
+    }
+    Ok(())
 }
 
 pub(crate) fn admit_carrier(map: &mut Map, entity: usize, report: &mut Report) {
@@ -205,23 +236,7 @@ pub(crate) fn admit_carrier(map: &mut Map, entity: usize, report: &mut Report) {
         let mut material_id = None;
         for side in geometry.sides.iter().filter(|side| !side.bevel) {
             let material = map.materials.get(side.material);
-            if !material.found
-                || material.contents != contents::SOLID
-                || material.draws
-                || material.hint
-                || material.skip
-                || material.surface != (surf::NODRAW | surf::NOLIGHT)
-                || !material.unsupported_flags.is_empty()
-            {
-                return Err(format!(
-                    "material {} must be a found ordinary SOLID nodraw material without unsupported compile flags",
-                    material.name
-                ));
-            }
-            if material_id.is_some_and(|previous| previous != side.material) {
-                return Err("one uniform ordinary SOLID nodraw material is required".into());
-            }
-            material_id = Some(side.material);
+            check_material(&mut material_id, side.material, material)?;
         }
         Ok(Carrier { entity, brush })
     })();

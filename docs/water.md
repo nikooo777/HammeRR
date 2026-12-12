@@ -134,7 +134,7 @@ Use **Remove override** to restore the absent setting.
 4. Click **Tie selected brushes to entity**.
 5. Compile with **CS:S engine physics**.
 
-At most two separate root helpers are supported, with one cuboid each.
+Use at most two boxes in the build, including [instances](instances.md#include-an-invisible-water-box).
 Keep rotation, start position and flags at zero. Use `StartPosition` for
 `func_water_analog` and `spawnpos` for `func_water`.
 You can include structural water or slime in the same map. Leave a gap

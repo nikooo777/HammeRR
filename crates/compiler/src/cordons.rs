@@ -17,7 +17,7 @@ use source_formats::{
 
 use crate::{Control, Diagnostic, Report, map::origins, materials::Materials};
 
-mod liquid;
+pub(crate) mod liquid;
 mod terrain;
 
 const MAX_OBJECTS: usize = 16_384;
@@ -219,6 +219,7 @@ fn check_side_bindings(
     {
         control.checkpoint()?;
         let classname = entity.classname().unwrap_or("");
+        let cubemap = classname.eq_ignore_ascii_case("env_cubemap");
         let check = |id: u32| {
             let receiver = || format!("{classname} (entity:{}, side:{id})", entity.id);
             if !originals.contains(&id) {
@@ -233,7 +234,7 @@ fn check_side_bindings(
                     receiver()
                 ));
             }
-            if liquids.removed.contains(&id) {
+            if liquids.removes_receiver(id, cubemap) {
                 return Err(format!(
                     "Compile region liquid cut removes a receiver for {}. Include the bound face",
                     receiver()
@@ -241,7 +242,7 @@ fn check_side_bindings(
             }
             Ok(())
         };
-        if classname.eq_ignore_ascii_case("env_cubemap") {
+        if cubemap {
             if entity.properties.get_all("sides").count() > 1 {
                 return Err(format!(
                     "Compile region requires unambiguous cubemap sides (entity:{})",

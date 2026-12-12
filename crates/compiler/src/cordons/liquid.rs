@@ -1,19 +1,20 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use glam::DVec3;
 use map_core::{
-    BrushGeometry, Document, EditError, Plane,
+    BrushGeometry, Document, EditError, Face, Plane,
     compile_region::{self, Bounds, Scope},
 };
 use source_formats::{
     bsp::{contents, surf},
-    vmf::{Entity, Solid},
+    vmf::{Entity, Side, Solid},
+    vmt,
 };
 
 use crate::{
     Control, Diagnostic, Report,
     emit::stored_vertex,
-    map::{Map, origins},
+    map::{Map, MapBrush, native_side_projections, origins},
     materials::Materials,
     water::{self, LIQUID_CONTENTS},
     water_analog,
@@ -76,7 +77,7 @@ pub(super) fn check_analog(
 #[derive(Default)]
 pub(crate) struct Cuts<'a> {
     brushes: BTreeMap<u32, Cut<'a>>,
-    pub(super) removed: BTreeSet<u32>,
+    removed: BTreeMap<u32, u32>,
     discarded: BTreeMap<u32, Vec<Vec<DVec3>>>,
     work: usize,
 }
@@ -84,6 +85,7 @@ pub(crate) struct Cuts<'a> {
 struct Cut<'a> {
     source: &'a Solid,
     top: u32,
+    submerged: Option<Face>,
     flags: i32,
     expected: BrushGeometry,
 }
@@ -132,9 +134,93 @@ fn matches_winding(winding: &Winding, vertices: &[DVec3]) -> bool {
         .all(|(&point, &vertex)| stored_vertex(point) == stored_vertex(vertex))
 }
 
+fn valid_horizontal(face: &Face, limits: &[Plane]) -> bool {
+    let mut winding = Winding(face.vertices.clone());
+    for native in [false, true] {
+        if native {
+            for point in &mut winding.0 {
+                *point = stored_vertex(*point);
+            }
+        }
+        if winding.is_tiny() || winding.area() <= ON_EPSILON.powi(2) {
+            return false;
+        }
+        let points = &winding.0;
+        for (index, &point) in points.iter().enumerate() {
+            let next = points[(index + 1) % points.len()];
+            let after = points[(index + 2) % points.len()];
+            if !point.is_finite()
+                || point.z != face.plane.dist
+                || (next - point).cross(after - next).z >= 0.0
+                || limits
+                    .iter()
+                    .any(|plane| plane.distance_to(point) > ON_EPSILON)
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+impl Cut<'_> {
+    fn submerged_contents(&self, map: &Map, brush: &MapBrush) -> Result<i32, String> {
+        let (face, top) = match (&self.submerged, &brush.submerged_top) {
+            (None, None) => return Ok(0),
+            (Some(face), Some(top)) => (face, top),
+            _ => {
+                return Err(unsupported(
+                    brush.id,
+                    "the submerged liquid surface metadata changed",
+                ));
+            }
+        };
+        let original = &self.source.sides[face.side];
+        let plane = map.planes.get(top.plane);
+        let material = map.materials.get(top.material);
+        let texinfo = &map.texinfos.infos[top.texinfo];
+        let projection = native_side_projections(original, DVec3::ZERO)?;
+        if top.source_id != Some(original.id)
+            || top.bevel
+            || !top.visible
+            || plane.normal != face.plane.normal
+            || plane.dist != face.plane.dist
+            || brush.maxs.z != self.expected.maxs.z
+            || plane.dist - brush.maxs.z <= ON_EPSILON
+            || top.winding.as_ref().is_none_or(|w| w.0 != face.vertices)
+            || vmt::material_path(&material.name) != vmt::material_path(&original.material)
+            || map.texdata.get(texinfo.texdata as usize) != Some(&top.material)
+            || texinfo.flags != material.surface
+            || [texinfo.texture_vecs, texinfo.lightmap_vecs] != projection
+        {
+            return Err(unsupported(
+                brush.id,
+                "the original liquid height, footprint or texture projection changed during conversion",
+            ));
+        }
+        Ok(material.contents)
+    }
+}
+
 impl<'a> Cuts<'a> {
     pub(super) fn is_empty(&self) -> bool {
         self.brushes.is_empty()
+    }
+
+    pub(super) fn removes_receiver(&self, side: u32, cubemap: bool) -> bool {
+        let Some(&solid) = self.removed.get(&side) else {
+            return false;
+        };
+        !cubemap
+            || self
+                .submerged_top(solid)
+                .is_none_or(|(top, _)| top.id != side)
+    }
+
+    pub(crate) fn submerged_top(&self, solid: u32) -> Option<(&Side, &Face)> {
+        let cut = self.brushes.get(&solid)?;
+        let face = cut.submerged.as_ref()?;
+        Some((&cut.source.sides[face.side], face))
     }
 
     pub(super) fn prepare(
@@ -193,18 +279,18 @@ impl<'a> Cuts<'a> {
                 reject("the selected regions must intersect the liquid bounds in one rectangular volume")
             })?;
         let surface = geometry.maxs.z;
+        let submerged = surface - bounds.maxs.z > ON_EPSILON;
         let top = geometry
             .faces
             .iter()
             .find(|face| face.plane.normal == DVec3::Z && face.plane.dist == surface);
         let Some(top) = top.filter(|_| {
-            bounds.maxs.z == surface
-                && surface - bounds.mins.z > ON_EPSILON
-                && has_headroom(scope, bounds)
+            (submerged || (bounds.maxs.z == surface && has_headroom(scope, bounds)))
+                && bounds.maxs.z - bounds.mins.z > ON_EPSILON
                 && stored_vertex(geometry.maxs).z == surface
         }) else {
             return Err(reject(
-                "keep the original horizontal surface at an exact native height above the floor and below the ceiling",
+                "use a horizontal surface at an exact native height above the floor and leave clearance above or below the ceiling",
             ));
         };
         let mut constraints = geometry
@@ -216,12 +302,15 @@ impl<'a> Cuts<'a> {
             plane.distance_to(geometry.mins) > 0.0 || plane.distance_to(geometry.maxs) > 0.0
         }));
         self.work = self.work.saturating_add(constraints.len().pow(3));
+        if submerged {
+            self.work = self.work.saturating_add(8 * constraints.len().pow(2));
+        }
         if self.work > MAX_CLIP_WORK {
             return Err(reject("liquid cuts exceed the region geometry work limit"));
         }
         let expected = BrushGeometry::from_planes_strict(&constraints)
             .map_err(|_| reject("the intersection must retain a positive liquid volume"))?;
-        if !expected.faces.iter().any(|face| face.side == top.side)
+        if (!submerged && !expected.faces.iter().any(|face| face.side == top.side))
             || (expected.maxs - expected.mins).min_element() <= ON_EPSILON
             || !scope.covers(
                 expected.mins.min(stored_vertex(expected.mins)),
@@ -229,7 +318,7 @@ impl<'a> Cuts<'a> {
             )
         {
             return Err(reject(
-                "the cut must retain the original surface and a positive liquid volume",
+                "the cut must retain a positive liquid volume inside the selected regions",
             ));
         }
         let caps = expected
@@ -239,8 +328,49 @@ impl<'a> Cuts<'a> {
         if caps.clone().next().is_none() {
             return Err(reject("no boundary plane crosses the brush unambiguously"));
         }
-        for face in caps {
-            if stored_vertex(DVec3::splat(face.plane.dist)).x != face.plane.dist {
+        let submerged = if submerged {
+            control.checkpoint()?;
+            let material = materials.load(&solid.sides[top.side].material)?;
+            let info = materials.get(material);
+            if !info.draws || info.contents & LIQUID_CONTENTS != flags & LIQUID_CONTENTS {
+                return Err(reject(
+                    "the original top needs a visible matching liquid material",
+                ));
+            }
+            let cap = caps
+                .clone()
+                .find(|face| face.plane.normal == DVec3::Z && face.plane.dist == bounds.maxs.z)
+                .ok_or_else(|| reject("the ceiling must cut the liquid in a horizontal face"))?;
+            if expected.maxs.z != bounds.maxs.z || !valid_horizontal(cap, &constraints) {
+                return Err(reject("the ceiling cut degenerates at native precision"));
+            }
+            let mut original = top.clone();
+            for plane in constraints[geometry.faces.len()..]
+                .iter()
+                .filter(|p| p.normal.z == 0.0)
+            {
+                original.vertices = plane.clip_behind_exact(&original.vertices);
+            }
+            if !valid_horizontal(&original, &constraints[..geometry.faces.len()]) {
+                return Err(reject(
+                    "the selected horizontal area must retain a non-tiny part of the original liquid surface",
+                ));
+            }
+            Some(original)
+        } else {
+            None
+        };
+        for plane in &constraints[geometry.faces.len()..] {
+            let trims_surface = submerged.is_some()
+                && plane.normal.z == 0.0
+                && top
+                    .vertices
+                    .iter()
+                    .any(|&point| plane.distance_to(point) > 0.0);
+            if !trims_surface && !caps.clone().any(|face| face.plane == *plane) {
+                continue;
+            }
+            if stored_vertex(DVec3::splat(plane.dist)).x != plane.dist {
                 return Err(reject(
                     "a cut coordinate does not survive native vertex storage exactly",
                 ));
@@ -250,7 +380,7 @@ impl<'a> Cuts<'a> {
                 .iter()
                 .flat_map(|side| &side.vertices)
                 .any(|&point| {
-                    let distance = face.plane.distance_to(point).abs();
+                    let distance = plane.distance_to(point).abs();
                     distance != 0.0 && distance <= ON_EPSILON
                 })
             {
@@ -266,7 +396,7 @@ impl<'a> Cuts<'a> {
                 .iter()
                 .any(|retained| retained.side == face.side)
             {
-                self.removed.insert(side);
+                self.removed.insert(side, solid.id);
             }
             let points = face
                 .vertices
@@ -292,6 +422,7 @@ impl<'a> Cuts<'a> {
             Cut {
                 source: solid,
                 top: solid.sides[top.side].id,
+                submerged,
                 flags,
                 expected,
             },
@@ -374,7 +505,7 @@ impl<'a> Cuts<'a> {
             if sides.clone().count() != cut.expected.faces.len() {
                 return Err(reject("the cut lost or merged a source or boundary plane"));
             }
-            let mut flags = 0;
+            let mut flags = cut.submerged_contents(map, brush)?;
             for (side, face) in sides.zip(&cut.expected.faces) {
                 let material = map.materials.get(side.material);
                 flags |= material.contents;
@@ -405,8 +536,19 @@ impl<'a> Cuts<'a> {
             {
                 return Err(reject("a nodraw cap would change the brush contents"));
             }
+            let message = if let Some(top) = cut.submerged {
+                format!(
+                    "Compile region clipped the submerged liquid at Z {} and retained the original surface height at Z {} (side:{})",
+                    brush.maxs.z, top.plane.dist, cut.top
+                )
+            } else {
+                format!(
+                    "Compile region trimmed the liquid and retained its horizontal surface (side:{})",
+                    cut.top
+                )
+            };
             report.diagnostics.push(Diagnostic::info(
-                format!("Compile region trimmed the liquid and retained its horizontal surface (side:{})", cut.top),
+                message,
                 Some(format!("solid:{}", brush.id)),
                 Some(cut.expected.center()),
             ));

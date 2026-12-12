@@ -249,9 +249,9 @@ pub(crate) fn prepare<'a>(
     let mut sides = BTreeMap::new();
     for brush in &map.brushes {
         control.checkpoint()?;
-        for side in &brush.sides {
+        for side in brush.material_sides() {
             control.checkpoint()?;
-            if !side.visible || side.bevel {
+            if !side.visible {
                 continue;
             }
             let (Some(id), Some(winding)) = (side.source_id, &side.winding) else {
@@ -442,7 +442,7 @@ pub(crate) fn prepare<'a>(
         }
     }
     for brush in &mut map.brushes {
-        for side in &mut brush.sides {
+        for side in brush.sides.iter_mut().chain(&mut brush.submerged_top) {
             if let Some(texinfo) = side.source_id.and_then(|id| replacements.get(&id)) {
                 side.texinfo = *texinfo;
             }

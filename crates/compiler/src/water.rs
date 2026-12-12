@@ -28,9 +28,8 @@ pub(crate) fn horizontal_surface<'a>(map: &Map, brush: &'a MapBrush) -> Option<&
     {
         return None;
     }
-    brush.sides.iter().find(|side| {
-        !side.bevel
-            && side.visible
+    brush.material_sides().find(|side| {
+        side.visible
             && side.winding.is_some()
             && map.materials.get(side.material).contents & LIQUID_CONTENTS
                 == brush.contents & LIQUID_CONTENTS
@@ -97,7 +96,7 @@ pub(crate) fn validate_static_slime_materials(
         if !map.materials.uses_build_sources(sources) {
             return Err("Static slime requires the original compiler material source owner".into());
         }
-        for side in brush.sides.iter().filter(|side| !side.bevel) {
+        for side in brush.material_sides() {
             let material = map.materials.get(side.material);
             if material.contents & contents::SLIME == 0 || !checked.insert(side.material) {
                 continue;
@@ -139,9 +138,8 @@ pub(crate) fn prepare_materials(
             continue;
         }
         let horizontal_pool = has_horizontal_surface(map, brush);
-        for side in &brush.sides {
-            if side.bevel
-                || !side.visible
+        for side in brush.material_sides() {
+            if !side.visible
                 || map.materials.get(side.material).contents & contents::WATER == 0
                 || !inward_surface(map.planes.get(side.plane).normal, horizontal_pool)
             {
@@ -239,6 +237,12 @@ pub(crate) fn build(
         surfaces: Vec::new(),
     };
     let mut brushes = vec![None; map.brushes.len()];
+    let mut submerged = BTreeSet::new();
+    let submerged_materials = map
+        .brushes
+        .iter()
+        .filter_map(|brush| brush.submerged_top.as_ref().map(|top| top.material))
+        .collect::<BTreeSet<_>>();
     for (index, brush) in map.brushes.iter().enumerate() {
         control.checkpoint()?;
         if brush.contents & LIQUID_CONTENTS == 0 {
@@ -257,7 +261,7 @@ pub(crate) fn build(
             continue;
         }
         if brush.contents & contents::SLIME != 0
-            && brush.sides.iter().filter(|side| !side.bevel).any(|side| {
+            && brush.material_sides().any(|side| {
                 let material = map.materials.get(side.material);
                 material.contents & contents::SLIME != 0
                     && (material.water
@@ -277,11 +281,20 @@ pub(crate) fn build(
             report.diagnostics.push(Diagnostic::error("Native liquid leaf metadata requires a visible horizontal top face; sloped or enclosed liquid volumes are not supported yet", Some(format!("solid:{}", brush.id)), Some((brush.mins + brush.maxs) * 0.5)));
             continue;
         };
+        if brush.submerged_top.is_some() {
+            submerged.insert(index);
+        }
+        // A submerged top has no rendered face to carry its reflection alias.
+        let material = if submerged_materials.contains(&top.material) {
+            map.texdata[map.texinfos.infos[top.texinfo].texdata as usize]
+        } else {
+            top.material
+        };
         let plane = map.planes.get(top.plane);
         brushes[index] = Some(Candidate {
             surface: plane.dist,
             texinfo: top.texinfo,
-            material: top.material,
+            material,
             contents: brush.contents & LIQUID_CONTENTS,
             bottom: brush.mins.z,
         });
@@ -317,6 +330,7 @@ pub(crate) fn build(
                 report.diagnostics.push(Diagnostic::error("Overlapping liquid brushes with different surfaces or materials are not supported yet; split them into non-overlapping volumes", Some(format!("solid:{}", map.brushes[brush].id)), Some(node.volume.bounds().0)));
                 break;
             }
+            submerged.remove(&brush);
             chosen = Some(match chosen {
                 Some(prior) => Candidate {
                     bottom: prior.bottom.min(candidate.bottom),
@@ -334,6 +348,12 @@ pub(crate) fn build(
     }
     if report.has_errors() {
         return Ok(water);
+    }
+    if let Some(&index) = submerged.first() {
+        return Err(format!(
+            "Compile region submerged liquid has no open wet leaf (solid:{}). Include more of the liquid and a point entity in open space",
+            map.brushes[index].id
+        ));
     }
     let mut edges = vec![Vec::new(); tree.nodes.len()];
     for portal in portals {

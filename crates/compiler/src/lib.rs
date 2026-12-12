@@ -1323,21 +1323,18 @@ fn build(
         } else {
             materials::PropSourceMode::WithReflectivity
         });
-    let mut map = if let Some(sources) = &material_sources {
-        map::Map::load_with_material_sources_controlled(
-            vmf,
-            fs,
-            &mut output.report,
-            control,
+    let mut map = map::Map::load_with_options(
+        vmf,
+        fs,
+        &mut output.report,
+        control,
+        map::LoadOptions {
             prop_sources,
-            sources,
-            options.brush_texture_shadows,
-        )?
-    } else if let Some(mode) = prop_sources {
-        map::Map::load_with_prop_sources_controlled(vmf, fs, mode, &mut output.report, control)?
-    } else {
-        map::Map::load_controlled(vmf, fs, &mut output.report, control)?
-    };
+            material_sources: material_sources.as_ref(),
+            brush_texture_shadows: options.brush_texture_shadows,
+            liquid_cuts: Some(&prepared.liquid_cuts),
+        },
+    )?;
     map.water_current = water_current;
     map.water_damping = water_damping;
     if !output.report.has_errors() {

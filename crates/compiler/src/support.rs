@@ -87,7 +87,7 @@ fn find_supporting(
     let checked = |plane: &Plane| Ok(accept(plane)? && accepts(geometry, plane, control)?);
     let find = |planes: &mut PlaneSet, dist| {
         if occluder {
-            planes.find_occluder_checked(normal, dist, checked)
+            planes.find_auxiliary_checked(normal, dist, checked)
         } else {
             planes.find_surface_checked(normal, dist, checked)
         }

@@ -106,11 +106,19 @@ pub struct MapBrush {
     pub entity: usize,
     pub contents: i32,
     pub sides: Vec<MapSide>,
+    pub submerged_top: Option<MapSide>,
     pub mins: DVec3,
     pub maxs: DVec3,
 }
 
 impl MapBrush {
+    pub(crate) fn material_sides(&self) -> impl Iterator<Item = &MapSide> {
+        self.sides
+            .iter()
+            .chain(&self.submerged_top)
+            .filter(|side| !side.bevel)
+    }
+
     /// Brushes whose planes split the world tree.
     pub fn structural(&self) -> bool {
         self.contents & contents::DETAIL == 0
@@ -216,6 +224,14 @@ pub fn native_side_projections(side: &Side, origin: DVec3) -> Result<[[[f32; 4];
         ));
     }
     Ok(projections)
+}
+
+#[derive(Default)]
+pub(crate) struct LoadOptions<'a> {
+    pub prop_sources: Option<PropSourceMode>,
+    pub material_sources: Option<&'a crate::asset_sources::BuildMaterialSources>,
+    pub brush_texture_shadows: bool,
+    pub liquid_cuts: Option<&'a crate::cordons::liquid::Cuts<'a>>,
 }
 
 pub struct Map<'a> {
@@ -424,7 +440,7 @@ impl<'a> Map<'a> {
                 }
                 continue;
             }
-            map.add_brush(solid, 0, extra_contents, report, control)?;
+            map.add_brush(solid, 0, extra_contents, None, report, control)?;
             if report.has_errors() {
                 return Err(
                     "World geometry preparation reported invalid structural geometry".into(),
@@ -471,57 +487,25 @@ impl<'a> Map<'a> {
         report: &mut Report,
         control: &Control,
     ) -> Result<Self, String> {
-        Self::load_inner(vmf, fs, report, control, None, None, false)
+        Self::load_with_options(vmf, fs, report, control, LoadOptions::default())
     }
 
-    pub(crate) fn load_with_prop_sources_controlled(
-        vmf: &Vmf,
-        fs: &'a GameFs,
-        mode: PropSourceMode,
-        report: &mut Report,
-        control: &Control,
-    ) -> Result<Self, String> {
-        Self::load_inner(vmf, fs, report, control, Some(mode), None, false)
-    }
-
-    pub(crate) fn load_with_material_sources_controlled(
+    pub(crate) fn load_with_options(
         vmf: &Vmf,
         fs: &'a GameFs,
         report: &mut Report,
         control: &Control,
-        prop_sources: Option<PropSourceMode>,
-        material_sources: &crate::asset_sources::BuildMaterialSources,
-        brush_texture_shadows: bool,
-    ) -> Result<Self, String> {
-        Self::load_inner(
-            vmf,
-            fs,
-            report,
-            control,
-            prop_sources,
-            Some(material_sources),
-            brush_texture_shadows,
-        )
-    }
-
-    fn load_inner(
-        vmf: &Vmf,
-        fs: &'a GameFs,
-        report: &mut Report,
-        control: &Control,
-        prop_sources: Option<PropSourceMode>,
-        material_sources: Option<&crate::asset_sources::BuildMaterialSources>,
-        brush_texture_shadows: bool,
+        options: LoadOptions<'_>,
     ) -> Result<Self, String> {
         control.checkpoint()?;
         let mut map = Self::empty(fs, Requirements::Compile);
-        if let Some(sources) = material_sources {
+        if let Some(sources) = options.material_sources {
             map.materials = Materials::with_build_sources(fs, Requirements::Compile, sources);
-            if brush_texture_shadows {
+            if options.brush_texture_shadows {
                 map.terrain_materials = Some(terrain::MaterialPolicy::new(sources));
             }
         }
-        if let Some(mode) = prop_sources {
+        if let Some(mode) = options.prop_sources {
             map.materials.track_prop_lighting_sources(mode)?;
         }
         if let Err(error) = vmf.validate_ids() {
@@ -546,7 +530,10 @@ impl<'a> Map<'a> {
                 hidden += 1;
                 continue;
             }
-            map.add_brush(solid, 0, 0, report, control)?;
+            let top = options
+                .liquid_cuts
+                .and_then(|cuts| cuts.submerged_top(solid.id));
+            map.add_brush(solid, 0, 0, top, report, control)?;
         }
 
         for entity in &vmf.entities {
@@ -597,7 +584,7 @@ impl<'a> Map<'a> {
             if CONSUMED.contains(&classname.as_str()) {
                 for solid in entity.solids.iter().filter(|s| !s.hidden) {
                     control.checkpoint()?;
-                    map.add_brush(solid, 0, contents::DETAIL, report, control)?;
+                    map.add_brush(solid, 0, contents::DETAIL, None, report, control)?;
                 }
                 continue;
             }
@@ -651,7 +638,7 @@ impl<'a> Map<'a> {
             for solid in entity.solids.iter().filter(|s| !s.hidden) {
                 control.checkpoint()?;
                 if !origins.volumes.contains(&solid.id) {
-                    map.add_brush(solid, index, 0, report, control)?;
+                    map.add_brush(solid, index, 0, None, report, control)?;
                 }
             }
             if !origins.volumes.is_empty() {
@@ -692,6 +679,7 @@ impl<'a> Map<'a> {
         solid: &Solid,
         entity: usize,
         extra_contents: i32,
+        submerged: Option<(&Side, &map_core::Face)>,
         report: &mut Report,
         control: &Control,
     ) -> Result<(), String> {
@@ -737,9 +725,14 @@ impl<'a> Map<'a> {
         let mut brush_contents = 0;
         let mut solid_sides = false;
         let mut hint = false;
-        for face in &geometry.faces {
+        let mut submerged_top = None;
+        let faces = geometry
+            .faces
+            .iter()
+            .map(|face| (&solid.sides[face.side], face, false));
+        let top = submerged.map(|(side, face)| (side, face, true));
+        for (side, face, is_submerged) in faces.chain(top) {
             control.checkpoint()?;
-            let side = &solid.sides[face.side];
             let material = self.materials.load(&side.material)?;
             let info = self.materials.get(material);
             brush_contents |= info.contents;
@@ -747,8 +740,16 @@ impl<'a> Map<'a> {
             hint |= info.hint;
             let visible = info.draws;
             self.unsupported_material_warning(material, solid.id, side.id, world_center, report);
-            let Some(plane) = support::find_authored(&mut self.planes, &geometry, face, control)?
-            else {
+            let plane = if is_submerged {
+                let Plane { normal, dist } = face.plane;
+                self.planes
+                    .find_auxiliary_checked::<String>(normal, dist, |p| {
+                        Ok(p.normal == normal && p.dist == dist)
+                    })?
+            } else {
+                support::find_authored(&mut self.planes, &geometry, face, control)?
+            };
+            let Some(plane) = plane else {
                 report.diagnostics.push(Diagnostic::error(
                     "cannot preserve authored BSP plane support; simplify this brush",
                     Some(object),
@@ -765,7 +766,7 @@ impl<'a> Map<'a> {
                 return Ok(());
             }
             let texinfo = self.texinfo(side, material, origin)?;
-            sides.push(MapSide {
+            let mapped = MapSide {
                 source_id: Some(side.id),
                 plane,
                 material,
@@ -774,7 +775,12 @@ impl<'a> Map<'a> {
                 winding: Some(Winding(face.vertices.clone())),
                 bevel: false,
                 visible,
-            });
+            };
+            if is_submerged {
+                submerged_top = Some(mapped);
+            } else {
+                sides.push(mapped);
+            }
         }
         if hint {
             if let Err(error) =
@@ -864,6 +870,7 @@ impl<'a> Map<'a> {
             entity,
             contents: brush_contents,
             sides,
+            submerged_top,
             mins: geometry.mins,
             maxs: geometry.maxs,
         });
@@ -1006,7 +1013,7 @@ impl<'a> Map<'a> {
         for solid in solids {
             control.checkpoint()?;
             let brush = self.brushes.len();
-            self.add_brush(solid, 0, contents::AREAPORTAL, report, control)?;
+            self.add_brush(solid, 0, contents::AREAPORTAL, None, report, control)?;
             if self.brushes.len() != brush {
                 brushes.push(brush);
             } else if !report.has_errors() {

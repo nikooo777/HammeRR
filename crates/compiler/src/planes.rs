@@ -28,14 +28,14 @@ pub struct PlaneSet {
     planes: Vec<Plane>,
     by_dist: HashMap<i64, Vec<usize>>,
     collision_by_dist: HashMap<i64, Vec<usize>>,
-    occluder_by_dist: HashMap<i64, Vec<usize>>,
+    auxiliary_by_dist: HashMap<i64, Vec<usize>>,
 }
 
 #[derive(Clone, Copy)]
 enum PlanePool {
     Surface,
     Collision,
-    Occluder,
+    Auxiliary,
 }
 
 fn kind(normal: DVec3) -> i32 {
@@ -120,13 +120,13 @@ impl PlaneSet {
         self.find_checked_in(normal, dist, accept, PlanePool::Surface)
     }
 
-    pub(crate) fn find_occluder_checked<E>(
+    pub(crate) fn find_auxiliary_checked<E>(
         &mut self,
         normal: DVec3,
         dist: f64,
         accept: impl Fn(&Plane) -> Result<bool, E>,
     ) -> Result<Option<usize>, E> {
-        self.find_checked_in(normal, dist, accept, PlanePool::Occluder)
+        self.find_checked_in(normal, dist, accept, PlanePool::Auxiliary)
     }
 
     fn find_checked_in<E>(
@@ -156,7 +156,7 @@ impl PlaneSet {
         let extra = match pool {
             PlanePool::Surface => None,
             PlanePool::Collision => Some(&self.collision_by_dist),
-            PlanePool::Occluder => Some(&self.occluder_by_dist),
+            PlanePool::Auxiliary => Some(&self.auxiliary_by_dist),
         };
         for k in [key - 1, key, key + 1] {
             for hash in std::iter::once(&self.by_dist).chain(extra) {
@@ -186,7 +186,7 @@ impl PlaneSet {
         let by_dist = match pool {
             PlanePool::Surface => &mut self.by_dist,
             PlanePool::Collision => &mut self.collision_by_dist,
-            PlanePool::Occluder => &mut self.occluder_by_dist,
+            PlanePool::Auxiliary => &mut self.auxiliary_by_dist,
         };
         for (n, d) in [(even_normal, even_dist), (-even_normal, -even_dist)] {
             by_dist

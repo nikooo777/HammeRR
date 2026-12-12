@@ -172,14 +172,17 @@ pub fn inspect_root_cubemap_bindings(
     {
         return Err("Requested root cubemap helper is missing".into());
     }
-    let mut map = Map::load_with_material_sources_controlled(
+    let mut map = Map::load_with_options(
         prepared.vmf.as_ref(),
         fs,
         &mut report,
         control,
-        None,
-        &materials,
-        query.brush_texture_shadows,
+        crate::map::LoadOptions {
+            material_sources: Some(&materials),
+            brush_texture_shadows: query.brush_texture_shadows,
+            liquid_cuts: Some(&prepared.liquid_cuts),
+            ..Default::default()
+        },
     )?;
     if report.has_errors() {
         instances.annotate(&mut report);

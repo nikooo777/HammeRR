@@ -55,14 +55,19 @@ For one box, clear **Enable region for builds**, preview and apply.
 For each brush you cut, keep one rectangular area. Align cuts across
 joined terrain. A gap through a single terrain or liquid brush stops the build.
 
-1. Use structural world brushes for water and opaque slime. The box can
-   cut the sides and bottom. Keep the horizontal surface above the floor
-   and below the ceiling. Keep all overlay projections and bound faces.
+1. Use structural world brushes for water and opaque slime. Keep the
+   ceiling clear of the horizontal surface. Keep all overlay projections
+   and their target faces.
 2. For terrain cuts, use up to four world or `func_detail` brushes. Each must
    have one power-2, 3 or 4 displacement, a rectangular XY base and vertical
    offsets. Keep the cage and grid between the top and bottom of the box.
 3. Place the sides of the box at coordinates the BSP can store exactly.
    The build selects the cut from the boundary positions.
+
+To build an underwater area, put the ceiling below the surface. Collision
+ends at the ceiling. Fog and buoyancy use the original water level.
+Keep part of the original surface directly above the box. The build keeps
+its material and cubemap binding. It draws no new liquid surface.
 
 | Boundary | Cut in the build copy |
 | --- | --- |

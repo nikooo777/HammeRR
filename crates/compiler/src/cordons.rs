@@ -3,10 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec3;
 use map_core::{
-    BrushGeometry, Document, EditError, ObjectId,
+    BrushGeometry, Document, EditError, ObjectId, Plane,
     clip::MAX_TERRAIN_SOURCES,
     compile_region::{self, Bounds, MAX_GENERATED_TERRAIN_PATCHES, Scope},
-    edit,
+    edit, overlay,
+    overlay_projection::Frame,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -184,6 +185,29 @@ pub(super) struct Prepared<'a> {
 pub(super) struct TerrainSideAliases {
     pub original_side: u32,
     pub piece_sides: Vec<u32>,
+    pub original_base: [DVec3; 4],
+}
+
+impl TerrainSideAliases {
+    pub fn sides(&self) -> impl Iterator<Item = u32> + '_ {
+        std::iter::once(self.original_side).chain(self.piece_sides.iter().copied())
+    }
+}
+
+fn discarded_faces<'a>(
+    points: &'a [DVec3],
+    planes: &'a [Plane],
+) -> impl Iterator<Item = Vec<DVec3>> + 'a {
+    planes
+        .iter()
+        .filter(move |plane| points.iter().any(|&point| plane.distance_to(point) > 0.0))
+        .map(move |plane| {
+            Plane {
+                normal: -plane.normal,
+                dist: -plane.dist,
+            }
+            .clip_behind_exact(points)
+        })
 }
 
 #[derive(Default)]
@@ -212,6 +236,7 @@ fn check_side_bindings(
 ) -> Result<(), String> {
     let cuts = terrain::affected_sides(batches);
     let originals = vmf.side_ids().collect::<BTreeSet<_>>();
+    let mut overlay_references = 0;
     for entity in vmf
         .entities
         .iter()
@@ -220,7 +245,7 @@ fn check_side_bindings(
         control.checkpoint()?;
         let classname = entity.classname().unwrap_or("");
         let cubemap = classname.eq_ignore_ascii_case("env_cubemap");
-        let check = |id: u32| {
+        let check = |id: u32, projection: Option<&Frame>| {
             let receiver = || format!("{classname} (entity:{}, side:{id})", entity.id);
             if !originals.contains(&id) {
                 return Err(format!(
@@ -228,11 +253,21 @@ fn check_side_bindings(
                     receiver()
                 ));
             }
-            if let Some(solid) = cuts.get(&id) {
-                return Err(format!(
-                    "Compile region terrain cut (solid:{solid}) cannot remap {}",
-                    receiver()
-                ));
+            if let Some(target) = cuts.get(&id) {
+                let Some(target) = target else {
+                    return Err(format!(
+                        "Compile region cannot bind {} to a terrain brush side without displacement",
+                        receiver()
+                    ));
+                };
+                if let Some(frame) = projection
+                    && !target.retains(frame)
+                {
+                    return Err(format!(
+                        "Compile region terrain cut cannot keep the complete projection for {}. Include all projected terrain",
+                        receiver()
+                    ));
+                }
             }
             if liquids.removes_receiver(id, cubemap) {
                 return Err(format!(
@@ -250,21 +285,44 @@ fn check_side_bindings(
                 ));
             }
             for id in crate::cubemap_assets::binding::manual_side_ids(entity) {
-                check(id?)?;
+                check(id?, None)?;
             }
         } else if is_overlay(classname) {
-            let mut lists = entity.properties.get_all("sides").collect::<Vec<_>>();
-            if map_core::overlay::water::is_transition(entity) {
-                lists.extend(entity.properties.get_all("sides2"));
-                lists.extend(map_core::overlay::water::side_lists(entity));
+            let definitions = if overlay::water::is_transition(entity) {
+                for id in ["sides", "sides2"]
+                    .into_iter()
+                    .flat_map(|key| entity.properties.get_all(key))
+                    .flat_map(str::split_whitespace)
+                {
+                    check(
+                        id.parse().map_err(|_| {
+                            format!(
+                                "Invalid {classname} receiver side {id} (entity:{})",
+                                entity.id
+                            )
+                        })?,
+                        None,
+                    )?;
+                }
+                overlay::water::parse(entity)
+            } else {
+                overlay::parse(entity).map(|definition| vec![definition])
             }
-            for id in lists.into_iter().flat_map(str::split_whitespace) {
-                check(id.parse().map_err(|_| {
-                    format!(
-                        "Invalid {classname} receiver side {id} (entity:{})",
+            .map_err(|error| format!("entity:{}: {error}", entity.id))?;
+            for definition in definitions {
+                control.checkpoint()?;
+                overlay_references += definition.sides.len();
+                if overlay_references > crate::overlays::MAX_SOURCE_REFERENCES {
+                    return Err(format!(
+                        "Compile region overlay references exceed the build limit (entity:{})",
                         entity.id
-                    )
-                })?)?;
+                    ));
+                }
+                let frame = Frame::new(&definition)
+                    .map_err(|error| format!("entity:{}: {error}", entity.id))?;
+                for id in definition.sides {
+                    check(id, Some(&frame))?;
+                }
             }
         }
     }

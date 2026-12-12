@@ -522,15 +522,10 @@ impl<'a> Cuts<'a> {
                 .copied()
                 .map(stored_vertex)
                 .collect::<Vec<_>>();
-            for plane in &constraints[geometry.faces.len()..] {
-                if points.iter().any(|&point| plane.distance_to(point) > 0.0) {
-                    let outside = Plane {
-                        normal: -plane.normal,
-                        dist: -plane.dist,
-                    };
-                    discarded.push((face.side, outside.clip_behind_exact(&points)));
-                }
-            }
+            discarded.extend(
+                super::discarded_faces(&points, &constraints[geometry.faces.len()..])
+                    .map(|fragment| (face.side, fragment)),
+            );
         }
         Ok(Cut {
             source: solid,

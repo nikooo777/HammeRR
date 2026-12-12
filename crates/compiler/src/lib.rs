@@ -1398,6 +1398,7 @@ fn build(
             &mut map,
             context.unwrap(),
             cubemap_assets::binding::PrepareOptions {
+                terrain_aliases: &prepared.terrain_side_aliases,
                 capture_scene: true,
                 hdr: options.lighting == LightingMode::DirectLdrHdr,
                 sources: material_sources

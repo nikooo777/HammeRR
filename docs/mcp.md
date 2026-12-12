@@ -1043,13 +1043,13 @@ Materials require guarded direct static `LightmappedGeneric` or plain
 `WorldVertexTransition` base textures with ordinary single-frame power-of-two VTF dimensions no larger than 32768. Transition
 materials require both original base textures; both share the primary mapping
 size. Both shaders keep `%detailtype` for scatter on the retiled surfaces.
-Detail texture controls remain limited to `LightmappedGeneric`. Optional
-static `$detail` textures support modes 0–3, factor 0–1 and an exactly representable
+Only `LightmappedGeneric` supports `$envmap env_cubemap` and static `$detail`.
+Detail textures support modes 0–3, factor 0–1 and an exactly representable
 normal f32 scale. Scale literals have at most 32 ASCII characters, no exponent;
 the verified native default is 4. Every source/child scaled UV sample must also
 remain exact. Material names use case-insensitive lookup; texture references also
 accept backslashes. Use relative names without extensions or a `materials/`
-prefix. Patch materials, other blend shaders, base transforms, animated/runtime images
+prefix. Patch materials, other blend shaders, base transforms, animated/runtime base images
 and unsupported providers refuse.
 
 Cells mode accepts power-2/3/4 world or `func_detail` terrain with exact planar
@@ -2438,8 +2438,10 @@ vertical offsets. One boundary can cut an isolated skewed quad.
 The compiler selects the exact cut and reports the patch count.
 A row can meet several whole neighbors. The cut can remove a complete seam with an omitted neighbor.
 Separate boxes can keep parts of joined terrain or a structural pool.
-Split liquid faces keep one cubemap assignment. Keep each overlay or
-water transition on one exposed piece of each target face.
+Split terrain and liquid faces keep one cubemap assignment. The original
+face ID stays valid in `get_cubemap_bindings`. Keep the full overlay or
+water transition on each target. It can cross terrain patch edges.
+On a liquid face, keep it on one exposed piece.
 Keep the ceiling clear of liquid surfaces.
 Keep stationary `func_water_analog` volumes clear of the boundary.
 Read `policy` for the exact cut limits.

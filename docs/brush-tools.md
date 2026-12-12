@@ -300,11 +300,12 @@ previous valid draft; no policy switches automatically after a failure.
   ordinary single-frame VTFs with positive power-of-two dimensions no larger than 32768. Material and texture references
   use case-insensitive lookup.
   Use relative names without extensions or a `materials/` prefix.
-  For `LightmappedGeneric`, an optional static `$detail` layer supports blend modes 0–3 and a factor from
+  `LightmappedGeneric` can use `$envmap env_cubemap` for
+  [scene reflections](reflections.md). An optional static `$detail` layer supports blend modes 0–3 and a factor from
   zero to one. Its scale must be an exact native float, written without an
   exponent in at most 32 characters. Omitted scale uses the native value 4.
   Each scaled UV sample must stay exact; some otherwise valid scales reject.
-  Patch materials, other blend shaders, base transforms, animated or runtime textures
+  Patch materials, other blend shaders, base transforms, animated or runtime base textures
   and unsupported resources reject. Changed source images or materials require
   another preview before Apply.
 - **Retile grid cells** requires an exact planar base with a rectangular cage in

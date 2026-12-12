@@ -93,6 +93,7 @@ pub(super) struct BatchCut<'a, 'source> {
 struct Partition<'a> {
     solid: &'a Solid,
     face: FaceId,
+    base: [DVec3; 4],
     base_bounds: [Vec3; 2],
     power: u32,
     layout: Layout,
@@ -101,6 +102,7 @@ struct Partition<'a> {
 
 struct ExpectedPieces<'a> {
     face: FaceId,
+    base: [DVec3; 4],
     base_bounds: [Vec3; 2],
     power: u32,
     layout: Layout,
@@ -569,6 +571,7 @@ impl<'a> Cut<'a> {
             solids: cut.solids.clone(),
             aliases: TerrainSideAliases {
                 original_side: original.side,
+                original_base: expected.base,
                 piece_sides: pieces.iter().map(|piece| piece.side).collect(),
             },
         })
@@ -592,12 +595,36 @@ impl BatchCut<'_, '_> {
     }
 }
 
-pub(super) fn affected_sides(batches: &[Vec<BatchCut<'_, '_>>]) -> BTreeMap<u32, u32> {
+pub(super) struct Receiver {
+    base: [DVec3; 4],
+    discarded: Vec<Vec<Vec<DVec3>>>,
+}
+
+impl Receiver {
+    pub(super) fn retains(&self, frame: &map_core::overlay_projection::Frame) -> bool {
+        frame.covers(&self.base)
+            && (self.discarded.is_empty()
+                || self
+                    .discarded
+                    .iter()
+                    .any(|outside| !outside.iter().any(|face| frame.covers(face))))
+    }
+}
+
+pub(super) fn affected_sides(batches: &[Vec<BatchCut<'_, '_>>]) -> BTreeMap<u32, Option<Receiver>> {
     let mut cuts = BTreeMap::new();
     for item in batches.iter().flatten() {
-        for solid in std::iter::once(item.cut.solid).chain(item.partition.map(|whole| whole.solid))
-        {
-            cuts.extend(solid.sides.iter().map(|side| (side.id, solid.id)));
+        let cut = item.cut;
+        let original = (cut.solid, cut.face, cut.base, cut.windows.as_slice());
+        let partition = item.partition.map(|p| (p.solid, p.face, p.base, &[][..]));
+        for (solid, face, corners, windows) in std::iter::once(original).chain(partition) {
+            cuts.extend(solid.sides.iter().map(|side| (side.id, None)));
+            let base = corners.map(native::stored_vertex);
+            let discarded = windows
+                .iter()
+                .map(|w| super::discarded_faces(&base, &w.bounds.planes()).collect())
+                .collect();
+            cuts.insert(face.side, Some(Receiver { base, discarded }));
         }
     }
     cuts
@@ -745,6 +772,7 @@ pub(super) fn apply(
                 &result,
                 ExpectedPieces {
                     face: planned.cut.face,
+                    base: planned.cut.base,
                     base_bounds: planned.cut.base_bounds,
                     power: if index == 0 {
                         planned.cut.source_power
@@ -772,6 +800,7 @@ pub(super) fn apply(
                 &result,
                 ExpectedPieces {
                     face: whole.face,
+                    base: whole.base,
                     base_bounds: whole.base_bounds,
                     power: whole.power,
                     layout: whole.layout,
@@ -940,6 +969,7 @@ pub(super) fn batches<'a, 'source>(
                             .replace(Partition {
                                 solid,
                                 face: other,
+                                base: corners,
                                 base_bounds: base,
                                 power: info.power,
                                 layout,

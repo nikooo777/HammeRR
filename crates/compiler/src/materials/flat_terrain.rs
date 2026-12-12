@@ -191,11 +191,12 @@ fn capture_material(
     .map_err(|error| format!("Flat terrain material {path}: {error}"))?
     .ok_or_else(|| format!("Flat terrain material {path} was not found"))?;
     let transition = material.shader == "worldvertextransition";
-    for (key, _) in &material.params {
+    for (key, value) in &material.params {
         let shader_parameter = if transition {
             key == "$basetexture2"
         } else {
             DETAIL_PARAMETERS.contains(&key.as_str())
+                || (key == "$envmap" && value.eq_ignore_ascii_case("env_cubemap"))
         };
         if !MATERIAL_PARAMETERS.contains(&key.as_str()) && !shader_parameter {
             return Err(format!(

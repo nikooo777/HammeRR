@@ -21,10 +21,11 @@ Removing every bound face rejects; rebind the helper first.
 
 ## Limits
 
-- Manual bindings target supported visible world/detail faces. A [submerged
-  compile region](compile-regions.md#include-terrain-and-liquids) keeps the
-  binding on the original liquid surface. Separate parts of the same face
-  use one sample. Automatic assignment uses the original face center.
+- Manual bindings target visible world, detail and terrain faces.
+  In a [compile region](compile-regions.md#include-terrain-and-liquids),
+  all parts of a cut terrain or liquid face use one sample. Automatic
+  assignment uses the original face center. A submerged cut keeps the
+  binding on the original liquid surface.
 - Missing, duplicate or unsupported targets reject before applying changes.
 - Bindings do not capture reflection textures. Enable [Generate reflections](reflections.md) for that.
 - The report lists root-authored faces; it does not list every face in the assembly. Sample choices and validation use the complete assembled compiler plan.

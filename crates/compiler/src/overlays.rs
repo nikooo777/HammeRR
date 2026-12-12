@@ -11,7 +11,7 @@ use crate::{Control, Diagnostic, Report};
 
 mod water;
 
-const MAX_SOURCE_REFERENCES: usize = 65_536;
+pub(super) const MAX_SOURCE_REFERENCES: usize = 65_536;
 const MAX_SPLIT_PROJECTION_WORK: usize = 16_000_000;
 
 struct Receiver {

@@ -73,7 +73,9 @@ Keep each cut rectangular. Align cuts across joined terrain.
 To keep separate parts of one brush, leave a gap between boxes.
 
 - For terrain, align the cuts across each join. Parts of one face
-  share the detail prop count for the retained area.
+  share the detail prop count for the retained area and one cubemap.
+  An overlay can cross new patch edges. Keep its complete projection
+  inside the cut on each target face.
 - In one pool, keep open water or slime in each part. All parts of a face
   keep its cubemap binding. Keep each overlay or water transition on one
   exposed part of each target face. Two projections can use different parts.
@@ -116,7 +118,6 @@ the complete shared edge or corner. Leave a gap between the retained
 patch and the omitted neighbor. The original seam must be valid.
 For [instances](instances.md), set the box in parent coordinates. Keep the
 child region off. Select a baked face to find its original instance and side.
-Terrain sides with overlay or cubemap bindings cannot be cut.
 If a cut fails, include the complete terrain or disable the region.
 
 For [stationary invisible water](water.md#stationary-invisible-water),

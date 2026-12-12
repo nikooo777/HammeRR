@@ -112,6 +112,7 @@ pub(crate) struct PrepareOptions<'a> {
     pub capture_scene: bool,
     pub hdr: bool,
     pub sources: &'a BuildMaterialSources,
+    pub terrain_aliases: &'a [crate::cordons::TerrainSideAliases],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -121,7 +122,21 @@ struct Side {
     texinfo: usize,
     local_center: DVec3,
     plane: crate::planes::Plane,
-    split_liquid: bool,
+    split: bool,
+}
+
+impl Side {
+    fn register(self, sides: &mut BTreeMap<u32, Self>) -> Result<(), String> {
+        if let Some(previous) = sides.insert(self.id, self)
+            && (!self.split || previous != self)
+        {
+            return Err(format!(
+                "side:{}: cubemap source provenance is ambiguous",
+                self.id
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn capture_preflight(vmf: &Vmf) -> Result<(), String> {
@@ -149,6 +164,7 @@ pub(crate) fn prepare<'a>(
         capture_scene,
         hdr,
         sources,
+        terrain_aliases,
     } = options;
     let helpers: Vec<_> = vmf
         .entities
@@ -261,43 +277,54 @@ pub(crate) fn prepare<'a>(
             }
             let split = map.split_liquid_sides.get(&id);
             let (id, local_center) = split.copied().unwrap_or_else(|| (id, winding.center()));
-            let source = Side {
+            Side {
                 id,
                 entity: brush.entity,
                 texinfo: side.texinfo,
                 local_center,
                 plane: *map.planes.get(side.plane),
-                split_liquid: split.is_some(),
-            };
-            if let Some(previous) = sides.insert(id, source)
-                && (!source.split_liquid || previous != source)
-            {
-                return Err(format!("side:{id}: cubemap source provenance is ambiguous"));
+                split: split.is_some(),
+            }
+            .register(&mut sides)?;
+        }
+    }
+    let mut terrain_sources = BTreeMap::new();
+    for group in terrain_aliases {
+        for side in group.sides() {
+            if terrain_sources.insert(side, group).is_some() {
+                return Err(format!(
+                    "side:{side}: duplicate regional terrain cubemap source"
+                ));
             }
         }
     }
+    let mut retained = BTreeSet::new();
     for terrain in &map.terrains {
         control.checkpoint()?;
-        let center = terrain.base.iter().copied().sum::<DVec3>() / 4.0;
-        if sides
-            .insert(
-                terrain.side,
-                Side {
-                    id: terrain.side,
-                    entity: 0,
-                    texinfo: terrain.texinfo,
-                    local_center: center,
-                    plane: *map.planes.get(terrain.plane),
-                    split_liquid: false,
-                },
-            )
-            .is_some()
-        {
-            return Err(format!(
-                "side:{}: terrain cubemap source provenance is ambiguous",
-                terrain.side
-            ));
+        let split = terrain_sources.get(&terrain.side);
+        let (id, base) = if let Some(group) = split {
+            if !retained.insert(terrain.side) {
+                return Err(format!(
+                    "side:{}: repeated regional terrain cubemap piece",
+                    terrain.side
+                ));
+            }
+            (group.original_side, group.original_base)
+        } else {
+            (terrain.side, terrain.base)
+        };
+        Side {
+            id,
+            entity: 0,
+            texinfo: terrain.texinfo,
+            local_center: base.into_iter().sum::<DVec3>() / 4.0,
+            plane: *map.planes.get(terrain.plane),
+            split: split.is_some(),
         }
+        .register(&mut sides)?;
+    }
+    if retained.len() != terrain_sources.len() {
+        return Err("Regional terrain cubemap assignment lost a retained side".into());
     }
     let mut manual = BTreeMap::new();
     for (sample, entity) in helpers.iter().enumerate() {
@@ -453,7 +480,10 @@ pub(crate) fn prepare<'a>(
         }
     }
     for terrain in &mut map.terrains {
-        if let Some(&texinfo) = replacements.get(&terrain.side) {
+        let source = terrain_sources
+            .get(&terrain.side)
+            .map_or(terrain.side, |g| g.original_side);
+        if let Some(&texinfo) = replacements.get(&source) {
             terrain.texinfo = texinfo;
         }
     }

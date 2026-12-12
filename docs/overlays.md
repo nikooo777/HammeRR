@@ -76,6 +76,8 @@ The point is the decal's origin. CS:S chooses nearby receivers and can project o
 - The editor projects plain LightmappedGeneric and UnlitGeneric textures onto opaque authored surfaces. Terrain preview requires a parallelogram base. Use the game for fades, decal projection, and installed shader effects.
 - Water transitions use the selected faces and fixed render order. They have no runtime name or distance fades. Older shoreline helpers with legacy side lists keep their original data.
 - Keep each projection and its targets in the [compile region](compile-regions.md).
+  A terrain cut can split a projection across several patches.
+  A cut through the projection stops the build.
   On a split pool, each projection must fit one exposed part of each target
   face. It cannot cross the gap.
 - Stock CS:S draws overlays on world, detail and terrain surfaces. Brush-model overlays require client support.

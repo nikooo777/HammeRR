@@ -43,7 +43,7 @@ impl<'a> Scatter<'a> {
             }
             let source = group.original_side;
             let mut pieces = Vec::with_capacity(group.piece_sides.len() + 1);
-            for side in std::iter::once(source).chain(group.piece_sides.iter().copied()) {
+            for side in group.sides() {
                 control.checkpoint()?;
                 let piece = by_side.get(&side).copied().ok_or_else(|| {
                     format!("Regional terrain detail side:{source} is missing retained side:{side}")

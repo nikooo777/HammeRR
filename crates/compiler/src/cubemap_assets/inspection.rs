@@ -208,6 +208,7 @@ pub fn inspect_root_cubemap_bindings(
             &mut map,
             &context,
             binding::PrepareOptions {
+                terrain_aliases: &prepared.terrain_side_aliases,
                 capture_scene: false,
                 hdr: false,
                 sources: &materials,

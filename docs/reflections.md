@@ -22,6 +22,10 @@ Capture scene cubemaps and pack them into the published BSP.
 Progress counts each sample once per channel: up to 32 visits for LDR,
 or 64 visits for paired LDR/HDR capture.
 
+For a [compile region](compile-regions.md), include a clear Terrorist
+spawn and lights. The private client joins this team before capture.
+All patches of one cut terrain face use the same sample.
+
 LDR builds capture LDR. Dual-channel builds capture LDR, then HDR.
 The BSP is published only after all required captures and verification succeed.
 For **Cubemap Size**, HammeRR captures **Default** at 128×128. You can set a size up to **256x256**.

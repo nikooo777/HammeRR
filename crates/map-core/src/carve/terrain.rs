@@ -95,6 +95,7 @@ impl Draft {
         &'a self,
         groups: &BTreeMap<u32, Group>,
         mode: clip::TerrainMode,
+        removed: &'a [Vec<clip::TerrainCutPlane>],
     ) -> Vec<clip::TerrainReplacement<'a>> {
         groups
             .values()
@@ -108,7 +109,7 @@ impl Draft {
                 window_fields: None,
                 cut: None,
                 mask: None,
-                subtract: true,
+                removed: Some(removed),
                 changed: group.affected || group.partitioned,
             })
             .collect()
@@ -1222,18 +1223,12 @@ fn certify(
     work: Work,
 ) -> std::result::Result<Work, EditError> {
     let draft = Draft::new(groups);
-    let replacements = draft.replacements(groups, options.terrain_mode);
+    let replacements = draft.replacements(groups, options.terrain_mode, removed);
     if replacements.is_empty() {
         return Ok(work);
     }
     let mut context = Context::with_work(options.terrain_context, work);
-    let verified = clip::certify_terrain(
-        document,
-        &replacements,
-        options,
-        &mut context,
-        Some(removed),
-    )?;
+    let verified = clip::certify_terrain(document, &replacements, options, &mut context)?;
     if verified.len() != groups.len() {
         return Err(invalid("Terrain carving lost a final source certificate"));
     }
@@ -1259,7 +1254,7 @@ fn close_neighbors(
             return Ok((work, true));
         }
         let draft = Draft::new(groups);
-        let replacements = draft.replacements(groups, options.terrain_mode);
+        let replacements = draft.replacements(groups, options.terrain_mode, request.removed);
         let authorized = groups
             .values()
             .map(|group| {
@@ -1279,7 +1274,6 @@ fn close_neighbors(
             None,
             options,
             &mut context,
-            request.removed,
         )?;
         for plan in plans {
             let group = groups.get_mut(&plan.source.solid).ok_or_else(|| {
@@ -1331,7 +1325,7 @@ fn close_neighbors(
     }
     loop {
         let draft = Draft::new(groups);
-        let replacements = draft.replacements(groups, options.terrain_mode);
+        let replacements = draft.replacements(groups, options.terrain_mode, request.removed);
         let mut context = Context::with_work(options.terrain_context, work);
         let required = clip::required_terrain_partitions(document, &replacements, &mut context)?
             .into_iter()

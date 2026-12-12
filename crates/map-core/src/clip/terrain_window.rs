@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::{
     ClipOptions, ClipResult, MAX_TERRAIN_PATCHES, MAX_TERRAIN_SOURCES, PlannedCut,
     TerrainBlendMode, TerrainBudget, TerrainCutPlane, TerrainMode, TerrainReplacement,
@@ -35,8 +37,12 @@ impl TerrainWindow {
         Self::rectangular_xy(points, bounds).then_some(bounds)
     }
 
+    fn is_lateral(plane: Plane) -> bool {
+        [DVec3::X, DVec3::Y].contains(&plane.normal.abs()) && plane.dist.is_finite()
+    }
+
     pub fn lateral_cut([min, max]: [DVec3; 2], plane: Plane) -> Result<(usize, f64), &'static str> {
-        if ![DVec3::X, DVec3::Y].contains(&plane.normal.abs()) || !plane.dist.is_finite() {
+        if !Self::is_lateral(plane) {
             return Err("each cut needs a finite lateral boundary");
         }
         let axis = usize::from(plane.normal.x == 0.0);
@@ -93,7 +99,7 @@ impl TerrainWindow {
         let mut start = [0; 2];
         let mut end = [mesh.size - 1; 2];
         for &plane in planes {
-            if ![DVec3::X, DVec3::Y].contains(&plane.normal.abs()) || !plane.dist.is_finite() {
+            if !Self::is_lateral(plane) {
                 return None;
             }
             if mesh.positions.iter().all(|&p| plane.distance_to(p) <= 0.0) {
@@ -171,7 +177,7 @@ impl TerrainWindow {
 #[derive(Clone, Copy)]
 pub(crate) enum TerrainWindows<'a> {
     Single(&'a [Plane]),
-    Separated(&'a [Bounds]),
+    Rectangles(&'a [Bounds]),
 }
 
 impl TerrainWindows<'_> {
@@ -186,7 +192,7 @@ impl TerrainWindows<'_> {
             Self::Single(planes) => {
                 return Ok(vec![TerrainWindow::checked(mesh, planes, mode, work)?]);
             }
-            Self::Separated(bounds) => bounds,
+            Self::Rectangles(bounds) => bounds,
         };
         let source = Self::source_bounds(mesh, geometry, work)?;
         Self::check_bounds(bounds, source, work)?;
@@ -301,7 +307,7 @@ impl TerrainWindows<'_> {
                 Self::check_bounds(&[area], source, work)?;
                 retained.push(planes.iter().copied().map(cutter).collect());
             }
-            Self::Separated(bounds) => {
+            Self::Rectangles(bounds) => {
                 Self::check_bounds(bounds, source, work)?;
                 for area in bounds {
                     let mut cuts = Vec::new();
@@ -329,7 +335,7 @@ impl TerrainWindows<'_> {
                     })]
                 })
                 .collect(),
-            Self::Separated(windows) => {
+            Self::Rectangles(windows) => {
                 let domain = Bounds {
                     mins: geometry.mins,
                     maxs: geometry.maxs,
@@ -369,55 +375,71 @@ pub fn clip_terrain_window(
     material: &str,
     options: ClipOptions<'_>,
 ) -> Result<ClipResult, EditError> {
-    clip_windows(tx, ids, TerrainWindows::Single(planes), material, options)
-}
-
-pub fn clip_terrain_windows(
-    tx: &mut Transaction,
-    id: ObjectId,
-    windows: &[Bounds],
-    material: &str,
-    options: ClipOptions<'_>,
-) -> Result<ClipResult, EditError> {
-    if !(2..=MAX_ACTIVE).contains(&windows.len())
-        || !matches!(id, ObjectId::Solid(solid) if native::terrain_source_is_visible(tx.vmf(), solid))
+    if !(1..=4).contains(&planes.len()) || !planes.iter().copied().all(TerrainWindow::is_lateral) {
+        return Err(invalid(
+            "Terrain windows require one to four lateral planes",
+        ));
+    }
+    if options.terrain_mode == TerrainMode::Fragments
+        && (planes.len() < 2
+            || !matches!(ids, [ObjectId::Solid(id)] if native::terrain_source_is_visible(tx.vmf(), *id)))
     {
-        return Err(invalid(format!(
-            "Separated terrain windows require one visible brush and 2 to {MAX_ACTIVE} windows"
-        )));
+        return Err(invalid(
+            "Terrain fragment windows require one visible brush and two to four lateral cuts",
+        ));
     }
     clip_windows(
         tx,
-        &[id],
-        TerrainWindows::Separated(windows),
+        ids,
+        |_| TerrainWindows::Single(planes),
         material,
         options,
     )
 }
 
-fn clip_windows(
+pub fn clip_terrain_windows(
+    tx: &mut Transaction,
+    windows: &BTreeMap<u32, Vec<Bounds>>,
+    material: &str,
+    options: ClipOptions<'_>,
+) -> Result<ClipResult, EditError> {
+    if !(1..=MAX_TERRAIN_SOURCES).contains(&windows.len())
+        || windows.iter().any(|(&id, areas)| {
+            !(1..=MAX_ACTIVE).contains(&areas.len())
+                || !native::terrain_source_is_visible(tx.vmf(), id)
+        })
+    {
+        return Err(invalid(format!(
+            "Use up to {MAX_TERRAIN_SOURCES} visible terrain brushes and 1 to {MAX_ACTIVE} rectangles per brush"
+        )));
+    }
+    let ids = windows
+        .keys()
+        .copied()
+        .map(ObjectId::Solid)
+        .collect::<Vec<_>>();
+    clip_windows(
+        tx,
+        &ids,
+        |id| TerrainWindows::Rectangles(&windows[&id]),
+        material,
+        options,
+    )
+}
+
+fn clip_windows<'a>(
     tx: &mut Transaction,
     ids: &[ObjectId],
-    windows: TerrainWindows<'_>,
+    selection: impl Fn(u32) -> TerrainWindows<'a>,
     material: &str,
     options: ClipOptions<'_>,
 ) -> Result<ClipResult, EditError> {
     if material.trim().is_empty()
-        || matches!(windows, TerrainWindows::Single(planes) if !(1..=4).contains(&planes.len()))
         || options.partition_neighbors
         || options.blend_mode != TerrainBlendMode::Exact
     {
         return Err(invalid(
-            "Terrain windows require one to four planes, a cut material and exact fields without neighbor partitioning",
-        ));
-    }
-    let fragments = options.terrain_mode == TerrainMode::Fragments;
-    if fragments
-        && (!matches!(ids, [ObjectId::Solid(id)] if native::terrain_source_is_visible(tx.vmf(), *id))
-            || matches!(windows, TerrainWindows::Single(planes) if planes.len() < 2))
-    {
-        return Err(invalid(
-            "Terrain fragment windows require one visible brush and two to four lateral cuts or separated rectangles",
+            "Terrain windows require a cut material and exact fields without neighbor partitioning",
         ));
     }
     validate_terrain_context(options.terrain_context)?;
@@ -435,9 +457,9 @@ fn clip_windows(
     )?;
     let mut budget = TerrainBudget::default();
     let mut plans = Vec::with_capacity(sources.len());
-    let mut removed = Vec::new();
     for source in &sources {
         let solid = source.solid;
+        let windows = selection(solid.id);
         let shape = geometry(solid).map_err(|error| source_error(solid.id, error))?;
         let request = flat_clip::PartitionRequest {
             material,
@@ -479,15 +501,19 @@ fn clip_windows(
         .map_err(|error| source_error(solid.id, error))?;
         plan.validate_blend(options.blend_mode)?;
         budget.add(tx.document(), options.terrain_context, solid, &plan)?;
-        if plans.is_empty() {
-            removed = windows.removed(&shape);
+        let removed = windows.removed(&shape);
+        if removed.is_empty() {
+            return Err(source_error(
+                solid.id,
+                invalid("Terrain window must cut the source"),
+            ));
         }
-        plans.push(plan);
+        plans.push((plan, removed));
     }
     let replacements = plans
         .iter()
-        .map(|plan| TerrainReplacement {
-            subtract: true,
+        .map(|(plan, removed)| TerrainReplacement {
+            removed: Some(removed),
             changed: true,
             source: plan.source,
             source_power: plan.source_power,
@@ -498,23 +524,19 @@ fn clip_windows(
             mask: None,
         })
         .collect::<Vec<_>>();
-    let verified = certify_terrain(
-        tx.document(),
-        &replacements,
-        &options,
-        &mut context,
-        Some(&removed),
-    )?;
+    let verified = certify_terrain(tx.document(), &replacements, &options, &mut context)?;
     if verified.len() != plans.len() {
         return Err(invalid("Terrain window verification lost a source"));
     }
     let mut cuts = Vec::with_capacity(plans.len());
-    for ((source, plan), (neighbors, links, _)) in sources.iter().zip(plans).zip(verified) {
-        if (fragments || matches!(windows, TerrainWindows::Separated(_)))
-            && (neighbors != 0 || links != 0)
+    for ((source, (plan, _)), (neighbors, links, _)) in sources.iter().zip(plans).zip(verified) {
+        if (options.terrain_mode == TerrainMode::Fragments
+            || matches!(selection(source.solid.id), TerrainWindows::Rectangles(_)))
+            && (neighbors != 0 || links >= sources.len())
         {
-            return Err(invalid(
-                "Separated or fragment terrain windows require an isolated displacement",
+            return Err(source_error(
+                source.solid.id,
+                invalid("Terrain windows must keep links only to the selected terrain"),
             ));
         }
         let mut cut = PlannedCut::terrain(source, plan, false);

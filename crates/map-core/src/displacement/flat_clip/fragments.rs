@@ -2,7 +2,7 @@ use glam::DVec3;
 use source_formats::vmf::Solid;
 
 use super::cells::{Sample, sample_window};
-use super::subtraction::Operation;
+use super::subtraction::{Operation, Polygon};
 use super::{
     Admitted, BaseChart, CUT_EPSILON, Child, Context, FIELD_WORK, Keep, PaintField,
     PartitionRequest, PlanarField, Request, SIZE, TRIANGLES, TerrainPlan, TerrainTexture,
@@ -211,6 +211,43 @@ fn cell_base_ring(source: &Admitted<'_>, row: usize, column: usize) -> [DVec3; 4
         row * source.mesh.size + column + 1,
     ]
     .map(|index| source.mesh.base_positions[index])
+}
+
+fn retained_quarters(
+    base: [DVec3; 4],
+    polygons: &[&Polygon],
+    work: &mut Work,
+) -> Result<Option<([DVec3; 4], usize)>, EditError> {
+    if !(1..=2).contains(&polygons.len()) || polygons.iter().any(|polygon| polygon.conformed) {
+        return Ok(None);
+    }
+    work.consume(FIELD_WORK + 8 * polygons.iter().map(|p| p.ring.len()).sum::<usize>())
+        .map_err(invalid)?;
+    let center = super::weighted(&[base[0], base[2]], &[1, 1], 2)?;
+    // Separated windows cannot share the cell center.
+    if !polygons
+        .iter()
+        .all(|polygon| polygon.ring.contains(&center))
+    {
+        return Ok(None);
+    }
+    let (mut min, mut max) = (center, center);
+    for &point in polygons.iter().flat_map(|polygon| &polygon.ring) {
+        if (0..2).any(|axis| ![base[0][axis], center[axis], base[2][axis]].contains(&point[axis])) {
+            return Ok(None);
+        }
+        min = min.min(point);
+        max = max.max(point);
+    }
+    let ring = base.map(|corner| corner.clamp(min, max));
+    if !ring
+        .iter()
+        .all(|corner| polygons.iter().any(|polygon| polygon.ring.contains(corner)))
+    {
+        return Ok(None);
+    }
+    let count = base.iter().filter(|point| ring.contains(point)).count();
+    Ok(matches!(count, 1 | 2).then_some((ring, count)))
 }
 
 enum Expected<'a> {
@@ -670,6 +707,10 @@ fn materialize(
                 let first = children.len();
                 for child_row in 0..2 {
                     for child_column in 0..2 {
+                        let corner = (row + child_row) * source.mesh.size + column + child_column;
+                        if !ring.contains(&source.mesh.base_positions[corner]) {
+                            continue;
+                        }
                         let (part, base, samples) = quarter(
                             solid,
                             source,
@@ -852,6 +893,7 @@ fn plan_volumes(
             }
         })
         .collect::<Vec<_>>();
+    let windows = matches!(operation, Operation::Windows(_));
     let Some(polygons) = super::subtraction::plan(&patches, operation, work)? else {
         return Ok(None);
     };
@@ -865,17 +907,28 @@ fn plan_volumes(
             .iter()
             .filter(|polygon| polygon.patch / 2 == cell)
             .collect::<Vec<_>>();
-        if retained.len() == 2
+        if retained.is_empty() {
+            continue;
+        }
+        let base = cell_base_ring(&source, row, column);
+        let quarters = if retained.len() == 2
             && retained
                 .iter()
                 .all(|polygon| polygon.unchanged && !polygon.conformed)
         {
-            add_count(&mut count, 4)?;
+            Some((base, 4))
+        } else if windows {
+            retained_quarters(base, &retained, work)?
+        } else {
+            None
+        };
+        if let Some((ring, amount)) = quarters {
+            add_count(&mut count, amount)?;
             groups.push(Group::Cell {
                 row,
                 column,
                 plane: None,
-                ring: cell_base_ring(&source, row, column),
+                ring,
             });
             continue;
         }

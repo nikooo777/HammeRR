@@ -69,10 +69,11 @@ rectangular XY base with vertical offsets.
 
 To keep separate parts of one brush, leave a gap between boxes.
 
-- Use an isolated terrain brush. The parts share the
-  128-patch limit and the detail prop count for the retained area.
+- For terrain, align the cuts across each join. Parts of one face
+  share the detail prop count for the retained area.
 - In one pool, keep open water or slime in each part. All parts of a face
-  keep its cubemap binding. Keep brushes with overlay targets in one piece.
+  keep its cubemap binding. Keep each overlay or water transition on one
+  exposed part of each target face. Two projections can use different parts.
 
 To build an underwater area, put the ceiling below the surface. Collision
 ends at the ceiling. Fog and buoyancy use the original water level.
@@ -85,7 +86,7 @@ its material and cubemap binding. It draws no new liquid surface.
 | Two to four grid lines | Keep a band or rectangle. **Grid** keeps aligned 8×8 or 4×4 tiles. **Cells** uses 2×2 or single cells for smaller tiles. |
 | Other single grid lines | **Cells** makes one power-2 patch per cell. Wide sculpted bands can use 2×2 tiles. |
 | A cut between grid lines | **Flat** keeps a planar sheet. **Fragments** splits the original triangles to keep relief and paint. |
-| Several cuts with at least one between grid lines | Use an isolated brush. **Fragments** cuts all sides at once on sculpted terrain. |
+| Several cuts with at least one between grid lines | **Fragments** cuts all sides at once. Half-cell cuts can use quarter cells. |
 
 An isolated planar window can stay in one **Flat** patch. Each connected
 set of cuts can produce up to 128 patches. Inexact cuts stop the build.
@@ -93,11 +94,11 @@ If **Fragments** needs too many patches, move the boundaries to grid lines
 or keep a smaller area.
 
 For connected terrain, use horizontal bases at the same height.
-Use integer corners. Join complete
-edges or corners. The box can cut different sides of each patch.
-
-Use exact grid lines on each patch, or one shared cut plane. If one grid
-window needs **Cells**, all connected cuts use **Cells** and need equal powers.
+Use integer corners. Join complete edges or corners.
+Keep the cuts clear of other terrain when you use several boxes
+or cut between grid lines on several sides.
+If one grid window needs **Cells**, all connected cuts use **Cells**
+and need equal powers.
 
 A single cut can keep one whole neighbor along the complete opposite edge.
 **Grid** accepts power 3 or 4. A short power-4 quarter needs a flat power-4

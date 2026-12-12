@@ -313,10 +313,14 @@ pub(super) fn plan(
     if !native {
         return coalesced(patches, &polygons, axes, work).map(Some);
     }
-    if polygons.len() > crate::clip::MAX_TERRAIN_PATCHES {
+    let minimum = match operation {
+        Operation::Subtract(_) => polygons.len(),
+        // A quarter cell can contain parts of both original triangles.
+        Operation::Windows(_) => polygons.len().div_ceil(2),
+    };
+    if minimum > crate::clip::MAX_TERRAIN_PATCHES {
         return Err(invalid(format!(
-            "Terrain cut needs at least {} patches, above the {} patch limit",
-            polygons.len(),
+            "Terrain cut needs at least {minimum} patches, above the {} patch limit",
             crate::clip::MAX_TERRAIN_PATCHES
         )));
     }

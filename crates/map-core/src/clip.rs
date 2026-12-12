@@ -465,16 +465,21 @@ impl TerrainBudget {
         vertices: usize,
         triangles: usize,
     ) -> Result<(), EditError> {
-        for (current, added, limit) in [
-            (self.sources, sources, MAX_TERRAIN_SOURCES),
-            (self.patches, patches, MAX_TERRAIN_PATCHES),
-            (self.vertices, vertices, MAX_TERRAIN_VERTICES),
-            (self.triangles, triangles, MAX_TERRAIN_TRIANGLES),
+        for (current, added, limit, unit) in [
+            (self.sources, sources, MAX_TERRAIN_SOURCES, "source brushes"),
+            (self.patches, patches, MAX_TERRAIN_PATCHES, "patches"),
+            (self.vertices, vertices, MAX_TERRAIN_VERTICES, "vertices"),
+            (
+                self.triangles,
+                triangles,
+                MAX_TERRAIN_TRIANGLES,
+                "triangles",
+            ),
         ] {
             if current.checked_add(added).is_none_or(|count| count > limit) {
-                return Err(invalid(
-                    "Terrain clipping exceeds its source, patch, vertex or triangle limit",
-                ));
+                return Err(invalid(format!(
+                    "Terrain clipping exceeds the limit of {limit} {unit} ({current} planned, {added} requested)"
+                )));
             }
         }
         Ok(())
@@ -629,7 +634,7 @@ impl TerrainPlan {
 }
 
 pub(crate) struct TerrainReplacement<'a> {
-    pub subtract: bool,
+    pub removed: Option<&'a [Vec<TerrainCutPlane>]>,
     pub changed: bool,
     pub source: FaceId,
     pub source_power: u32,
@@ -638,6 +643,28 @@ pub(crate) struct TerrainReplacement<'a> {
     pub window_fields: Option<&'a crate::displacement::flat_clip::WindowFields>,
     pub cut: Option<(Plane, Keep)>,
     pub mask: Option<&'a TerrainTriangleMask>,
+}
+
+impl<'a> TerrainReplacement<'a> {
+    fn grid(&self) -> Result<crate::displacement::grid_clip::Replacement<'a>, EditError> {
+        use crate::displacement::grid_clip::{Operation, Replacement};
+
+        Ok(Replacement {
+            operation: if self.cut.is_some() || self.removed.is_some() {
+                Operation::Cut
+            } else {
+                Operation::Partition
+            },
+            source: self.source,
+            source_power: self.source_power,
+            parts: self.parts,
+            children: self
+                .children
+                .ok_or_else(|| invalid("Terrain clipping lost its child grid origins"))?,
+            removed: self.removed,
+            changed: self.changed,
+        })
+    }
 }
 
 pub(crate) use crate::displacement::flat_clip::TriangleMask as TerrainTriangleMask;
@@ -1084,7 +1111,6 @@ pub(crate) fn partition_terrain_neighbors(
     material: Option<&str>,
     options: &ClipOptions<'_>,
     context: &mut crate::displacement::grid_clip::Context<'_>,
-    removed: &[Vec<TerrainCutPlane>],
 ) -> Result<Vec<TerrainPlan>, EditError> {
     if options.terrain_mode != TerrainMode::Grid {
         return Err(invalid(
@@ -1093,23 +1119,7 @@ pub(crate) fn partition_terrain_neighbors(
     }
     let replacements = replacements
         .iter()
-        .map(|replacement| {
-            Ok(crate::displacement::grid_clip::Replacement {
-                operation: if replacement.subtract {
-                    crate::displacement::grid_clip::Operation::Cut
-                } else {
-                    crate::displacement::grid_clip::Operation::Partition
-                },
-                source: replacement.source,
-                source_power: replacement.source_power,
-                parts: replacement.parts,
-                children: replacement
-                    .children
-                    .ok_or_else(|| invalid("Terrain clipping lost its child grid origins"))?,
-                removed: replacement.subtract.then_some(removed),
-                changed: replacement.changed,
-            })
-        })
+        .map(TerrainReplacement::grid)
         .collect::<Result<Vec<_>, EditError>>()?;
     crate::displacement::grid_clip::partition_subtraction_neighbors(
         document,
@@ -1126,8 +1136,10 @@ pub(crate) fn certify_terrain(
     replacements: &[TerrainReplacement<'_>],
     options: &ClipOptions<'_>,
     context: &mut crate::displacement::grid_clip::Context<'_>,
-    removed: Option<&[Vec<TerrainCutPlane>]>,
 ) -> Result<Vec<(usize, usize, Option<TerrainBlendError>)>, EditError> {
+    let subtraction = replacements
+        .iter()
+        .any(|replacement| replacement.removed.is_some());
     let masked = replacements
         .iter()
         .any(|replacement| replacement.mask.is_some());
@@ -1139,6 +1151,15 @@ pub(crate) fn certify_terrain(
     let mut totals = [0usize; 3];
     let mut unique = BTreeSet::new();
     for replacement in replacements {
+        if subtraction
+            && (replacement.removed.is_none()
+                || replacement.cut.is_some()
+                || replacement.mask.is_some())
+        {
+            return Err(invalid(
+                "Terrain subtraction requires a removal volume set for every source",
+            ));
+        }
         if !unique.insert(replacement.source) {
             return Err(invalid("Terrain replacement sources must be unique"));
         }
@@ -1236,25 +1257,9 @@ pub(crate) fn certify_terrain(
     if options.terrain_mode == TerrainMode::Grid {
         let replacements = replacements
             .iter()
-            .map(|replacement| {
-                Ok(crate::displacement::grid_clip::Replacement {
-                    operation: if replacement.cut.is_some() || removed.is_some() {
-                        crate::displacement::grid_clip::Operation::Cut
-                    } else {
-                        crate::displacement::grid_clip::Operation::Partition
-                    },
-                    source: replacement.source,
-                    source_power: replacement.source_power,
-                    parts: replacement.parts,
-                    children: replacement
-                        .children
-                        .ok_or_else(|| invalid("Terrain clipping lost its child grid origins"))?,
-                    removed: removed.filter(|_| replacement.subtract),
-                    changed: replacement.changed,
-                })
-            })
+            .map(TerrainReplacement::grid)
             .collect::<Result<Vec<_>, EditError>>()?;
-        let verified = if removed.is_some() {
+        let verified = if subtraction {
             crate::displacement::grid_clip::certify_subtraction(document, &replacements, context)?
         } else {
             crate::displacement::grid_clip::certify(document, &replacements, context)?
@@ -1272,10 +1277,10 @@ pub(crate) fn certify_terrain(
                 parts: replacement.parts,
                 window_fields: replacement.window_fields,
                 cut: replacement.cut,
-                removed: removed.filter(|_| replacement.subtract),
+                removed: replacement.removed,
                 mask: replacement.mask,
                 changed: replacement.changed,
-                subtraction: removed.is_some() || masked,
+                subtraction: subtraction || masked,
                 blend_mode: options.blend_mode,
                 texture: options
                     .textures
@@ -1284,7 +1289,7 @@ pub(crate) fn certify_terrain(
             },
         )
         .collect::<Vec<_>>();
-    let certify = if removed.is_some()
+    let certify = if subtraction
         || masked
         || matches!(
             options.terrain_mode,

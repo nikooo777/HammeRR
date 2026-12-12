@@ -425,7 +425,7 @@ fn replacements<'a>(groups: &'a BTreeMap<FaceId, Group>) -> Vec<clip::TerrainRep
             children: None,
             window_fields: None,
             cut: None,
-            subtract: false,
+            removed: None,
             changed: !group.mask.ids().is_empty() || group.partitioned,
             mask: Some(&group.mask),
         })
@@ -575,13 +575,8 @@ fn plan(
     }
     if needed.is_none() {
         let mut context = Context::with_work(options.terrain_context, work);
-        let verified = clip::certify_terrain(
-            document,
-            &replacements(&groups),
-            options,
-            &mut context,
-            None,
-        )?;
+        let verified =
+            clip::certify_terrain(document, &replacements(&groups), options, &mut context)?;
         if verified.len() != groups.len() {
             return Err(invalid("Terrain removal lost a source certificate"));
         }

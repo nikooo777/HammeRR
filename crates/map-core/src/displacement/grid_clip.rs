@@ -875,7 +875,7 @@ pub(crate) fn plan_window(
         .collect();
     let boundaries = match windows {
         crate::clip::TerrainWindows::Single(planes) => planes,
-        crate::clip::TerrainWindows::Separated(_) => &[],
+        crate::clip::TerrainWindows::Rectangles(_) => &[],
     };
     source.materialize(
         children,

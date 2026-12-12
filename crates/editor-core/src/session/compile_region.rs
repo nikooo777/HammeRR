@@ -1,11 +1,23 @@
-use super::{Actor, Session};
-use map_core::compile_region::{self, Definition, Edit};
+use std::{cell::RefCell, sync::Arc};
+
+use map_core::compile_region::{self, Configuration, Edit};
 use serde_json::{Value, json};
+
+use super::{Actor, Session};
 
 #[derive(Default)]
 pub(super) struct State {
     serial: u64,
     draft: Option<Draft>,
+    cache: RefCell<Option<Cached>>,
+}
+
+type Resolved = Result<Option<Arc<Configuration>>, String>;
+
+struct Cached {
+    generation: u64,
+    revision: u64,
+    active: Resolved,
 }
 
 struct Draft {
@@ -13,29 +25,44 @@ struct Draft {
     generation: u64,
     revision: u64,
     edit: Edit,
-    display: Option<Definition>,
+    display: Option<Arc<Configuration>>,
 }
 
-pub(super) fn configuration(vmf: &source_formats::vmf::Vmf) -> Value {
-    match compile_region::inspect(vmf) {
-        Ok(value) => definition_json(value),
-        Err(error) => json!({"error":error.to_string()}),
+impl Draft {
+    fn valid(&self, session: &Session) -> bool {
+        self.generation == session.document_generation
+            && self.revision == session.document.revision()
+    }
+
+    fn json(&self, session: &Session) -> Value {
+        let display = self.display.as_deref();
+        let region = display.filter(|_| !self.edit.is_clear());
+        json!({
+            "token":self.token,
+            "clear":self.edit.is_clear(),
+            "slot":self.edit.slot,
+            "new_name":self.edit.new_name,
+            "active_slots":self.edit.selection.as_ref().map(|selection| &selection.active_slots),
+            "region":region.map(configuration_json),
+            "can_frame":display.is_some(),
+            "enabled_after_apply":display.is_some_and(|region| region.enabled),
+            "scope_after_apply":build_scope_json(display),
+            "valid":self.valid(session)
+        })
     }
 }
 
-pub(super) fn build_configuration(vmf: &source_formats::vmf::Vmf) -> Value {
-    match compile_region::active(vmf) {
-        Ok(Some(bounds)) => definition_json(Some(Definition {
-            enabled: true,
-            bounds,
-        })),
-        Ok(None) => json!({"enabled":false}),
-        Err(error) => json!({"error":error.to_string()}),
-    }
+fn configuration_json(value: &Configuration) -> Value {
+    let mut region = compiler::region_bounds(&value.boxes);
+    region["enabled"] = json!(value.enabled);
+    region
 }
 
-fn definition_json(value: Option<Definition>) -> Value {
-    value.map_or(Value::Null, |value| json!({"enabled":value.enabled,"mins":value.bounds.mins.to_array(),"maxs":value.bounds.maxs.to_array()}))
+fn build_scope_json(value: Option<&Configuration>) -> Value {
+    match value {
+        Some(region) if region.enabled => configuration_json(region),
+        _ => json!({"enabled":false}),
+    }
 }
 
 impl Session {
@@ -82,12 +109,44 @@ impl Session {
         Ok([mins, maxs])
     }
 
+    fn active_compile_region(&self) -> Resolved {
+        let generation = self.document_generation;
+        let revision = self.document.revision();
+        if let Some(cache) = self.compile_region.cache.borrow().as_ref()
+            && cache.generation == generation
+            && cache.revision == revision
+        {
+            return cache.active.clone();
+        }
+        let active = compile_region::active(self.document.vmf())
+            .map(|scope| scope.map(|scope| Arc::new(Configuration::from(scope))))
+            .map_err(|error| error.to_string());
+        *self.compile_region.cache.borrow_mut() = Some(Cached {
+            generation,
+            revision,
+            active: active.clone(),
+        });
+        active
+    }
+
+    fn committed_compile_region(&self) -> Resolved {
+        if let Some(active) = self.active_compile_region()? {
+            return Ok(Some(active));
+        }
+        compile_region::inspect(self.document.vmf())
+            .map(|region| region.map(Arc::new))
+            .map_err(|error| error.to_string())
+    }
+
     pub fn compile_region_build_scope(&self) -> Value {
-        build_configuration(self.document.vmf())
+        match self.active_compile_region() {
+            Ok(region) => build_scope_json(region.as_deref()),
+            Err(error) => json!({"error":error}),
+        }
     }
 
     pub fn compile_region_label(&self) -> &'static str {
-        match compile_region::active(self.document.vmf()) {
+        match self.active_compile_region() {
             Ok(Some(_)) => "Region build…",
             Ok(None) => "Compile region…",
             Err(_) => "Region error…",
@@ -115,7 +174,8 @@ impl Session {
                     .iter()
                     .enumerate()
                     .map(|(index, entry)| {
-                        let mut row = definition_json(Some(entry.region));
+                        let mut row = compiler::region_bounds(&[entry.region.bounds]);
+                        row["enabled"] = json!(entry.region.enabled);
                         row["slot"] = json!(index + 1);
                         row["name"] = json!(entry.name);
                         row["selected"] = json!(entry.selected);
@@ -126,22 +186,19 @@ impl Session {
             }
             Err(error) => (Value::Null, Some(error.to_string())),
         };
+        let committed = match self.committed_compile_region() {
+            Ok(region) => region.as_deref().map_or(Value::Null, configuration_json),
+            Err(error) => json!({"error":error}),
+        };
         json!({
-            "build_scope_label":self.compile_region_label(),"build_scope":self.compile_region_build_scope(),"snapshot":self.compile_region_stamp(), "committed":configuration(self.document.vmf()),
-            "draft":self.compile_region.draft.as_ref().map(|draft| json!({
-                "token":draft.token,
-                "clear":draft.edit.definition.is_none(),
-                "slot":draft.edit.slot,
-                "new_name":draft.edit.new_name,
-                "region":definition_json(draft.edit.definition),
-                "enabled_after_apply":draft.display.is_some_and(|region| region.enabled),
-                "valid":draft.generation==self.document_generation && draft.revision==self.document.revision()
-            })),
+            "document_generation":self.document_generation,
+            "build_scope_label":self.compile_region_label(),"build_scope":self.compile_region_build_scope(),"snapshot":self.compile_region_stamp(), "committed":committed,
+            "draft":self.compile_region.draft.as_ref().map(|draft| draft.json(self)),
             "suggested_bounds":suggested,
             "saved":saved, "saved_error":saved_error, "repair_legacy":repair_legacy,
-            "limits":{"saved_regions":compile_region::MAX_SAVED,"new_name_bytes":compile_region::MAX_NAME_BYTES,"minimum_extent":compile_region::MIN_EXTENT,"coordinate":compile_region::MAX_COORDINATE,"shell_thickness":compile_region::SHELL_THICKNESS},
-            "help":"A black boundary seals the region and can hide leaks. Cut terrain on grid lines or use a flat surface. Keep liquid tops above the floor and below the ceiling. Include complete overlay projections, portals and occluders. Keep stationary water volumes clear of the boundary.",
-            "policy":"Apply selects one saved box. Disable it to build the full map. Clear with a slot removes just that box. Clear without a slot removes all region metadata. Intersecting ordinary world/detail brushes and included brush models stay whole. Point entities use origins and brush entities use resolved pivots. Originless globals, sun and water LOD controls remain. Nonspatial sun/water controls preserve origins without seeding exterior region leaks. Contained terrain stays whole. Up to four world or func_detail displacements can cross the sides. Use rectangular XY bases, vertical offsets and native-exact coordinates. Grid preserves power-3 midpoint and power-4 midpoint/quarter samples. Other grid lines use Cells. Multiple grid cuts can keep a band or rectangle. Grid keeps aligned 4×4 or 8×8 tiles. Cells divides smaller tiles into power-2 patches. Each operation permits up to 128 patches. Isolated planar windows and off-grid cuts need exact Flat fields. Connected bases must meet along full edges or at corners at the same height. Use one shared cut plane or exact grid lines on each base. If one grid window needs Cells, the set uses Cells and requires equal powers. One whole neighbor can share the complete retained far edge with a single cut. Grid needs power 3 or 4, with a flat power 4 beside a short quarter. Cells retiles a matching power 2 or 3 neighbor. Connected bases need horizontal integer corners. A cut may discard a complete seam if the final native pieces clear every omitted base. Isolated bases may slope along the boundary. Cuts preserve the VMF and scatter by retained area per source side. Cuts use assembled coordinates and retain the original root or instance face. Bound terrain sides cannot be cut. The region can trim the sides and bottom of structural world water and opaque slime. Keep the horizontal top strictly between the floor and ceiling. Use exact cut coordinates and retain complete overlay projections and bound sides. Areaportals, windows, occluders and visclusters use complete visible world-space geometry; contained helpers remain, disjoint helpers are omitted and crossing bounds reject. Imported overlays retain their full definitions regardless of marker origin and require every target to emit a surface. Retained visclusters use shared certified membership and ambiguity checks against the sealed regional tree, preserving per-leaf area and water metadata. Keep stationary func_water_analog cuboids clear of the boundary. Detail/model liquid materials and runtime-model terrain are unsupported. Unsupported instance content rejects before publication. Region builds mask full-map leaks; disable the region for a full-map check. Unapplied drafts never affect builds."
+            "limits":{"saved_regions":compile_region::MAX_SAVED,"active_regions":compile_region::MAX_ACTIVE,"new_name_bytes":compile_region::MAX_NAME_BYTES,"minimum_extent":compile_region::MIN_EXTENT,"coordinate":compile_region::MAX_COORDINATE,"shell_thickness":compile_region::SHELL_THICKNESS},
+            "help":"A black boundary can hide leaks. Put a point entity in open space in each separate area. Each terrain or liquid cut must keep one rectangle. Keep liquid tops below the ceiling. Include complete overlays, portals and occluders.",
+            "policy":"Use active_slots to select up to eight saved boxes together. The build seals their union. Each box needs open space after flood. Include a point entity in each separate area. Each terrain or liquid brush must keep a single rectangular window. Align cuts across joined patches. Each saved entry reports selected even when enabled is false and builds use the full map. Adding or editing bounds selects just that box. Clear with a slot removes that box and keeps the rest of the selection. Removing the last selected box turns off regional builds. Clear without a slot removes all region metadata. Intersecting ordinary world/detail brushes and included brush models stay whole. Point entities use origins and brush entities use resolved pivots. Originless globals, sun and water LOD controls remain. Nonspatial sun/water controls preserve origins without seeding exterior region leaks. Contained terrain stays whole. Up to four world or func_detail displacements can cross the sides. Use rectangular XY bases, vertical offsets and native-exact coordinates. Grid preserves power-3 midpoint and power-4 midpoint/quarter samples. Other grid lines use Cells. Multiple grid cuts can keep a band or rectangle. Grid keeps aligned 4×4 or 8×8 tiles. Cells divides smaller tiles into power-2 patches. Each operation permits up to 128 patches. Isolated planar windows and off-grid cuts need exact Flat fields. Connected bases must meet along full edges or at corners at the same height. Use one shared cut plane or exact grid lines on each base. If one grid window needs Cells, the set uses Cells and requires equal powers. One whole neighbor can share the complete retained far edge with a single cut. Grid needs power 3 or 4, with a flat power 4 beside a short quarter. Cells retiles a matching power 2 or 3 neighbor. Connected bases need horizontal integer corners. A cut may discard a complete seam if the final native pieces clear every omitted base. Isolated bases may slope along the boundary. Cuts preserve the VMF and scatter by retained area per source side. Cuts use assembled coordinates and retain the original root or instance face. Bound terrain sides cannot be cut. The region can trim the sides and bottom of structural world water and opaque slime. Keep the horizontal top strictly between the floor and ceiling. Use exact cut coordinates and retain complete overlay projections and bound sides. Areaportals, windows, occluders and visclusters use complete visible world-space geometry; contained helpers remain, disjoint helpers are omitted and crossing bounds reject. Imported overlays retain their full definitions regardless of marker origin and require every target to emit a surface. Retained visclusters use shared certified membership and ambiguity checks against the sealed regional tree, preserving per-leaf area and water metadata. Keep stationary func_water_analog cuboids clear of the boundary. Detail/model liquid materials and runtime-model terrain are unsupported. Unsupported instance content rejects before publication. Region builds mask full-map leaks; disable the region for a full-map check. Unapplied drafts never affect builds."
         })
     }
 
@@ -165,7 +222,7 @@ impl Session {
             generation: self.document_generation,
             revision: self.document.revision(),
             edit,
-            display,
+            display: display.map(Arc::new),
         });
         self.scene_serial += 1;
         self.view_serial += 1;
@@ -180,9 +237,7 @@ impl Session {
             .as_ref()
             .filter(|draft| draft.token == token)
             .ok_or("Compile-region draft was closed or replaced")?;
-        if draft.generation != self.document_generation
-            || draft.revision != self.document.revision()
-        {
+        if !draft.valid(self) {
             return Err("Map changed; preview the compile region again".into());
         }
         let edit = draft.edit.clone();
@@ -209,14 +264,17 @@ impl Session {
         Ok(self.compile_region_state())
     }
 
-    fn displayed_compile_region(&self) -> Option<Definition> {
+    fn displayed_compile_region(&self, include_disabled: bool) -> Resolved {
         if let Some(draft) = &self.compile_region.draft
-            && draft.generation == self.document_generation
-            && draft.revision == self.document.revision()
+            && draft.valid(self)
         {
-            return draft.display;
+            return Ok(draft.display.clone());
         }
-        compile_region::inspect(self.document.vmf()).ok().flatten()
+        if include_disabled {
+            self.committed_compile_region()
+        } else {
+            self.active_compile_region()
+        }
     }
 
     pub fn frame_compile_region(&mut self, actor: Actor, aspect: f32) -> Result<(), String> {
@@ -224,9 +282,9 @@ impl Session {
             return Err("Viewport aspect must be finite and positive".into());
         }
         let bounds = self
-            .displayed_compile_region()
-            .ok_or("No compile-region bounds to frame")?
-            .bounds;
+            .displayed_compile_region(true)?
+            .and_then(|region| region.envelope())
+            .ok_or("No compile-region bounds to frame")?;
         self.try_set_camera(self.camera.frame_bounds(
             bounds.mins.as_vec3(),
             bounds.maxs.as_vec3(),
@@ -237,21 +295,21 @@ impl Session {
     }
 
     pub(super) fn append_compile_region_guide(&self, mesh: &mut render::SceneMesh) {
-        let Some(region) = self.displayed_compile_region() else {
+        let Ok(Some(region)) = self.displayed_compile_region(false) else {
             return;
         };
-        if region.enabled
-            || self.compile_region.draft.as_ref().is_some_and(|draft| {
-                draft.generation == self.document_generation
-                    && draft.revision == self.document.revision()
-            })
-        {
-            mesh.add_bounds_lines(region.bounds.mins, region.bounds.maxs, [255, 170, 70, 255]);
+        for bounds in &region.boxes {
+            mesh.add_bounds_lines(bounds.mins, bounds.maxs, [255, 170, 70, 255]);
         }
     }
 }
 
 impl State {
+    pub(super) fn clear_document_draft(&mut self) {
+        self.draft = None;
+        self.cache.get_mut().take();
+    }
+
     pub(super) fn close_draft(&self) -> Option<serde_json::Value> {
         self.draft
             .as_ref()

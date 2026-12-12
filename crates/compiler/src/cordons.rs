@@ -1,8 +1,14 @@
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec3;
-use map_core::{BrushGeometry, Document, EditError, ObjectId, compile_region, edit};
+use map_core::{
+    BrushGeometry, Document, EditError, ObjectId,
+    compile_region::{self, Bounds, Scope},
+    edit,
+};
+use serde::Serialize;
+use serde_json::{Value, json};
 use source_formats::{
     bsp::{contents, surf},
     gamefs::GameFs,
@@ -21,15 +27,145 @@ const MAX_TERRAIN_CUTS: usize = 4;
 const SHELL_MATERIAL: &str = "tools/toolsblack";
 const BOUNDARY_LIGHTMAP_SCALE: u32 = 256;
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct RegionSummary {
-    pub mins: [f64; 3],
-    pub maxs: [f64; 3],
+    #[serde(flatten, serialize_with = "serialize_scope")]
+    scope: Scope,
     pub shell_thickness: f64,
     pub boundary_material: String,
     pub included: Vec<String>,
     pub omitted: Vec<String>,
     pub generated_brushes: Vec<u32>,
+}
+
+pub fn region_bounds(boxes: &[Bounds]) -> Value {
+    let corners =
+        |bounds: &Bounds| json!({"mins": bounds.mins.to_array(), "maxs": bounds.maxs.to_array()});
+    match boxes {
+        [only] => corners(only),
+        boxes => json!({"boxes": boxes.iter().map(corners).collect::<Vec<_>>()}),
+    }
+}
+
+fn serialize_scope<S: serde::Serializer>(scope: &Scope, serializer: S) -> Result<S::Ok, S::Error> {
+    region_bounds(scope.boxes()).serialize(serializer)
+}
+
+impl RegionSummary {
+    pub(super) fn validate_shell(
+        &self,
+        map: &crate::map::Map,
+        control: &Control,
+    ) -> Result<(), String> {
+        if self.scope.boxes().len() == 1 {
+            return Ok(());
+        }
+        let mut expected = self
+            .generated_brushes
+            .iter()
+            .copied()
+            .zip(self.scope.shell())
+            .collect::<BTreeMap<_, _>>();
+        for brush in &map.brushes {
+            control.checkpoint()?;
+            let Some(slab) = expected.remove(&brush.id) else {
+                continue;
+            };
+            let faces = brush.sides.iter().filter(|side| !side.bevel);
+            let exact = faces.clone().count() == 6
+                && slab.planes().into_iter().all(|expected| {
+                    faces.clone().any(|side| {
+                        let plane = map.planes.get(side.plane);
+                        plane.normal == expected.normal
+                            && plane.dist == expected.dist
+                            && side.winding.is_some()
+                    })
+                });
+            if brush.entity != 0
+                || brush.contents != contents::SOLID
+                || brush.mins != slab.mins
+                || brush.maxs != slab.maxs
+                || !exact
+            {
+                return Err(format!(
+                    "Compile region seal at {} to {} changed during brush conversion. Align the region boundaries to the grid or move them away from nearby faces",
+                    slab.mins, slab.maxs
+                ));
+            }
+        }
+        if !expected.is_empty() {
+            return Err("Compile region lost a sealing brush during conversion".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_flood(
+        &self,
+        tree: &crate::tree::Tree,
+        planes: &crate::planes::PlaneSet,
+        control: &Control,
+    ) -> Result<(), String> {
+        let boxes = self.scope.boxes();
+        if boxes.len() == 1 {
+            return Ok(());
+        }
+        let mut missing = boxes
+            .iter()
+            .copied()
+            .filter(|bounds| {
+                let center = (bounds.mins + bounds.maxs) * 0.5;
+                tree.nodes[tree.leaf_at(center, planes)].solid()
+            })
+            .collect::<Vec<_>>();
+        for index in tree.preorder() {
+            control.checkpoint()?;
+            let node = &tree.nodes[index];
+            if node.split.is_some() || node.solid() {
+                continue;
+            }
+            let sides = &node.volume.sides;
+            let center = sides
+                .iter()
+                .map(|side| side.winding.center())
+                .sum::<DVec3>()
+                / sides.len() as f64;
+            if !self.scope.contains(center) {
+                return Err(format!(
+                    "Found open space at {center} outside the selected regions. Check entity origins and region boundaries"
+                ));
+            }
+            if missing.is_empty() {
+                continue;
+            }
+            let (mins, maxs) = node.volume.bounds();
+            missing.retain(|bounds| {
+                if !mins.cmplt(bounds.maxs).all() || !maxs.cmpgt(bounds.mins).all() {
+                    return true;
+                }
+                // If the box center is solid, an open leaf must cross the box interior.
+                !sides.iter().any(|side| {
+                    let mut points = side.winding.0.clone();
+                    for plane in bounds.planes() {
+                        points = plane.clip_behind_exact(&points);
+                        if points.is_empty() {
+                            return false;
+                        }
+                    }
+                    (0..3).all(|axis| {
+                        points.iter().any(|p| p[axis] > bounds.mins[axis])
+                            && points.iter().any(|p| p[axis] < bounds.maxs[axis])
+                    })
+                })
+            });
+        }
+        if let Some(bounds) = missing.first() {
+            return Err(format!(
+                "No open space survived in the compile region from {} to {}. Include a point entity in open space in each separate area or remove the box",
+                bounds.mins, bounds.maxs
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn is_global(classname: &str) -> bool {
@@ -142,7 +278,7 @@ fn is_detail(entity: &Entity) -> bool {
 
 fn selected_geometry<'a>(
     solid: &'a Solid,
-    bounds: compile_region::Bounds,
+    scope: &Scope,
     materials: &mut Materials<'_>,
     cuts: &mut Vec<terrain::Cut<'a>>,
     report: &mut Report,
@@ -173,10 +309,10 @@ fn selected_geometry<'a>(
             maxs = maxs.max(point);
         }
     }
-    if !bounds.intersects(mins, maxs) {
+    if !scope.intersects(mins, maxs) {
         return Ok(None);
     }
-    if terrain && (!bounds.contains(mins) || !bounds.contains(maxs)) {
+    if terrain && !scope.covers(mins, maxs) {
         if cuts.len() == MAX_TERRAIN_CUTS {
             return Err(format!(
                 "Compile regions support up to {MAX_TERRAIN_CUTS} terrain cuts (solid:{})",
@@ -187,7 +323,7 @@ fn selected_geometry<'a>(
             solid,
             &geometry,
             [mins, maxs],
-            bounds,
+            scope,
             materials,
             control,
         )?);
@@ -197,16 +333,15 @@ fn selected_geometry<'a>(
 
 fn selected_helper(
     entity: &Entity,
-    bounds: compile_region::Bounds,
+    scope: &Scope,
     report: &mut Report,
     control: &Control,
 ) -> Result<bool, String> {
     let classname = entity.classname().unwrap_or("brush helper");
-    let (mut mins, mut maxs) = (DVec3::MAX, DVec3::MIN);
-    let mut visible = false;
+    let mut intersects = false;
+    let mut outside = None;
     for solid in entity.solids.iter().filter(|solid| !solid.hidden) {
         control.checkpoint()?;
-        visible = true;
         if solid.sides.len() > MAX_SIDES_PER_BRUSH {
             return Err(format!(
                 "Compile region supports at most {MAX_SIDES_PER_BRUSH} sides per source brush (entity:{}, solid:{})",
@@ -219,16 +354,15 @@ fn selected_helper(
                 entity.id, solid.id
             )
         })?;
-        mins = mins.min(geometry.mins);
-        maxs = maxs.max(geometry.maxs);
+        intersects |= scope.intersects(geometry.mins, geometry.maxs);
+        if !scope.covers(geometry.mins, geometry.maxs) {
+            outside = Some(geometry.center());
+        }
     }
-    if !visible {
+    if !intersects {
         return Ok(entity.solids.is_empty());
     }
-    if !bounds.intersects(mins, maxs) {
-        return Ok(false);
-    }
-    if !bounds.contains(mins) || !bounds.contains(maxs) {
+    if let Some(position) = outside {
         let message = format!(
             "{classname} crosses a compile-region boundary; include every visible brush in the helper or disable the region (entity:{})",
             entity.id
@@ -236,7 +370,7 @@ fn selected_helper(
         report.diagnostics.push(Diagnostic::error(
             message.clone(),
             Some(format!("entity:{}", entity.id)),
-            Some((mins + maxs) * 0.5),
+            Some(position),
         ));
         return Err(message);
     }
@@ -265,7 +399,7 @@ pub(super) fn prepare_with_material_sources<'a>(
     control: &Control,
     material_sources: Option<&crate::asset_sources::BuildMaterialSources>,
 ) -> Result<Prepared<'a>, String> {
-    let Some(bounds) = compile_region::active(source).map_err(|error| error.to_string())? else {
+    let Some(scope) = compile_region::active(source).map_err(|error| error.to_string())? else {
         return Ok(Prepared {
             vmf: Cow::Borrowed(source),
             region: None,
@@ -302,13 +436,13 @@ pub(super) fn prepare_with_material_sources<'a>(
     for solid in &source.world.solids {
         if let Some(geometry) = selected_geometry(
             solid,
-            bounds,
+            &scope,
             &mut materials,
             &mut terrain_cuts,
             report,
             control,
         )? {
-            liquid_cuts.prepare(solid, Some((bounds, &geometry)), &mut materials, control)?;
+            liquid_cuts.prepare(solid, Some((&scope, &geometry)), &mut materials, control)?;
             selected.solids.insert(solid.id);
         }
     }
@@ -327,7 +461,7 @@ pub(super) fn prepare_with_material_sources<'a>(
             .iter()
             .any(|name| classname.eq_ignore_ascii_case(name))
         {
-            if bounds.contains(point.unwrap_or(DVec3::ZERO)) {
+            if scope.contains(point.unwrap_or(DVec3::ZERO)) {
                 selected.entities.insert(entity.id);
             }
             continue;
@@ -341,7 +475,7 @@ pub(super) fn prepare_with_material_sources<'a>(
         .iter()
         .any(|name| classname.eq_ignore_ascii_case(name))
         {
-            if selected_helper(entity, bounds, report, control)? {
+            if selected_helper(entity, &scope, report, control)? {
                 selected.entities.insert(entity.id);
             }
             continue;
@@ -350,7 +484,7 @@ pub(super) fn prepare_with_material_sources<'a>(
             for solid in &entity.solids {
                 if selected_geometry(
                     solid,
-                    bounds,
+                    &scope,
                     &mut materials,
                     &mut terrain_cuts,
                     report,
@@ -369,7 +503,7 @@ pub(super) fn prepare_with_material_sources<'a>(
                 return Err("Compile region cannot resolve a brush-entity pivot".into());
             }
             let pivot = plan.position.unwrap_or(DVec3::ZERO);
-            let include = bounds.contains(pivot);
+            let include = scope.contains(pivot);
             let analog = crate::water_analog::declared(entity);
             if include || analog {
                 for solid in entity
@@ -379,7 +513,7 @@ pub(super) fn prepare_with_material_sources<'a>(
                 {
                     if analog {
                         control.checkpoint()?;
-                        liquid::check_analog(entity, solid, pivot, bounds, report)?;
+                        liquid::check_analog(entity, solid, pivot, &scope, report)?;
                     } else {
                         liquid_cuts.prepare(solid, None, &mut materials, control)?;
                     }
@@ -388,18 +522,17 @@ pub(super) fn prepare_with_material_sources<'a>(
             if include {
                 selected.entities.insert(entity.id);
             }
-        } else if is_global(classname) || point.is_none_or(|point| bounds.contains(point)) {
+        } else if is_global(classname) || point.is_none_or(|point| scope.contains(point)) {
             selected.entities.insert(entity.id);
         }
     }
     let terrain_batches =
-        terrain::batches(source, &terrain_cuts, &selected.solids, bounds, control)?;
+        terrain::batches(source, &terrain_cuts, &selected.solids, &scope, control)?;
     if !terrain_batches.is_empty() || !liquid_cuts.is_empty() {
         check_side_bindings(source, &selected, &terrain_batches, &liquid_cuts, control)?;
     }
     let mut summary = RegionSummary {
-        mins: bounds.mins.to_array(),
-        maxs: bounds.maxs.to_array(),
+        scope,
         shell_thickness: compile_region::SHELL_THICKNESS,
         boundary_material: SHELL_MATERIAL.into(),
         included: Vec::new(),
@@ -438,10 +571,17 @@ pub(super) fn prepare_with_material_sources<'a>(
             })
             .map_err(|error| error.to_string())?;
     }
-    liquid_cuts.apply(&mut document, bounds, &mut materials, control)?;
+    liquid_cuts.apply(&mut document, &mut materials, control)?;
     let mut terrain_side_aliases = Vec::with_capacity(terrain_cuts.len());
     for batch in terrain_batches {
-        let pieces = terrain::apply(&batch, &mut document, &selected, &mut materials, control)?;
+        let pieces = terrain::apply(
+            &batch,
+            &mut document,
+            &selected,
+            &mut materials,
+            control,
+            &summary.scope,
+        )?;
         for planned in batch {
             report.diagnostics.push(Diagnostic::info(
                 planned.diagnostic(),
@@ -456,11 +596,13 @@ pub(super) fn prepare_with_material_sources<'a>(
     }
     let shell = document
         .edit("compile region boundary", |tx| {
-            bounds
+            summary
+                .scope
                 .shell()
-                .into_iter()
-                .map(|(mins, maxs)| {
-                    let mut solid = edit::block_solid(tx, mins, maxs, SHELL_MATERIAL)?;
+                .iter()
+                .map(|slab| {
+                    control.checkpoint().map_err(EditError::Invalid)?;
+                    let mut solid = edit::block_solid(tx, slab.mins, slab.maxs, SHELL_MATERIAL)?;
                     for side in &mut solid.sides {
                         side.lightmap_scale = BOUNDARY_LIGHTMAP_SCALE;
                     }

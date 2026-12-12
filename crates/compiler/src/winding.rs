@@ -1,11 +1,10 @@
 //! Convex polygons on planes, wound clockwise when seen from the front.
 
 use glam::DVec3;
+use map_core::plane::BSP_MIN_EDGE;
 
 /// Points this close to a plane count as lying on it.
 pub const ON_EPSILON: f64 = 0.01;
-/// Polygons with fewer than three edges longer than this are slivers.
-const EDGE_LENGTH: f64 = 0.2;
 /// Half the size of the starting polygon on a plane; covers the ±16384
 /// map limit with room to spare.
 const BASE_EXTENT: f64 = 65_536.0;
@@ -158,7 +157,7 @@ impl Winding {
 
     pub fn is_tiny(&self) -> bool {
         let long_edges = (0..self.0.len())
-            .filter(|&i| self.0[i].distance(self.0[(i + 1) % self.0.len()]) > EDGE_LENGTH)
+            .filter(|&i| self.0[i].distance(self.0[(i + 1) % self.0.len()]) > BSP_MIN_EDGE)
             .count();
         long_edges < 3
     }

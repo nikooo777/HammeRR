@@ -1709,6 +1709,7 @@ impl Session {
         self.native_capture.invalidate();
         self.groups.draft = None;
         self.layers.clear_document_draft();
+        self.compile_region.clear_document_draft();
         self.surface_sample = None;
         self.material_search.report = None;
         self.context.draft = None;

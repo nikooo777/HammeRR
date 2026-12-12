@@ -2,13 +2,14 @@
 
 # Compile regions
 
-Save up to 64 boxes in the VMF. Build one sealed box at a time.
-The compiler keeps the source geometry intact.
+Save up to 64 boxes in the VMF. Build one box or a set of up to eight.
+The compiler seals the outside of the selection. It keeps gaps outside
+and adds no walls between adjoining boxes. The source map stays intact.
 
 ## Save or switch regions
 
 1. Open **Compile region…** or **Region build…**.
-2. In **Region**, select a saved box or **New region…**.
+2. If boxes exist, choose **Edit a box**. In **Region**, select a box or **New region…**.
 3. For a new box, enter a unique **Name**. The first name is optional.
 4. Enter **Minimum** and **Maximum**, or click **Use selection / map bounds**.
 5. Select **Enable region for builds**.
@@ -16,17 +17,33 @@ The compiler keeps the source geometry intact.
 7. Click **Apply region**. Save the VMF to keep the regions.
 8. Compile. Check **Compile scope at build start** in **Build details…**.
 
-**Cancel** discards the preview. Region bounds are separate from the editor's [working region](working-region.md).
+Adding or editing a box selects it alone. **Cancel** discards the preview.
+Compile regions are separate from the editor's [working region](working-region.md).
+
+## Build several boxes together
+
+1. Open **Compile region…** or **Region build…**. Select **Build a set**.
+2. Select **Enable selected regions for builds**. Click the rows to change the set.
+3. Click **Preview set**, then **Frame region**. Check all orange boxes.
+4. Click **Apply set**. Save the VMF to keep the selection.
+5. Compile. Check the box coordinates in **Build details…**.
+
+Each box must include open space. Put a point entity in open space in
+each separate area. Walls can divide two boxes even if they touch.
+Overlapping boxes include each object only once.
 
 ## Return to full-map builds
 
-Clear **Enable region for builds**, preview and apply. The boxes stay in the map.
+In **Build a set**, clear **Enable selected regions for builds**.
+Click **Preview set**, then **Apply set**. The selection stays in the map.
+For one box, clear **Enable region for builds**, preview and apply.
 
 ## Remove a saved region
 
-1. Select the box in **Region**.
+1. Choose **Edit a box**. Select the box in **Region**.
 2. Click **Preview removal**. Check the name and the effect on builds.
-3. Click **Apply region**. Removing the active box restores full-map builds.
+3. Click **Apply region**. Other selected boxes stay active.
+   Removing the last active box restores full-map builds.
 
 > [!WARNING]
 > **Preview clear all** removes all imported region metadata on Apply.
@@ -34,6 +51,9 @@ Clear **Enable region for builds**, preview and apply. The boxes stay in the map
 > to repair invalid bounds, enter new corners instead.
 
 ## Include terrain and liquids
+
+For each brush you cut, keep one rectangular area. Align cuts across
+joined terrain. A gap through a single terrain or liquid brush stops the build.
 
 1. Use structural world brushes for water and opaque slime. The box can
    cut the sides and bottom. Keep the horizontal surface above the floor
@@ -88,7 +108,8 @@ A marker position alone does not establish that the helper is included safely.
 
 - Builds capture the committed region at job start.
 - Use up to 64 UTF-8 bytes per new name. Names are case-insensitive.
-- If several imported boxes are active, select one and apply it before building.
+- For sets, align the exposed boundaries to the grid. Keep distinct parallel
+  seal planes more than 0.2 units apart. A seal can have up to 512 brushes.
 - A region can hide a leak. Disable it before the final build.
 - Drafts, source changes and incompatible bindings require another review.
 - Region builds retain source data outside the box.

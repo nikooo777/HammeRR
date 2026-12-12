@@ -300,36 +300,47 @@ impl EditorServer {
 #[tool_router(router = compile_region_tools, vis = "pub(in crate::mcp)")]
 impl EditorServer {
     #[tool(
-        description = "Get saved compile regions, committed bounds, draft ownership, suggested bounds and the inclusion policy. Use saved[].slot with this snapshot. Builds use one sealed box. Up to four world or func_detail displacements can cross its sides. Read policy for terrain, liquids and helpers. Disable the region to check full-map leaks."
+        description = "Get saved compile regions, committed bounds, draft ownership, suggested bounds and the inclusion policy. Use saved[].slot with this snapshot. Builds seal the union of up to eight selected boxes. Single regions return mins/maxs. Sets return boxes in saved order. Read policy for terrain, liquids and helpers. Disable regional builds to check full-map leaks."
     )]
     pub(in crate::mcp) fn get_compile_region(&self) -> ToolResult {
         ok(self.session().compile_region_state())
     }
 
     #[tool(
-        description = "Preview compile-region metadata. Pass the latest snapshot, enabled and finite mins/maxs (at least 16 units per axis, within ±16368). Use slot to select and edit a saved box or new_name to add one. Apply selects that box. enabled:false builds the full map. To remove a box pass snapshot, slot and clear:true. Without slot, clear:true deletes all region metadata on Apply. Preview changes no source geometry or committed settings. Apply or cancel with the returned token."
+        description = "Preview compile-region metadata with the latest snapshot. To select saved boxes together, pass active_slots (1–8 distinct one-based slots) and enabled. To add or edit one box, pass enabled and finite mins/maxs (at least 16 units per axis, within ±16368). Use slot to edit or new_name to add. This selects that box alone. With enabled false the selection stays saved and builds use the full map. To remove one box pass slot and clear true. Without slot, clear true deletes all region metadata on Apply. Check draft.scope_after_apply, then apply or cancel with the returned token."
     )]
     pub(in crate::mcp) fn preview_compile_region(
         &self,
         Parameters(args): Parameters<CompileRegionPreviewArgs>,
     ) -> ToolResult {
         run(|| {
-            let definition = if args.clear == Some(true) {
+            let (definition, selection) = if let Some(active_slots) = args.active_slots {
+                if args.clear == Some(true) || args.mins.is_some() || args.maxs.is_some() {
+                    return Err("Use active_slots with snapshot and enabled only".into());
+                }
+                let selection = map_core::compile_region::Selection {
+                    active_slots,
+                    enabled: args.enabled.ok_or("enabled is required")?,
+                };
+                (None, Some(selection))
+            } else if args.clear == Some(true) {
                 if args.enabled.is_some() || args.mins.is_some() || args.maxs.is_some() {
                     return Err("Clear takes no bounds or enabled state".into());
                 }
-                None
+                (None, None)
             } else {
-                Some(map_core::compile_region::Definition {
+                let definition = map_core::compile_region::Definition {
                     enabled: args.enabled.ok_or("enabled is required")?,
                     bounds: map_core::compile_region::Bounds {
                         mins: DVec3::from_array(args.mins.ok_or("mins is required")?),
                         maxs: DVec3::from_array(args.maxs.ok_or("maxs is required")?),
                     },
-                })
+                };
+                (Some(definition), None)
             };
             let edit = map_core::compile_region::Edit {
                 definition,
+                selection,
                 slot: args.slot,
                 new_name: args.new_name,
             };
@@ -339,7 +350,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Apply the owned, current compile-region draft as one undoable metadata edit. Bounds, enable/disable and explicit Clear share this operation. Source geometry and selection stay intact; normal revision changes invalidate other edit previews and stale earlier builds. Running jobs retain their original region snapshot."
+        description = "Apply the current compile-region draft as one undoable metadata edit. Bounds, saved box selection, enable/disable and explicit Clear share this operation. Source geometry and object selection stay intact. Revision changes invalidate other edit previews and mark earlier builds stale. Running jobs retain their original region snapshot."
     )]
     pub(in crate::mcp) fn apply_compile_region(
         &self,
@@ -362,7 +373,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Frame the current compile-region draft or committed bounds using the shared camera operation. Optional positive finite aspect defaults to 16:9. Does not enable a region, edit the map, or change selection."
+        description = "Frame all boxes in the current compile-region draft or committed selection using the shared camera operation. Optional positive finite aspect defaults to 16:9. Does not enable a region, edit the map, or change selection."
     )]
     pub(in crate::mcp) fn frame_compile_region(
         &self,

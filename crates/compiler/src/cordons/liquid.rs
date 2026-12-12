@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use glam::DVec3;
 use map_core::{
     BrushGeometry, Document, EditError, Plane,
-    compile_region::{self, Bounds},
+    compile_region::{self, Bounds, Scope},
 };
 use source_formats::{
     bsp::{contents, surf},
@@ -27,7 +27,7 @@ pub(super) fn check_analog(
     entity: &Entity,
     solid: &Solid,
     pivot: DVec3,
-    bounds: Bounds,
+    scope: &Scope,
     report: &mut Report,
 ) -> Result<(), String> {
     let reject = |reason: &str| {
@@ -49,8 +49,8 @@ pub(super) fn check_analog(
             .map_err(|error| reject(&error))?;
     let mins = mins.min(geometry.mins);
     let maxs = maxs.max(geometry.maxs);
-    if bounds.contains(mins) && bounds.contains(maxs) {
-        if !bounds.contains(pivot) {
+    if scope.covers(mins, maxs) {
+        if !scope.contains(pivot) {
             report.diagnostics.push(Diagnostic::warning(
                 "The stationary water volume is inside the region but its pivot is outside. Include the pivot to build this volume.",
                 Some(format!("entity:{}", entity.id)),
@@ -59,7 +59,7 @@ pub(super) fn check_analog(
         }
         return Ok(());
     }
-    if !bounds.contains(pivot) && !bounds.intersects(mins, maxs) {
+    if !scope.contains(pivot) && !scope.intersects(mins, maxs) {
         return Ok(());
     }
     let message = reject(
@@ -88,15 +88,21 @@ struct Cut<'a> {
     expected: BrushGeometry,
 }
 
-fn planes(bounds: Bounds) -> [Plane; 5] {
-    [
-        (DVec3::NEG_X, -bounds.mins.x),
-        (DVec3::X, bounds.maxs.x),
-        (DVec3::NEG_Y, -bounds.mins.y),
-        (DVec3::Y, bounds.maxs.y),
-        (DVec3::NEG_Z, -bounds.mins.z),
-    ]
-    .map(|(normal, dist)| Plane { normal, dist })
+fn has_headroom(scope: &Scope, bounds: Bounds) -> bool {
+    let surface = bounds.maxs.z;
+    let Some(ceiling) = scope
+        .boxes()
+        .iter()
+        .map(|region| region.maxs.z)
+        .filter(|&z| z - surface > ON_EPSILON)
+        .min_by(f64::total_cmp)
+    else {
+        return false;
+    };
+    scope.covers(
+        DVec3::new(bounds.mins.x, bounds.mins.y, surface),
+        DVec3::new(bounds.maxs.x, bounds.maxs.y, ceiling),
+    )
 }
 
 fn unsupported(id: u32, reason: &str) -> String {
@@ -134,7 +140,7 @@ impl<'a> Cuts<'a> {
     pub(super) fn prepare(
         &mut self,
         solid: &'a Solid,
-        world: Option<(Bounds, &BrushGeometry)>,
+        world: Option<(&Scope, &BrushGeometry)>,
         materials: &mut Materials<'_>,
         control: &Control,
     ) -> Result<(), String> {
@@ -155,13 +161,13 @@ impl<'a> Cuts<'a> {
         if flags & LIQUID_CONTENTS == 0 {
             return Ok(());
         }
-        let Some((bounds, geometry)) = world.filter(|_| flags & contents::DETAIL == 0) else {
+        let Some((scope, geometry)) = world.filter(|_| flags & contents::DETAIL == 0) else {
             return Err(format!(
                 "Compile regions support liquids only in structural world brushes; detail/model liquids require a full-map build (solid:{})",
                 solid.id
             ));
         };
-        if bounds.contains(geometry.mins) && bounds.contains(geometry.maxs) {
+        if scope.covers(geometry.mins, geometry.maxs) {
             return Ok(());
         }
         let reject = |reason: &str| unsupported(solid.id, reason);
@@ -181,14 +187,20 @@ impl<'a> Cuts<'a> {
                 "each source side needs a distinct active plane and a positive ID",
             ));
         }
+        let bounds = scope
+            .rectangular_intersection(geometry.mins, geometry.maxs)
+            .ok_or_else(|| {
+                reject("the selected regions must intersect the liquid bounds in one rectangular volume")
+            })?;
         let surface = geometry.maxs.z;
         let top = geometry
             .faces
             .iter()
             .find(|face| face.plane.normal == DVec3::Z && face.plane.dist == surface);
         let Some(top) = top.filter(|_| {
-            surface - bounds.mins.z > ON_EPSILON
-                && bounds.maxs.z - surface > ON_EPSILON
+            bounds.maxs.z == surface
+                && surface - bounds.mins.z > ON_EPSILON
+                && has_headroom(scope, bounds)
                 && stored_vertex(geometry.maxs).z == surface
         }) else {
             return Err(reject(
@@ -200,7 +212,9 @@ impl<'a> Cuts<'a> {
             .iter()
             .map(|face| face.plane)
             .collect::<Vec<_>>();
-        constraints.extend(planes(bounds));
+        constraints.extend(bounds.planes().into_iter().filter(|plane| {
+            plane.distance_to(geometry.mins) > 0.0 || plane.distance_to(geometry.maxs) > 0.0
+        }));
         self.work = self.work.saturating_add(constraints.len().pow(3));
         if self.work > MAX_CLIP_WORK {
             return Err(reject("liquid cuts exceed the region geometry work limit"));
@@ -209,9 +223,10 @@ impl<'a> Cuts<'a> {
             .map_err(|_| reject("the intersection must retain a positive liquid volume"))?;
         if !expected.faces.iter().any(|face| face.side == top.side)
             || (expected.maxs - expected.mins).min_element() <= ON_EPSILON
-            || [expected.mins, expected.maxs]
-                .into_iter()
-                .any(|point| !bounds.contains(point) || !bounds.contains(stored_vertex(point)))
+            || !scope.covers(
+                expected.mins.min(stored_vertex(expected.mins)),
+                expected.maxs.max(stored_vertex(expected.maxs)),
+            )
         {
             return Err(reject(
                 "the cut must retain the original surface and a positive liquid volume",
@@ -259,7 +274,7 @@ impl<'a> Cuts<'a> {
                 .copied()
                 .map(stored_vertex)
                 .collect::<Vec<_>>();
-            for plane in planes(bounds) {
+            for plane in &constraints[geometry.faces.len()..] {
                 if points.iter().any(|&point| plane.distance_to(point) > 0.0) {
                     let outside = Plane {
                         normal: -plane.normal,
@@ -287,7 +302,6 @@ impl<'a> Cuts<'a> {
     pub(super) fn apply(
         &self,
         document: &mut Document,
-        bounds: Bounds,
         materials: &mut Materials<'_>,
         control: &Control,
     ) -> Result<(), String> {
@@ -314,17 +328,17 @@ impl<'a> Cuts<'a> {
         if self.work.saturating_add(lookups) > MAX_CLIP_WORK {
             return Err("Compile region liquid cuts exceed the brush lookup budget. Include more complete volumes or disable the region".into());
         }
-        let clipping = planes(bounds);
         document
             .edit("compile region liquids", |tx| {
                 for cut in self.brushes.values() {
                     control.checkpoint().map_err(EditError::Invalid)?;
                     let id = cut.source.id;
-                    let caps = cut.expected.faces.iter().filter_map(|face| {
-                        face.side
-                            .checked_sub(cut.source.sides.len())
-                            .map(|index| clipping[index])
-                    });
+                    let caps = cut
+                        .expected
+                        .faces
+                        .iter()
+                        .filter(|face| face.side >= cut.source.sides.len())
+                        .map(|face| face.plane);
                     compile_region::trim_world_brush(tx, id, caps, CAP_MATERIAL)
                         .map_err(|error| EditError::Invalid(unsupported(id, &error.to_string())))?;
                 }

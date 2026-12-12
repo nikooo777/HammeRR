@@ -6,6 +6,9 @@ use source_formats::{
 
 use crate::{EditError, Plane, Transaction, clip};
 
+mod scope;
+pub use scope::{MAX_ACTIVE, Scope};
+
 pub const SHELL_THICKNESS: f64 = 16.0;
 pub const MIN_EXTENT: f64 = 16.0;
 pub const MAX_COORDINATE: f64 = crate::checks::SOURCE_COORDINATE_LIMIT - SHELL_THICKNESS;
@@ -67,6 +70,18 @@ impl Bounds {
         mins.cmple(self.maxs).all() && maxs.cmpge(self.mins).all()
     }
 
+    pub fn planes(self) -> [Plane; 6] {
+        [
+            (DVec3::NEG_X, -self.mins.x),
+            (DVec3::X, self.maxs.x),
+            (DVec3::NEG_Y, -self.mins.y),
+            (DVec3::Y, self.maxs.y),
+            (DVec3::NEG_Z, -self.mins.z),
+            (DVec3::Z, self.maxs.z),
+        ]
+        .map(|(normal, dist)| Plane { normal, dist })
+    }
+
     pub fn shell(self) -> [(DVec3, DVec3); 6] {
         std::array::from_fn(|index| {
             let axis = index / 2;
@@ -91,6 +106,27 @@ impl Bounds {
 pub struct Definition {
     pub enabled: bool,
     pub bounds: Bounds,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Configuration {
+    pub enabled: bool,
+    pub boxes: Vec<Bounds>,
+}
+
+impl Configuration {
+    pub fn envelope(&self) -> Option<Bounds> {
+        scope::envelope(&self.boxes)
+    }
+}
+
+impl From<Scope> for Configuration {
+    fn from(scope: Scope) -> Self {
+        Self {
+            enabled: true,
+            boxes: scope.boxes().to_vec(),
+        }
+    }
 }
 
 fn invalid(message: impl std::fmt::Display) -> EditError {
@@ -165,40 +201,43 @@ fn is_entry(node: &Node) -> bool {
     node.key.eq_ignore_ascii_case("cordon")
 }
 
-pub fn active(vmf: &Vmf) -> Result<Option<Bounds>, EditError> {
+pub fn active(vmf: &Vmf) -> Result<Option<Scope>, EditError> {
     active_roots(roots(vmf))
 }
 
-fn active_roots<'a>(nodes: impl Iterator<Item = &'a Node>) -> Result<Option<Bounds>, EditError> {
-    let mut result = None;
+fn active_roots<'a>(nodes: impl Iterator<Item = &'a Node>) -> Result<Option<Scope>, EditError> {
+    let mut boxes = Vec::new();
     for node in nodes {
         let fields = children(node)?;
         if !enabled(fields)? {
             continue;
         }
-        if result.is_some() {
+        if !boxes.is_empty() {
             return Err(invalid("multiple active root regions are unsupported"));
         }
         if is_entry(node) {
-            result = Some(bounds(fields)?);
+            boxes.push(bounds(fields)?);
             continue;
         }
         for entry in fields.iter().filter(|child| is_entry(child)) {
             let data = children(entry)?;
             if enabled(data)? {
-                if result.is_some() {
-                    return Err(invalid(
-                        "select one region for builds; several boxes are enabled",
-                    ));
+                if boxes.len() == MAX_ACTIVE {
+                    return Err(invalid(format!(
+                        "select at most {MAX_ACTIVE} saved regions for builds"
+                    )));
                 }
-                result = Some(box_bounds(data)?);
+                boxes.push(box_bounds(data)?);
             }
         }
-        if result.is_none() {
+        if boxes.is_empty() {
             return Err(invalid("active metadata has no enabled region"));
         }
     }
-    Ok(result)
+    if boxes.is_empty() {
+        return Ok(None);
+    }
+    Scope::new(boxes).map(Some)
 }
 
 pub const MAX_SAVED: usize = 64;
@@ -211,10 +250,23 @@ pub struct Saved<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct Selection {
+    pub active_slots: Vec<usize>,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Edit {
     pub definition: Option<Definition>,
     pub slot: Option<usize>,
     pub new_name: Option<String>,
+    pub selection: Option<Selection>,
+}
+
+impl Edit {
+    pub fn is_clear(&self) -> bool {
+        self.definition.is_none() && self.selection.is_none()
+    }
 }
 
 fn single_root(vmf: &Vmf) -> Result<Option<&Node>, EditError> {
@@ -263,6 +315,10 @@ pub fn saved(vmf: &Vmf) -> Result<Vec<Saved<'_>>, EditError> {
     let Some(root) = single_root(vmf)? else {
         return Ok(Vec::new());
     };
+    saved_entries(root)
+}
+
+fn saved_entries(root: &Node) -> Result<Vec<Saved<'_>>, EditError> {
     let fields = children(root)?;
     let active = enabled(fields)?;
     let legacy = is_entry(root);
@@ -296,23 +352,23 @@ pub fn saved(vmf: &Vmf) -> Result<Vec<Saved<'_>>, EditError> {
     Ok(result)
 }
 
-pub fn inspect(vmf: &Vmf) -> Result<Option<Definition>, EditError> {
-    if let Some(bounds) = active(vmf)? {
-        return Ok(Some(Definition {
-            enabled: true,
-            bounds,
-        }));
+fn disabled_configuration(entries: &[Saved<'_>], show_lone_box: bool) -> Option<Configuration> {
+    let boxes: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.selected || (show_lone_box && entries.len() == 1))
+        .map(|entry| entry.region.bounds)
+        .collect();
+    (!boxes.is_empty()).then_some(Configuration {
+        enabled: false,
+        boxes,
+    })
+}
+
+pub fn inspect(vmf: &Vmf) -> Result<Option<Configuration>, EditError> {
+    if let Some(scope) = active(vmf)? {
+        return Ok(Some(scope.into()));
     }
-    let entries = saved(vmf)?;
-    if let [only] = entries.as_slice() {
-        return Ok(Some(only.region));
-    }
-    let mut selected = entries.iter().filter(|entry| entry.selected);
-    let first = selected.next();
-    if selected.next().is_some() {
-        return Err(invalid("choose a saved region; several boxes are selected"));
-    }
-    Ok(first.map(|entry| entry.region))
+    Ok(disabled_configuration(&saved(vmf)?, true))
 }
 
 fn fields_mut(node: &mut Node) -> Result<&mut Vec<Node>, EditError> {
@@ -372,7 +428,44 @@ fn write_legacy(node: &mut Node, region: Definition) -> Result<(), EditError> {
     Ok(())
 }
 
+fn select_saved(vmf: &Vmf, selection: &Selection) -> Result<Node, EditError> {
+    let slots = &selection.active_slots;
+    if !(1..=MAX_ACTIVE).contains(&slots.len()) {
+        return Err(invalid(format!("select 1–{MAX_ACTIVE} saved regions")));
+    }
+    let root = single_root(vmf)?.ok_or_else(|| invalid("no saved regions to select"))?;
+    let entries = saved_entries(root)?;
+    for (index, slot) in slots.iter().enumerate() {
+        if !(1..=entries.len()).contains(slot) {
+            return Err(invalid(format!("no saved region in slot {slot}")));
+        }
+        if slots[..index].contains(slot) {
+            return Err(invalid(format!("repeated region slot {slot}")));
+        }
+    }
+    let mut node = root.clone();
+    let fields = fields_mut(&mut node)?;
+    set_active(fields, selection.enabled);
+    if !is_entry(root) {
+        for (index, entry) in fields.iter_mut().filter(|node| is_entry(node)).enumerate() {
+            let selected = slots.contains(&(index + 1));
+            if selected != entries[index].selected {
+                set_active(fields_mut(entry)?, selected);
+            }
+        }
+    }
+    Ok(node)
+}
+
 fn edited_node(vmf: &Vmf, edit: &Edit) -> Result<Option<Node>, EditError> {
+    if let Some(selection) = &edit.selection {
+        if edit.definition.is_some() || edit.slot.is_some() || edit.new_name.is_some() {
+            return Err(invalid(
+                "select saved regions without a slot, name or bounds",
+            ));
+        }
+        return select_saved(vmf, selection).map(Some);
+    }
     if edit.new_name.is_some() && (edit.slot.is_some() || edit.definition.is_none()) {
         return Err(invalid("a new name requires bounds and no saved slot"));
     }
@@ -446,7 +539,11 @@ fn edited_node(vmf: &Vmf, edit: &Edit) -> Result<Option<Node>, EditError> {
             .ok_or_else(|| invalid("saved region disappeared"))?
             .0;
         fields.remove(index);
-        if entries[target].selected || entries.len() == 1 {
+        if !entries
+            .iter()
+            .enumerate()
+            .any(|(index, entry)| index != target && entry.selected)
+        {
             set_active(fields, false);
         }
         return Ok(Some(root));
@@ -477,8 +574,29 @@ fn edited_node(vmf: &Vmf, edit: &Edit) -> Result<Option<Node>, EditError> {
     Ok(Some(root))
 }
 
-pub fn validate_edit(vmf: &Vmf, mut edit: Edit) -> Result<(Edit, Option<Definition>), EditError> {
-    let replacement = edited_node(vmf, &edit)?;
+fn checked_edit(
+    vmf: &Vmf,
+    edit: &Edit,
+) -> Result<(Option<Node>, Option<Configuration>), EditError> {
+    let replacement = edited_node(vmf, edit)?;
+    let display = match active_roots(replacement.iter())? {
+        Some(scope) => Some(scope.into()),
+        None => match &replacement {
+            Some(node) => disabled_configuration(&saved_entries(node)?, false),
+            None => None,
+        },
+    };
+    Ok((replacement, display))
+}
+
+pub fn validate_edit(
+    vmf: &Vmf,
+    mut edit: Edit,
+) -> Result<(Edit, Option<Configuration>), EditError> {
+    let (_, display) = checked_edit(vmf, &edit)?;
+    if let Some(selection) = &mut edit.selection {
+        selection.active_slots.sort_unstable();
+    }
     if edit.definition.is_some()
         && edit.slot.is_none()
         && edit.new_name.is_none()
@@ -487,18 +605,11 @@ pub fn validate_edit(vmf: &Vmf, mut edit: Edit) -> Result<(Edit, Option<Definiti
     {
         edit.slot = Some(1);
     }
-    let display = match edit.definition {
-        Some(region) => Some(region),
-        None => active_roots(replacement.iter())?.map(|bounds| Definition {
-            enabled: true,
-            bounds,
-        }),
-    };
     Ok((edit, display))
 }
 
 pub fn apply(tx: &mut Transaction, edit: &Edit) -> Result<(), EditError> {
-    let replacement = edited_node(tx.document().vmf(), edit)?;
+    let (replacement, _) = checked_edit(tx.document().vmf(), edit)?;
     let keys = tx
         .document()
         .vmf()

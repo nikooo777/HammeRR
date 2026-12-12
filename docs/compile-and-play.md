@@ -435,8 +435,8 @@ See [instances](instances.md) for supported entities and limitations.
 
 ## Compile regions
 
-Use **Compile region…** to save named boxes and build one at a time.
-Keep required surfaces and bindings inside the box.
+Use **Compile region…** to save named boxes. Use **Build a set** to
+compile up to eight together. Keep required surfaces and bindings inside.
 See [compile regions](compile-regions.md).
 
 ## Coordinate limits

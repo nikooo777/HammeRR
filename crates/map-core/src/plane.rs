@@ -2,6 +2,8 @@ use glam::DVec3;
 
 /// Points within this distance of a plane count as lying on it.
 pub const ON_EPSILON: f64 = 0.001;
+pub const BSP_DIST_EPSILON: f64 = 0.01;
+pub const BSP_MIN_EDGE: f64 = 0.2;
 
 /// Half the size of the starting polygon for each face. Source maps are
 /// limited to ±16384 units, so this comfortably covers any valid brush.

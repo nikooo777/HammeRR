@@ -5,9 +5,9 @@
 use std::collections::HashMap;
 
 use glam::DVec3;
+use map_core::plane::BSP_DIST_EPSILON as DIST_EPSILON;
 
 pub(crate) const NORMAL_EPSILON: f64 = 1e-5;
-const DIST_EPSILON: f64 = 0.01;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Plane {

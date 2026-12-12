@@ -1638,10 +1638,17 @@ impl Controller {
         let region = &job["compile_region"];
         let lighting_progress = lighting_progress::details(&result["stats"]);
         let terrain_normal_inputs = terrain_normal_input_details(&result["stats"]);
+        let corners =
+            |bounds: &serde_json::Value| format!("{} → {}", bounds["mins"], bounds["maxs"]);
         let region_label = if let Some(error) = region["error"].as_str() {
             format!("Invalid region: {error}")
+        } else if let Some(boxes) = region["boxes"].as_array() {
+            format!(
+                "sealed regions {}",
+                boxes.iter().map(corners).collect::<Vec<_>>().join(" · ")
+            )
         } else if region["enabled"] == true {
-            format!("sealed region {} → {}", region["mins"], region["maxs"])
+            format!("sealed region {}", corners(region))
         } else {
             "full map".to_owned()
         };

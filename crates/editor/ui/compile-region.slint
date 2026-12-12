@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView } from "widgets.slint";
-import { FieldRow } from "kit.slint";
+import { FieldRow, Icon, Segmented, SelectableRow } from "kit.slint";
 
 export component CompileRegionWindow inherits Window {
     default-font-size: Theme.font;
@@ -11,6 +11,10 @@ export component CompileRegionWindow inherits Window {
     min-width: 580px;
     min-height: 430px;
     in property <[string]> region-names;
+    in property <[bool]> selected-boxes;
+    in property <string> selection-count;
+    in-out property <bool> selecting;
+    in-out property <bool> set-enabled;
     in-out property <int> region-index;
     in-out property <string> new-name;
     in property <string> saved-error;
@@ -25,11 +29,13 @@ export component CompileRegionWindow inherits Window {
     in property <bool> ready;
     in property <bool> removing;
     in property <bool> can-review;
+    in property <bool> can-frame-removal;
     in property <string> committed;
     in property <string> message;
     in property <string> scope-help;
     callback edited();
     callback choose-region(int);
+    callback toggle-box(int);
     callback use-bounds();
     callback review();
     callback preview();
@@ -45,6 +51,32 @@ export component CompileRegionWindow inherits Window {
             padding: Theme.space-xl; spacing: 10px;
             Text { text: "Compile part of the map"; font-size: Theme.font-display; font-weight: 600; }
             Text { text: root.committed; color: Theme.text-muted; wrap: word-wrap; }
+            if root.selected-boxes.length > 0 && !root.removing: HorizontalLayout {
+                spacing: Theme.space;
+                Segmented {
+                    label: "Compile regions";
+                    options: ["Edit a box", "Build a set"];
+                    current: root.selecting ? 1 : 0;
+                    activated(index) => {
+                        if root.selecting != (index == 1) {
+                            root.selecting = index == 1;
+                            root.edited();
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.selecting: Text { text: root.selection-count; color: Theme.text-muted; vertical-alignment: center; }
+            }
+            if root.selecting: CheckBox {
+                text: "Enable selected regions for builds";
+                checked <=> root.set-enabled;
+                toggled => { root.edited(); }
+            }
+            if root.selecting: Text {
+                text: root.set-enabled ? "Select the boxes to build together. Shared space is included once. Gaps stay outside."
+                    : "Build the full map. Keep the selection for later.";
+                color: Theme.text-muted; wrap: word-wrap;
+            }
             ScrollView {
                 content-width: self.width;
                 horizontal-scrollbar-policy: always-off;
@@ -59,7 +91,21 @@ export component CompileRegionWindow inherits Window {
                         Text { text: "Remove all compile regions"; font-weight: 600; }
                         Text { text: "All saved bounds and names will be cleared. Builds will use the full map."; wrap: word-wrap; color: Theme.warning; }
                     }
-                    if root.saved-error == "" && (!root.removing || root.region-index > 0): VerticalLayout {
+                    if root.selecting: VerticalLayout {
+                        spacing: Theme.space-xs;
+                        for marked[i] in root.selected-boxes: SelectableRow {
+                            height: 32px;
+                            label: root.region-names[i + 1];
+                            selected: marked;
+                            clicked => { root.toggle-box(i); }
+                            HorizontalLayout {
+                                padding-left: Theme.space; padding-right: Theme.space; spacing: Theme.space;
+                                Image { source: Icon.check; width: 16px; colorize: Theme.text; opacity: marked ? 1 : 0; }
+                                Text { text: root.region-names[i + 1]; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                            }
+                        }
+                    }
+                    if !root.selecting && root.saved-error == "" && (!root.removing || root.region-index > 0): VerticalLayout {
                         spacing: Theme.space;
                         if !root.repair-legacy: FieldRow {
                             inset: false; label: "Region";
@@ -106,26 +152,26 @@ export component CompileRegionWindow inherits Window {
                             LineEdit { enabled: !root.removing; text <=> root.max-z; min-width: 0px; horizontal-stretch: 1; accessible-label: "Maximum Z"; input-type: decimal; edited => { root.edited(); } }
                         }
                     }
-                    if !root.removing: HorizontalLayout {
-                        spacing: Theme.space;
-                        if root.saved-error == "": Button { text: "Use selection / map bounds"; clicked => { root.use-bounds(); } }
-                        if root.saved-error == "": Button { text: "Frame region"; clicked => { root.frame(); } }
-                        Button { text: "Review current draft"; enabled: root.can-review; clicked => { root.review(); } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
                     if root.saved-error == "" && !root.removing: Text { text: "Orange lines show the preview. Source geometry stays visible and editable."; wrap: word-wrap; color: Theme.text-muted; }
                     if root.scope-help != "" && !root.removing: Text { text: root.scope-help; wrap: word-wrap; color: Theme.warning; }
                 }
+            }
+            if !root.removing || root.can-frame-removal: HorizontalLayout {
+                spacing: Theme.space;
+                if !root.removing && !root.selecting && root.saved-error == "": Button { text: "Use selection / map bounds"; clicked => { root.use-bounds(); } }
+                if root.saved-error == "": Button { text: "Frame region"; clicked => { root.frame(); } }
+                if !root.removing: Button { text: "Review current draft"; enabled: root.can-review; clicked => { root.review(); } }
+                Rectangle { horizontal-stretch: 1; }
             }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: root.removing ? Theme.warning : Theme.text-muted; }
             HorizontalLayout {
                 spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.cancel(); } }
                 if root.saved-error != "" && !root.removing: Button { text: "Preview clear all"; clicked => { root.preview-clear(); } }
-                if root.saved-error == "" && !root.removing && root.region-index > 0: Button { text: "Preview removal"; clicked => { root.preview-clear(); } }
+                if !root.selecting && root.saved-error == "" && !root.removing && root.region-index > 0: Button { text: "Preview removal"; clicked => { root.preview-clear(); } }
                 Rectangle { horizontal-stretch: 1; }
-                if root.saved-error == "" && !root.removing: Button { text: "Preview region"; clicked => { root.preview(); } }
-                Button { text: "Apply region"; primary: true; enabled: root.ready; clicked => { root.apply(); } }
+                if root.saved-error == "" && !root.removing: Button { text: root.selecting ? "Preview set" : "Preview region"; clicked => { root.preview(); } }
+                Button { text: root.selecting ? "Apply set" : "Apply region"; primary: true; enabled: root.ready; clicked => { root.apply(); } }
             }
         }
     }

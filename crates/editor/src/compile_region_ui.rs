@@ -1,18 +1,20 @@
 use glam::DVec3;
-use map_core::compile_region::{Bounds, Definition, Edit};
+use map_core::compile_region::{Bounds, Definition, Edit, MAX_ACTIVE, Selection};
 use serde_json::Value;
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use source_formats::vmf::format_number;
 use std::{cell::RefCell, rc::Rc};
 
 use crate::{
     CompileRegionWindow,
+    count::count,
     runtime::{DocumentAccess, DocumentContinuation},
     session::{Actor, Session},
 };
 
 #[derive(Default)]
 struct Form {
+    generation: Option<u64>,
     token: Option<u64>,
     seen: Option<String>,
     saved: Value,
@@ -88,6 +90,23 @@ fn saved_label(entry: &Value) -> String {
     format!("{} · {name}", entry["slot"])
 }
 
+fn update_count(window: &CompileRegionWindow) {
+    let n = window
+        .get_selected_boxes()
+        .iter()
+        .filter(|&marked| marked)
+        .count();
+    window.set_selection_count(
+        format!("{} selected · limit {MAX_ACTIVE}", count(n, "box", "boxes")).into(),
+    );
+}
+
+fn load_set(window: &CompileRegionWindow, marked: Vec<bool>, enabled: bool) {
+    window.set_selected_boxes(ModelRc::new(VecModel::from(marked)));
+    window.set_set_enabled(enabled);
+    update_count(window);
+}
+
 fn load_choice(window: &CompileRegionWindow, state: &Value, index: usize) {
     window.set_region_index(index as i32);
     window.set_new_name("".into());
@@ -123,7 +142,14 @@ fn load_choices(window: &CompileRegionWindow, state: &Value) {
         }
         names.push(label.into());
     }
-    window.set_region_names(slint::ModelRc::new(slint::VecModel::from(names)));
+    window.set_region_names(ModelRc::new(VecModel::from(names)));
+    let marked: Vec<_> = entries
+        .iter()
+        .map(|entry| entry["selected"] == true)
+        .collect();
+    let selecting = marked.iter().filter(|&&yes| yes).count() > 1;
+    window.set_selecting(selecting);
+    load_set(window, marked, state["build_scope"]["enabled"] != false);
     let index = entries
         .iter()
         .position(|entry| entry["selected"] == true)
@@ -139,6 +165,15 @@ fn load_choices(window: &CompileRegionWindow, state: &Value) {
 fn update(window: &CompileRegionWindow, state: &Value, form: &RefCell<Form>) {
     let mut form = form.borrow_mut();
     let repair_legacy = state["repair_legacy"] == true;
+    let generation = state["document_generation"].as_u64();
+    if form.generation != generation {
+        if form.generation.is_some() {
+            window.set_message("Map changed. Review the current regions before editing.".into());
+        }
+        form.generation = generation;
+        form.token = None;
+        form.seen = None;
+    }
     if form.seen.is_none() || form.saved != state["saved"] || form.repair_legacy != repair_legacy {
         form.repair_legacy = repair_legacy;
         let changed = form.seen.is_some();
@@ -164,6 +199,11 @@ fn update(window: &CompileRegionWindow, state: &Value, form: &RefCell<Form>) {
         format!("Builds blocked: {error}")
     } else if repair_legacy {
         format!("Current builds use the full map. {saved_error}")
+    } else if let Some(boxes) = scope["boxes"].as_array() {
+        format!(
+            "Current builds use {} together.",
+            count(boxes.len(), "saved box", "saved boxes")
+        )
     } else if scope["enabled"] == true {
         let region = active
             .map(saved_label)
@@ -179,6 +219,7 @@ fn update(window: &CompileRegionWindow, state: &Value, form: &RefCell<Form>) {
     window.set_committed(label.into());
     let draft = &state["draft"];
     window.set_can_review(draft["valid"] == true);
+    window.set_can_frame_removal(draft["valid"] == true && draft["can_frame"] == true);
     if form.token.is_some() && draft["token"].as_u64() != form.token {
         form.token = None;
         form.reviewed = None;
@@ -189,13 +230,7 @@ fn update(window: &CompileRegionWindow, state: &Value, form: &RefCell<Form>) {
     }
     let ready = form.token.is_some() && form.reviewed.is_some() && draft["valid"] == true;
     window.set_ready(ready);
-    window.set_removing(
-        ready
-            && form
-                .reviewed
-                .as_ref()
-                .is_some_and(|edit| edit.definition.is_none()),
-    );
+    window.set_removing(ready && form.reviewed.as_ref().is_some_and(Edit::is_clear));
 }
 
 fn corner(value: &Value) -> String {
@@ -209,12 +244,33 @@ fn corner(value: &Value) -> String {
 }
 
 fn edit_fields(window: &CompileRegionWindow, saved: &Value, remove: bool) -> Result<Edit, String> {
+    if window.get_selecting() {
+        if remove {
+            return Err("Choose Edit a box to remove a region.".into());
+        }
+        let active_slots = window
+            .get_selected_boxes()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, selected)| selected.then_some(i + 1))
+            .collect();
+        return Ok(Edit {
+            definition: None,
+            slot: None,
+            new_name: None,
+            selection: Some(Selection {
+                active_slots,
+                enabled: window.get_set_enabled(),
+            }),
+        });
+    }
     let definition = if remove { None } else { Some(fields(window)?) };
     if saved.is_null() && (remove || window.get_repair_legacy()) {
         return Ok(Edit {
             definition,
             slot: None,
             new_name: None,
+            selection: None,
         });
     }
     let entries = saved
@@ -241,6 +297,7 @@ fn edit_fields(window: &CompileRegionWindow, saved: &Value, remove: bool) -> Res
         definition,
         slot,
         new_name,
+        selection: None,
     })
 }
 
@@ -252,49 +309,82 @@ fn review(window: &CompileRegionWindow, state: &Value, form: &RefCell<Form>) -> 
     let token = draft["token"]
         .as_u64()
         .ok_or("The draft has no preview token.")?;
-    let slot = draft["slot"].as_u64().map(|slot| slot as usize);
-    let new_name = draft["new_name"].as_str().map(str::to_owned);
-    let region = if let Some(slot) = slot {
-        let index = state["saved"]
+    let active_slots = draft["active_slots"].as_array();
+    window.set_selecting(active_slots.is_some());
+    let clear = draft["clear"] == true;
+    let clear_all = clear && draft["slot"].is_null();
+    let message = if let Some(slots) = active_slots {
+        let saved = state["saved"]
             .as_array()
-            .and_then(|entries| entries.iter().position(|entry| entry["slot"] == slot))
-            .ok_or("The draft's saved region is no longer available.")?;
-        load_choice(window, state, index + 1);
-        saved_label(&state["saved"][index])
-    } else {
-        window.set_region_index(0);
-        window.set_new_name(new_name.as_deref().unwrap_or_default().into());
-        new_name.as_deref().unwrap_or("Unnamed region").to_owned()
-    };
-    let (definition, message) = if draft["clear"] == true {
-        let message = if slot.is_none() {
-            "Apply region will remove ALL saved compile regions and their metadata. Cancel keeps them.".into()
+            .ok_or("No saved boxes to review.")?;
+        let marked = saved
+            .iter()
+            .map(|entry| slots.contains(&entry["slot"]))
+            .collect();
+        let enabled = draft["enabled_after_apply"] == true;
+        load_set(window, marked, enabled);
+        if enabled {
+            format!(
+                "Apply set will build {}. Review the orange bounds.",
+                count(slots.len(), "box", "boxes")
+            )
         } else {
-            let effect = if draft["enabled_after_apply"] == true {
-                "The active build region stays in use."
+            "Apply set will keep the selection and switch builds to the full map.".into()
+        }
+    } else if clear_all {
+        window.set_region_index(0);
+        "Apply region will remove ALL saved compile regions and their metadata. Cancel keeps them."
+            .into()
+    } else {
+        let region = if let Some(slot) = draft["slot"].as_u64() {
+            let index = state["saved"]
+                .as_array()
+                .and_then(|entries| entries.iter().position(|entry| entry["slot"] == slot))
+                .ok_or("The draft's saved region is no longer available.")?;
+            load_choice(window, state, index + 1);
+            saved_label(&state["saved"][index])
+        } else {
+            let name = draft["new_name"].as_str();
+            window.set_region_index(0);
+            window.set_new_name(name.unwrap_or_default().into());
+            name.unwrap_or("Unnamed region").to_owned()
+        };
+        if clear {
+            let effect = if let Some(boxes) = draft["scope_after_apply"]["boxes"].as_array() {
+                format!(
+                    "Builds will use {}.",
+                    count(boxes.len(), "remaining box", "remaining boxes")
+                )
+            } else if draft["enabled_after_apply"] == true {
+                "One box will stay in use.".into()
             } else {
-                "Builds will use the full map."
+                "Builds will use the full map.".into()
             };
             format!("Apply region will remove “{region}”. {effect}")
-        };
-        (None, message)
-    } else {
-        load(window, &draft["region"]);
-        let definition = fields(window)?;
-        let message = if definition.enabled {
-            format!("Apply region will use “{region}” alone for builds. Review the orange bounds.")
         } else {
-            format!("Apply region will save “{region}” and switch builds to the full map.")
-        };
-        (Some(definition), message)
+            load(window, &draft["region"]);
+            if window.get_region_enabled() {
+                format!(
+                    "Apply region will use “{region}” alone for builds. Review the orange bounds."
+                )
+            } else {
+                format!("Apply region will save “{region}” and switch builds to the full map.")
+            }
+        }
+    };
+    let edit = if clear_all {
+        Edit {
+            definition: None,
+            slot: None,
+            new_name: None,
+            selection: None,
+        }
+    } else {
+        edit_fields(window, &state["saved"], clear)?
     };
     let mut form = form.borrow_mut();
     form.token = Some(token);
-    form.reviewed = Some(Edit {
-        definition,
-        slot,
-        new_name,
-    });
+    form.reviewed = Some(edit);
     window.set_message(message.into());
     Ok(())
 }
@@ -361,6 +451,20 @@ impl Controller {
             move || {
                 if let Some(window) = window.upgrade() {
                     reset_review(&window, &form);
+                }
+            }
+        });
+        window.on_toggle_box({
+            let (window, form) = (window.as_weak(), form.clone());
+            move |index| {
+                let Some(window) = window.upgrade() else {
+                    return;
+                };
+                let marked = window.get_selected_boxes();
+                if let Some(checked) = marked.row_data(index as usize) {
+                    reset_review(&window, &form);
+                    marked.set_row_data(index as usize, !checked);
+                    update_count(&window);
                 }
             }
         });
@@ -457,7 +561,7 @@ impl Controller {
                         let (Some(token), Some(edit)) = (current.token, &current.reviewed) else {
                             return;
                         };
-                        let remove = edit.definition.is_none();
+                        let remove = edit.is_clear();
                         if (!remove || edit.slot.is_some())
                             && edit_fields(&window, &current.saved, remove).as_ref().ok()
                                 != Some(edit)

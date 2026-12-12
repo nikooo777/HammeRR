@@ -61,7 +61,7 @@ pub use brush_model_pose::{
     initial_brush_model_transforms, initial_brush_model_transforms_controlled,
 };
 pub use control::{Control, Stage};
-pub use cordons::RegionSummary;
+pub use cordons::{RegionSummary, region_bounds};
 pub use cubemap_assets::{CompileContext, CubemapAssetManifest, CubemapAssetPhase};
 pub use cubemap_assets::{
     finalize_reflections, finalize_reflections_with_capture, inspect_cubemap_bindings,
@@ -1341,6 +1341,9 @@ fn build(
     map.water_current = water_current;
     map.water_damping = water_damping;
     if !output.report.has_errors() {
+        if let Some(region) = &output.stats.compile_region {
+            region.validate_shell(&map, control)?;
+        }
         prepared
             .liquid_cuts
             .validate(&map, &mut output.report, control)?;
@@ -1519,6 +1522,9 @@ fn build(
             );
         }
         return Ok(());
+    }
+    if let Some(region) = &output.stats.compile_region {
+        region.validate_flood(&tree, &map.planes, control)?;
     }
     control.advance(Stage::Hints)?;
     water_analog::admit_world(&map, &tree, &mut output.report, control)?;

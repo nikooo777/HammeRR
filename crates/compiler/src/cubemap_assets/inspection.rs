@@ -185,6 +185,9 @@ pub fn inspect_root_cubemap_bindings(
         instances.annotate(&mut report);
         return Err(report_errors(&report));
     }
+    if let Some(region) = &prepared.region {
+        region.validate_shell(&map, control)?;
+    }
     prepared.liquid_cuts.validate(&map, &mut report, control)?;
     let mut helper_sources = BTreeMap::new();
     let mut reflections = None;

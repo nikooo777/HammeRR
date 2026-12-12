@@ -781,15 +781,18 @@ pub struct CompileRegionPreviewArgs {
     pub(in crate::mcp) snapshot: String,
     /// One-based saved slot from that snapshot. Select a slot to edit or remove it.
     pub(in crate::mcp) slot: Option<usize>,
+    /// Distinct one-based slots to select together. Pass only snapshot and enabled with this list.
+    #[schemars(length(min = 1, max = map_core::compile_region::MAX_ACTIVE))]
+    pub(in crate::mcp) active_slots: Option<Vec<usize>>,
     /// Save a new region. Omit slot and clear.
     pub(in crate::mcp) new_name: Option<String>,
     /// Remove the specified slot, or all metadata without a slot. Omit bounds and enabled.
     pub(in crate::mcp) clear: Option<bool>,
-    /// Whether the applied region limits builds. Required unless clear is true.
+    /// Whether the selection limits builds. False keeps the selection for later. Omit for clear.
     pub(in crate::mcp) enabled: Option<bool>,
-    /// Minimum XYZ in world units. Required unless clear is true.
+    /// Minimum XYZ in world units for a new or edited box.
     pub(in crate::mcp) mins: Option<[f64; 3]>,
-    /// Maximum XYZ in world units. Required unless clear is true.
+    /// Maximum XYZ in world units for a new or edited box.
     pub(in crate::mcp) maxs: Option<[f64; 3]>,
 }
 

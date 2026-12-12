@@ -4,7 +4,7 @@ use glam::{DVec3, Vec3};
 use map_core::{
     BrushGeometry, Document, Face, ObjectId, Plane,
     clip::{self, Keep, TerrainMode},
-    compile_region::Bounds,
+    compile_region::{Bounds, Scope},
     displacement::{native, neighbors},
     surface::FaceId,
 };
@@ -33,6 +33,12 @@ pub(super) struct Cut<'a> {
 struct Step {
     plane: Plane,
     bounds: Bounds,
+}
+
+#[derive(Clone, Copy)]
+enum Coverage<'a> {
+    Intermediate(Bounds),
+    Region(&'a Scope),
 }
 
 pub(super) struct Pieces {
@@ -65,7 +71,7 @@ struct ExpectedPieces<'a> {
     links: usize,
     uncut: usize,
     omitted: &'a BTreeMap<FaceId, [Vec3; 2]>,
-    final_step: bool,
+    coverage: Coverage<'a>,
 }
 
 #[derive(Clone, Copy)]
@@ -141,7 +147,7 @@ impl<'a> Cut<'a> {
         solid: &'a Solid,
         geometry: &BrushGeometry,
         [mins, maxs]: [DVec3; 2],
-        bounds: Bounds,
+        scope: &Scope,
         materials: &mut Materials<'_>,
         control: &Control,
     ) -> Result<Self, String> {
@@ -152,6 +158,14 @@ impl<'a> Cut<'a> {
             )
         };
         control.checkpoint()?;
+        let bounds = match scope.boxes() {
+            [bounds] => *bounds,
+            _ => scope.rectangular_intersection(mins, maxs).ok_or_else(|| {
+                unsupported(
+                    "the active regions must retain one rectangular terrain window without gaps",
+                )
+            })?,
+        };
         let mut faces = geometry.faces.iter().filter_map(|face| {
             let side = &solid.sides[face.side];
             side.displacement.as_ref().map(|info| (face, side.id, info))
@@ -320,7 +334,6 @@ impl<'a> Cut<'a> {
         vmf: &Vmf,
         result: &clip::ClipResult,
         expected: ExpectedPieces<'_>,
-        bounds: Bounds,
         control: &Control,
     ) -> Result<Pieces, String> {
         let unexpected = || {
@@ -368,13 +381,12 @@ impl<'a> Cut<'a> {
         }
         for &face in &terrain.faces {
             control.checkpoint()?;
-            validate_piece(vmf, face, &expected, bounds, control)?;
+            validate_piece(vmf, face, &expected, control)?;
         }
         // Verified neighbors cover the original component. Links describe this step's output.
-        let temporary = if expected.final_step {
-            0
-        } else {
-            expected.omitted.len()
+        let temporary = match expected.coverage {
+            Coverage::Intermediate(_) => expected.omitted.len(),
+            Coverage::Region(_) => 0,
         };
         if terrain.verified_neighbors < expected.uncut
             || (expected.omitted.is_empty() && terrain.verified_neighbors != expected.uncut)
@@ -428,6 +440,7 @@ pub(super) fn apply(
     selected: &Selection,
     materials: &mut Materials<'_>,
     control: &Control,
+    scope: &Scope,
 ) -> Result<Vec<Pieces>, String> {
     control.checkpoint()?;
     let first = cuts[0].cut;
@@ -479,7 +492,11 @@ pub(super) fn apply(
         first.steps.as_slice()
     };
     for (index, step) in steps.iter().enumerate() {
-        let final_step = index + 1 == steps.len();
+        let coverage = if index + 1 == steps.len() {
+            Coverage::Region(scope)
+        } else {
+            Coverage::Intermediate(step.bounds)
+        };
         // Keep the original neighborhood for the clipper's topology and LOD certificates.
         let context = if omitted.is_empty() {
             retained_context(document.vmf(), selected)
@@ -557,9 +574,8 @@ pub(super) fn apply(
                     links: planned.expected_links,
                     uncut: usize::from(whole.is_some()),
                     omitted: &omitted,
-                    final_step,
+                    coverage,
                 },
-                step.bounds,
                 control,
             )?);
         }
@@ -576,9 +592,8 @@ pub(super) fn apply(
                     links: 1,
                     uncut: 0,
                     omitted: &omitted,
-                    final_step,
+                    coverage,
                 },
-                step.bounds,
                 control,
             )?);
         }
@@ -633,7 +648,7 @@ pub(super) fn batches<'a, 'source>(
     vmf: &'source Vmf,
     cuts: &'a [Cut<'source>],
     retained_solids: &BTreeSet<u32>,
-    bounds: Bounds,
+    scope: &Scope,
     control: &Control,
 ) -> Result<Vec<Vec<BatchCut<'a, 'source>>>, String> {
     if cuts.is_empty() {
@@ -728,7 +743,14 @@ pub(super) fn batches<'a, 'source>(
                         }
                         Layout::Grid { .. } | Layout::Flat | Layout::Window(_) => None,
                     };
-                    validate_contained(&geometry, face, info, other, bounds, control)?;
+                    validate_contained(
+                        &geometry,
+                        face,
+                        info,
+                        other,
+                        Coverage::Region(scope),
+                        control,
+                    )?;
                     whole_by_cut[index] = Some(WholeNeighbor {
                         solid,
                         face: other,
@@ -825,6 +847,20 @@ fn plan_connected(batch: &mut [BatchCut<'_, '_>]) -> Result<(), String> {
             && !matches!(item.layout, Layout::Window(_))
     });
     if !single_plane {
+        for item in batch.iter() {
+            let kept = item.cut.steps.last().unwrap().bounds;
+            if let Some(other) = batch.iter().find(|other| {
+                other.cut.steps.iter().any(|step| {
+                    step.plane.distance_to(kept.mins) > 0.0
+                        || step.plane.distance_to(kept.maxs) > 0.0
+                })
+            }) {
+                return Err(format!(
+                    "Compile region boundary for solid:{} would remove selected terrain on connected solid:{}. Align the region boundaries or include both bases",
+                    other.cut.solid.id, item.cut.solid.id
+                ));
+            }
+        }
         for item in batch.iter_mut() {
             let cut = item.cut;
             let window = cut.window.ok_or_else(|| format!(
@@ -879,7 +915,6 @@ fn validate_piece(
     vmf: &Vmf,
     id: FaceId,
     expected: &ExpectedPieces<'_>,
-    bounds: Bounds,
     control: &Control,
 ) -> Result<(), String> {
     let missing = || {
@@ -912,7 +947,7 @@ fn validate_piece(
             id.solid, id.side, source.solid, source.side
         ));
     }
-    if expected.final_step {
+    if matches!(expected.coverage, Coverage::Region(_)) {
         for (other, &base) in expected.omitted {
             if neighbors::native_bounds_touch([min, max], base) {
                 return Err(format!(
@@ -922,7 +957,7 @@ fn validate_piece(
             }
         }
     }
-    validate_contained(&geometry, face, info, id, bounds, control)
+    validate_contained(&geometry, face, info, id, expected.coverage, control)
 }
 
 fn validate_contained(
@@ -930,7 +965,7 @@ fn validate_contained(
     face: &Face,
     info: &DispInfo,
     id: FaceId,
-    bounds: Bounds,
+    coverage: Coverage<'_>,
     control: &Control,
 ) -> Result<(), String> {
     let outside = || {
@@ -940,12 +975,11 @@ fn validate_contained(
         )
     };
     let (base, mesh) = native::checked_mesh(face, info)?;
-    if [geometry.mins, geometry.maxs]
-        .into_iter()
-        .any(|point| !bounds.contains(point) || !bounds.contains(native::stored_vertex(point)))
-        || mesh.positions.iter().any(|&point| !bounds.contains(point))
-    {
-        return Err(outside());
+    let mut mins = geometry.mins.min(native::stored_vertex(geometry.mins));
+    let mut maxs = geometry.maxs.max(native::stored_vertex(geometry.maxs));
+    for &point in &mesh.positions {
+        mins = mins.min(point);
+        maxs = maxs.max(point);
     }
 
     let data = bsp::Displacements {
@@ -960,26 +994,33 @@ fn validate_contained(
         triangles: Vec::new(),
     };
     let base = base.map(|point| native::stored_vertex(point).as_vec3().to_array());
-    let beyond = |point: [f32; 3]| !bounds.contains(DVec3::from_array(point.map(f64::from)));
-    if data
-        .positions(0, base)
+    let mut include = |point: [f32; 3]| {
+        let point = DVec3::from_array(point.map(f64::from));
+        if !point.is_finite() {
+            return Err(outside());
+        }
+        mins = mins.min(point);
+        maxs = maxs.max(point);
+        Ok(())
+    };
+    data.positions(0, base)
         .map_err(|error| error.to_string())?
         .into_iter()
-        .any(beyond)
-    {
-        return Err(outside());
-    }
+        .try_for_each(&mut include)?;
     for rounding in bsp::NativeDisplacementRounding::ALL {
         control.checkpoint()?;
         let profile = bsp::NativeDisplacementProfile::CssLinux64Build25338318 { rounding };
-        if data
-            .native_positions(0, base, profile)
+        data.native_positions(0, base, profile)
             .map_err(|error| error.to_string())?
             .into_iter()
-            .any(beyond)
-        {
-            return Err(outside());
-        }
+            .try_for_each(&mut include)?;
+    }
+    let contained = match coverage {
+        Coverage::Intermediate(bounds) => bounds.contains(mins) && bounds.contains(maxs),
+        Coverage::Region(scope) => scope.covers(mins, maxs),
+    };
+    if !contained {
+        return Err(outside());
     }
     Ok(())
 }

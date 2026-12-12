@@ -2410,12 +2410,19 @@ See [Color correction](color-correction.md) for target and resource limits.
 
 1. Call `get_compile_region`. Use the current `snapshot` and `saved[].slot`.
 2. Call `preview_compile_region` with `snapshot`, `enabled`, `mins` and `maxs`.
-   Use `new_name` to add a box or `slot` to edit one. To switch, pass the
-   saved bounds and `enabled:true`. Use `enabled:false` for full-map builds.
-3. Check `draft.enabled_after_apply`. Pass `draft.token` to
+   Use `new_name` to add a box or `slot` to edit one. This selects it alone.
+   To select saved boxes, pass only `snapshot`, `active_slots` and `enabled`.
+   Use one to eight distinct slots, for example `[1,3]`.
+3. Check `draft.scope_after_apply`. Pass `draft.token` to
    `apply_compile_region` or `cancel_compile_region`. Wait for Apply before
    compiling. Read the slots again after edits or Undo.
-4. Save the VMF to keep the boxes.
+4. Save the VMF to keep the boxes and selection.
+
+Use `enabled:false` with the same slots to build the full map.
+`saved[].selected` keeps the selection when builds use the full map.
+For one active box, `build_scope` and `stats.compile_region` have `mins`
+and `maxs`. For several, read `boxes` in saved order. Put a point entity
+in open space in each separate area. See [compile regions](compile-regions.md).
 
 To remove one box, preview with only `snapshot`, `slot` and `clear:true`.
 **Without a slot, Clear removes all region metadata on Apply.**

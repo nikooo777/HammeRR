@@ -257,6 +257,7 @@ impl<'a> Cuts<'a> {
     pub(super) fn prepare_analog(
         &mut self,
         entity: &Entity,
+        kind: water_analog::StationaryWater,
         solid: &Solid,
         pivot: DVec3,
         scope: &Scope,
@@ -265,9 +266,7 @@ impl<'a> Cuts<'a> {
         let reject = |reason: &str| {
             format!(
                 "Compile region {} (entity:{}, solid:{}): {reason}",
-                water_analog::WATER_ANALOG_CLASSNAME,
-                entity.id,
-                solid.id
+                kind.classname, entity.id, solid.id
             )
         };
         if solid.sides.len() > super::MAX_SIDES_PER_BRUSH {
@@ -294,7 +293,7 @@ impl<'a> Cuts<'a> {
         if !scope.contains(pivot) && !scope.intersects(mins, maxs) {
             return Ok(());
         }
-        if !water_analog::admit_source(entity, report) {
+        if !water_analog::admit_source(entity, kind, report) {
             return Err(reject(
                 "the original water volume must be valid before cutting",
             ));

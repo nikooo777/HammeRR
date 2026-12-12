@@ -607,8 +607,10 @@ impl<'a> Map<'a> {
                 ));
                 continue;
             }
-            let water_analog = crate::water_analog::declared(entity);
-            if water_analog && !crate::water_analog::admit_source(entity, report) {
+            let stationary_water = crate::water_analog::declared(entity);
+            if let Some(kind) = stationary_water
+                && !crate::water_analog::admit_source(entity, kind, report)
+            {
                 continue;
             }
             let mut origins = map.prepare_origins(entity, report, control)?;
@@ -654,7 +656,7 @@ impl<'a> Map<'a> {
                     Diagnostic::info("Consumed origin brush; remaining geometry uses the entity pivot", Some(format!("entity:{}", entity.id)), entity.origin)
                 });
             }
-            if water_analog {
+            if stationary_water.is_some() {
                 crate::water_analog::admit_carrier(&mut map, index, report);
             }
         }

@@ -564,15 +564,15 @@ pub(super) fn prepare_with_material_sources<'a>(
             let pivot = plan.position.unwrap_or(DVec3::ZERO);
             let include = scope.contains(pivot);
             let analog = crate::water_analog::declared(entity);
-            if include || analog {
+            if include || analog.is_some() {
                 for solid in entity
                     .solids
                     .iter()
                     .filter(|solid| !solid.hidden && !plan.volumes.contains(&solid.id))
                 {
-                    if analog {
+                    if let Some(kind) = analog {
                         control.checkpoint()?;
-                        liquid_cuts.prepare_analog(entity, solid, pivot, &scope, report)?;
+                        liquid_cuts.prepare_analog(entity, kind, solid, pivot, &scope, report)?;
                     } else {
                         liquid_cuts.prepare(solid, None, &mut materials, control)?;
                     }

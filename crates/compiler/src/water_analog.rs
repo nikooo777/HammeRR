@@ -9,12 +9,39 @@ use crate::emit::Model;
 use crate::map::{MAX_COMPILE_COORD, Map};
 use crate::{Control, Diagnostic, PhysicsMode, Report};
 
-pub const WATER_ANALOG_CLASSNAME: &str = "func_water_analog";
-pub const WATER_ANALOG_DEFAULTS: [(&str, &str); 3] = [
-    ("angles", "0 0 0"),
-    ("StartPosition", "0"),
-    ("spawnflags", "0"),
-];
+#[derive(Clone, Copy)]
+pub struct StationaryWater {
+    pub classname: &'static str,
+    position_key: &'static str,
+}
+
+impl StationaryWater {
+    const ANALOG: Self = Self {
+        classname: "func_water_analog",
+        position_key: "StartPosition",
+    };
+    const DOOR: Self = Self {
+        classname: "func_water",
+        position_key: "spawnpos",
+    };
+
+    pub fn for_class(classname: &str) -> Option<Self> {
+        [Self::ANALOG, Self::DOOR]
+            .into_iter()
+            .find(|kind| classname.eq_ignore_ascii_case(kind.classname))
+    }
+
+    pub const fn defaults(self) -> [(&'static str, &'static str); 3] {
+        [
+            ("angles", "0 0 0"),
+            (self.position_key, "0"),
+            ("spawnflags", "0"),
+        ]
+    }
+}
+
+pub const WATER_ANALOG_CLASSNAME: &str = StationaryWater::ANALOG.classname;
+pub const WATER_ANALOG_DEFAULTS: [(&str, &str); 3] = StationaryWater::ANALOG.defaults();
 
 const GEOMETRY_EPSILON: f64 = 1e-6;
 const MAX_FIELD_BYTES: usize = 128;
@@ -26,16 +53,21 @@ pub(crate) struct Carrier {
     pub brush: usize,
 }
 
-pub(crate) fn declared(entity: &Entity) -> bool {
+pub(crate) fn declared(entity: &Entity) -> Option<StationaryWater> {
     entity
         .properties
         .get_all("classname")
-        .any(|value| value.eq_ignore_ascii_case(WATER_ANALOG_CLASSNAME))
+        .find_map(StationaryWater::for_class)
 }
 
-fn diagnostic(id: u32, origin: Option<DVec3>, message: impl std::fmt::Display) -> Diagnostic {
+fn diagnostic(
+    classname: &str,
+    id: u32,
+    origin: Option<DVec3>,
+    message: impl std::fmt::Display,
+) -> Diagnostic {
     Diagnostic::error(
-        format!("Cannot compile {WATER_ANALOG_CLASSNAME}: {message}"),
+        format!("Cannot compile {classname}: {message}"),
         Some(format!("entity:{id}")),
         origin.filter(|point| point.is_finite()),
     )
@@ -43,7 +75,7 @@ fn diagnostic(id: u32, origin: Option<DVec3>, message: impl std::fmt::Display) -
 
 pub(crate) fn error(map: &Map, carrier: Carrier, message: impl std::fmt::Display) -> Diagnostic {
     let entity = &map.entities[carrier.entity];
-    diagnostic(entity.id, entity.origin, message)
+    diagnostic(&entity.classname, entity.id, entity.origin, message)
 }
 
 fn zero(value: &str, count: usize) -> bool {
@@ -62,7 +94,7 @@ fn zero(value: &str, count: usize) -> bool {
     values.next().is_none()
 }
 
-fn source(entity: &Entity, report: &mut Report) -> Result<(), String> {
+fn source(entity: &Entity, kind: StationaryWater, report: &mut Report) -> Result<(), String> {
     if entity.solids.len() != 1 || entity.solids[0].hidden {
         return Err("one visible cuboid brush with no hidden children is required".into());
     }
@@ -94,7 +126,7 @@ fn source(entity: &Entity, report: &mut Report) -> Result<(), String> {
             return Err(format!("duplicate {key} fields are unsupported"));
         }
         match lower.as_str() {
-            "classname" if key == "classname" && value == WATER_ANALOG_CLASSNAME => {}
+            "classname" if key == "classname" && value == kind.classname => {}
             "origin" => {
                 initial_offset(&[(key.to_owned(), value.to_owned())])?;
                 if value.len() > MAX_FIELD_BYTES || !value.is_ascii() {
@@ -116,7 +148,11 @@ fn source(entity: &Entity, report: &mut Report) -> Result<(), String> {
                 }
                 pose = true;
             }
-            "startposition" | "spawnflags" if zero(value, 1) => {}
+            field if field == "spawnflags" || field.eq_ignore_ascii_case(kind.position_key) => {
+                if !zero(value, 1) {
+                    return Err(format!("set {key} to 0 for stationary water"));
+                }
+            }
             "targetname" | "hammerid" => {}
             _ => return Err(format!("unsupported stationary-volume field {key}")),
         }
@@ -131,13 +167,16 @@ fn source(entity: &Entity, report: &mut Report) -> Result<(), String> {
         .map_err(str::to_owned)
 }
 
-pub(crate) fn admit_source(entity: &Entity, report: &mut Report) -> bool {
-    match source(entity, report) {
+pub(crate) fn admit_source(entity: &Entity, kind: StationaryWater, report: &mut Report) -> bool {
+    match source(entity, kind, report) {
         Ok(()) => true,
         Err(message) => {
-            report
-                .diagnostics
-                .push(diagnostic(entity.id, entity.origin(), message));
+            report.diagnostics.push(diagnostic(
+                kind.classname,
+                entity.id,
+                entity.origin(),
+                message,
+            ));
             false
         }
     }
@@ -188,9 +227,12 @@ pub(crate) fn admit_carrier(map: &mut Map, entity: usize, report: &mut Report) {
     })();
     match result {
         Ok(carrier) => map.water_analogs.push(carrier),
-        Err(message) => report
-            .diagnostics
-            .push(diagnostic(owner.id, owner.origin, message)),
+        Err(message) => report.diagnostics.push(diagnostic(
+            &owner.classname,
+            owner.id,
+            owner.origin,
+            message,
+        )),
     }
 }
 
@@ -301,12 +343,14 @@ fn admit_carrier_world(
         if index == carrier.brush {
             continue;
         }
-        if other.contents & (contents::WATER | contents::SLIME) != 0 {
+        if other.contents & (contents::WATER | contents::SLIME) != 0
+            && (other.entity != 0 || !other.structural())
+        {
             report.diagnostics.push(error(
                 map,
                 carrier,
                 format!(
-                    "other WATER or SLIME brush geometry solid:{} cannot be combined with stationary water volumes",
+                    "nonstructural WATER or SLIME brush solid:{} cannot be combined with stationary water volumes",
                     other.id
                 ),
             ));

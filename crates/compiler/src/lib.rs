@@ -102,7 +102,7 @@ pub use sky_assets::{SkyAssetManifest, SkyAssetPlan, read_packed_sky, verify_pac
 pub use terrain_lighting::{
     NativeTerrainNormalInputs, TerrainLightingNormals, TerrainNormalInputs,
 };
-pub use water_analog::{WATER_ANALOG_CLASSNAME, WATER_ANALOG_DEFAULTS};
+pub use water_analog::{StationaryWater, WATER_ANALOG_CLASSNAME, WATER_ANALOG_DEFAULTS};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]

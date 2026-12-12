@@ -2443,7 +2443,9 @@ face ID stays valid in `get_cubemap_bindings`. Keep the full overlay or
 water transition on each target. It can cross terrain patch edges.
 On a liquid face, keep it on one exposed piece.
 Keep the ceiling clear of liquid surfaces.
-For `func_water_analog`, keep the pivot and one box. Cut only the sides or bottom.
+For [stationary water](water.md#stationary-invisible-water), use `tie_to_entity`
+on one nodraw box. Choose `func_water_analog` or `func_water`. Use
+`physics:"engine"`. Keep the pivot and one box. Cut only the sides or bottom.
 Read `policy` for the exact cut limits.
 For repeated instances, query `inspect_baked_lightmaps` with the original
 child side and its `occurrence` path to find each retained piece.

@@ -120,8 +120,9 @@ For [instances](instances.md), set the box in parent coordinates. Keep the
 child region off. Select a baked face to find its original instance and side.
 If a cut fails, include the complete terrain or disable the region.
 
-For [stationary invisible water](water.md#stationary-invisible-water),
-include the pivot. Cut the sides or bottom to keep one box. Keep the
+For [stationary invisible water](water.md#stationary-invisible-water)
+(`func_water_analog` or `func_water`), include the pivot.
+Cut the sides or bottom to keep one box. Keep the
 original top to preserve buoyancy. If the whole volume is inside the
 region but its pivot is outside, the build omits it and gives a warning.
 

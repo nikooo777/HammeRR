@@ -130,13 +130,15 @@ Use **Remove override** to restore the absent setting.
 
 1. Draw an axis-aligned box in dry open space, separated from other geometry.
 2. Apply `tools/toolsnodraw` to every face.
-3. Use **Tie to entity…** with custom class `func_water_analog`.
+3. Use **Tie to entity…**. Enter `func_water_analog` or the legacy class `func_water`.
 4. Click **Tie selected brushes to entity**.
 5. Compile with **CS:S engine physics**.
 
 At most two separate root helpers are supported, with one cuboid each.
-Keep rotation, start position and flags at zero.
-Volumes must not touch each other, other geometry or retained water/slime.
+Keep rotation, start position and flags at zero. Use `StartPosition` for
+`func_water_analog` and `spawnpos` for `func_water`.
+You can include structural water or slime in the same map. Leave a gap
+between each invisible box and all other geometry, including pools.
 For a [regional build](compile-regions.md), include the pivot. Keep one box.
 You can cut the sides and bottom. Keep the original top for buoyancy.
 Movement, parenting, rendered surfaces and authored world current/damping are unsupported.

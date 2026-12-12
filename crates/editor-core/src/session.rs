@@ -1331,17 +1331,18 @@ impl Session {
                 class.kind.label()
             ));
         }
-        let stationary_water = kind == ClassKind::Solid
-            && classname.eq_ignore_ascii_case(compiler::WATER_ANALOG_CLASSNAME);
-        let classname = if stationary_water {
-            compiler::WATER_ANALOG_CLASSNAME
-        } else {
-            class.map_or(classname, |class| class.name.as_str())
-        };
+        let stationary_water = compiler::StationaryWater::for_class(classname);
+        if stationary_water.is_some() && kind != ClassKind::Solid {
+            return Err(format!("{classname} needs a brush. Use Tie to entity…"));
+        }
+        let classname = stationary_water.map_or_else(
+            || class.map_or(classname, |class| class.name.as_str()),
+            |water| water.classname,
+        );
         if classname.trim().is_empty() {
             return Err("classname must not be empty".into());
         }
-        let mut values = if stationary_water {
+        let mut values = if stationary_water.is_some() {
             BTreeMap::new()
         } else {
             class.map_or_else(BTreeMap::new, |class| class.defaults())
@@ -1362,7 +1363,7 @@ impl Session {
                 continue;
             }
             self.validate_property(classname, &key, Some(&value))?;
-            let name = if stationary_water {
+            let name = if stationary_water.is_some() {
                 if values.keys().any(|name| name.eq_ignore_ascii_case(&key)) {
                     return Err(format!("duplicate {classname} property {key}"));
                 }
@@ -1374,8 +1375,8 @@ impl Session {
             };
             values.insert(name, value);
         }
-        if stationary_water {
-            for (key, value) in compiler::WATER_ANALOG_DEFAULTS {
+        if let Some(water) = stationary_water {
+            for (key, value) in water.defaults() {
                 if !values.keys().any(|name| {
                     name.eq_ignore_ascii_case(key)
                         || key == "angles" && name.eq_ignore_ascii_case("angle")
@@ -1518,13 +1519,13 @@ impl Session {
             .collect::<Result<Vec<_>, _>>()?;
         let (classname, mut properties) =
             self.entity_properties(classname, ClassKind::Solid, properties)?;
-        if classname == compiler::WATER_ANALOG_CLASSNAME
+        if compiler::StationaryWater::for_class(&classname).is_some()
             && !properties
                 .iter()
                 .any(|(key, _)| key.eq_ignore_ascii_case("origin"))
         {
             let (mins, maxs) = query::bounds_of(&self.document, ids)
-                .ok_or("Cannot derive func_water_analog origin from selected brush bounds")?;
+                .ok_or("Cannot derive the water volume origin from selected brush bounds")?;
             let origin = (mins + maxs) * 0.5;
             if !origin.is_finite() {
                 return Err("origin expects three finite coordinates".into());

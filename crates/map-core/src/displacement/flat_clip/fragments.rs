@@ -243,12 +243,17 @@ fn retained_quarters(
         min = min.min(point);
         max = max.max(point);
     }
-    let ring = base.map(|corner| corner.clamp(min, max));
-    if !ring
-        .iter()
-        .all(|corner| polygons.iter().any(|polygon| polygon.ring.contains(corner)))
-    {
-        return Ok(None);
+    let mut ring = base;
+    for corner in &mut ring {
+        let target = corner.clamp(min, max);
+        let Some(&point) = polygons
+            .iter()
+            .flat_map(|polygon| &polygon.ring)
+            .find(|point| axes.into_iter().all(|axis| point[axis] == target[axis]))
+        else {
+            return Ok(None);
+        };
+        *corner = point;
     }
     let count = base.iter().filter(|point| ring.contains(point)).count();
     Ok(matches!(count, 1 | 2).then_some((ring, count)))
@@ -385,7 +390,7 @@ fn quarter(
     let (mut part, mesh) = carrier_base(
         solid,
         source.side,
-        source.face,
+        source.carrier_direction,
         base,
         material,
         &source.editing,
@@ -767,7 +772,7 @@ fn materialize(
                         let part = carrier_field(
                             solid,
                             source.side,
-                            source.face,
+                            source.carrier_direction,
                             base,
                             &field,
                             &paint,
@@ -869,8 +874,9 @@ pub(crate) fn plan_window(
     context: &mut Context<'_>,
 ) -> Result<TerrainPlan, EditError> {
     let work = &mut context.work;
-    let source = admit_source(document, solid, geometry, work)?;
-    let volumes = windows.fragment_cuts(&source.mesh, source.face, geometry, work)?;
+    let mut source = admit_source(document, solid, geometry, work)?;
+    let (volumes, depth) = windows.fragment_cuts(&source.mesh, source.face, geometry, work)?;
+    source.carrier_direction = DVec3::AXES[depth];
     plan_volumes(solid, source, Operation::Windows(&volumes), request, work)?
         .filter(|plan| !plan.parts.is_empty())
         .ok_or_else(|| invalid("Terrain fragment windows must cut and retain part of the source"))
@@ -897,7 +903,8 @@ fn plan_volumes(
             }
         })
         .collect::<Vec<_>>();
-    let windows = matches!(operation, Operation::Windows(_));
+    let window_axes = matches!(operation, Operation::Windows(_))
+        .then(|| crate::plane::tangent_axes(source.carrier_direction.max_position()));
     let Some(polygons) = super::subtraction::plan(&patches, operation, work)? else {
         return Ok(None);
     };
@@ -921,8 +928,8 @@ fn plan_volumes(
                 .all(|polygon| polygon.unchanged && !polygon.conformed)
         {
             Some((base, 4))
-        } else if windows {
-            retained_quarters(base, sheet.axes, &retained, work)?
+        } else if let Some(axes) = window_axes {
+            retained_quarters(base, axes, &retained, work)?
         } else {
             None
         };

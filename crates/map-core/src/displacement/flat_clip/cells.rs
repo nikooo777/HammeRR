@@ -253,14 +253,17 @@ pub(crate) fn plan_window(
     request: PartitionRequest<'_>,
     context: &mut Context<'_>,
 ) -> Result<TerrainPlan, EditError> {
-    let source = admit_source(document, solid, geometry, &mut context.work)?;
+    let mut source = admit_source(document, solid, geometry, &mut context.work)?;
     let sheet = cell_sheet(&source, &mut context.work)?;
-    let windows = windows.checked(
+    let (windows, depth) = windows.checked(
         &source.mesh,
         geometry,
         TerrainMode::Cells,
         &mut context.work,
     )?;
+    if let Some(axis) = depth {
+        source.carrier_direction = DVec3::AXES[axis];
+    }
     materialize(
         solid,
         &source,
@@ -491,7 +494,7 @@ fn materialize(
         let (mut part, base_mesh) = carrier_grid(
             solid,
             source.side,
-            source.face,
+            source.carrier_direction,
             CarrierGrid {
                 corners: base,
                 power: output_power,

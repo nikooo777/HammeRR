@@ -46,12 +46,21 @@ impl BasePlane {
         axes(DVec3::from_array(scale).abs().max_position())
     }
 
-    pub(crate) fn contains(&self, point: DVec3) -> Result<bool, EditError> {
+    fn dot(&self, point: DVec3) -> Result<Exact, EditError> {
         let mut distance = Exact::new(0, 0);
         for (coefficient, coordinate) in self.normal.into_iter().zip(point.to_array()) {
             distance = distance.add(coefficient.mul(Exact::float(coordinate)?)?)?;
         }
-        Ok(distance == self.distance)
+        Ok(distance)
+    }
+
+    pub(crate) fn contains(&self, point: DVec3) -> Result<bool, EditError> {
+        Ok(self.dot(point)? == self.distance)
+    }
+
+    pub(super) fn inward_sign(&self, point: DVec3) -> Result<i128, EditError> {
+        // VMF plane points wind in the opposite direction to this cross product.
+        Ok(self.dot(point)?.sub(self.distance)?.value.signum())
     }
 
     pub(crate) fn matches(&self, other: &Self) -> Result<bool, EditError> {

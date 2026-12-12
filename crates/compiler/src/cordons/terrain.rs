@@ -25,12 +25,19 @@ pub(super) struct Cut<'a> {
     base_bounds: [Vec3; 2],
     base_extents: [DVec3; 2],
     sheet_axis: usize,
-    isolated: bool,
+    shape: CutShape,
     steps: Vec<Step>,
     source_power: u32,
     layout: Layout,
     tiles: Option<Layout>,
     windows: Vec<Window>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CutShape {
+    Aligned,
+    Ramp,
+    SinglePlane,
 }
 
 struct Window {
@@ -237,7 +244,6 @@ impl<'a> Cut<'a> {
         let [base_min, base_max] = clip::TerrainWindow::base_extents(&base);
         let window_axis = clip::TerrainWindow::window_axis(&mesh);
         let sheet_axis = window_axis.unwrap_or_else(|| face.plane.normal.abs().max_position());
-        let mut isolated = window_axis.is_none();
         let intersections = match scope.boxes() {
             [bounds] => vec![*bounds],
             _ => scope
@@ -261,24 +267,6 @@ impl<'a> Cut<'a> {
                 }
                 let (axis, coordinate) = clip::TerrainWindow::axis_cut([base_min, base_max], plane)
                     .map_err(unsupported)?;
-                isolated |= face.plane.normal[axis] != 0.0;
-                if isolated {
-                    if intersections.len() != 1 || !steps.is_empty() {
-                        return Err(unsupported(
-                            "this terrain requires one cut and clearance from other terrain",
-                        ));
-                    }
-                    if mesh
-                        .positions
-                        .iter()
-                        .zip(&mesh.base_positions)
-                        .any(|(point, base)| point[axis] != base[axis])
-                    {
-                        return Err(unsupported(
-                            "terrain offsets must run parallel to the cut plane",
-                        ));
-                    }
-                }
                 if plane.normal[axis] < 0.0 {
                     current.mins[axis] = coordinate;
                 } else {
@@ -304,6 +292,36 @@ impl<'a> Cut<'a> {
                 grid: clip::TerrainWindow::from_planes(&mesh, &planes),
             });
         }
+        let shape = if window_axis.is_none()
+            || steps
+                .iter()
+                .any(|step| step.plane.normal[sheet_axis] != 0.0)
+        {
+            let [step] = steps.as_slice() else {
+                return Err(unsupported(
+                    "this terrain requires one cut and clearance from other terrain",
+                ));
+            };
+            let axis = step.plane.normal.abs().max_position();
+            if mesh
+                .positions
+                .iter()
+                .zip(&mesh.base_positions)
+                .any(|(point, base)| point[axis] != base[axis])
+            {
+                return Err(unsupported(
+                    "terrain offsets must run parallel to the cut plane",
+                ));
+            }
+            CutShape::SinglePlane
+        } else if steps
+            .iter()
+            .any(|step| face.plane.normal.dot(step.plane.normal) != 0.0)
+        {
+            CutShape::Ramp
+        } else {
+            CutShape::Aligned
+        };
         let mut cut = Self {
             solid,
             face: FaceId {
@@ -313,21 +331,21 @@ impl<'a> Cut<'a> {
             base_bounds: native::stored_base_bounds(face)?,
             base_extents: [base_min, base_max],
             sheet_axis,
-            isolated,
+            shape,
             steps,
             source_power: info.power,
             layout: Layout::Flat(1),
             tiles: None,
             windows,
         };
-        if cut.windows.len() > 1 {
+        if cut.use_rectangles() {
             cut.layout = Layout::windows(&cut.windows, Window::mode(cut.windows.iter()));
             return Ok(cut);
         }
         let steps = &cut.steps;
         cut.tiles = cut.windows[0].grid.map(Layout::Window);
         cut.layout = match steps.as_slice() {
-            [step] if isolated => {
+            [step] if shape == CutShape::SinglePlane => {
                 if let Some(Layout::Window(area)) = cut.tiles
                     && area.mode() == TerrainMode::Grid
                 {
@@ -388,6 +406,10 @@ impl<'a> Cut<'a> {
             }
         }
         Ok(cut)
+    }
+
+    fn use_rectangles(&self) -> bool {
+        self.windows.len() > 1 || self.shape == CutShape::Ramp
     }
 
     fn shares_cut_contact(&self, other: &Self) -> bool {
@@ -870,7 +892,7 @@ pub(super) fn batches<'a, 'source>(
             for (index, cut) in cuts.iter().enumerate().filter(|(_, cut)| {
                 cut.face != other && neighbors::native_bounds_touch(cut.base_bounds, base)
             }) {
-                if cut.isolated {
+                if cut.shape != CutShape::Aligned {
                     return Err(format!(
                         "This cut requires an isolated terrain base (solid:{}, side:{} touches solid:{}, side:{})",
                         cut.face.solid, cut.face.side, other.solid, other.side
@@ -1043,7 +1065,7 @@ fn common_plane(batch: &[BatchCut<'_, '_>]) -> bool {
 }
 
 fn per_source_windows(batch: &[BatchCut<'_, '_>]) -> bool {
-    batch.iter().any(|item| item.cut.windows.len() > 1) || (batch.len() > 1 && !common_plane(batch))
+    batch.iter().any(|item| item.cut.use_rectangles()) || (batch.len() > 1 && !common_plane(batch))
 }
 
 fn plan_connected(batch: &mut [BatchCut<'_, '_>]) -> Result<(), String> {

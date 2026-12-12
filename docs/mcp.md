@@ -2433,7 +2433,8 @@ A [partial build](compile-regions.md) cuts terrain and liquids in a private copy
 Align cuts across joined terrain. Bands and rectangles can cut between
 grid lines. All parts of a connected set share the 128-patch limit.
 Cut rectangular walls to width and height. Keep the full thickness
-of the brush and grid. One boundary can cut an isolated slope or skewed quad.
+of the brush and grid. On isolated ramps, use a rectangular footprint and
+vertical offsets. One boundary can cut an isolated skewed quad.
 The compiler selects the exact cut and reports the patch count.
 The cut can remove a complete seam with an omitted neighbor.
 Separate boxes can keep parts of joined terrain or a structural pool.

@@ -207,10 +207,14 @@ impl TerrainWindows<'_> {
         geometry: &BrushGeometry,
         mode: TerrainMode,
         work: &mut grid_clip::Work,
-    ) -> Result<Vec<TerrainWindow>, EditError> {
+    ) -> Result<(Vec<TerrainWindow>, Option<usize>), EditError> {
         let bounds = match self {
             Self::Single(planes) => {
-                return Ok(vec![TerrainWindow::checked(mesh, planes, mode, work)?]);
+                let window = TerrainWindow::checked(mesh, planes, mode, work)?;
+                work.consume(3 * mesh.positions.len()).map_err(invalid)?;
+                let depth = TerrainWindow::window_axis(mesh)
+                    .filter(|&axis| planes.iter().all(|plane| plane.normal[axis] == 0.0));
+                return Ok((vec![window], depth));
             }
             Self::Rectangles(bounds) => bounds,
         };
@@ -229,7 +233,7 @@ impl TerrainWindows<'_> {
             }
             windows.push(window);
         }
-        Ok(windows)
+        Ok((windows, Some(depth)))
     }
 
     fn source_bounds(
@@ -293,16 +297,16 @@ impl TerrainWindows<'_> {
         face: &crate::Face,
         geometry: &BrushGeometry,
         work: &mut grid_clip::Work,
-    ) -> Result<Vec<Vec<TerrainCutPlane>>, EditError> {
+    ) -> Result<(Vec<Vec<TerrainCutPlane>>, usize), EditError> {
         let (source, depth) = Self::source_bounds(mesh, geometry, work)?;
         let base = TerrainWindow::projected_rectangle(&face.vertices, depth).ok_or_else(|| {
             invalid("Terrain fragment windows require a rectangular base projection")
         })?;
         let check = |plane| {
             let (axis, coordinate) = TerrainWindow::axis_cut(base, plane).map_err(invalid)?;
-            if face.plane.normal[axis] != 0.0 || face.plane.normal[depth] == 0.0 {
+            if axis == depth || face.plane.normal[depth] == 0.0 {
                 return Err(invalid(
-                    "Terrain fragment window cuts must cross the base at a right angle",
+                    "Terrain fragment windows must keep the full depth of the brush and grid",
                 ));
             }
             Ok((axis, coordinate))
@@ -342,7 +346,7 @@ impl TerrainWindows<'_> {
                 }
             }
         }
-        Ok(retained)
+        Ok((retained, depth))
     }
 
     fn removed(self, geometry: &BrushGeometry) -> Vec<Vec<TerrainCutPlane>> {

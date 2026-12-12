@@ -406,6 +406,7 @@ struct Admitted<'a> {
     side: &'a Side,
     info: &'a DispInfo,
     face: &'a Face,
+    carrier_direction: DVec3,
     mesh: DisplacementMesh,
     data: bsp::Displacements,
     positions: Vec<Vec<DVec3>>,
@@ -763,6 +764,7 @@ fn read_source<'a>(
             side,
             info,
             face,
+            carrier_direction: face.plane.normal,
             mesh,
             data,
             positions,
@@ -960,6 +962,7 @@ fn prepare_affine<'a>(source: Admitted<'a>, work: &mut Work) -> Result<Prepared<
         side,
         info,
         face,
+        carrier_direction: _,
         mesh,
         data,
         positions,
@@ -1298,7 +1301,7 @@ fn uv(
 fn carrier_base(
     solid: &Solid,
     side: &Side,
-    face: &Face,
+    direction: DVec3,
     quad: [DVec3; 4],
     material: &str,
     editing: &editing::Editing,
@@ -1307,7 +1310,7 @@ fn carrier_base(
     carrier_grid(
         solid,
         side,
-        face,
+        direction,
         CarrierGrid {
             corners: quad,
             power: POWER,
@@ -1370,12 +1373,68 @@ fn carrier_corners(solid: &Solid, face: &Face) -> Option<(usize, [DVec3; 4])> {
     Some((axis, quad))
 }
 
+fn exact_slope_corners(solid: &Solid, face: &Face) -> Option<([DVec3; 4], [[bool; 4]; 6])> {
+    let raw = <[DVec3; 4]>::try_from(face.vertices.as_slice()).ok()?;
+    let quad = raw.map(native::stored_vertex);
+    if raw == quad
+        || raw
+            .iter()
+            .zip(quad)
+            .any(|(a, b)| !a.abs_diff_eq(b, CARRIER_EPSILON))
+    {
+        return None;
+    }
+    let axes = crate::plane::tangent_axes(face.plane.normal.abs().max_position());
+    let sign = orient(quad[0], quad[1], quad[2], axes).ok()?;
+    if sign == 0 {
+        return None;
+    }
+    convex(&quad, axes, sign).ok()?;
+    // An exact edge must lie on the original base and a supporting wall.
+    let mut supported = [false; 4];
+    let mut contacts = [[false; 4]; 6];
+    for (index, (side, on)) in solid.sides.iter().zip(&mut contacts).enumerate() {
+        let plane = BasePlane::new(side.plane.0).ok()?;
+        for (i, point) in quad.into_iter().enumerate() {
+            match plane.inward_sign(point).ok()? {
+                0 => on[i] = true,
+                1 if index != face.side => (),
+                _ => return None,
+            }
+        }
+        if index != face.side && !on.iter().all(|&hit| hit) {
+            for i in 0..4 {
+                supported[i] |= on[i] && on[(i + 1) % 4];
+            }
+        }
+    }
+    supported
+        .into_iter()
+        .all(|hit| hit)
+        .then_some((quad, contacts))
+}
+
 pub(crate) fn recover_carrier_corners(solid: &Solid, faces: &mut [Face]) {
     if solid.sides.len() != 6 {
         return;
     }
     for i in 0..faces.len() {
         if solid.sides[faces[i].side].displacement.is_none() {
+            continue;
+        }
+        if !DVec3::AXES.contains(&faces[i].plane.normal.abs()) {
+            if let Some((quad, contacts)) = exact_slope_corners(solid, &faces[i]) {
+                for face in faces.iter_mut() {
+                    for point in &mut face.vertices {
+                        for (target, on) in quad.into_iter().zip(contacts[face.side]) {
+                            if on && point.abs_diff_eq(target, CARRIER_EPSILON) {
+                                *point = target;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
             continue;
         }
         let Some((axis, quad)) = carrier_corners(solid, &faces[i]) else {
@@ -1435,7 +1494,7 @@ fn carrier_walls(
 fn carrier_grid(
     solid: &Solid,
     side: &Side,
-    face: &Face,
+    direction: DVec3,
     grid: CarrierGrid,
     material: &str,
     editing: &editing::Editing,
@@ -1455,7 +1514,7 @@ fn carrier_grid(
         let a = quad[edge];
         let b = quad[(edge + 1) % 4];
         let normal = (b - a)
-            .cross(face.plane.normal)
+            .cross(direction)
             .try_normalize()
             .ok_or_else(numeric)?;
         let mut plane = Plane {
@@ -1568,7 +1627,7 @@ fn carrier(
     carrier_field(
         solid,
         source.side,
-        source.face,
+        source.face.plane.normal,
         quad,
         &source.field,
         &source.paint,
@@ -1583,7 +1642,7 @@ fn carrier(
 fn carrier_field(
     solid: &Solid,
     side: &Side,
-    face: &Face,
+    direction: DVec3,
     quad: [DVec3; 4],
     field: &PlanarField,
     paint: &PaintField,
@@ -1592,7 +1651,7 @@ fn carrier_field(
     blend_mode: TerrainBlendMode,
     work: &mut Work,
 ) -> Result<Solid, EditError> {
-    let (mut part, mesh) = carrier_base(solid, side, face, quad, material, editing, work)?;
+    let (mut part, mesh) = carrier_base(solid, side, direction, quad, material, editing, work)?;
     let source_info = side.displacement.as_ref().unwrap();
     let info = part
         .sides

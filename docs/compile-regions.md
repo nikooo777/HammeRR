@@ -63,11 +63,12 @@ Keep each cut rectangular. Align cuts across joined terrain.
 3. Put the boundaries at coordinates the BSP can store exactly.
    The build selects the cut from the boundary positions.
 
-Cut a rectangular floor, ceiling or wall along either axis of its base.
-For example, use the top and bottom of the box to cut a wall to height.
-For several cuts, keep the offsets perpendicular to the base.
-One boundary can cut an isolated slope or skewed quad if all offsets
-stay parallel to the cut plane.
+- Cut a rectangular floor, ceiling or wall along either axis of its base.
+  Use the top and bottom of the box to cut a wall to height.
+- To cut a rectangle on an isolated ramp, use a rectangular base in
+  the top view. Keep all offsets vertical. Include the full height.
+- One boundary can cut an isolated skewed quad if all offsets stay
+  parallel to the cut plane.
 
 To keep separate parts of one brush, leave a gap between boxes.
 

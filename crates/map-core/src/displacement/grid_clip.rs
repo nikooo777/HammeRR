@@ -591,7 +591,7 @@ fn child_carrier(
 struct Prepared<'a> {
     solid: &'a Solid,
     side: &'a Side,
-    face: Face,
+    carrier_direction: DVec3,
     mesh: DisplacementMesh,
     native: NativePositions,
     tags: Vec<u16>,
@@ -646,7 +646,7 @@ fn prepare<'a>(
     Ok(Prepared {
         solid,
         side,
-        face: face.clone(),
+        carrier_direction: face.plane.normal,
         mesh,
         native,
         tags,
@@ -665,7 +665,7 @@ impl Prepared<'_> {
         let Self {
             solid,
             side,
-            face,
+            carrier_direction,
             mesh,
             native: original_native,
             tags: original_tags,
@@ -696,7 +696,7 @@ impl Prepared<'_> {
             let Child { row, column, .. } = child;
             let cells = child.cells();
             let mut part =
-                child_carrier(solid, mesh, face.plane.normal, child, material, boundaries)?;
+                child_carrier(solid, mesh, *carrier_direction, child, material, boundaries)?;
             let index = part
                 .sides
                 .iter()
@@ -856,13 +856,16 @@ pub(crate) fn plan_window(
     material: &str,
     context: &mut Context<'_>,
 ) -> Result<Plan, EditError> {
-    let source = prepare(document, solid, geometry, context)?;
-    let tiles = windows.checked(
+    let mut source = prepare(document, solid, geometry, context)?;
+    let (tiles, depth) = windows.checked(
         &source.mesh,
         geometry,
         crate::clip::TerrainMode::Grid,
         &mut context.work,
     )?;
+    if let Some(axis) = depth {
+        source.carrier_direction = DVec3::AXES[axis];
+    }
     let children = tiles
         .into_iter()
         .flat_map(|window| {

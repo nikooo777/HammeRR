@@ -2,6 +2,7 @@ use glam::DVec3;
 use source_formats::vmf::Solid;
 
 use super::cells::{Sample, sample_window};
+use super::subtraction::Operation;
 use super::{
     Admitted, BaseChart, CUT_EPSILON, Child, Context, FIELD_WORK, Keep, PaintField,
     PartitionRequest, PlanarField, Request, SIZE, TRIANGLES, TerrainPlan, TerrainTexture,
@@ -9,7 +10,7 @@ use super::{
     certify_local_normals, connections, data, intrinsic_source, invalid, native, orient, paint,
     partition_counts, quads, reconstructed, region, region_base, same, split_ring, stored, uv,
 };
-use crate::clip::{TerrainBlendError, TerrainBlendMode, TerrainMode};
+use crate::clip::{TerrainBlendError, TerrainBlendMode, TerrainMode, TerrainWindows};
 use crate::surface::FaceId;
 use crate::{BrushGeometry, Document, EditError, Plane};
 
@@ -763,6 +764,11 @@ fn materialize(
             }
         }
     }
+    if parts.len() != count {
+        return Err(invalid(
+            "Terrain fragment output differs from its planned patch count",
+        ));
+    }
     if native_spans {
         super::window_connections(&children, work)?;
     } else {
@@ -790,6 +796,48 @@ pub(crate) fn subtract(
 ) -> Result<Option<crate::clip::TerrainVolumePlan>, EditError> {
     let work = &mut context.work;
     let source = admit_source(document, solid, geometry, work)?;
+    let volumes = request.volumes;
+    let Some(plan) = plan_volumes(
+        solid,
+        source,
+        Operation::Subtract(volumes),
+        PartitionRequest {
+            material: request.material,
+            textures: request.textures,
+            blend_mode: request.blend_mode,
+        },
+        work,
+    )?
+    else {
+        return Ok(None);
+    };
+    let carriers = super::volume_carriers(&plan.parts, volumes, work)?;
+    Ok(Some(crate::clip::TerrainVolumePlan { plan, carriers }))
+}
+
+pub(crate) fn plan_window(
+    document: &Document,
+    solid: &Solid,
+    geometry: &BrushGeometry,
+    windows: TerrainWindows<'_>,
+    request: PartitionRequest<'_>,
+    context: &mut Context<'_>,
+) -> Result<TerrainPlan, EditError> {
+    let work = &mut context.work;
+    let source = admit_source(document, solid, geometry, work)?;
+    let volumes = windows.fragment_cuts(&source.mesh, source.face, geometry, work)?;
+    plan_volumes(solid, source, Operation::Windows(&volumes), request, work)?
+        .filter(|plan| !plan.parts.is_empty())
+        .ok_or_else(|| invalid("Terrain fragment windows must cut and retain part of the source"))
+}
+
+fn plan_volumes(
+    solid: &Solid,
+    source: Admitted<'_>,
+    operation: Operation<'_>,
+    request: PartitionRequest<'_>,
+    work: &mut Work,
+) -> Result<Option<TerrainPlan>, EditError> {
     let sheet = intrinsic_source(&source, work)?;
     let triangles = source.mesh.triangles().collect::<Vec<_>>();
     work.consume(triangles.len()).map_err(invalid)?;
@@ -804,8 +852,7 @@ pub(crate) fn subtract(
             }
         })
         .collect::<Vec<_>>();
-    let planes = request.volumes;
-    let Some(polygons) = super::subtraction::plan(&patches, planes, work)? else {
+    let Some(polygons) = super::subtraction::plan(&patches, operation, work)? else {
         return Ok(None);
     };
     let mut groups = Vec::new();
@@ -874,13 +921,8 @@ pub(crate) fn subtract(
             plane: None,
             native_spans: true,
         },
-        PartitionRequest {
-            material: request.material,
-            textures: request.textures,
-            blend_mode: request.blend_mode,
-        },
+        request,
         work,
     )?;
-    let carriers = super::volume_carriers(&plan.parts, request.volumes, work)?;
-    Ok(Some(crate::clip::TerrainVolumePlan { plan, carriers }))
+    Ok(Some(plan))
 }

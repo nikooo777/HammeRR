@@ -584,9 +584,9 @@ pub(super) fn prepare_with_material_sources<'a>(
             control,
             &summary.scope,
         )?;
-        for planned in batch {
+        for (planned, result) in batch.iter().zip(&pieces) {
             report.diagnostics.push(Diagnostic::info(
-                planned.diagnostic(),
+                planned.diagnostic(result),
                 Some(format!("solid:{}", planned.cut.solid.id)),
                 None,
             ));

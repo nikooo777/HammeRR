@@ -81,7 +81,8 @@ pub(crate) fn certify_source_coverage(
     volumes: &[Vec<TerrainCutPlane>],
     work: &mut Work,
 ) -> Result<(), EditError> {
-    let (_, axes) = labels::projection(mesh, work)?;
+    let (base, _) = labels::projection(mesh, work)?;
+    let axes = base.coverage_axes();
     let facets = crate::clip::terrain_union_facets(volumes, work)?;
     let mut checked = Vec::new();
     for positions in profiles {
@@ -1347,32 +1348,49 @@ fn wall_points(quad: [DVec3; 4], edge: usize, normal: DVec3) -> [DVec3; 3] {
     [quad[(edge + 1) % 4], a, a - normal]
 }
 
-pub(crate) fn recover_carrier_corners(solid: &Solid, face: &mut Face) {
-    let Some(axis) = prism_axis(solid, face) else {
-        return;
-    };
-    let Ok(raw) = <[DVec3; 4]>::try_from(face.vertices.as_slice()) else {
-        return;
-    };
+fn carrier_corners(solid: &Solid, face: &Face) -> Option<(usize, [DVec3; 4])> {
+    let axis = prism_axis(solid, face)?;
+    let raw = <[DVec3; 4]>::try_from(face.vertices.as_slice()).ok()?;
     let quad = raw.map(native::stored_vertex);
     let normal = face.plane.normal;
     let height = solid.sides[face.side].plane.0[0][axis];
     // Each corner must be an authored endpoint on both incident walls and the surface.
-    if quad == raw
-        || (0..4).any(|i| {
-            quad[i][axis] != height
-                || !raw[i].abs_diff_eq(quad[i], CARRIER_EPSILON)
-                || !solid
-                    .sides
-                    .iter()
-                    .any(|side| side.plane.0 == wall_points(quad, i, normal))
-        })
-    {
-        return;
+    if (0..4).any(|i| {
+        quad[i][axis] != height
+            || !raw[i].abs_diff_eq(quad[i], CARRIER_EPSILON)
+            || !solid
+                .sides
+                .iter()
+                .any(|side| side.plane.0 == wall_points(quad, i, normal))
+    }) {
+        return None;
     }
     let axes = [(axis + 1) % 3, (axis + 2) % 3];
-    if convex(&quad, axes, -normal[axis] as i128).is_ok() {
-        face.vertices.copy_from_slice(&quad);
+    convex(&quad, axes, -normal[axis] as i128).ok()?;
+    Some((axis, quad))
+}
+
+pub(crate) fn recover_carrier_corners(solid: &Solid, faces: &mut [Face]) {
+    if solid.sides.len() != 6 {
+        return;
+    }
+    for i in 0..faces.len() {
+        if solid.sides[faces[i].side].displacement.is_none() {
+            continue;
+        }
+        let Some((axis, quad)) = carrier_corners(solid, &faces[i]) else {
+            continue;
+        };
+        faces[i].vertices.copy_from_slice(&quad);
+        for point in faces.iter_mut().flat_map(|face| &mut face.vertices) {
+            let mut projected = *point;
+            projected[axis] = quad[0][axis];
+            let mut endpoint = native::stored_vertex(projected);
+            if quad.contains(&endpoint) && projected.abs_diff_eq(endpoint, CARRIER_EPSILON) {
+                endpoint[axis] = point[axis];
+                *point = endpoint;
+            }
+        }
     }
 }
 
@@ -1481,9 +1499,7 @@ fn carrier_grid(
             "Terrain carrier cannot preserve its exact planned quad",
         ));
     }
-    if face.vertices.iter().any(|point| !quad.contains(point))
-        && let Some(walls) = carrier_walls(&part, face, quad, caps)
-    {
+    if let Some(walls) = carrier_walls(&part, face, quad, caps) {
         for (i, wall) in walls.into_iter().enumerate() {
             part.sides[wall].plane.0 = wall_points(quad, i, face.plane.normal);
         }
@@ -2165,7 +2181,12 @@ pub(crate) fn subtract(
         world: [world[0], world[1], world[2]],
         ring: base.to_vec(),
     }];
-    let Some(polygons) = subtraction::plan(&patches, request.volumes, work)? else {
+    let Some(polygons) = subtraction::plan(
+        &patches,
+        subtraction::Operation::Subtract(request.volumes),
+        work,
+    )?
+    else {
         return Ok(None);
     };
     let mut rings = Vec::new();

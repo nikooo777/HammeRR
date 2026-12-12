@@ -385,6 +385,7 @@ fn partition_neighbors_mode(
                 super::quadrants(child).to_vec(),
                 material,
                 Operation::Partition,
+                &[],
                 &mut context.work,
             )
             .map_err(|error| crate::clip::source_error(face.solid, error))?;

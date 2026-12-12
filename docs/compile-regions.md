@@ -57,15 +57,19 @@ Keep each cut rectangular. Align cuts across joined terrain.
 1. Use structural world brushes for water and opaque slime. Keep the
    ceiling clear of the horizontal surface. Keep all overlay projections
    and their target faces.
-2. For terrain cuts, use up to four world or `func_detail` brushes. Each must
-   have one power-2, 3 or 4 displacement, a rectangular XY base and vertical
-   offsets. Keep the cage and grid between the top and bottom of the box.
+2. Cut up to four world or `func_detail` brushes. Each must have one power-2,
+   3 or 4 displacement. Keep the cage and grid between the top and bottom
+   of the box.
 3. Place the sides of the box at coordinates the BSP can store exactly.
    The build selects the cut from the boundary positions.
 
+One X or Y boundary can cut an isolated wall, slope or skewed quad.
+Keep all offsets parallel to the cut plane. For several cuts, use a
+rectangular XY base with vertical offsets.
+
 To keep separate parts of one brush, leave a gap between boxes.
 
-- On an isolated terrain brush, cut along grid lines. The parts share the
+- Use an isolated terrain brush. The parts share the
   128-patch limit and the detail prop count for the retained area.
 - In one pool, keep open water or slime in each part. All parts of a face
   keep its cubemap binding. Keep brushes with overlay targets in one piece.
@@ -80,15 +84,16 @@ its material and cubemap binding. It draws no new liquid surface.
 | One midpoint at power 3 or 4, or one quarter line at power 4 | **Grid** keeps the original sample spacing. |
 | Two to four grid lines | Keep a band or rectangle. **Grid** keeps aligned 8×8 or 4×4 tiles. **Cells** uses 2×2 or single cells for smaller tiles. |
 | Other single grid lines | **Cells** makes one power-2 patch per cell. Wide sculpted bands can use 2×2 tiles. |
-| One cut between grid lines | **Flat** keeps a planar sheet. **Fragments** splits the original triangles to keep sculpted relief and paint. |
-| Several cuts between grid lines | Use one isolated planar sheet that **Flat** can keep exactly. |
+| A cut between grid lines | **Flat** keeps a planar sheet. **Fragments** splits the original triangles to keep relief and paint. |
+| Several cuts with at least one between grid lines | Use an isolated brush. **Fragments** cuts all sides at once on sculpted terrain. |
 
 An isolated planar window can stay in one **Flat** patch. Each connected
 set of cuts can produce up to 128 patches. Inexact cuts stop the build.
-If **Fragments** needs too many patches, move the boundary to a grid line.
+If **Fragments** needs too many patches, move the boundaries to grid lines
+or keep a smaller area.
 
-An isolated base can slope along the cut. For connected terrain, use
-horizontal bases at the same height. Use integer corners. Join complete
+For connected terrain, use horizontal bases at the same height.
+Use integer corners. Join complete
 edges or corners. The box can cut different sides of each patch.
 
 Use exact grid lines on each patch, or one shared cut plane. If one grid

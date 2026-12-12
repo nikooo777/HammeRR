@@ -142,22 +142,19 @@ impl BrushGeometry {
             }
             let vertices = dedup_ring(winding, epsilon);
             if vertices.len() >= 3 {
-                let mut face = Face {
+                faces.push(Face {
                     side: i,
                     plane: *plane,
                     vertices,
-                };
-                if let Some(solid) = solid
-                    && solid.sides[i].displacement.is_some()
-                {
-                    crate::displacement::flat_clip::recover_carrier_corners(solid, &mut face);
-                }
-                faces.push(face);
+                });
             }
         }
 
         if faces.len() < 4 {
             return Err(BrushError::NoVolume);
+        }
+        if let Some(solid) = solid {
+            crate::displacement::flat_clip::recover_carrier_corners(solid, &mut faces);
         }
         let (mins, maxs) = faces
             .iter()

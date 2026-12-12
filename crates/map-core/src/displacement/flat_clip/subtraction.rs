@@ -168,30 +168,6 @@ fn source_region(
         .ok_or_else(|| invalid("Terrain subtraction lost its source region"))
 }
 
-fn footprint(
-    patch: &Patch,
-    planes: &[TerrainCutPlane],
-    work: &mut Work,
-) -> Result<Option<Vec<volume::Constraint>>, EditError> {
-    work.consume(FIELD_WORK * planes.len() * 3)
-        .map_err(invalid)?;
-    let mut constraints = Vec::new();
-    for plane in planes {
-        let values: [Exact; 3] = patch
-            .world
-            .map(|point| volume::distance(point, plane))
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()?
-            .try_into()
-            .map_err(|_| invalid("Terrain cutter lost its source basis"))?;
-        if values.iter().all(|value| value.value == 0) {
-            return Ok(None);
-        }
-        constraints.push(volume::from_values(values)?);
-    }
-    Ok(Some(constraints))
-}
-
 fn unchanged(ring: &[Vertex], patch: &Patch, work: &mut Work) -> Result<bool, EditError> {
     if ring.len() != patch.ring.len() {
         return Ok(false);
@@ -230,9 +206,14 @@ fn on_segment(point: Vertex, a: Vertex, b: Vertex, axes: [usize; 2]) -> Result<b
     Ok(true)
 }
 
+pub(super) enum Operation<'a> {
+    Subtract(&'a [Vec<TerrainCutPlane>]),
+    Windows(&'a [Vec<TerrainCutPlane>]),
+}
+
 pub(super) fn plan(
     patches: &[Patch],
-    planes: &[Vec<TerrainCutPlane>],
+    operation: Operation<'_>,
     work: &mut Work,
 ) -> Result<Option<Vec<Polygon>>, EditError> {
     let first = patches
@@ -241,40 +222,51 @@ pub(super) fn plan(
     let base = super::BasePlane::new(first.base)?;
     let axis = base.axis();
     let axes = [(axis + 1) % 3, (axis + 2) % 3];
-    let facets = crate::clip::terrain_union_facets(planes, work)?;
+    let (planes, facets) = match operation {
+        Operation::Subtract(planes) => (planes, crate::clip::terrain_union_facets(planes, work)?),
+        Operation::Windows(planes) => (planes, Vec::new()),
+    };
     let mut polygons = Vec::new();
     let mut changed = false;
     for (patch_index, patch) in patches.iter().enumerate() {
         let source = source_region(patch, axes, work)?;
-        let mut regions = vec![source];
-        let mut footprints = Vec::new();
-        for volume in planes {
-            if let Some(region) = footprint(patch, volume, work)? {
-                footprints.push(region);
+        let footprints = volume::footprints(
+            patch.world,
+            planes,
+            &facets,
+            matches!(operation, Operation::Windows(_)) && patch.ring.as_slice() == patch.base,
+            work,
+        )?;
+        let regions = match operation {
+            Operation::Windows(_) => {
+                let mut regions = Vec::new();
+                for footprint in footprints {
+                    if let Some(piece) = source.intersection(footprint, work)? {
+                        regions.push(piece);
+                    }
+                }
+                regions
             }
-        }
-        for facet in &facets {
-            if volume::on_plane(&patch.world, &facet.plane, work)?
-                && let Some(region) = footprint(patch, &facet.bounds, work)?
-            {
-                footprints.push(region);
+            Operation::Subtract(_) => {
+                let mut regions = vec![source];
+                for footprint in footprints {
+                    let mut next = Vec::new();
+                    for region in regions {
+                        next.extend(region.subtract(&footprint, work)?);
+                    }
+                    if next.len() > MAX_POLYGONS {
+                        return Err(invalid(
+                            "Terrain logical subtraction exceeds its region limit",
+                        ));
+                    }
+                    regions = next;
+                    if regions.is_empty() {
+                        break;
+                    }
+                }
+                regions
             }
-        }
-        for footprint in footprints {
-            let mut next = Vec::new();
-            for region in regions {
-                next.extend(region.subtract(&footprint, work)?);
-            }
-            if next.len() > MAX_POLYGONS {
-                return Err(invalid(
-                    "Terrain logical subtraction exceeds its region limit",
-                ));
-            }
-            regions = next;
-            if regions.is_empty() {
-                break;
-            }
-        }
+        };
         let single = regions.len() == 1;
         let sign = super::orient(patch.ring[0], patch.ring[1], patch.ring[2], axes)?;
         if regions.is_empty() {
@@ -322,9 +314,11 @@ pub(super) fn plan(
         return coalesced(patches, &polygons, axes, work).map(Some);
     }
     if polygons.len() > crate::clip::MAX_TERRAIN_PATCHES {
-        return Err(invalid(
-            "Terrain subtraction exceeds its output patch limit",
-        ));
+        return Err(invalid(format!(
+            "Terrain cut needs at least {} patches, above the {} patch limit",
+            polygons.len(),
+            crate::clip::MAX_TERRAIN_PATCHES
+        )));
     }
     let points = polygons
         .iter()

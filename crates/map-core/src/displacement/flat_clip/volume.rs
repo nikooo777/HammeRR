@@ -153,6 +153,16 @@ impl Region {
         &self.points
     }
 
+    pub(super) fn intersection(
+        &self,
+        constraints: Vec<Constraint>,
+        work: &mut Work,
+    ) -> Result<Option<Self>, EditError> {
+        let mut combined = self.constraints.clone();
+        combined.extend(constraints);
+        Self::new(combined, work)
+    }
+
     pub(super) fn subtract(
         self,
         covering: &[Constraint],
@@ -314,34 +324,22 @@ pub(super) fn from_values(values: [Exact; 3]) -> Result<Constraint, EditError> {
 fn footprint(
     points: [DVec3; 3],
     planes: &[TerrainCutPlane],
-    padding: f64,
-    skip_coplanar: bool,
+    bounded_by_triangle: bool,
     work: &mut Work,
 ) -> Result<Option<Vec<Constraint>>, EditError> {
-    if padding != 0.0 {
-        return Err(invalid(
-            "Exact terrain cutter support requires zero padding",
-        ));
-    }
     work.consume(FIELD_WORK * points.len() * planes.len())
         .map_err(invalid)?;
-    let padding = Exact::float(padding)?;
     let mut constraints = Vec::with_capacity(planes.len());
     for plane in planes {
-        let values = points
+        let values: [Exact; 3] = points
             .map(|point| distance(point, plane))
             .into_iter()
-            .collect::<Result<Vec<_>, _>>()?;
-        if skip_coplanar && values.iter().all(|value| value.value == 0) {
-            return Ok(None);
-        }
-        let values: [Exact; 3] = values
-            .into_iter()
-            .map(|value| value.add(padding))
             .collect::<Result<Vec<_>, _>>()?
             .try_into()
-            .map_err(|_| invalid("Terrain volume triangle lost its corners"))?;
-        if values.iter().all(|value| value.value >= 0) {
+            .map_err(|_| invalid("Terrain cutter lost its source basis"))?;
+        if values.iter().all(|v| v.value == 0)
+            || (bounded_by_triangle && values.iter().all(|v| v.value >= 0))
+        {
             return Ok(None);
         }
         constraints.push(from_values(values)?);
@@ -349,11 +347,11 @@ fn footprint(
     Ok(Some(constraints))
 }
 
-fn footprints(
+pub(super) fn footprints(
     points: [DVec3; 3],
     volumes: &[Vec<TerrainCutPlane>],
     facets: &[TerrainUnionFacet],
-    padding: f64,
+    bounded_by_triangle: bool,
     work: &mut Work,
 ) -> Result<Vec<Vec<Constraint>>, EditError> {
     let mut result = Vec::new();
@@ -363,13 +361,13 @@ fn footprints(
                 "Terrain subtraction requires nonempty convex cutters",
             ));
         }
-        if let Some(region) = footprint(points, volume, padding, true, work)? {
+        if let Some(region) = footprint(points, volume, bounded_by_triangle, work)? {
             result.push(region);
         }
     }
     for facet in facets {
         if on_plane(&points, &facet.plane, work)?
-            && let Some(region) = footprint(points, &facet.bounds, padding, true, work)?
+            && let Some(region) = footprint(points, &facet.bounds, bounded_by_triangle, work)?
         {
             result.push(region);
         }
@@ -383,7 +381,7 @@ pub(super) fn intersects(
     facets: &[TerrainUnionFacet],
     work: &mut Work,
 ) -> Result<bool, EditError> {
-    for covering in footprints(points, volumes, facets, 0.0, work)? {
+    for covering in footprints(points, volumes, facets, true, work)? {
         let mut constraints = domain();
         constraints.extend(covering);
         if Region::new(constraints, work)?.is_some() {
@@ -463,6 +461,11 @@ pub(super) fn covered(request: Coverage<'_>, work: &mut Work) -> Result<bool, Ed
         facets,
         padding,
     } = request;
+    if padding != 0.0 {
+        return Err(invalid(
+            "Exact terrain cutter support requires zero padding",
+        ));
+    }
     let mut covering = Vec::new();
     let bounds = super::labels::projected_bounds(&base, axes);
     for &corners in children {
@@ -471,7 +474,7 @@ pub(super) fn covered(request: Coverage<'_>, work: &mut Work) -> Result<bool, Ed
             covering.push(child_footprint(base, &corners, axes, work)?);
         }
     }
-    covering.extend(footprints(points, volumes, facets, padding, work)?);
+    covering.extend(footprints(points, volumes, facets, true, work)?);
     covered_by(covering, work)
 }
 

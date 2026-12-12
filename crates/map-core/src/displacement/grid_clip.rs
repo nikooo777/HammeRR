@@ -562,29 +562,26 @@ fn child_carrier(
     normal: DVec3,
     child: Child,
     material: &str,
+    boundaries: &[Plane],
 ) -> Result<Solid, EditError> {
     let cells = child.cells();
     let last = mesh.size - 1;
     let center =
         mesh.base_positions[(child.row + cells / 2) * mesh.size + child.column + cells / 2];
     let mut part = solid.clone();
-    for row in [child.row, child.row + cells] {
-        if row != 0 && row != last {
-            let plane = carrier_plane(
-                mesh.base_positions[row * mesh.size],
-                mesh.base_positions[row * mesh.size + last],
-                normal,
-            )?;
-            part = crate::clip::half(&part, behind(plane, center), material)?;
-        }
-    }
-    for column in [child.column, child.column + cells] {
-        if column != 0 && column != last {
-            let plane = carrier_plane(
-                mesh.base_positions[column],
-                mesh.base_positions[last * mesh.size + column],
-                normal,
-            )?;
+    for (origin, step, stride) in [(child.row, mesh.size, 1), (child.column, 1, mesh.size)] {
+        for line in [origin, origin + cells] {
+            if line == 0 || line == last {
+                continue;
+            }
+            let point = |i: usize| mesh.base_positions[line * step + i * stride];
+            let plane = match boundaries.iter().find(|plane| {
+                plane.distance_to(center) < 0.0
+                    && (0..=last).all(|i| plane.distance_to(point(i)) == 0.0)
+            }) {
+                Some(&boundary) => boundary,
+                None => carrier_plane(point(0), point(last), normal)?,
+            };
             part = crate::clip::half(&part, behind(plane, center), material)?;
         }
     }
@@ -662,6 +659,7 @@ impl Prepared<'_> {
         children: Vec<Child>,
         material: &str,
         operation: Operation,
+        boundaries: &[Plane],
         work: &mut Work,
     ) -> Result<Plan, EditError> {
         let Self {
@@ -691,11 +689,14 @@ impl Prepared<'_> {
             ));
         }
         let last = mesh.size - 1;
+        work.consume(4 * children.len() * boundaries.len() * (mesh.size + 1))
+            .map_err(invalid)?;
         let mut parts = Vec::with_capacity(children.len());
         for &child in &children {
             let Child { row, column, .. } = child;
             let cells = child.cells();
-            let mut part = child_carrier(solid, mesh, face.plane.normal, child, material)?;
+            let mut part =
+                child_carrier(solid, mesh, face.plane.normal, child, material, boundaries)?;
             let index = part
                 .sides
                 .iter()
@@ -842,6 +843,7 @@ pub(crate) fn partition(
         .to_vec(),
         material,
         Operation::Partition,
+        &[],
         &mut context.work,
     )
 }
@@ -855,13 +857,13 @@ pub(crate) fn plan_window(
     context: &mut Context<'_>,
 ) -> Result<Plan, EditError> {
     let source = prepare(document, solid, geometry, context)?;
-    let windows = windows.checked(
+    let tiles = windows.checked(
         &source.mesh,
         geometry,
         crate::clip::TerrainMode::Grid,
         &mut context.work,
     )?;
-    let children = windows
+    let children = tiles
         .into_iter()
         .flat_map(|window| {
             window.origins().map(move |(row, column)| Child {
@@ -871,7 +873,17 @@ pub(crate) fn plan_window(
             })
         })
         .collect();
-    source.materialize(children, material, Operation::Cut, &mut context.work)
+    let boundaries = match windows {
+        crate::clip::TerrainWindows::Single(planes) => planes,
+        crate::clip::TerrainWindows::Separated(_) => &[],
+    };
+    source.materialize(
+        children,
+        material,
+        Operation::Cut,
+        boundaries,
+        &mut context.work,
+    )
 }
 
 pub(crate) fn plan(
@@ -923,7 +935,7 @@ pub(crate) fn plan(
                 .ok_or_else(|| invalid("Terrain cut lost its qualified grid layout"))?,
         );
     }
-    let plan = source.materialize(children, material, Operation::Cut, &mut context.work)?;
+    let plan = source.materialize(children, material, Operation::Cut, &[], &mut context.work)?;
     context.cuts.insert(plan.source, cut_line);
     Ok(Some(plan))
 }

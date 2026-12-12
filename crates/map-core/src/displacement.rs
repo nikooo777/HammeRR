@@ -145,6 +145,15 @@ pub(crate) fn grid_triangles(size: usize) -> impl Iterator<Item = [usize; 3]> {
 }
 
 impl DisplacementMesh {
+    pub fn offsets_are_vertical(&self) -> bool {
+        self.positions.len() == self.base_positions.len()
+            && self
+                .positions
+                .iter()
+                .zip(&self.base_positions)
+                .all(|(point, base)| point.x == base.x && point.y == base.y)
+    }
+
     fn validate_edit_bounds(&self) -> Result<(), crate::EditError> {
         if self
             .positions

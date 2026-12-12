@@ -24,6 +24,7 @@ pub(super) struct Cut<'a> {
     face: FaceId,
     base_bounds: [Vec3; 2],
     base_extents: [DVec3; 2],
+    isolated: bool,
     steps: Vec<Step>,
     source_power: u32,
     layout: Layout,
@@ -33,7 +34,7 @@ pub(super) struct Cut<'a> {
 
 struct Window {
     bounds: Bounds,
-    area: clip::TerrainWindow,
+    grid: Option<clip::TerrainWindow>,
 }
 
 struct Step {
@@ -89,11 +90,41 @@ enum Layout {
     },
     Cells(usize),
     Fragments(usize),
+    PlannedFragments,
     Window(clip::TerrainWindow),
-    Flat,
+    Flat(usize),
 }
 
 impl Layout {
+    fn separated(windows: &mut [Window]) -> Self {
+        if windows.iter().any(|window| window.grid.is_none()) {
+            return Self::PlannedFragments;
+        }
+        let cells = windows
+            .iter()
+            .filter_map(|window| window.grid)
+            .any(|area| area.mode() == TerrainMode::Cells);
+        let (mut power_two, mut power_three) = (0, 0);
+        for area in windows.iter_mut().filter_map(|window| window.grid.as_mut()) {
+            if cells {
+                *area = area.for_mode(TerrainMode::Cells);
+            }
+            if area.power() == 3 {
+                power_three += area.count();
+            } else {
+                power_two += area.count();
+            }
+        }
+        if cells {
+            Self::Cells(power_two)
+        } else {
+            Self::Grid {
+                power_two,
+                power_three,
+            }
+        }
+    }
+
     fn band(power: u32, retained: usize) -> Self {
         match (power, retained) {
             (3, 4) => Self::Grid {
@@ -113,7 +144,7 @@ impl Layout {
                 power_three: 2,
             },
             _ if retained << power <= clip::MAX_TERRAIN_PATCHES => Self::Cells(retained << power),
-            _ => Self::Flat,
+            _ => Self::Flat(1),
         }
     }
 
@@ -122,12 +153,12 @@ impl Layout {
             Self::Window(area) => area.mode(),
             Self::Grid { .. } => TerrainMode::Grid,
             Self::Cells(_) => TerrainMode::Cells,
-            Self::Fragments(_) => TerrainMode::Fragments,
-            Self::Flat => TerrainMode::Flat,
+            Self::Fragments(_) | Self::PlannedFragments => TerrainMode::Fragments,
+            Self::Flat(_) => TerrainMode::Flat,
         }
     }
 
-    fn counts(self) -> (usize, usize) {
+    fn counts(self, window_patches: usize) -> (usize, usize) {
         match self {
             Self::Grid {
                 power_two,
@@ -135,18 +166,18 @@ impl Layout {
             } => (power_two, power_three),
             Self::Window(area) if area.power() == 3 => (0, area.count()),
             Self::Window(area) => (area.count(), 0),
-            Self::Cells(count) | Self::Fragments(count) => (count, 0),
-            Self::Flat => (1, 0),
+            Self::Cells(count) | Self::Fragments(count) | Self::Flat(count) => (count, 0),
+            Self::PlannedFragments => (window_patches, 0),
         }
     }
 
-    fn count(self) -> usize {
-        let (two, three) = self.counts();
+    fn patch_budget(self) -> usize {
+        let (two, three) = self.counts(clip::MAX_TERRAIN_PATCHES);
         two + three
     }
 
     fn matches(self, cut: &clip::TerrainCut) -> bool {
-        let (two, three) = self.counts();
+        let (two, three) = self.counts(cut.faces.len());
         (1..=clip::MAX_TERRAIN_PATCHES).contains(&cut.faces.len())
             && cut.faces.len() == two + three
             && cut.face_powers.len() == cut.faces.len()
@@ -194,20 +225,10 @@ impl<'a> Cut<'a> {
             ));
         }
         let (base, mesh) = native::checked_mesh(face, info)?;
-        let unsupported_base = || {
-            unsupported(
-                "a cut requires a rectangular XY footprint, vertical offsets and a base perpendicular to the cut plane",
-            )
-        };
-        let [base_min, base_max] = projected_rectangle(&base).ok_or_else(unsupported_base)?;
-        if mesh
-            .positions
-            .iter()
-            .zip(&mesh.base_positions)
-            .any(|(point, base)| point.x != base.x || point.y != base.y)
-        {
-            return Err(unsupported_base());
-        }
+        let [base_min, base_max] = clip::TerrainWindow::base_extents(&base);
+        let mut isolated = !clip::TerrainWindow::rectangular_xy(&base, [base_min, base_max])
+            || face.plane.normal.z == 0.0
+            || !mesh.offsets_are_vertical();
 
         let mut steps = Vec::new();
         let mut separated = Vec::new();
@@ -217,27 +238,32 @@ impl<'a> Cut<'a> {
                 mins: bounds.mins.min(mins),
                 maxs: bounds.maxs.max(maxs),
             };
-            for (index, plane) in bounds.planes().into_iter().enumerate() {
+            for plane in bounds.planes() {
                 if plane.distance_to(mins) <= 0.0 && plane.distance_to(maxs) <= 0.0 {
                     continue;
                 }
-                let axis = index / 2;
-                let sign = plane.normal[axis];
-                let coordinate = sign * plane.dist;
-                if axis == 2 || coordinate <= base_min[axis] || coordinate >= base_max[axis] {
-                    return Err(unsupported(
-                        "each crossing must cut through the terrain base on a lateral region boundary",
-                    ));
+                let (axis, coordinate) =
+                    clip::TerrainWindow::lateral_cut([base_min, base_max], plane)
+                        .map_err(unsupported)?;
+                isolated |= face.plane.normal[axis] != 0.0;
+                if isolated {
+                    if windows.len() != 1 || !steps.is_empty() {
+                        return Err(unsupported(
+                            "this terrain requires a single lateral cut and clearance from other terrain",
+                        ));
+                    }
+                    if mesh
+                        .positions
+                        .iter()
+                        .zip(&mesh.base_positions)
+                        .any(|(point, base)| point[axis] != base[axis])
+                    {
+                        return Err(unsupported(
+                            "terrain offsets must run parallel to the cut plane",
+                        ));
+                    }
                 }
-                if face.plane.normal[axis] != 0.0 || face.plane.normal.z == 0.0 {
-                    return Err(unsupported_base());
-                }
-                if native::stored_vertex(DVec3::splat(coordinate)).x != coordinate {
-                    return Err(unsupported(
-                        "the crossing coordinate must survive native vertex storage exactly",
-                    ));
-                }
-                if sign < 0.0 {
+                if plane.normal[axis] < 0.0 {
                     current.mins[axis] = coordinate;
                 } else {
                     current.maxs[axis] = coordinate;
@@ -255,12 +281,10 @@ impl<'a> Cut<'a> {
                     .iter()
                     .map(|step| step.plane)
                     .collect::<Vec<_>>();
-                let area = clip::TerrainWindow::from_planes(&mesh, &planes).ok_or_else(|| {
-                    unsupported(
-                        "separate windows on one terrain brush must follow exact grid lines",
-                    )
-                })?;
-                separated.push(Window { bounds, area });
+                separated.push(Window {
+                    bounds,
+                    grid: clip::TerrainWindow::from_planes(&mesh, &planes),
+                });
             }
         }
         let mut cut = Self {
@@ -271,40 +295,40 @@ impl<'a> Cut<'a> {
             },
             base_bounds: native::stored_base_bounds(face)?,
             base_extents: [base_min, base_max],
+            isolated,
             steps,
             source_power: info.power,
-            layout: Layout::Flat,
+            layout: Layout::Flat(1),
             tiles: None,
             separated,
         };
         if !cut.separated.is_empty() {
-            let cells = cut
-                .separated
-                .iter()
-                .any(|window| window.area.mode() == TerrainMode::Cells);
-            let (mut power_two, mut power_three) = (0, 0);
-            for window in &mut cut.separated {
-                if cells {
-                    window.area = window.area.for_mode(TerrainMode::Cells);
-                }
-                let (two, three) = Layout::Window(window.area).counts();
-                power_two += two;
-                power_three += three;
-            }
-            cut.layout = if cells {
-                Layout::Cells(power_two)
-            } else {
-                Layout::Grid {
-                    power_two,
-                    power_three,
-                }
-            };
+            cut.layout = Layout::separated(&mut cut.separated);
             return Ok(cut);
         }
         let steps = &cut.steps;
         let planes = steps.iter().map(|step| step.plane).collect::<Vec<_>>();
         cut.tiles = clip::TerrainWindow::from_planes(&mesh, &planes).map(Layout::Window);
         cut.layout = match steps.as_slice() {
+            [step] if isolated => {
+                if let Some(Layout::Window(area)) = cut.tiles
+                    && area.mode() == TerrainMode::Grid
+                {
+                    Layout::Window(area)
+                } else {
+                    let count = match step.plane.clip_behind_exact(&base).len() {
+                        4 => 1,
+                        n @ (3 | 5) => n,
+                        _ => {
+                            return Err(unsupported(
+                                "the lateral cut must retain a convex terrain polygon",
+                            ));
+                        }
+                    };
+                    cut.tiles = Some(Layout::PlannedFragments);
+                    Layout::Flat(count)
+                }
+            }
             [step] => {
                 let plane = step.plane;
                 let axis = usize::from(plane.normal.x == 0.0);
@@ -323,19 +347,22 @@ impl<'a> Cut<'a> {
                 } else {
                     // Four quarters per intact cell. The two cut triangles make fans of three and four.
                     cut.tiles = Some(Layout::Fragments(cells * (4 * full + 7)));
-                    Layout::Flat
+                    Layout::Flat(1)
                 }
             }
-            _ => Layout::Flat,
+            _ => {
+                cut.tiles.get_or_insert(Layout::PlannedFragments);
+                Layout::Flat(1)
+            }
         };
-        if matches!(cut.layout, Layout::Flat)
+        if matches!(cut.layout, Layout::Flat(_))
             && let Some(split) = cut.tiles
         {
             let material = materials.load(&solid.sides[face.side].material)?;
             if !clip::prefers_flat_terrain(
                 &mesh,
                 info,
-                split.count(),
+                split.patch_budget(),
                 materials.get(material).surface_prop2.is_some(),
             )
             .map_err(|error| unsupported(&error.to_string()))?
@@ -363,17 +390,17 @@ impl<'a> Cut<'a> {
         };
         let plane = step.plane;
         let compatible = match self.layout {
-            Layout::Window(_) => false,
+            Layout::Window(_) | Layout::PlannedFragments => false,
             Layout::Fragments(_) => info.power == 2 && self.source_power == 2,
-            Layout::Flat => (2..=4).contains(&info.power),
+            Layout::Flat(_) => (2..=4).contains(&info.power),
             Layout::Grid { .. } => (3..=4).contains(&info.power),
             Layout::Cells(_) => info.power == self.source_power && info.power <= 3,
         };
         if !compatible || !horizontal_integral(self.base_extents) {
             return false;
         }
-        let Some([other_min, other_max]) =
-            projected_rectangle(&face.vertices).filter(|&base| horizontal_integral(base))
+        let Some([other_min, other_max]) = clip::TerrainWindow::projected_rectangle(&face.vertices)
+            .filter(|&base| horizontal_integral(base))
         else {
             return false;
         };
@@ -439,20 +466,33 @@ impl<'a> Cut<'a> {
         {
             return Err(unexpected());
         }
-        let mut windows = expected
-            .separated
-            .iter()
-            .flat_map(|window| std::iter::repeat_n(window, window.area.count()));
+        let mut window_counts = vec![0; expected.separated.len()];
         for (&face, &power) in terrain.faces.iter().zip(&terrain.face_powers) {
             control.checkpoint()?;
-            let window = windows.next();
-            if !expected.separated.is_empty() && window.is_none_or(|w| w.area.power() != power) {
+            let center = validate_piece(vmf, face, &expected, control)?;
+            if !expected.separated.is_empty() {
+                let index = expected
+                    .separated
+                    .iter()
+                    .position(|w| w.bounds.contains(center))
+                    .ok_or_else(unexpected)?;
+                if !matches!(expected.layout, Layout::PlannedFragments)
+                    && expected.separated[index]
+                        .grid
+                        .is_none_or(|area| area.power() != power)
+                {
+                    return Err(unexpected());
+                }
+                window_counts[index] += 1;
+            }
+        }
+        for (window, count) in expected.separated.iter().zip(window_counts) {
+            if count == 0
+                || (!matches!(expected.layout, Layout::PlannedFragments)
+                    && window.grid.is_none_or(|area| area.count() != count))
+            {
                 return Err(unexpected());
             }
-            validate_piece(vmf, face, &expected, window, control)?;
-        }
-        if windows.next().is_some() {
-            return Err(unexpected());
         }
         // Verified neighbors cover the original component. Links describe this step's output.
         let temporary = match expected.coverage {
@@ -476,8 +516,8 @@ impl<'a> Cut<'a> {
 }
 
 impl BatchCut<'_, '_> {
-    pub(super) fn diagnostic(&self) -> String {
-        let pieces = match self.layout.counts() {
+    pub(super) fn diagnostic(&self, result: &Pieces) -> String {
+        let pieces = match self.layout.counts(result.solids.len()) {
             (1, 0) => "one power-2 piece".to_owned(),
             (0, 1) => "one power-3 piece".to_owned(),
             (0, count) => format!("{count} power-3 pieces"),
@@ -562,7 +602,9 @@ pub(super) fn apply(
         .iter()
         .map(|window| window.bounds)
         .collect::<Vec<_>>();
-    let steps = if !windows.is_empty() || matches!(layout, Layout::Window(_)) {
+    let one_operation = matches!(layout, Layout::Window(_))
+        || (matches!(layout, Layout::PlannedFragments) && first.steps.len() > 1);
+    let steps = if !windows.is_empty() || one_operation {
         first.steps.last_chunk::<1>().unwrap().as_slice()
     } else {
         first.steps.as_slice()
@@ -590,7 +632,7 @@ pub(super) fn apply(
                 };
                 if !windows.is_empty() {
                     clip::clip_terrain_windows(tx, ids[0], &windows, SHELL_MATERIAL, options)
-                } else if matches!(layout, Layout::Window(_)) {
+                } else if one_operation {
                     clip::clip_terrain_window(tx, &ids, &planes, SHELL_MATERIAL, options)
                 } else {
                     clip::clip_with_options(
@@ -783,9 +825,12 @@ pub(super) fn batches<'a, 'source>(
             for (index, cut) in cuts.iter().enumerate().filter(|(_, cut)| {
                 cut.face != other && neighbors::native_bounds_touch(cut.base_bounds, base)
             }) {
-                if !cut.separated.is_empty() {
+                if cut.isolated
+                    || !cut.separated.is_empty()
+                    || matches!(cut.layout, Layout::PlannedFragments)
+                {
                     return Err(format!(
-                        "Compile region cuts in separate windows require an isolated terrain base (solid:{}, side:{} touches solid:{}, side:{})",
+                        "This cut requires an isolated terrain base (solid:{}, side:{} touches solid:{}, side:{})",
                         cut.face.solid, cut.face.side, other.solid, other.side
                     ));
                 }
@@ -828,7 +873,10 @@ pub(super) fn batches<'a, 'source>(
                                 power_three: 4,
                             })
                         }
-                        Layout::Grid { .. } | Layout::Flat | Layout::Window(_) => None,
+                        Layout::Grid { .. }
+                        | Layout::Flat(_)
+                        | Layout::Window(_)
+                        | Layout::PlannedFragments => None,
                     };
                     validate_contained(
                         &geometry,
@@ -927,7 +975,7 @@ pub(super) fn batches<'a, 'source>(
                 std::iter::once(item.layout)
                     .chain(item.whole_neighbor.and_then(|whole| whole.partition))
             })
-            .map(Layout::count)
+            .map(Layout::patch_budget)
             .sum();
         if total > clip::MAX_TERRAIN_PATCHES {
             return Err(format!(
@@ -1008,20 +1056,6 @@ fn plan_connected(batch: &mut [BatchCut<'_, '_>]) -> Result<(), String> {
     Ok(())
 }
 
-fn projected_rectangle(points: &[DVec3]) -> Option<[DVec3; 2]> {
-    let &[a, b, c, d] = points else {
-        return None;
-    };
-    let min = a.min(b).min(c).min(d);
-    let max = a.max(b).max(c).max(d);
-    (min.x < max.x
-        && min.y < max.y
-        && points.iter().all(|point| {
-            (point.x == min.x || point.x == max.x) && (point.y == min.y || point.y == max.y)
-        }))
-    .then_some([min, max])
-}
-
 fn horizontal_integral([min, max]: [DVec3; 2]) -> bool {
     min.z == max.z
         && [min, max]
@@ -1034,9 +1068,8 @@ fn validate_piece(
     vmf: &Vmf,
     id: FaceId,
     expected: &ExpectedPieces<'_>,
-    window: Option<&Window>,
     control: &Control,
-) -> Result<(), String> {
+) -> Result<DVec3, String> {
     let missing = || {
         format!(
             "Compile region terrain cut lost a retained displacement (solid:{}, side:{})",
@@ -1048,12 +1081,6 @@ fn validate_piece(
         .find(|solid| solid.id == id.solid && !solid.hidden)
         .ok_or_else(missing)?;
     let geometry = BrushGeometry::from_solid(solid).map_err(|error| error.to_string())?;
-    if window.is_some_and(|window| !window.bounds.contains(geometry.center())) {
-        return Err(format!(
-            "Compile region terrain piece lies in the wrong window (solid:{}, side:{})",
-            id.solid, id.side
-        ));
-    }
     let (face, info) = geometry
         .faces
         .iter()
@@ -1083,7 +1110,8 @@ fn validate_piece(
             }
         }
     }
-    validate_contained(&geometry, face, info, id, expected.coverage, control)
+    validate_contained(&geometry, face, info, id, expected.coverage, control)?;
+    Ok(geometry.center())
 }
 
 fn validate_contained(
@@ -1094,12 +1122,6 @@ fn validate_contained(
     coverage: Coverage<'_>,
     control: &Control,
 ) -> Result<(), String> {
-    let outside = || {
-        format!(
-            "Compile region terrain cage or grid lies outside the region (solid:{}, side:{})",
-            id.solid, id.side
-        )
-    };
     let (base, mesh) = native::checked_mesh(face, info)?;
     let mut mins = geometry.mins.min(native::stored_vertex(geometry.mins));
     let mut maxs = geometry.maxs.max(native::stored_vertex(geometry.maxs));
@@ -1123,7 +1145,10 @@ fn validate_contained(
     let mut include = |point: [f32; 3]| {
         let point = DVec3::from_array(point.map(f64::from));
         if !point.is_finite() {
-            return Err(outside());
+            return Err(format!(
+                "Compile region terrain grid has a nonfinite native position (solid:{}, side:{})",
+                id.solid, id.side
+            ));
         }
         mins = mins.min(point);
         maxs = maxs.max(point);
@@ -1146,7 +1171,10 @@ fn validate_contained(
         Coverage::Region(scope) => scope.covers(mins, maxs),
     };
     if !contained {
-        return Err(outside());
+        return Err(format!(
+            "Compile region terrain cage or grid lies outside the region (solid:{}, side:{}, bounds {mins} to {maxs}). Include the complete height and check the cut coordinates",
+            id.solid, id.side
+        ));
     }
     Ok(())
 }

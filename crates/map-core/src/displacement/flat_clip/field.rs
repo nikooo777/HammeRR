@@ -38,6 +38,14 @@ impl BasePlane {
         self.axis
     }
 
+    pub(super) fn coverage_axes(&self) -> [usize; 2] {
+        // A small residual tilt can disappear when the child corners are stored.
+        let scale = self
+            .normal
+            .map(|v| (v.value as f64) * 2.0f64.powi(v.exponent));
+        axes(DVec3::from_array(scale).abs().max_position())
+    }
+
     pub(crate) fn contains(&self, point: DVec3) -> Result<bool, EditError> {
         let mut distance = Exact::new(0, 0);
         for (coefficient, coordinate) in self.normal.into_iter().zip(point.to_array()) {

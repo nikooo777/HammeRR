@@ -2431,11 +2431,13 @@ new bounds and `enabled` without a slot or name.
 
 A [partial build](compile-regions.md) cuts terrain and liquids in a private copy.
 Use grid lines to keep a sculpted band or rectangle across connected patches.
-One boundary can also cut between grid lines. The compiler selects the exact
-cut and reports the patch count. The cut can remove a complete seam with an
-omitted neighbor. Separate boxes can cut one isolated terrain brush on
-grid lines or keep separate parts of a structural pool. Split liquid faces
-keep one cubemap assignment. Keep the ceiling clear of liquid surfaces.
+On an isolated brush, a band or rectangle can cut between grid lines.
+One X or Y boundary can cut an isolated wall, slope or skewed quad.
+The compiler selects the exact cut and reports the patch count.
+The cut can remove a complete seam with an omitted neighbor.
+Separate boxes can keep parts of one isolated terrain brush or structural
+pool. Split liquid faces keep one cubemap assignment.
+Keep the ceiling clear of liquid surfaces.
 Keep stationary `func_water_analog` volumes clear of the boundary.
 Read `policy` for the exact cut limits.
 For repeated instances, query `inspect_baked_lightmaps` with the original

@@ -69,10 +69,12 @@ joined terrain. A gap through a single terrain or liquid brush stops the build.
 | One midpoint at power 3 or 4, or one quarter line at power 4 | **Grid** keeps the original sample spacing. |
 | Two to four grid lines | Keep a band or rectangle. **Grid** keeps aligned 8×8 or 4×4 tiles. **Cells** uses 2×2 or single cells for smaller tiles. |
 | Other single grid lines | **Cells** makes one power-2 patch per cell. Wide sculpted bands can use 2×2 tiles. |
-| Between grid lines | **Flat** requires one planar sheet with exact geometry, paint, texture mapping and triangle fields. Keep multiple off-grid cuts isolated. |
+| One cut between grid lines | **Flat** keeps a planar sheet. **Fragments** splits the original triangles to keep sculpted relief and paint. |
+| Several cuts between grid lines | Use one isolated planar sheet that **Flat** can keep exactly. |
 
 An isolated planar window can stay in one **Flat** patch. Each connected
 set of cuts can produce up to 128 patches. Inexact cuts stop the build.
+If **Fragments** needs too many patches, move the boundary to a grid line.
 
 An isolated base can slope along the cut. For connected terrain, use
 horizontal bases at the same height. Use integer corners. Join complete
@@ -84,6 +86,7 @@ window needs **Cells**, all connected cuts use **Cells** and need equal powers.
 A single cut can keep one whole neighbor along the complete opposite edge.
 **Grid** accepts power 3 or 4. A short power-4 quarter needs a flat power-4
 neighbor. **Cells** divides a matching power-2 or power-3 neighbor into cells.
+**Fragments** can divide a whole neighbor if both patches use power 2.
 **Flat** accepts powers 2–4. Each join must pass the native edge checks.
 
 You can leave a neighboring patch outside the box if the cut removes

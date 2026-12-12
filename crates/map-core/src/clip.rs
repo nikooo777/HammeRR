@@ -61,6 +61,20 @@ impl TerrainMode {
     }
 }
 
+pub fn prefers_flat_terrain(
+    mesh: &crate::DisplacementMesh,
+    info: &source_formats::vmf::DispInfo,
+    patches: usize,
+    has_secondary_surface: bool,
+) -> Result<bool, EditError> {
+    crate::displacement::flat_clip::compact_sheet(
+        mesh,
+        info,
+        patches <= MAX_TERRAIN_PATCHES,
+        has_secondary_surface,
+    )
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TerrainBlendMode {
     #[default]

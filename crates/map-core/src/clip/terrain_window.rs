@@ -100,20 +100,6 @@ impl TerrainWindow {
         Some(Self { start, end, stride })
     }
 
-    pub fn prefers_flat(
-        self,
-        mesh: &DisplacementMesh,
-        info: &source_formats::vmf::DispInfo,
-        has_secondary_surface: bool,
-    ) -> Result<bool, EditError> {
-        flat_clip::compact_sheet(
-            mesh,
-            info,
-            self.count() <= MAX_TERRAIN_PATCHES,
-            has_secondary_surface,
-        )
-    }
-
     pub fn mode(self) -> TerrainMode {
         if self.stride >= 4 {
             TerrainMode::Grid

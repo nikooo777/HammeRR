@@ -2430,8 +2430,9 @@ If `saved` is null, read `saved_error`. If `repair_legacy` is true, supply
 new bounds and `enabled` without a slot or name.
 
 A [partial build](compile-regions.md) cuts terrain and liquids in a private copy.
-Use grid lines to keep a sculpted band or rectangle
-across connected patches. The cut can remove a complete seam with an
+Use grid lines to keep a sculpted band or rectangle across connected patches.
+One boundary can also cut between grid lines. The compiler selects the exact
+cut and reports the patch count. The cut can remove a complete seam with an
 omitted neighbor. Keep liquid tops above the floor and below the ceiling.
 Keep stationary `func_water_analog` volumes clear of the boundary.
 Read `policy` for the exact cut limits.

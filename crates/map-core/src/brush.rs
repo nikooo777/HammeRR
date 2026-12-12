@@ -64,16 +64,16 @@ impl BrushGeometry {
                 Plane::from_points(side.plane.0).ok_or(BrushError::DegeneratePlane { side: i })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Self::from_planes(&planes)
+        Self::from_planes_with_epsilon(&planes, ON_EPSILON, Some(solid))
     }
 
     pub fn from_planes(planes: &[Plane]) -> Result<Self, BrushError> {
-        Self::from_planes_with_epsilon(planes, ON_EPSILON)
+        Self::from_planes_with_epsilon(planes, ON_EPSILON, None)
     }
 
     /// Uses strict sidedness and exact duplicate suppression for collision geometry.
     pub fn from_planes_strict(planes: &[Plane]) -> Result<Self, BrushError> {
-        Self::from_planes_with_epsilon(planes, 0.0)
+        Self::from_planes_with_epsilon(planes, 0.0, None)
     }
 
     pub fn check_axis_aligned_cuboid(&self, epsilon: f64) -> Result<(), &'static str> {
@@ -116,7 +116,11 @@ impl BrushGeometry {
         Ok(())
     }
 
-    fn from_planes_with_epsilon(planes: &[Plane], epsilon: f64) -> Result<Self, BrushError> {
+    fn from_planes_with_epsilon(
+        planes: &[Plane],
+        epsilon: f64,
+        solid: Option<&Solid>,
+    ) -> Result<Self, BrushError> {
         let mut faces = Vec::with_capacity(planes.len());
         'faces: for (i, plane) in planes.iter().enumerate() {
             let mut winding = plane.base_winding();
@@ -138,11 +142,17 @@ impl BrushGeometry {
             }
             let vertices = dedup_ring(winding, epsilon);
             if vertices.len() >= 3 {
-                faces.push(Face {
+                let mut face = Face {
                     side: i,
                     plane: *plane,
                     vertices,
-                });
+                };
+                if let Some(solid) = solid
+                    && solid.sides[i].displacement.is_some()
+                {
+                    crate::displacement::flat_clip::recover_carrier_corners(solid, &mut face);
+                }
+                faces.push(face);
             }
         }
 

@@ -1322,6 +1322,98 @@ struct CarrierGrid {
     power: u32,
 }
 
+fn prism_axis(solid: &Solid, face: &Face) -> Option<usize> {
+    if solid.sides.len() != 6 {
+        return None;
+    }
+    let [a, b, c] = solid.sides[face.side].plane.0;
+    let axis = (0..3).find(|&i| a[i] == b[i] && b[i] == c[i])?;
+    solid
+        .sides
+        .iter()
+        .any(|side| {
+            let [p, q, r] = side.plane.0;
+            p[axis] == q[axis]
+                && q[axis] == r[axis]
+                && face.plane.distance_to(p) < -crate::plane::ON_EPSILON
+                && Plane::from_points(side.plane.0)
+                    .is_some_and(|plane| plane.normal == -face.plane.normal)
+        })
+        .then_some(axis)
+}
+
+fn wall_points(quad: [DVec3; 4], edge: usize, normal: DVec3) -> [DVec3; 3] {
+    let a = quad[edge];
+    [quad[(edge + 1) % 4], a, a - normal]
+}
+
+pub(crate) fn recover_carrier_corners(solid: &Solid, face: &mut Face) {
+    let Some(axis) = prism_axis(solid, face) else {
+        return;
+    };
+    let Ok(raw) = <[DVec3; 4]>::try_from(face.vertices.as_slice()) else {
+        return;
+    };
+    let quad = raw.map(native::stored_vertex);
+    let normal = face.plane.normal;
+    let height = solid.sides[face.side].plane.0[0][axis];
+    // Each corner must be an authored endpoint on both incident walls and the surface.
+    if quad == raw
+        || (0..4).any(|i| {
+            quad[i][axis] != height
+                || !raw[i].abs_diff_eq(quad[i], CARRIER_EPSILON)
+                || !solid
+                    .sides
+                    .iter()
+                    .any(|side| side.plane.0 == wall_points(quad, i, normal))
+        })
+    {
+        return;
+    }
+    let axes = [(axis + 1) % 3, (axis + 2) % 3];
+    if convex(&quad, axes, -normal[axis] as i128).is_ok() {
+        face.vertices.copy_from_slice(&quad);
+    }
+}
+
+fn carrier_walls(
+    part: &Solid,
+    face: &Face,
+    quad: [DVec3; 4],
+    caps: [Option<source_formats::vmf::Plane>; 4],
+) -> Option<[usize; 4]> {
+    let axis = prism_axis(part, face)?;
+    let height = part.sides[face.side].plane.0[0][axis];
+    if quad.iter().any(|p| {
+        p[axis] != height
+            || !face
+                .vertices
+                .iter()
+                .any(|v| v.abs_diff_eq(*p, CARRIER_EPSILON))
+    }) {
+        return None;
+    }
+    let mut walls = [0; 4];
+    for (i, wall) in walls.iter_mut().enumerate() {
+        let points = wall_points(quad, i, face.plane.normal);
+        let plane = Plane::from_points(points)?;
+        let support = BasePlane::new(points).ok()?;
+        *wall = part.sides.iter().position(|side| {
+            Plane::from_points(side.plane.0).is_some_and(|old| {
+                old.normal.abs_diff_eq(plane.normal, CARRIER_EPSILON)
+                    && (old.dist - plane.dist).abs() <= CARRIER_EPSILON
+            }) && match caps[i] {
+                Some(cap) => side.plane == cap,
+                None => matches!(
+                    BasePlane::new(side.plane.0).and_then(|old| support.matches(&old)),
+                    Ok(true)
+                ),
+            }
+        })?;
+    }
+    Some(walls)
+}
+
 fn carrier_grid(
     solid: &Solid,
     side: &Side,
@@ -1340,7 +1432,8 @@ fn carrier_grid(
     }
     let center = weighted(&quad, &[1, 1, 1, 1], 4)?;
     let mut part = solid.clone();
-    for edge in 0..4 {
+    let mut caps = [None; 4];
+    for (edge, cap) in caps.iter_mut().enumerate() {
         let a = quad[edge];
         let b = quad[(edge + 1) % 4];
         let normal = (b - a)
@@ -1363,6 +1456,7 @@ fn carrier_grid(
             .any(|&point| plane.distance_to(point) > CARRIER_EPSILON)
         {
             part = crate::clip::half(&part, plane, material)?;
+            *cap = part.sides.last().map(|side| side.plane);
         }
     }
     let index = part
@@ -1386,6 +1480,13 @@ fn carrier_grid(
         return Err(invalid(
             "Terrain carrier cannot preserve its exact planned quad",
         ));
+    }
+    if face.vertices.iter().any(|point| !quad.contains(point))
+        && let Some(walls) = carrier_walls(&part, face, quad, caps)
+    {
+        for (i, wall) in walls.into_iter().enumerate() {
+            part.sides[wall].plane.0 = wall_points(quad, i, face.plane.normal);
+        }
     }
     crate::brush::refresh_precise(&mut part, true)?;
     part.sides[index]

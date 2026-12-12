@@ -412,10 +412,8 @@ impl<'a> Cuts<'a> {
             ));
         }
         let bounds = scope
-            .rectangular_intersections(geometry.mins, geometry.maxs)
-            .ok_or_else(|| {
-                reject("each connected intersection with the liquid bounds must be a rectangular volume")
-            })?;
+            .liquid_intersections(geometry.mins, geometry.maxs)
+            .map_err(|error| reject(&error.to_string()))?;
         let split = bounds.len() > 1;
         if split {
             self.work = self

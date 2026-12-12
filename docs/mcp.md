@@ -2438,6 +2438,7 @@ vertical offsets. One boundary can cut an isolated skewed quad.
 The compiler selects the exact cut and reports the patch count.
 A row can meet several whole neighbors. The cut can remove a complete seam with an omitted neighbor.
 Separate boxes can keep parts of joined terrain or a structural pool.
+Boxes can overlap to cut a pool into an L or to step the floor.
 Split terrain and liquid faces keep one cubemap assignment. The original
 face ID stays valid in `get_cubemap_bindings`. Keep the full overlay or
 water transition on each target. It can cross terrain patch edges.
@@ -2856,7 +2857,8 @@ without substituting LDR content or invalidating an otherwise valid Legacy pane.
 Use `begin_property_edit` with `world:true`, then `update_property_edit` and
 `commit_property_edit` for map-wide liquid physics. The stored keys are
 `_hammerr_water_current_velocity` and `_hammerr_water_damping`. These controls
-apply to supported water and slime. The shared property fields are
+apply to structural water and slime. Retain at least one pool. Stationary
+water boxes use separate native controllers. The shared property fields are
 **Liquid current · world units/s** and **Liquid pressure damping**. Compile with
 engine physics. A [compile region](compile-regions.md) can trim a structural
 world liquid on all six sides. A submerged region keeps the original level

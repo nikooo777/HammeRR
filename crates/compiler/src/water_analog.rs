@@ -243,13 +243,6 @@ pub(crate) fn admit_mode(map: &Map, physics: PhysicsMode, report: &mut Report) {
                 .diagnostics
                 .push(error(map, carrier, "CS:S engine physics is required"));
         }
-        if map.water_current.is_some() || map.water_damping.is_some() {
-            report.diagnostics.push(error(
-                map,
-                carrier,
-                "authored world water current or damping cannot be combined with stationary water volumes",
-            ));
-        }
     }
 }
 

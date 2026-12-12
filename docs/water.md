@@ -141,7 +141,10 @@ You can include structural water or slime in the same map. Leave a gap
 between each invisible box and all other geometry, including pools.
 For a [regional build](compile-regions.md), include the pivot. Keep one box.
 You can cut the sides and bottom. Keep the original top for buoyancy.
-Movement, parenting, rendered surfaces and authored world current/damping are unsupported.
+World current and damping apply only to structural pools. Keep at least
+one such pool in the build if you set either value. The invisible boxes
+use their own native controllers.
+Movement, parenting and rendered surfaces are unsupported.
 
 ## Limits
 
@@ -149,14 +152,14 @@ Movement, parenting, rendered surfaces and authored world current/damping are un
   A [compile region](compile-regions.md#include-terrain-and-liquids) can cut
   the sides, floor and ceiling. Set the ceiling above or below the surface.
   A submerged region keeps the original level for fog and buoyancy.
-  Separate boxes can keep parts of the same pool. Each part needs open
+  Use separate or overlapping boxes to cut one pool. Each part needs open
   liquid space. Keep each [overlay or water transition](overlays.md)
   on one exposed part of each target face.
 - Exposed vertical sides and negative-Z bottoms can generate inward surfaces from their own bottom materials.
 - Sloped liquid tops, sloped inward Water surfaces and detail/model liquids remain unsupported.
 - Water-shader slime, non-neutral opacity, conditional/proxy blocks, missing or different slime below-view materials and mixed WATER/SLIME contents in one brush are unsupported.
 - Connected compatible liquids share depth metadata. Conflicting overlapping liquids fail.
-- Current and damping are map-wide; per-pool controls remain unavailable.
+- All structural pools use the same current and damping.
 - Other water materials keep their editor appearance and report unavailable preview effects.
 - Invalid controls, missing required assets and exceeded geometry budgets fail without replacing the previous BSP.
 - Sampled textures must meet the [native texture limits](textures.md#native-texture-files).

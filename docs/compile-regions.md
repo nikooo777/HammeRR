@@ -52,7 +52,7 @@ For one box, clear **Enable region for builds**, preview and apply.
 
 ## Include terrain and liquids
 
-Keep each cut rectangular. Align cuts across joined terrain.
+Keep terrain cuts rectangular. Align them across joined terrain.
 
 1. Use structural world brushes for water and opaque slime. Keep the
    ceiling clear of the horizontal surface. Keep all overlay projections
@@ -70,14 +70,15 @@ Keep each cut rectangular. Align cuts across joined terrain.
 - One boundary can cut an isolated skewed quad if all offsets stay
   parallel to the cut plane.
 
-To keep separate parts of one brush, leave a gap between boxes.
+Leave a gap between separate cuts on one terrain brush.
 
 - For terrain, align the cuts across each join. Parts of one face
   share the detail prop count for the retained area and one cubemap.
   An overlay can cross new patch edges. Keep its complete projection
   inside the cut on each target face.
-- In one pool, keep open water or slime in each part. All parts of a face
-  keep its cubemap binding. Keep each overlay or water transition on one
+- Boxes can overlap to make an L-shaped pool or a step in the floor.
+  Keep open water or slime in each part. All parts of a face keep
+  its cubemap binding. Keep each overlay or water transition on one
   exposed part of each target face. Two projections can use different parts.
 
 To build an underwater area, put the ceiling below the surface. Collision

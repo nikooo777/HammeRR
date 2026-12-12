@@ -94,19 +94,8 @@ impl Scope {
         maxs: DVec3,
         normal_axis: usize,
     ) -> Option<Vec<Bounds>> {
-        if normal_axis >= 3 || !mins.is_finite() || !maxs.is_finite() || !mins.cmplt(maxs).all() {
-            return None;
-        }
-        let [u, v] = crate::plane::tangent_axes(normal_axis);
         let mut pieces = Vec::<Bounds>::new();
-        for bounds in &self.boxes {
-            let mins = mins.max(bounds.mins);
-            let maxs = maxs.min(bounds.maxs);
-            // A face contact can select a terrain sheet or liquid top.
-            if mins[u] >= maxs[u] || mins[v] >= maxs[v] || mins[normal_axis] > maxs[normal_axis] {
-                continue;
-            }
-            let mut piece = Bounds { mins, maxs };
+        for mut piece in self.intersections(mins, maxs, normal_axis)? {
             while let Some(index) = pieces
                 .iter()
                 .position(|other| other.intersects(piece.mins, piece.maxs))
@@ -115,15 +104,64 @@ impl Scope {
             }
             pieces.push(piece);
         }
-        if pieces.is_empty()
-            || pieces.iter().any(|piece| {
-                piece.mins[normal_axis] == piece.maxs[normal_axis] || !covered(*piece, &self.boxes)
-            })
-        {
+        if pieces.iter().any(|piece| {
+            piece.mins[normal_axis] == piece.maxs[normal_axis] || !covered(*piece, &self.boxes)
+        }) {
             return None;
         }
         sort_bounds(&mut pieces);
         Some(pieces)
+    }
+
+    fn intersections(&self, mins: DVec3, maxs: DVec3, normal_axis: usize) -> Option<Vec<Bounds>> {
+        if normal_axis >= 3 || !mins.is_finite() || !maxs.is_finite() || !mins.cmplt(maxs).all() {
+            return None;
+        }
+        let [u, v] = crate::plane::tangent_axes(normal_axis);
+        let mut pieces = Vec::new();
+        for bounds in &self.boxes {
+            let mins = mins.max(bounds.mins);
+            let maxs = maxs.min(bounds.maxs);
+            // A face contact can select a terrain sheet or liquid top.
+            if mins[u] < maxs[u] && mins[v] < maxs[v] && mins[normal_axis] <= maxs[normal_axis] {
+                pieces.push(Bounds { mins, maxs });
+            }
+        }
+        (!pieces.is_empty()).then_some(pieces)
+    }
+
+    pub fn liquid_intersections(&self, mins: DVec3, maxs: DVec3) -> Result<Vec<Bounds>, EditError> {
+        if let Some(rectangles) = self.rectangular_intersections(mins, maxs) {
+            return Ok(rectangles);
+        }
+        let intersections = self
+            .intersections(mins, maxs, 2)
+            .ok_or_else(|| invalid("keep a positive liquid volume"))?;
+        let (mut volumes, contacts): (Vec<_>, Vec<_>) =
+            intersections.into_iter().partition(|b| b.mins.z < b.maxs.z);
+        if contacts.iter().any(|&face| !covered(face, &volumes)) {
+            return Err(invalid(
+                "a region touches a liquid face without keeping the volume. Move the boundary clear of that face",
+            ));
+        }
+        sort_bounds(&mut volumes);
+        let mut pieces = Vec::new();
+        for (index, &volume) in volumes.iter().enumerate() {
+            if !outside(volume, &volumes[..index], &mut |part| {
+                if pieces.len() == MAX_FRAGMENTS {
+                    return false;
+                }
+                pieces.push(part);
+                true
+            }) {
+                return Err(invalid(format!(
+                    "liquid cuts exceed {MAX_FRAGMENTS} fragments. Simplify the active regions"
+                )));
+            }
+        }
+        coalesce(&mut pieces);
+        sort_bounds(&mut pieces);
+        Ok(pieces)
     }
 }
 
@@ -222,19 +260,19 @@ fn union_shell(boxes: &[Bounds]) -> Result<Vec<Bounds>, EditError> {
     Ok(shell)
 }
 
-fn coalesce(shell: &mut Vec<Bounds>) {
+fn coalesce(pieces: &mut Vec<Bounds>) {
     loop {
-        let before = shell.len();
+        let before = pieces.len();
         for axis in (0..3).rev() {
             let [i, j] = crate::plane::tangent_axes(axis);
             let face = |b: &Bounds| [b.mins[i], b.maxs[i], b.mins[j], b.maxs[j]];
-            shell.sort_unstable_by(|a, b| {
+            pieces.sort_unstable_by(|a, b| {
                 face(a)
                     .partial_cmp(&face(b))
                     .unwrap()
                     .then_with(|| a.mins[axis].total_cmp(&b.mins[axis]))
             });
-            shell.dedup_by(|next, previous| {
+            pieces.dedup_by(|next, previous| {
                 if previous.maxs[axis] == next.mins[axis] && face(previous) == face(next) {
                     previous.maxs[axis] = next.maxs[axis];
                     return true;
@@ -242,7 +280,7 @@ fn coalesce(shell: &mut Vec<Bounds>) {
                 false
             });
         }
-        if before == shell.len() {
+        if before == pieces.len() {
             return;
         }
     }

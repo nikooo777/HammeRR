@@ -57,7 +57,7 @@ Keep each cut rectangular. Align cuts across joined terrain.
 1. Use structural world brushes for water and opaque slime. Keep the
    ceiling clear of the horizontal surface. Keep all overlay projections
    and their target faces.
-2. Cut up to four world or `func_detail` terrain brushes. Each must have
+2. Cut up to 16 world or `func_detail` terrain brushes. Each must have
    one power-2, 3 or 4 displacement. Keep the full thickness of the brush
    and the displaced grid.
 3. Put the boundaries at coordinates the BSP can store exactly.
@@ -92,7 +92,8 @@ its material and cubemap binding. It draws no new liquid surface.
 | Several cuts with at least one between grid lines | **Fragments** cuts all sides at once. Half-cell cuts can use quarter cells. |
 
 An isolated planar window can stay in one **Flat** patch. Each connected
-set of cuts can produce up to 128 patches. Inexact cuts stop the build.
+set can split up to 16 brushes into 128 patches, including neighbors.
+The build can generate up to 512 terrain patches. Inexact cuts stop the build.
 If **Fragments** needs too many patches, move the boundaries to grid lines
 or keep a smaller area.
 
@@ -102,11 +103,13 @@ The brushes can have different powers. If one grid window needs **Cells**,
 all connected cuts use **Cells**. The build checks the seam at each
 level of detail.
 
-A single cut can keep one whole neighbor along the complete opposite edge.
-**Grid** accepts power 3 or 4. A short power-4 quarter needs a flat power-4
-neighbor. **Cells** divides a matching power-2 or power-3 neighbor into cells.
-**Fragments** can divide a whole neighbor if both patches use power 2.
-**Flat** accepts powers 2–4. Each join must pass the native edge checks.
+Whole neighbors can touch the cut brushes at edges and corners.
+If a row shares one cut plane, the build can divide whole neighbors
+on the opposite edges to keep the seams intact.
+
+- **Grid** can divide a flat power-4 neighbor beside a short power-4 quarter.
+- **Cells** can divide matching power-2 or power-3 neighbors.
+- **Fragments** can divide matching power-2 neighbors.
 
 You can leave a neighboring patch outside the box if the cut removes
 the complete shared edge or corner. Leave a gap between the retained

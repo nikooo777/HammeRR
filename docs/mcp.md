@@ -2431,12 +2431,12 @@ new bounds and `enabled` without a slot or name.
 
 A [partial build](compile-regions.md) cuts terrain and liquids in a private copy.
 Align cuts across joined terrain. Bands and rectangles can cut between
-grid lines. All parts of a connected set share the 128-patch limit.
+grid lines. Each set can split up to 16 brushes into 128 patches. The map can generate up to 512 patches. See `get_compile_region.limits`.
 Cut rectangular walls to width and height. Keep the full thickness
 of the brush and grid. On ramps, use a rectangular footprint and
 vertical offsets. One boundary can cut an isolated skewed quad.
 The compiler selects the exact cut and reports the patch count.
-The cut can remove a complete seam with an omitted neighbor.
+A row can meet several whole neighbors. The cut can remove a complete seam with an omitted neighbor.
 Separate boxes can keep parts of joined terrain or a structural pool.
 Split liquid faces keep one cubemap assignment. Keep each overlay or
 water transition on one exposed piece of each target face.

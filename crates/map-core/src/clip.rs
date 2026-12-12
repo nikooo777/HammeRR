@@ -1139,16 +1139,6 @@ pub(crate) fn certify_terrain(
     options: &ClipOptions<'_>,
     context: &mut crate::displacement::grid_clip::Context<'_>,
 ) -> Result<Vec<TerrainVerification>, EditError> {
-    certify_terrain_with_clearance(document, replacements, options, context)
-        .map(|(verified, _)| verified)
-}
-
-fn certify_terrain_with_clearance(
-    document: &Document,
-    replacements: &[TerrainReplacement<'_>],
-    options: &ClipOptions<'_>,
-    context: &mut crate::displacement::grid_clip::Context<'_>,
-) -> Result<(Vec<TerrainVerification>, bool), EditError> {
     let subtraction = replacements
         .iter()
         .any(|replacement| replacement.removed.is_some());
@@ -1257,7 +1247,7 @@ fn certify_terrain_with_clearance(
             },
         )
         .collect::<Vec<_>>();
-    let clears_unselected = crate::displacement::native_topology::check(
+    crate::displacement::native_topology::check(
         context.vmf().unwrap_or(document.vmf()),
         &native_replacements
             .iter()
@@ -1280,7 +1270,7 @@ fn certify_terrain_with_clearance(
             .into_iter()
             .map(|verified| (verified.neighbors, verified.links, None))
             .collect();
-        return Ok((verified, clears_unselected));
+        return Ok(verified);
     }
     let replacements = replacements
         .iter()
@@ -1316,7 +1306,7 @@ fn certify_terrain_with_clearance(
         .into_iter()
         .map(|verified| (verified.neighbors, verified.links, verified.blend_error))
         .collect();
-    Ok((verified, clears_unselected))
+    Ok(verified)
 }
 
 impl From<crate::displacement::grid_clip::Plan> for TerrainPlan {

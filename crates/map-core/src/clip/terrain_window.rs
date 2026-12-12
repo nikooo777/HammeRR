@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use super::{
     ClipOptions, ClipResult, MAX_TERRAIN_PATCHES, MAX_TERRAIN_SOURCES, PlannedCut,
     TerrainBlendMode, TerrainBudget, TerrainCutPlane, TerrainMode, TerrainReplacement,
-    certify_terrain_with_clearance, check_source_topology, geometry, install, invalid,
-    plane_points, source_error, sources, validate_terrain_context,
+    certify_terrain, check_source_topology, geometry, install, invalid, plane_points, source_error,
+    sources, validate_terrain_context,
 };
 use crate::compile_region::{Bounds, MAX_ACTIVE, outside};
 use crate::displacement::{flat_clip, grid_clip, native, neighbors};
@@ -552,20 +552,16 @@ fn clip_windows<'a>(
             mask: None,
         })
         .collect::<Vec<_>>();
-    let (verified, clears_unselected) =
-        certify_terrain_with_clearance(tx.document(), &replacements, &options, &mut context)?;
+    let verified = certify_terrain(tx.document(), &replacements, &options, &mut context)?;
     if verified.len() != plans.len() {
         return Err(invalid("Terrain window verification lost a source"));
     }
     let mut cuts = Vec::with_capacity(plans.len());
     for ((source, (plan, _)), (neighbors, links, _)) in sources.iter().zip(plans).zip(verified) {
-        if (options.terrain_mode == TerrainMode::Fragments
-            || matches!(selection(source.solid.id), TerrainWindows::Rectangles(_)))
-            && ((neighbors != 0 && !clears_unselected) || links >= sources.len())
-        {
+        if links >= sources.len() + neighbors {
             return Err(source_error(
                 source.solid.id,
-                invalid("Terrain windows must keep links only to the selected terrain"),
+                invalid("Terrain window links exceed the verified neighborhood"),
             ));
         }
         let mut cut = PlannedCut::terrain(source, plan, false);

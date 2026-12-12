@@ -4,6 +4,7 @@ use source_formats::{
     vmf::{Vmf, format_vec3, parse_vec3},
 };
 
+pub const MAX_GENERATED_TERRAIN_PATCHES: usize = 512;
 use crate::{EditError, Plane, Transaction, clip};
 
 mod scope;

@@ -118,9 +118,9 @@ pub(crate) fn check(
     selected: &[FaceId],
     replacements: &[Replacement<'_>],
     consume: &mut impl FnMut(usize) -> Result<(), String>,
-) -> Result<bool, EditError> {
+) -> Result<(), EditError> {
     if selected.is_empty() {
-        return Ok(false);
+        return Ok(());
     }
     let selected = selected.iter().copied().collect::<BTreeSet<_>>();
     if !native::visible_terrain_sources(vmf).any(|(solid, supported)| {
@@ -133,7 +133,7 @@ pub(crate) fn check(
                     })
             })
     }) {
-        return Ok(false);
+        return Ok(());
     }
     if vmf.entities.iter().any(|entity| {
         !entity.hidden
@@ -197,7 +197,6 @@ pub(crate) fn check(
     }
     let mut queue = included.iter().copied().collect::<Vec<_>>();
     let mut cursor = 0;
-    let mut clears_unselected = selected_count != 0;
     while cursor < queue.len() {
         let first = queue[cursor];
         cursor += 1;
@@ -205,9 +204,6 @@ pub(crate) fn check(
             consume(1).map_err(invalid)?;
             if !neighbors::native_bounds_touch(sources[first].bounds, source.bounds) {
                 continue;
-            }
-            if sources[first].selected && !source.selected {
-                clears_unselected = false;
             }
             if included.insert(index) {
                 queue.push(index);
@@ -220,7 +216,7 @@ pub(crate) fn check(
         }
     }
     if included.is_empty() {
-        return Ok(false);
+        return Ok(());
     }
     let surfaces = included
         .iter()
@@ -261,5 +257,5 @@ pub(crate) fn check(
         };
         return Err(topology_error(source, reason));
     }
-    Ok(clears_unselected)
+    Ok(())
 }

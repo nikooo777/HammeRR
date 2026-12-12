@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use glam::DVec3;
 use map_core::{
     BrushGeometry, Document, EditError, ObjectId,
-    compile_region::{self, Bounds, Scope},
+    clip::MAX_TERRAIN_SOURCES,
+    compile_region::{self, Bounds, MAX_GENERATED_TERRAIN_PATCHES, Scope},
     edit,
 };
 use serde::Serialize;
@@ -23,7 +24,6 @@ mod terrain;
 const MAX_OBJECTS: usize = 16_384;
 const MAX_SIDES: usize = 65_536;
 const MAX_SIDES_PER_BRUSH: usize = 128;
-const MAX_TERRAIN_CUTS: usize = 4;
 const SHELL_MATERIAL: &str = "tools/toolsblack";
 const BOUNDARY_LIGHTMAP_SCALE: u32 = 256;
 
@@ -314,9 +314,9 @@ fn selected_geometry<'a>(
         return Ok(None);
     }
     if terrain && !scope.covers(mins, maxs) {
-        if cuts.len() == MAX_TERRAIN_CUTS {
+        if cuts.len() == MAX_TERRAIN_SOURCES {
             return Err(format!(
-                "Compile regions support up to {MAX_TERRAIN_CUTS} terrain cuts (solid:{})",
+                "Compile regions support up to {MAX_TERRAIN_SOURCES} terrain cuts (solid:{})",
                 solid.id
             ));
         }
@@ -575,6 +575,7 @@ pub(super) fn prepare_with_material_sources<'a>(
     liquid_cuts.apply(&mut document, &mut materials, control)?;
     selected.solids.extend(liquid_cuts.generated_solids());
     let mut terrain_side_aliases = Vec::with_capacity(terrain_cuts.len());
+    let mut generated_patches = 0;
     for batch in terrain_batches {
         let pieces = terrain::apply(
             &batch,
@@ -592,6 +593,12 @@ pub(super) fn prepare_with_material_sources<'a>(
             ));
         }
         for pieces in pieces {
+            generated_patches += pieces.solids.len();
+            if generated_patches > MAX_GENERATED_TERRAIN_PATCHES {
+                return Err(format!(
+                    "Compile region terrain exceeds {MAX_GENERATED_TERRAIN_PATCHES} generated patches across all cuts"
+                ));
+            }
             selected.solids.extend(pieces.solids);
             terrain_side_aliases.push(pieces.aliases);
         }

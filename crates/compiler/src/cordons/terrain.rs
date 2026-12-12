@@ -595,36 +595,25 @@ impl BatchCut<'_, '_> {
     }
 }
 
-pub(super) struct Receiver {
-    base: [DVec3; 4],
-    discarded: Vec<Vec<Vec<DVec3>>>,
-}
-
-impl Receiver {
-    pub(super) fn retains(&self, frame: &map_core::overlay_projection::Frame) -> bool {
-        frame.covers(&self.base)
-            && (self.discarded.is_empty()
-                || self
-                    .discarded
-                    .iter()
-                    .any(|outside| !outside.iter().any(|face| frame.covers(face))))
-    }
-}
-
-pub(super) fn affected_sides(batches: &[Vec<BatchCut<'_, '_>>]) -> BTreeMap<u32, Option<Receiver>> {
+pub(super) fn affected_sides(
+    batches: &[Vec<BatchCut<'_, '_>>],
+) -> BTreeMap<u32, Option<super::Receiver>> {
     let mut cuts = BTreeMap::new();
     for item in batches.iter().flatten() {
         let cut = item.cut;
-        let original = (cut.solid, cut.face, cut.base, cut.windows.as_slice());
-        let partition = item.partition.map(|p| (p.solid, p.face, p.base, &[][..]));
-        for (solid, face, corners, windows) in std::iter::once(original).chain(partition) {
+        let original = (cut.solid, cut.face, cut.base);
+        let partition = item.partition.map(|p| (p.solid, p.face, p.base));
+        for (solid, face, corners) in std::iter::once(original).chain(partition) {
             cuts.extend(solid.sides.iter().map(|side| (side.id, None)));
             let base = corners.map(native::stored_vertex);
-            let discarded = windows
-                .iter()
-                .map(|w| super::discarded_faces(&base, &w.bounds.planes()).collect())
-                .collect();
-            cuts.insert(face.side, Some(Receiver { base, discarded }));
+            let [mins, maxs] = clip::TerrainWindow::base_extents(&base);
+            cuts.insert(
+                face.side,
+                Some(super::Receiver {
+                    base: base.into(),
+                    domain: Bounds { mins, maxs },
+                }),
+            );
         }
     }
     cuts

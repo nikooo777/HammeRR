@@ -223,7 +223,7 @@ impl TerrainWindows<'_> {
         let mut windows = Vec::with_capacity(bounds.len());
         let mut count = 0;
         for &area in bounds {
-            let planes = interior_planes(area, source).collect::<Vec<_>>();
+            let planes = area.interior_planes(source).collect::<Vec<_>>();
             let window = TerrainWindow::checked(mesh, &planes, mode, work)?;
             count += window.count();
             if count > MAX_TERRAIN_PATCHES {
@@ -338,7 +338,7 @@ impl TerrainWindows<'_> {
                 Self::check_bounds(bounds, source, depth, work)?;
                 for &area in bounds {
                     let mut cuts = Vec::new();
-                    for plane in interior_planes(area, source) {
+                    for plane in area.interior_planes(source) {
                         check(plane)?;
                         cuts.push(cutter(plane));
                     }
@@ -368,20 +368,13 @@ impl TerrainWindows<'_> {
                 let mut removed = Vec::new();
                 // Only internal slab planes cut this source. The outermost slabs extend to infinity.
                 outside(domain, windows, &mut |gap| {
-                    removed.push(interior_planes(gap, domain).map(cutter).collect());
+                    removed.push(gap.interior_planes(domain).map(cutter).collect());
                     true
                 });
                 removed
             }
         }
     }
-}
-
-fn interior_planes(area: Bounds, domain: Bounds) -> impl Iterator<Item = Plane> {
-    area.planes()
-        .into_iter()
-        .zip(domain.planes())
-        .filter_map(|(plane, outer)| (plane != outer).then_some(plane))
 }
 
 fn cutter(plane: Plane) -> TerrainCutPlane {

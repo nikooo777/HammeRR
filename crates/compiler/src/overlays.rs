@@ -12,7 +12,7 @@ use crate::{Control, Diagnostic, Report};
 mod water;
 
 pub(super) const MAX_SOURCE_REFERENCES: usize = 65_536;
-const MAX_SPLIT_PROJECTION_WORK: usize = 16_000_000;
+pub(super) const MAX_SPLIT_PROJECTION_WORK: usize = 16_000_000;
 
 struct Receiver {
     id: u32,
@@ -32,19 +32,26 @@ struct Receivers {
 }
 
 impl Receivers {
-    fn resolve(&mut self, entity: u32, side: u32, frame: &Frame) -> Result<Receiver, String> {
+    fn resolve(
+        &mut self,
+        entity: u32,
+        side: u32,
+        frame: &Frame,
+        targets: &mut Vec<Receiver>,
+    ) -> Result<(), String> {
         if self.ordinary.contains(&side) {
-            return Ok(Receiver {
+            targets.push(Receiver {
                 id: side,
                 split_from: None,
             });
+            return Ok(());
         }
         let Some(pieces) = self.split.get(&side) else {
             return Err(format!(
                 "Overlay side {side} is absent, hidden, non-rendering or belongs to an unsupported brush model; choose world, detail or terrain surfaces"
             ));
         };
-        let mut selected = None;
+        let before = targets.len();
         for piece in pieces {
             self.work = self.work.saturating_add(piece.vertices.len());
             if self.work > MAX_SPLIT_PROJECTION_WORK {
@@ -52,23 +59,19 @@ impl Receivers {
                     "Compile region split liquid overlays exceed the projection work limit (entity:{entity}, side:{side})"
                 ));
             }
-            if !frame.covers(&piece.vertices) {
-                continue;
+            if frame.covers(&piece.vertices) {
+                targets.push(Receiver {
+                    id: piece.id,
+                    split_from: Some(side),
+                });
             }
-            if selected.is_some() {
-                return Err(format!(
-                    "Compile region overlay spans separate liquid pieces (entity:{entity}, side:{side}). Include the complete projection in one piece"
-                ));
-            }
-            selected = Some(piece.id);
         }
-        let id = selected.ok_or_else(|| format!(
-            "Compile region overlay misses every retained liquid piece (entity:{entity}, side:{side}). Include the complete projection"
-        ))?;
-        Ok(Receiver {
-            id,
-            split_from: Some(side),
-        })
+        if targets.len() == before {
+            return Err(format!(
+                "Compile region overlay misses every retained liquid piece (entity:{entity}, side:{side}). Include the complete projection"
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -93,33 +96,6 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
-    pub(crate) fn check_liquid_cuts(
-        &self,
-        discarded: &BTreeMap<u32, Vec<Vec<DVec3>>>,
-        control: &Control,
-    ) -> Result<(), String> {
-        for source in self
-            .definitions
-            .iter()
-            .map(|item| &item.source)
-            .chain(self.water.iter().map(|item| &item.source))
-        {
-            control.checkpoint()?;
-            for receiver in &source.sides {
-                if let Some(fragments) = discarded.get(&receiver.id)
-                    && fragments.iter().any(|face| source.frame.covers(face))
-                {
-                    let side = receiver.split_from.unwrap_or(receiver.id);
-                    return Err(format!(
-                        "Compile region liquid cut clips an overlay projection (entity:{}, side:{side}). Include the complete projection",
-                        source.entity
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-
     pub fn membership(&self, source: Option<u32>) -> Arc<[usize]> {
         source
             .and_then(|source| self.membership.get(&source))
@@ -403,11 +379,15 @@ fn lower_projection(
     id: usize,
 ) -> Result<Definition, String> {
     let frame = Frame::new(&projection)?;
-    let sides = projection
-        .sides
-        .iter()
-        .map(|&side| sources.resolve(entity, side, &frame))
-        .collect::<Result<_, _>>()?;
+    let mut sides = Vec::with_capacity(projection.sides.len());
+    for &side in &projection.sides {
+        sources.resolve(entity, side, &frame, &mut sides)?;
+        if sides.len() > MAX_SOURCE_REFERENCES {
+            return Err(format!(
+                "Overlay entity:{entity} exceeds the {MAX_SOURCE_REFERENCES}-reference budget"
+            ));
+        }
+    }
     let normal = DVec3::from_array(projection.basis_normal);
     let u = DVec3::from_array(projection.basis_u);
     let v = DVec3::from_array(projection.basis_v);

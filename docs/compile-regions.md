@@ -78,8 +78,8 @@ Leave a gap between separate cuts on one terrain brush.
   inside the cut on each target face.
 - Boxes can overlap to make an L-shaped pool or a step in the floor.
   Keep open water or slime in each part. All parts of a face keep
-  its cubemap binding. Keep each overlay or water transition on one
-  exposed part of each target face. Two projections can use different parts.
+  its cubemap binding. An overlay or water transition can cross the seam
+  between parts. Keep the full projection on exposed faces.
 
 To build an underwater area, put the ceiling below the surface. Collision
 ends at the ceiling. Fog and buoyancy use the original water level.

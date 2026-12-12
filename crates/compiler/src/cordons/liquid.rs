@@ -80,6 +80,7 @@ pub(crate) struct Cuts<'a> {
     split_centers: BTreeMap<u32, Vec<DVec3>>,
     split_sides: BTreeMap<u32, (u32, DVec3)>,
     blocked_overlays: BTreeSet<u32>,
+    pub(super) receivers: BTreeMap<u32, super::Receiver>,
     removed_materials: BTreeSet<u32>,
     work: usize,
 }
@@ -89,7 +90,6 @@ struct Cut<'a> {
     top: usize,
     generated: Option<Generated>,
     submerged: Option<Face>,
-    discarded: Vec<(usize, Vec<DVec3>)>,
     flags: i32,
     expected: BrushGeometry,
 }
@@ -451,6 +451,17 @@ impl<'a> Cuts<'a> {
                 }
             }
         }
+        let domain = Bounds {
+            mins: geometry.mins,
+            maxs: geometry.maxs,
+        };
+        for face in &geometry.faces {
+            if retained[face.side] {
+                let base = face.vertices.iter().copied().map(stored_vertex).collect();
+                self.receivers
+                    .insert(solid.sides[face.side].id, super::Receiver { base, domain });
+            }
+        }
         self.brushes.insert(solid.id, first);
         self.copies.extend(pieces);
         Ok(())
@@ -583,28 +594,11 @@ impl<'a> Cuts<'a> {
                 ));
             }
         }
-        let mut discarded = Vec::new();
-        for retained in &expected.faces {
-            let Some(face) = geometry.faces.get(retained.side) else {
-                continue;
-            };
-            let points = face
-                .vertices
-                .iter()
-                .copied()
-                .map(stored_vertex)
-                .collect::<Vec<_>>();
-            discarded.extend(
-                super::discarded_faces(&points, &constraints[geometry.faces.len()..])
-                    .map(|fragment| (face.side, fragment)),
-            );
-        }
         Ok(Cut {
             source: solid,
             top: top.side,
             generated: None,
             submerged,
-            discarded,
             flags,
             expected,
         })
@@ -719,17 +713,6 @@ impl<'a> Cuts<'a> {
                 "Compile region lost the stationary water volume on solid:{id}"
             ));
         }
-        let mut discarded = BTreeMap::<u32, Vec<Vec<DVec3>>>::new();
-        for cut in self.brushes.values_mut() {
-            control.checkpoint()?;
-            for (index, fragment) in std::mem::take(&mut cut.discarded) {
-                discarded
-                    .entry(cut.side_id(index))
-                    .or_default()
-                    .push(fragment);
-            }
-        }
-        map.overlays.check_liquid_cuts(&discarded, control)?;
         for brush in &map.brushes {
             control.checkpoint()?;
             let Some(cut) = self.brushes.remove(&brush.id) else {

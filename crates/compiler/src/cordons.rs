@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec3;
 use map_core::{
-    BrushGeometry, Document, EditError, ObjectId, Plane,
+    BrushGeometry, Document, EditError, ObjectId,
     clip::MAX_TERRAIN_SOURCES,
     compile_region::{self, Bounds, MAX_GENERATED_TERRAIN_PATCHES, Scope},
     edit, overlay,
@@ -194,20 +194,35 @@ impl TerrainSideAliases {
     }
 }
 
-fn discarded_faces<'a>(
-    points: &'a [DVec3],
-    planes: &'a [Plane],
-) -> impl Iterator<Item = Vec<DVec3>> + 'a {
-    planes
-        .iter()
-        .filter(move |plane| points.iter().any(|&point| plane.distance_to(point) > 0.0))
-        .map(move |plane| {
-            Plane {
-                normal: -plane.normal,
-                dist: -plane.dist,
+struct Receiver {
+    base: Vec<DVec3>,
+    domain: Bounds,
+}
+
+impl Receiver {
+    fn retains(&self, frame: &Frame, scope: &Scope, work: &mut usize) -> Result<bool, String> {
+        let mut charge = |n| {
+            *work = work.saturating_add(n);
+            *work <= crate::overlays::MAX_SPLIT_PROJECTION_WORK
+        };
+        let kept = scope.visit_gaps(self.domain, |gap| {
+            let mut polygon = self.base.clone();
+            for plane in gap.interior_planes(self.domain) {
+                if !charge(polygon.len()) {
+                    return false;
+                }
+                polygon = plane.clip_behind_exact(&polygon);
+                if polygon.len() < 3 {
+                    return true;
+                }
             }
-            .clip_behind_exact(points)
-        })
+            charge(polygon.len()) && !frame.covers(&polygon)
+        });
+        if !charge(self.base.len()) {
+            return Err("Compile region overlays exceed the projection work limit".into());
+        }
+        Ok(kept && frame.covers(&self.base))
+    }
 }
 
 #[derive(Default)]
@@ -232,11 +247,13 @@ fn check_side_bindings(
     selected: &Selection,
     batches: &[Vec<terrain::BatchCut<'_, '_>>],
     liquids: &liquid::Cuts<'_>,
+    scope: &Scope,
     control: &Control,
 ) -> Result<(), String> {
     let cuts = terrain::affected_sides(batches);
     let originals = vmf.side_ids().collect::<BTreeSet<_>>();
     let mut overlay_references = 0;
+    let mut projection_work = 0;
     for entity in vmf
         .entities
         .iter()
@@ -245,7 +262,7 @@ fn check_side_bindings(
         control.checkpoint()?;
         let classname = entity.classname().unwrap_or("");
         let cubemap = classname.eq_ignore_ascii_case("env_cubemap");
-        let check = |id: u32, projection: Option<&Frame>| {
+        let mut check = |id: u32, projection: Option<&Frame>| {
             let receiver = || format!("{classname} (entity:{}, side:{id})", entity.id);
             if !originals.contains(&id) {
                 return Err(format!(
@@ -253,21 +270,23 @@ fn check_side_bindings(
                     receiver()
                 ));
             }
-            if let Some(target) = cuts.get(&id) {
-                let Some(target) = target else {
+            let target = match cuts.get(&id) {
+                Some(None) => {
                     return Err(format!(
                         "Compile region cannot bind {} to a terrain brush side without displacement",
                         receiver()
                     ));
-                };
-                if let Some(frame) = projection
-                    && !target.retains(frame)
-                {
-                    return Err(format!(
-                        "Compile region terrain cut cannot keep the complete projection for {}. Include all projected terrain",
-                        receiver()
-                    ));
                 }
+                Some(Some(target)) => Some(target),
+                None => liquids.receivers.get(&id),
+            };
+            if let (Some(frame), Some(target)) = (projection, target)
+                && !target.retains(frame, scope, &mut projection_work)?
+            {
+                return Err(format!(
+                    "Compile region cannot keep the complete projection for {}. Include all projected terrain or liquid",
+                    receiver()
+                ));
             }
             if liquids.removes_receiver(id, cubemap) {
                 return Err(format!(
@@ -588,7 +607,14 @@ pub(super) fn prepare_with_material_sources<'a>(
     let terrain_batches =
         terrain::batches(source, &terrain_cuts, &selected.solids, &scope, control)?;
     if !terrain_batches.is_empty() || !liquid_cuts.is_empty() {
-        check_side_bindings(source, &selected, &terrain_batches, &liquid_cuts, control)?;
+        check_side_bindings(
+            source,
+            &selected,
+            &terrain_batches,
+            &liquid_cuts,
+            &scope,
+            control,
+        )?;
     }
     let mut summary = RegionSummary {
         scope,

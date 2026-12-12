@@ -2441,8 +2441,8 @@ Separate boxes can keep parts of joined terrain or a structural pool.
 Boxes can overlap to cut a pool into an L or to step the floor.
 Split terrain and liquid faces keep one cubemap assignment. The original
 face ID stays valid in `get_cubemap_bindings`. Keep the full overlay or
-water transition on each target. It can cross terrain patch edges.
-On a liquid face, keep it on one exposed piece.
+water transition on each target. It can cross seams between terrain
+patches or exposed parts of a pool. A gap in the projection stops the build.
 Keep the ceiling clear of liquid surfaces.
 For [stationary water](water.md#stationary-invisible-water), use `tie_to_entity`
 on one nodraw box. Choose `func_water_analog` or `func_water`. Use

@@ -44,6 +44,10 @@ impl Scope {
         })
     }
 
+    pub fn visit_gaps(&self, domain: Bounds, mut visit: impl FnMut(Bounds) -> bool) -> bool {
+        outside(domain, &self.boxes, &mut visit)
+    }
+
     pub fn boxes(&self) -> &[Bounds] {
         &self.boxes
     }

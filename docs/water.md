@@ -154,7 +154,7 @@ Movement, parenting and rendered surfaces are unsupported.
   A submerged region keeps the original level for fog and buoyancy.
   Use separate or overlapping boxes to cut one pool. Each part needs open
   liquid space. Keep each [overlay or water transition](overlays.md)
-  on one exposed part of each target face.
+  on exposed faces. It can cross a seam but cannot cross a gap.
 - Exposed vertical sides and negative-Z bottoms can generate inward surfaces from their own bottom materials.
 - Sloped liquid tops, sloped inward Water surfaces and detail/model liquids remain unsupported.
 - Water-shader slime, non-neutral opacity, conditional/proxy blocks, missing or different slime below-view materials and mixed WATER/SLIME contents in one brush are unsupported.

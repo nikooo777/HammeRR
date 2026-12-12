@@ -64,6 +64,13 @@ impl Bounds {
         Ok(self)
     }
 
+    pub fn interior_planes(self, domain: Bounds) -> impl Iterator<Item = Plane> {
+        self.planes()
+            .into_iter()
+            .zip(domain.planes())
+            .filter_map(|(plane, outer)| (plane != outer).then_some(plane))
+    }
+
     pub fn contains(self, point: DVec3) -> bool {
         point.is_finite() && point.cmpge(self.mins).all() && point.cmple(self.maxs).all()
     }

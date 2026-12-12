@@ -263,7 +263,7 @@ impl TerrainWindows<'_> {
         work: &mut grid_clip::Work,
     ) -> Result<(), EditError> {
         work.consume(bounds.len().pow(2)).map_err(invalid)?;
-        let mut previous = Vec::with_capacity(bounds.len());
+        let mut previous: Vec<(Bounds, _)> = Vec::with_capacity(bounds.len());
         for &area in bounds {
             if !area.mins.cmplt(area.maxs).all()
                 || area.mins[depth] != source.mins[depth]
@@ -278,15 +278,18 @@ impl TerrainWindows<'_> {
             let stored = neighbors::native_bounds(
                 &[area.mins, area.maxs].map(|p| native::stored_vertex(p).as_vec3()),
             );
-            if previous
-                .iter()
-                .any(|&other| neighbors::native_bounds_touch(other, stored))
-            {
-                return Err(invalid(
-                    "Separated terrain windows need clearance at native precision",
-                ));
+            for &(other, native) in &previous {
+                if area.intersects(other.mins, other.maxs) {
+                    if !area.mins.cmpeq(other.maxs).any() && !area.maxs.cmpeq(other.mins).any() {
+                        return Err(invalid("Terrain windows cannot overlap"));
+                    }
+                } else if neighbors::native_bounds_touch(native, stored) {
+                    return Err(invalid(
+                        "Separated terrain windows need clearance at native precision",
+                    ));
+                }
             }
-            previous.push(stored);
+            previous.push((area, stored));
         }
         Ok(())
     }

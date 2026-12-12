@@ -252,10 +252,8 @@ impl<'a> Cut<'a> {
         let intersections = match scope.boxes() {
             [bounds] => vec![*bounds],
             _ => scope
-                .sheet_intersections(mins, maxs, sheet_axis)
-                .ok_or_else(|| {
-                    unsupported("each connected terrain area must retain a rectangular volume")
-                })?,
+                .volume_intersections(mins, maxs, sheet_axis)
+                .map_err(|error| unsupported(&error.to_string()))?,
         };
 
         let mut steps = Vec::new();

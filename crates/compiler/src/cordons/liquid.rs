@@ -412,7 +412,7 @@ impl<'a> Cuts<'a> {
             ));
         }
         let bounds = scope
-            .liquid_intersections(geometry.mins, geometry.maxs)
+            .volume_intersections(geometry.mins, geometry.maxs, 2)
             .map_err(|error| reject(&error.to_string()))?;
         let split = bounds.len() > 1;
         if split {

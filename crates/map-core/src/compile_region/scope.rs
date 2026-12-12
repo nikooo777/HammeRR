@@ -134,18 +134,24 @@ impl Scope {
         (!pieces.is_empty()).then_some(pieces)
     }
 
-    pub fn liquid_intersections(&self, mins: DVec3, maxs: DVec3) -> Result<Vec<Bounds>, EditError> {
-        if let Some(rectangles) = self.rectangular_intersections(mins, maxs) {
+    pub fn volume_intersections(
+        &self,
+        mins: DVec3,
+        maxs: DVec3,
+        normal_axis: usize,
+    ) -> Result<Vec<Bounds>, EditError> {
+        if let Some(rectangles) = self.sheet_intersections(mins, maxs, normal_axis) {
             return Ok(rectangles);
         }
         let intersections = self
-            .intersections(mins, maxs, 2)
-            .ok_or_else(|| invalid("keep a positive liquid volume"))?;
-        let (mut volumes, contacts): (Vec<_>, Vec<_>) =
-            intersections.into_iter().partition(|b| b.mins.z < b.maxs.z);
+            .intersections(mins, maxs, normal_axis)
+            .ok_or_else(|| invalid("keep a positive brush volume"))?;
+        let (mut volumes, contacts): (Vec<_>, Vec<_>) = intersections
+            .into_iter()
+            .partition(|b| b.mins[normal_axis] < b.maxs[normal_axis]);
         if contacts.iter().any(|&face| !covered(face, &volumes)) {
             return Err(invalid(
-                "a region touches a liquid face without keeping the volume. Move the boundary clear of that face",
+                "a region touches a face without keeping the volume. Move the boundary clear of that face",
             ));
         }
         sort_bounds(&mut volumes);
@@ -159,7 +165,7 @@ impl Scope {
                 true
             }) {
                 return Err(invalid(format!(
-                    "liquid cuts exceed {MAX_FRAGMENTS} fragments. Simplify the active regions"
+                    "volume cuts exceed {MAX_FRAGMENTS} fragments. Simplify the active regions"
                 )));
             }
         }

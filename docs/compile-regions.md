@@ -52,7 +52,7 @@ For one box, clear **Enable region for builds**, preview and apply.
 
 ## Include terrain and liquids
 
-Keep terrain cuts rectangular. Align them across joined terrain.
+Align cuts across joined terrain. Use overlapping boxes for an L-shaped cut.
 
 1. Use structural world brushes for water and opaque slime. Keep the
    ceiling clear of the horizontal surface. Keep all overlay projections
@@ -70,7 +70,9 @@ Keep terrain cuts rectangular. Align them across joined terrain.
 - One boundary can cut an isolated skewed quad if all offsets stay
   parallel to the cut plane.
 
-Leave a gap between separate cuts on one terrain brush.
+The build can keep up to eight rectangles from one terrain brush.
+They can share edges and corners. For a gap, leave enough space for
+the terrain edges to stay separate at BSP precision.
 
 - For terrain, align the cuts across each join. Parts of one face
   share the detail prop count for the retained area and one cubemap.

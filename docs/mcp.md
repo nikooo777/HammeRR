@@ -2437,8 +2437,9 @@ of the brush and grid. On ramps, use a rectangular footprint and
 vertical offsets. One boundary can cut an isolated skewed quad.
 The compiler selects the exact cut and reports the patch count.
 A row can meet several whole neighbors. The cut can remove a complete seam with an omitted neighbor.
-Separate boxes can keep parts of joined terrain or a structural pool.
-Boxes can overlap to cut a pool into an L or to step the floor.
+Overlap boxes to cut terrain or a pool into an L. Each terrain brush can
+keep up to `limits.terrain_rectangles_per_brush` rectangles. Their edges
+and corners can meet. In a pool, you can also step the floor.
 Split terrain and liquid faces keep one cubemap assignment. The original
 face ID stays valid in `get_cubemap_bindings`. Keep the full overlay or
 water transition on each target. It can cross seams between terrain

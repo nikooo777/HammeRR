@@ -7,6 +7,7 @@ use source_formats::{
 use crate::{EditError, Plane, Transaction, clip};
 
 mod scope;
+pub(crate) use scope::outside;
 pub use scope::{MAX_ACTIVE, Scope};
 
 pub const SHELL_THICKNESS: f64 = 16.0;

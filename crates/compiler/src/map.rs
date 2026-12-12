@@ -1,6 +1,6 @@
 //! The VMF converted into compiler brushes, sides and entities.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use glam::DVec3;
 use map_core::Plane;
@@ -241,6 +241,7 @@ pub struct Map<'a> {
     /// Material index of each texdata entry.
     pub texdata: Vec<usize>,
     pub(crate) water_bottom_texinfos: HashMap<usize, usize>,
+    pub(crate) split_liquid_sides: BTreeMap<u32, (u32, DVec3)>,
     pub(crate) water_current: Option<[f32; 3]>,
     pub(crate) water_damping: Option<f32>,
     pub(crate) water_analogs: Vec<crate::water_analog::Carrier>,
@@ -309,6 +310,7 @@ impl<'a> Map<'a> {
             texinfos: TexInfos::default(),
             texdata: Vec::new(),
             water_bottom_texinfos: HashMap::new(),
+            split_liquid_sides: BTreeMap::new(),
             water_current: None,
             water_damping: None,
             water_analogs: Vec::new(),
@@ -499,6 +501,9 @@ impl<'a> Map<'a> {
     ) -> Result<Self, String> {
         control.checkpoint()?;
         let mut map = Self::empty(fs, Requirements::Compile);
+        if let Some(cuts) = options.liquid_cuts {
+            map.split_liquid_sides.clone_from(cuts.split_sides());
+        }
         if let Some(sources) = options.material_sources {
             map.materials = Materials::with_build_sources(fs, Requirements::Compile, sources);
             if options.brush_texture_shadows {

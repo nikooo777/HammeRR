@@ -286,13 +286,24 @@ impl FaceOrigins {
 
     pub(crate) fn add_region(
         &mut self,
-        vmf: &Vmf,
-        region: Option<&crate::RegionSummary>,
-        terrain_side_aliases: &[crate::cordons::TerrainSideAliases],
+        prepared: &crate::cordons::Prepared<'_>,
     ) -> Result<(), String> {
-        let Some(region) = region else {
+        let Some(region) = &prepared.region else {
             return Ok(());
         };
+        let vmf = prepared.vmf.as_ref();
+        let aliases = prepared
+            .terrain_side_aliases
+            .iter()
+            .flat_map(|group| {
+                group
+                    .piece_sides
+                    .iter()
+                    .map(move |&side| (group.original_side, side))
+            })
+            .chain(prepared.liquid_cuts.split_sides().iter().filter_map(
+                |(&side, &(original, _))| (side != original).then_some((original, side)),
+            ));
         let generated = |solid: &&Solid| region.generated_brushes.contains(&solid.id);
         let count = vmf
             .world
@@ -301,10 +312,7 @@ impl FaceOrigins {
             .filter(generated)
             .map(|solid| solid.sides.len())
             .sum::<usize>()
-            + terrain_side_aliases
-                .iter()
-                .map(|aliases| aliases.piece_sides.len())
-                .sum::<usize>();
+            + aliases.clone().count();
         let original_count = self.sources.len();
         if original_count
             .checked_add(count)
@@ -321,28 +329,23 @@ impl FaceOrigins {
         self.sources
             .try_reserve_exact(count)
             .map_err(|_| "Generated region source metadata cannot be allocated")?;
-        for aliases in terrain_side_aliases {
+        for (original_side, expanded_side) in aliases {
             let index = self.sources[..original_count]
-                .binary_search_by_key(&aliases.original_side, |source| source.expanded_side)
+                .binary_search_by_key(&original_side, |source| source.expanded_side)
                 .map_err(|_| {
-                    format!(
-                        "Region terrain lost its authored face source (side:{})",
-                        aliases.original_side
-                    )
+                    format!("Region cut lost its authored face source (side:{original_side})")
                 })?;
             let path_bytes = match &self.sources[index].origin {
                 Origin::Root { .. } => 0,
                 Origin::Instance { file, .. } => file.len(),
-                _ => return Err("Region terrain requires an authored face source".into()),
+                _ => return Err("Region cut requires an authored face source".into()),
             };
-            for &expanded_side in &aliases.piece_sides {
-                self.bytes = budget(self.bytes, path_bytes)?;
-                let origin = self.sources[index].origin.try_clone()?;
-                self.sources.push(Source {
-                    expanded_side,
-                    origin,
-                });
-            }
+            self.bytes = budget(self.bytes, path_bytes)?;
+            let origin = self.sources[index].origin.try_clone()?;
+            self.sources.push(Source {
+                expanded_side,
+                origin,
+            });
         }
         for solid in vmf.world.solids.iter().filter(generated) {
             for side in &solid.sides {

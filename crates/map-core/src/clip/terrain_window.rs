@@ -4,8 +4,9 @@ use super::{
     certify_terrain, check_source_topology, geometry, install, invalid, plane_points, source_error,
     sources, validate_terrain_context,
 };
-use crate::displacement::{flat_clip, grid_clip};
-use crate::{DisplacementMesh, EditError, ObjectId, Plane, Transaction};
+use crate::compile_region::{Bounds, MAX_ACTIVE, outside};
+use crate::displacement::{flat_clip, grid_clip, native, neighbors};
+use crate::{BrushGeometry, DisplacementMesh, EditError, ObjectId, Plane, Transaction};
 use glam::DVec3;
 
 #[derive(Clone, Copy)]
@@ -24,7 +25,7 @@ impl TerrainWindow {
         }
     }
 
-    pub(crate) fn checked(
+    fn checked(
         mesh: &DisplacementMesh,
         planes: &[Plane],
         mode: TerrainMode,
@@ -134,6 +135,118 @@ impl TerrainWindow {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum TerrainWindows<'a> {
+    Single(&'a [Plane]),
+    Separated(&'a [Bounds]),
+}
+
+impl TerrainWindows<'_> {
+    pub(crate) fn checked(
+        self,
+        mesh: &DisplacementMesh,
+        geometry: &BrushGeometry,
+        mode: TerrainMode,
+        work: &mut grid_clip::Work,
+    ) -> Result<Vec<TerrainWindow>, EditError> {
+        let bounds = match self {
+            Self::Single(planes) => {
+                return Ok(vec![TerrainWindow::checked(mesh, planes, mode, work)?]);
+            }
+            Self::Separated(bounds) => bounds,
+        };
+        work.consume(mesh.positions.len() + bounds.len().pow(2))
+            .map_err(invalid)?;
+        let (mut bottom, mut top) = (geometry.mins.z, geometry.maxs.z);
+        for (&point, &base) in mesh.positions.iter().zip(&mesh.base_positions) {
+            if point.x != base.x || point.y != base.y {
+                return Err(invalid(
+                    "Separated terrain windows require vertical offsets",
+                ));
+            }
+            bottom = bottom.min(point.z);
+            top = top.max(point.z);
+        }
+        let mut windows = Vec::with_capacity(bounds.len());
+        let mut previous = Vec::with_capacity(bounds.len());
+        let mut count = 0;
+        for &area in bounds {
+            if !area.mins.cmplt(area.maxs).all()
+                || area.mins.z != bottom
+                || area.maxs.z != top
+                || (0..2).any(|axis| {
+                    area.mins[axis] < geometry.mins[axis] || area.maxs[axis] > geometry.maxs[axis]
+                })
+            {
+                return Err(invalid(
+                    "Separated terrain windows must be lateral intersections keeping the complete brush and grid height",
+                ));
+            }
+            let stored = neighbors::native_bounds(
+                &[area.mins, area.maxs].map(|p| native::stored_vertex(p).as_vec3()),
+            );
+            if previous
+                .iter()
+                .any(|&other| neighbors::native_bounds_touch(other, stored))
+            {
+                return Err(invalid(
+                    "Separated terrain windows need clearance at native precision",
+                ));
+            }
+            previous.push(stored);
+            let window = TerrainWindow::checked(mesh, &area.planes()[..4], mode, work)?;
+            count += window.count();
+            if count > MAX_TERRAIN_PATCHES {
+                return Err(invalid(format!(
+                    "Terrain windows exceed the {MAX_TERRAIN_PATCHES} patch limit"
+                )));
+            }
+            windows.push(window);
+        }
+        Ok(windows)
+    }
+
+    fn removed(self, geometry: &BrushGeometry) -> Vec<Vec<TerrainCutPlane>> {
+        let cutter = |plane| TerrainCutPlane {
+            plane,
+            source: None,
+            support: plane_points(plane),
+        };
+        match self {
+            Self::Single(planes) => planes
+                .iter()
+                .map(|plane| {
+                    vec![cutter(Plane {
+                        normal: -plane.normal,
+                        dist: -plane.dist,
+                    })]
+                })
+                .collect(),
+            Self::Separated(windows) => {
+                let domain = Bounds {
+                    mins: geometry.mins,
+                    maxs: geometry.maxs,
+                };
+                let mut removed = Vec::new();
+                // Only internal slab planes cut this source. The outermost slabs extend to infinity.
+                outside(domain, windows, &mut |gap| {
+                    removed.push(
+                        gap.planes()
+                            .into_iter()
+                            .zip(domain.planes())
+                            .take(4)
+                            .filter(|(plane, boundary)| plane != boundary)
+                            .map(|(plane, _)| cutter(plane))
+                            .collect(),
+                    );
+                    true
+                });
+                removed
+            }
+        }
+    }
+}
+
 pub fn clip_terrain_window(
     tx: &mut Transaction,
     ids: &[ObjectId],
@@ -141,8 +254,41 @@ pub fn clip_terrain_window(
     material: &str,
     options: ClipOptions<'_>,
 ) -> Result<ClipResult, EditError> {
+    clip_windows(tx, ids, TerrainWindows::Single(planes), material, options)
+}
+
+pub fn clip_terrain_windows(
+    tx: &mut Transaction,
+    id: ObjectId,
+    windows: &[Bounds],
+    material: &str,
+    options: ClipOptions<'_>,
+) -> Result<ClipResult, EditError> {
+    if !(2..=MAX_ACTIVE).contains(&windows.len())
+        || !matches!(id, ObjectId::Solid(solid) if native::terrain_source_is_visible(tx.vmf(), solid))
+    {
+        return Err(invalid(format!(
+            "Separated terrain windows require one visible brush and 2 to {MAX_ACTIVE} windows"
+        )));
+    }
+    clip_windows(
+        tx,
+        &[id],
+        TerrainWindows::Separated(windows),
+        material,
+        options,
+    )
+}
+
+fn clip_windows(
+    tx: &mut Transaction,
+    ids: &[ObjectId],
+    windows: TerrainWindows<'_>,
+    material: &str,
+    options: ClipOptions<'_>,
+) -> Result<ClipResult, EditError> {
     if material.trim().is_empty()
-        || !(1..=4).contains(&planes.len())
+        || matches!(windows, TerrainWindows::Single(planes) if !(1..=4).contains(&planes.len()))
         || options.partition_neighbors
         || options.blend_mode != TerrainBlendMode::Exact
     {
@@ -165,19 +311,25 @@ pub fn clip_terrain_window(
     )?;
     let mut budget = TerrainBudget::default();
     let mut plans = Vec::with_capacity(sources.len());
+    let mut removed = Vec::new();
     for source in &sources {
         let solid = source.solid;
         let shape = geometry(solid).map_err(|error| source_error(solid.id, error))?;
         let plan = match options.terrain_mode {
-            TerrainMode::Grid => {
-                grid_clip::plan_window(tx.document(), solid, &shape, planes, material, &mut context)
-                    .map(Into::into)
-            }
+            TerrainMode::Grid => grid_clip::plan_window(
+                tx.document(),
+                solid,
+                &shape,
+                windows,
+                material,
+                &mut context,
+            )
+            .map(Into::into),
             TerrainMode::Cells => flat_clip::cells::plan_window(
                 tx.document(),
                 solid,
                 &shape,
-                planes,
+                windows,
                 flat_clip::PartitionRequest {
                     material,
                     textures: options.textures,
@@ -190,23 +342,11 @@ pub fn clip_terrain_window(
         .map_err(|error| source_error(solid.id, error))?;
         plan.validate_blend(options.blend_mode)?;
         budget.add(tx.document(), options.terrain_context, solid, &plan)?;
+        if plans.is_empty() {
+            removed = windows.removed(&shape);
+        }
         plans.push(plan);
     }
-    // The exterior is the union of the opposite half-spaces.
-    let removed = planes
-        .iter()
-        .map(|plane| {
-            let outside = Plane {
-                normal: -plane.normal,
-                dist: -plane.dist,
-            };
-            vec![TerrainCutPlane {
-                plane: outside,
-                source: None,
-                support: plane_points(outside),
-            }]
-        })
-        .collect::<Vec<_>>();
     let replacements = plans
         .iter()
         .map(|plan| TerrainReplacement {
@@ -233,6 +373,11 @@ pub fn clip_terrain_window(
     }
     let mut cuts = Vec::with_capacity(plans.len());
     for ((source, plan), (neighbors, links, _)) in sources.iter().zip(plans).zip(verified) {
+        if matches!(windows, TerrainWindows::Separated(_)) && (neighbors != 0 || links != 0) {
+            return Err(invalid(
+                "Separated terrain windows require an isolated displacement",
+            ));
+        }
         let mut cut = PlannedCut::terrain(source, plan, false);
         let terrain = cut.terrain.as_mut().unwrap();
         terrain.verified_neighbors = neighbors;

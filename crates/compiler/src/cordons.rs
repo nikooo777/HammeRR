@@ -236,7 +236,7 @@ fn check_side_bindings(
             }
             if liquids.removes_receiver(id, cubemap) {
                 return Err(format!(
-                    "Compile region liquid cut removes a receiver for {}. Include the bound face",
+                    "Compile region liquid cut cannot preserve the binding for {}. Include the complete liquid or disable the region",
                     receiver()
                 ));
             }
@@ -573,6 +573,7 @@ pub(super) fn prepare_with_material_sources<'a>(
             .map_err(|error| error.to_string())?;
     }
     liquid_cuts.apply(&mut document, &mut materials, control)?;
+    selected.solids.extend(liquid_cuts.generated_solids());
     let mut terrain_side_aliases = Vec::with_capacity(terrain_cuts.len());
     for batch in terrain_batches {
         let pieces = terrain::apply(

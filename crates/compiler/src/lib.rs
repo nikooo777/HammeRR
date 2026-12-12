@@ -1307,11 +1307,7 @@ fn build(
         material_sources.as_ref(),
     )?;
     face_origins = face_origins.and_then(|mut origins| {
-        origins.add_region(
-            prepared.vmf.as_ref(),
-            prepared.region.as_ref(),
-            &prepared.terrain_side_aliases,
-        )?;
+        origins.add_region(&prepared)?;
         Ok(origins)
     });
     output.stats.compile_region = prepared.region;

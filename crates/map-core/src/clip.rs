@@ -9,7 +9,8 @@ use crate::surface::FaceId;
 use crate::{BrushGeometry, Document, EditError, ObjectId, Plane, Transaction};
 
 mod terrain_window;
-pub use terrain_window::{TerrainWindow, clip_terrain_window};
+pub(crate) use terrain_window::TerrainWindows;
+pub use terrain_window::{TerrainWindow, clip_terrain_window, clip_terrain_windows};
 
 const PLANE_POINT_SPAN: f64 = 64.0;
 const MAX_COORDINATE: f64 = 65_536.0;

@@ -223,6 +223,16 @@ impl Candidate {
     }
 }
 
+fn liquid_source(map: &Map, brush: &MapBrush) -> String {
+    match horizontal_surface(map, brush)
+        .and_then(|top| top.source_id)
+        .and_then(|id| map.split_liquid_sides.get(&id))
+    {
+        Some((side, _)) => format!("side:{side}"),
+        None => format!("solid:{}", brush.id),
+    }
+}
+
 pub(crate) fn build(
     map: &Map,
     tree: &Tree,
@@ -237,7 +247,7 @@ pub(crate) fn build(
         surfaces: Vec::new(),
     };
     let mut brushes = vec![None; map.brushes.len()];
-    let mut submerged = BTreeSet::new();
+    let mut required_wet = BTreeSet::new();
     let submerged_materials = map
         .brushes
         .iter()
@@ -281,8 +291,12 @@ pub(crate) fn build(
             report.diagnostics.push(Diagnostic::error("Native liquid leaf metadata requires a visible horizontal top face; sloped or enclosed liquid volumes are not supported yet", Some(format!("solid:{}", brush.id)), Some((brush.mins + brush.maxs) * 0.5)));
             continue;
         };
-        if brush.submerged_top.is_some() {
-            submerged.insert(index);
+        if brush.submerged_top.is_some()
+            || top
+                .source_id
+                .is_some_and(|id| map.split_liquid_sides.contains_key(&id))
+        {
+            required_wet.insert(index);
         }
         // A submerged top has no rendered face to carry its reflection alias.
         let material = if submerged_materials.contains(&top.material) {
@@ -327,10 +341,10 @@ pub(crate) fn build(
                 continue;
             };
             if chosen.is_some_and(|prior| !prior.compatible(candidate)) {
-                report.diagnostics.push(Diagnostic::error("Overlapping liquid brushes with different surfaces or materials are not supported yet; split them into non-overlapping volumes", Some(format!("solid:{}", map.brushes[brush].id)), Some(node.volume.bounds().0)));
+                report.diagnostics.push(Diagnostic::error("Overlapping liquid brushes with different surfaces or materials are not supported yet; split them into non-overlapping volumes", Some(liquid_source(map, &map.brushes[brush])), Some(node.volume.bounds().0)));
                 break;
             }
-            submerged.remove(&brush);
+            required_wet.remove(&brush);
             chosen = Some(match chosen {
                 Some(prior) => Candidate {
                     bottom: prior.bottom.min(candidate.bottom),
@@ -349,10 +363,12 @@ pub(crate) fn build(
     if report.has_errors() {
         return Ok(water);
     }
-    if let Some(&index) = submerged.first() {
+    if let Some(&index) = required_wet.first() {
+        let brush = &map.brushes[index];
         return Err(format!(
-            "Compile region submerged liquid has no open wet leaf (solid:{}). Include more of the liquid and a point entity in open space",
-            map.brushes[index].id
+            "Compile region liquid piece at {} has no open wet leaf ({}). Include more of the liquid and a point entity in open space",
+            (brush.mins + brush.maxs) * 0.5,
+            liquid_source(map, brush)
         ));
     }
     let mut edges = vec![Vec::new(); tree.nodes.len()];

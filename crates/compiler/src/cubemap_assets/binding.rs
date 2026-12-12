@@ -114,12 +114,14 @@ pub(crate) struct PrepareOptions<'a> {
     pub sources: &'a BuildMaterialSources,
 }
 
+#[derive(Clone, Copy, PartialEq)]
 struct Side {
     id: u32,
     entity: usize,
     texinfo: usize,
     local_center: DVec3,
-    normal: DVec3,
+    plane: crate::planes::Plane,
+    split_liquid: bool,
 }
 
 pub(crate) fn capture_preflight(vmf: &Vmf) -> Result<(), String> {
@@ -262,20 +264,18 @@ pub(crate) fn prepare<'a>(
                     "side:{id}: cubemap assignment needs a finite source winding"
                 ));
             }
-            let local_center = winding.0.iter().copied().sum::<DVec3>() / winding.0.len() as f64;
-            let normal = map.planes.get(side.plane).normal;
-            if sides
-                .insert(
-                    id,
-                    Side {
-                        id,
-                        entity: brush.entity,
-                        texinfo: side.texinfo,
-                        local_center,
-                        normal,
-                    },
-                )
-                .is_some()
+            let split = map.split_liquid_sides.get(&id);
+            let (id, local_center) = split.copied().unwrap_or_else(|| (id, winding.center()));
+            let source = Side {
+                id,
+                entity: brush.entity,
+                texinfo: side.texinfo,
+                local_center,
+                plane: *map.planes.get(side.plane),
+                split_liquid: split.is_some(),
+            };
+            if let Some(previous) = sides.insert(id, source)
+                && (!source.split_liquid || previous != source)
             {
                 return Err(format!("side:{id}: cubemap source provenance is ambiguous"));
             }
@@ -292,7 +292,8 @@ pub(crate) fn prepare<'a>(
                     entity: 0,
                     texinfo: terrain.texinfo,
                     local_center: center,
-                    normal: map.planes.get(terrain.plane).normal,
+                    plane: *map.planes.get(terrain.plane),
+                    split_liquid: false,
                 },
             )
             .is_some()
@@ -358,7 +359,8 @@ pub(crate) fn prepare<'a>(
     for side in sides.values() {
         control.checkpoint()?;
         let center = side.local_center + map.entities[side.entity].origin.unwrap_or(DVec3::ZERO);
-        if !center.is_finite() || !side.normal.is_finite() {
+        let normal = side.plane.normal;
+        if !center.is_finite() || !normal.is_finite() {
             return Err(format!(
                 "side:{}: nonfinite cubemap source geometry",
                 side.id
@@ -375,7 +377,7 @@ pub(crate) fn prepare<'a>(
             sample
         } else {
             let (center, normal) = if side.entity == 0 {
-                (center, side.normal)
+                (center, normal)
             } else {
                 let pose = if let Some(pose) = model_poses.get(&side.entity) {
                     *pose
@@ -390,9 +392,9 @@ pub(crate) fn prepare<'a>(
                 };
                 if pose.rotation.is_some() {
                     consume_pose_work(control, &mut pose_work, 2)?;
-                    (pose.point(side.local_center), pose.normal(side.normal))
+                    (pose.point(side.local_center), pose.normal(normal))
                 } else {
-                    (center, side.normal)
+                    (center, normal)
                 }
             };
             if !center.is_finite() || !normal.is_finite() {
@@ -443,8 +445,15 @@ pub(crate) fn prepare<'a>(
     }
     for brush in &mut map.brushes {
         for side in brush.sides.iter_mut().chain(&mut brush.submerged_top) {
-            if let Some(texinfo) = side.source_id.and_then(|id| replacements.get(&id)) {
-                side.texinfo = *texinfo;
+            let Some(id) = side.source_id else {
+                continue;
+            };
+            let id = map
+                .split_liquid_sides
+                .get(&id)
+                .map_or(id, |&(source, _)| source);
+            if let Some(&texinfo) = replacements.get(&id) {
+                side.texinfo = texinfo;
             }
         }
     }

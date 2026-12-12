@@ -850,23 +850,25 @@ pub(crate) fn plan_window(
     document: &Document,
     solid: &Solid,
     geometry: &BrushGeometry,
-    planes: &[Plane],
+    windows: crate::clip::TerrainWindows<'_>,
     material: &str,
     context: &mut Context<'_>,
 ) -> Result<Plan, EditError> {
     let source = prepare(document, solid, geometry, context)?;
-    let window = crate::clip::TerrainWindow::checked(
+    let windows = windows.checked(
         &source.mesh,
-        planes,
+        geometry,
         crate::clip::TerrainMode::Grid,
         &mut context.work,
     )?;
-    let children = window
-        .origins()
-        .map(|(row, column)| Child {
-            row,
-            column,
-            power: window.power(),
+    let children = windows
+        .into_iter()
+        .flat_map(|window| {
+            window.origins().map(move |(row, column)| Child {
+                row,
+                column,
+                power: window.power(),
+            })
         })
         .collect();
     source.materialize(children, material, Operation::Cut, &mut context.work)

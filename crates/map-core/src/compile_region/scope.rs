@@ -78,21 +78,42 @@ impl Scope {
     }
 
     pub fn rectangular_intersection(&self, mins: DVec3, maxs: DVec3) -> Option<Bounds> {
+        match self.rectangular_intersections(mins, maxs)?.as_slice() {
+            [piece] => Some(*piece),
+            _ => None,
+        }
+    }
+
+    pub fn rectangular_intersections(&self, mins: DVec3, maxs: DVec3) -> Option<Vec<Bounds>> {
         if !mins.is_finite() || !maxs.is_finite() || !mins.cmplt(maxs).all() {
             return None;
         }
-        let clipped = self
-            .boxes
-            .iter()
-            .filter_map(|bounds| {
-                let mins = mins.max(bounds.mins);
-                let maxs = maxs.min(bounds.maxs);
-                // A horizontal contact can select a terrain sheet or liquid top.
-                (mins.x < maxs.x && mins.y < maxs.y && mins.z <= maxs.z)
-                    .then_some(Bounds { mins, maxs })
-            })
-            .reduce(enclose)?;
-        (clipped.mins.z < clipped.maxs.z && covered(clipped, &self.boxes)).then_some(clipped)
+        let mut pieces = Vec::<Bounds>::new();
+        for bounds in &self.boxes {
+            let mins = mins.max(bounds.mins);
+            let maxs = maxs.min(bounds.maxs);
+            // A horizontal contact can select a terrain sheet or liquid top.
+            if mins.x >= maxs.x || mins.y >= maxs.y || mins.z > maxs.z {
+                continue;
+            }
+            let mut piece = Bounds { mins, maxs };
+            while let Some(index) = pieces
+                .iter()
+                .position(|other| other.intersects(piece.mins, piece.maxs))
+            {
+                piece = enclose(piece, pieces.swap_remove(index));
+            }
+            pieces.push(piece);
+        }
+        if pieces.is_empty()
+            || pieces
+                .iter()
+                .any(|piece| piece.mins.z == piece.maxs.z || !covered(*piece, &self.boxes))
+        {
+            return None;
+        }
+        sort_bounds(&mut pieces);
+        Some(pieces)
     }
 }
 
@@ -113,7 +134,11 @@ fn covered(query: Bounds, boxes: &[Bounds]) -> bool {
 
 // Peel off slabs at each cutter face. Only a degenerate query axis needs
 // inclusive overlap, since a face contact cannot cover a positive interval.
-fn outside(mut part: Bounds, cutters: &[Bounds], visit: &mut impl FnMut(Bounds) -> bool) -> bool {
+pub(crate) fn outside(
+    mut part: Bounds,
+    cutters: &[Bounds],
+    visit: &mut impl FnMut(Bounds) -> bool,
+) -> bool {
     let Some((index, cut)) = cutters.iter().enumerate().find(|(_, cut)| {
         (0..3).all(|axis| {
             if part.mins[axis] == part.maxs[axis] {
@@ -147,12 +172,16 @@ fn outside(mut part: Bounds, cutters: &[Bounds], visit: &mut impl FnMut(Bounds) 
     true
 }
 
-fn union_shell(boxes: &[Bounds]) -> Result<Vec<Bounds>, EditError> {
-    let mut cutters = boxes.to_vec();
-    cutters.sort_unstable_by(|a, b| {
+fn sort_bounds(boxes: &mut [Bounds]) {
+    boxes.sort_unstable_by(|a, b| {
         let key = |bounds: &Bounds| (bounds.mins.to_array(), (-bounds.maxs).to_array());
         key(a).partial_cmp(&key(b)).unwrap()
     });
+}
+
+fn union_shell(boxes: &[Bounds]) -> Result<Vec<Bounds>, EditError> {
+    let mut cutters = boxes.to_vec();
+    sort_bounds(&mut cutters);
     let mut shell = Vec::new();
     let margin = DVec3::splat(SHELL_THICKNESS);
     for index in 0..cutters.len() {

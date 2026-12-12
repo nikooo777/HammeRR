@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec3;
 use map_core::{
-    BrushGeometry, Document, EditError, Face, Plane,
+    BrushGeometry, Document, EditError, Face, Plane, Transaction,
     compile_region::{self, Bounds, Scope},
 };
 use source_formats::{
@@ -77,17 +77,27 @@ pub(super) fn check_analog(
 #[derive(Default)]
 pub(crate) struct Cuts<'a> {
     brushes: BTreeMap<u32, Cut<'a>>,
-    removed: BTreeMap<u32, u32>,
+    copies: Vec<Cut<'a>>,
+    split_centers: BTreeMap<u32, Vec<DVec3>>,
+    split_sides: BTreeMap<u32, (u32, DVec3)>,
+    blocked_overlays: BTreeSet<u32>,
+    removed_materials: BTreeSet<u32>,
     discarded: BTreeMap<u32, Vec<Vec<DVec3>>>,
     work: usize,
 }
 
 struct Cut<'a> {
     source: &'a Solid,
-    top: u32,
+    top: usize,
+    generated: Option<Generated>,
     submerged: Option<Face>,
     flags: i32,
     expected: BrushGeometry,
+}
+
+struct Generated {
+    sides: Vec<u32>,
+    submerged_top: Option<Box<Side>>,
 }
 
 fn has_headroom(scope: &Scope, bounds: Bounds) -> bool {
@@ -164,13 +174,55 @@ fn valid_horizontal(face: &Face, limits: &[Plane]) -> bool {
 }
 
 impl Cut<'_> {
+    fn side_id(&self, index: usize) -> u32 {
+        match &self.generated {
+            Some(copy) => copy.sides[index],
+            None => self.source.sides[index].id,
+        }
+    }
+
+    fn trim(&self, tx: &mut Transaction<'_>, id: u32) -> Result<(), EditError> {
+        let caps = self
+            .expected
+            .faces
+            .iter()
+            .filter(|face| face.side >= self.source.sides.len())
+            .map(|face| face.plane);
+        compile_region::trim_world_brush(tx, id, caps, CAP_MATERIAL)
+            .map_err(|error| EditError::Invalid(unsupported(self.source.id, &error.to_string())))
+    }
+
+    fn add_copy(&self, tx: &mut Transaction<'_>) -> Result<(u32, Generated), EditError> {
+        let mut copy = self.source.clone();
+        let id = tx.new_object_id()?;
+        copy.id = id;
+        let mut sides = Vec::with_capacity(copy.sides.len());
+        for side in &mut copy.sides {
+            side.id = tx.new_side_id()?;
+            sides.push(side.id);
+        }
+        let submerged_top = self
+            .submerged
+            .as_ref()
+            .map(|face| Box::new(copy.sides[face.side].clone()));
+        tx.add_solid(copy)?;
+        self.trim(tx, id)?;
+        Ok((
+            id,
+            Generated {
+                sides,
+                submerged_top,
+            },
+        ))
+    }
+
     fn submerged_contents(&self, map: &Map, brush: &MapBrush) -> Result<i32, String> {
         let (face, top) = match (&self.submerged, &brush.submerged_top) {
             (None, None) => return Ok(0),
             (Some(face), Some(top)) => (face, top),
             _ => {
                 return Err(unsupported(
-                    brush.id,
+                    self.source.id,
                     "the submerged liquid surface metadata changed",
                 ));
             }
@@ -180,7 +232,7 @@ impl Cut<'_> {
         let material = map.materials.get(top.material);
         let texinfo = &map.texinfos.infos[top.texinfo];
         let projection = native_side_projections(original, DVec3::ZERO)?;
-        if top.source_id != Some(original.id)
+        if top.source_id != Some(self.side_id(face.side))
             || top.bevel
             || !top.visible
             || plane.normal != face.plane.normal
@@ -194,7 +246,7 @@ impl Cut<'_> {
             || [texinfo.texture_vecs, texinfo.lightmap_vecs] != projection
         {
             return Err(unsupported(
-                brush.id,
+                self.source.id,
                 "the original liquid height, footprint or texture projection changed during conversion",
             ));
         }
@@ -208,19 +260,31 @@ impl<'a> Cuts<'a> {
     }
 
     pub(super) fn removes_receiver(&self, side: u32, cubemap: bool) -> bool {
-        let Some(&solid) = self.removed.get(&side) else {
-            return false;
-        };
-        !cubemap
-            || self
-                .submerged_top(solid)
-                .is_none_or(|(top, _)| top.id != side)
+        if cubemap {
+            self.removed_materials.contains(&side)
+        } else {
+            self.blocked_overlays.contains(&side)
+        }
+    }
+
+    pub(super) fn generated_solids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.brushes
+            .iter()
+            .filter_map(|(&id, cut)| cut.generated.is_some().then_some(id))
+    }
+
+    pub(crate) fn split_sides(&self) -> &BTreeMap<u32, (u32, DVec3)> {
+        &self.split_sides
     }
 
     pub(crate) fn submerged_top(&self, solid: u32) -> Option<(&Side, &Face)> {
         let cut = self.brushes.get(&solid)?;
         let face = cut.submerged.as_ref()?;
-        Some((&cut.source.sides[face.side], face))
+        let side = match &cut.generated {
+            Some(copy) => copy.submerged_top.as_deref()?,
+            None => &cut.source.sides[face.side],
+        };
+        Some((side, face))
     }
 
     pub(super) fn prepare(
@@ -274,10 +338,62 @@ impl<'a> Cuts<'a> {
             ));
         }
         let bounds = scope
-            .rectangular_intersection(geometry.mins, geometry.maxs)
+            .rectangular_intersections(geometry.mins, geometry.maxs)
             .ok_or_else(|| {
-                reject("the selected regions must intersect the liquid bounds in one rectangular volume")
+                reject("each connected intersection with the liquid bounds must be a rectangular volume")
             })?;
+        let split = bounds.len() > 1;
+        if split {
+            self.work = self
+                .work
+                .saturating_add(geometry.faces.len().pow(2) * bounds.len());
+            if self.work > MAX_CLIP_WORK {
+                return Err(reject("liquid cuts exceed the region geometry work limit"));
+            }
+            let mut centers = vec![DVec3::ZERO; solid.sides.len()];
+            for face in &geometry.faces {
+                centers[face.side] =
+                    face.vertices.iter().sum::<DVec3>() / face.vertices.len() as f64;
+            }
+            self.split_centers.insert(solid.id, centers);
+        }
+        let mut pieces = Vec::with_capacity(bounds.len());
+        let mut retained = vec![false; solid.sides.len()];
+        for bounds in bounds {
+            control.checkpoint()?;
+            let cut =
+                self.prepare_piece(solid, (scope, geometry), bounds, flags, materials, control)?;
+            for face in &cut.expected.faces {
+                if let Some(kept) = retained.get_mut(face.side) {
+                    *kept = true;
+                }
+            }
+            pieces.push(cut);
+        }
+        let first = pieces.remove(0);
+        for (index, side) in solid.sides.iter().enumerate() {
+            if split || !retained[index] {
+                self.blocked_overlays.insert(side.id);
+            }
+            if !retained[index] && index != first.top {
+                self.removed_materials.insert(side.id);
+            }
+        }
+        self.brushes.insert(solid.id, first);
+        self.copies.extend(pieces);
+        Ok(())
+    }
+
+    fn prepare_piece(
+        &mut self,
+        solid: &'a Solid,
+        (scope, geometry): (&Scope, &BrushGeometry),
+        bounds: Bounds,
+        flags: i32,
+        materials: &mut Materials<'_>,
+        control: &Control,
+    ) -> Result<Cut<'a>, String> {
+        let reject = |reason: &str| unsupported(solid.id, reason);
         let surface = geometry.maxs.z;
         let submerged = surface - bounds.maxs.z > ON_EPSILON;
         let top = geometry
@@ -389,22 +505,29 @@ impl<'a> Cuts<'a> {
                 ));
             }
         }
+        if !self.split_centers.contains_key(&solid.id) {
+            self.record_discarded(solid, geometry, &constraints[geometry.faces.len()..]);
+        }
+        Ok(Cut {
+            source: solid,
+            top: top.side,
+            generated: None,
+            submerged,
+            flags,
+            expected,
+        })
+    }
+
+    fn record_discarded(&mut self, solid: &Solid, geometry: &BrushGeometry, planes: &[Plane]) {
         for face in &geometry.faces {
             let side = solid.sides[face.side].id;
-            if !expected
-                .faces
-                .iter()
-                .any(|retained| retained.side == face.side)
-            {
-                self.removed.insert(side, solid.id);
-            }
             let points = face
                 .vertices
                 .iter()
                 .copied()
                 .map(stored_vertex)
                 .collect::<Vec<_>>();
-            for plane in &constraints[geometry.faces.len()..] {
+            for plane in planes {
                 if points.iter().any(|&point| plane.distance_to(point) > 0.0) {
                     let outside = Plane {
                         normal: -plane.normal,
@@ -417,21 +540,10 @@ impl<'a> Cuts<'a> {
                 }
             }
         }
-        self.brushes.insert(
-            solid.id,
-            Cut {
-                source: solid,
-                top: solid.sides[top.side].id,
-                submerged,
-                flags,
-                expected,
-            },
-        );
-        Ok(())
     }
 
     pub(super) fn apply(
-        &self,
+        &mut self,
         document: &mut Document,
         materials: &mut Materials<'_>,
         control: &Control,
@@ -451,31 +563,58 @@ impl<'a> Cuts<'a> {
                 "Compile region liquid cuts require a mounted {CAP_MATERIAL} with ordinary solid nodraw semantics"
             ));
         }
-        let lookups = document
-            .vmf()
-            .object_ids()
-            .count()
-            .saturating_mul(self.brushes.len());
+        let copies = self.copies.len();
+        let pieces = self.brushes.len() + copies;
+        let objects = document.vmf().object_ids().count().saturating_add(copies);
+        let mut lookups = objects.saturating_mul(pieces);
+        if copies != 0 {
+            let copied_sides = self
+                .copies
+                .iter()
+                .map(|cut| cut.source.sides.len())
+                .sum::<usize>();
+            let sides = document
+                .vmf()
+                .side_ids()
+                .count()
+                .saturating_add(copied_sides)
+                .saturating_add(6 * pieces);
+            lookups = lookups.saturating_add(copies.saturating_mul(objects.saturating_add(sides)));
+        }
         if self.work.saturating_add(lookups) > MAX_CLIP_WORK {
             return Err("Compile region liquid cuts exceed the brush lookup budget. Include more complete volumes or disable the region".into());
         }
-        document
+        let generated = document
             .edit("compile region liquids", |tx| {
                 for cut in self.brushes.values() {
                     control.checkpoint().map_err(EditError::Invalid)?;
-                    let id = cut.source.id;
-                    let caps = cut
-                        .expected
-                        .faces
-                        .iter()
-                        .filter(|face| face.side >= cut.source.sides.len())
-                        .map(|face| face.plane);
-                    compile_region::trim_world_brush(tx, id, caps, CAP_MATERIAL)
-                        .map_err(|error| EditError::Invalid(unsupported(id, &error.to_string())))?;
+                    cut.trim(tx, cut.source.id)?;
                 }
-                Ok(())
+                let mut generated = Vec::with_capacity(copies);
+                for cut in &self.copies {
+                    control.checkpoint().map_err(EditError::Invalid)?;
+                    generated.push(cut.add_copy(tx)?);
+                }
+                Ok(generated)
             })
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        for (mut cut, (id, ids)) in self.copies.drain(..).zip(generated) {
+            cut.generated = Some(ids);
+            self.brushes.insert(id, cut);
+        }
+        for cut in self.brushes.values() {
+            let Some(centers) = self.split_centers.get(&cut.source.id) else {
+                continue;
+            };
+            control.checkpoint()?;
+            for face in cut.expected.faces.iter().chain(&cut.submerged) {
+                if let Some(side) = cut.source.sides.get(face.side) {
+                    let id = cut.side_id(face.side);
+                    self.split_sides.insert(id, (side.id, centers[face.side]));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn validate(
@@ -493,9 +632,9 @@ impl<'a> Cuts<'a> {
             let Some(cut) = self.brushes.remove(&brush.id) else {
                 continue;
             };
-            let reject = |reason| unsupported(brush.id, reason);
+            let reject = |reason| unsupported(cut.source.id, reason);
             if water::horizontal_surface(map, brush).and_then(|side| side.source_id)
-                != Some(cut.top)
+                != Some(cut.side_id(cut.top))
             {
                 return Err(reject(
                     "the original visible horizontal liquid face did not survive",
@@ -513,7 +652,7 @@ impl<'a> Cuts<'a> {
                 let authored = cut.source.sides.get(face.side);
                 if plane.normal != face.plane.normal
                     || plane.dist != face.plane.dist
-                    || authored.is_some_and(|original| Some(original.id) != side.source_id)
+                    || (authored.is_some() && Some(cut.side_id(face.side)) != side.source_id)
                     || (authored.is_none()
                         && (side.visible || material.surface & surf::NODRAW == 0))
                 {
@@ -536,25 +675,29 @@ impl<'a> Cuts<'a> {
             {
                 return Err(reject("a nodraw cap would change the brush contents"));
             }
+            let source_top = cut.source.sides[cut.top].id;
             let message = if let Some(top) = cut.submerged {
                 format!(
                     "Compile region clipped the submerged liquid at Z {} and retained the original surface height at Z {} (side:{})",
-                    brush.maxs.z, top.plane.dist, cut.top
+                    brush.maxs.z, top.plane.dist, source_top
                 )
             } else {
                 format!(
                     "Compile region trimmed the liquid and retained its horizontal surface (side:{})",
-                    cut.top
+                    source_top
                 )
             };
             report.diagnostics.push(Diagnostic::info(
                 message,
-                Some(format!("solid:{}", brush.id)),
+                Some(format!("solid:{}", cut.source.id)),
                 Some(cut.expected.center()),
             ));
         }
-        if let Some((&id, _)) = self.brushes.first_key_value() {
-            return Err(unsupported(id, "the clipped brush did not compile"));
+        if let Some((_, cut)) = self.brushes.first_key_value() {
+            return Err(unsupported(
+                cut.source.id,
+                "the clipped brush did not compile",
+            ));
         }
         Ok(())
     }

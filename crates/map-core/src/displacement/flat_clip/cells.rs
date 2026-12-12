@@ -249,20 +249,24 @@ pub(crate) fn plan_window(
     document: &Document,
     solid: &Solid,
     geometry: &BrushGeometry,
-    planes: &[Plane],
+    windows: crate::clip::TerrainWindows<'_>,
     request: PartitionRequest<'_>,
     context: &mut Context<'_>,
 ) -> Result<TerrainPlan, EditError> {
     let source = admit_source(document, solid, geometry, &mut context.work)?;
     let sheet = cell_sheet(&source, &mut context.work)?;
-    let window =
-        TerrainWindow::checked(&source.mesh, planes, TerrainMode::Cells, &mut context.work)?;
+    let windows = windows.checked(
+        &source.mesh,
+        geometry,
+        TerrainMode::Cells,
+        &mut context.work,
+    )?;
     materialize(
         solid,
         &source,
         &sheet,
         None,
-        Layout::Cells(window),
+        Layout::Cells(windows),
         request,
         &mut context.work,
     )
@@ -367,14 +371,14 @@ pub(crate) fn partition(
 
 enum Layout {
     Native(Vec<Window>),
-    Cells(TerrainWindow),
+    Cells(Vec<TerrainWindow>),
 }
 
 impl Layout {
     fn for_source(windows: Option<Vec<Window>>, source: &Admitted<'_>) -> Self {
         match windows {
             Some(windows) => Self::Native(windows),
-            None => Self::Cells(TerrainWindow::all_cells(source.mesh.size)),
+            None => Self::Cells(vec![TerrainWindow::all_cells(source.mesh.size)]),
         }
     }
 }
@@ -393,14 +397,16 @@ fn materialize(
     let native_windows = matches!(windows, Layout::Native(_));
     let layout = match windows {
         Layout::Native(windows) => windows,
-        Layout::Cells(area) => area
-            .origins()
-            .map(|(row, column)| Window {
-                row,
-                column,
-                row_cells: area.stride,
-                column_cells: area.stride,
-                output_power: super::POWER,
+        Layout::Cells(areas) => areas
+            .into_iter()
+            .flat_map(|area| {
+                area.origins().map(move |(row, column)| Window {
+                    row,
+                    column,
+                    row_cells: area.stride,
+                    column_cells: area.stride,
+                    output_power: super::POWER,
+                })
             })
             .collect(),
     }

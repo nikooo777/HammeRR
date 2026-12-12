@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::{DVec3, Vec3};
 use map_core::{
@@ -10,7 +10,6 @@ use map_core::{
 };
 use source_formats::{
     bsp,
-    keyvalues::Node,
     vmf::{DispInfo, Entity, Solid, Vmf},
 };
 
@@ -71,6 +70,10 @@ enum Layout {
         power_three: usize,
     },
     Cells(usize),
+    Window {
+        area: clip::TerrainWindow,
+        prefer_flat: bool,
+    },
     Flat,
 }
 
@@ -100,6 +103,7 @@ impl Layout {
 
     fn mode(self) -> TerrainMode {
         match self {
+            Self::Window { area, .. } => area.mode(),
             Self::Grid { .. } => TerrainMode::Grid,
             Self::Cells(_) => TerrainMode::Cells,
             Self::Flat => TerrainMode::Flat,
@@ -112,6 +116,8 @@ impl Layout {
                 power_two,
                 power_three,
             } => (power_two, power_three),
+            Self::Window { area, .. } if area.power() == 3 => (0, area.count()),
+            Self::Window { area, .. } => (area.count(), 0),
             Self::Cells(count) => (count, 0),
             Self::Flat => (1, 0),
         }
@@ -134,7 +140,7 @@ impl<'a> Cut<'a> {
         geometry: &BrushGeometry,
         [mins, maxs]: [DVec3; 2],
         bounds: Bounds,
-        has_expanded_instances: bool,
+        materials: &mut Materials<'_>,
         control: &Control,
     ) -> Result<Self, String> {
         let unsupported = |reason: &str| {
@@ -144,12 +150,6 @@ impl<'a> Cut<'a> {
             )
         };
         control.checkpoint()?;
-        if has_expanded_instances {
-            return Err(unsupported(
-                "a cut requires a map without expanded instances",
-            ));
-        }
-
         let mut faces = geometry.faces.iter().filter_map(|face| {
             let side = &solid.sides[face.side];
             side.displacement.as_ref().map(|info| (face, side.id, info))
@@ -223,11 +223,12 @@ impl<'a> Cut<'a> {
                 bounds: current,
             });
         }
-        let layout = match steps.as_slice() {
+        let mut layout = match steps.as_slice() {
             [] => return Err(unsupported("a cut requires a crossing side boundary")),
             [step] => {
-                let axis = usize::from(step.plane.normal.x == 0.0);
-                let sign = step.plane.normal[axis];
+                let plane = step.plane;
+                let axis = usize::from(plane.normal.x == 0.0);
+                let sign = plane.normal[axis];
                 let cells = mesh.size - 1;
                 let width = (base_max[axis] - base_min[axis]) / cells as f64;
                 let edge = if sign < 0.0 {
@@ -235,15 +236,25 @@ impl<'a> Cut<'a> {
                 } else {
                     base_min[axis]
                 };
-                match (1..cells)
-                    .find(|&count| step.plane.dist == sign * edge + count as f64 * width)
-                {
+                match (1..cells).find(|&count| plane.dist == sign * edge + count as f64 * width) {
                     Some(retained) => Layout::band(info.power, retained),
                     None => Layout::Flat,
                 }
             }
             _ => Layout::Flat,
         };
+        if matches!(layout, Layout::Flat) {
+            let planes = steps.iter().map(|step| step.plane).collect::<Vec<_>>();
+            if let Some(area) = clip::TerrainWindow::from_planes(&mesh, &planes) {
+                let material = materials.load(&solid.sides[face.side].material)?;
+                let prefer_flat = area
+                    .prefers_flat(&mesh, info, materials.get(material).surface_prop2.is_some())
+                    .map_err(|error| unsupported(&error.to_string()))?;
+                if steps.len() > 1 || !prefer_flat {
+                    layout = Layout::Window { area, prefer_flat };
+                }
+            }
+        }
         Ok(Self {
             solid,
             face: FaceId {
@@ -259,10 +270,19 @@ impl<'a> Cut<'a> {
     }
 
     fn shares_cut_edge(&self, other: &Self) -> bool {
-        let ([step], [other_step]) = (self.steps.as_slice(), other.steps.as_slice()) else {
-            return false;
-        };
-        if step.plane != other_step.plane
+        let cut_axis = usize::from(self.steps[0].plane.normal.x == 0.0);
+        if !self
+            .steps
+            .iter()
+            .map(|step| step.plane)
+            .eq(other.steps.iter().map(|step| step.plane))
+            || self
+                .steps
+                .iter()
+                .any(|step| step.plane.normal[cut_axis] == 0.0)
+            || (self.steps.len() > 1 && !matches!(self.layout, Layout::Window { .. }))
+            || matches!(self.layout, Layout::Window { .. })
+                != matches!(other.layout, Layout::Window { .. })
             || self.layout.mode() != other.layout.mode()
             || (self.layout.mode() == TerrainMode::Cells && self.source_power != other.source_power)
             || !horizontal_integral(self.base_extents)
@@ -270,7 +290,6 @@ impl<'a> Cut<'a> {
         {
             return false;
         }
-        let cut_axis = usize::from(step.plane.normal.x == 0.0);
         let across = 1 - cut_axis;
         let [min, max] = self.base_extents;
         let [other_min, other_max] = other.base_extents;
@@ -284,7 +303,9 @@ impl<'a> Cut<'a> {
         let [step] = self.steps.as_slice() else {
             return false;
         };
+        let plane = step.plane;
         let compatible = match self.layout {
+            Layout::Window { .. } => false,
             Layout::Flat => (2..=4).contains(&info.power),
             Layout::Grid { .. } => (3..=4).contains(&info.power),
             Layout::Cells(_) => info.power == self.source_power && info.power <= 3,
@@ -297,77 +318,17 @@ impl<'a> Cut<'a> {
         else {
             return false;
         };
-        let axis = usize::from(step.plane.normal.x == 0.0);
+        let axis = usize::from(plane.normal.x == 0.0);
         let tangent = 1 - axis;
         let [min, max] = self.base_extents;
         min.z == other_min.z
             && min[tangent] == other_min[tangent]
             && max[tangent] == other_max[tangent]
-            && if step.plane.normal[axis] < 0.0 {
+            && if plane.normal[axis] < 0.0 {
                 max[axis] == other_min[axis]
             } else {
                 min[axis] == other_max[axis]
             }
-    }
-
-    pub(super) fn diagnostic(&self) -> String {
-        let pieces = match self.layout.counts() {
-            (1, 0) => "one power-2 piece".to_owned(),
-            (0, count) => format!("{count} power-3 pieces"),
-            (count, 0) => format!("{count} power-2 pieces"),
-            (two, three) => format!("{two} power-2 pieces and {three} power-3 pieces"),
-        };
-        format!(
-            "Compile region retains {pieces} of this power-{} displacement using {:?}",
-            self.source_power,
-            self.layout.mode()
-        )
-    }
-
-    fn check_side_bindings(
-        solid: &Solid,
-        vmf: &Vmf,
-        retained: impl Fn(u32) -> bool,
-        control: &Control,
-    ) -> Result<(), String> {
-        let sides = solid
-            .sides
-            .iter()
-            .map(|side| side.id)
-            .collect::<BTreeSet<_>>();
-        let touches = |list: &str| {
-            list.split_whitespace()
-                .filter_map(|id| id.parse::<u32>().ok())
-                .any(|id| sides.contains(&id))
-        };
-        for entity in &vmf.entities {
-            control.checkpoint()?;
-            let classname = entity.classname().unwrap_or("");
-            let bound = if classname.eq_ignore_ascii_case("info_overlay_transition") {
-                ["sides", "sides2"]
-                    .into_iter()
-                    .any(|key| entity.properties.get_all(key).any(touches))
-                    || nested_children(&entity.extra, "overlaytransition")
-                        .flat_map(|nodes| nested_children(nodes, "overlaydata"))
-                        .flatten()
-                        .filter(|node| node.key.eq_ignore_ascii_case("sides"))
-                        .filter_map(Node::as_str)
-                        .any(touches)
-            } else if classname.eq_ignore_ascii_case("info_overlay")
-                || (classname.eq_ignore_ascii_case("env_cubemap") && retained(entity.id))
-            {
-                entity.properties.get_all("sides").any(touches)
-            } else {
-                false
-            };
-            if bound {
-                return Err(format!(
-                    "Compile region terrain cut cannot remap {classname} side bindings (entity:{}, solid:{})",
-                    entity.id, solid.id
-                ));
-            }
-        }
-        Ok(())
     }
 
     fn pieces(
@@ -444,21 +405,42 @@ impl<'a> Cut<'a> {
 }
 
 impl BatchCut<'_, '_> {
-    pub(super) fn check_side_bindings(
-        &self,
-        vmf: &Vmf,
-        retained: impl Fn(u32) -> bool,
-        control: &Control,
-    ) -> Result<(), String> {
-        Cut::check_side_bindings(self.cut.solid, vmf, &retained, control)?;
-        if let Some(whole) = self
-            .whole_neighbor
-            .filter(|whole| whole.partition.is_some())
-        {
-            Cut::check_side_bindings(whole.solid, vmf, retained, control)?;
+    fn layout(&self) -> Layout {
+        match self.cut.layout {
+            Layout::Window {
+                prefer_flat: true, ..
+            } if self.expected_links == 0 => Layout::Flat,
+            layout => layout,
         }
-        Ok(())
     }
+
+    pub(super) fn diagnostic(&self) -> String {
+        let pieces = match self.layout().counts() {
+            (1, 0) => "one power-2 piece".to_owned(),
+            (0, 1) => "one power-3 piece".to_owned(),
+            (0, count) => format!("{count} power-3 pieces"),
+            (count, 0) => format!("{count} power-2 pieces"),
+            (two, three) => format!("{two} power-2 pieces and {three} power-3 pieces"),
+        };
+        format!(
+            "Compile region retains {pieces} of this power-{} displacement using {:?}",
+            self.cut.source_power,
+            self.layout().mode()
+        )
+    }
+}
+
+pub(super) fn affected_sides(batches: &[Vec<BatchCut<'_, '_>>]) -> BTreeMap<u32, u32> {
+    let mut cuts = BTreeMap::new();
+    for item in batches.iter().flatten() {
+        let partition = item
+            .whole_neighbor
+            .filter(|whole| whole.partition.is_some());
+        for solid in std::iter::once(item.cut.solid).chain(partition.map(|whole| whole.solid)) {
+            cuts.extend(solid.sides.iter().map(|side| (side.id, solid.id)));
+        }
+    }
+    cuts
 }
 
 pub(super) fn apply(
@@ -480,7 +462,8 @@ pub(super) fn apply(
     if let Some((whole, _)) = partition {
         ids.push(ObjectId::Solid(whole.solid.id));
     }
-    let terrain_mode = first.layout.mode();
+    let layout = cuts[0].layout();
+    let terrain_mode = layout.mode();
     let mappings = if terrain_mode != TerrainMode::Grid {
         let faces = cuts
             .iter()
@@ -501,24 +484,39 @@ pub(super) fn apply(
         None
     };
     let mut pieces = Vec::with_capacity(ids.len());
-    for (index, step) in first.steps.iter().enumerate() {
+    let planes = first
+        .steps
+        .iter()
+        .map(|step| step.plane)
+        .collect::<Vec<_>>();
+    let steps = if matches!(layout, Layout::Window { .. }) {
+        first.steps.last_chunk::<1>().unwrap().as_slice()
+    } else {
+        first.steps.as_slice()
+    };
+    for (index, step) in steps.iter().enumerate() {
         let context = retained_context(document.vmf(), selected);
         let result = document
             .edit("compile region terrain", |tx| {
-                clip::clip_with_options(
-                    tx,
-                    &ids,
-                    step.plane,
-                    Keep::Back,
-                    Some(SHELL_MATERIAL),
-                    clip::ClipOptions {
-                        terrain_mode,
-                        blend_mode: clip::TerrainBlendMode::Exact,
-                        partition_neighbors: partition.is_some(),
-                        textures: mappings.as_ref().map(|mapping| &mapping.textures),
-                        terrain_context: context.as_ref(),
-                    },
-                )
+                let options = clip::ClipOptions {
+                    terrain_mode,
+                    blend_mode: clip::TerrainBlendMode::Exact,
+                    partition_neighbors: partition.is_some(),
+                    textures: mappings.as_ref().map(|mapping| &mapping.textures),
+                    terrain_context: context.as_ref(),
+                };
+                if matches!(layout, Layout::Window { .. }) {
+                    clip::clip_terrain_window(tx, &ids, &planes, SHELL_MATERIAL, options)
+                } else {
+                    clip::clip_with_options(
+                        tx,
+                        &ids,
+                        step.plane,
+                        Keep::Back,
+                        Some(SHELL_MATERIAL),
+                        options,
+                    )
+                }
             })
             .map_err(|error| {
                 format!(
@@ -564,7 +562,7 @@ pub(super) fn apply(
                     } else {
                         2
                     },
-                    layout: planned.cut.layout,
+                    layout: planned.layout(),
                     partitioned: false,
                     links: planned.expected_links,
                     uncut: usize::from(whole.is_some()),
@@ -729,7 +727,7 @@ pub(super) fn batches<'a, 'source>(
                                 power_three: 4,
                             })
                         }
-                        Layout::Grid { .. } | Layout::Flat => None,
+                        Layout::Grid { .. } | Layout::Flat | Layout::Window { .. } => None,
                     };
                     validate_contained(&geometry, face, info, other, bounds, control)?;
                     whole_by_cut[index] = Some(WholeNeighbor {
@@ -742,7 +740,7 @@ pub(super) fn batches<'a, 'source>(
                 };
                 if !cut.shares_cut_edge(&cuts[other_index]) {
                     return Err(format!(
-                        "Compile region connected cuts require a complete coplanar edge crossing a single shared cut plane and the same cut mode (Cells also requires matching powers) (cut solid:{}, side:{}, other solid:{}, side:{})",
+                        "Compile region connected cuts require a complete coplanar edge crossing the same parallel boundaries in the same cut mode (Cells also requires matching powers) (cut solid:{}, side:{}, other solid:{}, side:{})",
                         cut.face.solid, cut.face.side, other.solid, other.side
                     ));
                 }
@@ -829,13 +827,6 @@ fn horizontal_integral([min, max]: [DVec3; 2]) -> bool {
             .into_iter()
             .flat_map(|point| point.to_array())
             .all(|value| value.fract() == 0.0)
-}
-
-fn nested_children<'a>(nodes: &'a [Node], key: &'a str) -> impl Iterator<Item = &'a [Node]> {
-    nodes
-        .iter()
-        .filter(move |node| node.key.eq_ignore_ascii_case(key))
-        .filter_map(Node::children)
 }
 
 fn validate_piece(

@@ -8,7 +8,7 @@ use super::{
     invalid, native, network, paint, partition_counts, reconstructed, region_base, same, stored,
     uv, weighted, window, window::Window, window_connections,
 };
-use crate::clip::{TerrainBlendMode, TerrainMode};
+use crate::clip::{TerrainBlendMode, TerrainMode, TerrainWindow};
 use crate::displacement::{grid_clip::grid_line, resample};
 use crate::surface::FaceId;
 use crate::{BrushGeometry, Document, EditError, Plane};
@@ -245,6 +245,29 @@ fn sample_at(
     })
 }
 
+pub(crate) fn plan_window(
+    document: &Document,
+    solid: &Solid,
+    geometry: &BrushGeometry,
+    planes: &[Plane],
+    request: PartitionRequest<'_>,
+    context: &mut Context<'_>,
+) -> Result<TerrainPlan, EditError> {
+    let source = admit_source(document, solid, geometry, &mut context.work)?;
+    let sheet = cell_sheet(&source, &mut context.work)?;
+    let window =
+        TerrainWindow::checked(&source.mesh, planes, TerrainMode::Cells, &mut context.work)?;
+    materialize(
+        solid,
+        &source,
+        &sheet,
+        None,
+        Layout::Cells(window),
+        request,
+        &mut context.work,
+    )
+}
+
 pub(crate) fn plan(
     document: &Document,
     solid: &Solid,
@@ -287,7 +310,7 @@ pub(crate) fn plan(
             plane: request.plane,
             keep: request.keep,
         }),
-        windows,
+        Layout::for_source(windows, &prepared.source),
         PartitionRequest {
             material: request.material,
             textures: request.textures,
@@ -336,10 +359,24 @@ pub(crate) fn partition(
         &source,
         &sheet,
         None,
-        windows,
+        Layout::for_source(windows, &source),
         request,
         &mut context.work,
     )
+}
+
+enum Layout {
+    Native(Vec<Window>),
+    Cells(TerrainWindow),
+}
+
+impl Layout {
+    fn for_source(windows: Option<Vec<Window>>, source: &Admitted<'_>) -> Self {
+        match windows {
+            Some(windows) => Self::Native(windows),
+            None => Self::Cells(TerrainWindow::all_cells(source.mesh.size)),
+        }
+    }
 }
 
 fn materialize(
@@ -347,34 +384,33 @@ fn materialize(
     source: &Admitted<'_>,
     sheet: &BaseChart,
     clipping: Option<Retained<'_>>,
-    windows: Option<Vec<Window>>,
+    windows: Layout,
     request: PartitionRequest<'_>,
     work: &mut Work,
 ) -> Result<TerrainPlan, EditError> {
     let cells = source.mesh.size - 1;
     work.consume(cells * cells).map_err(invalid)?;
-    let native_windows = windows.is_some();
-    let layout = windows
-        .unwrap_or_else(|| {
-            (0..cells)
-                .flat_map(|row| {
-                    (0..cells).map(move |column| Window {
-                        row,
-                        column,
-                        row_cells: 1,
-                        column_cells: 1,
-                        output_power: super::POWER,
-                    })
-                })
-                .collect()
-        })
-        .into_iter()
-        .filter(|window| {
-            clipping
-                .as_ref()
-                .is_none_or(|cut| retained(cut.keep, cut.cut.back(window.row, window.column)))
-        })
-        .collect::<Vec<_>>();
+    let native_windows = matches!(windows, Layout::Native(_));
+    let layout = match windows {
+        Layout::Native(windows) => windows,
+        Layout::Cells(area) => area
+            .origins()
+            .map(|(row, column)| Window {
+                row,
+                column,
+                row_cells: area.stride,
+                column_cells: area.stride,
+                output_power: super::POWER,
+            })
+            .collect(),
+    }
+    .into_iter()
+    .filter(|window| {
+        clipping
+            .as_ref()
+            .is_none_or(|cut| retained(cut.keep, cut.cut.back(window.row, window.column)))
+    })
+    .collect::<Vec<_>>();
     let count = layout.len();
     if count > crate::clip::MAX_TERRAIN_PATCHES {
         return Err(invalid(format!(

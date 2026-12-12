@@ -915,6 +915,45 @@ fn prepare<'a>(
     prepare_affine(source, work).map(Some)
 }
 
+pub(crate) fn compact_sheet(
+    mesh: &DisplacementMesh,
+    info: &DispInfo,
+    uniform_labels: bool,
+    has_secondary_surface: bool,
+) -> Result<bool, EditError> {
+    if labels::power(mesh)? != info.power {
+        return Err(invalid(
+            "Terrain classification needs the source grid power",
+        ));
+    }
+    let work = &mut Work::default();
+    let (_, uniform) = embedded::first_field(mesh, work)?;
+    if !uniform {
+        return Ok(false);
+    }
+    if uniform_labels && !labels::uniform(info, mesh, has_secondary_surface, work)? {
+        return Ok(false);
+    }
+    if mesh.alphas.iter().all(|&value| value == mesh.alphas[0]) {
+        return Ok(true);
+    }
+    let field = |indices: [usize; 3], work: &mut Work| {
+        PaintField::triangle(
+            indices.map(|i| mesh.base_positions[i]),
+            indices.map(|i| mesh.alphas[i]),
+            work,
+        )
+    };
+    let mut triangles = mesh.triangles();
+    let first = field(triangles.next().unwrap(), work)?;
+    for indices in triangles {
+        if !first.matches(&field(indices, work)?, work)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn prepare_affine<'a>(source: Admitted<'a>, work: &mut Work) -> Result<Prepared<'a>, EditError> {
     let Admitted {
         side,
@@ -2257,7 +2296,7 @@ fn volume_carriers(
                         outside |= volume::distance(point, cut)?.value > 0;
                     }
                     if outside {
-                        donor = Some(cut.source);
+                        donor = Some(cut.donor()?);
                         break;
                     }
                 }

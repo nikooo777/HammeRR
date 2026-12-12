@@ -365,7 +365,7 @@ pub(crate) fn has_plane_area(
     Ok(false)
 }
 
-pub(super) fn grid_line(
+pub(crate) fn grid_line(
     positions: &[DVec3],
     size: usize,
     plane: Plane,
@@ -844,6 +844,32 @@ pub(crate) fn partition(
         Operation::Partition,
         &mut context.work,
     )
+}
+
+pub(crate) fn plan_window(
+    document: &Document,
+    solid: &Solid,
+    geometry: &BrushGeometry,
+    planes: &[Plane],
+    material: &str,
+    context: &mut Context<'_>,
+) -> Result<Plan, EditError> {
+    let source = prepare(document, solid, geometry, context)?;
+    let window = crate::clip::TerrainWindow::checked(
+        &source.mesh,
+        planes,
+        crate::clip::TerrainMode::Grid,
+        &mut context.work,
+    )?;
+    let children = window
+        .origins()
+        .map(|(row, column)| Child {
+            row,
+            column,
+            power: window.power(),
+        })
+        .collect();
+    source.materialize(children, material, Operation::Cut, &mut context.work)
 }
 
 pub(crate) fn plan(

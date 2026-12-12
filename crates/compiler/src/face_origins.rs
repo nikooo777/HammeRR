@@ -322,26 +322,27 @@ impl FaceOrigins {
             .try_reserve_exact(count)
             .map_err(|_| "Generated region source metadata cannot be allocated")?;
         for aliases in terrain_side_aliases {
-            let source = self.sources[..original_count]
+            let index = self.sources[..original_count]
                 .binary_search_by_key(&aliases.original_side, |source| source.expanded_side)
-                .ok()
-                .map(|index| &self.sources[index]);
-            let Some(Source {
-                origin: origin @ Origin::Root { .. },
-                ..
-            }) = source
-            else {
-                return Err(format!(
-                    "Region terrain pieces lost their original root face source (side:{})",
-                    aliases.original_side
-                ));
+                .map_err(|_| {
+                    format!(
+                        "Region terrain lost its authored face source (side:{})",
+                        aliases.original_side
+                    )
+                })?;
+            let path_bytes = match &self.sources[index].origin {
+                Origin::Root { .. } => 0,
+                Origin::Instance { file, .. } => file.len(),
+                _ => return Err("Region terrain requires an authored face source".into()),
             };
-            let origin = origin.try_clone()?;
-            self.sources
-                .extend(aliases.piece_sides.iter().map(|&side| Source {
-                    expanded_side: side,
-                    origin: origin.clone(),
-                }));
+            for &expanded_side in &aliases.piece_sides {
+                self.bytes = budget(self.bytes, path_bytes)?;
+                let origin = self.sources[index].origin.try_clone()?;
+                self.sources.push(Source {
+                    expanded_side,
+                    origin,
+                });
+            }
         }
         for solid in vmf.world.solids.iter().filter(generated) {
             for side in &solid.sides {

@@ -135,7 +135,7 @@ fn regions<'a>(
     for (cutter, planes) in selection.cutters.iter().zip(&selection.tagged) {
         work.consume(planes.len()).map_err(invalid)?;
         for (side, plane) in cutter.sides.iter().zip(planes) {
-            donors.entry(plane.source).or_insert((cutter.id, side));
+            donors.entry(plane.donor()?).or_insert((cutter.id, side));
         }
     }
     let mut regions = selection
@@ -153,7 +153,7 @@ fn regions<'a>(
         let mut sides = Vec::new();
         for bound in &facet.bounds {
             let donor = donors
-                .get(&bound.source)
+                .get(&bound.donor()?)
                 .copied()
                 .ok_or_else(|| invalid("Cutter union facet lost its original side provenance"))?;
             sides.push(donor);
@@ -791,8 +791,8 @@ fn subtract_batch(
         .tagged
         .iter()
         .flatten()
-        .map(|plane| plane.source)
-        .collect::<BTreeSet<_>>();
+        .map(clip::TerrainCutPlane::donor)
+        .collect::<std::result::Result<BTreeSet<_>, _>>()?;
     let mut context = Context::with_work(virtual_map.context.as_ref(), work);
     context.work.consume(sources.len()).map_err(invalid)?;
     let batch_options = clip::ClipOptions {

@@ -20,7 +20,7 @@ struct Label {
     secondary: Option<bool>,
 }
 
-fn power(mesh: &DisplacementMesh) -> Result<u32, EditError> {
+pub(super) fn power(mesh: &DisplacementMesh) -> Result<u32, EditError> {
     let power = (2..=4)
         .find(|&power| mesh.size == (1 << power) + 1)
         .ok_or_else(|| invalid("Terrain triangle labels require power 2, 3 or 4"))?;
@@ -60,6 +60,16 @@ pub(super) fn projection(
     }
     let axis = base.axis();
     Ok((base, [(axis + 1) % 3, (axis + 2) % 3]))
+}
+
+pub(super) fn uniform(
+    info: &DispInfo,
+    mesh: &DisplacementMesh,
+    has_secondary_surface: bool,
+    work: &mut Work,
+) -> Result<bool, EditError> {
+    let labels = read_labels(info, mesh, has_secondary_surface, work)?;
+    Ok(labels.windows(2).all(|pair| pair[0] == pair[1]))
 }
 
 fn read_labels(

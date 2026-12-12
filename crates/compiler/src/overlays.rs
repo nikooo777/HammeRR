@@ -34,6 +34,32 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    pub(crate) fn check_liquid_cuts(
+        &self,
+        discarded: &BTreeMap<u32, Vec<Vec<DVec3>>>,
+        control: &Control,
+    ) -> Result<(), String> {
+        for source in self
+            .definitions
+            .iter()
+            .map(|item| &item.source)
+            .chain(self.water.iter().map(|item| &item.source))
+        {
+            control.checkpoint()?;
+            for side in &source.sides {
+                if let Some(fragments) = discarded.get(side)
+                    && fragments.iter().any(|face| source.frame.covers(face))
+                {
+                    return Err(format!(
+                        "Compile region liquid cut clips an overlay projection (entity:{}, side:{side}). Include the complete projection",
+                        source.entity
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn membership(&self, source: Option<u32>) -> Arc<[usize]> {
         source
             .and_then(|source| self.membership.get(&source))

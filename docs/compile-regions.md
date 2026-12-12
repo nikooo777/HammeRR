@@ -22,7 +22,9 @@ Use **Preview clear** to remove stored bounds entirely.
 
 ## Include terrain and liquids
 
-1. Keep each water or slime volume fully inside the box. Use structural world brushes.
+1. Use structural world brushes for water and opaque slime. The box can
+   cut the sides and bottom. Keep the horizontal surface above the floor
+   and below the ceiling. Keep all overlay projections and bound faces.
 2. For terrain cuts, use up to four world or `func_detail` brushes. Each must
    have one power-2, 3 or 4 displacement, a rectangular XY base and vertical
    offsets. Keep the cage and grid between the top and bottom of the box.
@@ -32,12 +34,16 @@ Use **Preview clear** to remove stored bounds entirely.
 | Boundary | Cut in the build copy |
 | --- | --- |
 | One midpoint at power 3 or 4, or one quarter line at power 4 | **Grid** keeps the original sample spacing. |
-| Another interior grid line | **Cells** makes one power-2 patch for each retained cell. A connected cut can produce up to 128 patches. |
-| Between grid lines, a single band over 128 cells, or multiple sides | **Flat** requires one planar sheet with exact geometry, paint, texture mapping and triangle fields. Keep multiple-side cuts isolated. |
+| Two to four grid lines | Keep a band or rectangle. **Grid** keeps aligned 8×8 or 4×4 tiles. **Cells** uses 2×2 or single cells for smaller tiles. |
+| Other single grid lines | **Cells** makes one power-2 patch per cell. Wide sculpted bands can use 2×2 tiles. |
+| Between grid lines | **Flat** requires one planar sheet with exact geometry, paint, texture mapping and triangle fields. Keep multiple off-grid cuts isolated. |
+
+An isolated planar window can stay in one **Flat** patch. Each connected
+set of cuts can produce up to 128 patches. Inexact cuts stop the build.
 
 An isolated base can slope along the cut. For a connected strip, use horizontal
-bases with integer corners. Cut complete shared edges with one plane and one
-mode. **Cells** also requires equal powers.
+bases with integer corners. Cut complete shared edges in the same mode.
+Use one plane or two parallel grid lines. **Cells** also requires equal powers.
 
 A single cut can keep one whole neighbor along the complete opposite edge.
 **Grid** accepts power 3 or 4. A short power-4 quarter needs a flat power-4
@@ -45,7 +51,9 @@ neighbor. **Cells** divides a matching power-2 or power-3 neighbor into cells.
 **Flat** accepts powers 2–4. Each join must pass the native edge checks.
 
 Leave clearance from other visible terrain, including omitted terrain.
-Expanded instances and affected overlay or cubemap bindings prevent cuts.
+For [instances](instances.md), set the box in parent coordinates. Keep the
+child region off. Select a baked face to find its original instance and side.
+Terrain sides with overlay or cubemap bindings cannot be cut.
 If a cut fails, include the complete terrain or disable the region.
 
 ## Include overlays and visibility helpers

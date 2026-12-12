@@ -16,7 +16,7 @@ Compile supported contents of saved child VMFs into a parent map.
 | Content | Support |
 | --- | --- |
 | World and ordinary `func_detail` brushes | Checked transformed geometry and textures. |
-| Terrain | Supported explicit grids, borders and transformed geometry. |
+| Terrain | Supported explicit grids, borders and transformed geometry. Parent [compile regions](compile-regions.md) can cut the expanded terrain. |
 | Point, spot and sun lights | Checked static or supported built-in appearance settings. |
 | Spotlight targets | Named static `info_target` endpoints in the same child, with Prefix names. |
 | Static props | Supported models, skins, transforms and scoped lighting origins. |

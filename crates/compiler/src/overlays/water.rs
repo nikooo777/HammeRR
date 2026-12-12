@@ -8,7 +8,7 @@ use crate::map::Map;
 use crate::{Control, Diagnostic, Report};
 
 pub(super) struct Definition {
-    source: super::Source,
+    pub(super) source: super::Source,
     record: WaterOverlay,
 }
 

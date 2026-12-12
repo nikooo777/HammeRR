@@ -65,6 +65,25 @@ pub(super) struct Prepared {
     affine: Option<PlanarField>,
 }
 
+pub(super) fn first_field(
+    mesh: &DisplacementMesh,
+    work: &mut Work,
+) -> Result<(PlanarField, bool), EditError> {
+    let first = mesh.triangles().next().unwrap();
+    work.consume(17 * FIELD_WORK).map_err(invalid)?;
+    let candidate = PlanarField::triangle(
+        first.map(|index| mesh.base_positions[index]),
+        first.map(|index| mesh.positions[index]),
+    )?;
+    for (&base, &world) in mesh.base_positions.iter().zip(&mesh.positions) {
+        work.consume(4 * FIELD_WORK).map_err(invalid)?;
+        if !candidate.maps(base, world)? {
+            return Ok((candidate, false));
+        }
+    }
+    Ok((candidate, true))
+}
+
 pub(super) fn prepare(mesh: &DisplacementMesh, work: &mut Work) -> Result<Prepared, EditError> {
     if !matches!(mesh.size, 5 | 9 | 17)
         || mesh.positions.len() != mesh.size * mesh.size
@@ -81,20 +100,8 @@ pub(super) fn prepare(mesh: &DisplacementMesh, work: &mut Work) -> Result<Prepar
         mesh.base_positions[(mesh.size - 1) * mesh.size],
         mesh.base_positions[mesh.size * mesh.size - 1],
     ])?;
-    let first = mesh.triangles().next().unwrap();
-    work.consume(17 * FIELD_WORK).map_err(invalid)?;
-    let candidate = PlanarField::triangle(
-        first.map(|index| mesh.base_positions[index]),
-        first.map(|index| mesh.positions[index]),
-    )?;
-    let mut affine = Some(candidate);
-    for (&base, &world) in mesh.base_positions.iter().zip(&mesh.positions) {
-        work.consume(4 * FIELD_WORK).map_err(invalid)?;
-        if !candidate.maps(base, world)? {
-            affine = None;
-            break;
-        }
-    }
+    let (candidate, uniform) = first_field(mesh, work)?;
+    let affine = uniform.then_some(candidate);
     let triangles = if let Some(field) = affine {
         // A shared rank-two map on every vertex carries the complete BASE
         // cover to exactly these cage triangles, including all contacts.
@@ -114,9 +121,10 @@ pub(super) fn prepare(mesh: &DisplacementMesh, work: &mut Work) -> Result<Prepar
         .collect::<Result<Vec<_>, _>>()?
     } else {
         mesh.triangles()
-            .map(|indices| {
+            .enumerate()
+            .map(|(index, indices)| {
                 work.consume(PAIR_SETUP_WORK).map_err(invalid)?;
-                let field = if indices == first {
+                let field = if index == 0 {
                     candidate
                 } else {
                     work.consume(17 * FIELD_WORK).map_err(invalid)?;

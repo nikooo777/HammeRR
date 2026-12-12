@@ -240,7 +240,7 @@ pub(super) fn cut_plane(
             }
             let cut = TerrainCutPlane {
                 plane: face.plane,
-                source,
+                source: Some(source),
                 support,
             };
             if !on_plane(vertices, &cut, work)? {

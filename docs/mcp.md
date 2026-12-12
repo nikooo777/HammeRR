@@ -2409,8 +2409,11 @@ See [Color correction](color-correction.md) for target and resource limits.
 For a [partial build](compile-regions.md), call `get_compile_region`.
 Pass its `snapshot` with `enabled:true`, `mins` and `maxs` to
 `preview_compile_region`. Pass the returned token to `apply_compile_region`.
-The next build cuts eligible world and `func_detail` terrain in a private
-copy. Read `policy` for the Grid, Cells and Flat requirements.
+The next build cuts eligible terrain and world liquids in a private copy.
+Use grid lines to keep a sculpted band or rectangle. Keep liquid tops above
+the floor and below the ceiling. Read `policy` for the exact cut limits.
+For repeated instances, query `inspect_baked_lightmaps` with the original
+child side and its `occurrence` path to find each retained piece.
 
 For a [radar overview](compile-and-play.md#radar-overview), set
 `radar_overview:"auto"` or a whole-number Z as a string, such as `"160"`.
@@ -2818,8 +2821,9 @@ Use `begin_property_edit` with `world:true`, then `update_property_edit` and
 `_hammerr_water_current_velocity` and `_hammerr_water_damping`. These controls
 apply to supported water and slime. The shared property fields are
 **Liquid current · world units/s** and **Liquid pressure damping**. Compile with
-engine physics. Complete structural-world liquid volumes can remain inside a
-compile region. See [Water and slime](water.md) for material and volume limits.
+engine physics. A [compile region](compile-regions.md) can trim the sides and
+bottom of a structural world liquid. Keep its top inside the box.
+See [Water and slime](water.md) for material and volume limits.
 Set `pack_water_assets:true` for **Pack liquid assets**, including supported static slime materials, including named envmaps with matching LDR/HDR cubemap files. Settings, recipes and build results retain the `pack_water_assets` and `water_assets` field names. Unsupported closures stop the build.
 For supported static Water surfaces or opaque slime with an explicit `$envmap env_cubemap`, combine `pack_water_assets:true`, `generate_reflections:true` and `lighting:"direct_ldr_hdr"`. The existing sample bindings select generated LDR/HDR pairs; incomplete captures or changed original inputs stop publication. Water bottom and underwater-overlay graphs still require explicit named static LDR/HDR envmaps. Omitted Water envmaps, runtime dependencies below the surface root and material cycles refuse. Water runtime envmap frames must be absent or zero; scalar Patch chains cannot edit the same key in multiple materials. All original declared resources remain packed, including overridden references.
 Liquid dependency reports use `incomplete_mip_chain` when a sampled texture lacks required mip levels. Correct the VTF before packing; see [native texture files](textures.md#native-texture-files).

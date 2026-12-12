@@ -4,11 +4,39 @@ use source_formats::{
     vmf::{Vmf, format_vec3, parse_vec3},
 };
 
-use crate::{EditError, Transaction};
+use crate::{EditError, Plane, Transaction, clip};
 
 pub const SHELL_THICKNESS: f64 = 16.0;
 pub const MIN_EXTENT: f64 = 16.0;
 pub const MAX_COORDINATE: f64 = crate::checks::SOURCE_COORDINATE_LIMIT - SHELL_THICKNESS;
+
+pub fn trim_world_brush(
+    tx: &mut Transaction,
+    id: u32,
+    planes: impl IntoIterator<Item = Plane>,
+    material: &str,
+) -> Result<(), EditError> {
+    let source = tx
+        .document()
+        .solid(id)
+        .ok_or_else(|| invalid(format!("Missing world brush {id}")))?;
+    if source.sides.iter().any(|side| side.displacement.is_some()) {
+        return Err(invalid("Region brush trimming cannot cut terrain"));
+    }
+    let mut planes = planes.into_iter().peekable();
+    if material.trim().is_empty() || planes.peek().is_none() {
+        return Err(invalid(
+            "Region trimming needs cut planes and a cap material",
+        ));
+    }
+    let mut trimmed = source.clone();
+    for plane in planes {
+        trimmed = clip::half(&trimmed, clip::normalized_plane(plane)?, material)?;
+        trimmed.sides.last_mut().unwrap().id = tx.new_side_id()?;
+    }
+    *tx.solid_mut(id)? = trimmed;
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bounds {

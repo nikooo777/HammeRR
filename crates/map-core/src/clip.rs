@@ -8,6 +8,9 @@ use crate::plane::ON_EPSILON;
 use crate::surface::FaceId;
 use crate::{BrushGeometry, Document, EditError, ObjectId, Plane, Transaction};
 
+mod terrain_window;
+pub use terrain_window::{TerrainWindow, clip_terrain_window};
+
 const PLANE_POINT_SPAN: f64 = 64.0;
 const MAX_COORDINATE: f64 = 65_536.0;
 const MIN_VOLUME: f64 = 1e-6;
@@ -714,8 +717,15 @@ pub(crate) fn terrain_has_plane_area(
 #[derive(Clone, Copy)]
 pub(crate) struct TerrainCutPlane {
     pub plane: Plane,
-    pub source: FaceId,
+    pub source: Option<FaceId>,
     pub support: [DVec3; 3],
+}
+
+impl TerrainCutPlane {
+    pub(crate) fn donor(&self) -> Result<FaceId, EditError> {
+        self.source
+            .ok_or_else(|| invalid("Terrain subtraction requires a cutter source side"))
+    }
 }
 
 pub(crate) fn terrain_cut_plane(
@@ -826,11 +836,12 @@ pub(crate) fn plan_terrain_subtraction(
         let Some(cut) = active else {
             return Ok(None);
         };
-        let (_, donor) = crate::subobject::solid(document, cut.source.solid)?;
+        let source = cut.donor()?;
+        let (_, donor) = crate::subobject::solid(document, source.solid)?;
         let side = donor
             .sides
             .iter()
-            .find(|side| side.id == cut.source.side)
+            .find(|side| side.id == source.side)
             .ok_or_else(|| invalid("Terrain subtraction lost its cutter source side"))?;
         let plan = plan_terrain(
             document,
@@ -854,7 +865,7 @@ pub(crate) fn plan_terrain_subtraction(
                         .iter()
                         .enumerate()
                         .filter(|(_, side)| side.id == 0)
-                        .map(move |(side_index, _)| ((part_index, side_index), cut.source))
+                        .map(move |(side_index, _)| ((part_index, side_index), source))
                 })
                 .collect();
             TerrainVolumePlan { plan, carriers }
@@ -1449,6 +1460,27 @@ pub fn clip_with_terrain_context(
     )
 }
 
+fn check_source_topology(
+    vmf: &Vmf,
+    sources: &[Source<'_>],
+    work: &mut crate::displacement::grid_clip::Work,
+) -> Result<(), EditError> {
+    let faces = sources
+        .iter()
+        .flat_map(|source| {
+            source.solid.sides.iter().filter_map(|side| {
+                side.displacement.as_ref().map(|_| FaceId {
+                    solid: source.solid.id,
+                    side: side.id,
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    crate::displacement::native_topology::check(vmf, &faces, &[], &mut |amount| {
+        work.consume(amount)
+    })
+}
+
 pub fn clip_with_options(
     tx: &mut Transaction,
     ids: &[ObjectId],
@@ -1483,22 +1515,10 @@ pub fn clip_with_options(
     let mut terrain_budget = TerrainBudget::default();
     let mut terrain_context = crate::displacement::grid_clip::Context::new(context);
     let sources = sources(tx.document(), ids)?;
-    let native_sources = sources
-        .iter()
-        .flat_map(|source| {
-            source.solid.sides.iter().filter_map(|side| {
-                side.displacement.as_ref().map(|_| FaceId {
-                    solid: source.solid.id,
-                    side: side.id,
-                })
-            })
-        })
-        .collect::<Vec<_>>();
-    crate::displacement::native_topology::check(
+    check_source_topology(
         context.unwrap_or(tx.vmf()),
-        &native_sources,
-        &[],
-        &mut |amount| terrain_context.work.consume(amount),
+        &sources,
+        &mut terrain_context.work,
     )?;
     for source in &sources {
         let Source {
@@ -1763,6 +1783,14 @@ pub fn clip_with_options(
             terrain.preserved_links = links;
         }
     }
+    install(tx, planned, unchanged)
+}
+
+fn install(
+    tx: &mut Transaction,
+    planned: Vec<PlannedCut>,
+    unchanged: Vec<u32>,
+) -> Result<ClipResult, EditError> {
     let mut result = ClipResult {
         cuts: Vec::new(),
         objects: Vec::new(),

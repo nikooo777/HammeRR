@@ -140,7 +140,6 @@ pub fn inspect_root_cubemap_bindings(
         &mut report,
         control,
         Some(&materials),
-        instances.dependencies().is_some(),
     )?;
     let included: BTreeSet<_> = prepared
         .vmf
@@ -186,6 +185,7 @@ pub fn inspect_root_cubemap_bindings(
         instances.annotate(&mut report);
         return Err(report_errors(&report));
     }
+    prepared.liquid_cuts.validate(&map, &mut report, control)?;
     let mut helper_sources = BTreeMap::new();
     let mut reflections = None;
     let (samples, assignments) = if map.cubemaps.is_empty() {

@@ -141,7 +141,9 @@ Movement, parenting, rendered surfaces and authored world current/damping are un
 
 ## Limits
 
-- Structural-world water and slime require visible horizontal tops. Complete volumes must remain inside a compile region.
+- Structural-world water and slime require visible horizontal tops. A
+  [compile region](compile-regions.md#include-terrain-and-liquids) can cut the
+  sides and bottom. Keep the surface strictly between the floor and ceiling.
 - Exposed vertical sides and negative-Z bottoms can generate inward surfaces from their own bottom materials.
 - Sloped liquid tops, sloped inward Water surfaces and detail/model liquids remain unsupported.
 - Water-shader slime, non-neutral opacity, conditional/proxy blocks, missing or different slime below-view materials and mixed WATER/SLIME contents in one brush are unsupported.

@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use glam::DVec3;
-use map_core::{BrushGeometry, Document, compile_region, edit};
+use map_core::{BrushGeometry, Document, EditError, ObjectId, compile_region, edit};
 use source_formats::{
     bsp::{contents, surf},
     gamefs::GameFs,
@@ -11,6 +11,7 @@ use source_formats::{
 
 use crate::{Control, Diagnostic, Report, map::origins, materials::Materials};
 
+mod liquid;
 mod terrain;
 
 const MAX_OBJECTS: usize = 16_384;
@@ -41,6 +42,7 @@ pub(super) struct Prepared<'a> {
     pub vmf: Cow<'a, Vmf>,
     pub region: Option<RegionSummary>,
     pub terrain_side_aliases: Vec<TerrainSideAliases>,
+    pub liquid_cuts: liquid::Cuts<'a>,
 }
 
 pub(super) struct TerrainSideAliases {
@@ -60,6 +62,78 @@ impl Selection {
     }
 }
 
+fn is_overlay(classname: &str) -> bool {
+    classname.eq_ignore_ascii_case("info_overlay")
+        || classname.eq_ignore_ascii_case("info_overlay_transition")
+}
+
+fn check_side_bindings(
+    vmf: &Vmf,
+    selected: &Selection,
+    batches: &[Vec<terrain::BatchCut<'_, '_>>],
+    liquids: &liquid::Cuts<'_>,
+    control: &Control,
+) -> Result<(), String> {
+    let cuts = terrain::affected_sides(batches);
+    let originals = vmf.side_ids().collect::<BTreeSet<_>>();
+    for entity in vmf
+        .entities
+        .iter()
+        .filter(|entity| selected.entities.contains(&entity.id))
+    {
+        control.checkpoint()?;
+        let classname = entity.classname().unwrap_or("");
+        let check = |id: u32| {
+            let receiver = || format!("{classname} (entity:{}, side:{id})", entity.id);
+            if !originals.contains(&id) {
+                return Err(format!(
+                    "Compile region cannot bind {} to a missing source side",
+                    receiver()
+                ));
+            }
+            if let Some(solid) = cuts.get(&id) {
+                return Err(format!(
+                    "Compile region terrain cut (solid:{solid}) cannot remap {}",
+                    receiver()
+                ));
+            }
+            if liquids.removed.contains(&id) {
+                return Err(format!(
+                    "Compile region liquid cut removes a receiver for {}. Include the bound face",
+                    receiver()
+                ));
+            }
+            Ok(())
+        };
+        if classname.eq_ignore_ascii_case("env_cubemap") {
+            if entity.properties.get_all("sides").count() > 1 {
+                return Err(format!(
+                    "Compile region requires unambiguous cubemap sides (entity:{})",
+                    entity.id
+                ));
+            }
+            for id in crate::cubemap_assets::binding::manual_side_ids(entity) {
+                check(id?)?;
+            }
+        } else if is_overlay(classname) {
+            let mut lists = entity.properties.get_all("sides").collect::<Vec<_>>();
+            if map_core::overlay::water::is_transition(entity) {
+                lists.extend(entity.properties.get_all("sides2"));
+                lists.extend(map_core::overlay::water::side_lists(entity));
+            }
+            for id in lists.into_iter().flat_map(str::split_whitespace) {
+                check(id.parse().map_err(|_| {
+                    format!(
+                        "Invalid {classname} receiver side {id} (entity:{})",
+                        entity.id
+                    )
+                })?)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn is_detail(entity: &Entity) -> bool {
     entity
         .classname()
@@ -69,7 +143,7 @@ fn is_detail(entity: &Entity) -> bool {
 fn selected_geometry<'a>(
     solid: &'a Solid,
     bounds: compile_region::Bounds,
-    has_expanded_instances: bool,
+    materials: &mut Materials<'_>,
     cuts: &mut Vec<terrain::Cut<'a>>,
     report: &mut Report,
     control: &Control,
@@ -114,44 +188,11 @@ fn selected_geometry<'a>(
             &geometry,
             [mins, maxs],
             bounds,
-            has_expanded_instances,
+            materials,
             control,
         )?);
     }
     Ok(Some(geometry))
-}
-
-fn check_liquid_volume(
-    solid: &Solid,
-    world: Option<(compile_region::Bounds, &BrushGeometry)>,
-    materials: &mut Materials<'_>,
-    control: &Control,
-) -> Result<(), String> {
-    if solid.sides.iter().any(|side| side.displacement.is_some()) {
-        return Ok(());
-    }
-    let mut flags = 0;
-    for side in &solid.sides {
-        control.checkpoint()?;
-        let index = materials.load(&side.material)?;
-        flags |= materials.get(index).contents;
-    }
-    if flags & (contents::WATER | contents::SLIME) == 0 {
-        return Ok(());
-    }
-    let Some((bounds, geometry)) = world.filter(|_| flags & contents::DETAIL == 0) else {
-        return Err(format!(
-            "Compile regions support liquids only in structural world brushes; detail/model liquids require a full-map build (solid:{})",
-            solid.id
-        ));
-    };
-    if !bounds.contains(geometry.mins) || !bounds.contains(geometry.maxs) {
-        return Err(format!(
-            "Liquid brush crosses a compile-region boundary; include the whole volume or disable the region (solid:{})",
-            solid.id
-        ));
-    }
-    Ok(())
 }
 
 fn selected_helper(
@@ -223,13 +264,13 @@ pub(super) fn prepare_with_material_sources<'a>(
     report: &mut Report,
     control: &Control,
     material_sources: Option<&crate::asset_sources::BuildMaterialSources>,
-    has_expanded_instances: bool,
 ) -> Result<Prepared<'a>, String> {
     let Some(bounds) = compile_region::active(source).map_err(|error| error.to_string())? else {
         return Ok(Prepared {
             vmf: Cow::Borrowed(source),
             region: None,
             terrain_side_aliases: Vec::new(),
+            liquid_cuts: liquid::Cuts::default(),
         });
     };
     if source.object_ids().take(MAX_OBJECTS + 1).count() > MAX_OBJECTS
@@ -257,16 +298,17 @@ pub(super) fn prepare_with_material_sources<'a>(
     }
     let mut selected = Selection::default();
     let mut terrain_cuts = Vec::new();
+    let mut liquid_cuts = liquid::Cuts::default();
     for solid in &source.world.solids {
         if let Some(geometry) = selected_geometry(
             solid,
             bounds,
-            has_expanded_instances,
+            &mut materials,
             &mut terrain_cuts,
             report,
             control,
         )? {
-            check_liquid_volume(solid, Some((bounds, &geometry)), &mut materials, control)?;
+            liquid_cuts.prepare(solid, Some((bounds, &geometry)), &mut materials, control)?;
             selected.solids.insert(solid.id);
         }
     }
@@ -276,10 +318,7 @@ pub(super) fn prepare_with_material_sources<'a>(
         if let Some(diagnostic) = crate::map::unresolved_instance_diagnostic(entity) {
             return Err(format!("{} (entity:{})", diagnostic.message, entity.id));
         }
-        if classname.eq_ignore_ascii_case("info_overlay")
-            || classname.eq_ignore_ascii_case("info_overlay_transition")
-            || classname.eq_ignore_ascii_case("info_lighting")
-        {
+        if is_overlay(classname) || classname.eq_ignore_ascii_case("info_lighting") {
             selected.entities.insert(entity.id);
             continue;
         }
@@ -312,14 +351,14 @@ pub(super) fn prepare_with_material_sources<'a>(
                 if selected_geometry(
                     solid,
                     bounds,
-                    has_expanded_instances,
+                    &mut materials,
                     &mut terrain_cuts,
                     report,
                     control,
                 )?
                 .is_some()
                 {
-                    check_liquid_volume(solid, None, &mut materials, control)?;
+                    liquid_cuts.prepare(solid, None, &mut materials, control)?;
                     selected.solids.insert(solid.id);
                     selected.entities.insert(entity.id);
                 }
@@ -335,7 +374,7 @@ pub(super) fn prepare_with_material_sources<'a>(
                     .iter()
                     .filter(|solid| !solid.hidden && !plan.volumes.contains(&solid.id))
                 {
-                    check_liquid_volume(solid, None, &mut materials, control)?;
+                    liquid_cuts.prepare(solid, None, &mut materials, control)?;
                 }
                 selected.entities.insert(entity.id);
             }
@@ -345,8 +384,8 @@ pub(super) fn prepare_with_material_sources<'a>(
     }
     let terrain_batches =
         terrain::batches(source, &terrain_cuts, &selected.solids, bounds, control)?;
-    for planned in terrain_batches.iter().flatten() {
-        planned.check_side_bindings(source, |id| selected.entities.contains(&id), control)?;
+    if !terrain_batches.is_empty() || !liquid_cuts.is_empty() {
+        check_side_bindings(source, &selected, &terrain_batches, &liquid_cuts, control)?;
     }
     let mut summary = RegionSummary {
         mins: bounds.mins.to_array(),
@@ -374,12 +413,28 @@ pub(super) fn prepare_with_material_sources<'a>(
         list.push(format!("entity:{}", entity.id));
     }
     let mut document = Document::try_new(source.clone()).map_err(|error| error.to_string())?;
+    if !terrain_cuts.is_empty() {
+        document
+            .edit("omit hidden overlays", |tx| {
+                for entity in source
+                    .entities
+                    .iter()
+                    .filter(|entity| entity.hidden && entity.classname().is_some_and(is_overlay))
+                {
+                    control.checkpoint().map_err(EditError::Invalid)?;
+                    tx.remove(ObjectId::Entity(entity.id))?;
+                }
+                Ok(())
+            })
+            .map_err(|error| error.to_string())?;
+    }
+    liquid_cuts.apply(&mut document, bounds, &mut materials, control)?;
     let mut terrain_side_aliases = Vec::with_capacity(terrain_cuts.len());
     for batch in terrain_batches {
         let pieces = terrain::apply(&batch, &mut document, &selected, &mut materials, control)?;
         for planned in batch {
             report.diagnostics.push(Diagnostic::info(
-                planned.cut.diagnostic(),
+                planned.diagnostic(),
                 Some(format!("solid:{}", planned.cut.solid.id)),
                 None,
             ));
@@ -421,7 +476,7 @@ pub(super) fn prepare_with_material_sources<'a>(
     });
     summary.generated_brushes = shell.iter().map(|solid| solid.id).collect();
     vmf.world.solids.extend(shell);
-    let brushes = if terrain_side_aliases.is_empty() {
+    let brushes = if terrain_side_aliases.is_empty() && liquid_cuts.is_empty() {
         "Intersecting world/detail brushes and included brush models stay whole."
     } else {
         "Intersecting ordinary world/detail brushes and included brush models stay whole."
@@ -431,5 +486,6 @@ pub(super) fn prepare_with_material_sources<'a>(
         vmf: Cow::Owned(vmf),
         region: Some(summary),
         terrain_side_aliases,
+        liquid_cuts,
     })
 }

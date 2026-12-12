@@ -83,7 +83,7 @@ pub fn topology_fields_known(entity: &Entity) -> bool {
         })
 }
 
-pub(crate) fn side_lists(entity: &Entity) -> impl Iterator<Item = &str> {
+pub fn side_lists(entity: &Entity) -> impl Iterator<Item = &str> {
     entity
         .extra
         .iter()

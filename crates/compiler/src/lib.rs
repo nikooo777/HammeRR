@@ -1305,7 +1305,6 @@ fn build(
         &mut output.report,
         control,
         material_sources.as_ref(),
-        prepared_instances.dependencies().is_some(),
     )?;
     face_origins = face_origins.and_then(|mut origins| {
         origins.add_region(
@@ -1342,6 +1341,9 @@ fn build(
     map.water_current = water_current;
     map.water_damping = water_damping;
     if !output.report.has_errors() {
+        prepared
+            .liquid_cuts
+            .validate(&map, &mut output.report, control)?;
         water::validate_static_slime_materials(
             &map,
             material_sources

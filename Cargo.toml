@@ -44,7 +44,6 @@ incremental = false
 [profile.dev.package.editor-core]
 opt-level = 0
 debug = "line-tables-only"
-incremental = false
 
 [profile.dev.package.compiler]
 debug = "line-tables-only"

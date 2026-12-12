@@ -5,6 +5,10 @@ pub const ON_EPSILON: f64 = 0.001;
 pub const BSP_DIST_EPSILON: f64 = 0.01;
 pub const BSP_MIN_EDGE: f64 = 0.2;
 
+pub fn tangent_axes(normal_axis: usize) -> [usize; 2] {
+    [(normal_axis + 1) % 3, (normal_axis + 2) % 3]
+}
+
 /// Half the size of the starting polygon for each face. Source maps are
 /// limited to ±16384 units, so this comfortably covers any valid brush.
 const BASE_WINDING_EXTENT: f64 = 131_072.0;

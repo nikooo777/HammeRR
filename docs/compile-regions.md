@@ -57,15 +57,17 @@ Keep each cut rectangular. Align cuts across joined terrain.
 1. Use structural world brushes for water and opaque slime. Keep the
    ceiling clear of the horizontal surface. Keep all overlay projections
    and their target faces.
-2. Cut up to four world or `func_detail` brushes. Each must have one power-2,
-   3 or 4 displacement. Keep the cage and grid between the top and bottom
-   of the box.
-3. Place the sides of the box at coordinates the BSP can store exactly.
+2. Cut up to four world or `func_detail` terrain brushes. Each must have
+   one power-2, 3 or 4 displacement. Keep the full thickness of the brush
+   and the displaced grid.
+3. Put the boundaries at coordinates the BSP can store exactly.
    The build selects the cut from the boundary positions.
 
-One X or Y boundary can cut an isolated wall, slope or skewed quad.
-Keep all offsets parallel to the cut plane. For several cuts, use a
-rectangular XY base with vertical offsets.
+Cut a rectangular floor, ceiling or wall along either axis of its base.
+For example, use the top and bottom of the box to cut a wall to height.
+For several cuts, keep the offsets perpendicular to the base.
+One boundary can cut an isolated slope or skewed quad if all offsets
+stay parallel to the cut plane.
 
 To keep separate parts of one brush, leave a gap between boxes.
 
@@ -93,10 +95,8 @@ set of cuts can produce up to 128 patches. Inexact cuts stop the build.
 If **Fragments** needs too many patches, move the boundaries to grid lines
 or keep a smaller area.
 
-For connected terrain, use horizontal bases at the same height.
+For connected terrain, put the bases in the same axis-aligned plane.
 Use integer corners. Join complete edges or corners.
-Keep the cuts clear of other terrain when you use several boxes
-or cut between grid lines on several sides.
 If one grid window needs **Cells**, all connected cuts use **Cells**
 and need equal powers.
 

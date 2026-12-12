@@ -145,13 +145,14 @@ pub(crate) fn grid_triangles(size: usize) -> impl Iterator<Item = [usize; 3]> {
 }
 
 impl DisplacementMesh {
-    pub fn offsets_are_vertical(&self) -> bool {
+    pub(crate) fn offsets_along(&self, axis: usize) -> bool {
+        let [u, v] = crate::plane::tangent_axes(axis);
         self.positions.len() == self.base_positions.len()
             && self
                 .positions
                 .iter()
                 .zip(&self.base_positions)
-                .all(|(point, base)| point.x == base.x && point.y == base.y)
+                .all(|(point, base)| point[u] == base[u] && point[v] == base[v])
     }
 
     fn validate_edit_bounds(&self) -> Result<(), crate::EditError> {

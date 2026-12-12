@@ -85,15 +85,25 @@ impl Scope {
     }
 
     pub fn rectangular_intersections(&self, mins: DVec3, maxs: DVec3) -> Option<Vec<Bounds>> {
-        if !mins.is_finite() || !maxs.is_finite() || !mins.cmplt(maxs).all() {
+        self.sheet_intersections(mins, maxs, 2)
+    }
+
+    pub fn sheet_intersections(
+        &self,
+        mins: DVec3,
+        maxs: DVec3,
+        normal_axis: usize,
+    ) -> Option<Vec<Bounds>> {
+        if normal_axis >= 3 || !mins.is_finite() || !maxs.is_finite() || !mins.cmplt(maxs).all() {
             return None;
         }
+        let [u, v] = crate::plane::tangent_axes(normal_axis);
         let mut pieces = Vec::<Bounds>::new();
         for bounds in &self.boxes {
             let mins = mins.max(bounds.mins);
             let maxs = maxs.min(bounds.maxs);
-            // A horizontal contact can select a terrain sheet or liquid top.
-            if mins.x >= maxs.x || mins.y >= maxs.y || mins.z > maxs.z {
+            // A face contact can select a terrain sheet or liquid top.
+            if mins[u] >= maxs[u] || mins[v] >= maxs[v] || mins[normal_axis] > maxs[normal_axis] {
                 continue;
             }
             let mut piece = Bounds { mins, maxs };
@@ -106,9 +116,9 @@ impl Scope {
             pieces.push(piece);
         }
         if pieces.is_empty()
-            || pieces
-                .iter()
-                .any(|piece| piece.mins.z == piece.maxs.z || !covered(*piece, &self.boxes))
+            || pieces.iter().any(|piece| {
+                piece.mins[normal_axis] == piece.maxs[normal_axis] || !covered(*piece, &self.boxes)
+            })
         {
             return None;
         }
@@ -216,8 +226,7 @@ fn coalesce(shell: &mut Vec<Bounds>) {
     loop {
         let before = shell.len();
         for axis in (0..3).rev() {
-            let i = (axis + 1) % 3;
-            let j = (axis + 2) % 3;
+            let [i, j] = crate::plane::tangent_axes(axis);
             let face = |b: &Bounds| [b.mins[i], b.maxs[i], b.mins[j], b.maxs[j]];
             shell.sort_unstable_by(|a, b| {
                 face(a)

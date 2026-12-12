@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use super::{
     ClipOptions, ClipResult, MAX_TERRAIN_PATCHES, MAX_TERRAIN_SOURCES, PlannedCut,
     TerrainBlendMode, TerrainBudget, TerrainCutPlane, TerrainMode, TerrainReplacement,
-    certify_terrain, check_source_topology, geometry, install, invalid, plane_points, source_error,
-    sources, validate_terrain_context,
+    certify_terrain_with_clearance, check_source_topology, geometry, install, invalid,
+    plane_points, source_error, sources, validate_terrain_context,
 };
 use crate::compile_region::{Bounds, MAX_ACTIVE, outside};
 use crate::displacement::{flat_clip, grid_clip, native, neighbors};
@@ -23,29 +23,51 @@ impl TerrainWindow {
         [a.min(b).min(c).min(d), a.max(b).max(c).max(d)]
     }
 
-    pub fn rectangular_xy(points: &[DVec3; 4], [min, max]: [DVec3; 2]) -> bool {
-        min.x < max.x
-            && min.y < max.y
-            && points.iter().all(|point| {
-                (point.x == min.x || point.x == max.x) && (point.y == min.y || point.y == max.y)
+    fn rectangular(points: &[DVec3; 4], [min, max]: [DVec3; 2], axis: usize) -> bool {
+        let [u, v] = crate::plane::tangent_axes(axis);
+        min[u] < max[u]
+            && min[v] < max[v]
+            && [min[u], max[u]].into_iter().all(|x| {
+                [min[v], max[v]]
+                    .into_iter()
+                    .all(|y| points.iter().any(|p| p[u] == x && p[v] == y))
             })
     }
 
-    pub fn projected_rectangle(points: &[DVec3]) -> Option<[DVec3; 2]> {
+    pub fn projected_rectangle(points: &[DVec3], normal_axis: usize) -> Option<[DVec3; 2]> {
+        if normal_axis >= 3 {
+            return None;
+        }
         let points = points.try_into().ok()?;
         let bounds = Self::base_extents(points);
-        Self::rectangular_xy(points, bounds).then_some(bounds)
+        Self::rectangular(points, bounds, normal_axis).then_some(bounds)
     }
 
-    fn is_lateral(plane: Plane) -> bool {
-        [DVec3::X, DVec3::Y].contains(&plane.normal.abs()) && plane.dist.is_finite()
-    }
-
-    pub fn lateral_cut([min, max]: [DVec3; 2], plane: Plane) -> Result<(usize, f64), &'static str> {
-        if !Self::is_lateral(plane) {
-            return Err("each cut needs a finite lateral boundary");
+    pub fn window_axis(mesh: &DisplacementMesh) -> Option<usize> {
+        if !matches!(mesh.size, 5 | 9 | 17) || mesh.base_positions.len() != mesh.size * mesh.size {
+            return None;
         }
-        let axis = usize::from(plane.normal.x == 0.0);
+        let last = mesh.size - 1;
+        let corners = [0, last * mesh.size, mesh.size * mesh.size - 1, last]
+            .map(|index| mesh.base_positions[index]);
+        let bounds = Self::base_extents(&corners);
+        [2, 0, 1]
+            .into_iter()
+            .find(|&axis| Self::rectangular(&corners, bounds, axis) && mesh.offsets_along(axis))
+    }
+
+    fn plane_axis(plane: Plane) -> Option<usize> {
+        if !plane.dist.is_finite() {
+            return None;
+        }
+        [DVec3::X, DVec3::Y, DVec3::Z]
+            .into_iter()
+            .position(|normal| plane.normal.abs() == normal)
+    }
+
+    pub fn axis_cut([min, max]: [DVec3; 2], plane: Plane) -> Result<(usize, f64), &'static str> {
+        let axis =
+            Self::plane_axis(plane).ok_or("each cut needs a finite axis-aligned boundary")?;
         let coordinate = plane.normal[axis] * plane.dist;
         if coordinate <= min[axis] || coordinate >= max[axis] {
             return Err("each cut must cross the terrain base");
@@ -99,9 +121,7 @@ impl TerrainWindow {
         let mut start = [0; 2];
         let mut end = [mesh.size - 1; 2];
         for &plane in planes {
-            if !Self::is_lateral(plane) {
-                return None;
-            }
+            Self::plane_axis(plane)?;
             if mesh.positions.iter().all(|&p| plane.distance_to(p) <= 0.0) {
                 continue;
             }
@@ -194,12 +214,13 @@ impl TerrainWindows<'_> {
             }
             Self::Rectangles(bounds) => bounds,
         };
-        let source = Self::source_bounds(mesh, geometry, work)?;
-        Self::check_bounds(bounds, source, work)?;
+        let (source, depth) = Self::source_bounds(mesh, geometry, work)?;
+        Self::check_bounds(bounds, source, depth, work)?;
         let mut windows = Vec::with_capacity(bounds.len());
         let mut count = 0;
         for &area in bounds {
-            let window = TerrainWindow::checked(mesh, &area.planes()[..4], mode, work)?;
+            let planes = interior_planes(area, source).collect::<Vec<_>>();
+            let window = TerrainWindow::checked(mesh, &planes, mode, work)?;
             count += window.count();
             if count > MAX_TERRAIN_PATCHES {
                 return Err(invalid(format!(
@@ -215,38 +236,39 @@ impl TerrainWindows<'_> {
         mesh: &DisplacementMesh,
         geometry: &BrushGeometry,
         work: &mut grid_clip::Work,
-    ) -> Result<Bounds, EditError> {
-        work.consume(mesh.positions.len()).map_err(invalid)?;
+    ) -> Result<(Bounds, usize), EditError> {
+        work.consume(4 * mesh.positions.len()).map_err(invalid)?;
+        let depth = TerrainWindow::window_axis(mesh).ok_or_else(|| {
+            invalid("Terrain windows require a rectangular projection with offsets along its depth axis")
+        })?;
         let mut source = Bounds {
             mins: geometry.mins,
             maxs: geometry.maxs,
         };
-        if !mesh.offsets_are_vertical() {
-            return Err(invalid("Terrain windows require vertical offsets"));
-        }
         for point in &mesh.positions {
-            source.mins.z = source.mins.z.min(point.z);
-            source.maxs.z = source.maxs.z.max(point.z);
+            source.mins[depth] = source.mins[depth].min(point[depth]);
+            source.maxs[depth] = source.maxs[depth].max(point[depth]);
         }
-        Ok(source)
+        Ok((source, depth))
     }
 
     fn check_bounds(
         bounds: &[Bounds],
         source: Bounds,
+        depth: usize,
         work: &mut grid_clip::Work,
     ) -> Result<(), EditError> {
         work.consume(bounds.len().pow(2)).map_err(invalid)?;
         let mut previous = Vec::with_capacity(bounds.len());
         for &area in bounds {
             if !area.mins.cmplt(area.maxs).all()
-                || area.mins.z != source.mins.z
-                || area.maxs.z != source.maxs.z
+                || area.mins[depth] != source.mins[depth]
+                || area.maxs[depth] != source.maxs[depth]
                 || !source.contains(area.mins)
                 || !source.contains(area.maxs)
             {
                 return Err(invalid(
-                    "Terrain windows must be lateral intersections keeping the complete brush and grid height",
+                    "Terrain windows must keep the full depth of the brush and displaced grid",
                 ));
             }
             let stored = neighbors::native_bounds(
@@ -272,12 +294,13 @@ impl TerrainWindows<'_> {
         geometry: &BrushGeometry,
         work: &mut grid_clip::Work,
     ) -> Result<Vec<Vec<TerrainCutPlane>>, EditError> {
-        let source = Self::source_bounds(mesh, geometry, work)?;
-        let base = TerrainWindow::projected_rectangle(&face.vertices)
-            .ok_or_else(|| invalid("Terrain fragment windows require a rectangular XY base"))?;
+        let (source, depth) = Self::source_bounds(mesh, geometry, work)?;
+        let base = TerrainWindow::projected_rectangle(&face.vertices, depth).ok_or_else(|| {
+            invalid("Terrain fragment windows require a rectangular base projection")
+        })?;
         let check = |plane| {
-            let (axis, coordinate) = TerrainWindow::lateral_cut(base, plane).map_err(invalid)?;
-            if face.plane.normal[axis] != 0.0 || face.plane.normal.z == 0.0 {
+            let (axis, coordinate) = TerrainWindow::axis_cut(base, plane).map_err(invalid)?;
+            if face.plane.normal[axis] != 0.0 || face.plane.normal[depth] == 0.0 {
                 return Err(invalid(
                     "Terrain fragment window cuts must cross the base at a right angle",
                 ));
@@ -304,18 +327,16 @@ impl TerrainWindows<'_> {
                         area.maxs[axis] = coordinate;
                     }
                 }
-                Self::check_bounds(&[area], source, work)?;
+                Self::check_bounds(&[area], source, depth, work)?;
                 retained.push(planes.iter().copied().map(cutter).collect());
             }
             Self::Rectangles(bounds) => {
-                Self::check_bounds(bounds, source, work)?;
-                for area in bounds {
+                Self::check_bounds(bounds, source, depth, work)?;
+                for &area in bounds {
                     let mut cuts = Vec::new();
-                    for (plane, outer) in area.planes().into_iter().zip(source.planes()).take(4) {
-                        if plane != outer {
-                            check(plane)?;
-                            cuts.push(cutter(plane));
-                        }
+                    for plane in interior_planes(area, source) {
+                        check(plane)?;
+                        cuts.push(cutter(plane));
                     }
                     retained.push(cuts);
                 }
@@ -343,21 +364,20 @@ impl TerrainWindows<'_> {
                 let mut removed = Vec::new();
                 // Only internal slab planes cut this source. The outermost slabs extend to infinity.
                 outside(domain, windows, &mut |gap| {
-                    removed.push(
-                        gap.planes()
-                            .into_iter()
-                            .zip(domain.planes())
-                            .take(4)
-                            .filter(|(plane, boundary)| plane != boundary)
-                            .map(|(plane, _)| cutter(plane))
-                            .collect(),
-                    );
+                    removed.push(interior_planes(gap, domain).map(cutter).collect());
                     true
                 });
                 removed
             }
         }
     }
+}
+
+fn interior_planes(area: Bounds, domain: Bounds) -> impl Iterator<Item = Plane> {
+    area.planes()
+        .into_iter()
+        .zip(domain.planes())
+        .filter_map(|(plane, outer)| (plane != outer).then_some(plane))
 }
 
 fn cutter(plane: Plane) -> TerrainCutPlane {
@@ -375,9 +395,13 @@ pub fn clip_terrain_window(
     material: &str,
     options: ClipOptions<'_>,
 ) -> Result<ClipResult, EditError> {
-    if !(1..=4).contains(&planes.len()) || !planes.iter().copied().all(TerrainWindow::is_lateral) {
+    if !(1..=4).contains(&planes.len())
+        || planes
+            .iter()
+            .any(|&plane| TerrainWindow::plane_axis(plane).is_none())
+    {
         return Err(invalid(
-            "Terrain windows require one to four lateral planes",
+            "Terrain windows require one to four finite axis-aligned planes",
         ));
     }
     if options.terrain_mode == TerrainMode::Fragments
@@ -385,7 +409,7 @@ pub fn clip_terrain_window(
             || !matches!(ids, [ObjectId::Solid(id)] if native::terrain_source_is_visible(tx.vmf(), *id)))
     {
         return Err(invalid(
-            "Terrain fragment windows require one visible brush and two to four lateral cuts",
+            "Terrain fragment windows require one visible brush and two to four axis-aligned cuts",
         ));
     }
     clip_windows(
@@ -524,7 +548,8 @@ fn clip_windows<'a>(
             mask: None,
         })
         .collect::<Vec<_>>();
-    let verified = certify_terrain(tx.document(), &replacements, &options, &mut context)?;
+    let (verified, clears_unselected) =
+        certify_terrain_with_clearance(tx.document(), &replacements, &options, &mut context)?;
     if verified.len() != plans.len() {
         return Err(invalid("Terrain window verification lost a source"));
     }
@@ -532,7 +557,7 @@ fn clip_windows<'a>(
     for ((source, (plan, _)), (neighbors, links, _)) in sources.iter().zip(plans).zip(verified) {
         if (options.terrain_mode == TerrainMode::Fragments
             || matches!(selection(source.solid.id), TerrainWindows::Rectangles(_)))
-            && (neighbors != 0 || links >= sources.len())
+            && ((neighbors != 0 && !clears_unselected) || links >= sources.len())
         {
             return Err(source_error(
                 source.solid.id,

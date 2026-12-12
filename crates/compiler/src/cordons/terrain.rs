@@ -24,6 +24,7 @@ pub(super) struct Cut<'a> {
     face: FaceId,
     base_bounds: [Vec3; 2],
     base_extents: [DVec3; 2],
+    sheet_axis: usize,
     isolated: bool,
     steps: Vec<Step>,
     source_power: u32,
@@ -220,14 +221,6 @@ impl<'a> Cut<'a> {
             )
         };
         control.checkpoint()?;
-        let intersections = match scope.boxes() {
-            [bounds] => vec![*bounds],
-            _ => scope.rectangular_intersections(mins, maxs).ok_or_else(|| {
-                unsupported(
-                    "each connected terrain area must be a rectangular window with positive height",
-                )
-            })?,
-        };
         let mut faces = geometry.faces.iter().filter_map(|face| {
             let side = &solid.sides[face.side];
             side.displacement.as_ref().map(|info| (face, side.id, info))
@@ -242,9 +235,17 @@ impl<'a> Cut<'a> {
         }
         let (base, mesh) = native::checked_mesh(face, info)?;
         let [base_min, base_max] = clip::TerrainWindow::base_extents(&base);
-        let mut isolated = !clip::TerrainWindow::rectangular_xy(&base, [base_min, base_max])
-            || face.plane.normal.z == 0.0
-            || !mesh.offsets_are_vertical();
+        let window_axis = clip::TerrainWindow::window_axis(&mesh);
+        let sheet_axis = window_axis.unwrap_or_else(|| face.plane.normal.abs().max_position());
+        let mut isolated = window_axis.is_none();
+        let intersections = match scope.boxes() {
+            [bounds] => vec![*bounds],
+            _ => scope
+                .sheet_intersections(mins, maxs, sheet_axis)
+                .ok_or_else(|| {
+                    unsupported("each connected terrain area must retain a rectangular volume")
+                })?,
+        };
 
         let mut steps = Vec::new();
         let mut windows = Vec::with_capacity(intersections.len());
@@ -258,14 +259,13 @@ impl<'a> Cut<'a> {
                 if plane.distance_to(mins) <= 0.0 && plane.distance_to(maxs) <= 0.0 {
                     continue;
                 }
-                let (axis, coordinate) =
-                    clip::TerrainWindow::lateral_cut([base_min, base_max], plane)
-                        .map_err(unsupported)?;
+                let (axis, coordinate) = clip::TerrainWindow::axis_cut([base_min, base_max], plane)
+                    .map_err(unsupported)?;
                 isolated |= face.plane.normal[axis] != 0.0;
                 if isolated {
                     if intersections.len() != 1 || !steps.is_empty() {
                         return Err(unsupported(
-                            "this terrain requires a single lateral cut and clearance from other terrain",
+                            "this terrain requires one cut and clearance from other terrain",
                         ));
                     }
                     if mesh
@@ -290,7 +290,7 @@ impl<'a> Cut<'a> {
                 });
             }
             if steps.len() == begin {
-                return Err(unsupported("a cut requires a crossing side boundary"));
+                return Err(unsupported("a cut must cross the terrain base"));
             }
             let planes = steps[begin..]
                 .iter()
@@ -312,6 +312,7 @@ impl<'a> Cut<'a> {
             },
             base_bounds: native::stored_base_bounds(face)?,
             base_extents: [base_min, base_max],
+            sheet_axis,
             isolated,
             steps,
             source_power: info.power,
@@ -337,7 +338,7 @@ impl<'a> Cut<'a> {
                         n @ (3 | 5) => n,
                         _ => {
                             return Err(unsupported(
-                                "the lateral cut must retain a convex terrain polygon",
+                                "the cut must retain a convex terrain polygon",
                             ));
                         }
                     };
@@ -347,7 +348,7 @@ impl<'a> Cut<'a> {
             }
             [step] => {
                 let plane = step.plane;
-                let axis = usize::from(plane.normal.x == 0.0);
+                let axis = plane.normal.abs().max_position();
                 let sign = plane.normal[axis];
                 let cells = mesh.size - 1;
                 let width = (base_max[axis] - base_min[axis]) / cells as f64;
@@ -394,10 +395,13 @@ impl<'a> Cut<'a> {
         let [other_min, other_max] = other.base_extents;
         let touches = |axis: usize| max[axis] == other_min[axis] || other_max[axis] == min[axis];
         let matches = |axis: usize| min[axis] == other_min[axis] && max[axis] == other_max[axis];
-        horizontal_integral(self.base_extents)
-            && horizontal_integral(other.base_extents)
-            && min.z == other_min.z
-            && ((touches(0) && (matches(1) || touches(1))) || (touches(1) && matches(0)))
+        let normal = self.sheet_axis;
+        let [u, v] = map_core::plane::tangent_axes(normal);
+        normal == other.sheet_axis
+            && integral_plane(self.base_extents, normal)
+            && integral_plane(other.base_extents, normal)
+            && min[normal] == other_min[normal]
+            && ((touches(u) && (matches(v) || touches(v))) || (touches(v) && matches(u)))
     }
 
     fn retains_contact(&self, other: &Self) -> bool {
@@ -421,18 +425,21 @@ impl<'a> Cut<'a> {
             Layout::Grid { .. } => (3..=4).contains(&info.power),
             Layout::Cells(_) => info.power == self.source_power && info.power <= 3,
         };
-        if !compatible || !horizontal_integral(self.base_extents) {
+        let normal = self.sheet_axis;
+        if !compatible || !integral_plane(self.base_extents, normal) {
             return false;
         }
-        let Some([other_min, other_max]) = clip::TerrainWindow::projected_rectangle(&face.vertices)
-            .filter(|&base| horizontal_integral(base))
+        let Some([other_min, other_max]) =
+            clip::TerrainWindow::projected_rectangle(&face.vertices, normal)
+                .filter(|&base| integral_plane(base, normal))
         else {
             return false;
         };
-        let axis = usize::from(plane.normal.x == 0.0);
-        let tangent = 1 - axis;
+        let axis = plane.normal.abs().max_position();
+        let [u, v] = map_core::plane::tangent_axes(normal);
+        let tangent = if axis == u { v } else { u };
         let [min, max] = self.base_extents;
-        min.z == other_min.z
+        min[normal] == other_min[normal]
             && min[tangent] == other_min[tangent]
             && max[tangent] == other_max[tangent]
             && if plane.normal[axis] < 0.0 {
@@ -863,11 +870,7 @@ pub(super) fn batches<'a, 'source>(
             for (index, cut) in cuts.iter().enumerate().filter(|(_, cut)| {
                 cut.face != other && neighbors::native_bounds_touch(cut.base_bounds, base)
             }) {
-                if cut.isolated
-                    || (other_index.is_none()
-                        && (cut.windows.len() > 1
-                            || matches!(cut.layout, Layout::PlannedFragments)))
-                {
+                if cut.isolated {
                     return Err(format!(
                         "This cut requires an isolated terrain base (solid:{}, side:{} touches solid:{}, side:{})",
                         cut.face.solid, cut.face.side, other.solid, other.side
@@ -935,7 +938,7 @@ pub(super) fn batches<'a, 'source>(
                 };
                 if !cut.shares_cut_contact(&cuts[other_index]) {
                     return Err(format!(
-                        "Compile region connected cuts require horizontal bases with integer corners and a complete shared edge or corner at the same height (cut solid:{}, side:{}, other solid:{}, side:{})",
+                        "Compile region connected cuts need bases in the same axis-aligned plane, with integer corners and a complete shared edge or corner (cut solid:{}, side:{}, other solid:{}, side:{})",
                         cut.face.solid, cut.face.side, other.solid, other.side
                     ));
                 }
@@ -1040,10 +1043,7 @@ fn common_plane(batch: &[BatchCut<'_, '_>]) -> bool {
 }
 
 fn per_source_windows(batch: &[BatchCut<'_, '_>]) -> bool {
-    batch.iter().any(|item| item.cut.windows.len() > 1)
-        || (batch.len() > 1
-            && !common_plane(batch)
-            && batch.iter().all(|item| item.omitted.is_empty()))
+    batch.iter().any(|item| item.cut.windows.len() > 1) || (batch.len() > 1 && !common_plane(batch))
 }
 
 fn plan_connected(batch: &mut [BatchCut<'_, '_>]) -> Result<(), String> {
@@ -1068,31 +1068,6 @@ fn plan_connected(batch: &mut [BatchCut<'_, '_>]) -> Result<(), String> {
         });
     if !single_plane {
         let mode = Window::mode(batch.iter().flat_map(|item| &item.cut.windows));
-        let local = per_source_windows(batch);
-        if (local || mode == TerrainMode::Fragments)
-            && let Some(item) = batch.iter().find(|item| !item.omitted.is_empty())
-        {
-            return Err(format!(
-                "Compile region connected terrain windows require clearance from omitted terrain (solid:{}, side:{})",
-                item.cut.face.solid, item.cut.face.side
-            ));
-        }
-        if !local && !same_boundary {
-            for item in batch.iter() {
-                let kept = item.cut.windows[0].bounds;
-                if let Some(other) = batch.iter().find(|other| {
-                    other.cut.steps.iter().any(|step| {
-                        step.plane.distance_to(kept.mins) > 0.0
-                            || step.plane.distance_to(kept.maxs) > 0.0
-                    })
-                }) {
-                    return Err(format!(
-                        "Compile region boundary for solid:{} would remove selected terrain on connected solid:{}. Align the region boundaries or include both bases",
-                        other.cut.solid.id, item.cut.solid.id
-                    ));
-                }
-            }
-        }
         for item in batch.iter_mut() {
             item.layout = Layout::windows(&item.cut.windows, mode);
         }
@@ -1113,8 +1088,8 @@ fn plan_connected(batch: &mut [BatchCut<'_, '_>]) -> Result<(), String> {
     Ok(())
 }
 
-fn horizontal_integral([min, max]: [DVec3; 2]) -> bool {
-    min.z == max.z
+fn integral_plane([min, max]: [DVec3; 2], normal: usize) -> bool {
+    min[normal] == max[normal]
         && [min, max]
             .into_iter()
             .flat_map(|point| point.to_array())
@@ -1229,7 +1204,7 @@ fn validate_contained(
     };
     if !contained {
         return Err(format!(
-            "Compile region terrain cage or grid lies outside the region (solid:{}, side:{}, bounds {mins} to {maxs}). Include the complete height and check the cut coordinates",
+            "Compile region terrain cage or grid lies outside the region (solid:{}, side:{}, bounds {mins} to {maxs}). Include the complete thickness and check the cut coordinates",
             id.solid, id.side
         ));
     }

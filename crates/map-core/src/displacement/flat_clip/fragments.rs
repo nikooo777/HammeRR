@@ -215,6 +215,7 @@ fn cell_base_ring(source: &Admitted<'_>, row: usize, column: usize) -> [DVec3; 4
 
 fn retained_quarters(
     base: [DVec3; 4],
+    axes: [usize; 2],
     polygons: &[&Polygon],
     work: &mut Work,
 ) -> Result<Option<([DVec3; 4], usize)>, EditError> {
@@ -233,7 +234,10 @@ fn retained_quarters(
     }
     let (mut min, mut max) = (center, center);
     for &point in polygons.iter().flat_map(|polygon| &polygon.ring) {
-        if (0..2).any(|axis| ![base[0][axis], center[axis], base[2][axis]].contains(&point[axis])) {
+        if axes
+            .into_iter()
+            .any(|axis| ![base[0][axis], center[axis], base[2][axis]].contains(&point[axis]))
+        {
             return Ok(None);
         }
         min = min.min(point);
@@ -918,7 +922,7 @@ fn plan_volumes(
         {
             Some((base, 4))
         } else if windows {
-            retained_quarters(base, &retained, work)?
+            retained_quarters(base, sheet.axes, &retained, work)?
         } else {
             None
         };

@@ -34,19 +34,19 @@ Full and vertical cards and models face the current camera. **Prepare details** 
    **Native detail**.
 7. Click **Apply lighting**. A failed update keeps the previous settings.
 
-In **Map-start styles**, enable **Settled dynamic lights** to include up to
-four compatible point or hard-cone `light_dynamic` entities. Models and
-scalar cards get the direct contribution in compiled entity order. Fast
-vertical cards keep their stored colours.
+Enable **Settled dynamic lights** in **Map-start styles** to use up to four
+active `light_dynamic` points or spotlights. Fast vertical cards keep their
+stored colours.
 
-For a hard cone, set **Inner (bright) angle** and **Outer (fading) angle** to
-the same positive value. Set the light's angles to aim it. Use either the
-angle's pitch or the separate **Pitch** control.
+For a spotlight, set **Inner (bright) angle** and **Outer (fading) angle**.
+Use equal angles for a hard edge. Aim with the angles or the separate
+**Pitch** control. If a detail needs the undefined falloff between the
+two cones, the preview identifies the detail and the light.
 
-**Native detail** uses the Source 1,024-entry lighting lookup and the material's
-card or model colour transfer before editor exposure. Fast vertical cards use
-their stored base colour. **Native detail** can include up to two settled authored
-lights. The default is **Editor linear**.
+**Editor linear** adds the direct contributions in compiled entity order.
+**Native detail** uses the Source 1,024-entry lookup and the card or model
+colour transfer before exposure. It requires the same colour bytes in every
+light order. If the bytes differ, the previous settings stay active.
 
 Manual styles without a gain are off. Gains range from 0 to 2. Map-start
 styles use the compiled patterns at 10 Hz. Exposure ranges from −8 to +8 EV.
@@ -119,8 +119,9 @@ Draw updates are evenly spaced along the path. They do not measure game time.
   Unavailable or excessive HDR radiance reports an error; it does not replace
   the requested content with LDR. A Legacy pane can retain its valid display.
 - Settled lights must be unnamed and unparented, with style 0 and no target.
-  Hard cones need equal angles up to 180° and a 1/32-unit origin grid. A
-  conflicting legacy pitch or a cone that quantizes to zero refuses.
+  Use a 1/32-unit origin grid for spotlights. The inner angle must be from
+  0° to the outer angle. The outer angle must be at most 180° and stay
+  positive at network precision. Conflicting pitch settings stop the preview.
   Live gameplay light changes, player-driven motion, random card mirroring
   and native exposure adaptation are unavailable.
 - **Shape avoidance** uses one synthetic player and requires x86-64 for

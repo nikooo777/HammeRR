@@ -1,6 +1,6 @@
 use std::io;
 
-use crate::keyvalues::FlatBlock;
+use crate::{bsp::DetailProp, keyvalues::FlatBlock};
 
 use super::styles::{field, integer};
 use super::{
@@ -143,14 +143,16 @@ fn apply_detail_spotlight(
     light: &mut WorldLight,
     outer_cone: f32,
 ) -> io::Result<()> {
-    let inner_cone = native_float(field(entity, "_inner_cone")?.unwrap_or("0"));
-    if !(0.0..=180.0).contains(&outer_cone) || inner_cone.ok() != Some(outer_cone) {
+    let inner_cone = native_float(field(entity, "_inner_cone")?.unwrap_or("0"))
+        .map_err(|_| invalid("Settled detail spotlight inner cone must be a number"))?;
+    if !(0.0..=180.0).contains(&outer_cone) || !(0.0..=outer_cone).contains(&inner_cone) {
         return Err(invalid(
-            "Settled detail spotlights require equal inner and outer cones up to 180 degrees",
+            "Settled detail spotlights require 0 ≤ inner cone ≤ outer cone ≤ 180 degrees",
         ));
     }
-    let cone = network_angle(outer_cone, CONE_BIN_MAX);
-    if cone == 0.0 {
+    let inner_cone = network_angle(inner_cone, CONE_BIN_MAX);
+    let outer_cone = network_angle(outer_cone, CONE_BIN_MAX);
+    if outer_cone == 0.0 {
         return Err(invalid(
             "Settled detail spotlight cone must remain positive at native network precision",
         ));
@@ -188,12 +190,11 @@ fn apply_detail_spotlight(
     let (sin_pitch, cos_pitch) = entity_network_angle(pitch).to_radians().sin_cos();
     let yaw = entity_network_angle(yaw);
     let (sin, cos) = yaw.to_radians().sin_cos();
-    let cosine = f64::from(cone).to_radians().cos() as f32;
 
     light.kind = world_light_kind::SPOT;
     light.normal = [cos_pitch * cos, cos_pitch * sin, -sin_pitch];
-    light.stop_dot = cosine;
-    light.stop_dot2 = cosine;
+    light.stop_dot = f64::from(inner_cone).to_radians().cos() as f32;
+    light.stop_dot2 = f64::from(outer_cone).to_radians().cos() as f32;
     Ok(())
 }
 
@@ -237,39 +238,114 @@ impl SettledDetailLights {
         self.lights.len()
     }
 
+    pub fn validate_receivers_controlled(
+        &self,
+        props: &[DetailProp],
+        checkpoint: &mut impl FnMut() -> io::Result<()>,
+    ) -> io::Result<()> {
+        if !self
+            .lights
+            .iter()
+            .any(|light| light.stop_dot > light.stop_dot2)
+        {
+            return Ok(());
+        }
+        for (ordinal, prop) in props.iter().enumerate() {
+            checkpoint()?;
+            if !prop.uses_fast_sprite_path() {
+                self.sample(prop.origin)
+                    .map_err(|error| invalid(format!("Detail record {ordinal}: {error}")))?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn sample(&self, origin: Point) -> io::Result<[f32; 3]> {
+        Ok(self.sample_terms(origin)?[..self.source_count()]
+            .iter()
+            .copied()
+            .fold([0.0; 3], Self::add_term))
+    }
+
+    pub fn sample_order_bounds(&self, origin: Point) -> io::Result<(Point, [Point; 2])> {
+        let mut terms = self.sample_terms(origin)?;
+        let terms = &mut terms[..self.source_count()];
+        let compiled = terms.iter().copied().fold([0.0; 3], Self::add_term);
+        let mut bounds = [compiled; 2];
+        if terms.len() > 2 {
+            Self::include_order_bounds(terms, [0.0; 3], &mut bounds);
+        }
+        Ok((compiled, bounds))
+    }
+
+    fn include_order_bounds(terms: &mut [Point], sum: Point, bounds: &mut [Point; 2]) {
+        if let [last] = terms {
+            let sum = Self::add_term(sum, *last);
+            let [minimum, maximum] = bounds;
+            for (axis, value) in sum.into_iter().enumerate() {
+                minimum[axis] = minimum[axis].min(value);
+                maximum[axis] = maximum[axis].max(value);
+            }
+            return;
+        }
+        for index in 0..terms.len() {
+            terms.swap(0, index);
+            let sum = Self::add_term(sum, terms[0]);
+            Self::include_order_bounds(&mut terms[1..], sum, bounds);
+            terms.swap(0, index);
+        }
+    }
+
+    fn add_term(sum: Point, term: Point) -> Point {
+        std::array::from_fn(|axis| sum[axis] + term[axis])
+    }
+
+    fn sample_terms(&self, origin: Point) -> io::Result<[Point; MAX_DETAIL_LIGHTS]> {
         if !world_point(origin) {
             return Err(invalid(
                 "Settled detail lighting needs a finite, in-range native origin",
             ));
         }
-        let mut sum = [0.0; 3];
-        for light in &self.lights {
-            let [x, y, z] = std::array::from_fn(|axis| light.origin[axis] - origin[axis]);
-            let xy = x * x + y * y;
-            let squared = xy + z * z;
-            if squared > light.radius * light.radius {
-                continue;
+        let mut terms = [[0.0; 3]; MAX_DETAIL_LIGHTS];
+        for (index, light) in self.lights.iter().enumerate() {
+            terms[index] = Self::sample_term(light, origin)?;
+        }
+        Ok(terms)
+    }
+
+    fn sample_term(light: &WorldLight, origin: Point) -> io::Result<Point> {
+        let [x, y, z] = std::array::from_fn(|axis| light.origin[axis] - origin[axis]);
+        let xy = x * x + y * y;
+        let squared = xy + z * z;
+        if squared > light.radius * light.radius {
+            return Ok([0.0; 3]);
+        }
+        let inverse_length = inverse_sqrt_refined((z * z + NORMALIZE_EPSILON) + xy);
+        let direction_x = x * inverse_length;
+        if direction_x <= 0.0 {
+            return Ok([0.0; 3]);
+        }
+        if light.kind == world_light_kind::SPOT {
+            let cosine = -dot(
+                [direction_x, y * inverse_length, z * inverse_length],
+                light.normal,
+            );
+            if cosine <= light.stop_dot2 {
+                return Ok([0.0; 3]);
             }
-            let inverse_length = inverse_sqrt_refined((z * z + NORMALIZE_EPSILON) + xy);
-            let direction_x = x * inverse_length;
-            if light.kind == world_light_kind::SPOT
-                && -dot(
-                    [direction_x, y * inverse_length, z * inverse_length],
-                    light.normal,
-                ) <= light.stop_dot2
-            {
-                continue;
-            }
-            let falloff = 1.0 / (squared * light.quadratic_attenuation + f32::EPSILON);
-            let ratio = direction_x.max(0.0) * falloff;
-            if ratio > 0.0 {
-                for (total, intensity) in sum.iter_mut().zip(light.intensity) {
-                    *total += intensity * ratio;
+            if cosine < light.stop_dot {
+                let fraction = (cosine - light.stop_dot2) / (light.stop_dot - light.stop_dot2);
+                if fraction != 1.0 {
+                    return Err(invalid(format!(
+                        "Settled detail spotlight at {:?} needs an undefined native falloff exponent. Use equal inner and outer cones or turn off Settled dynamic lights",
+                        light.origin
+                    )));
                 }
             }
         }
-        Ok(sum)
+        let falloff = 1.0 / (squared * light.quadratic_attenuation + f32::EPSILON);
+        let ratio = direction_x * falloff;
+        Ok(light.intensity.map(|intensity| intensity * ratio))
     }
 }
 

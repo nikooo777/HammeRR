@@ -2742,12 +2742,12 @@ styles are off. Gains are 0–2 for available styles 1–63. Static style 0
 keeps unity weight. For `style_mode:"map_start"`, keep the channel and exposure,
 send `style_time_seconds`, and omit `style_gains`. The preview samples compiled
 patterns at 10 Hz. EV is −8 to +8. Legacy lighting modes reject radiance options.
-For `style_mode:"map_start"`, `settled_dynamic_lights:true` adds the direct
-term from up to four compatible fixed, unnamed, style-0 points and hard-cone
-spotlights in compiled entity order. For a spotlight, use equal positive `_cone` and
-`_inner_cone` values up to 180, 1/32-unit `origin` coordinates and consistent
-`angles` and `pitch`. Fast vertical cards retain their stored lighting. The
-default is `false`.
+Set `settled_dynamic_lights:true` with `style_mode:"map_start"` to include up
+to four active, fixed, unnamed style-0 points or spotlights. Use a 1/32-unit
+origin grid and consistent `angles` and `pitch`. Spotlights require
+`0 ≤ _inner_cone ≤ _cone ≤ 180` and a positive outer angle at network
+precision. Settled lights are unavailable if a detail needs the undefined
+falloff between the cones. Fast vertical cards keep their stored lighting.
 Set `modulation_profile:"native_detail"` with `style_mode:"map_start"`. Cards
 need a translucent static `UnlitGeneric` atlas with vertex colour and alpha.
 Models need plain opaque, alpha-tested or translucent `UnlitGeneric` materials.
@@ -2755,8 +2755,10 @@ Use `action:"show"` to resolve them first. The default is `editor_linear`.
 Per record, `lighting.effective_linear` is the source sum before quantization,
 `lighting.native_gamma_bytes` is the native lookup result, and
 `lighting.native_linear_modulation` is the decoded value used for display.
-Native detail accepts at most two settled authored lights. Exposure and tone
-mapping use the editor display pipeline.
+The linear sum uses compiled entity order. Native detail requires identical
+gamma bytes for each detail in every light order. A mismatch identifies the
+record and preserves the previous settings. Exposure and tone mapping use
+the editor display pipeline.
 New dual builds retain separate static LDR/HDR colours when they differ.
 Inspection reports options, available channels, raw extras, effective linear
 colour and exposed colour. Exposed values use the resolved pane's scene EV in

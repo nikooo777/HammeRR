@@ -637,29 +637,25 @@ impl BakedLighting {
         if prop.kind > 3 {
             return Err("Native detail modulation requires supported model or card records".into());
         }
-        if styles
-            .dynamic_lights
-            .as_ref()
-            .is_some_and(|lights| lights.source_count() > 2)
-        {
-            return Err(
-                "Native detail modulation supports at most two settled dynamic lights".into(),
-            );
-        }
         let base_scale = native_texlight_scale(prop.lighting.exponent);
-        let mut linear = prop.lighting.rgb.map(|byte| f32::from(byte) * base_scale);
+        let base = prop.lighting.rgb.map(|byte| f32::from(byte) * base_scale);
+        let mut linear = [base; 3];
         let uses_stored_base_only = prop.uses_fast_sprite_path();
         if !uses_stored_base_only {
-            let dynamic = styles
-                .dynamic_lights
-                .as_ref()
-                .map_or(Ok([0.0; 3]), |lights| {
-                    lights
-                        .sample(prop.origin)
-                        .map_err(|error| error.to_string())
-                })?;
-            for (value, dynamic) in linear.iter_mut().zip(dynamic) {
-                *value = *value * styles.gains[0] + dynamic;
+            let (compiled, [minimum, maximum]) =
+                styles
+                    .dynamic_lights
+                    .as_ref()
+                    .map_or(Ok(([0.0; 3], [[0.0; 3]; 2])), |lights| {
+                        lights
+                            .sample_order_bounds(prop.origin)
+                            .map_err(|error| error.to_string())
+                    })?;
+            let candidate_count = if minimum == maximum { 1 } else { linear.len() };
+            let candidates = &mut linear[..candidate_count];
+            let base = base.map(|value| value * styles.gains[0]);
+            for (sum, dynamic) in candidates.iter_mut().zip([compiled, minimum, maximum]) {
+                *sum = std::array::from_fn(|axis| base[axis] + dynamic[axis]);
             }
             for entry in self.extras(prop, settings.channel)? {
                 let gain = *styles
@@ -670,23 +666,26 @@ impl BakedLighting {
                     continue;
                 }
                 let scale = native_texlight_scale(entry.lighting.exponent);
-                for (total, byte) in linear.iter_mut().zip(entry.lighting.rgb) {
-                    *total += (f32::from(byte) * gain) * scale;
+                let weighted = entry
+                    .lighting
+                    .rgb
+                    .map(|byte| (f32::from(byte) * gain) * scale);
+                for sum in candidates.iter_mut() {
+                    for (total, contribution) in sum.iter_mut().zip(weighted) {
+                        *total += contribution;
+                    }
                 }
             }
         }
-        let scaled = linear.map(|value| value * (NATIVE_GAMMA_ENTRIES - 1) as f32);
-        if scaled
-            .iter()
-            .any(|value| !(0.0..2_147_483_648.0).contains(value))
-        {
+        let [linear, minimum, maximum] = linear;
+        let transfer = NATIVE_DETAIL_TRANSFER.get_or_init(NativeDetailTransfer::new);
+        let bytes = transfer.lookup(linear)?;
+        // The ordered style additions and gamma lookup are monotone in each channel.
+        if minimum != maximum && transfer.lookup(minimum)? != transfer.lookup(maximum)? {
             return Err(
-                "Compiled detail lighting exceeds the native gamma lookup input range".into(),
+                "Settled dynamic light slot order changes the native detail gamma bytes".into(),
             );
         }
-        let transfer = NATIVE_DETAIL_TRANSFER.get_or_init(NativeDetailTransfer::new);
-        let bytes =
-            scaled.map(|value| transfer.encode[(value as usize).min(NATIVE_GAMMA_ENTRIES - 1)]);
         let decode = if prop.kind == 0 {
             &transfer.decode_model
         } else {
@@ -803,7 +802,8 @@ impl BakedLighting {
         let mut colors = Vec::with_capacity(records.props.len());
         for (ordinal, prop) in records.props.iter().enumerate() {
             let exposed = self
-                .modulation(prop, settings)?
+                .modulation(prop, settings)
+                .map_err(|error| format!("Detail record {ordinal}: {error}"))?
                 .map(|value| value * exposure);
             if exposed
                 .iter()
@@ -858,6 +858,19 @@ impl NativeDetailTransfer {
                 }
             }),
         }
+    }
+
+    fn lookup(&self, linear: [f32; 3]) -> Result<[u8; 3], String> {
+        let scaled = linear.map(|value| value * (NATIVE_GAMMA_ENTRIES - 1) as f32);
+        if scaled
+            .iter()
+            .any(|value| !(0.0..2_147_483_648.0).contains(value))
+        {
+            return Err(
+                "Compiled detail lighting exceeds the native gamma lookup input range".into(),
+            );
+        }
+        Ok(scaled.map(|value| self.encode[(value as usize).min(NATIVE_GAMMA_ENTRIES - 1)]))
     }
 }
 

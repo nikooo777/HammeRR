@@ -24,59 +24,58 @@ use crate::{
 const CAP_MATERIAL: &str = "tools/toolsnodraw";
 const MAX_CLIP_WORK: usize = 16_000_000;
 
-pub(super) fn check_analog(
-    entity: &Entity,
-    solid: &Solid,
-    pivot: DVec3,
-    scope: &Scope,
-    report: &mut Report,
-) -> Result<(), String> {
-    let reject = |reason: &str| {
-        format!(
-            "Compile region {} (entity:{}, solid:{}): {reason}",
-            water_analog::WATER_ANALOG_CLASSNAME,
-            entity.id,
-            solid.id
-        )
-    };
-    if solid.sides.len() > super::MAX_SIDES_PER_BRUSH {
-        return Err(reject("too many sides to check the water volume"));
-    }
-    let geometry = origins::checked_geometry(solid, report)
-        .ok_or_else(|| reject("cannot determine the complete water volume"))?;
-    let origin = origins::native_position(pivot)?;
-    let (mins, maxs) =
-        water_analog::stationary_bounds(origin, geometry.mins - origin, geometry.maxs - origin)
-            .map_err(|error| reject(&error))?;
-    let mins = mins.min(geometry.mins);
-    let maxs = maxs.max(geometry.maxs);
-    if scope.covers(mins, maxs) {
-        if !scope.contains(pivot) {
-            report.diagnostics.push(Diagnostic::warning(
-                "The stationary water volume is inside the region but its pivot is outside. Include the pivot to build this volume.",
-                Some(format!("entity:{}", entity.id)),
-                Some(geometry.center()),
-            ).with_world_position());
+struct AnalogCut {
+    bounds: Bounds,
+    planes: Vec<(usize, Plane)>,
+}
+
+impl AnalogCut {
+    fn plan(
+        scope: &Scope,
+        geometry: &BrushGeometry,
+        origin: DVec3,
+        pivot: DVec3,
+    ) -> Result<Self, &'static str> {
+        if !scope.contains(pivot) || !scope.contains(origin) {
+            return Err("include the pivot to cut a stationary water volume");
         }
-        return Ok(());
+        let bounds = scope
+            .rectangular_intersection(geometry.mins, geometry.maxs)
+            .ok_or("keep one rectangular part of the water volume")?;
+        if bounds.maxs.z != geometry.maxs.z {
+            return Err("raise the region ceiling to keep the original water level");
+        }
+        if [bounds.mins, bounds.maxs].into_iter().any(|point| {
+            let local = point - origin;
+            stored_vertex(local) != local
+                || (local.as_vec3() + origin.as_vec3()).as_dvec3() != point
+        }) {
+            return Err("align the retained water volume and pivot to exact native coordinates");
+        }
+        let mut planes = Vec::new();
+        for plane in bounds.planes() {
+            let face = geometry
+                .faces
+                .iter()
+                .find(|face| face.plane.normal == plane.normal)
+                .ok_or("missing an axial water face")?;
+            if plane.dist < face.plane.dist {
+                planes.push((face.side, plane));
+            }
+        }
+        if planes.is_empty() {
+            return Err(
+                "native water bounds extend beyond the region. Align the pivot and boundaries to the grid",
+            );
+        }
+        Ok(Self { bounds, planes })
     }
-    if !scope.contains(pivot) && !scope.intersects(mins, maxs) {
-        return Ok(());
-    }
-    let message = reject(
-        "include the whole stationary water volume and its pivot or move the region clear of both",
-    );
-    report.diagnostics.push(Diagnostic::error(
-        message.clone(),
-        Some(format!("entity:{}", entity.id)),
-        Some(geometry.center()),
-    ));
-    Err(message)
 }
 
 #[derive(Default)]
 pub(crate) struct Cuts<'a> {
     brushes: BTreeMap<u32, Cut<'a>>,
+    analogs: BTreeMap<u32, AnalogCut>,
     copies: Vec<Cut<'a>>,
     split_centers: BTreeMap<u32, Vec<DVec3>>,
     split_sides: BTreeMap<u32, (u32, DVec3)>,
@@ -255,8 +254,84 @@ impl Cut<'_> {
 }
 
 impl<'a> Cuts<'a> {
+    pub(super) fn prepare_analog(
+        &mut self,
+        entity: &Entity,
+        solid: &Solid,
+        pivot: DVec3,
+        scope: &Scope,
+        report: &mut Report,
+    ) -> Result<(), String> {
+        let reject = |reason: &str| {
+            format!(
+                "Compile region {} (entity:{}, solid:{}): {reason}",
+                water_analog::WATER_ANALOG_CLASSNAME,
+                entity.id,
+                solid.id
+            )
+        };
+        if solid.sides.len() > super::MAX_SIDES_PER_BRUSH {
+            return Err(reject("too many sides to check the water volume"));
+        }
+        let geometry = origins::checked_geometry(solid, report)
+            .ok_or_else(|| reject("cannot determine the complete water volume"))?;
+        let origin = origins::native_position(pivot)?;
+        let (mins, maxs) =
+            water_analog::stationary_bounds(origin, geometry.mins - origin, geometry.maxs - origin)
+                .map_err(|error| reject(&error))?;
+        let mins = mins.min(geometry.mins);
+        let maxs = maxs.max(geometry.maxs);
+        if scope.covers(mins, maxs) {
+            if !scope.contains(pivot) {
+                report.diagnostics.push(Diagnostic::warning(
+                    "The stationary water volume is inside the region but its pivot is outside. Include the pivot to build this volume.",
+                    Some(format!("entity:{}", entity.id)),
+                    Some(geometry.center()),
+                ).with_world_position());
+            }
+            return Ok(());
+        }
+        if !scope.contains(pivot) && !scope.intersects(mins, maxs) {
+            return Ok(());
+        }
+        if !water_analog::admit_source(entity, report) {
+            return Err(reject(
+                "the original water volume must be valid before cutting",
+            ));
+        }
+        if self.analogs.len() >= water_analog::MAX_CARRIERS {
+            return Err(reject("too many stationary water volumes"));
+        }
+        let cut = AnalogCut::plan(scope, &geometry, origin, pivot).map_err(|reason| {
+            let message = reject(reason);
+            report.diagnostics.push(
+                Diagnostic::error(
+                    message.clone(),
+                    Some(format!("entity:{}", entity.id)),
+                    Some(geometry.center()),
+                )
+                .with_world_position(),
+            );
+            message
+        })?;
+        self.analogs.insert(solid.id, cut);
+        Ok(())
+    }
+
+    pub(super) fn trim_analogs(&self, tx: &mut Transaction<'_>) -> Result<(), EditError> {
+        for (&id, cut) in &self.analogs {
+            let solid = tx.solid_mut(id)?;
+            let precise = map_core::brush::prepare_precise_edit(solid)?;
+            for &(index, plane) in &cut.planes {
+                solid.sides[index].plane.0 = map_core::clip::plane_points(plane);
+            }
+            map_core::brush::refresh_precise(solid, precise)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn is_empty(&self) -> bool {
-        self.brushes.is_empty()
+        self.brushes.is_empty() && self.analogs.is_empty()
     }
 
     pub(super) fn removes_receiver(&self, side: u32, cubemap: bool) -> bool {
@@ -544,7 +619,7 @@ impl<'a> Cuts<'a> {
         materials: &mut Materials<'_>,
         control: &Control,
     ) -> Result<(), String> {
-        if self.is_empty() {
+        if self.brushes.is_empty() {
             return Ok(());
         }
         let index = materials.load(CAP_MATERIAL)?;
@@ -621,6 +696,31 @@ impl<'a> Cuts<'a> {
     ) -> Result<(), String> {
         if self.is_empty() {
             return Ok(());
+        }
+        for carrier in &map.water_analogs {
+            let brush = &map.brushes[carrier.brush];
+            let Some(cut) = self.analogs.remove(&brush.id) else {
+                continue;
+            };
+            let origin = map.entities[carrier.entity]
+                .origin
+                .ok_or("Regional water volume lost its pivot")?;
+            if brush.mins + origin != cut.bounds.mins || brush.maxs + origin != cut.bounds.maxs {
+                return Err(format!(
+                    "Compile region changed the stationary water bounds on solid:{}. Align the cut and pivot to the grid",
+                    brush.id
+                ));
+            }
+            report.diagnostics.push(Diagnostic::info(
+                format!("Compile region trimmed the stationary water volume and kept its level at Z {}", cut.bounds.maxs.z),
+                Some(format!("solid:{}", brush.id)),
+                Some(origin),
+            ).with_world_position());
+        }
+        if let Some(id) = self.analogs.keys().next() {
+            return Err(format!(
+                "Compile region lost the stationary water volume on solid:{id}"
+            ));
         }
         let mut discarded = BTreeMap::<u32, Vec<Vec<DVec3>>>::new();
         for cut in self.brushes.values_mut() {

@@ -18,7 +18,7 @@ pub const WATER_ANALOG_DEFAULTS: [(&str, &str); 3] = [
 
 const GEOMETRY_EPSILON: f64 = 1e-6;
 const MAX_FIELD_BYTES: usize = 128;
-const MAX_CARRIERS: usize = 2;
+pub(crate) const MAX_CARRIERS: usize = 2;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Carrier {
@@ -244,15 +244,28 @@ pub(crate) fn stationary_bounds(
     )
 }
 
+fn boundary_contact(a: (DVec3, DVec3), b: (DVec3, DVec3)) -> bool {
+    a.0.cmpeq(b.1).any() || a.1.cmpeq(b.0).any()
+}
+
 pub(crate) fn admit_world(
     map: &Map,
     tree: &crate::tree::Tree,
+    region: Option<&crate::RegionSummary>,
     report: &mut Report,
     control: &Control,
 ) -> Result<(), String> {
+    if map.water_analogs.is_empty() {
+        return Ok(());
+    }
+    let seal = region
+        .into_iter()
+        .flat_map(|r| &r.generated_brushes)
+        .copied()
+        .collect::<BTreeSet<_>>();
     for &carrier in &map.water_analogs {
         control.checkpoint()?;
-        admit_carrier_world(map, carrier, tree, report, control)?;
+        admit_carrier_world(map, carrier, tree, &seal, report, control)?;
     }
     Ok(())
 }
@@ -261,6 +274,7 @@ fn admit_carrier_world(
     map: &Map,
     carrier: Carrier,
     tree: &crate::tree::Tree,
+    seal: &BTreeSet<u32>,
     report: &mut Report,
     control: &Control,
 ) -> Result<(), String> {
@@ -280,6 +294,7 @@ fn admit_carrier_world(
             return Ok(());
         }
     };
+    let mut contacts = BTreeSet::new();
     let mut poses = BTreeMap::<usize, Pose>::new();
     for (index, other) in map.brushes.iter().enumerate() {
         control.checkpoint()?;
@@ -332,6 +347,10 @@ fn admit_carrier_world(
             }
         };
         if touches(bounds, other_bounds) {
+            if seal.contains(&other.id) && boundary_contact(bounds, other_bounds) {
+                contacts.insert(index);
+                continue;
+            }
             report.diagnostics.push(error(map, carrier, format!("conservative bounds touch or overlap solid:{}; keep the stationary water cuboid disjoint from other initial brush geometry", other.id)));
             return Ok(());
         }
@@ -377,6 +396,12 @@ fn admit_carrier_world(
                 pending.push(children[1]);
             }
         } else if node.contents != contents::EMPTY {
+            if node.contents == contents::SOLID
+                && node.brushes.iter().any(|i| contacts.contains(i))
+                && boundary_contact(bounds, node.volume.bounds())
+            {
+                continue;
+            }
             report.diagnostics.push(error(map, carrier, "the complete cuboid must fit dry open world space; conservative world-leaf bounds touch unsupported contents"));
             return Ok(());
         }

@@ -1521,7 +1521,13 @@ fn build(
         region.validate_flood(&tree, &map.planes, control)?;
     }
     control.advance(Stage::Hints)?;
-    water_analog::admit_world(&map, &tree, &mut output.report, control)?;
+    water_analog::admit_world(
+        &map,
+        &tree,
+        output.stats.compile_region.as_ref(),
+        &mut output.report,
+        control,
+    )?;
     if output.report.has_errors() {
         return Ok(());
     }

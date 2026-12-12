@@ -121,9 +121,9 @@ child region off. Select a baked face to find its original instance and side.
 If a cut fails, include the complete terrain or disable the region.
 
 For [stationary invisible water](water.md#stationary-invisible-water),
-keep the entire box and its pivot inside the region. Leave clearance
-from the seal. A partial volume stops the build. An outside pivot
-excludes a fully contained box and gives a warning.
+include the pivot. Cut the sides or bottom to keep one box. Keep the
+original top to preserve buoyancy. If the whole volume is inside the
+region but its pivot is outside, the build omits it and gives a warning.
 
 ## Include overlays and visibility helpers
 

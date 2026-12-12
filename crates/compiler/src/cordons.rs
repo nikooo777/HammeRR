@@ -58,7 +58,7 @@ impl RegionSummary {
         map: &crate::map::Map,
         control: &Control,
     ) -> Result<(), String> {
-        if self.scope.boxes().len() == 1 {
+        if self.scope.boxes().len() == 1 && map.water_analogs.is_empty() {
             return Ok(());
         }
         let mut expected = self
@@ -572,7 +572,7 @@ pub(super) fn prepare_with_material_sources<'a>(
                 {
                     if analog {
                         control.checkpoint()?;
-                        liquid::check_analog(entity, solid, pivot, &scope, report)?;
+                        liquid_cuts.prepare_analog(entity, solid, pivot, &scope, report)?;
                     } else {
                         liquid_cuts.prepare(solid, None, &mut materials, control)?;
                     }
@@ -663,6 +663,7 @@ pub(super) fn prepare_with_material_sources<'a>(
     }
     let shell = document
         .edit("compile region boundary", |tx| {
+            liquid_cuts.trim_analogs(tx)?;
             summary
                 .scope
                 .shell()
@@ -698,7 +699,7 @@ pub(super) fn prepare_with_material_sources<'a>(
     let brushes = if terrain_side_aliases.is_empty() && liquid_cuts.is_empty() {
         "Intersecting world/detail brushes and included brush models stay whole."
     } else {
-        "Intersecting ordinary world/detail brushes and included brush models stay whole."
+        "Intersecting ordinary brushes stay whole. Terrain and water can be trimmed."
     };
     report.diagnostics.push(Diagnostic::warning(format!("Sealed compile region uses a black solid boundary, includes {} source objects and omits {}. {brushes} References are unchanged and outside targets may be absent. Disable the region to check full-map leaks.", summary.included.len(), summary.omitted.len()), None, None));
     Ok(Prepared {

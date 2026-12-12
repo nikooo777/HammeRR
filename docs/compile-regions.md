@@ -2,23 +2,36 @@
 
 # Compile regions
 
-Build a sealed part of a map without deleting other source objects.
+Save up to 64 boxes in the VMF. Build one sealed box at a time.
+The compiler keeps the source geometry intact.
 
-1. Open **Compile region…**.
-2. Enter **Minimum** and **Maximum** coordinates.
-3. Or click **Use selection / map bounds**.
-4. Enable **Enable region for builds**.
-5. Click **Preview region**, then **Frame region**.
-6. Inspect the box and inclusion summary.
-7. Click **Apply region**.
-8. Compile and inspect **Compile scope at build start** in **Build details…**.
+## Save or switch regions
+
+1. Open **Compile region…** or **Region build…**.
+2. In **Region**, select a saved box or **New region…**.
+3. For a new box, enter a unique **Name**. The first name is optional.
+4. Enter **Minimum** and **Maximum**, or click **Use selection / map bounds**.
+5. Select **Enable region for builds**.
+6. Click **Preview region**, then **Frame region**. Check the orange box.
+7. Click **Apply region**. Save the VMF to keep the regions.
+8. Compile. Check **Compile scope at build start** in **Build details…**.
 
 **Cancel** discards the preview. Region bounds are separate from the editor's [working region](working-region.md).
 
 ## Return to full-map builds
 
-Clear **Enable region for builds**, preview and apply the change.
-Use **Preview clear** to remove stored bounds entirely.
+Clear **Enable region for builds**, preview and apply. The boxes stay in the map.
+
+## Remove a saved region
+
+1. Select the box in **Region**.
+2. Click **Preview removal**. Check the name and the effect on builds.
+3. Click **Apply region**. Removing the active box restores full-map builds.
+
+> [!WARNING]
+> **Preview clear all** removes all imported region metadata on Apply.
+> Use it only if you cannot edit the imported boxes. If the editor offers
+> to repair invalid bounds, enter new corners instead.
 
 ## Include terrain and liquids
 
@@ -67,6 +80,9 @@ A marker position alone does not establish that the helper is included safely.
 ## Limits
 
 - Builds capture the committed region at job start.
+- Use up to 64 UTF-8 bytes per new name. Names are case-insensitive.
+- If several imported boxes are active, select one and apply it before building.
+- A region can hide a leak. Disable it before the final build.
 - Drafts, source changes and incompatible bindings require another review.
 - Region builds retain source data outside the box.
 - Missing retained dependencies, unsupported intersections or leaks stop publication.

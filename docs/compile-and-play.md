@@ -435,8 +435,8 @@ See [instances](instances.md) for supported entities and limitations.
 
 ## Compile regions
 
-Use **Compile region…** for a bounded build without deleting source objects.
-The region must retain complete required geometry and bindings.
+Use **Compile region…** to save named boxes and build one at a time.
+Keep required surfaces and bindings inside the box.
 See [compile regions](compile-regions.md).
 
 ## Coordinate limits

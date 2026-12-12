@@ -156,53 +156,142 @@ fn bounds(nodes: &[Node]) -> Result<Bounds, EditError> {
     .validate()
 }
 
-fn definition(node: &Node, active_only: bool) -> Result<Definition, EditError> {
-    let nodes = children(node)?;
-    let active = enabled(nodes)?;
-    if node.key.eq_ignore_ascii_case("cordon") {
-        return Ok(Definition {
-            enabled: active,
-            bounds: bounds(nodes)?,
-        });
-    }
-    let entries = nodes
-        .iter()
-        .filter(|child| child.key.eq_ignore_ascii_case("cordon"))
-        .map(|child| {
-            let entries = children(child)?;
-            Ok((entries, enabled(entries)?))
-        })
-        .collect::<Result<Vec<_>, EditError>>()?;
-    let entries = entries
-        .into_iter()
-        .filter(|(_, enabled)| !active_only || *enabled)
-        .collect::<Vec<_>>();
-    let [(entry, child_enabled)] = entries.as_slice() else {
-        return Err(invalid(
-            "exactly one region is supported; select one enabled cordon box",
-        ));
-    };
-    let shape = unique(entry, "box")?.ok_or_else(|| invalid("one box block is required"))?;
-    Ok(Definition {
-        enabled: active && *child_enabled,
-        bounds: bounds(children(shape)?)?,
-    })
+fn box_bounds(nodes: &[Node]) -> Result<Bounds, EditError> {
+    let shape = unique(nodes, "box")?.ok_or_else(|| invalid("one box block is required"))?;
+    bounds(children(shape)?)
+}
+
+fn is_entry(node: &Node) -> bool {
+    node.key.eq_ignore_ascii_case("cordon")
 }
 
 pub fn active(vmf: &Vmf) -> Result<Option<Bounds>, EditError> {
+    active_roots(roots(vmf))
+}
+
+fn active_roots<'a>(nodes: impl Iterator<Item = &'a Node>) -> Result<Option<Bounds>, EditError> {
     let mut result = None;
-    for node in roots(vmf) {
-        if !enabled(children(node)?)? {
+    for node in nodes {
+        let fields = children(node)?;
+        if !enabled(fields)? {
             continue;
         }
         if result.is_some() {
             return Err(invalid("multiple active root regions are unsupported"));
         }
-        let region = definition(node, true)?;
-        if !region.enabled {
+        if is_entry(node) {
+            result = Some(bounds(fields)?);
+            continue;
+        }
+        for entry in fields.iter().filter(|child| is_entry(child)) {
+            let data = children(entry)?;
+            if enabled(data)? {
+                if result.is_some() {
+                    return Err(invalid(
+                        "select one region for builds; several boxes are enabled",
+                    ));
+                }
+                result = Some(box_bounds(data)?);
+            }
+        }
+        if result.is_none() {
             return Err(invalid("active metadata has no enabled region"));
         }
-        result = Some(region.bounds);
+    }
+    Ok(result)
+}
+
+pub const MAX_SAVED: usize = 64;
+pub const MAX_NAME_BYTES: usize = 64;
+
+pub struct Saved<'a> {
+    pub name: Option<&'a str>,
+    pub selected: bool,
+    pub region: Definition,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edit {
+    pub definition: Option<Definition>,
+    pub slot: Option<usize>,
+    pub new_name: Option<String>,
+}
+
+fn single_root(vmf: &Vmf) -> Result<Option<&Node>, EditError> {
+    let mut nodes = roots(vmf);
+    let node = nodes.next();
+    if nodes.next().is_some() {
+        return Err(invalid(
+            "multiple metadata blocks; clear them explicitly before replacing the region",
+        ));
+    }
+    Ok(node)
+}
+
+fn entry_name(data: &[Node]) -> Result<Option<&str>, EditError> {
+    let name = unique(data, "name")?
+        .map(|field| {
+            field
+                .as_str()
+                .ok_or_else(|| invalid("region name must be text"))
+        })
+        .transpose()?;
+    if name.is_some_and(|name| name.len() > 256 || name.chars().any(char::is_control)) {
+        return Err(invalid(
+            "imported region names need one line of at most 256 bytes",
+        ));
+    }
+    Ok(name)
+}
+
+pub fn repairable_legacy(vmf: &Vmf) -> bool {
+    let Ok(Some(node)) = single_root(vmf) else {
+        return false;
+    };
+    let Some(fields) = node.children().filter(|_| is_entry(node)) else {
+        return false;
+    };
+    entry_name(fields).is_ok()
+        && enabled(fields).is_ok()
+        && ["mins", "maxs"].into_iter().all(|key| {
+            unique(fields, key).is_ok_and(|field| field.is_none_or(|node| node.as_str().is_some()))
+        })
+        && bounds(fields).is_err()
+}
+
+pub fn saved(vmf: &Vmf) -> Result<Vec<Saved<'_>>, EditError> {
+    let Some(root) = single_root(vmf)? else {
+        return Ok(Vec::new());
+    };
+    let fields = children(root)?;
+    let active = enabled(fields)?;
+    let legacy = is_entry(root);
+    let entries = if legacy {
+        std::slice::from_ref(root)
+    } else {
+        fields
+    };
+    let mut result = Vec::new();
+    for entry in entries.iter().filter(|child| is_entry(child)) {
+        if result.len() == MAX_SAVED {
+            return Err(invalid(format!(
+                "editing supports up to {MAX_SAVED} saved regions"
+            )));
+        }
+        let data = children(entry)?;
+        let selected = legacy || enabled(data)?;
+        result.push(Saved {
+            name: entry_name(data)?,
+            selected,
+            region: Definition {
+                enabled: active && selected,
+                bounds: if legacy {
+                    bounds(data)?
+                } else {
+                    box_bounds(data)?
+                },
+            },
+        });
     }
     Ok(result)
 }
@@ -214,85 +303,222 @@ pub fn inspect(vmf: &Vmf) -> Result<Option<Definition>, EditError> {
             bounds,
         }));
     }
-    let mut nodes = roots(vmf);
-    let Some(node) = nodes.next() else {
-        return Ok(None);
-    };
-    if nodes.next().is_some() {
-        return Err(invalid(
-            "multiple metadata blocks; clear them explicitly before replacing the region",
-        ));
+    let entries = saved(vmf)?;
+    if let [only] = entries.as_slice() {
+        return Ok(Some(only.region));
     }
-    definition(node, false).map(Some)
+    let mut selected = entries.iter().filter(|entry| entry.selected);
+    let first = selected.next();
+    if selected.next().is_some() {
+        return Err(invalid("choose a saved region; several boxes are selected"));
+    }
+    Ok(first.map(|entry| entry.region))
 }
 
-fn edited_node(vmf: &Vmf, definition: Option<Definition>) -> Result<Option<Node>, EditError> {
-    let node = match definition {
-        None => None,
-        Some(definition) => {
-            definition.bounds.validate()?;
-            let existing = roots(vmf).collect::<Vec<_>>();
-            if existing.len() > 1
-                || existing
-                    .first()
-                    .is_some_and(|node| node.key.eq_ignore_ascii_case("cordons"))
-            {
-                return Err(invalid(
-                    "clear imported plural/multiple records explicitly before authoring a replacement",
-                ));
-            }
-            let mut node = existing
-                .first()
-                .map_or_else(|| Node::block("cordon", Vec::new()), |node| (*node).clone());
-            let Value::Block(nodes) = &mut node.value else {
-                return Err(invalid("clear malformed metadata before replacing it"));
-            };
-            for (key, value) in [
-                (
-                    "active",
-                    if definition.enabled {
-                        "1".to_owned()
-                    } else {
-                        "0".to_owned()
-                    },
-                ),
-                ("mins", format!("({})", format_vec3(definition.bounds.mins))),
-                ("maxs", format!("({})", format_vec3(definition.bounds.maxs))),
-            ] {
-                unique(nodes, key)?;
-                if let Some(old) = nodes
-                    .iter_mut()
-                    .find(|node| node.key.eq_ignore_ascii_case(key))
-                {
-                    old.value = Value::String(value);
-                } else {
-                    nodes.push(Node::string(key, value));
-                }
-            }
-            node.key = "cordon".into();
-            Some(node)
-        }
+fn fields_mut(node: &mut Node) -> Result<&mut Vec<Node>, EditError> {
+    match &mut node.value {
+        Value::Block(fields) => Ok(fields),
+        _ => Err(invalid("metadata must be a block")),
+    }
+}
+
+fn put(nodes: &mut Vec<Node>, key: &str, value: String) {
+    if let Some(field) = nodes
+        .iter_mut()
+        .find(|node| node.key.eq_ignore_ascii_case(key))
+    {
+        field.value = Value::String(value);
+    } else {
+        nodes.push(Node::string(key, value));
+    }
+}
+
+fn set_active(nodes: &mut Vec<Node>, active: bool) {
+    put(nodes, "active", u8::from(active).to_string());
+}
+
+fn set_box(nodes: &mut Vec<Node>, bounds: Bounds) {
+    for (key, point) in [("mins", bounds.mins), ("maxs", bounds.maxs)] {
+        put(nodes, key, format!("({})", format_vec3(point)));
+    }
+}
+
+fn promote(legacy: Node) -> Result<Node, EditError> {
+    let Value::Block(nodes) = legacy.value else {
+        return Err(invalid("legacy region must be a block"));
     };
-    Ok(node)
+    let mut entry = Vec::new();
+    let mut shape = Vec::new();
+    for field in nodes {
+        match field.key.to_ascii_lowercase().as_str() {
+            "active" | "name" => entry.push(field),
+            "mins" | "maxs" => shape.push(field),
+            _ => {
+                return Err(invalid(format!(
+                    "cannot convert legacy field {} to a named region",
+                    field.key
+                )));
+            }
+        }
+    }
+    entry.push(Node::block("box", shape));
+    Ok(Node::block("cordons", vec![Node::block("cordon", entry)]))
 }
 
-pub fn validate_edit(vmf: &Vmf, definition: Option<Definition>) -> Result<(), EditError> {
-    edited_node(vmf, definition).map(|_| ())
+fn write_legacy(node: &mut Node, region: Definition) -> Result<(), EditError> {
+    let nodes = fields_mut(node)?;
+    set_active(nodes, region.enabled);
+    set_box(nodes, region.bounds.validate()?);
+    Ok(())
 }
 
-pub fn apply(tx: &mut Transaction, definition: Option<Definition>) -> Result<(), EditError> {
-    let node = edited_node(tx.document().vmf(), definition)?;
+fn edited_node(vmf: &Vmf, edit: &Edit) -> Result<Option<Node>, EditError> {
+    if edit.new_name.is_some() && (edit.slot.is_some() || edit.definition.is_none()) {
+        return Err(invalid("a new name requires bounds and no saved slot"));
+    }
+    if edit.definition.is_none() && edit.slot.is_none() {
+        return Ok(None);
+    }
+    let root = single_root(vmf)?;
+    if let Some(legacy) = root.filter(|node| is_entry(node))
+        && edit.new_name.is_none()
+        && edit.slot.is_none()
+        && let Some(region) = edit.definition
+        && repairable_legacy(vmf)
+    {
+        let mut node = legacy.clone();
+        write_legacy(&mut node, region)?;
+        return Ok(Some(node));
+    }
+    let entries = saved(vmf)?;
+    let target = if let Some(name) = &edit.new_name {
+        if entries.len() == MAX_SAVED {
+            return Err(invalid(format!("a map can save up to {MAX_SAVED} regions")));
+        }
+        if name.is_empty()
+            || name.trim() != name
+            || name.len() > MAX_NAME_BYTES
+            || name.contains('"')
+            || name.chars().any(char::is_control)
+        {
+            return Err(invalid(format!(
+                "use 1–{MAX_NAME_BYTES} bytes for the name without quotes, control characters or outer spaces"
+            )));
+        }
+        let key = name.to_lowercase();
+        if entries
+            .iter()
+            .any(|entry| entry.name.is_some_and(|name| name.to_lowercase() == key))
+        {
+            return Err(invalid(format!("a region named {name} already exists")));
+        }
+        entries.len()
+    } else if let Some(slot) = edit.slot {
+        if !(1..=entries.len()).contains(&slot) {
+            return Err(invalid(format!("no saved region in slot {slot}")));
+        }
+        slot - 1
+    } else if entries.len() <= 1 {
+        0
+    } else {
+        return Err(invalid("choose a saved region slot or a new name"));
+    };
+    let mut root = match root {
+        Some(node) if is_entry(node) && edit.new_name.is_some() => promote(node.clone())?,
+        Some(node) => node.clone(),
+        None if edit.new_name.is_some() => Node::block("cordons", Vec::new()),
+        None => Node::block("cordon", Vec::new()),
+    };
+    if is_entry(&root) {
+        let Some(region) = edit.definition else {
+            return Ok(None);
+        };
+        write_legacy(&mut root, region)?;
+        return Ok(Some(root));
+    }
+    let fields = fields_mut(&mut root)?;
+    let Some(region) = edit.definition else {
+        let index = fields
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| is_entry(node))
+            .nth(target)
+            .ok_or_else(|| invalid("saved region disappeared"))?
+            .0;
+        fields.remove(index);
+        if entries[target].selected || entries.len() == 1 {
+            set_active(fields, false);
+        }
+        return Ok(Some(root));
+    };
+    let bounds = region.bounds.validate()?;
+    set_active(fields, region.enabled);
+    if target == entries.len() {
+        let mut data = Vec::new();
+        if let Some(name) = &edit.new_name {
+            data.push(Node::string("name", name));
+        }
+        data.push(Node::block("box", Vec::new()));
+        fields.push(Node::block("cordon", data));
+    }
+    for (index, entry) in fields.iter_mut().filter(|node| is_entry(node)).enumerate() {
+        let data = fields_mut(entry)?;
+        if index == target {
+            set_active(data, true);
+            let shape = data
+                .iter_mut()
+                .find(|node| node.key.eq_ignore_ascii_case("box"))
+                .ok_or_else(|| invalid("one box block is required"))?;
+            set_box(fields_mut(shape)?, bounds);
+        } else if enabled(data)? {
+            set_active(data, false);
+        }
+    }
+    Ok(Some(root))
+}
+
+pub fn validate_edit(vmf: &Vmf, mut edit: Edit) -> Result<(Edit, Option<Definition>), EditError> {
+    let replacement = edited_node(vmf, &edit)?;
+    if edit.definition.is_some()
+        && edit.slot.is_none()
+        && edit.new_name.is_none()
+        && !repairable_legacy(vmf)
+        && saved(vmf)?.len() == 1
+    {
+        edit.slot = Some(1);
+    }
+    let display = match edit.definition {
+        Some(region) => Some(region),
+        None => active_roots(replacement.iter())?.map(|bounds| Definition {
+            enabled: true,
+            bounds,
+        }),
+    };
+    Ok((edit, display))
+}
+
+pub fn apply(tx: &mut Transaction, edit: &Edit) -> Result<(), EditError> {
+    let replacement = edited_node(tx.document().vmf(), edit)?;
     let keys = tx
         .document()
         .vmf()
         .extra
         .iter()
-        .filter(|node| is_region(node))
+        .filter(|node| {
+            is_region(node) && replacement.as_ref().is_none_or(|next| next.key != node.key)
+        })
         .map(|node| node.key.clone())
-        .collect::<Vec<_>>();
+        .collect::<std::collections::BTreeSet<_>>();
     for key in keys {
         tx.set_editor_metadata(&key, None);
     }
-    tx.set_cordon(node);
+    match replacement {
+        Some(node) if node.key != "cordon" => {
+            let key = node.key.clone();
+            tx.set_cordon(None);
+            tx.set_editor_metadata(&key, Some(node));
+        }
+        legacy => tx.set_cordon(legacy),
+    }
     Ok(())
 }

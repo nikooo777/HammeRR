@@ -1,5 +1,5 @@
 use super::{Actor, Session};
-use map_core::compile_region::{self, Definition};
+use map_core::compile_region::{self, Definition, Edit};
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -12,7 +12,8 @@ struct Draft {
     token: u64,
     generation: u64,
     revision: u64,
-    definition: Option<Definition>,
+    edit: Edit,
+    display: Option<Definition>,
 }
 
 pub(super) fn configuration(vmf: &source_formats::vmf::Vmf) -> Value {
@@ -107,20 +108,47 @@ impl Session {
             Ok([mins, maxs]) => json!({"mins":mins.to_array(),"maxs":maxs.to_array()}),
             Err(error) => json!({"error":error}),
         };
+        let repair_legacy = compile_region::repairable_legacy(self.document.vmf());
+        let (saved, saved_error) = match compile_region::saved(self.document.vmf()) {
+            Ok(entries) => {
+                let rows = entries
+                    .iter()
+                    .enumerate()
+                    .map(|(index, entry)| {
+                        let mut row = definition_json(Some(entry.region));
+                        row["slot"] = json!(index + 1);
+                        row["name"] = json!(entry.name);
+                        row["selected"] = json!(entry.selected);
+                        row
+                    })
+                    .collect::<Vec<_>>();
+                (Value::Array(rows), None)
+            }
+            Err(error) => (Value::Null, Some(error.to_string())),
+        };
         json!({
             "build_scope_label":self.compile_region_label(),"build_scope":self.compile_region_build_scope(),"snapshot":self.compile_region_stamp(), "committed":configuration(self.document.vmf()),
-            "draft":self.compile_region.draft.as_ref().map(|draft| json!({"token":draft.token,"clear":draft.definition.is_none(),"region":definition_json(draft.definition),"valid":draft.generation==self.document_generation && draft.revision==self.document.revision()})),
+            "draft":self.compile_region.draft.as_ref().map(|draft| json!({
+                "token":draft.token,
+                "clear":draft.edit.definition.is_none(),
+                "slot":draft.edit.slot,
+                "new_name":draft.edit.new_name,
+                "region":definition_json(draft.edit.definition),
+                "enabled_after_apply":draft.display.is_some_and(|region| region.enabled),
+                "valid":draft.generation==self.document_generation && draft.revision==self.document.revision()
+            })),
             "suggested_bounds":suggested,
-            "limits":{"minimum_extent":compile_region::MIN_EXTENT,"coordinate":compile_region::MAX_COORDINATE,"shell_thickness":compile_region::SHELL_THICKNESS},
+            "saved":saved, "saved_error":saved_error, "repair_legacy":repair_legacy,
+            "limits":{"saved_regions":compile_region::MAX_SAVED,"new_name_bytes":compile_region::MAX_NAME_BYTES,"minimum_extent":compile_region::MIN_EXTENT,"coordinate":compile_region::MAX_COORDINATE,"shell_thickness":compile_region::SHELL_THICKNESS},
             "help":"A black boundary seals the region and can hide leaks. Cut terrain on grid lines or use a flat surface. Keep liquid tops above the floor and below the ceiling. Include complete overlay projections, portals and occluders. Detail and model liquids require a full build.",
-            "policy":"Intersecting ordinary world/detail brushes and included brush models stay whole. Point entities use origins and brush entities use resolved pivots. Originless globals, sun and water LOD controls remain. Nonspatial sun/water controls preserve origins without seeding exterior region leaks. Contained terrain stays whole. Up to four world or func_detail displacements can cross the sides. Use rectangular XY bases, vertical offsets and native-exact coordinates. Grid preserves power-3 midpoint and power-4 midpoint/quarter samples. Other grid lines use Cells. Multiple grid cuts can keep a band or rectangle. Grid keeps aligned 4×4 or 8×8 tiles. Cells divides smaller tiles into power-2 patches. Each operation permits up to 128 patches. Isolated planar windows and off-grid cuts need exact Flat fields. Connected bases must meet along full edges or at corners at the same height. Use one shared cut plane or exact grid lines on each base. If one grid window needs Cells, the set uses Cells and requires equal powers. One whole neighbor can share the complete retained far edge with a single cut. Grid needs power 3 or 4, with a flat power 4 beside a short quarter. Cells retiles a matching power 2 or 3 neighbor. Connected bases need horizontal integer corners and clearance from all other terrain, including omitted bases. Isolated bases may slope along the boundary. Cuts preserve the VMF and scatter by retained area per source side. Cuts use assembled coordinates and retain the original root or instance face. Bound terrain sides cannot be cut. The region can trim the sides and bottom of structural world water and opaque slime. Keep the horizontal top strictly between the floor and ceiling. Use exact cut coordinates and retain complete overlay projections and bound sides. Areaportals, windows, occluders and visclusters use complete visible world-space geometry; contained helpers remain, disjoint helpers are omitted and crossing bounds reject. Imported overlays retain their full definitions regardless of marker origin and require every target to emit a surface. Retained visclusters use shared certified membership and ambiguity checks against the sealed regional tree, preserving per-leaf area and water metadata. Detail/model liquids and runtime-model terrain are unsupported. Unsupported instance content rejects before publication. Region builds mask full-map leaks; disable the region for a full-map check. Unapplied drafts never affect builds."
+            "policy":"Apply selects one saved box. Disable it to build the full map. Clear with a slot removes just that box. Clear without a slot removes all region metadata. Intersecting ordinary world/detail brushes and included brush models stay whole. Point entities use origins and brush entities use resolved pivots. Originless globals, sun and water LOD controls remain. Nonspatial sun/water controls preserve origins without seeding exterior region leaks. Contained terrain stays whole. Up to four world or func_detail displacements can cross the sides. Use rectangular XY bases, vertical offsets and native-exact coordinates. Grid preserves power-3 midpoint and power-4 midpoint/quarter samples. Other grid lines use Cells. Multiple grid cuts can keep a band or rectangle. Grid keeps aligned 4×4 or 8×8 tiles. Cells divides smaller tiles into power-2 patches. Each operation permits up to 128 patches. Isolated planar windows and off-grid cuts need exact Flat fields. Connected bases must meet along full edges or at corners at the same height. Use one shared cut plane or exact grid lines on each base. If one grid window needs Cells, the set uses Cells and requires equal powers. One whole neighbor can share the complete retained far edge with a single cut. Grid needs power 3 or 4, with a flat power 4 beside a short quarter. Cells retiles a matching power 2 or 3 neighbor. Connected bases need horizontal integer corners and clearance from all other terrain, including omitted bases. Isolated bases may slope along the boundary. Cuts preserve the VMF and scatter by retained area per source side. Cuts use assembled coordinates and retain the original root or instance face. Bound terrain sides cannot be cut. The region can trim the sides and bottom of structural world water and opaque slime. Keep the horizontal top strictly between the floor and ceiling. Use exact cut coordinates and retain complete overlay projections and bound sides. Areaportals, windows, occluders and visclusters use complete visible world-space geometry; contained helpers remain, disjoint helpers are omitted and crossing bounds reject. Imported overlays retain their full definitions regardless of marker origin and require every target to emit a surface. Retained visclusters use shared certified membership and ambiguity checks against the sealed regional tree, preserving per-leaf area and water metadata. Detail/model liquids and runtime-model terrain are unsupported. Unsupported instance content rejects before publication. Region builds mask full-map leaks; disable the region for a full-map check. Unapplied drafts never affect builds."
         })
     }
 
     pub fn preview_compile_region(
         &mut self,
         actor: Actor,
-        definition: Option<Definition>,
+        edit: Edit,
         snapshot: &str,
     ) -> Result<Value, String> {
         if self.closing {
@@ -129,14 +157,15 @@ impl Session {
         if snapshot != self.compile_region_stamp() {
             return Err("Map or compile-region draft changed; inspect the region again".into());
         }
-        compile_region::validate_edit(self.document.vmf(), definition)
+        let (edit, display) = compile_region::validate_edit(self.document.vmf(), edit)
             .map_err(|error| error.to_string())?;
         self.compile_region.serial += 1;
         self.compile_region.draft = Some(Draft {
             token: self.compile_region.serial,
             generation: self.document_generation,
             revision: self.document.revision(),
-            definition,
+            edit,
+            display,
         });
         self.scene_serial += 1;
         self.view_serial += 1;
@@ -156,9 +185,9 @@ impl Session {
         {
             return Err("Map changed; preview the compile region again".into());
         }
-        let definition = draft.definition;
+        let edit = draft.edit.clone();
         self.edit(actor, "Set compile region", |tx| {
-            compile_region::apply(tx, definition)
+            compile_region::apply(tx, &edit)
         })?;
         self.compile_region.draft = None;
         self.compile_region.serial += 1;
@@ -185,7 +214,7 @@ impl Session {
             && draft.generation == self.document_generation
             && draft.revision == self.document.revision()
         {
-            return draft.definition;
+            return draft.display;
         }
         compile_region::inspect(self.document.vmf()).ok().flatten()
     }

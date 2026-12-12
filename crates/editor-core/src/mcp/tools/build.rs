@@ -300,14 +300,14 @@ impl EditorServer {
 #[tool_router(router = compile_region_tools, vis = "pub(in crate::mcp)")]
 impl EditorServer {
     #[tool(
-        description = "Get committed compile-region bounds, draft ownership, suggested bounds and the exact inclusion policy. Builds use one sealed box. Up to four world or func_detail displacements can cross its sides. Read policy for Grid, Cells and Flat cuts, neighbor requirements, liquids and helpers. Disable the region to check full-map leaks."
+        description = "Get saved compile regions, committed bounds, draft ownership, suggested bounds and the inclusion policy. Use saved[].slot with this snapshot. Builds use one sealed box. Up to four world or func_detail displacements can cross its sides. Read policy for terrain, liquids and helpers. Disable the region to check full-map leaks."
     )]
     pub(in crate::mcp) fn get_compile_region(&self) -> ToolResult {
         ok(self.session().compile_region_state())
     }
 
     #[tool(
-        description = "Preview compile-region metadata through the shared Session form without changing the VMF/history or source geometry. Pass the latest snapshot plus enabled and finite mins/maxs (at least 16 units per axis, within ±16368). Or pass clear:true alone with snapshot to preview removing imported metadata. Orange bounds show the draft; compile jobs still use committed settings. A newer draft replaces ownership. Apply or cancel with its token."
+        description = "Preview compile-region metadata. Pass the latest snapshot, enabled and finite mins/maxs (at least 16 units per axis, within ±16368). Use slot to select and edit a saved box or new_name to add one. Apply selects that box. enabled:false builds the full map. To remove a box pass snapshot, slot and clear:true. Without slot, clear:true deletes all region metadata on Apply. Preview changes no source geometry or committed settings. Apply or cancel with the returned token."
     )]
     pub(in crate::mcp) fn preview_compile_region(
         &self,
@@ -328,8 +328,13 @@ impl EditorServer {
                     },
                 })
             };
+            let edit = map_core::compile_region::Edit {
+                definition,
+                slot: args.slot,
+                new_name: args.new_name,
+            };
             self.session()
-                .preview_compile_region(Actor::Agent, definition, &args.snapshot)
+                .preview_compile_region(Actor::Agent, edit, &args.snapshot)
         })
     }
 

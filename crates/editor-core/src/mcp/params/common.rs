@@ -779,7 +779,11 @@ pub struct GameLogArgs {
 pub struct CompileRegionPreviewArgs {
     /// Latest snapshot from get_compile_region.
     pub(in crate::mcp) snapshot: String,
-    /// Remove region metadata; no bounds/enabled values may accompany clear.
+    /// One-based saved slot from that snapshot. Select a slot to edit or remove it.
+    pub(in crate::mcp) slot: Option<usize>,
+    /// Save a new region. Omit slot and clear.
+    pub(in crate::mcp) new_name: Option<String>,
+    /// Remove the specified slot, or all metadata without a slot. Omit bounds and enabled.
     pub(in crate::mcp) clear: Option<bool>,
     /// Whether the applied region limits builds. Required unless clear is true.
     pub(in crate::mcp) enabled: Option<bool>,

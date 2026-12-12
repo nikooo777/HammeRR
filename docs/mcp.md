@@ -2406,15 +2406,30 @@ See [Color correction](color-correction.md) for target and resource limits.
 4. Poll `get_compile_status`.
 5. Inspect diagnostics before calling `launch_game`.
 
-For a [partial build](compile-regions.md), call `get_compile_region`.
-Pass its `snapshot` with `enabled:true`, `mins` and `maxs` to
-`preview_compile_region`. Pass the returned token to `apply_compile_region`.
-The next build cuts eligible terrain and world liquids in a private copy.
-Wait for Apply to finish. Use grid lines to keep a sculpted band or rectangle
+### Saved compile regions
+
+1. Call `get_compile_region`. Use the current `snapshot` and `saved[].slot`.
+2. Call `preview_compile_region` with `snapshot`, `enabled`, `mins` and `maxs`.
+   Use `new_name` to add a box or `slot` to edit one. To switch, pass the
+   saved bounds and `enabled:true`. Use `enabled:false` for full-map builds.
+3. Check `draft.enabled_after_apply`. Pass `draft.token` to
+   `apply_compile_region` or `cancel_compile_region`. Wait for Apply before
+   compiling. Read the slots again after edits or Undo.
+4. Save the VMF to keep the boxes.
+
+To remove one box, preview with only `snapshot`, `slot` and `clear:true`.
+**Without a slot, Clear removes all region metadata on Apply.**
+If `saved` is null, read `saved_error`. If `repair_legacy` is true, supply
+new bounds and `enabled` without a slot or name.
+
+A [partial build](compile-regions.md) cuts terrain and liquids in a private copy.
+Use grid lines to keep a sculpted band or rectangle
 across connected patches. Keep liquid tops above the floor and below the
 ceiling. Read `policy` for the exact cut limits.
 For repeated instances, query `inspect_baked_lightmaps` with the original
 child side and its `occurrence` path to find each retained piece.
+
+### Build settings
 
 For a [radar overview](compile-and-play.md#radar-overview), set
 `radar_overview:"auto"` or a whole-number Z as a string, such as `"160"`.

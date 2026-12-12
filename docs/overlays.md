@@ -75,7 +75,9 @@ The point is the decal's origin. CS:S chooses nearby receivers and can project o
 - Fit uses root world and detail faces. A terrain target uses its displaced face. Folded or overlapping terrain and visible saved instance references block terrain fitting.
 - The editor projects plain LightmappedGeneric and UnlitGeneric textures onto opaque authored surfaces. Terrain preview requires a parallelogram base. Use the game for fades, decal projection, and installed shader effects.
 - Water transitions use the selected faces and fixed render order. They have no runtime name or distance fades. Older shoreline helpers with legacy side lists keep their original data.
-- Compile regions must retain the complete overlay and its targets. Compile reports bound sides that are fully buried and requires a surviving projection.
+- Keep each projection and its targets in the [compile region](compile-regions.md).
+  On a split pool, each projection must fit one exposed part of each target
+  face. It cannot cross the gap.
 - Stock CS:S draws overlays on world, detail and terrain surfaces. Brush-model overlays require client support.
 - Decal placement uses planar brush faces and supports static LightmappedGeneric, UnlitGeneric and DecalModulate decal assets.
 

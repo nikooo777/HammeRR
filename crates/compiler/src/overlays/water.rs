@@ -1,5 +1,5 @@
 use map_core::overlay::water as transition;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use source_formats::bsp::{self, WaterOverlay, WaterOverlayData};
 use source_formats::vmf::{Entity, Vmf};
@@ -56,7 +56,7 @@ pub(super) fn load(
     map: &mut Map,
     report: &mut Report,
     control: &Control,
-    sources: &BTreeSet<u32>,
+    sources: &mut super::Receivers,
     membership: &mut BTreeMap<u32, Vec<usize>>,
     references: &mut usize,
 ) -> Result<(), String> {
@@ -83,7 +83,7 @@ fn load_entity(
     entity: &Entity,
     map: &mut Map,
     control: &Control,
-    sources: &BTreeSet<u32>,
+    sources: &mut super::Receivers,
     membership: &mut BTreeMap<u32, Vec<usize>>,
     references: &mut usize,
 ) -> Result<(), String> {
@@ -100,7 +100,7 @@ fn load_entity(
         }
         for side in &definition.source.sides {
             membership
-                .entry(*side)
+                .entry(side.id)
                 .or_default()
                 .push(bsp::MAX_OVERLAYS + index);
         }

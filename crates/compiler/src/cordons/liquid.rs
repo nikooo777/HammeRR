@@ -82,7 +82,6 @@ pub(crate) struct Cuts<'a> {
     split_sides: BTreeMap<u32, (u32, DVec3)>,
     blocked_overlays: BTreeSet<u32>,
     removed_materials: BTreeSet<u32>,
-    discarded: BTreeMap<u32, Vec<Vec<DVec3>>>,
     work: usize,
 }
 
@@ -91,6 +90,7 @@ struct Cut<'a> {
     top: usize,
     generated: Option<Generated>,
     submerged: Option<Face>,
+    discarded: Vec<(usize, Vec<DVec3>)>,
     flags: i32,
     expected: BrushGeometry,
 }
@@ -372,11 +372,11 @@ impl<'a> Cuts<'a> {
         }
         let first = pieces.remove(0);
         for (index, side) in solid.sides.iter().enumerate() {
-            if split || !retained[index] {
+            if !retained[index] {
                 self.blocked_overlays.insert(side.id);
-            }
-            if !retained[index] && index != first.top {
-                self.removed_materials.insert(side.id);
+                if index != first.top {
+                    self.removed_materials.insert(side.id);
+                }
             }
         }
         self.brushes.insert(solid.id, first);
@@ -418,6 +418,12 @@ impl<'a> Cuts<'a> {
             plane.distance_to(geometry.mins) > 0.0 || plane.distance_to(geometry.maxs) > 0.0
         }));
         self.work = self.work.saturating_add(constraints.len().pow(3));
+        if self.split_centers.contains_key(&solid.id) {
+            let planes = constraints.len() - geometry.faces.len();
+            self.work = self
+                .work
+                .saturating_add(planes * geometry.faces.len().pow(2));
+        }
         if submerged {
             self.work = self.work.saturating_add(8 * constraints.len().pow(2));
         }
@@ -505,41 +511,36 @@ impl<'a> Cuts<'a> {
                 ));
             }
         }
-        if !self.split_centers.contains_key(&solid.id) {
-            self.record_discarded(solid, geometry, &constraints[geometry.faces.len()..]);
-        }
-        Ok(Cut {
-            source: solid,
-            top: top.side,
-            generated: None,
-            submerged,
-            flags,
-            expected,
-        })
-    }
-
-    fn record_discarded(&mut self, solid: &Solid, geometry: &BrushGeometry, planes: &[Plane]) {
-        for face in &geometry.faces {
-            let side = solid.sides[face.side].id;
+        let mut discarded = Vec::new();
+        for retained in &expected.faces {
+            let Some(face) = geometry.faces.get(retained.side) else {
+                continue;
+            };
             let points = face
                 .vertices
                 .iter()
                 .copied()
                 .map(stored_vertex)
                 .collect::<Vec<_>>();
-            for plane in planes {
+            for plane in &constraints[geometry.faces.len()..] {
                 if points.iter().any(|&point| plane.distance_to(point) > 0.0) {
                     let outside = Plane {
                         normal: -plane.normal,
                         dist: -plane.dist,
                     };
-                    self.discarded
-                        .entry(side)
-                        .or_default()
-                        .push(outside.clip_behind_exact(&points));
+                    discarded.push((face.side, outside.clip_behind_exact(&points)));
                 }
             }
         }
+        Ok(Cut {
+            source: solid,
+            top: top.side,
+            generated: None,
+            submerged,
+            discarded,
+            flags,
+            expected,
+        })
     }
 
     pub(super) fn apply(
@@ -626,7 +627,17 @@ impl<'a> Cuts<'a> {
         if self.is_empty() {
             return Ok(());
         }
-        map.overlays.check_liquid_cuts(&self.discarded, control)?;
+        let mut discarded = BTreeMap::<u32, Vec<Vec<DVec3>>>::new();
+        for cut in self.brushes.values_mut() {
+            control.checkpoint()?;
+            for (index, fragment) in std::mem::take(&mut cut.discarded) {
+                discarded
+                    .entry(cut.side_id(index))
+                    .or_default()
+                    .push(fragment);
+            }
+        }
+        map.overlays.check_liquid_cuts(&discarded, control)?;
         for brush in &map.brushes {
             control.checkpoint()?;
             let Some(cut) = self.brushes.remove(&brush.id) else {

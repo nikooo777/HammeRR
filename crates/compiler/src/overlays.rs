@@ -12,10 +12,69 @@ use crate::{Control, Diagnostic, Report};
 mod water;
 
 const MAX_SOURCE_REFERENCES: usize = 65_536;
+const MAX_SPLIT_PROJECTION_WORK: usize = 16_000_000;
+
+struct Receiver {
+    id: u32,
+    split_from: Option<u32>,
+}
+
+struct LiquidPiece {
+    id: u32,
+    vertices: Vec<DVec3>,
+}
+
+#[derive(Default)]
+struct Receivers {
+    ordinary: BTreeSet<u32>,
+    split: BTreeMap<u32, Vec<LiquidPiece>>,
+    work: usize,
+}
+
+impl Receivers {
+    fn resolve(&mut self, entity: u32, side: u32, frame: &Frame) -> Result<Receiver, String> {
+        if self.ordinary.contains(&side) {
+            return Ok(Receiver {
+                id: side,
+                split_from: None,
+            });
+        }
+        let Some(pieces) = self.split.get(&side) else {
+            return Err(format!(
+                "Overlay side {side} is absent, hidden, non-rendering or belongs to an unsupported brush model; choose world, detail or terrain surfaces"
+            ));
+        };
+        let mut selected = None;
+        for piece in pieces {
+            self.work = self.work.saturating_add(piece.vertices.len());
+            if self.work > MAX_SPLIT_PROJECTION_WORK {
+                return Err(format!(
+                    "Compile region split liquid overlays exceed the projection work limit (entity:{entity}, side:{side})"
+                ));
+            }
+            if !frame.covers(&piece.vertices) {
+                continue;
+            }
+            if selected.is_some() {
+                return Err(format!(
+                    "Compile region overlay spans separate liquid pieces (entity:{entity}, side:{side}). Include the complete projection in one piece"
+                ));
+            }
+            selected = Some(piece.id);
+        }
+        let id = selected.ok_or_else(|| format!(
+            "Compile region overlay misses every retained liquid piece (entity:{entity}, side:{side}). Include the complete projection"
+        ))?;
+        Ok(Receiver {
+            id,
+            split_from: Some(side),
+        })
+    }
+}
 
 pub(crate) struct Source {
     pub entity: u32,
-    sides: Vec<u32>,
+    sides: Vec<Receiver>,
     frame: Frame,
 }
 
@@ -46,10 +105,11 @@ impl Plan {
             .chain(self.water.iter().map(|item| &item.source))
         {
             control.checkpoint()?;
-            for side in &source.sides {
-                if let Some(fragments) = discarded.get(side)
+            for receiver in &source.sides {
+                if let Some(fragments) = discarded.get(&receiver.id)
                     && fragments.iter().any(|face| source.frame.covers(face))
                 {
+                    let side = receiver.split_from.unwrap_or(receiver.id);
                     return Err(format!(
                         "Compile region liquid cut clips an overlay projection (entity:{}, side:{side}). Include the complete projection",
                         source.entity
@@ -120,9 +180,22 @@ impl Bindings {
         let position = Some(source.frame.origin());
         let mut targets = BTreeSet::new();
         let mut missing = Vec::new();
-        for side in &source.sides {
-            let Some(faces) = self.faces.get(side) else {
-                missing.push(*side);
+        for receiver in &source.sides {
+            let faces = self.faces.get(&receiver.id);
+            if let Some(side) = receiver.split_from
+                && !faces.is_some_and(|faces| faces.iter().any(|&face| covers(face, &source.frame)))
+            {
+                let error = format!(
+                    "Compile region overlay has no exposed projection on split liquid side {side} (entity:{})",
+                    source.entity
+                );
+                report
+                    .diagnostics
+                    .push(Diagnostic::error(&error, object(), position));
+                return Err(error);
+            }
+            let Some(faces) = faces else {
+                missing.push(receiver.id);
                 continue;
             };
             for &face in faces {
@@ -169,9 +242,10 @@ impl Bindings {
         &mut self,
         sources: &[u32],
         face: u16,
-        plan: &Plan,
+        map: &Map,
         report: &mut Report,
     ) -> Result<(), String> {
+        let plan = &map.overlays;
         for source in sources {
             let Some(membership) = plan.membership.get(source) else {
                 continue;
@@ -187,8 +261,12 @@ impl Bindings {
                 bsp::MAX_OVERLAY_FACES
             };
             if faces.len() >= maximum {
+                let side = map
+                    .split_liquid_sides
+                    .get(source)
+                    .map_or(*source, |&(original, _)| original);
                 let message = format!(
-                    "Overlay side {source} exceeds its {} compiled-face budget; increase its lightmap scale",
+                    "Overlay side {side} exceeds its {} compiled-face budget; increase its lightmap scale",
                     maximum
                 );
                 if maximum == bsp::MAX_OVERLAY_FACES
@@ -227,20 +305,39 @@ pub(crate) fn load(
                 .classname()
                 .is_some_and(|class| class.eq_ignore_ascii_case("info_overlay"))
     });
-    let mut sources = BTreeSet::new();
+    let mut sources = Receivers::default();
     for brush in &map.brushes {
         control.checkpoint()?;
-        if brush.entity == 0 {
-            sources.extend(
-                brush
-                    .sides
+        if brush.entity != 0 {
+            continue;
+        }
+        for side in brush.sides.iter().filter(|side| side.visible) {
+            let Some(id) = side.source_id else {
+                continue;
+            };
+            if let Some(&(original, _)) = map.split_liquid_sides.get(&id) {
+                let winding = side.winding.as_ref().ok_or_else(|| {
+                    format!("Compile region split liquid side {original} has no surface winding")
+                })?;
+                let vertices = winding
+                    .0
                     .iter()
-                    .filter(|side| side.visible)
-                    .filter_map(|side| side.source_id),
-            );
+                    .copied()
+                    .map(crate::emit::stored_vertex)
+                    .collect();
+                sources
+                    .split
+                    .entry(original)
+                    .or_default()
+                    .push(LiquidPiece { id, vertices });
+            } else {
+                sources.ordinary.insert(id);
+            }
         }
     }
-    sources.extend(map.terrains.iter().map(|terrain| terrain.side));
+    sources
+        .ordinary
+        .extend(map.terrains.iter().map(|terrain| terrain.side));
     let mut membership = BTreeMap::<u32, Vec<usize>>::new();
     let mut references = 0;
     for entity in entities {
@@ -251,7 +348,7 @@ pub(crate) fn load(
                 bsp::MAX_OVERLAYS
             ))
         } else {
-            parse(entity, map, &sources, map.overlays.definitions.len())
+            parse(entity, map, &mut sources, map.overlays.definitions.len())
         };
         match definition {
             Ok(definition) => {
@@ -261,7 +358,7 @@ pub(crate) fn load(
                 }
                 let index = map.overlays.definitions.len();
                 for side in &definition.source.sides {
-                    membership.entry(*side).or_default().push(index);
+                    membership.entry(side.id).or_default().push(index);
                 }
                 map.overlays.definitions.push(definition);
             }
@@ -277,7 +374,7 @@ pub(crate) fn load(
         map,
         report,
         control,
-        &sources,
+        &mut sources,
         &mut membership,
         &mut references,
     )?;
@@ -291,7 +388,7 @@ pub(crate) fn load(
 fn parse(
     entity: &Entity,
     map: &mut Map,
-    sources: &BTreeSet<u32>,
+    sources: &mut Receivers,
     id: usize,
 ) -> Result<Definition, String> {
     let projection = map_core::overlay::parse(entity)?;
@@ -302,16 +399,15 @@ fn lower_projection(
     entity: u32,
     projection: map_core::overlay::Definition,
     map: &mut Map,
-    sources: &BTreeSet<u32>,
+    sources: &mut Receivers,
     id: usize,
 ) -> Result<Definition, String> {
-    for side in &projection.sides {
-        if !sources.contains(side) {
-            return Err(format!(
-                "Overlay side {side} is absent, hidden, non-rendering or belongs to an unsupported brush model; choose world, detail or terrain surfaces"
-            ));
-        }
-    }
+    let frame = Frame::new(&projection)?;
+    let sides = projection
+        .sides
+        .iter()
+        .map(|&side| sources.resolve(entity, side, &frame))
+        .collect::<Result<_, _>>()?;
     let normal = DVec3::from_array(projection.basis_normal);
     let u = DVec3::from_array(projection.basis_u);
     let v = DVec3::from_array(projection.basis_v);
@@ -361,8 +457,8 @@ fn lower_projection(
     Ok(Definition {
         source: Source {
             entity,
-            frame: Frame::new(&projection)?,
-            sides: projection.sides,
+            frame,
+            sides,
         },
         record,
         fade,

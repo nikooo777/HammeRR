@@ -80,9 +80,6 @@ fn plan(vmf: &Vmf, sides: &BTreeMap<u32, Vec<u32>>) -> Result<Vec<Write>, String
             .is_some_and(|class| class.eq_ignore_ascii_case("info_overlay"))
             && entity.properties.get_all("sides").any(mapped)
         {
-            if entity.properties.get_all("sides").count() != 1 {
-                return Err(error("overlay sides property is ambiguous"));
-            }
             vec![(
                 None,
                 overlay::parse(entity).map_err(|message| error(&message))?,

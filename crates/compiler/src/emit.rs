@@ -409,7 +409,7 @@ pub fn build(
                 let start = faces.len();
                 for face in groups.remove(&Some(node_index)).unwrap_or_default() {
                     let id = index(faces.len(), "leaf face")?;
-                    overlay_bindings.add(&face.source_sides, id, &map.overlays, report)?;
+                    overlay_bindings.add(&face.source_sides, id, map, report)?;
                     let emitted = geometry.face(face, map, faces.len(), model, water)?;
                     face_origins = face_origins.and_then(|mut origins| {
                         origins.push(&emitted, model_index, &face.source_sides)?;
@@ -491,7 +491,7 @@ pub fn build(
         }
         for face in groups.remove(&None).unwrap_or_default() {
             let id = index(faces.len(), "leaf face")?;
-            overlay_bindings.add(&face.source_sides, id, &map.overlays, report)?;
+            overlay_bindings.add(&face.source_sides, id, map, report)?;
             let emitted = geometry.face(face, map, faces.len(), model, water)?;
             face_origins = face_origins.and_then(|mut origins| {
                 origins.push(&emitted, model_index, &face.source_sides)?;

@@ -148,7 +148,8 @@ Movement, parenting, rendered surfaces and authored world current/damping are un
   the sides, floor and ceiling. Set the ceiling above or below the surface.
   A submerged region keeps the original level for fog and buoyancy.
   Separate boxes can keep parts of the same pool. Each part needs open
-  liquid space. The gap stays dry.
+  liquid space. Keep each [overlay or water transition](overlays.md)
+  on one exposed part of each target face.
 - Exposed vertical sides and negative-Z bottoms can generate inward surfaces from their own bottom materials.
 - Sloped liquid tops, sloped inward Water surfaces and detail/model liquids remain unsupported.
 - Water-shader slime, non-neutral opacity, conditional/proxy blocks, missing or different slime below-view materials and mixed WATER/SLIME contents in one brush are unsupported.

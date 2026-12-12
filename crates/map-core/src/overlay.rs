@@ -224,13 +224,13 @@ pub fn parse(entity: &Entity) -> Result<Definition, String> {
     if entity.solids.iter().any(|solid| !solid.hidden) {
         return Err("info_overlay is a point helper; remove its brush geometry".into());
     }
+    let mut lists = entity.properties.get_all("sides");
+    let list = lists.next().ok_or("Overlay requires a sides field")?;
+    if lists.next().is_some() {
+        return Err("Overlay sides property is ambiguous".into());
+    }
     let mut sides = BTreeSet::new();
-    for raw in entity
-        .properties
-        .get("sides")
-        .unwrap_or("")
-        .split_whitespace()
-    {
+    for raw in list.split_whitespace() {
         let side = raw
             .parse::<u32>()
             .map_err(|_| "Overlay sides must contain integer VMF side IDs")?;

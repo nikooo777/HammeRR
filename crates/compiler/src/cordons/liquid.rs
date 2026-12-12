@@ -7,20 +7,71 @@ use map_core::{
 };
 use source_formats::{
     bsp::{contents, surf},
-    vmf::Solid,
+    vmf::{Entity, Solid},
 };
 
 use crate::{
     Control, Diagnostic, Report,
     emit::stored_vertex,
-    map::Map,
+    map::{Map, origins},
     materials::Materials,
     water::{self, LIQUID_CONTENTS},
+    water_analog,
     winding::{ON_EPSILON, Winding},
 };
 
 const CAP_MATERIAL: &str = "tools/toolsnodraw";
 const MAX_CLIP_WORK: usize = 16_000_000;
+
+pub(super) fn check_analog(
+    entity: &Entity,
+    solid: &Solid,
+    pivot: DVec3,
+    bounds: Bounds,
+    report: &mut Report,
+) -> Result<(), String> {
+    let reject = |reason: &str| {
+        format!(
+            "Compile region {} (entity:{}, solid:{}): {reason}",
+            water_analog::WATER_ANALOG_CLASSNAME,
+            entity.id,
+            solid.id
+        )
+    };
+    if solid.sides.len() > super::MAX_SIDES_PER_BRUSH {
+        return Err(reject("too many sides to check the water volume"));
+    }
+    let geometry = origins::checked_geometry(solid, report)
+        .ok_or_else(|| reject("cannot determine the complete water volume"))?;
+    let origin = origins::native_position(pivot)?;
+    let (mins, maxs) =
+        water_analog::stationary_bounds(origin, geometry.mins - origin, geometry.maxs - origin)
+            .map_err(|error| reject(&error))?;
+    let mins = mins.min(geometry.mins);
+    let maxs = maxs.max(geometry.maxs);
+    if bounds.contains(mins) && bounds.contains(maxs) {
+        if !bounds.contains(pivot) {
+            report.diagnostics.push(Diagnostic::warning(
+                "The stationary water volume is inside the region but its pivot is outside. Include the pivot to build this volume.",
+                Some(format!("entity:{}", entity.id)),
+                Some(geometry.center()),
+            ).with_world_position());
+        }
+        return Ok(());
+    }
+    if !bounds.contains(pivot) && !bounds.intersects(mins, maxs) {
+        return Ok(());
+    }
+    let message = reject(
+        "include the whole stationary water volume and its pivot or move the region clear of both",
+    );
+    report.diagnostics.push(Diagnostic::error(
+        message.clone(),
+        Some(format!("entity:{}", entity.id)),
+        Some(geometry.center()),
+    ));
+    Err(message)
+}
 
 #[derive(Default)]
 pub(crate) struct Cuts<'a> {

@@ -66,11 +66,18 @@ A single cut can keep one whole neighbor along the complete opposite edge.
 neighbor. **Cells** divides a matching power-2 or power-3 neighbor into cells.
 **Flat** accepts powers 2–4. Each join must pass the native edge checks.
 
-Leave clearance from other visible terrain, including omitted terrain.
+You can leave a neighboring patch outside the box if the cut removes
+the complete shared edge or corner. Leave a gap between the retained
+patch and the omitted neighbor. The original seam must be valid.
 For [instances](instances.md), set the box in parent coordinates. Keep the
 child region off. Select a baked face to find its original instance and side.
 Terrain sides with overlay or cubemap bindings cannot be cut.
 If a cut fails, include the complete terrain or disable the region.
+
+For [stationary invisible water](water.md#stationary-invisible-water),
+keep the entire box and its pivot inside the region. Leave clearance
+from the seal. A partial volume stops the build. An outside pivot
+excludes a fully contained box and gives a warning.
 
 ## Include overlays and visibility helpers
 

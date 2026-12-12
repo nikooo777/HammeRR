@@ -45,6 +45,7 @@ pub(super) struct BatchCut<'a, 'source> {
     layout: Layout,
     expected_links: usize,
     whole_neighbor: Option<WholeNeighbor<'source>>,
+    omitted: Vec<(FaceId, [Vec3; 2])>,
 }
 
 #[derive(Clone, Copy)]
@@ -55,7 +56,7 @@ struct WholeNeighbor<'a> {
     partition: Option<Layout>,
 }
 
-struct ExpectedPieces {
+struct ExpectedPieces<'a> {
     face: FaceId,
     base_bounds: [Vec3; 2],
     power: u32,
@@ -63,6 +64,8 @@ struct ExpectedPieces {
     partitioned: bool,
     links: usize,
     uncut: usize,
+    omitted: &'a BTreeMap<FaceId, [Vec3; 2]>,
+    final_step: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -316,7 +319,7 @@ impl<'a> Cut<'a> {
     fn pieces(
         vmf: &Vmf,
         result: &clip::ClipResult,
-        expected: ExpectedPieces,
+        expected: ExpectedPieces<'_>,
         bounds: Bounds,
         control: &Control,
     ) -> Result<Pieces, String> {
@@ -360,21 +363,24 @@ impl<'a> Cut<'a> {
                 .iter()
                 .any(|piece| piece.side == original.side || piece.solid == original.solid)
             || !expected.layout.matches(terrain)
-            || terrain.verified_neighbors != expected.uncut
-            || terrain.preserved_links != expected.links
         {
             return Err(unexpected());
         }
         for &face in &terrain.faces {
             control.checkpoint()?;
-            validate_piece(
-                vmf,
-                face,
-                expected.face,
-                expected.base_bounds,
-                bounds,
-                control,
-            )?;
+            validate_piece(vmf, face, &expected, bounds, control)?;
+        }
+        // Verified neighbors cover the original component. Links describe this step's output.
+        let temporary = if expected.final_step {
+            0
+        } else {
+            expected.omitted.len()
+        };
+        if terrain.verified_neighbors < expected.uncut
+            || (expected.omitted.is_empty() && terrain.verified_neighbors != expected.uncut)
+            || !(expected.links..=expected.links + temporary).contains(&terrain.preserved_links)
+        {
+            return Err(unexpected());
         }
         Ok(Pieces {
             solids: cut.solids.clone(),
@@ -457,6 +463,10 @@ pub(super) fn apply(
         None
     };
     let mut pieces = Vec::with_capacity(ids.len());
+    let omitted = cuts
+        .iter()
+        .flat_map(|planned| planned.omitted.iter().copied())
+        .collect::<BTreeMap<_, _>>();
     let mut planes = Vec::new();
     for step in cuts.iter().flat_map(|planned| &planned.cut.steps) {
         if !planes.contains(&step.plane) {
@@ -469,7 +479,13 @@ pub(super) fn apply(
         first.steps.as_slice()
     };
     for (index, step) in steps.iter().enumerate() {
-        let context = retained_context(document.vmf(), selected);
+        let final_step = index + 1 == steps.len();
+        // Keep the original neighborhood for the clipper's topology and LOD certificates.
+        let context = if omitted.is_empty() {
+            retained_context(document.vmf(), selected)
+        } else {
+            None
+        };
         let result = document
             .edit("compile region terrain", |tx| {
                 let options = clip::ClipOptions {
@@ -540,6 +556,8 @@ pub(super) fn apply(
                     partitioned: false,
                     links: planned.expected_links,
                     uncut: usize::from(whole.is_some()),
+                    omitted: &omitted,
+                    final_step,
                 },
                 step.bounds,
                 control,
@@ -557,6 +575,8 @@ pub(super) fn apply(
                     partitioned: true,
                     links: 1,
                     uncut: 0,
+                    omitted: &omitted,
+                    final_step,
                 },
                 step.bounds,
                 control,
@@ -620,11 +640,12 @@ pub(super) fn batches<'a, 'source>(
         return Ok(Vec::new());
     }
     let mut peers = vec![Vec::new(); cuts.len()];
+    let mut omitted = vec![Vec::new(); cuts.len()];
     let mut work = 0usize;
     let mut bases = Vec::new();
     let mut whole_by_cut = Vec::new();
     whole_by_cut.resize_with(cuts.len(), || None);
-    for (solid, _) in native::visible_terrain_sources(vmf) {
+    for (solid, supported) in native::visible_terrain_sources(vmf) {
         control.checkpoint()?;
         if solid.sides.len() > MAX_SIDES_PER_BRUSH {
             return Err(format!(
@@ -668,6 +689,10 @@ pub(super) fn batches<'a, 'source>(
                 cut.face != other && neighbors::native_bounds_touch(cut.base_bounds, base)
             }) {
                 let Some(other_index) = cuts.iter().position(|source| source.face == other) else {
+                    if supported && !retained_solids.contains(&solid.id) {
+                        omitted[index].push((other, base));
+                        continue;
+                    }
                     if whole_by_cut[index].is_some()
                         || !retained_solids.contains(&solid.id)
                         || !cut.shares_far_edge(face, info)
@@ -773,11 +798,19 @@ pub(super) fn batches<'a, 'source>(
                     layout: cuts[index].layout,
                     expected_links: peers[index].len() + usize::from(whole_neighbor.is_some()),
                     whole_neighbor,
+                    omitted: std::mem::take(&mut omitted[index]),
                 }
             })
             .collect::<Vec<_>>();
         if planned.len() > 1 {
             plan_connected(&mut planned)?;
+        } else if !planned[0].omitted.is_empty()
+            && planned[0].cut.steps.len() > 1
+            && let Some(area) = planned[0].cut.window
+            && area.count() <= clip::MAX_TERRAIN_PATCHES
+        {
+            // One exact window avoids creating a temporary partial edge with an omitted neighbor.
+            planned[0].layout = Layout::Window(area);
         }
         batches.push(planned);
     }
@@ -845,8 +878,7 @@ fn horizontal_integral([min, max]: [DVec3; 2]) -> bool {
 fn validate_piece(
     vmf: &Vmf,
     id: FaceId,
-    source: FaceId,
-    base_bounds: [Vec3; 2],
+    expected: &ExpectedPieces<'_>,
     bounds: Bounds,
     control: &Control,
 ) -> Result<(), String> {
@@ -872,12 +904,23 @@ fn validate_piece(
             side.displacement.as_ref().map(|info| (face, info))
         })
         .ok_or_else(missing)?;
+    let source = expected.face;
     let [min, max] = native::stored_base_bounds(face)?;
-    if !min.cmpge(base_bounds[0]).all() || !max.cmple(base_bounds[1]).all() {
+    if !min.cmpge(expected.base_bounds[0]).all() || !max.cmple(expected.base_bounds[1]).all() {
         return Err(format!(
             "Compile region terrain piece exceeds its source native base bounds (piece solid:{}, side:{}, source solid:{}, side:{})",
             id.solid, id.side, source.solid, source.side
         ));
+    }
+    if expected.final_step {
+        for (other, &base) in expected.omitted {
+            if neighbors::native_bounds_touch([min, max], base) {
+                return Err(format!(
+                    "Compile region terrain cut needs clearance from the omitted terrain after native vertex storage (cut solid:{}, side:{}, omitted solid:{}, side:{})",
+                    source.solid, source.side, other.solid, other.side
+                ));
+            }
+        }
     }
     validate_contained(&geometry, face, info, id, bounds, control)
 }

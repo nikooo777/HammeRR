@@ -2424,8 +2424,10 @@ new bounds and `enabled` without a slot or name.
 
 A [partial build](compile-regions.md) cuts terrain and liquids in a private copy.
 Use grid lines to keep a sculpted band or rectangle
-across connected patches. Keep liquid tops above the floor and below the
-ceiling. Read `policy` for the exact cut limits.
+across connected patches. The cut can remove a complete seam with an
+omitted neighbor. Keep liquid tops above the floor and below the ceiling.
+Keep stationary `func_water_analog` volumes clear of the boundary.
+Read `policy` for the exact cut limits.
 For repeated instances, query `inspect_baked_lightmaps` with the original
 child side and its `occurrence` path to find each retained piece.
 

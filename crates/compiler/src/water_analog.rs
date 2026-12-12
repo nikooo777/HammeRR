@@ -229,6 +229,21 @@ fn conservative_bounds(pose: Pose, mins: DVec3, maxs: DVec3) -> Result<(DVec3, D
     Ok((raw.0.min(native.0), raw.1.max(native.1)))
 }
 
+pub(crate) fn stationary_bounds(
+    origin: DVec3,
+    mins: DVec3,
+    maxs: DVec3,
+) -> Result<(DVec3, DVec3), String> {
+    conservative_bounds(
+        Pose {
+            offset: origin,
+            rotation: None,
+        },
+        mins,
+        maxs,
+    )
+}
+
 pub(crate) fn admit_world(
     map: &Map,
     tree: &crate::tree::Tree,
@@ -258,14 +273,7 @@ fn admit_carrier_world(
         ));
         return Ok(());
     };
-    let bounds = match conservative_bounds(
-        Pose {
-            offset: origin,
-            rotation: None,
-        },
-        brush.mins,
-        brush.maxs,
-    ) {
+    let bounds = match stationary_bounds(origin, brush.mins, brush.maxs) {
         Ok(bounds) => bounds,
         Err(message) => {
             report.diagnostics.push(error(map, carrier, message));
@@ -290,14 +298,7 @@ fn admit_carrier_world(
             return Ok(());
         }
         let other_bounds = if other.entity == 0 {
-            conservative_bounds(
-                Pose {
-                    offset: DVec3::ZERO,
-                    rotation: None,
-                },
-                other.mins,
-                other.maxs,
-            )
+            stationary_bounds(DVec3::ZERO, other.mins, other.maxs)
         } else {
             let entity = &map.entities[other.entity];
             let pose = if let Some(pose) = poses.get(&other.entity) {

@@ -137,6 +137,8 @@ Use **Remove override** to restore the absent setting.
 At most two separate root helpers are supported, with one cuboid each.
 Keep rotation, start position and flags at zero.
 Volumes must not touch each other, other geometry or retained water/slime.
+For a [regional build](compile-regions.md), include the pivot and keep
+the entire volume clear of the boundary. A cut through the volume stops the build.
 Movement, parenting, rendered surfaces and authored world current/damping are unsupported.
 
 ## Limits

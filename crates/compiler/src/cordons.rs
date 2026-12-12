@@ -368,14 +368,24 @@ pub(super) fn prepare_with_material_sources<'a>(
             if report.has_errors() {
                 return Err("Compile region cannot resolve a brush-entity pivot".into());
             }
-            if bounds.contains(plan.position.unwrap_or(DVec3::ZERO)) {
+            let pivot = plan.position.unwrap_or(DVec3::ZERO);
+            let include = bounds.contains(pivot);
+            let analog = crate::water_analog::declared(entity);
+            if include || analog {
                 for solid in entity
                     .solids
                     .iter()
                     .filter(|solid| !solid.hidden && !plan.volumes.contains(&solid.id))
                 {
-                    liquid_cuts.prepare(solid, None, &mut materials, control)?;
+                    if analog {
+                        control.checkpoint()?;
+                        liquid::check_analog(entity, solid, pivot, bounds, report)?;
+                    } else {
+                        liquid_cuts.prepare(solid, None, &mut materials, control)?;
+                    }
                 }
+            }
+            if include {
                 selected.entities.insert(entity.id);
             }
         } else if is_global(classname) || point.is_none_or(|point| bounds.contains(point)) {

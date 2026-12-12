@@ -41,9 +41,12 @@ Use **Preview clear** to remove stored bounds entirely.
 An isolated planar window can stay in one **Flat** patch. Each connected
 set of cuts can produce up to 128 patches. Inexact cuts stop the build.
 
-An isolated base can slope along the cut. For a connected strip, use horizontal
-bases with integer corners. Cut complete shared edges in the same mode.
-Use one plane or two parallel grid lines. **Cells** also requires equal powers.
+An isolated base can slope along the cut. For connected terrain, use
+horizontal bases at the same height. Use integer corners. Join complete
+edges or corners. The box can cut different sides of each patch.
+
+Use exact grid lines on each patch, or one shared cut plane. If one grid
+window needs **Cells**, all connected cuts use **Cells** and need equal powers.
 
 A single cut can keep one whole neighbor along the complete opposite edge.
 **Grid** accepts power 3 or 4. A short power-4 quarter needs a flat power-4

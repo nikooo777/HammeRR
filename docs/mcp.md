@@ -2410,8 +2410,9 @@ For a [partial build](compile-regions.md), call `get_compile_region`.
 Pass its `snapshot` with `enabled:true`, `mins` and `maxs` to
 `preview_compile_region`. Pass the returned token to `apply_compile_region`.
 The next build cuts eligible terrain and world liquids in a private copy.
-Use grid lines to keep a sculpted band or rectangle. Keep liquid tops above
-the floor and below the ceiling. Read `policy` for the exact cut limits.
+Wait for Apply to finish. Use grid lines to keep a sculpted band or rectangle
+across connected patches. Keep liquid tops above the floor and below the
+ceiling. Read `policy` for the exact cut limits.
 For repeated instances, query `inspect_baked_lightmaps` with the original
 child side and its `occurrence` path to find each retained piece.
 

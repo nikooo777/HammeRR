@@ -27,6 +27,7 @@ pub(super) struct Cut<'a> {
     steps: Vec<Step>,
     source_power: u32,
     layout: Layout,
+    window: Option<clip::TerrainWindow>,
 }
 
 struct Step {
@@ -41,6 +42,7 @@ pub(super) struct Pieces {
 
 pub(super) struct BatchCut<'a, 'source> {
     pub cut: &'a Cut<'source>,
+    layout: Layout,
     expected_links: usize,
     whole_neighbor: Option<WholeNeighbor<'source>>,
 }
@@ -70,10 +72,7 @@ enum Layout {
         power_three: usize,
     },
     Cells(usize),
-    Window {
-        area: clip::TerrainWindow,
-        prefer_flat: bool,
-    },
+    Window(clip::TerrainWindow),
     Flat,
 }
 
@@ -103,7 +102,7 @@ impl Layout {
 
     fn mode(self) -> TerrainMode {
         match self {
-            Self::Window { area, .. } => area.mode(),
+            Self::Window(area) => area.mode(),
             Self::Grid { .. } => TerrainMode::Grid,
             Self::Cells(_) => TerrainMode::Cells,
             Self::Flat => TerrainMode::Flat,
@@ -116,8 +115,8 @@ impl Layout {
                 power_two,
                 power_three,
             } => (power_two, power_three),
-            Self::Window { area, .. } if area.power() == 3 => (0, area.count()),
-            Self::Window { area, .. } => (area.count(), 0),
+            Self::Window(area) if area.power() == 3 => (0, area.count()),
+            Self::Window(area) => (area.count(), 0),
             Self::Cells(count) => (count, 0),
             Self::Flat => (1, 0),
         }
@@ -243,16 +242,17 @@ impl<'a> Cut<'a> {
             }
             _ => Layout::Flat,
         };
-        if matches!(layout, Layout::Flat) {
-            let planes = steps.iter().map(|step| step.plane).collect::<Vec<_>>();
-            if let Some(area) = clip::TerrainWindow::from_planes(&mesh, &planes) {
-                let material = materials.load(&solid.sides[face.side].material)?;
-                let prefer_flat = area
-                    .prefers_flat(&mesh, info, materials.get(material).surface_prop2.is_some())
-                    .map_err(|error| unsupported(&error.to_string()))?;
-                if steps.len() > 1 || !prefer_flat {
-                    layout = Layout::Window { area, prefer_flat };
-                }
+        let planes = steps.iter().map(|step| step.plane).collect::<Vec<_>>();
+        let window = clip::TerrainWindow::from_planes(&mesh, &planes);
+        if matches!(layout, Layout::Flat)
+            && let Some(area) = window
+        {
+            let material = materials.load(&solid.sides[face.side].material)?;
+            let prefer_flat = area
+                .prefers_flat(&mesh, info, materials.get(material).surface_prop2.is_some())
+                .map_err(|error| unsupported(&error.to_string()))?;
+            if !prefer_flat {
+                layout = Layout::Window(area);
             }
         }
         Ok(Self {
@@ -266,37 +266,19 @@ impl<'a> Cut<'a> {
             steps,
             source_power: info.power,
             layout,
+            window,
         })
     }
 
-    fn shares_cut_edge(&self, other: &Self) -> bool {
-        let cut_axis = usize::from(self.steps[0].plane.normal.x == 0.0);
-        if !self
-            .steps
-            .iter()
-            .map(|step| step.plane)
-            .eq(other.steps.iter().map(|step| step.plane))
-            || self
-                .steps
-                .iter()
-                .any(|step| step.plane.normal[cut_axis] == 0.0)
-            || (self.steps.len() > 1 && !matches!(self.layout, Layout::Window { .. }))
-            || matches!(self.layout, Layout::Window { .. })
-                != matches!(other.layout, Layout::Window { .. })
-            || self.layout.mode() != other.layout.mode()
-            || (self.layout.mode() == TerrainMode::Cells && self.source_power != other.source_power)
-            || !horizontal_integral(self.base_extents)
-            || !horizontal_integral(other.base_extents)
-        {
-            return false;
-        }
-        let across = 1 - cut_axis;
+    fn shares_cut_contact(&self, other: &Self) -> bool {
         let [min, max] = self.base_extents;
         let [other_min, other_max] = other.base_extents;
-        min.z == other_min.z
-            && min[cut_axis] == other_min[cut_axis]
-            && max[cut_axis] == other_max[cut_axis]
-            && (max[across] == other_min[across] || other_max[across] == min[across])
+        let touches = |axis: usize| max[axis] == other_min[axis] || other_max[axis] == min[axis];
+        let matches = |axis: usize| min[axis] == other_min[axis] && max[axis] == other_max[axis];
+        horizontal_integral(self.base_extents)
+            && horizontal_integral(other.base_extents)
+            && min.z == other_min.z
+            && ((touches(0) && (matches(1) || touches(1))) || (touches(1) && matches(0)))
     }
 
     fn shares_far_edge(&self, face: &Face, info: &DispInfo) -> bool {
@@ -305,7 +287,7 @@ impl<'a> Cut<'a> {
         };
         let plane = step.plane;
         let compatible = match self.layout {
-            Layout::Window { .. } => false,
+            Layout::Window(_) => false,
             Layout::Flat => (2..=4).contains(&info.power),
             Layout::Grid { .. } => (3..=4).contains(&info.power),
             Layout::Cells(_) => info.power == self.source_power && info.power <= 3,
@@ -405,17 +387,8 @@ impl<'a> Cut<'a> {
 }
 
 impl BatchCut<'_, '_> {
-    fn layout(&self) -> Layout {
-        match self.cut.layout {
-            Layout::Window {
-                prefer_flat: true, ..
-            } if self.expected_links == 0 => Layout::Flat,
-            layout => layout,
-        }
-    }
-
     pub(super) fn diagnostic(&self) -> String {
-        let pieces = match self.layout().counts() {
+        let pieces = match self.layout.counts() {
             (1, 0) => "one power-2 piece".to_owned(),
             (0, 1) => "one power-3 piece".to_owned(),
             (0, count) => format!("{count} power-3 pieces"),
@@ -425,7 +398,7 @@ impl BatchCut<'_, '_> {
         format!(
             "Compile region retains {pieces} of this power-{} displacement using {:?}",
             self.cut.source_power,
-            self.layout().mode()
+            self.layout.mode()
         )
     }
 }
@@ -462,7 +435,7 @@ pub(super) fn apply(
     if let Some((whole, _)) = partition {
         ids.push(ObjectId::Solid(whole.solid.id));
     }
-    let layout = cuts[0].layout();
+    let layout = cuts[0].layout;
     let terrain_mode = layout.mode();
     let mappings = if terrain_mode != TerrainMode::Grid {
         let faces = cuts
@@ -484,12 +457,13 @@ pub(super) fn apply(
         None
     };
     let mut pieces = Vec::with_capacity(ids.len());
-    let planes = first
-        .steps
-        .iter()
-        .map(|step| step.plane)
-        .collect::<Vec<_>>();
-    let steps = if matches!(layout, Layout::Window { .. }) {
+    let mut planes = Vec::new();
+    for step in cuts.iter().flat_map(|planned| &planned.cut.steps) {
+        if !planes.contains(&step.plane) {
+            planes.push(step.plane);
+        }
+    }
+    let steps = if matches!(layout, Layout::Window(_)) {
         first.steps.last_chunk::<1>().unwrap().as_slice()
     } else {
         first.steps.as_slice()
@@ -505,7 +479,7 @@ pub(super) fn apply(
                     textures: mappings.as_ref().map(|mapping| &mapping.textures),
                     terrain_context: context.as_ref(),
                 };
-                if matches!(layout, Layout::Window { .. }) {
+                if matches!(layout, Layout::Window(_)) {
                     clip::clip_terrain_window(tx, &ids, &planes, SHELL_MATERIAL, options)
                 } else {
                     clip::clip_with_options(
@@ -562,7 +536,7 @@ pub(super) fn apply(
                     } else {
                         2
                     },
-                    layout: planned.layout(),
+                    layout: planned.layout,
                     partitioned: false,
                     links: planned.expected_links,
                     uncut: usize::from(whole.is_some()),
@@ -727,7 +701,7 @@ pub(super) fn batches<'a, 'source>(
                                 power_three: 4,
                             })
                         }
-                        Layout::Grid { .. } | Layout::Flat | Layout::Window { .. } => None,
+                        Layout::Grid { .. } | Layout::Flat | Layout::Window(_) => None,
                     };
                     validate_contained(&geometry, face, info, other, bounds, control)?;
                     whole_by_cut[index] = Some(WholeNeighbor {
@@ -738,9 +712,9 @@ pub(super) fn batches<'a, 'source>(
                     });
                     continue;
                 };
-                if !cut.shares_cut_edge(&cuts[other_index]) {
+                if !cut.shares_cut_contact(&cuts[other_index]) {
                     return Err(format!(
-                        "Compile region connected cuts require a complete coplanar edge crossing the same parallel boundaries in the same cut mode (Cells also requires matching powers) (cut solid:{}, side:{}, other solid:{}, side:{})",
+                        "Compile region connected cuts require horizontal bases with integer corners and a complete shared edge or corner at the same height (cut solid:{}, side:{}, other solid:{}, side:{})",
                         cut.face.solid, cut.face.side, other.solid, other.side
                     ));
                 }
@@ -790,21 +764,60 @@ pub(super) fn batches<'a, 'source>(
             cursor += 1;
         }
         batch.sort_unstable();
-        batches.push(
-            batch
-                .into_iter()
-                .map(|index| {
-                    let whole_neighbor = whole_by_cut[index];
-                    BatchCut {
-                        cut: &cuts[index],
-                        expected_links: peers[index].len() + usize::from(whole_neighbor.is_some()),
-                        whole_neighbor,
-                    }
-                })
-                .collect(),
-        );
+        let mut planned = batch
+            .into_iter()
+            .map(|index| {
+                let whole_neighbor = whole_by_cut[index];
+                BatchCut {
+                    cut: &cuts[index],
+                    layout: cuts[index].layout,
+                    expected_links: peers[index].len() + usize::from(whole_neighbor.is_some()),
+                    whole_neighbor,
+                }
+            })
+            .collect::<Vec<_>>();
+        if planned.len() > 1 {
+            plan_connected(&mut planned)?;
+        }
+        batches.push(planned);
     }
     Ok(batches)
+}
+
+fn plan_connected(batch: &mut [BatchCut<'_, '_>]) -> Result<(), String> {
+    let first = batch[0].cut;
+    let single_plane = batch.iter().all(|item| {
+        matches!(item.cut.steps.as_slice(), [step] if step.plane == first.steps[0].plane)
+            && item.layout.mode() == first.layout.mode()
+            && !matches!(item.layout, Layout::Window(_))
+    });
+    if !single_plane {
+        for item in batch.iter_mut() {
+            let cut = item.cut;
+            let window = cut.window.ok_or_else(|| format!(
+                "Compile region cuts on different boundaries require exact terrain grid lines (solid:{}, side:{})",
+                cut.face.solid, cut.face.side
+            ))?;
+            item.layout = Layout::Window(window);
+        }
+    }
+    if batch
+        .iter()
+        .any(|item| item.layout.mode() == TerrainMode::Cells)
+    {
+        for item in batch {
+            if item.cut.source_power != first.source_power {
+                return Err(format!(
+                    "Compile region connected Cells cuts need matching terrain powers (solid:{}, solid:{})",
+                    first.face.solid, item.cut.face.solid
+                ));
+            }
+            if let Layout::Window(area) = &mut item.layout {
+                *area = area.for_mode(TerrainMode::Cells);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn projected_rectangle(points: &[DVec3]) -> Option<[DVec3; 2]> {

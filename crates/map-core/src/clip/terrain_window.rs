@@ -30,9 +30,10 @@ impl TerrainWindow {
         mode: TerrainMode,
         work: &mut grid_clip::Work,
     ) -> Result<Self, EditError> {
-        work.consume(4 * planes.len() * mesh.positions.len())
+        work.consume(5 * planes.len() * mesh.positions.len())
             .map_err(invalid)?;
         let window = Self::from_planes(mesh, planes)
+            .map(|window| window.for_mode(mode))
             .filter(|window| window.mode() == mode)
             .ok_or_else(|| {
                 invalid(
@@ -61,6 +62,9 @@ impl TerrainWindow {
             if ![DVec3::X, DVec3::Y].contains(&plane.normal.abs()) || !plane.dist.is_finite() {
                 return None;
             }
+            if mesh.positions.iter().all(|&p| plane.distance_to(p) <= 0.0) {
+                continue;
+            }
             let (axis, index, first_back) = [true, false].into_iter().find_map(|rows| {
                 (1..mesh.size - 1).find_map(|index| {
                     let at = |i| {
@@ -85,7 +89,7 @@ impl TerrainWindow {
         }
         let rows = end[0].checked_sub(start[0])?;
         let columns = end[1].checked_sub(start[1])?;
-        if rows == 0 || columns == 0 {
+        if rows == 0 || columns == 0 || (rows == mesh.size - 1 && columns == mesh.size - 1) {
             return None;
         }
         // A native 2×2 triangle fan must keep its original centre.
@@ -116,6 +120,13 @@ impl TerrainWindow {
         } else {
             TerrainMode::Cells
         }
+    }
+
+    pub fn for_mode(mut self, mode: TerrainMode) -> Self {
+        if mode == TerrainMode::Cells {
+            self.stride = self.stride.min(2);
+        }
+        self
     }
 
     pub fn power(self) -> u32 {

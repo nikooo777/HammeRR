@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub const DEFAULT_SAMPLE_EDGE: u16 = 128;
 pub const MAX_CUBE_EDGE: u16 = 256;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

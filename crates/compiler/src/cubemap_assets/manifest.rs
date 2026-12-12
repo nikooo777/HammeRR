@@ -282,12 +282,7 @@ fn validate_manifest(manifest: &CubemapAssetManifest) -> io::Result<()> {
     let mut samples = BTreeSet::new();
     let mut helpers = BTreeSet::new();
     for sample in &manifest.samples {
-        let edge = if sample.size_enum == 0 {
-            128
-        } else {
-            1u16.checked_shl(u32::from(sample.size_enum - 1))
-                .unwrap_or(0)
-        };
+        let edge = sample_edge(sample.size_enum).ok_or_else(|| invalid("Invalid cubemap size"))?;
         if sample.helper_id == 0
             || !samples.insert(sample.origin)
             || !helpers.insert(sample.helper_id)

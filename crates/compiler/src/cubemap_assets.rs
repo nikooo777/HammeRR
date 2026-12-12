@@ -34,6 +34,13 @@ pub const MAX_MATERIAL_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_GENERATED_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_ASSIGNMENT_WORK: usize = 4_000_000;
 
+fn sample_edge(size: u8) -> Option<u16> {
+    match size {
+        0 => Some(native_runtime::DEFAULT_SAMPLE_EDGE),
+        _ => 1u16.checked_shl(u32::from(size - 1)),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompileContext {
     namespace: String,

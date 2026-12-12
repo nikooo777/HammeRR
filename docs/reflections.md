@@ -24,7 +24,7 @@ or 64 visits for paired LDR/HDR capture.
 
 LDR builds capture LDR. Dual-channel builds capture LDR, then HDR.
 The BSP is published only after all required captures and verification succeed.
-**Cubemap Size** supports **Default** (128×128) and authored sizes through **256x256**.
+For **Cubemap Size**, HammeRR captures **Default** at 128×128. You can set a size up to **256x256**.
 256×256 capture also requires `wlr-randr`.
 
 Captures include supported [final detail models, cards and shapes](material-detail-scattering.md#capture-details-in-reflections).

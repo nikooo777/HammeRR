@@ -2679,7 +2679,7 @@ Compile checks the scaled vertical coordinates. The BSP keeps the original
 UVs. Procedural textures, render targets and animations are unavailable.
 See [material detail scattering](material-detail-scattering.md#capture-details-in-reflections).
 
-For `env_cubemap`, set `cubemapsize` to `"9"` for **Cubemap Size → 256x256**; `"0"` keeps the 128×128 default. Generated LDR and paired LDR/HDR captures support all authored sizes from 1×1 through 256×256.
+For `env_cubemap`, set `cubemapsize` to `"9"` for **Cubemap Size → 256x256**; `"0"` requests 128×128 in HammeRR. Generated LDR and paired LDR/HDR captures support all authored sizes from 1×1 through 256×256.
 See [Compile and play](compile-and-play.md).
 
 `get_cubemap_bindings` lists root-authored faces with sample choices from the complete assembled map. Child choices use `helper:null` and a source-qualified `helper_source` occurrence.

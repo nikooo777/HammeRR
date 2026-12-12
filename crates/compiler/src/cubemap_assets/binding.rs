@@ -179,12 +179,7 @@ pub(crate) fn prepare<'a>(
     let mut hdr_samples = Vec::new();
     for (entity, cube) in helpers.iter().zip(&map.cubemaps) {
         control.checkpoint()?;
-        let edge = if cube.size == 0 {
-            128
-        } else {
-            1u16.checked_shl(u32::from(cube.size - 1))
-                .ok_or("Invalid cubemap size")?
-        };
+        let edge = sample_edge(cube.size).ok_or("Invalid cubemap size")?;
         if edge > MAX_CUBE_EDGE {
             let message = format!(
                 "entity:{}: native reflection capture supports cube edges up to {MAX_CUBE_EDGE}",

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use serde_json::json;
 
+use crate::DEFAULT_SAMPLE_EDGE;
 use crate::guard::{self, Baseline};
 use crate::process::{WorkerProfile, WorkerRequest, WorkerResult};
 use crate::util::{self, invalid};
@@ -21,30 +22,52 @@ const BEGIN: &str = "HAMMERR_CUBEMAP_CAPTURE_BEGIN";
 const RETURNED: &str = "HAMMERR_CUBEMAP_CAPTURE_RETURNED";
 const DISCONNECTED: &str = "HAMMERR_CUBEMAP_DISCONNECTED";
 const PRIVATE_PROFILE: &str = "hammerr_private_launch.cfg";
-const OBSERVER: &str = r#"
+const SAMPLE_CVAR: &str = "mat_envmaptgasize";
+
+fn capture_controls(channel: crate::CaptureChannel) -> [(&'static str, u16); 4] {
+    [
+        ("sv_lan", 1),
+        ("mat_hdr_level", u16::from(channel.hdr_level())),
+        ("mat_fullbright", 0),
+        (SAMPLE_CVAR, DEFAULT_SAMPLE_EDGE),
+    ]
+}
+
+fn control_help(channel: crate::CaptureChannel, separator: &str) -> String {
+    capture_controls(channel)
+        .map(|(name, _)| format!("help {name}"))
+        .join(separator)
+}
+
+fn observer_script(channel: crate::CaptureChannel) -> String {
+    let help = control_help(channel, "; ");
+    format!(
+        r#"
 stage <- 0;
 ready_at <- 0.0;
-function HammeRRCaptureThink() {
+function HammeRRCaptureThink() {{
     local player = Entities.FindByClassname(null, "player");
     if (player == null) return 0.5;
-    if (stage == 0) {
-        SendToConsole("toggle sv_cheats 1; toggle sv_lan 1; toggle joystick 0; toggle bot_quota 0; bot_kick; jointeam 2; joinclass 1; hidepanel info; hidepanel team; hidepanel class_ter; hidepanel class_ct; toggle r_drawvgui 0; gameui_hide; toggle cl_drawhud 0; toggle r_drawviewmodel 0; toggle mat_fullbright 0; toggle mat_envmapsize 128");
+    if (stage == 0) {{
+        SendToConsole("toggle sv_cheats 1; toggle sv_lan 1; toggle joystick 0; toggle bot_quota 0; bot_kick; jointeam 2; joinclass 1; hidepanel info; hidepanel team; hidepanel class_ter; hidepanel class_ct; toggle r_drawvgui 0; gameui_hide; toggle cl_drawhud 0; toggle r_drawviewmodel 0; toggle mat_fullbright 0; toggle {SAMPLE_CVAR} {DEFAULT_SAMPLE_EDGE}");
         ready_at = Time() + 6.0;
         stage = 1;
-    }
-    if (stage == 1 && Time() > ready_at && player.GetTeam() == 2 && player.GetHealth() > 0) {
-        SendToConsole("noclip; help sv_lan; help mat_hdr_level; help mat_fullbright; help mat_envmapsize");
+    }}
+    if (stage == 1 && Time() > ready_at && player.GetTeam() == 2 && player.GetHealth() > 0) {{
+        SendToConsole("noclip; {help}");
         ready_at = Time() + 3.0;
         stage = 2;
-    }
-    if (stage == 2 && Time() > ready_at) {
+    }}
+    if (stage == 2 && Time() > ready_at) {{
         printl("HAMMERR_CUBEMAP_READY");
         stage = 3;
-    }
+    }}
     if (stage == 3) SendToConsole("exec hammerr_capture_once.cfg");
     return 0.5;
+}}
+"#
+    )
 }
-"#;
 
 pub(crate) fn game_directory(directory: &Path, request: &WorkerRequest) -> io::Result<PathBuf> {
     let game = directory.join("cstrike");
@@ -95,13 +118,16 @@ pub(crate) fn game_directory(directory: &Path, request: &WorkerRequest) -> io::R
         util::atomic_write(&game.join("cfg").join(name), b"")?;
     }
     let WorkerProfile::Reflection(profile) = &request.profile;
-    let postmap=b"toggle sv_lan 1\ntoggle mat_fullbright 0\ntoggle mat_envmapsize 128\nhelp sv_lan\nhelp mat_hdr_level\nhelp mat_fullbright\nhelp mat_envmapsize\n";
+    let help = control_help(profile.channel, "\n");
+    let postmap = format!(
+        "toggle sv_lan 1\ntoggle mat_fullbright 0\ntoggle {SAMPLE_CVAR} {DEFAULT_SAMPLE_EDGE}\n{help}\n"
+    );
     for name in [
         "server.cfg",
         "listenserver.cfg",
         "hammerr_capture_postmap.cfg",
     ] {
-        util::atomic_write(&game.join("cfg").join(name), postmap)?;
+        util::atomic_write(&game.join("cfg").join(name), postmap.as_bytes())?;
     }
     util::atomic_write(
         &game.join("motd.txt"),
@@ -111,17 +137,18 @@ pub(crate) fn game_directory(directory: &Path, request: &WorkerRequest) -> io::R
         &game.join("scripts/vscripts/mapspawn.nut"),
         b"printl(\"HAMMERR_MAPSPAWN\");\n",
     )?;
-    guard::reject_writes(OBSERVER, false)?;
+    let observer = observer_script(profile.channel);
+    guard::reject_writes(&observer, false)?;
     util::atomic_write(
         &game.join("scripts/vscripts/hammerr_capture.nut"),
-        OBSERVER.as_bytes(),
+        observer.as_bytes(),
     )?;
     util::atomic_write(
         &game.join("cfg/hammerr_capture_once.cfg"),
         b"echo HAMMERR_CUBEMAP_WAITING\n",
     )?;
     let launch_profile = format!(
-        "toggle con_logfile hammerr-capture.log\ntoggle sv_cheats 1\ntoggle sv_lan 1\ntoggle mat_hdr_level {}\ntoggle mat_fullbright 0\ntoggle mat_envmapsize 128\ntoggle fps_max 60\ntoggle servercfgfile hammerr_capture_postmap.cfg\nhelp sv_lan\nhelp mat_hdr_level\nhelp mat_fullbright\nhelp mat_envmapsize\necho {PREMAP}\nmap {}\n",
+        "toggle con_logfile hammerr-capture.log\ntoggle sv_cheats 1\ntoggle sv_lan 1\ntoggle mat_hdr_level {}\ntoggle mat_fullbright 0\ntoggle {SAMPLE_CVAR} {DEFAULT_SAMPLE_EDGE}\ntoggle fps_max 60\ntoggle servercfgfile hammerr_capture_postmap.cfg\n{help}\necho {PREMAP}\nmap {}\n",
         profile.channel.hdr_level(),
         profile.map_name
     );
@@ -139,19 +166,14 @@ pub(crate) fn game_directory(directory: &Path, request: &WorkerRequest) -> io::R
 }
 
 fn verify_controls(text: &str, channel: crate::CaptureChannel) -> io::Result<()> {
-    for (name, expected) in [
-        ("sv_lan", 1.0),
-        ("mat_hdr_level", f64::from(channel.hdr_level())),
-        ("mat_fullbright", 0.0),
-        ("mat_envmapsize", 128.0),
-    ] {
+    for (name, expected) in capture_controls(channel) {
         let pattern = Regex::new(&format!(r#""{name}" = "([^"]+)""#)).map_err(io::Error::other)?;
         let actual = pattern
             .captures_iter(text)
             .last()
             .and_then(|capture| capture.get(1))
             .and_then(|value| value.as_str().parse::<f64>().ok());
-        if actual != Some(expected) {
+        if actual != Some(f64::from(expected)) {
             return Err(invalid(format!(
                 "Native capture did not prove {name}={expected}"
             )));
@@ -232,7 +254,6 @@ const LARGE_VIEWPORT: CaptureViewport = CaptureViewport {
     ..DEFAULT_VIEWPORT
 };
 const VIEWPORT_TOOL_BYTES: usize = 64 * 1024;
-const DEFAULT_SAMPLE_EDGE: u16 = 128;
 
 impl CaptureViewport {
     fn for_largest(largest: u16) -> io::Result<Self> {
@@ -657,8 +678,9 @@ fn execute(directory: &Path, request: &WorkerRequest) -> io::Result<()> {
                         return Err(invalid(format!("Native engine rejected bootstrap {name}")));
                     }
                 }
+                let help = control_help(profile.channel, "\n");
                 let cfg = format!(
-                    "echo {BEGIN}\nbuildcubemaps 1\necho {RETURNED}\nhelp sv_lan\nhelp mat_hdr_level\nhelp mat_fullbright\nhelp mat_envmapsize\ndisconnect\necho {DISCONNECTED}\nquit\n"
+                    "echo {BEGIN}\nbuildcubemaps 1\necho {RETURNED}\n{help}\ndisconnect\necho {DISCONNECTED}\nquit\n"
                 );
                 util::atomic_write(&game.join("cfg/hammerr_capture_once.cfg"), cfg.as_bytes())?;
                 armed = true;
@@ -692,10 +714,12 @@ fn execute(directory: &Path, request: &WorkerRequest) -> io::Result<()> {
                 break;
             }
             if started.elapsed() > Duration::from_secs(180) {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "Native reflection capture exceeded 180 seconds",
-                ));
+                let message = if text.contains("HAMMERR_MAPSPAWN") && !text.contains(READY) {
+                    "Native reflection capture timed out before player readiness. Include a clear Terrorist spawn in the build and check team access"
+                } else {
+                    "Native reflection capture exceeded 180 seconds"
+                };
+                return Err(io::Error::new(io::ErrorKind::TimedOut, message));
             }
             thread::sleep(Duration::from_millis(100));
         }

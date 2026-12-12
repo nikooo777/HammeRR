@@ -96,7 +96,7 @@ impl Session {
             "reason":environment.as_ref().err(),
             "editable":!self.compiling()&&!self.closing,
             "channel":if self.compile_options().lighting == compiler::LightingMode::DirectLdrHdr {"ldr_hdr"}else{"ldr"},
-            "supported_channels":["ldr","hdr"], "default_sample_size":128, "maximum_sample_size":native_runtime::MAX_CUBE_EDGE,
+            "supported_channels":["ldr","hdr"], "default_sample_size":native_runtime::DEFAULT_SAMPLE_EDGE, "maximum_sample_size":native_runtime::MAX_CUBE_EDGE,
         })
     }
 

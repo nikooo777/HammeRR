@@ -24,6 +24,31 @@ pub struct DetailSprite {
     pub texture_lower_right: [f32; 2],
 }
 
+impl DetailSprite {
+    pub fn for_atlas(mut self, [width, height]: [u32; 2]) -> io::Result<Self> {
+        if width == 0 || height == 0 {
+            return Err(invalid("Detail sprite atlas dimensions must be positive"));
+        }
+        // CS:S scales V on load for a cropped atlas. The BSP keeps logical square UVs.
+        if width > height {
+            let ratio = width as f32 / height as f32;
+            self.texture_upper_left[1] *= ratio;
+            self.texture_lower_right[1] *= ratio;
+        }
+        let bounds = [self.texture_upper_left, self.texture_lower_right];
+        if bounds
+            .into_iter()
+            .flatten()
+            .any(|uv| !(0.0..=1.0).contains(&uv))
+        {
+            return Err(invalid(format!(
+                "Detail sprite UVs {bounds:?} exceed the {width}×{height} atlas after native mapping"
+            )));
+        }
+        Ok(self)
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct DetailProp {

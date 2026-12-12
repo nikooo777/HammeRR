@@ -85,14 +85,12 @@ fn amount(value: f64) -> Result<(), EditError> {
 
 fn noise(point: DVec3, axis: DVec3, seed: u32) -> f64 {
     let projected = point - axis * point.dot(axis);
-    let mut hash = u64::from(seed) ^ 0x9e3779b97f4a7c15;
+    let mut hash = u64::from(seed) ^ crate::sampling::STEP;
     for value in projected.to_array() {
         hash ^= (value * 1024.0).round() as i64 as u64;
-        hash = (hash ^ (hash >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        hash = (hash ^ (hash >> 27)).wrapping_mul(0x94d049bb133111eb);
-        hash ^= hash >> 31;
+        hash = crate::sampling::mix(hash);
     }
-    (hash >> 11) as f64 / (1_u64 << 53) as f64 * 2.0 - 1.0
+    crate::sampling::fraction(hash) * 2.0 - 1.0
 }
 
 pub fn sculpt(

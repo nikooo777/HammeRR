@@ -1,6 +1,7 @@
 const SUN_KIND: f32 = 2.0;
 const FULL_BILLBOARD_TAG: f32 = -2.5;
 const VERTICAL_BILLBOARD_TAG: f32 = -3.5;
+const FAST_BILLBOARD_TAG: f32 = -4.5;
 const BAKED_DETAIL_RECEIVER: u32 = 2u;
 const BAKED_RADIANCE_RECEIVER: u32 = 3u;
 const UNLIT_PROJECTED_RECEIVER: u32 = 6u;
@@ -212,10 +213,12 @@ fn vs_main(v: VertexIn, @builtin(instance_index) instance: u32) -> VertexOut {
         normal = basis * v.normal;
         tangent = vec4<f32>(basis * v.tangent.xyz, v.tangent.w);
         lightmap = vec3<f32>(0.0, 0.0, -1.0);
-    } else if v.lightmap.z == FULL_BILLBOARD_TAG || v.lightmap.z == VERTICAL_BILLBOARD_TAG {
-        let basis = detail_billboard_basis(v.position,v.lightmap.z == VERTICAL_BILLBOARD_TAG);
-        position += basis[0]*v.lightmap.x + basis[1]*v.lightmap.y;
-        normal = cross(basis[0],basis[1]);
+    } else if v.lightmap.z == FULL_BILLBOARD_TAG || v.lightmap.z == VERTICAL_BILLBOARD_TAG || v.lightmap.z == FAST_BILLBOARD_TAG {
+        if v.lightmap.z != FAST_BILLBOARD_TAG || any(globals.eye.xy != v.position.xy) {
+            let basis = detail_billboard_basis(v.position, v.lightmap.z != FULL_BILLBOARD_TAG);
+            position += basis[0]*v.lightmap.x + basis[1]*v.lightmap.y;
+            normal = cross(basis[0],basis[1]);
+        }
     }
     out.clip = globals.view_proj * vec4<f32>(position, 1.0);
     out.uv = v.uv;

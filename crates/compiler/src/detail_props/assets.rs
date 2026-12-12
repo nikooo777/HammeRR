@@ -170,13 +170,15 @@ pub fn validate_sprite_atlas_texture(atlas: &Vtf) -> Result<(), String> {
     atlas
         .validate_native_mips()
         .map_err(|error| error.to_string())?;
-    if atlas.width != atlas.height
-        || atlas.width > MAX_ATLAS_DIMENSION
+    if atlas.width.max(atlas.height) > MAX_ATLAS_DIMENSION
         || atlas.frames != 1
         || atlas.faces != 1
         || atlas.depth != 1
     {
-        return Err("Detail sprite atlas needs one static square 2D texture no larger than 4096 pixels per side".into());
+        return Err(
+            "Detail sprite atlas needs one static 2D texture no larger than 4096 pixels per side"
+                .into(),
+        );
     }
     Ok(())
 }
@@ -340,7 +342,7 @@ impl<'a> ModelValidator<'a> {
         fs: &GameFs,
         raw: &str,
         control: &Control,
-    ) -> Result<(), String> {
+    ) -> Result<[u32; 2], String> {
         if raw.trim() != raw {
             return Err(
                 "Detail sprite atlas material path cannot contain surrounding whitespace".into(),
@@ -371,6 +373,6 @@ impl<'a> ModelValidator<'a> {
         validate_sprite_atlas_texture(&atlas)
             .map_err(|error| format!("Detail sprite atlas {texture}: {error}"))?;
         control.checkpoint()?;
-        Ok(())
+        Ok([atlas.width, atlas.height])
     }
 }

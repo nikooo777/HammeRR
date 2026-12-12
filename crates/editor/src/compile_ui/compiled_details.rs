@@ -98,6 +98,13 @@ fn show_appearance(window: &CompiledDetailsWindow, value: &Value) -> Result<(), 
     window.set_distance_fade(value["distance_fade"] == true);
     window.set_sway_time(value["sway_time_seconds"].to_string().into());
     window.set_sway_amplitude(value["sway_amplitude"].to_string().into());
+    let seed = value["shape_direction_seed"].as_u64();
+    window.set_direction_mode_index(i32::from(seed.is_some()));
+    window.set_shape_seed(
+        seed.map(|value| value.to_string())
+            .unwrap_or_default()
+            .into(),
+    );
     window.set_shape_direction(
         value["shape_direction_degrees"]
             .as_f64()
@@ -591,16 +598,30 @@ fn perform(
                 .parse()
                 .map_err(|_| "Enter a sway amplitude in units")?;
             let direction = window.get_shape_direction();
-            let shape_direction_degrees = if direction.trim().is_empty() {
-                None
-            } else {
-                Some(
-                    direction
-                        .trim()
-                        .parse()
-                        .map_err(|_| "Enter a shape direction in degrees")?,
-                )
-            };
+            let (shape_direction_degrees, shape_direction_seed) =
+                match window.get_direction_mode_index() {
+                    0 if direction.trim().is_empty() => (None, None),
+                    0 => (
+                        Some(
+                            direction
+                                .trim()
+                                .parse()
+                                .map_err(|_| "Enter a shape direction in degrees")?,
+                        ),
+                        None,
+                    ),
+                    1 => {
+                        (
+                            None,
+                            Some(
+                                window.get_shape_seed().trim().parse().map_err(
+                                    |_| "Enter a whole-number seed from 0 to 4294967295",
+                                )?,
+                            ),
+                        )
+                    }
+                    _ => return Err("Choose Fixed or Per shape for the sway direction".into()),
+                };
             session.set_compiled_detail_appearance(
                 Actor::User,
                 token.ok_or("Prepare compiled details first")?,
@@ -609,6 +630,7 @@ fn perform(
                     time,
                     amplitude,
                     shape_direction_degrees,
+                    shape_direction_seed,
                     shape_avoidance: window
                         .get_shape_avoidance_enabled()
                         .then(|| chosen_shape_avoidance(window))

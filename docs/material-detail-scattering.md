@@ -73,8 +73,9 @@ changed consumed assets stop publication.
 
 ## Limits
 
-- Generation runs during compilation. The editor can show final placements,
-  map-start styles, settled lighting, distance fade and plain-card sway.
+- Generation runs during compilation. [Compiled details](compiled-details.md)
+  shows final placements, map-start styles, settled lighting, distance fade
+  and sway for cards, crosses and tris.
 - Hidden geometry is excluded. Placement and output use bounded deterministic sampling.
 - Missing types, malformed dictionaries, unsupported assets or exceeded budgets fail explicitly.
 - The dictionary editor accepts up to 2 MiB of UTF-8. Save checks the file's
@@ -83,7 +84,7 @@ changed consumed assets stop publication.
 - A mounted HL2 material can name a detail type absent from the CS:S dictionary; inspect and correct that mismatch.
 - Dual-channel builds keep separate static LDR and HDR lighting.
 - Native detail lighting uses a quantized gamma lookup, and sprites use 8-bit vertex colours. Separate HDR storage does not imply floating-point rendering precision or editor/game colour parity.
-- Reflection generation checks **Detail material file**, defaulting to `detail/detailsprites`, when compiled cards or shapes use it. Its supported static atlas material needs one square 2D texture no larger than 4096 pixels per side, with [native mip requirements](textures.md#native-texture-files). Procedural, render-target and animated inputs reject.
+- Reflection generation checks **Detail material file** when cards or shapes use it. The default is `detail/detailsprites`. Use one static [2D atlas](detail-sprites.md) up to 4096 pixels per side with [native mip levels](textures.md#native-texture-files). Procedural textures, render targets and animations are unavailable.
 - Decoration has no collision and does not replace structural geometry.
 
 <!-- page-nav -->

@@ -36,7 +36,9 @@ export component CompiledDetailsWindow inherits Window {
     in-out property <bool> distance-fade;
     in-out property <string> sway-time: "0";
     in-out property <string> sway-amplitude: "0";
+    in-out property <int> direction-mode-index;
     in-out property <string> shape-direction;
+    in-out property <string> shape-seed;
     in-out property <bool> shape-avoidance-enabled;
     in-out property <string> avoidance-start;
     in-out property <string> avoidance-end;
@@ -187,16 +189,40 @@ export component CompiledDetailsWindow inherits Window {
                             LineEdit { text <=> root.avoidance-recovery; placeholder-text: "0–32"; accessible-label: "Avoidance recovery per draw update"; enabled: root.appearance-editable; }
                         }
                     }
+                    FieldRow {
+                        inset: false; label: "Sway time (s)"; label-width: 132px;
+                        LineEdit { text <=> root.sway-time; accessible-label: "Sway time in seconds"; enabled: root.appearance-editable; }
+                        Text { text: "Amplitude (units)"; vertical-alignment: center; }
+                        LineEdit { text <=> root.sway-amplitude; accessible-label: "Sway amplitude in units"; enabled: root.appearance-editable; }
+                    }
+                    FieldRow {
+                        inset: false; label: "Shape direction"; label-width: 132px;
+                        Segmented {
+                            options: ["Fixed", "Per shape"];
+                            current: root.direction-mode-index;
+                            enabled: root.appearance-editable;
+                            label: "shape direction";
+                            activated(index) => { root.direction-mode-index = index; }
+                        }
+                        Text { text: root.direction-mode-index == 0 ? "Angle (°)" : "Seed"; vertical-alignment: center; }
+                        if root.direction-mode-index == 0: LineEdit {
+                            text <=> root.shape-direction;
+                            placeholder-text: "0–180";
+                            accessible-label: "Cross and tri sway direction in degrees";
+                            enabled: root.appearance-editable;
+                        }
+                        if root.direction-mode-index == 1: LineEdit {
+                            text <=> root.shape-seed;
+                            input-type: number;
+                            placeholder-text: "Whole number";
+                            accessible-label: "Per-shape sway seed";
+                            enabled: root.appearance-editable;
+                        }
+                    }
                     HorizontalLayout {
                         spacing: Theme.space;
-                        Text { text: "Sway time (s)"; vertical-alignment: center; }
-                        LineEdit { text <=> root.sway-time; accessible-label: "Sway time in seconds"; enabled: root.has-token && !root.worker-active; }
-                        Text { text: "Amplitude (units)"; vertical-alignment: center; }
-                        LineEdit { text <=> root.sway-amplitude; accessible-label: "Sway amplitude in units"; enabled: root.has-token && !root.worker-active; }
-                        Text { text: "Shape direction (°)"; vertical-alignment: center; }
-                        LineEdit { text <=> root.shape-direction; placeholder-text: "0–180"; accessible-label: "Cross and tri sway direction in degrees"; enabled: root.has-token && !root.worker-active; }
                         Rectangle { horizontal-stretch: 1; }
-                        Button { text: "Apply appearance"; enabled: root.has-token && !root.worker-active; clicked => { root.apply-appearance(); } }
+                        Button { text: "Apply appearance"; enabled: root.appearance-editable; clicked => { root.apply-appearance(); } }
                     }
                 }
             }

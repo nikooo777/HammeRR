@@ -2637,9 +2637,11 @@ Detail model materials require supported static
 `UnlitGeneric` with an explicit static base texture; animated inputs, proxies
 and other runtime effects reject. Original assets remain mounted. Missing or
 unsupported inputs stop before lighting or capture; changed consumed assets
-stop publication. The supported static atlas needs one square 2D texture no
-larger than 4096 pixels per side; procedural, render-target and animated inputs
-reject. See [material detail scattering](material-detail-scattering.md#capture-details-in-reflections).
+stop publication. Use one static 2D atlas up to 4096 pixels per side.
+For a [wide atlas](detail-sprites.md), use its width as the logical size.
+Compile checks the scaled vertical coordinates. The BSP keeps the original
+UVs. Procedural textures, render targets and animations are unavailable.
+See [material detail scattering](material-detail-scattering.md#capture-details-in-reflections).
 
 For `env_cubemap`, set `cubemapsize` to `"9"` for **Cubemap Size → 256x256**; `"0"` keeps the 128×128 default. Generated LDR and paired LDR/HDR captures support all authored sizes from 1×1 through 256×256.
 See [Compile and play](compile-and-play.md).
@@ -2775,8 +2777,14 @@ For `action:"appearance"`, pass the preparation token, `distance_fade`,
 units by default in Textured Perspective. One supported `env_detail_controller`
 can limit the width with `fademindist` and cutoff with `fademaxdist`.
 Read the effective `appearance.distance_fade_start` and `distance_fade_end`.
-If crosses or tris have stored sway, pass `shape_direction_degrees` from 0 to
-180 for nonzero amplitude. A failed update preserves the current appearance.
+For nonzero amplitude on swaying crosses or tris, set one of these fields.
+
+- `shape_direction_degrees` from 0 to 180 applies one angle to all shapes.
+- `shape_direction_seed` from 0 to 4294967295 gives each shape a repeatable
+  direction by BSP record number. The game chooses its own directions.
+
+A failed update preserves the current appearance. Plain cards mirror
+horizontally on even BSP record numbers, starting at 0.
 
 For cross or tri avoidance, pass `shape_avoidance` with `start_xy:[x,y]`,
 `end_xy:[x,y]`, `updates` (1–64), `radius` (1–1,024), `force` (0–32), and

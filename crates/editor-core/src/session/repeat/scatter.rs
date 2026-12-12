@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use glam::{DMat3, DQuat, DVec3, EulerRot};
-use map_core::{ObjectId, repeat, surface::FaceId};
+use map_core::{ObjectId, repeat, sampling::SplitMix64, surface::FaceId};
 use serde_json::{Value, json};
 
 use super::{Intent, PivotSource, Policies, Session};
@@ -126,23 +126,6 @@ pub(super) fn limits() -> Value {
         "solid_sides":MAX_SOLID_SIDES,"prepared_terrain_faces":MAX_PREPARED_TERRAIN_FACES,
         "prepared_terrain_sides":MAX_PREPARED_TERRAIN_SIDES,"heading_degrees":[-360,360],
         "normal_offset":map_core::primitive::MAX_COORDINATE})
-}
-
-struct Random(u64);
-
-impl Random {
-    fn unit(&mut self) -> f64 {
-        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
-        let mut value = self.0;
-        value = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        value = (value ^ (value >> 27)).wrapping_mul(0x94d049bb133111eb);
-        value ^= value >> 31;
-        (value >> 11) as f64 / (1_u64 << 53) as f64
-    }
-
-    fn range(&mut self, [low, high]: [f64; 2]) -> f64 {
-        low + (high - low) * self.unit()
-    }
 }
 
 fn add_triangle(
@@ -361,7 +344,7 @@ impl Session {
         faces.sort();
         let triangles = self.scatter_triangles(sources, &faces)?;
         let area = triangles.last().unwrap().end;
-        let mut random = Random(request.seed);
+        let mut random = SplitMix64::at(request.seed, 0);
         let mut samples = Vec::with_capacity(request.count as usize);
         let mut placements = Vec::with_capacity(request.count as usize);
         for _ in 0..request.count {

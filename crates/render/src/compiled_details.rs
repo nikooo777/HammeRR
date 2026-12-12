@@ -32,6 +32,7 @@ pub const MAX_INDICES: usize = 786_432;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const FULL_BILLBOARD_TAG: f32 = -2.5;
 const VERTICAL_BILLBOARD_TAG: f32 = -3.5;
+const FAST_BILLBOARD_TAG: f32 = -4.5;
 const CARD_WIRE_EDGES: [(usize, usize); 4] = [(0, 1), (1, 2), (2, 3), (3, 0)];
 pub const BAKED_LIGHTING_RECEIVER: u32 = 2;
 pub const BAKED_RADIANCE_RECEIVER: u32 = 3;
@@ -971,13 +972,21 @@ pub(crate) struct FadePlacement {
 }
 
 impl FadePlacement {
-    fn new(prop: &DetailProp) -> Self {
+    fn new(prop: &DetailProp, billboards: &[Billboard]) -> Result<Self, String> {
         let fast_sprite = prop.uses_fast_sprite_path();
-        Self {
-            origin: Vec3::from_array(prop.origin),
+        let origin = if fast_sprite {
+            let [billboard] = billboards else {
+                return Err("Fast detail sprite needs one billboard for distance fading".into());
+            };
+            billboard.origin
+        } else {
+            prop.origin
+        };
+        Ok(Self {
+            origin: Vec3::from_array(origin),
             fast_sprite,
             scalar_sprite: prop.kind != 0 && !fast_sprite,
-        }
+        })
     }
 }
 
@@ -998,13 +1007,16 @@ struct FadedBatches {
 pub struct Billboard {
     pub origin: [f32; 3],
     pub offsets: [[f32; 2]; 4],
-    pub orientation: u8,
+    tag: f32,
 }
 
 impl Billboard {
     pub fn quad(self, eye: Vec3) -> [Vec3; 4] {
         let origin = Vec3::from_array(self.origin);
-        let [right, up] = model_facing::right_up(eye - origin, self.orientation == 2);
+        if self.tag == FAST_BILLBOARD_TAG && eye.truncate() == origin.truncate() {
+            return [origin; 4];
+        }
+        let [right, up] = model_facing::right_up(eye - origin, self.tag != FULL_BILLBOARD_TAG);
         self.offsets.map(|[x, y]| origin + right * x + up * y)
     }
 
@@ -1041,18 +1053,43 @@ impl Billboard {
         }
         let [left, top] = sprite.upper_left.map(|value| value * prop.scale);
         let [right, bottom] = sprite.lower_right.map(|value| value * prop.scale);
-        let offsets = [[left, top], [left, bottom], [right, bottom], [right, top]];
-        if offsets
-            .into_iter()
-            .flatten()
-            .any(|value| !value.is_finite())
+        let mut origin = prop.origin;
+        let (tag, offsets) = if prop.uses_fast_sprite_path() {
+            // CS:S finds the bottom centre at yaw 270 before turning the card to the viewer.
+            let (sin, cos) = 270.0_f32.to_radians().sin_cos();
+            let shift = (right - left) * 0.5 + left;
+            origin[0] += sin * shift;
+            origin[1] -= cos * shift;
+            origin[2] += bottom;
+            let half = (sprite.lower_right[0] - sprite.upper_left[0]) * prop.scale * 0.5;
+            let height = (sprite.upper_left[1] - sprite.lower_right[1]) * prop.scale;
+            (
+                FAST_BILLBOARD_TAG,
+                [[-half, height], [-half, 0.0], [half, 0.0], [half, height]],
+            )
+        } else {
+            let tag = if prop.orientation == 1 {
+                FULL_BILLBOARD_TAG
+            } else {
+                VERTICAL_BILLBOARD_TAG
+            };
+            (
+                tag,
+                [[left, top], [left, bottom], [right, bottom], [right, top]],
+            )
+        };
+        if !Vec3::from_array(origin).is_finite()
+            || offsets
+                .into_iter()
+                .flatten()
+                .any(|value| !value.is_finite())
         {
-            return Err("Compiled billboard offsets must be finite".into());
+            return Err("Compiled billboard origin and offsets must be finite".into());
         }
         Ok(Self {
-            origin: prop.origin,
+            origin,
             offsets,
-            orientation: prop.orientation,
+            tag,
         })
     }
 }
@@ -1267,6 +1304,7 @@ impl SceneMesh {
     pub fn add_compiled_detail_card(
         &mut self,
         material: usize,
+        ordinal: usize,
         prop: &DetailProp,
         sprite: DetailSprite,
     ) -> Result<(), String> {
@@ -1274,20 +1312,25 @@ impl SceneMesh {
         prop.scale = prop
             .native_sprite_scale()
             .map_err(|error| error.to_string())?;
+        let [mut left, top] = sprite.texture_upper_left;
+        let [mut right, bottom] = sprite.texture_lower_right;
+        // The client toggles on every BSP record, including models and shaped sprites.
+        if prop.kind == 1 && ordinal.is_multiple_of(2) {
+            std::mem::swap(&mut left, &mut right);
+        }
+        let uvs = [[left, top], [left, bottom], [right, bottom], [right, top]];
         if prop.kind == 1 && matches!(prop.orientation, 1 | 2) {
-            return self.add_compiled_detail_billboard(material, &prop, sprite);
+            return self.add_compiled_detail_billboard(
+                material,
+                Billboard::new(&prop, sprite)?,
+                uvs,
+            );
         }
         let quads = rest_quads(&prop, sprite)?;
         let vertices = quads.len() * 4;
         let indices = quads.len() * 12;
         self.check_compiled_detail_capacity(vertices, indices)?;
         let first_index = self.indices.len() as u32;
-        let uvs = [
-            sprite.texture_upper_left,
-            [sprite.texture_upper_left[0], sprite.texture_lower_right[1]],
-            sprite.texture_lower_right,
-            [sprite.texture_lower_right[0], sprite.texture_upper_left[1]],
-        ];
         for (branch, quad) in quads.into_iter().enumerate() {
             let first = self.vertices.len() as u32;
             let normal = (quad[1] - quad[0])
@@ -1298,8 +1341,6 @@ impl SceneMesh {
             for (index, point) in quad.into_iter().enumerate() {
                 let mut uv = uvs[index];
                 if prop.kind == 2 {
-                    let [left, right] =
-                        [sprite.texture_upper_left[0], sprite.texture_lower_right[0]];
                     let middle = (left + right) * 0.5;
                     uv[0] = if index < 2 {
                         middle
@@ -1347,34 +1388,19 @@ impl SceneMesh {
     fn add_compiled_detail_billboard(
         &mut self,
         material: usize,
-        prop: &DetailProp,
-        sprite: DetailSprite,
+        billboard: Billboard,
+        uvs: [[f32; 2]; 4],
     ) -> Result<(), String> {
-        let billboard = Billboard::new(prop, sprite)?;
         self.check_compiled_detail_capacity(4, 12)?;
         let first = self.vertices.len() as u32;
         let first_index = self.indices.len() as u32;
-        let uvs = [
-            sprite.texture_upper_left,
-            [sprite.texture_upper_left[0], sprite.texture_lower_right[1]],
-            sprite.texture_lower_right,
-            [sprite.texture_lower_right[0], sprite.texture_upper_left[1]],
-        ];
         for (offset, uv) in billboard.offsets.into_iter().zip(uvs) {
             self.vertices.push(Vertex {
-                position: prop.origin,
+                position: billboard.origin,
                 normal: [0.0, 0.0, 1.0],
                 uv,
                 color: [255, 255, 255, 0],
-                lightmap: [
-                    offset[0],
-                    offset[1],
-                    if prop.orientation == 1 {
-                        FULL_BILLBOARD_TAG
-                    } else {
-                        VERTICAL_BILLBOARD_TAG
-                    },
-                ],
+                lightmap: [offset[0], offset[1], billboard.tag],
                 smoothing: 0,
                 opacity: 1.0,
                 texture_flags: 0,
@@ -1392,14 +1418,9 @@ impl SceneMesh {
             rope: false,
             model_translucent: true,
         });
-        let radius = billboard
-            .offsets
-            .into_iter()
-            .map(|[x, y]| x.hypot(y))
-            .fold(0.0f32, f32::max);
-        let origin = Vec3::from_array(prop.origin);
-        self.mins = self.mins.min(origin - Vec3::splat(radius));
-        self.maxs = self.maxs.max(origin + Vec3::splat(radius));
+        let [mins, maxs] = billboard.bounds();
+        self.mins = self.mins.min(mins.as_vec3());
+        self.maxs = self.maxs.max(maxs.as_vec3());
         self.detail_billboards.push(billboard);
         Ok(())
     }
@@ -1671,10 +1692,11 @@ impl SceneMesh {
                         index_count: 0,
                         ..*batch
                     });
-                    let ordinal = self.detail_parts[part_index].ordinal;
-                    faded
-                        .placements
-                        .push(FadePlacement::new(&records.props[ordinal]));
+                    let part = &self.detail_parts[part_index];
+                    faded.placements.push(FadePlacement::new(
+                        &records.props[part.ordinal],
+                        &self.detail_billboards[part.billboards.clone()],
+                    )?);
                     previous_part = Some(part_index);
                 }
                 faded.indices.extend_from_slice(triangle);

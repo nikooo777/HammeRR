@@ -29,6 +29,11 @@ Orientation 0 is fixed; 1 is a full billboard; 2 remains vertical.
 Cross and tri shapes require orientation 0. Cross requires zero angle and size.
 Use **Baked lighting tint · linear RGB** for supported lighting attenuation.
 
+For a wide atlas, set `tex_total_size` to its width. Keep the rectangle
+inside the texture. For example, use `tex_ul` of `0 0`, `tex_size` of
+`512 256` and `tex_total_size` of `512` for a complete 512×256 image.
+CS:S scales the vertical coordinates when it loads the map.
+
 ## Limits
 
 Atlas textures must meet the [native texture limits](textures.md#native-texture-files).

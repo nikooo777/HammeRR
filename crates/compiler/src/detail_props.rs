@@ -171,7 +171,7 @@ struct Builder<'a> {
     models: BTreeMap<String, (u16, assets::ModelBounds)>,
     sprites: BTreeMap<[u32; 8], u16>,
     sprite_material: String,
-    sprite_atlas_checked: bool,
+    sprite_atlas_size: Option<[u32; 2]>,
     validator: assets::ModelValidator<'a>,
     work: usize,
 }
@@ -203,7 +203,7 @@ impl<'a> Builder<'a> {
                 vmf.world.properties.get("detailmaterial"),
             )
             .to_owned(),
-            sprite_atlas_checked: false,
+            sprite_atlas_size: None,
             validator: assets::ModelValidator::new(sources),
             work: 0,
         })
@@ -270,11 +270,6 @@ impl<'a> Builder<'a> {
         control: &Control,
     ) -> Result<(), String> {
         sprites::check_prop_bounds(sprite, &prop)?;
-        if !self.sprite_atlas_checked {
-            self.validator
-                .sprite_atlas(self.fs, &self.sprite_material, control)?;
-            self.sprite_atlas_checked = true;
-        }
         let key = sprites::key(sprite);
         let index = if let Some(&index) = self.sprites.get(&key) {
             index
@@ -282,6 +277,17 @@ impl<'a> Builder<'a> {
             if self.sprites.len() >= sprites::MAX_SPRITES {
                 return Err("Detail sprite dictionary exceeds its 4096-entry build budget".into());
             }
+            let size = match self.sprite_atlas_size {
+                Some(size) => size,
+                None => *self.sprite_atlas_size.insert(self.validator.sprite_atlas(
+                    self.fs,
+                    &self.sprite_material,
+                    control,
+                )?),
+            };
+            sprite
+                .for_atlas(size)
+                .map_err(|error| format!("{}: {error}", self.sprite_material))?;
             let index = self.props.sprites.len() as u16;
             self.sprites.insert(key, index);
             self.props.sprites.push(sprite);

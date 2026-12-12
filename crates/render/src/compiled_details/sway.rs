@@ -131,6 +131,7 @@ pub struct SwaySettings {
     pub time: f32,
     pub amplitude: f32,
     pub shape_direction_degrees: Option<f32>,
+    pub shape_direction_seed: Option<u32>,
     pub shape_avoidance: Option<ShapeAvoidance>,
 }
 
@@ -182,17 +183,23 @@ impl SwaySettings {
                 return Err("Shape avoidance requires at least one compiled cross or tri".into());
             }
         }
-        if self.amplitude > 0.0
-            && self.shape_direction_degrees.is_none()
-            && records
-                .props
-                .iter()
-                .any(|prop| matches!(prop.kind, 2 | 3) && prop.sway != 0)
-        {
-            return Err(
-                "Detail sway needs an explicit shape direction for a cross or tri with stored sway"
-                    .into(),
-            );
+        let swaying_shapes = records
+            .props
+            .iter()
+            .any(|prop| matches!(prop.kind, 2 | 3) && prop.sway != 0);
+        match (self.shape_direction_degrees, self.shape_direction_seed) {
+            (Some(_), Some(_)) => {
+                return Err("Choose either a fixed shape direction or a per-shape seed".into());
+            }
+            (_, Some(_)) if !swaying_shapes => {
+                return Err("Per-shape sway needs a compiled cross or tri with stored sway".into());
+            }
+            (None, None) if self.amplitude > 0.0 && swaying_shapes => {
+                return Err(
+                    "Enter a fixed angle or a per-shape seed for swaying crosses and tris".into(),
+                );
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -207,11 +214,16 @@ impl SwaySettings {
             .sprites
             .get(usize::from(prop.model))
             .ok_or("Detail sway sprite is unavailable")?;
-        self.pose(*prop, *sprite)
+        self.pose(*prop, *sprite, ordinal)
             .map_err(|error| format!("Detail record {ordinal}: {error}"))
     }
 
-    fn pose(self, mut prop: DetailProp, sprite: DetailSprite) -> Result<CardPose, String> {
+    fn pose(
+        self,
+        mut prop: DetailProp,
+        sprite: DetailSprite,
+        ordinal: usize,
+    ) -> Result<CardPose, String> {
         prop.scale = prop
             .native_sprite_scale()
             .map_err(|error| error.to_string())?;
@@ -236,9 +248,14 @@ impl SwaySettings {
                 }
             });
             let sway = if amplitude > 0.0 {
-                let direction = self.shape_direction_degrees.ok_or(
-                    "Detail sway needs an explicit shape direction for a cross or tri with stored sway",
-                )?;
+                let direction = match self.shape_direction_seed {
+                    Some(seed) => map_core::sampling::SplitMix64::at(u64::from(seed), ordinal)
+                        .range([0.0, f64::from(Self::MAX_SHAPE_DIRECTION_DEGREES)])
+                        as f32,
+                    None => self
+                        .shape_direction_degrees
+                        .ok_or("Missing shape sway direction")?,
+                };
                 let (sin, cos) = direction.to_radians().sin_cos();
                 Some(Vec3::new(cos, sin, 0.0) * amplitude)
             } else {

@@ -17,7 +17,11 @@ brushes, terrain and static props. Channel and style controls remain separate.
 
 ![Final compiled cards and shapes in the editor](images/compiled-details.png)
 
-Full and vertical cards and models face the current camera. **Prepare details** and **Clear details** reset lighting to **Editor shading**.
+Full and vertical cards and models face the camera. Plain cards mirror
+horizontally on even BSP record numbers, starting at 0. Fast vertical cards
+turn about the bottom centre. They have no visible width directly above or below.
+
+**Prepare details** and **Clear details** reset lighting to **Editor shading**.
 
 ![Stored base colors on final model, card, cross and tri placements](images/compiled-detail-colors.png)
 
@@ -78,13 +82,16 @@ one shared base retain that base for both channels.
    fade width and the 1,200-unit cutoff.
 3. Enter **Sway time (s)** from 0 to 60 and **Amplitude (units)** from 0 to 32.
    A value of 0 for amplitude restores the rest shape.
-4. For swaying crosses and tris, enter **Shape direction (°)** from 0 to 180.
-   A value of 0 points along +X and 90 points along +Y.
+4. For swaying crosses and tris, select **Shape direction**.
+   - **Fixed** uses one **Angle (°)** from 0 to 180. Use 0 for +X or 90 for +Y.
+   - **Per shape** uses a **Seed** from 0 to 4294967295. Use the same seed
+     to repeat the directions for this build.
 5. Click **Apply appearance**.
 
-Sway affects the upper edges of cards with stored sway. The preview uses the
-chosen direction for crosses and tris. CS:S assigns each shape a random
-direction. For a fade that starts at zero, scalar cards, crosses and tris
+Sway moves the top edges of cards with stored sway. The seed affects only
+the preview. CS:S chooses new directions when it loads the map.
+
+For a fade that starts at zero, scalar cards, crosses and tris
 stay fully opaque until the cutoff. Models and fast vertical cards still fade.
 
 ## Preview shape avoidance
@@ -122,8 +129,7 @@ Draw updates are evenly spaced along the path. They do not measure game time.
   Use a 1/32-unit origin grid for spotlights. The inner angle must be from
   0° to the outer angle. The outer angle must be at most 180° and stay
   positive at network precision. Conflicting pitch settings stop the preview.
-  Live gameplay light changes, player-driven motion, random card mirroring
-  and native exposure adaptation are unavailable.
+  Live light changes, player motion and automatic game exposure are unavailable.
 - **Shape avoidance** uses one synthetic player and requires x86-64 for
   force at or above 0.1. Radius is 1–1,024 units. Force and recovery are 0–32.
 - A changed model still in use requires **Reload models**, another build and preparation.

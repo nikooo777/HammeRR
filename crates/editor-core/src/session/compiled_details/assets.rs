@@ -370,16 +370,23 @@ impl Session {
             });
             instances.push(instance);
         }
-        if records.props.iter().any(|prop| prop.kind != 0) {
+        let card_atlas = if records.props.iter().any(|prop| prop.kind != 0) {
             if !materials.contains_key(atlas) && materials.len() >= MAX_MATERIALS {
                 return Err("Compiled details exceed 128 materials".into());
             }
             let (id, support) =
                 self.prepare_detail_material(atlas, &sources, control, Receiver::Card)?;
             native_modulation = native_modulation.and(support);
-            charge_texture(self.materials.get(id), &mut textures, &mut texture_bytes)?;
-            materials.insert(atlas.to_owned(), id);
-        }
+            let info = self.materials.get(id);
+            charge_texture(info, &mut textures, &mut texture_bytes)?;
+            let base = info
+                .base
+                .as_ref()
+                .ok_or("Detail atlas texture is unavailable")?;
+            Some((id, [base.width, base.height]))
+        } else {
+            None
+        };
         let mut mesh =
             render::compiled_details::model_scene(&self.game, &mut self.materials, &instances);
         mesh.check_compiled_detail_capacity(0, 0)?;
@@ -414,12 +421,12 @@ impl Session {
             let first_vertex = mesh.vertices.len();
             let first_wire = mesh.wire_lines.len();
             let first_billboard = mesh.detail_billboards.len();
-            mesh.add_compiled_detail_card(
-                materials[atlas],
-                prop,
-                records.sprites[usize::from(prop.model)],
-            )
-            .map_err(|error| format!("Detail record {ordinal}: {error}"))?;
+            let (material, size) = card_atlas.ok_or("Detail card requires a prepared atlas")?;
+            let sprite = records.sprites[usize::from(prop.model)]
+                .for_atlas(size)
+                .map_err(|error| format!("Detail record {ordinal}: {error}"))?;
+            mesh.add_compiled_detail_card(material, ordinal, prop, sprite)
+                .map_err(|error| format!("Detail record {ordinal}: {error}"))?;
             let bounds = if mesh.detail_billboards.len() != first_billboard {
                 mesh.detail_billboards[first_billboard].bounds()
             } else {

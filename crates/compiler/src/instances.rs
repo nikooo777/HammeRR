@@ -760,7 +760,7 @@ impl StaticPropPose {
     ) -> Result<(), String> {
         let angles = self.angles.map(f64::to_radians);
         let rotation = glam::DQuat::from_euler(glam::EulerRot::ZYX, angles.y, angles.x, angles.z);
-        crate::static_props::bounds(header, self.origin, rotation).map(|_| ())
+        crate::static_props::validate_bounds(header, self.origin, rotation)
     }
 }
 

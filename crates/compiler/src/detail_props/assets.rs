@@ -208,7 +208,7 @@ impl ModelBounds {
                 .map(|_| ())
                 .map_err(|error| error.to_string());
         }
-        static_props::bounds(self.header, origin, rotation)?;
+        static_props::validate_bounds(self.header, origin, rotation)?;
         for corner in 0..8 {
             let local = DVec3::from_array(std::array::from_fn(|axis| {
                 f64::from(self.mesh[usize::from(corner & (1 << axis) != 0)][axis])

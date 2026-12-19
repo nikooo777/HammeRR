@@ -122,6 +122,11 @@ struct Mesh {
     lod_counts: [usize; MAX_LODS],
 }
 
+struct MeshLayout {
+    meshes: Vec<Vec<Vec<Mesh>>>,
+    body_groups: Vec<BodyGroup>,
+}
+
 struct Parsed {
     model: Model,
     hardware: Option<HardwareLayout>,
@@ -222,150 +227,11 @@ impl Model {
         let skinning =
             (!header.is_static_prop()).then(|| reference.as_ref().unwrap().skinning.as_slice());
         let vertex_data = vvd::parse(vvd, header.checksum, skinning, budget, preview_tangents)?;
+        let MeshLayout {
+            meshes,
+            mut body_groups,
+        } = Self::mesh_layout(&reader, &vertex_data, skin_refs, budget.enabled(), budget)?;
         let vertices = vertex_data.vertices;
-        let bodies = reader.table(0, 232, 236, 16, MAX_BODY_PARTS)?;
-        budget.array::<Vec<Vec<Mesh>>>(bodies.len)?;
-        budget.array::<BodyGroup>(bodies.len)?;
-        budget.array::<u8>(bodies.len * reader::MAX_STRING_BYTES)?;
-        let mut meshes = Vec::with_capacity(bodies.len);
-        let mut body_groups = Vec::with_capacity(bodies.len);
-        let mut total_meshes = 0;
-        let mut total_models = 0;
-        let mut model_vertices = [0usize; MAX_LODS];
-        for index in 0..bodies.len {
-            budget.checkpoint(index)?;
-            let base = bodies.at(index)?;
-            let models = reader.table(base, 4, 12, 148, MAX_MODELS)?;
-            total_models += models.len;
-            if models.len == 0 || total_models > MAX_MODELS {
-                return Err(invalid("MDL body variants exceed their resource limit"));
-            }
-            budget.array::<BodyVariant>(models.len)?;
-            budget.array::<Vec<Mesh>>(models.len)?;
-            budget.array::<u8>(models.len * 64)?;
-            let value_base = reader.count(base + 8, i32::MAX as usize)? as u32;
-            if models.len > 1 && value_base == 0 {
-                return Err(invalid("MDL bodygroup base must be positive"));
-            }
-            let mut variants = Vec::with_capacity(models.len);
-            let mut body_meshes = Vec::with_capacity(models.len);
-            for variant in 0..models.len {
-                let model = models.at(variant)?;
-                let bytes = reader.bytes(model, 64)?;
-                let name = std::str::from_utf8(
-                    &bytes[..bytes
-                        .iter()
-                        .position(|&value| value == 0)
-                        .unwrap_or(bytes.len())],
-                )
-                .map_err(|_| invalid("MDL body variant names must be UTF-8"))?
-                .to_owned();
-                let count = reader.count(model + 80, MAX_VERTICES)?;
-                let byte_offset = reader.count(model + 84, MAX_VERTICES * 48)?;
-                if !byte_offset.is_multiple_of(48) {
-                    return Err(invalid("MDL model vertex offset is not aligned"));
-                }
-                let first = byte_offset / 48;
-                if first + count > vertices.len() {
-                    return Err(invalid("MDL model vertices exceed fixed-up VVD data"));
-                }
-                if budget.enabled() && first != model_vertices[0] {
-                    return Err(invalid(
-                        "MDL model vertex offset differs from root-LOD-0 mesh order",
-                    ));
-                }
-                if budget.enabled()
-                    && (reader.int(model + 64)? != 0 || reader.int(model + 100)? != 0)
-                {
-                    return Err(invalid(
-                        "model hardware layout does not support specialized model types or eyes",
-                    ));
-                }
-                let parts = reader.table(model, 72, 76, 116, MAX_MESHES)?;
-                total_meshes += parts.len;
-                if total_meshes > MAX_MESHES {
-                    return Err(invalid("MDL mesh count exceeds its resource limit"));
-                }
-                budget.array::<Mesh>(parts.len)?;
-                let mut model_meshes = Vec::with_capacity(parts.len);
-                let mut mesh_vertices = [0usize; MAX_LODS];
-                for part in 0..parts.len {
-                    let mesh = parts.at(part)?;
-                    let material = reader.count(mesh, MAX_MATERIALS)?;
-                    if material >= skin_refs {
-                        return Err(invalid("MDL mesh material is outside the skin table"));
-                    }
-                    let offset = reader.count(mesh + 12, count)?;
-                    let size = reader.count(mesh + 8, count)?;
-                    if offset + size > count {
-                        return Err(invalid("MDL mesh vertex range exceeds its model"));
-                    }
-                    let mut lod_counts = [0usize; MAX_LODS];
-                    if budget.enabled() {
-                        if reader.count(mesh + 32, MAX_MESHES)? != total_meshes - parts.len + part {
-                            return Err(invalid(
-                                "MDL mesh IDs differ from native hardware mesh order",
-                            ));
-                        }
-                        if reader.int(mesh + 16)? != 0 || reader.int(mesh + 24)? != 0 {
-                            return Err(invalid(
-                                "model hardware layout does not support flexes or specialized materials",
-                            ));
-                        }
-                        if offset != mesh_vertices[0] {
-                            return Err(invalid(
-                                "MDL mesh vertex offset differs from root-LOD-0 mesh order",
-                            ));
-                        }
-                        let mut previous = size;
-                        for (lod, count) in lod_counts[..vertex_data.lods].iter_mut().enumerate() {
-                            let value = reader.count(mesh + 52 + lod * 4, size)?;
-                            if value > previous || (lod == 0 && value != size) {
-                                return Err(invalid(
-                                    "MDL mesh LOD vertex counts do not match its root vertices",
-                                ));
-                            }
-                            *count = value;
-                            mesh_vertices[lod] = mesh_vertices[lod]
-                                .checked_add(value)
-                                .ok_or_else(|| invalid("MDL mesh LOD vertex count overflow"))?;
-                            previous = value;
-                        }
-                    }
-                    model_meshes.push(Mesh {
-                        material,
-                        first: first + offset,
-                        count: size,
-                        lod_counts,
-                    });
-                }
-                if budget.enabled() {
-                    if mesh_vertices[0] != count {
-                        return Err(invalid("MDL root mesh vertices do not cover their model"));
-                    }
-                    for (total, value) in model_vertices.iter_mut().zip(mesh_vertices) {
-                        *total = total
-                            .checked_add(value)
-                            .ok_or_else(|| invalid("MDL model LOD vertex count overflow"))?;
-                    }
-                }
-                body_meshes.push(model_meshes);
-                variants.push(BodyVariant {
-                    name,
-                    parts: 0..0,
-                    bounds: None,
-                });
-            }
-            meshes.push(body_meshes);
-            body_groups.push(BodyGroup {
-                name: reader.string(reader.relative(base, 0)?)?,
-                base: value_base,
-                variants,
-            });
-        }
-        if budget.enabled() && model_vertices != vertex_data.counts {
-            return Err(invalid("MDL mesh LOD vertex totals do not match VVD"));
-        }
         let root_lod = if budget.enabled() {
             usize::from(reader.byte(377)?)
         } else {
@@ -420,7 +286,7 @@ impl Model {
             material_directories,
             skins,
             bounds: [mins, maxs],
-            body_parts: bodies.len,
+            body_parts: body_groups.len(),
             reference_bones: skinning.map_or(0, <[_]>::len),
             body_groups,
             attachments,
@@ -431,6 +297,200 @@ impl Model {
             hardware: geometry.hardware,
             tangents: vertex_data.tangents,
         })
+    }
+
+    fn mesh_layout(
+        reader: &reader::Reader<'_>,
+        vertex_data: &vvd::Vertices,
+        skin_refs: usize,
+        hardware_order: bool,
+        budget: &mut hardware::Budget<'_>,
+    ) -> io::Result<MeshLayout> {
+        let bodies = reader.table(0, 232, 236, 16, MAX_BODY_PARTS)?;
+        budget.array::<Vec<Vec<Mesh>>>(bodies.len)?;
+        budget.array::<BodyGroup>(bodies.len)?;
+        budget.array::<u8>(bodies.len * reader::MAX_STRING_BYTES)?;
+        let mut meshes = Vec::with_capacity(bodies.len);
+        let mut body_groups = Vec::with_capacity(bodies.len);
+        let mut total_meshes = 0;
+        let mut total_models = 0;
+        let mut model_vertices = [0usize; MAX_LODS];
+        for index in 0..bodies.len {
+            budget.checkpoint(index)?;
+            let base = bodies.at(index)?;
+            let models = reader.table(base, 4, 12, 148, MAX_MODELS)?;
+            total_models += models.len;
+            if models.len == 0 || total_models > MAX_MODELS {
+                return Err(invalid("MDL body variants exceed their resource limit"));
+            }
+            budget.array::<BodyVariant>(models.len)?;
+            budget.array::<Vec<Mesh>>(models.len)?;
+            budget.array::<u8>(models.len * 64)?;
+            let value_base = reader.count(base + 8, i32::MAX as usize)? as u32;
+            if models.len > 1 && value_base == 0 {
+                return Err(invalid("MDL bodygroup base must be positive"));
+            }
+            let mut variants = Vec::with_capacity(models.len);
+            let mut body_meshes = Vec::with_capacity(models.len);
+            for variant in 0..models.len {
+                let model = models.at(variant)?;
+                let bytes = reader.bytes(model, 64)?;
+                let name = std::str::from_utf8(
+                    &bytes[..bytes
+                        .iter()
+                        .position(|&value| value == 0)
+                        .unwrap_or(bytes.len())],
+                )
+                .map_err(|_| invalid("MDL body variant names must be UTF-8"))?
+                .to_owned();
+                let count = reader.count(model + 80, MAX_VERTICES)?;
+                let byte_offset = reader.count(model + 84, MAX_VERTICES * 48)?;
+                if !byte_offset.is_multiple_of(48) {
+                    return Err(invalid("MDL model vertex offset is not aligned"));
+                }
+                let first = byte_offset / 48;
+                if first + count > vertex_data.vertices.len() {
+                    return Err(invalid("MDL model vertices exceed fixed-up VVD data"));
+                }
+                if budget.enabled() && first != model_vertices[0] {
+                    return Err(invalid(
+                        "MDL model vertex offset differs from root-LOD-0 mesh order",
+                    ));
+                }
+                if hardware_order && (reader.int(model + 64)? != 0 || reader.int(model + 100)? != 0)
+                {
+                    return Err(invalid(
+                        "model hardware layout does not support specialized model types or eyes",
+                    ));
+                }
+                let parts = reader.table(model, 72, 76, 116, MAX_MESHES)?;
+                total_meshes += parts.len;
+                if total_meshes > MAX_MESHES {
+                    return Err(invalid("MDL mesh count exceeds its resource limit"));
+                }
+                budget.array::<Mesh>(parts.len)?;
+                let mut model_meshes = Vec::with_capacity(parts.len);
+                let mut mesh_vertices = [0usize; MAX_LODS];
+                for part in 0..parts.len {
+                    let mesh = parts.at(part)?;
+                    let material = reader.count(mesh, MAX_MATERIALS)?;
+                    if material >= skin_refs {
+                        return Err(invalid("MDL mesh material is outside the skin table"));
+                    }
+                    let offset = reader.count(mesh + 12, count)?;
+                    let size = reader.count(mesh + 8, count)?;
+                    if offset + size > count {
+                        return Err(invalid("MDL mesh vertex range exceeds its model"));
+                    }
+                    let mut lod_counts = [0usize; MAX_LODS];
+                    if hardware_order {
+                        if reader.count(mesh + 32, MAX_MESHES)? != total_meshes - parts.len + part {
+                            return Err(invalid(
+                                "MDL mesh IDs differ from native hardware mesh order",
+                            ));
+                        }
+                        if reader.int(mesh + 16)? != 0 || reader.int(mesh + 24)? != 0 {
+                            return Err(invalid(
+                                "model hardware layout does not support flexes or specialized materials",
+                            ));
+                        }
+                    }
+                    if budget.enabled() {
+                        if offset != mesh_vertices[0] {
+                            return Err(invalid(
+                                "MDL mesh vertex offset differs from root-LOD-0 mesh order",
+                            ));
+                        }
+                        let mut previous = size;
+                        for (lod, count) in lod_counts[..vertex_data.lods].iter_mut().enumerate() {
+                            let value = reader.count(mesh + 52 + lod * 4, size)?;
+                            if value > previous || (lod == 0 && value != size) {
+                                return Err(invalid(
+                                    "MDL mesh LOD vertex counts do not match its root vertices",
+                                ));
+                            }
+                            *count = value;
+                            mesh_vertices[lod] = mesh_vertices[lod]
+                                .checked_add(value)
+                                .ok_or_else(|| invalid("MDL mesh LOD vertex count overflow"))?;
+                            previous = value;
+                        }
+                    }
+                    model_meshes.push(Mesh {
+                        material,
+                        first: first + offset,
+                        count: size,
+                        lod_counts,
+                    });
+                }
+                if budget.enabled() {
+                    if mesh_vertices[0] != count {
+                        return Err(invalid("MDL root mesh vertices do not cover their model"));
+                    }
+                    for (total, value) in model_vertices.iter_mut().zip(mesh_vertices) {
+                        *total = total
+                            .checked_add(value)
+                            .ok_or_else(|| invalid("MDL model LOD vertex count overflow"))?;
+                    }
+                }
+                body_meshes.push(model_meshes);
+                variants.push(BodyVariant {
+                    name,
+                    parts: 0..0,
+                    bounds: None,
+                });
+            }
+            meshes.push(body_meshes);
+            body_groups.push(BodyGroup {
+                name: reader.string(reader.relative(base, 0)?)?,
+                base: value_base,
+                variants,
+            });
+        }
+        if budget.enabled() && model_vertices != vertex_data.counts {
+            return Err(invalid("MDL mesh LOD vertex totals do not match VVD"));
+        }
+        Ok(MeshLayout {
+            meshes,
+            body_groups,
+        })
+    }
+
+    pub fn static_mesh_points(
+        mdl: &[u8],
+        vvd: &[u8],
+        control: &mut dyn FnMut() -> io::Result<()>,
+    ) -> io::Result<(ModelHeader, Vec<Box<[glam::DVec3]>>)> {
+        let header = ModelHeader::parse(mdl)?;
+        if !header.is_static_prop() {
+            return Err(invalid("Static mesh points require a $staticprop MDL"));
+        }
+        let reader = reader::Reader::new(mdl, 248)?;
+        let skin_refs = reader.count(220, MAX_MATERIALS)?;
+        let mut check = |_: HardwareCharge| control();
+        let mut budget = hardware::Budget::hardware(HardwareLimits::default(), &mut check)?;
+        let data = vvd::parse(vvd, header.checksum, None, &mut budget, false)?;
+        let layout = Self::mesh_layout(&reader, &data, skin_refs, false, &mut budget)?;
+        let mut result = Vec::new();
+        for mesh in layout.meshes.into_iter().flatten().flatten() {
+            if mesh.count == 0 {
+                continue;
+            }
+            budget.array::<glam::DVec3>(mesh.count)?;
+            let mut points = Vec::with_capacity(mesh.count);
+            for (index, vertex) in data.vertices[mesh.first..mesh.first + mesh.count]
+                .iter()
+                .enumerate()
+            {
+                budget.checkpoint(index)?;
+                points.push(glam::DVec3::from_array(vertex.position.map(f64::from)));
+            }
+            result.push(points.into_boxed_slice());
+        }
+        if result.is_empty() {
+            return Err(invalid("Static model has no mesh vertices"));
+        }
+        Ok((header, result))
     }
 
     pub fn parts_for_body(&self, body: u32) -> impl Iterator<Item = &Part> {

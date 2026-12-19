@@ -2946,6 +2946,10 @@ selection, history and drafts. Stale output, invalid geometry and active viewpor
 work refuse atomically.
 Several authored contributors do not prevent valid native face framing.
 
+For static props, `compile_map` checks the MDL and matching VVD even in
+Fullbright. Each open leaf that touches one or more transformed mesh hulls
+counts once per prop in `stats.static_prop_leaf_refs`.
+
 Use `set_compiled_prop_leaf_bounds` with `build_token` and native `prop` to show
 its complete native leaf membership bounds. Call `get_compiled_prop_leaf_bounds`
 to read exact ordinals, bounds and displayed state. Omit both arguments to clear.

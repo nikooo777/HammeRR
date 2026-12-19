@@ -27,6 +27,7 @@ struct ModelAsset {
     index: u16,
     header: ModelHeader,
     collision: Option<bool>,
+    meshes: Vec<leaf_box::Mesh>,
 }
 
 fn number(entity: &Entity, key: &str, default: f32) -> Result<f32, String> {
@@ -108,17 +109,15 @@ pub(crate) fn angles(entity: &Entity) -> Result<DVec3, String> {
     Ok(value.map(|angle| angle % 360.0))
 }
 
-pub(crate) fn bounds(
+pub(crate) fn validate_bounds(
     header: ModelHeader,
     origin: DVec3,
     rotation: DQuat,
-) -> Result<(DVec3, DVec3), String> {
+) -> Result<(), String> {
     let mins = DVec3::from_array(header.render_mins.map(f64::from))
         .min(DVec3::from_array(header.hull_mins.map(f64::from)));
     let maxs = DVec3::from_array(header.render_maxs.map(f64::from))
         .max(DVec3::from_array(header.hull_maxs.map(f64::from)));
-    let mut low = DVec3::splat(f64::INFINITY);
-    let mut high = DVec3::splat(f64::NEG_INFINITY);
     for corner in 0..8 {
         let local = DVec3::from_array(std::array::from_fn(|axis| {
             if corner & (1 << axis) == 0 {
@@ -133,13 +132,8 @@ pub(crate) fn bounds(
                 "transformed model bounds must fit ±{MAX_COMPILE_COORD} units"
             ));
         }
-        low = low.min(point);
-        high = high.max(point);
     }
-    Ok((
-        low - DVec3::splat(LEAF_BIAS),
-        high + DVec3::splat(LEAF_BIAS),
-    ))
+    Ok(())
 }
 
 struct Space {
@@ -162,57 +156,6 @@ impl Space {
             work: 0,
             clipped_points: 0,
         })
-    }
-
-    fn intersect(&mut self, bounds: (DVec3, DVec3), control: &Control) -> Result<Vec<u16>, String> {
-        let center = (bounds.0 + bounds.1) * 0.5;
-        let radius = (bounds.1 - bounds.0) * 0.5;
-        let mut pending = vec![self.head];
-        let mut leaves = Vec::new();
-        while let Some(index) = pending.pop() {
-            control.checkpoint()?;
-            self.work += 1;
-            if self.work > MAX_LEAF_WORK {
-                return Err("Static-prop leaf membership exceeded its work budget".into());
-            }
-            if index < 0 {
-                let index = (-i64::from(index) - 1) as usize;
-                let leaf = self
-                    .leaves
-                    .get(index)
-                    .ok_or("invalid static-prop leaf reference")?;
-                if leaf.contents & contents::SOLID == 0 {
-                    leaves.push(
-                        u16::try_from(index)
-                            .map_err(|_| "Static-prop leaf index exceeds the native limit")?,
-                    );
-                }
-                continue;
-            }
-            let node = self
-                .nodes
-                .get(index as usize)
-                .ok_or("invalid static-prop node reference")?;
-            let plane = self
-                .planes
-                .get(node.plane as usize)
-                .ok_or("invalid static-prop plane reference")?;
-            let normal = DVec3::from_array(plane.normal.map(f64::from));
-            let distance = normal.dot(center) - f64::from(plane.dist);
-            let extent = normal.abs().dot(radius);
-            if distance + extent >= 0.0 {
-                pending.push(node.children[0]);
-            }
-            if distance - extent <= 0.0 {
-                pending.push(node.children[1]);
-            }
-        }
-        leaves.sort_unstable();
-        leaves.dedup();
-        if leaves.is_empty() {
-            return Err("model bounds do not touch any open world leaves".into());
-        }
-        Ok(leaves)
     }
 }
 
@@ -363,26 +306,33 @@ pub(crate) fn bake(
                 let maximum = maximum_asset_bytes
                     .unwrap_or(source_formats::mdl::MAX_MODEL_BYTES)
                     .min(source_formats::mdl::MAX_MODEL_BYTES);
-                let maximum = match source_reads.as_deref() {
-                    Some(reads) => reads
-                        .read_limit(&path, maximum)
-                        .map_err(|error| error.to_string())?,
-                    None => maximum,
+                let mut read = |path: &str| {
+                    let limit = match source_reads.as_deref() {
+                        Some(reads) => {
+                            reads.read_limit(path, maximum).map_err(|e| e.to_string())?
+                        }
+                        None => maximum,
+                    };
+                    let data = source_owner
+                        .read_asset(fs, path, limit)
+                        .map_err(|e| format!("{path}: {e}"))?;
+                    if let Some(reads) = &mut source_reads {
+                        reads
+                            .record(path, data.as_ref().map(|asset| asset.bytes()))
+                            .map_err(|e| e.to_string())?;
+                    }
+                    data.ok_or_else(|| format!("Static-prop asset {path} was not found"))
                 };
-                let data = source_owner
-                    .read_asset(fs, &path, maximum)
-                    .map_err(|e| e.to_string())?;
-                if let Some(reads) = &mut source_reads {
-                    reads
-                        .record(&path, data.as_ref().map(|asset| asset.bytes()))
-                        .map_err(|error| error.to_string())?;
-                }
-                let data = data.ok_or_else(|| format!("model {path} was not found"))?;
-                let header =
-                    ModelHeader::parse(data.bytes()).map_err(|e| format!("{path}: {e}"))?;
-                if !header.is_static_prop() {
-                    return Err(format!("{path} was not built with $staticprop"));
-                }
+                let data = read(&path)?;
+                let vvd_path = format!("{}.vvd", &path[..path.len() - 4]);
+                let vvd = read(&vvd_path)?;
+                let (header, points) = source_formats::model::Model::static_mesh_points(
+                    data.bytes(),
+                    vvd.bytes(),
+                    &mut || control.checkpoint().map_err(std::io::Error::other),
+                )
+                .map_err(|e| format!("{path} and {vvd_path}: {e}"))?;
+                let meshes = space.meshes(points, control)?;
                 let index = props.models.len() as u16;
                 props.models.push(name);
                 models.insert(
@@ -390,6 +340,7 @@ pub(crate) fn bake(
                     ModelAsset {
                         index,
                         header,
+                        meshes,
                         collision: None,
                     },
                 );
@@ -448,12 +399,12 @@ pub(crate) fn bake(
                 }
             }
             let transform = prop.transform().map_err(|error| error.to_string())?;
-            let leaves = space.prop_leaves(
+            validate_bounds(
                 asset.header,
                 transform.translation,
                 DQuat::from_mat3(&transform.matrix3),
-                control,
             )?;
+            let leaves = space.prop_leaves(&asset.meshes, transform, control)?;
             if props.leaves.len() + leaves.len() > bsp::MAX_STATIC_PROP_LEAVES {
                 return Err("Static-prop leaf table exceeds the native limit".into());
             }
@@ -480,9 +431,6 @@ pub(crate) fn bake(
     let source_guard = source_owner
         .source_guard(fs, control)
         .map_err(|error| error.to_string())?;
-    if !props.props.is_empty() {
-        report.diagnostics.push(Diagnostic::warning("Static props use model assets and conservative header-box leaf membership, with rotated boxes clipped through world leaves; exact model-hull leaf clipping is unfinished", None, None));
-    }
     bsp.set_static_props(&props).map_err(|e| e.to_string())?;
     Ok(Stats {
         props: props.props.len(),

@@ -18,6 +18,12 @@ Use **Not Solid**, **Use Bounding Box** or **Use VPhysics** under **Collisions**
 VPhysics needs compatible model collision data from a matching `.phy` file.
 The **Physics bodies** setting controls compiled brush and terrain bodies separately.
 
+For visibility, the compiler reads the model's `.mdl` and matching `.vvd`.
+It includes each open leaf that touches the convex hull of any mesh in the
+placed model. Gaps between separate meshes can stay empty. A hollow or curved
+mesh can still include empty space inside its hull. Collision settings do
+not change this calculation.
+
 ## Cast exact emission shadows
 
 Use supported opaque, cutout or translucent prop triangles to attenuate [material emission](material-emission.md#exact-brush-shadows).
@@ -151,7 +157,7 @@ Inspect **Instance contents…** before building. Child source files must remain
 
 - Models must be built as static props, with supported companion files and body 0.
 - Static props retain unit scale, white tint and normal render-mode restrictions.
-- Leaf membership uses conservative rotated header bounds, not exact model hulls.
+- At least one mesh hull must touch an open world leaf.
 - Packing does not change vertex lighting or shadow settings.
 - Packed chains must end at `VertexLitGeneric` with one canonical `$basetexture`. Opaque terminals can add valid `$reflectivity`; strict cutouts can add only `$alphatest 1`.
 - Other packing terminal parameters, authored alpha references for packing and proxies remain unsupported.

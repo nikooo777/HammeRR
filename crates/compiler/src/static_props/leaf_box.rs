@@ -13,30 +13,17 @@ const BOX_FACES: [[usize; 4]; 6] = [
     [2, 3, 7, 6],
 ];
 
-#[derive(Clone, Copy)]
-struct Limits {
-    work: usize,
-    points: usize,
-    fragment_points: usize,
-    fragment_faces: usize,
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            work: MAX_LEAF_WORK,
-            points: MAX_CLIPPED_POINTS,
-            fragment_points: MAX_FRAGMENT_POINTS,
-            fragment_faces: MAX_FRAGMENT_FACES,
-        }
-    }
+pub(super) struct Mesh {
+    points: Box<[DVec3]>,
+    center: DVec3,
+    radius: DVec3,
+    centroid: DVec3,
 }
 
 struct Budget<'a> {
     work: &'a mut usize,
     points: &'a mut usize,
     control: &'a Control,
-    limits: Limits,
 }
 
 impl Budget<'_> {
@@ -45,7 +32,7 @@ impl Budget<'_> {
         *self.work = self
             .work
             .checked_add(amount)
-            .filter(|&work| work <= self.limits.work)
+            .filter(|&work| work <= MAX_LEAF_WORK)
             .ok_or("Static-prop leaf clipping exceeded its work budget")?;
 
         Ok(())
@@ -53,14 +40,18 @@ impl Budget<'_> {
 
     fn reserve(&mut self, points: usize, faces: usize) -> Result<(), String> {
         self.consume(points + faces)?;
-        if points > self.limits.fragment_points || faces > self.limits.fragment_faces {
+        if points > MAX_FRAGMENT_POINTS || faces > MAX_FRAGMENT_FACES {
             return Err("Static-prop leaf clipping exceeded its convex-fragment budget".into());
         }
+        self.charge_points(points)
+    }
+
+    fn charge_points(&mut self, points: usize) -> Result<(), String> {
         *self.points = self
             .points
             .checked_add(points)
-            .filter(|&points| points <= self.limits.points)
-            .ok_or("Static-prop leaf clipping exceeded its winding-point allocation budget")?;
+            .filter(|&points| points <= MAX_CLIPPED_POINTS)
+            .ok_or("Static-prop leaf clipping exceeded its point allocation budget")?;
         Ok(())
     }
 }
@@ -78,28 +69,16 @@ struct Hull {
 }
 
 impl Hull {
-    fn from_header(
-        header: ModelHeader,
-        origin: DVec3,
-        rotation: DQuat,
-        budget: &mut Budget<'_>,
-    ) -> Result<Self, String> {
-        let mins = DVec3::from_array(header.render_mins.map(f64::from))
-            .min(DVec3::from_array(header.hull_mins.map(f64::from)))
-            - DVec3::splat(CLIP_EPSILON);
-        let maxs = DVec3::from_array(header.render_maxs.map(f64::from))
-            .max(DVec3::from_array(header.hull_maxs.map(f64::from)))
-            + DVec3::splat(CLIP_EPSILON);
+    fn from_mesh(mesh: &Mesh, budget: &mut Budget<'_>) -> Result<Self, String> {
         let points = std::array::from_fn::<_, 8, _>(|corner| {
-            origin
-                + rotation
-                    * DVec3::from_array(std::array::from_fn(|axis| {
-                        if corner & (1 << axis) == 0 {
-                            mins[axis]
-                        } else {
-                            maxs[axis]
-                        }
-                    }))
+            mesh.center
+                + DVec3::from_array(std::array::from_fn(|axis| {
+                    if corner & (1 << axis) == 0 {
+                        -mesh.radius[axis]
+                    } else {
+                        mesh.radius[axis]
+                    }
+                }))
         });
         budget.reserve(BOX_FACES.len() * BOX_FACES[0].len(), BOX_FACES.len())?;
         Ok(Self {
@@ -205,99 +184,232 @@ impl Hull {
         }
         Ok((!faces.is_empty()).then_some(Self { faces }))
     }
+
+    fn touches(&self, mesh: &Mesh, budget: &mut Budget<'_>) -> Result<bool, String> {
+        let count = self.faces.iter().map(Vec::len).sum::<usize>();
+        let corners = || self.faces.iter().flatten().copied();
+        let mut closest =
+            mesh.centroid - corners().next().ok_or("Empty static-prop leaf fragment")?;
+        let mut simplex = Vec::with_capacity(4);
+        for _ in 0..64 {
+            let distance = closest.length();
+            if distance <= CLIP_EPSILON {
+                return Ok(true);
+            }
+            budget.consume(mesh.points.len() + count)?;
+            let direction = closest / distance;
+            let support = extremum(mesh.points.iter().copied(), -direction)?
+                - extremum(corners(), direction)?;
+            // A positive support gap separates the entire mesh hull from the clipped leaf.
+            if direction.dot(support) > CLIP_EPSILON {
+                return Ok(false);
+            }
+            simplex.push(support);
+            closest = nearest(&mut simplex)?;
+        }
+        Err("Static-prop mesh and leaf contact did not converge".into())
+    }
+}
+
+fn extremum(points: impl Iterator<Item = DVec3>, direction: DVec3) -> Result<DVec3, String> {
+    points
+        .map(|point| (point.dot(direction), point))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, point)| point)
+        .ok_or_else(|| "Static-prop contact has no support points".into())
+}
+
+// Reduce a GJK simplex to the vertex, edge or face closest to the origin.
+fn nearest(simplex: &mut Vec<DVec3>) -> Result<DVec3, String> {
+    let mut best = simplex[0];
+    let mut keep = 1usize;
+    let mut consider = |point: DVec3, mask| {
+        if point.length_squared() < best.length_squared() {
+            best = point;
+            keep = mask;
+        }
+    };
+    for (i, &a) in simplex.iter().enumerate() {
+        consider(a, 1 << i);
+        for (j, &b) in simplex[..i].iter().enumerate() {
+            let edge = b - a;
+            let pair = (1 << i) | (1 << j);
+            if edge == DVec3::ZERO {
+                continue;
+            }
+            let t = -a.dot(edge) / edge.length_squared();
+            if t > 0.0 && t < 1.0 {
+                consider(a + t * edge, pair);
+            }
+            for (k, &c) in simplex[..j].iter().enumerate() {
+                let side = c - a;
+                let normal = edge.cross(side);
+                let area = normal.length_squared();
+                if area == 0.0 {
+                    continue;
+                }
+                let u = side.cross(a).dot(normal) / area;
+                let v = a.cross(edge).dot(normal) / area;
+                if u > 0.0 && v > 0.0 && u + v < 1.0 {
+                    consider(a + u * edge + v * side, pair | (1 << k));
+                }
+            }
+        }
+    }
+    if let &[a, b, c, d] = simplex.as_slice() {
+        let basis = glam::DMat3::from_cols(b - a, c - a, d - a);
+        if basis.determinant() != 0.0 {
+            let weights = basis.inverse() * -a;
+            if weights.is_finite() && weights.min_element() >= 0.0 && weights.element_sum() <= 1.0 {
+                let residual = a + basis * weights;
+                if residual.length() > CLIP_EPSILON {
+                    return Err("Unstable static-prop mesh contact".into());
+                }
+                return Ok(residual);
+            }
+        }
+    }
+    simplex.retain(|_| {
+        let retain = keep & 1 != 0;
+        keep >>= 1;
+        retain
+    });
+    Ok(best)
 }
 
 impl Space {
-    pub(super) fn prop_leaves(
+    pub(super) fn meshes(
         &mut self,
-        header: ModelHeader,
-        origin: DVec3,
-        rotation: DQuat,
+        clouds: Vec<Box<[DVec3]>>,
         control: &Control,
-    ) -> Result<Vec<u16>, String> {
-        let bounds = bounds(header, origin, rotation)?;
-        if rotation == DQuat::IDENTITY {
-            return self.intersect(bounds, control);
-        }
-        self.intersect_rotated(header, origin, rotation, bounds, control, Limits::default())
+    ) -> Result<Vec<Mesh>, String> {
+        let mut budget = Budget {
+            work: &mut self.work,
+            points: &mut self.clipped_points,
+            control,
+        };
+        clouds
+            .into_iter()
+            .map(|points| {
+                budget.consume(points.len())?;
+                budget.charge_points(points.len())?;
+                let mut low = *points.first().ok_or("Empty static-prop mesh")?;
+                let mut high = low;
+                let mut sum = DVec3::ZERO;
+                for &point in &points {
+                    low = low.min(point);
+                    high = high.max(point);
+                    sum += point;
+                }
+                Ok(Mesh {
+                    center: (low + high) * 0.5,
+                    radius: (high - low) * 0.5 + DVec3::splat(LEAF_BIAS),
+                    centroid: sum / points.len() as f64,
+                    points,
+                })
+            })
+            .collect()
     }
 
-    fn intersect_rotated(
+    pub(super) fn prop_leaves(
         &mut self,
-        header: ModelHeader,
-        origin: DVec3,
-        rotation: DQuat,
-        bounds: (DVec3, DVec3),
+        meshes: &[Mesh],
+        transform: glam::DAffine3,
         control: &Control,
-        limits: Limits,
     ) -> Result<Vec<u16>, String> {
         let mut budget = Budget {
             work: &mut self.work,
             points: &mut self.clipped_points,
             control,
-            limits,
         };
-        let hull = Hull::from_header(header, origin, rotation, &mut budget)?;
-        let center = (bounds.0 + bounds.1) * 0.5;
-        let radius = (bounds.1 - bounds.0) * 0.5;
-        let mut pending = vec![(self.head, hull)];
-        let mut leaves = Vec::new();
-        while let Some((index, hull)) = pending.pop() {
-            budget.consume(1)?;
-            if index < 0 {
-                let index = (-i64::from(index) - 1) as usize;
-                let leaf = self
-                    .leaves
-                    .get(index)
-                    .ok_or("invalid static-prop leaf reference")?;
-                if leaf.contents & contents::SOLID == 0 {
-                    leaves.push(
-                        u16::try_from(index)
-                            .map_err(|_| "Static-prop leaf index exceeds the native limit")?,
+        let mut leaves = std::collections::BTreeSet::new();
+        let to_local = transform.matrix3.transpose();
+        for mesh in meshes {
+            let far = transform.transform_point3(mesh.center).abs()
+                + transform.matrix3.abs() * mesh.radius;
+            if !crate::map::within_compile_bounds(far) {
+                budget.consume(mesh.points.len())?;
+                if mesh.points.iter().any(|&point| {
+                    !crate::map::within_compile_bounds(transform.transform_point3(point))
+                }) {
+                    return Err(format!(
+                        "Transformed mesh vertices must fit ±{MAX_COMPILE_COORD} units"
+                    ));
+                }
+            }
+            let mut pending = vec![(self.head, None::<Hull>, true)];
+            while let Some((index, fragment, contains_centroid)) = pending.pop() {
+                budget.consume(1)?;
+                if index < 0 {
+                    let index = (-i64::from(index) - 1) as usize;
+                    let leaf = self
+                        .leaves
+                        .get(index)
+                        .ok_or("Invalid static-prop leaf reference")?;
+                    if leaf.contents & contents::SOLID != 0 {
+                        continue;
+                    }
+                    let index = u16::try_from(index)
+                        .map_err(|_| "Static-prop leaf index exceeds the native limit")?;
+                    if !leaves.contains(&index)
+                        && (contains_centroid
+                            || fragment
+                                .as_ref()
+                                .ok_or("Static-prop leaf lacks its clipped fragment")?
+                                .touches(mesh, &mut budget)?)
+                    {
+                        leaves.insert(index);
+                    }
+                    continue;
+                }
+                let node = self
+                    .nodes
+                    .get(index as usize)
+                    .ok_or("Invalid static-prop node reference")?;
+                let plane = self
+                    .planes
+                    .get(node.plane as usize)
+                    .ok_or("Invalid static-prop plane reference")?;
+                let world = DVec3::from_array(plane.normal.map(f64::from));
+                let normal = to_local * world;
+                let distance = f64::from(plane.dist) - world.dot(transform.translation);
+                if !normal.is_finite() || !distance.is_finite() || normal.length_squared() == 0.0 {
+                    return Err(
+                        "Static-prop leaf clipping needs finite nondegenerate planes".into(),
                     );
                 }
-                continue;
-            }
-            let node = self
-                .nodes
-                .get(index as usize)
-                .ok_or("invalid static-prop node reference")?;
-            let plane = self
-                .planes
-                .get(node.plane as usize)
-                .ok_or("invalid static-prop plane reference")?;
-            let normal = DVec3::from_array(plane.normal.map(f64::from));
-            let distance = f64::from(plane.dist);
-            if !normal.is_finite() || !distance.is_finite() || normal.length_squared() == 0.0 {
-                return Err("Static-prop leaf clipping needs finite nondegenerate planes".into());
-            }
-            let offset = normal.dot(center) - distance;
-            let extent = normal.abs().dot(radius);
-            let front = offset + extent >= 0.0;
-            let back = offset - extent <= 0.0;
-            if front && back {
-                // Expand leaf half-spaces by the existing world-axis boundary bias.
-                let bias = LEAF_BIAS * normal.abs().element_sum();
+                let offset = normal.dot(mesh.center) - distance;
+                let bias = LEAF_BIAS * world.abs().element_sum();
+                let extent = normal.abs().dot(mesh.radius) + bias;
+                if offset.abs() > extent {
+                    pending.push((
+                        node.children[usize::from(offset < 0.0)],
+                        fragment,
+                        contains_centroid,
+                    ));
+                    continue;
+                }
+                let hull = match fragment {
+                    Some(hull) => hull,
+                    None => Hull::from_mesh(mesh, &mut budget)?,
+                };
                 for (child, normal, distance) in [
                     (node.children[0], normal, distance - bias),
                     (node.children[1], -normal, -distance - bias),
                 ] {
                     if let Some(clipped) = hull.clip(normal, distance, &mut budget)? {
-                        pending.push((child, clipped));
+                        pending.push((
+                            child,
+                            Some(clipped),
+                            contains_centroid && normal.dot(mesh.centroid) >= distance,
+                        ));
                     }
                 }
-            } else if front {
-                pending.push((node.children[0], hull));
-            } else if back {
-                pending.push((node.children[1], hull));
             }
         }
-        budget.consume(leaves.len() * (leaves.len().checked_ilog2().unwrap_or(0) as usize + 1))?;
-        leaves.sort_unstable();
-        leaves.dedup();
         if leaves.is_empty() {
-            return Err("model bounds do not touch any open world leaves".into());
+            return Err("Static-prop mesh hulls do not touch any open world leaves".into());
         }
-        Ok(leaves)
+        Ok(leaves.into_iter().collect())
     }
 }

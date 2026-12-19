@@ -26,6 +26,15 @@ fn index<T: TryFrom<usize>>(value: usize, kind: &str) -> Result<T, String> {
     T::try_from(value).map_err(|_| format!("BSP {kind} limit exceeded"))
 }
 
+pub(super) fn check_count(kind: &str, count: usize, limit: usize) -> Result<(), String> {
+    if count > limit {
+        return Err(format!(
+            "BSP has {count} {kind}. CS:S supports at most {limit}."
+        ));
+    }
+    Ok(())
+}
+
 fn short_bounds(bounds: (DVec3, DVec3)) -> Result<([i16; 3], [i16; 3]), String> {
     let mut mins = [0; 3];
     let mut maxs = [0; 3];
@@ -315,6 +324,13 @@ pub fn build(
     mut face_origins: Result<crate::face_origins::FaceOrigins, String>,
     report: &mut crate::Report,
 ) -> Result<Emission, String> {
+    check_count("texture records", map.texdata.len(), bsp::MAX_TEXDATA)?;
+    check_count(
+        "texture mappings",
+        map.texinfos.infos.len(),
+        bsp::MAX_TEXINFOS,
+    )?;
+    check_count("planes", map.planes.len(), bsp::MAX_POINT_LEAF_RECORDS)?;
     let mut source_faces = 0usize;
     let mut source_bytes = 0usize;
     for face in models.iter().flat_map(|model| &model.faces) {
@@ -349,8 +365,6 @@ pub fn build(
         origins.reserve_faces(count, references)?;
         Ok(origins)
     });
-    index::<u16>(map.planes.len().saturating_sub(1), "plane")?;
-    index::<i16>(map.texinfos.infos.len().saturating_sub(1), "texinfo")?;
     let mut bsp = Bsp::new();
     bsp.map_revision = revision;
     let mut nodes = Vec::<bsp::Node>::new();
@@ -367,9 +381,11 @@ pub fn build(
         for node_index in model.tree.preorder() {
             control.checkpoint()?;
             if model.tree.nodes[node_index].split.is_some() {
+                check_count("nodes", nodes.len() + 1, bsp::MAX_POINT_LEAF_RECORDS)?;
                 mapping[node_index] = index(nodes.len(), "node")?;
                 nodes.push(bsp::Node::default());
             } else {
+                check_count("leaves", leaves.len() + 1, bsp::MAX_POINT_LEAF_RECORDS)?;
                 let leaf: i32 = index(leaves.len(), "leaf")?;
                 mapping[node_index] = -1 - leaf;
                 leaves.push(bsp::Leaf::default());
@@ -395,6 +411,7 @@ pub fn build(
     let mut water_distances = vec![u16::MAX; leaves.len()];
     let mut leaf_faces = vec![Vec::<u16>::new(); leaves.len()];
     let mut leaf_brushes = vec![Vec::<u16>::new(); leaves.len()];
+    let mut leaf_brush_count = 0;
     for (model_index, (model, mapping)) in models.iter().zip(&mappings).enumerate() {
         let model_start = faces.len();
         let mut groups: HashMap<Option<usize>, Vec<&Face>> = HashMap::new();
@@ -507,7 +524,20 @@ pub fn build(
         for &brush in &map.entities[model.entity].brushes {
             control.checkpoint()?;
             let id = index(brush, "leaf brush")?;
-            for leaf in model.tree.brush_leaves(&map.brushes[brush], &map.planes)? {
+            let memberships = model.tree.brush_leaves(&map.brushes[brush], &map.planes)?;
+            leaf_brush_count += memberships.len();
+            check_count(
+                "leaf brush references",
+                leaf_brush_count,
+                bsp::MAX_LEAF_BRUSHES,
+            )
+            .map_err(|error| {
+                format!(
+                    "solid:{}: {error} Reduce brush splits.",
+                    map.brushes[brush].id
+                )
+            })?;
+            for leaf in memberships {
                 leaf_brushes[(-1 - mapping[leaf]) as usize].push(id);
             }
         }
@@ -522,17 +552,15 @@ pub fn build(
         });
     }
     let mut all_leaf_faces = Vec::new();
-    let mut all_leaf_brushes = Vec::new();
-    for ((leaf, mut face_list), mut brush_list) in
-        leaves.iter_mut().zip(leaf_faces).zip(leaf_brushes)
-    {
+    let mut all_leaf_brushes = Vec::with_capacity(leaf_brush_count);
+    for ((leaf, mut face_list), brush_list) in leaves.iter_mut().zip(leaf_faces).zip(leaf_brushes) {
         face_list.sort_unstable();
         face_list.dedup();
-        brush_list.sort_unstable();
-        brush_list.dedup();
         leaf.first_leaf_face = index(all_leaf_faces.len(), "leaf face list")?;
         leaf.leaf_face_count = index(face_list.len(), "leaf face count")?;
-        leaf.first_leaf_brush = index(all_leaf_brushes.len(), "leaf brush list")?;
+        if all_leaf_brushes.len() < bsp::MAX_LEAF_BRUSHES {
+            leaf.first_leaf_brush = index(all_leaf_brushes.len(), "leaf brush list")?;
+        }
         leaf.leaf_brush_count = index(brush_list.len(), "leaf brush count")?;
         all_leaf_faces.extend(face_list);
         all_leaf_brushes.extend(brush_list);

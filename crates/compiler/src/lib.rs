@@ -1426,6 +1426,17 @@ fn build(
         None
     };
     output.stats.brushes = map.brushes.len();
+    let brush_models = map
+        .entities
+        .iter()
+        .skip(1)
+        .filter(|e| !e.brushes.is_empty())
+        .count();
+    emit::check_count(
+        "models including the world",
+        brush_models + 1,
+        bsp::MAX_PHYSICS_MODELS,
+    )?;
     output.stats.cubemap_samples = map.cubemaps.len();
     output.stats.displacements = map.terrains.len();
     output.stats.hint_surfaces = map.hints.len();

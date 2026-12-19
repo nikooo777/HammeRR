@@ -26,6 +26,17 @@ Use **Compare external map…** to [compare authored objects with a chosen VMF](
 
 Use **Review repair… → Apply repair** for supported reviewed repairs, such as duplicate IDs.
 
+### Check BSP limits
+
+1. Run **Check map… → Run checks**. Include all required instances.
+2. For **Check BSP limits**, compare the visible brush or side count
+   with the CS:S limit.
+3. Compile to check the [final counts](compile-and-play.md#bsp-limits).
+   The compiler consumes helper brushes and adds collision bevels.
+
+**Reference resource limit** compares the visible entity count with
+the SDK reference. Live entity use depends on the game.
+
 ### Asset dependencies
 
 1. Select **Check asset dependency** in the results.

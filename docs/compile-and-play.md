@@ -447,6 +447,24 @@ Geometry, split, lightmap, visibility and lighting work budgets also apply.
 Over-budget builds fail and preserve previous output.
 If the compiler cannot reconstruct a crossed brush split, the build stops with an error.
 
+## BSP limits
+
+The compiler checks these CS:S limits across the world and all brush models.
+
+| BSP records | Maximum |
+| --- | ---: |
+| Models, including the world | 1,024 |
+| Brushes | 32,768 |
+| Brush sides, including bevels | 655,360 |
+| Planes, nodes, leaves and leaf brush references | 65,536 each |
+| Texture records | 2,048 |
+| Texture mappings | 32,768 |
+| Areas | 256 |
+| Directed area portals | 1,024 |
+
+One brush can cross many leaves. To reduce leaf brush references,
+reduce splits through brushwork. Reflection materials also use texture records.
+
 ## Leaks and pointfiles
 
 A leak connects the playable interior to outside space.

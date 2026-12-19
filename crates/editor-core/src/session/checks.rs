@@ -6,6 +6,7 @@ use map_core::checks::{self, Fix, Issue, Location, Report, Severity};
 use map_core::surface::FaceId;
 use map_core::{ObjectId, Plane};
 use serde_json::{Value, json};
+use source_formats::bsp;
 use source_formats::fgd::ClassKind;
 use source_formats::vmf::UvAxis;
 
@@ -17,9 +18,34 @@ mod objectives;
 mod spawns;
 mod static_props;
 
-const SDK_MAX_BRUSHES: usize = 8192;
 const SDK_MAX_ENTITIES: usize = 8192;
-const SDK_MAX_BRUSH_SIDES: usize = 65536;
+
+fn check_source_counts(vmf: &source_formats::vmf::Vmf, report: &mut Report) {
+    let entities = vmf.entities.iter().filter(|entity| !entity.hidden);
+    let entity_count = entities.clone().count() + 1;
+    if entity_count > SDK_MAX_ENTITIES {
+        report.add(Severity::Warning, "sdk_reference_limit", &Location::default(),
+            format!("{entity_count} visible entities including worldspawn exceed the Source SDK reference of {SDK_MAX_ENTITIES}. The number of live entities in CS:S depends on the game."), None);
+    }
+    let (brushes, sides) = vmf
+        .world
+        .solids
+        .iter()
+        .chain(entities.flat_map(|entity| &entity.solids))
+        .filter(|solid| !solid.hidden)
+        .fold((0, 0), |(n, sides), solid| {
+            (n + 1, sides + solid.sides.len())
+        });
+    for (kind, count, limit) in [
+        ("brushes", brushes, bsp::MAX_BRUSHES),
+        ("brush sides", sides, bsp::MAX_BRUSH_SIDES),
+    ] {
+        if count > limit {
+            report.add(Severity::Warning, "bsp_source_limit", &Location::default(),
+                format!("The full map has {count} visible {kind}. CS:S accepts up to {limit} in the BSP. Compile to check the final count after geometry conversion."), None);
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct State {
@@ -425,6 +451,7 @@ impl Session {
             );
         }
         if scene.complete() {
+            check_source_counts(scene.vmf(), &mut result);
             spawns::check(
                 &scene,
                 asset_checks.then_some(&self.game),
@@ -433,19 +460,6 @@ impl Session {
             );
         }
         let instance_dependencies = scene.dependencies(&mut result);
-        for (label, count, limit) in [
-            ("brushes", vmf.solids().count(), SDK_MAX_BRUSHES),
-            ("entities", vmf.entities.len() + 1, SDK_MAX_ENTITIES),
-            (
-                "brush sides",
-                vmf.solids().map(|solid| solid.sides.len()).sum(),
-                SDK_MAX_BRUSH_SIDES,
-            ),
-        ] {
-            if count >= limit {
-                result.add(Severity::Warning, "sdk_reference_limit", &Location::default(), format!("{count} {label} reaches the Source SDK 2013 reference limit of {limit}. Compiled counts and CS:S limits may differ."), None);
-            }
-        }
         result.issues.sort_by_key(|issue| issue.severity);
         self.checks.serial += 1;
         let token = self.checks.serial;

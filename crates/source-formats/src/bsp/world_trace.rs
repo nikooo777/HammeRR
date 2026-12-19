@@ -5,10 +5,10 @@ use bytemuck::Pod;
 
 use super::{
     Brush, BrushSide, Bsp, DISPLACEMENT_NO_RAY, DisplacementInfo, DisplacementTriangle,
-    DisplacementVertex, Displacements, Edge, Face, LEAF_V0_SIZE, Leaf, MAX_DISPLACEMENT_TRIANGLES,
-    MAX_DISPLACEMENT_VERTICES, MAX_DISPLACEMENTS, MAX_LIGHTING_FACES, MAX_POINT_LEAF_RECORDS,
-    Model, Node, Plane, Record, TexData, TexInfo, areas::bounded_data, contents, invalid, lump,
-    point_leaf::walk_point_leaf, surf,
+    DisplacementVertex, Displacements, Edge, Face, LEAF_V0_SIZE, Leaf, MAX_BRUSH_SIDES,
+    MAX_DISPLACEMENT_TRIANGLES, MAX_DISPLACEMENT_VERTICES, MAX_DISPLACEMENTS, MAX_LIGHTING_FACES,
+    MAX_POINT_LEAF_RECORDS, MAX_TEXDATA, MAX_TEXINFOS, Model, Node, Plane, Record, TexData,
+    TexInfo, areas::bounded_data, contents, invalid, lump, point_leaf::walk_point_leaf, surf,
 };
 
 mod terrain;
@@ -17,15 +17,12 @@ use terrain::RegularDisplacement;
 pub(super) const MASK_OPAQUE: i32 = contents::SOLID | contents::MOVEABLE | contents::OPAQUE;
 const DIST_EPSILON: f32 = 1.0 / 32.0;
 const COORDINATE_LIMIT: f32 = 65_536.0;
-const MAX_BRUSHES: usize = u16::MAX as usize + 1;
-const MAX_BRUSH_SIDES: usize = u16::MAX as usize + 1;
-const MAX_LEAF_BRUSHES: usize = 2 * MAX_BRUSHES;
+const MAX_ADDRESSABLE_BRUSHES: usize = u16::MAX as usize + 1;
+const MAX_ADDRESSABLE_LEAF_BRUSHES: usize = 2 * MAX_ADDRESSABLE_BRUSHES;
 const MAX_PREPARED_REFERENCES: usize = 1_048_576;
 const MAX_TERRAIN_REFERENCE_BYTES: usize = 16 * 1024 * 1024;
 const DISPLACEMENT_LEAF_PADDING: f64 = 1.0;
 const MAX_STATIONARY_LEAVES: usize = 1024;
-const MAX_COLLISION_TEXDATA: usize = 2048;
-const MAX_COLLISION_TEXINFO: usize = 12_288;
 const SKY_TRACE_LENGTH: f32 = 57_016.32;
 
 pub(super) struct WorldOpaqueTrace {
@@ -153,9 +150,11 @@ impl Bsp {
             _ => return Err(invalid("Unsupported world opaque trace leaf version")),
         };
         let leaves = self.records::<Leaf>()?.into_boxed_slice();
-        let leaf_brushes = bounded_data::<u16>(self, lump::LEAFBRUSHES, MAX_LEAF_BRUSHES, 0)?;
+        let leaf_brushes =
+            bounded_data::<u16>(self, lump::LEAFBRUSHES, MAX_ADDRESSABLE_LEAF_BRUSHES, 0)?;
         let leaf_brushes = boxed_records::<u16>(leaf_brushes);
-        let raw_brushes = bounded_data::<Brush>(self, lump::BRUSHES, MAX_BRUSHES, Brush::VERSION)?;
+        let raw_brushes =
+            bounded_data::<Brush>(self, lump::BRUSHES, MAX_ADDRESSABLE_BRUSHES, Brush::VERSION)?;
         let sides = trace_records::<BrushSide>(self, MAX_BRUSH_SIDES)?;
         let mut brushes = (0..raw_brushes.len() / size_of::<Brush>())
             .map(|_| None)
@@ -1041,10 +1040,8 @@ fn sky_collision_texinfos(
     if bsp.version != 20 {
         return Err(invalid("World sky trace requires BSP version 20"));
     }
-    let texdata =
-        bounded_data::<TexData>(bsp, lump::TEXDATA, MAX_COLLISION_TEXDATA, TexData::VERSION)?;
-    let texinfos =
-        bounded_data::<TexInfo>(bsp, lump::TEXINFO, MAX_COLLISION_TEXINFO, TexInfo::VERSION)?;
+    let texdata = bounded_data::<TexData>(bsp, lump::TEXDATA, MAX_TEXDATA, TexData::VERSION)?;
+    let texinfos = bounded_data::<TexInfo>(bsp, lump::TEXINFO, MAX_TEXINFOS, TexInfo::VERSION)?;
     if texdata.is_empty() || texinfos.is_empty() {
         return Err(invalid("World sky trace requires collision texture data"));
     }

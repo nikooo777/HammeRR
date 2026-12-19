@@ -30,7 +30,9 @@ pub use detail_props::{
 pub use face_geometry::{FaceGeometry, FaceTerrain, FaceWinding, checked_model_face_range};
 mod lighting;
 mod overlays;
-pub use overlays::{MAX_OVERLAY_FACES, MAX_OVERLAYS, Overlay, OverlayData, OverlayFade};
+pub use overlays::{
+    MAX_OVERLAY_FACES, MAX_OVERLAYS, MAX_TEXINFOS, Overlay, OverlayData, OverlayFade,
+};
 mod pak;
 pub use pak::{PakArchive, PakEntry, PakLimits, replace_bsp_pak, replace_bsp_pak_controlled};
 mod water_overlays;
@@ -212,6 +214,8 @@ pub struct Plane {
     pub kind: i32,
 }
 
+pub const MAX_TEXDATA: usize = 2048;
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Pod, Zeroable)]
 pub struct TexData {
@@ -321,6 +325,10 @@ pub struct Model {
     pub first_face: i32,
     pub face_count: i32,
 }
+
+pub const MAX_BRUSHES: usize = 32_768;
+pub const MAX_BRUSH_SIDES: usize = 655_360;
+pub const MAX_LEAF_BRUSHES: usize = 65_536;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Pod, Zeroable)]

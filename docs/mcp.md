@@ -354,6 +354,11 @@ directory. Child issues give the source route in `path`. Use
 `instance_source` explains why child assets and spawn clearance were skipped.
 Changes to a resolved child file make the report stale.
 
+`bsp_source_limit` compares visible brushes and sides with CS:S limits.
+`sdk_reference_limit` compares visible entities with the SDK reference.
+Both include expanded instances. Use `compile_map` to enforce the
+[compiled limits](compile-and-play.md#bsp-limits).
+
 `run_map_checks` also checks visible CS:S objectives. Use `buy_zone_team`,
 `hostage_setup`, `entity_geometry` and `objective_slots` to find setup errors
 and radar limits. A bomb mount with no match gives `missing_reference`.

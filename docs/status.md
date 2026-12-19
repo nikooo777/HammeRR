@@ -20,7 +20,7 @@ or automatic mounting by Hammer. See [Portable VMFs](portable-maps.md).
 
 ## Group completion
 
-![Estimated implementation: 93.99% across 107 equally weighted capability groups](images/roadmap-progress.svg)
+![Estimated implementation: 94.00% across 107 equally weighted capability groups](images/roadmap-progress.svg)
 
 The bar averages the [per-group implementation estimates](progress.csv).
 Each group has equal weight: a 10% implemented group contributes 0.1 of a complete group.
@@ -102,6 +102,7 @@ Completed workflows retain the limits in [Materials](textures.md) and
 | [Workspace layout](workspace-layout.md) | Save dock, Agent feed and tool-rail visibility and preferred sizes; save 13 [preview defaults](preview-defaults.md), including surface view. Shared live changes and explicit Save/Apply/Reload/Reset. | Preferred sizes fit the window; window placement stays with the operating system. |
 | [Coordinated views](basics.md#coordinated-views) | Single, two-column, two-row and four-pane layouts; independent cameras, shared selection/editing, linked orthographic navigation and Frame all views. | Session-local configuration; four panes and 16,777,216 physical canvas pixels. |
 | [VMF and recovery](map-tools.md) | Preserved imported fields, checked Open/Save, plane-defined brush geometry and retained editor vertex caches, selected-camera validation, bounded VPK mounting, recovery snapshots and map checks. | Unsupported external-editor extensions; general automatic repairs. |
+| [BSP limits](compile-and-play.md#bsp-limits) | Visible source counts include instances. Compilation checks collision, brush models, texture records and area limits. | Runtime entity use depends on the game. |
 | [Spawn clearance](map-tools.md#spawn-clearance) | Standing hull overlaps, blocking world and detail brushes, terrain after LOD snapping, static prop boxes and VPhysics convex pieces. Includes visible instances, model settings, mesh paths and required physics data. | Moving objects and runtime placement. |
 | [Asset dependencies](map-tools.md#asset-dependencies) | Mounted materials, models, sky faces, sprites, ropes, detail scripts and sound files. Child issues identify the source VMF and parent helper. | Dynamic resources and playback. |
 | [CS:S objectives](map-tools.md#css-objectives) | Trigger brushes, buy teams, hostage rescue pairs, bomb mounts and radar position limits. | Runtime team changes, navigation labels and playability. |

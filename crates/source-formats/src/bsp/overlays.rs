@@ -7,7 +7,7 @@ use super::{Bsp, Face, MAX_LIGHTING_FACES, TexInfo, invalid, lump};
 
 pub const MAX_OVERLAYS: usize = 1024;
 pub const MAX_OVERLAY_FACES: usize = 64;
-pub(super) const MAX_TEXINFOS: usize = 32_768;
+pub const MAX_TEXINFOS: usize = 32_768;
 const RENDER_ORDER_MASK: u16 = 0xc000;
 
 #[repr(C)]

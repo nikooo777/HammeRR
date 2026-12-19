@@ -49,6 +49,7 @@ fn title(code: &str) -> &str {
         "spawn_clearance_unchecked" => "Spawn collision unchecked",
         "spawn_clearance_scope" => "Spawn clearance limits",
         "sdk_reference_limit" => "Reference resource limit",
+        "bsp_source_limit" => "Check BSP limits",
         "geometry_check_limit" => "Brush too complex to check",
         _ => code,
     }

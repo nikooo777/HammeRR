@@ -8,9 +8,6 @@ use crate::Control;
 use crate::planes::{NORMAL_EPSILON, PlaneSet};
 use crate::winding::ON_EPSILON;
 
-pub(super) const MAX_PLANES: usize = u16::MAX as usize + 1;
-pub(super) const MAX_BRUSH_SIDES: usize = i32::MAX as usize;
-
 #[derive(Debug)]
 pub(super) enum Error {
     Cancelled(String),
@@ -25,7 +22,7 @@ impl From<String> for Error {
 }
 
 fn check_plane_limit(planes: &PlaneSet) -> Result<(), Error> {
-    if planes.len() > MAX_PLANES {
+    if planes.len() > source_formats::bsp::MAX_POINT_LEAF_RECORDS {
         return Err(Error::Limit(
             "BSP collision plane limit exceeded; reduce map geometry",
         ));

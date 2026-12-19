@@ -760,15 +760,6 @@ impl<'a> Map<'a> {
             }
         }
 
-        let side_budget = bevels::MAX_BRUSH_SIDES - self.brush_side_count;
-        if geometry.faces.len() > side_budget || self.planes.len() > bevels::MAX_PLANES {
-            report.diagnostics.push(Diagnostic::error(
-                "BSP collision plane or brush side limit exceeded; reduce map geometry",
-                Some(object),
-                Some(world_center),
-            ));
-            return Ok(());
-        }
         let mut sides = Vec::with_capacity(geometry.faces.len() + 6);
         let mut brush_contents = 0;
         let mut solid_sides = false;
@@ -805,7 +796,7 @@ impl<'a> Map<'a> {
                 ));
                 return Ok(());
             };
-            if self.planes.len() > bevels::MAX_PLANES {
+            if self.planes.len() > bsp::MAX_POINT_LEAF_RECORDS {
                 report.diagnostics.push(Diagnostic::error(
                     "BSP collision plane limit exceeded; reduce map geometry",
                     Some(object),
@@ -838,7 +829,6 @@ impl<'a> Map<'a> {
                     .diagnostics
                     .push(Diagnostic::error(error, Some(object), Some(world_center)));
             }
-            self.brush_side_count += sides.len();
             return Ok(());
         }
         if brush_contents & contents::GRATE != 0 {
@@ -889,6 +879,24 @@ impl<'a> Map<'a> {
         }
         brush_contents |= extra_contents;
 
+        let side_budget = bsp::MAX_BRUSH_SIDES - self.brush_side_count;
+        for (kind, count, limit) in [
+            ("brushes", self.brushes.len() + 1, bsp::MAX_BRUSHES),
+            (
+                "brush sides including bevels",
+                self.brush_side_count + sides.len(),
+                bsp::MAX_BRUSH_SIDES,
+            ),
+        ] {
+            if let Err(error) = crate::emit::check_count(kind, count, limit) {
+                report.diagnostics.push(Diagnostic::error(
+                    format!("{error} Reduce collision geometry."),
+                    Some(object),
+                    Some(world_center),
+                ));
+                return Ok(());
+            }
+        }
         if extra_contents & contents::AREAPORTAL == 0
             && let Err(error) = bevels::add(
                 &mut sides,

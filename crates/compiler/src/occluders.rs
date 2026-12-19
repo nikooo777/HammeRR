@@ -186,7 +186,7 @@ impl Map<'_> {
                     ));
                     return Ok(None);
                 };
-                if self.planes.len() > super::bevels::MAX_PLANES {
+                if self.planes.len() > source_formats::bsp::MAX_POINT_LEAF_RECORDS {
                     report.diagnostics.push(Diagnostic::error(
                         "Occluder exceeds the shared BSP plane limit; simplify map geometry",
                         Some(object),

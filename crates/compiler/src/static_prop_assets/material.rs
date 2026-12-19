@@ -9,23 +9,22 @@ use super::{MAX_MATERIAL_BYTES, MAX_TEXTURE_AXIS, checkpoint, invalid};
 use crate::Control;
 
 pub(super) fn logical_path(name: &str, extension: &str) -> io::Result<String> {
+    let canonical = asset_relative(name)?;
     if name.is_empty()
-        || name.trim() != name
-        || name.starts_with("materials/")
+        || canonical.len() != name.len()
+        || canonical.starts_with("materials/")
         || name.starts_with('_')
-        || name.contains('.')
         || name.bytes().any(|byte| {
             !byte.is_ascii_lowercase()
                 && !byte.is_ascii_digit()
-                && !matches!(byte, b'/' | b'_' | b'-')
+                && !matches!(byte, b'/' | b'\\' | b'_' | b'-')
         })
-        || asset_relative(name)? != name
     {
         return Err(invalid(format!(
             "Static-prop resource must use a canonical lowercase logical name: {name}"
         )));
     }
-    let path = format!("materials/{name}.{extension}");
+    let path = format!("materials/{canonical}.{extension}");
     if path.len() > source_formats::bsp::PakLimits::default().max_name_bytes {
         return Err(invalid(
             "Static-prop material or texture path exceeds 259 bytes",
@@ -49,7 +48,7 @@ pub(crate) fn dependency(path: &str, bytes: &[u8]) -> io::Result<Dependency> {
     }
     let text = std::str::from_utf8(bytes)
         .map_err(|_| invalid(format!("Static-prop material is not UTF-8: {path}")))?;
-    let nodes = keyvalues::parse_static_material_bounded(text, 2, 4)
+    let nodes = keyvalues::parse_static_material_bounded(text, 2, 7)
         .map_err(|error| invalid(format!("Unsupported static-prop material {path}: {error}")))?;
     let [root] = nodes.as_slice() else {
         return Err(invalid(format!(
@@ -97,28 +96,15 @@ pub(crate) fn dependency(path: &str, bytes: &[u8]) -> io::Result<Dependency> {
                 })?;
             (parameter, Some((section, reference)))
         }
-        [first, second] if !patch => {
-            let (parameter, metadata) = if first.key.eq_ignore_ascii_case("$basetexture") {
-                (first, second)
-            } else {
-                (second, first)
-            };
-            if metadata.key.eq_ignore_ascii_case("$reflectivity") {
-                let value = metadata.as_str().ok_or_else(|| {
-                    invalid(format!("Static-prop $reflectivity must be scalar: {path}"))
-                })?;
-                crate::materials::parse_reflectivity(value).map_err(|error| {
-                    invalid(format!("Invalid static-prop material {path}: {error}"))
-                })?;
-            } else if !metadata.key.eq_ignore_ascii_case("$alphatest")
-                || metadata.as_str() != Some("1")
-            {
-                return Err(invalid(format!(
-                    "Unsupported static-prop material {path}: additional VertexLitGeneric parameter must be valid $reflectivity or literal $alphatest 1"
-                )));
-            }
-            (parameter, None)
-        }
+        _ if !patch => (
+            children
+                .iter()
+                .find(|node| node.key.eq_ignore_ascii_case("$basetexture"))
+                .ok_or_else(|| {
+                    invalid(format!("Static-prop material needs $basetexture: {path}"))
+                })?,
+            None,
+        ),
         _ => {
             return Err(invalid(format!(
                 "Unsupported static-prop material {path}: requires one $basetexture or Patch include with at most one edit"
@@ -175,6 +161,30 @@ pub(crate) fn dependency(path: &str, bytes: &[u8]) -> io::Result<Dependency> {
             Ok(Dependency::Include(include))
         }
     } else {
+        let cutout = parsed.get("$alphatest") == Some("1");
+        for (key, value) in &parsed.params {
+            match key.as_str() {
+                "$basetexture" => {}
+                "$reflectivity" if !cutout => {
+                    crate::materials::parse_reflectivity(value).map_err(|error| {
+                        invalid(format!("Invalid static-prop material {path}: {error}"))
+                    })?;
+                }
+                "$alphatest" if cutout => {}
+                "$alphatestreference" if cutout => {
+                    parsed.alpha_test_reference_byte().map_err(|error| {
+                        invalid(format!("Invalid static-prop material {path}: {error}"))
+                    })?;
+                }
+                "$nocull" | "$nodecal" if cutout && matches!(value.as_str(), "0" | "1") => {}
+                "$model" if cutout && value == "1" => {}
+                _ => {
+                    return Err(invalid(format!(
+                        "Unsupported static-prop parameter {key} or value in {path}"
+                    )));
+                }
+            }
+        }
         Ok(Dependency::Texture(logical_path(reference, "vtf")?))
     }
 }

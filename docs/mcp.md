@@ -2947,6 +2947,11 @@ selection, history and drafts. Stale output, invalid geometry and active viewpor
 work refuse atomically.
 Several authored contributors do not prevent valid native face framing.
 
+For static prop cutouts, check `get_compile_settings` →
+`prop_vertex_lighting.limits.cutout_material`. The same terminal keys apply
+to `pack_static_prop_assets`. Packing checks every skin. Vertex lighting
+uses the selected skin and preserves all hardware vertices.
+
 For static props, `compile_map` checks the MDL and matching VVD even in
 Fullbright. Each open leaf that touches one or more transformed mesh hulls
 counts once per prop in `stats.static_prop_leaf_refs`.

@@ -86,7 +86,7 @@ fn validate_static(
         .filter(|name| name.ends_with(".mdl") && name.len() > 4)
         .ok_or_else(|| invalid("portable static models require a models/*.mdl path"))?;
     let original_name = terminated(reader.bytes(12, 64)?)?;
-    if original_name != name {
+    if original_name.replace('\\', "/") != name {
         return Err(invalid(
             "portable MDL internal name must match its canonical models-relative path",
         ));
@@ -126,8 +126,8 @@ fn validate_static(
     for index in 0..textures.len {
         budget.checkpoint(index)?;
         let base = textures.at(index)?;
-        let value = string(&reader, reader.relative(base, 0)?)?;
-        canonical_path(value, false)?;
+        let value = string(&reader, reader.relative(base, 0)?)?.replace('\\', "/");
+        canonical_path(&value, false)?;
         if value.starts_with("materials/")
             || value
                 .rsplit('/')
@@ -143,13 +143,14 @@ fn validate_static(
     budget.charge(0, directories.len)?;
     for index in 0..directories.len {
         budget.checkpoint(index)?;
-        let value = string(&reader, reader.count(directories.at(index)?, mdl.len())?)?;
+        let value =
+            string(&reader, reader.count(directories.at(index)?, mdl.len())?)?.replace('\\', "/");
         if value == "/" {
             return Err(invalid(
                 "portable MDL material directories must be relative",
             ));
         }
-        canonical_path(value.strip_suffix('/').unwrap_or(value), true)?;
+        canonical_path(value.strip_suffix('/').unwrap_or(&value), true)?;
         if value.starts_with("materials/") {
             return Err(invalid(
                 "portable MDL material directories must be relative to materials/",
@@ -216,9 +217,9 @@ fn canonical_path(path: &str, empty: bool) -> io::Result<()> {
 }
 
 fn surface_property(value: &str) -> io::Result<()> {
-    if !matches!(value, "default" | "metalvent") {
+    if !matches!(value, "default" | "metalvent" | "foliage") {
         return Err(invalid(
-            "portable static models require the standard default or metalvent surface property",
+            "portable static models require the standard default, metalvent or foliage surface property",
         ));
     }
     Ok(())

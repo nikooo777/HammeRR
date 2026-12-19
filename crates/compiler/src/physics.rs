@@ -27,7 +27,6 @@ mod world_keys;
 
 const MAX_REQUEST_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_LIBRARY_BYTES: u64 = 32 * 1024 * 1024;
-const LIBRARY_SHA256: &str = "2676cdc02be4b4188f7121c201d5f5a681f9c1c7c924fe7f9159cefd5a718277";
 const MAX_CONVEXES: usize = 8192;
 const MAX_CORNERS: usize = 256;
 const MAX_PLANES: usize = 256;
@@ -909,14 +908,25 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn checked_library(path: &Path, control: &Control) -> Result<crate::FileIdentity, String> {
+#[derive(Clone, Copy)]
+enum LibraryBuild {
+    Css25338318,
+    Css27426680,
+}
+
+fn checked_library(
+    path: &Path,
+    control: &Control,
+) -> Result<(crate::FileIdentity, LibraryBuild), String> {
     let identity = crate::FileIdentity::capture_bounded(path, MAX_LIBRARY_BYTES, control)
         .map_err(|error| error.to_string())?;
-    if identity.sha256() != Some(LIBRARY_SHA256) {
-        return Err("Unverified CS:S vphysics library build; inspect its ABI before enabling engine physics".into());
-    }
+    let build = match identity.sha256() {
+        Some("2676cdc02be4b4188f7121c201d5f5a681f9c1c7c924fe7f9159cefd5a718277") => LibraryBuild::Css25338318,
+        Some("194f893ee7fc054a4bbc85dd677216ffaadb9221c1dd021444cad8cd7132299d") => LibraryBuild::Css27426680,
+        _ => return Err("Unverified CS:S vphysics library build; inspect its ABI before enabling engine physics".into()),
+    };
     control.checkpoint()?;
-    Ok(identity)
+    Ok((identity, build))
 }
 
 pub fn validate_engine_root(root: &Path, control: &Control) -> Result<(), String> {
@@ -938,7 +948,8 @@ pub fn validate_engine_root(root: &Path, control: &Control) -> Result<(), String
         .join("vphysics.so")
         .canonicalize()
         .map_err(|error| error.to_string())?;
-    checked_library(&library, control)?
+    let (identity, _) = checked_library(&library, control)?;
+    identity
         .verify_metadata()
         .map_err(|error| error.to_string())
 }

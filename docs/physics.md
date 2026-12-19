@@ -5,7 +5,9 @@
 Build collision bodies with the installed CS:S physics library.
 
 > [!NOTE]
-> Engine physics requires Linux. On Windows, keep **Physics bodies** set to **No physics bodies**.
+> Engine physics requires the Linux x64 CS:S collision library from build
+> `25338318` or `27426680`. An unknown library stops the build.
+> On Windows, keep **Physics bodies** set to **No physics bodies**.
 
 1. Assign materials to world geometry or brush-entity faces.
 2. Open **Build settings…**.

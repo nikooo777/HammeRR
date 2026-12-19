@@ -29,12 +29,12 @@ impl MassApi {
         if pointer.is_null() || status != 0 {
             return Err("The installed VPhysicsSurfaceProps001 interface is unavailable".into());
         }
-        let parse: Parse = unsafe { member(pointer, api.base, 2, 0x34940)? };
+        let parse: Parse = unsafe { member(pointer, api.bindings, 2, [0x34940, 0x38d20])? };
         let result = Self {
             pointer,
-            count: unsafe { member(pointer, api.base, 3, 0x339b0)? },
-            index: unsafe { member(pointer, api.base, 4, 0x33af0)? },
-            properties: unsafe { member(pointer, api.base, 5, 0x34200)? },
+            count: unsafe { member(pointer, api.bindings, 3, [0x339b0, 0x37c50])? },
+            index: unsafe { member(pointer, api.bindings, 4, [0x33af0, 0x37e20])? },
+            properties: unsafe { member(pointer, api.bindings, 5, [0x34200, 0x38540])? },
             expected,
         };
         for file in files {

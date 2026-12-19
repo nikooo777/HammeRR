@@ -54,9 +54,15 @@ type ConvertSoup = unsafe extern "C" fn(Pointer, Pointer, bool) -> Pointer;
 #[derive(Clone, Copy, Default)]
 struct Vector([f32; 3]);
 
+#[derive(Clone, Copy)]
+struct Bindings {
+    base: usize,
+    build: super::LibraryBuild,
+}
+
 struct Api {
     pointer: Pointer,
-    base: usize,
+    bindings: Bindings,
     from_planes: FromPlanes,
     from_polyhedron: polyhedron::Constructor,
     set_game_data: SetGameData,
@@ -79,16 +85,20 @@ struct Api {
 
 unsafe fn member<T: Copy>(
     pointer: Pointer,
-    base: usize,
+    bindings: Bindings,
     slot: usize,
-    offset: usize,
+    offsets: [usize; 2],
 ) -> Result<T, String> {
     if size_of::<T>() != size_of::<usize>() || pointer.is_null() {
         return Err("Invalid native physics method binding".into());
     }
     // The verified library owns this instance and its System V vtable.
     let address = unsafe { (*(pointer as *const *const usize)).add(slot).read() };
-    if address != base + offset {
+    let offset = match bindings.build {
+        super::LibraryBuild::Css25338318 => offsets[0],
+        super::LibraryBuild::Css27426680 => offsets[1],
+    };
+    if address != bindings.base + offset {
         return Err(format!("Unverified physics method at slot {slot}"));
     }
     Ok(unsafe { std::mem::transmute_copy(&address) })
@@ -100,7 +110,7 @@ impl Api {
             .join("vphysics.so")
             .canonicalize()
             .map_err(|error| error.to_string())?;
-        let identity = super::checked_library(&path, &crate::Control::default())?;
+        let (identity, build) = super::checked_library(&path, &crate::Control::default())?;
         let tier0 =
             unsafe { Library::open(Some(directory.join("libtier0.so")), RTLD_NOW | RTLD_GLOBAL) }
                 .map_err(|error| error.to_string())?;
@@ -130,25 +140,26 @@ impl Api {
                 usize::from_str_radix(line.split('-').next()?, 16).ok()
             })
             .ok_or("Cannot verify native physics library mapping")?;
+        let bindings = Bindings { base, build };
         Ok(Self {
             pointer,
-            base,
-            from_planes: unsafe { member(pointer, base, 3, 0x20d00)? },
-            from_polyhedron: unsafe { member(pointer, base, 9, 0x20e00)? },
-            set_game_data: unsafe { member(pointer, base, 6, 0x20aa0)? },
-            convex_free: unsafe { member(pointer, base, 7, 0x20c90)? },
-            convert: unsafe { member(pointer, base, 15, 0x20980)? },
-            soup_create: unsafe { member(pointer, base, 11, 0x23230)? },
-            soup_destroy: unsafe { member(pointer, base, 12, 0x22590)? },
-            soup_triangle: unsafe { member(pointer, base, 13, 0x21830)? },
-            soup_convert: unsafe { member(pointer, base, 14, 0x23c40)? },
-            destroy: unsafe { member(pointer, base, 17, 0x227b0)? },
-            size: unsafe { member(pointer, base, 18, 0x21ce0)? },
-            write: unsafe { member(pointer, base, 19, 0x20a90)? },
-            unserialize: unsafe { member(pointer, base, 20, 0x23a00)? },
-            volume: unsafe { member(pointer, base, 21, 0x23f90)? },
-            query: unsafe { member(pointer, base, 43, 0x24180)? },
-            destroy_query: unsafe { member(pointer, base, 44, 0x22860)? },
+            bindings,
+            from_planes: unsafe { member(pointer, bindings, 3, [0x20d00, 0x248c0])? },
+            from_polyhedron: unsafe { member(pointer, bindings, 9, [0x20e00, 0x249b0])? },
+            set_game_data: unsafe { member(pointer, bindings, 6, [0x20aa0, 0x24640])? },
+            convex_free: unsafe { member(pointer, bindings, 7, [0x20c90, 0x24850])? },
+            convert: unsafe { member(pointer, bindings, 15, [0x20980, 0x244e0])? },
+            soup_create: unsafe { member(pointer, bindings, 11, [0x23230, 0x272b0])? },
+            soup_destroy: unsafe { member(pointer, bindings, 12, [0x22590, 0x26540])? },
+            soup_triangle: unsafe { member(pointer, bindings, 13, [0x21830, 0x24ed0])? },
+            soup_convert: unsafe { member(pointer, bindings, 14, [0x23c40, 0x27be0])? },
+            destroy: unsafe { member(pointer, bindings, 17, [0x227b0, 0x26850])? },
+            size: unsafe { member(pointer, bindings, 18, [0x21ce0, 0x25dd0])? },
+            write: unsafe { member(pointer, bindings, 19, [0x20a90, 0x24630])? },
+            unserialize: unsafe { member(pointer, bindings, 20, [0x23a00, 0x27790])? },
+            volume: unsafe { member(pointer, bindings, 21, [0x23f90, 0x27f50])? },
+            query: unsafe { member(pointer, bindings, 43, [0x24180, 0x287b0])? },
+            destroy_query: unsafe { member(pointer, bindings, 44, [0x22860, 0x267e0])? },
             _physics: physics,
             _tier0: tier0,
         })
@@ -279,6 +290,15 @@ struct Query<'a> {
     pointer: Pointer,
 }
 
+struct QueryMethods {
+    count: Count,
+    triangles: TriangleCount,
+    data: GameData,
+    vertices: Vertices,
+    get_material: Material,
+    set_material: SetMaterial,
+}
+
 impl Drop for Query<'_> {
     fn drop(&mut self) {
         unsafe {
@@ -292,6 +312,27 @@ fn point(vector: Vector) -> DVec3 {
 }
 
 impl Collide<'_> {
+    fn open_query(&self) -> Result<(Query<'_>, QueryMethods), String> {
+        let pointer = unsafe { (self.api.query)(self.api.pointer, self.pointer) };
+        if pointer.is_null() {
+            return Err("Native physics query could not be created".into());
+        }
+        let query = Query {
+            body: self,
+            pointer,
+        };
+        let bindings = self.api.bindings;
+        let methods = QueryMethods {
+            count: unsafe { member(pointer, bindings, 2, [0x20b00, 0x246c0])? },
+            triangles: unsafe { member(pointer, bindings, 3, [0x20b10, 0x246d0])? },
+            data: unsafe { member(pointer, bindings, 4, [0x20b30, 0x246f0])? },
+            vertices: unsafe { member(pointer, bindings, 5, [0x20b50, 0x24710])? },
+            get_material: unsafe { member(pointer, bindings, 7, [0x20bf0, 0x247b0])? },
+            set_material: unsafe { member(pointer, bindings, 8, [0x20c20, 0x247e0])? },
+        };
+        Ok((query, methods))
+    }
+
     fn verify(
         &self,
         body: &Body,
@@ -308,21 +349,9 @@ impl Collide<'_> {
         if !volume.is_finite() || volume <= 0.0 {
             return Err("Native physics body has invalid volume".into());
         }
-        let pointer = unsafe { (self.api.query)(self.api.pointer, self.pointer) };
-        if pointer.is_null() {
-            return Err("Native physics query could not be created".into());
-        }
-        let query = Query {
-            body: self,
-            pointer,
-        };
-        let count: Count = unsafe { member(pointer, self.api.base, 2, 0x20b00)? };
-        let triangles: TriangleCount = unsafe { member(pointer, self.api.base, 3, 0x20b10)? };
-        let data: GameData = unsafe { member(pointer, self.api.base, 4, 0x20b30)? };
-        let vertices: Vertices = unsafe { member(pointer, self.api.base, 5, 0x20b50)? };
-        let get_material: Material = unsafe { member(pointer, self.api.base, 7, 0x20bf0)? };
-        let set_material: SetMaterial = unsafe { member(pointer, self.api.base, 8, 0x20c20)? };
-        if unsafe { count(pointer) } != body.shapes.len() as i32 {
+        let (query, methods) = self.open_query()?;
+        let pointer = query.pointer;
+        if unsafe { (methods.count)(pointer) } != body.shapes.len() as i32 {
             return Err("Native physics changed the number of convex hulls".into());
         }
         let shapes: BTreeMap<_, _> = body
@@ -332,12 +361,12 @@ impl Collide<'_> {
             .collect();
         let mut seen = BTreeSet::new();
         for index in 0..body.shapes.len() as i32 {
-            let brush = unsafe { data(pointer, index) };
+            let brush = unsafe { (methods.data)(pointer, index) };
             let shape = shapes
                 .get(&brush)
                 .filter(|_| seen.insert(brush))
                 .ok_or("Native physics changed convex brush references")?;
-            let triangle_count = unsafe { triangles(pointer, index) };
+            let triangle_count = unsafe { (methods.triangles)(pointer, index) };
             if !(4..=MAX_TRIANGLES).contains(&triangle_count) {
                 return Err(Failure::shape(
                     Stage::GeometryVerification,
@@ -368,7 +397,7 @@ impl Collide<'_> {
             for triangle in 0..triangle_count {
                 let mut corners = [Vector::default(); 3];
                 unsafe {
-                    vertices(pointer, index, triangle, corners.as_mut_ptr());
+                    (methods.vertices)(pointer, index, triangle, corners.as_mut_ptr());
                 }
                 let corners = corners.map(point);
                 for corner in corners {
@@ -411,10 +440,10 @@ impl Collide<'_> {
                     })?;
                 if assign {
                     unsafe {
-                        set_material(pointer, index, triangle, material);
+                        (methods.set_material)(pointer, index, triangle, material);
                     }
                 }
-                if unsafe { get_material(pointer, index, triangle) } != material {
+                if unsafe { (methods.get_material)(pointer, index, triangle) } != material {
                     return Err(Failure::shape(
                         Stage::GeometryVerification,
                         brush,

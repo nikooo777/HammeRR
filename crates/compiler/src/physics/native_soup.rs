@@ -72,19 +72,9 @@ impl Collide<'_> {
         if !volume.is_finite() || f64::from(volume.abs()) > GEOMETRY_EPSILON {
             return Err("Native terrain mesh must have zero finite volume".into());
         }
-        let pointer = unsafe { (self.api.query)(self.api.pointer, self.pointer) };
-        if pointer.is_null() {
-            return Err("Native terrain query could not be created".into());
-        }
-        let _query = Query {
-            body: self,
-            pointer,
-        };
-        let count: Count = unsafe { member(pointer, self.api.base, 2, 0x20b00)? };
-        let triangles: TriangleCount = unsafe { member(pointer, self.api.base, 3, 0x20b10)? };
-        let vertices: Vertices = unsafe { member(pointer, self.api.base, 5, 0x20b50)? };
-        let get_material: Material = unsafe { member(pointer, self.api.base, 7, 0x20bf0)? };
-        if unsafe { count(pointer) } != mesh.triangles.len() as i32 {
+        let (query, methods) = self.open_query()?;
+        let pointer = query.pointer;
+        if unsafe { (methods.count)(pointer) } != mesh.triangles.len() as i32 {
             return Err("Native terrain mesh changed its triangle hull count".into());
         }
         let expected: Vec<_> = mesh
@@ -101,7 +91,7 @@ impl Collide<'_> {
         }
         let mut seen = vec![false; mesh.triangles.len()];
         for index in 0..mesh.triangles.len() as i32 {
-            if unsafe { triangles(pointer, index) } != 2 {
+            if unsafe { (methods.triangles)(pointer, index) } != 2 {
                 return Err("Native terrain triangle needs two collision sides".into());
             }
             let mut match_index = None;
@@ -109,10 +99,11 @@ impl Collide<'_> {
             for side in 0..2 {
                 let mut corners = [Vector::default(); 3];
                 unsafe {
-                    vertices(pointer, index, side, corners.as_mut_ptr());
+                    (methods.vertices)(pointer, index, side, corners.as_mut_ptr());
                 }
                 let corners = corners.map(point);
-                actual_materials[side as usize] = unsafe { get_material(pointer, index, side) };
+                actual_materials[side as usize] =
+                    unsafe { (methods.get_material)(pointer, index, side) };
                 if corners.iter().any(|point| !point.is_finite()) {
                     return Err("Native terrain vertices are invalid".into());
                 }

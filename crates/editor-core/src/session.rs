@@ -1388,6 +1388,27 @@ impl Session {
         Ok((classname.into(), values.into_iter().collect()))
     }
 
+    fn template_field(classname: &str, key: &str, value: &str, kind_name: &str) -> bool {
+        compiler::instances::static_prop_parameter(classname, key, value)
+            .is_some_and(|(_, expected)| kind_name == expected)
+            || map_core::light::value_kind(classname, key).is_some_and(|kind| {
+                let expected_kind = match kind {
+                    map_core::light::ValueKind::Color => "color255",
+                    map_core::light::ValueKind::HdrGain
+                    | map_core::light::ValueKind::SunSpreadAngle => "float",
+                    map_core::light::ValueKind::FalloffDistance
+                    | map_core::light::ValueKind::AttenuationCoefficient => "string",
+                    map_core::light::ValueKind::SpotlightAngle
+                    | map_core::light::ValueKind::SpotlightFocus
+                    | map_core::light::ValueKind::SpotlightPitch
+                    | map_core::light::ValueKind::FalloffRadius
+                    | map_core::light::ValueKind::HardFalloff => "integer",
+                };
+                kind_name == expected_kind
+                    && map_core::light::value_parameter(classname, key, value).is_some()
+            })
+    }
+
     fn validate_property(
         &self,
         classname: &str,
@@ -1430,22 +1451,7 @@ impl Session {
             }
             if let Some(value) = value
                 && !water_damping
-                && !map_core::light::value_kind(classname, key).is_some_and(|kind| {
-                    let expected_kind = match kind {
-                        map_core::light::ValueKind::Color => "color255",
-                        map_core::light::ValueKind::HdrGain
-                        | map_core::light::ValueKind::SunSpreadAngle => "float",
-                        map_core::light::ValueKind::FalloffDistance
-                        | map_core::light::ValueKind::AttenuationCoefficient => "string",
-                        map_core::light::ValueKind::SpotlightAngle
-                        | map_core::light::ValueKind::SpotlightFocus
-                        | map_core::light::ValueKind::SpotlightPitch
-                        | map_core::light::ValueKind::FalloffRadius
-                        | map_core::light::ValueKind::HardFalloff => "integer",
-                    };
-                    property.kind == expected_kind
-                        && map_core::light::value_parameter(classname, key, value).is_some()
-                })
+                && !Self::template_field(classname, key, value, &property.kind)
             {
                 property.validate(value)?;
             }

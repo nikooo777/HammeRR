@@ -288,7 +288,7 @@ pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result
     if helper.properties.iter().any(|(key, value)| {
         key.to_ascii_lowercase().starts_with("replace") && !value.trim().is_empty()
     }) {
-        return Err("Instance extraction does not support nonempty replacement defaults; author light bindings on an ordinary instance reference".into());
+        return Err("Instance extraction does not support nonempty replacement defaults; author light or prop bindings on an ordinary instance reference".into());
     }
     instances::helper_admission(&helper)?;
     let mut allocator_metadata = vmf

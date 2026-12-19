@@ -32,12 +32,14 @@ pub(crate) fn admit_static_prop(entity: &Entity) -> Result<(), String> {
     props::admit_root(entity)
 }
 
+pub use bindings::unresolved_parameter;
 pub use brush_models::is_model as is_brush_model;
 pub(crate) use collapse::custodied_origin as validate_origin_custody;
 pub use collapse::{CollapseEntityKind, collapse_entity_kind, remap_collapsed_entity_sides};
 pub use cubemaps::remap_collapsed_cubemap_sides;
 pub use occurrences::{MAX_OCCURRENCE_BYTES, OccurrencePath, OccurrenceStep, serialize_occurrence};
 pub use ordering::{collapse_root_order, remap_collapsed_ordering};
+pub use props::{STATIC_PROP_FIELDS, static_prop_parameter};
 
 pub const MAX_INSTANCES: usize = map_core::instance_order::MAX_SLOTS;
 pub const MAX_EXPANSION_DEPTH: usize = 4;
@@ -562,11 +564,7 @@ fn admit_helper(entity: &Entity, template: bool) -> Result<(), String> {
         return Err("Instance origin exceeds Source compile bounds".into());
     }
     vector(entity, "angles")?;
-    if let Some(style) = entity.properties.get("fixup_style")
-        && !matches!(style.trim(), "0" | "1" | "2")
-    {
-        return Err("Instance fixup_style must be 0, 1 or 2".into());
-    }
+    names::fixup(entity)?;
     Ok(())
 }
 
@@ -754,6 +752,24 @@ pub struct StaticPropPose {
 }
 
 impl StaticPropPose {
+    pub fn validate_all(
+        poses: &[Self],
+        header: source_formats::mdl::ModelHeader,
+        control: &Control,
+    ) -> Result<(), String> {
+        for (index, pose) in poses.iter().enumerate() {
+            control.checkpoint()?;
+            pose.validate_model_bounds(header).map_err(|error| {
+                if index == 0 {
+                    format!("source pose: {error}")
+                } else {
+                    format!("intermediate pose {index}: {error}")
+                }
+            })?;
+        }
+        Ok(())
+    }
+
     pub fn validate_model_bounds(
         self,
         header: source_formats::mdl::ModelHeader,
@@ -1232,6 +1248,17 @@ fn prepare_purpose_roots<'a>(
     };
     validate_precise(vmf, control).map_err(|message| Diagnostic::error(message, None, None))?;
     let vmf = prepared.vmf.as_ref();
+    if matches!(purpose, PreparationPurpose::Compile(..)) {
+        for entity in vmf.entities.iter().filter(|entity| !entity.hidden) {
+            if let Some((_, message)) = unresolved_parameter(entity) {
+                return Err(Diagnostic::error(
+                    message,
+                    Some(format!("entity:{}", entity.id)),
+                    entity.origin().filter(|point| point.is_finite()),
+                ));
+            }
+        }
+    }
     let mut order_work = 0;
     let order_plan =
         ordering::ScopePlan::capture(vmf, purpose.is_collapse(), &mut order_work, control)

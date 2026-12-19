@@ -38,18 +38,18 @@ fn parse_replacement<'a>(
         );
     }
     let (token, literal) = value.split_once(' ').ok_or(
-        "Instance light binding needs a whole $name followed by an ASCII space and literal value",
+        "Instance binding needs a whole $name followed by an ASCII space and literal value",
     )?;
     let name = map_core::light::parameter_name(token)
-        .ok_or("Instance light binding requires a whole $name with 1–64 ASCII identifier bytes")?;
+        .ok_or("Instance binding requires a whole $name with 1–64 ASCII identifier bytes")?;
     if !template && map_core::light::parameter_name(literal).is_some() {
-        return Err("Unresolved instance light forwarding requires an immediately containing parent binding scope".into());
+        return Err("Unresolved instance forwarding requires an immediately containing parent binding scope".into());
     }
     if literal.trim().is_empty()
         || (literal.contains('$')
             && !(template && map_core::light::parameter_name(literal).is_some()))
     {
-        return Err("Instance light bindings require nonempty literals or an exact whole immediate-parent token in a nested helper; recursive and embedded replacements are unsupported".into());
+        return Err("Instance bindings require nonempty literals or an exact whole immediate-parent token in a nested helper; recursive and embedded replacements are unsupported".into());
     }
     field(value)?;
     field(literal)?;
@@ -76,10 +76,37 @@ pub(super) fn has_forwarding(entity: &Entity) -> bool {
             .any(|(key, value)| replacement_key(key) && forwarding_name(value).is_some())
 }
 
+fn value_parameter<'a>(classname: &str, key: &str, value: &'a str) -> Option<&'a str> {
+    if !value.starts_with('$') {
+        return None;
+    }
+    if classname == "prop_static" {
+        return static_prop_parameter(classname, key, value).map(|(name, _)| name);
+    }
+    map_core::light::value_parameter(classname, key, value)
+}
+
+fn parameter(entity: &Entity) -> Option<(&str, &str)> {
+    let class = entity.classname()?;
+    entity
+        .properties
+        .iter()
+        .find_map(|(key, value)| value_parameter(class, key, value).map(|name| (key, name)))
+}
+
+pub fn unresolved_parameter(entity: &Entity) -> Option<(&str, String)> {
+    let (key, name) = parameter(entity)?;
+    Some((
+        key,
+        format!(
+            "Entity {} needs an instance binding for {key} (${name}). Compile the containing map.",
+            entity.id
+        ),
+    ))
+}
+
 pub(super) fn has_parameters(entity: &Entity) -> bool {
-    entity.properties.iter().any(|(key, value)| {
-        map_core::light::value_parameter(entity.classname().unwrap_or(""), key, value).is_some()
-    })
+    parameter(entity).is_some()
 }
 
 fn charge(work: &mut usize, amount: usize, control: &Control) -> Result<(), String> {
@@ -87,7 +114,7 @@ fn charge(work: &mut usize, amount: usize, control: &Control) -> Result<(), Stri
     *work = work
         .checked_add(amount)
         .filter(|value| *value <= MAX_GEOMETRY_WORK)
-        .ok_or("Instance light bindings exceed the shared geometry-work limit")?;
+        .ok_or("Instance bindings exceed the shared geometry-work limit")?;
     Ok(())
 }
 
@@ -114,10 +141,10 @@ impl<'a> Bindings<'a> {
                 continue;
             };
             if result.get(binding.name).is_some() {
-                return Err(format!("Instance repeats light binding ${}", binding.name));
+                return Err(format!("Instance repeats binding ${}", binding.name));
             }
             if result.len == MAX_BINDINGS {
-                return Err("Instance exceeds ten literal light bindings".into());
+                return Err("Instance exceeds ten literal bindings".into());
             }
             result.values[result.len] = Some(binding);
             result.len += 1;
@@ -144,7 +171,7 @@ impl<'a> Bindings<'a> {
                 .count();
             if let Some((_, binding)) = self.get(&suffix[..length]) {
                 return Err(format!(
-                    "Instance light binding ${} appears outside an immediate supported whole light value field",
+                    "Instance binding ${} appears outside an immediate supported whole value field",
                     binding.name
                 ));
             }
@@ -175,7 +202,7 @@ impl<'a> Bindings<'a> {
                             .checked_add(binding.value.len())
                     })
             })
-            .ok_or("Instance light binding scan-work overflow")?;
+            .ok_or("Instance binding scan-work overflow")?;
         charge(work, scan, control)?;
         let mut used = [false; MAX_BINDINGS];
         for (key, value) in child.world.properties.iter() {
@@ -191,12 +218,10 @@ impl<'a> Bindings<'a> {
             let nested = is_instance(entity);
             for (key, value) in entity.properties.iter() {
                 self.unsupported(key)?;
-                if let Some(name) =
-                    map_core::light::value_parameter(entity.classname().unwrap_or(""), key, value)
-                {
+                if let Some(name) = value_parameter(entity.classname().unwrap_or(""), key, value) {
                     let (index, _) = self.get(name).ok_or_else(|| {
                         format!(
-                            "Child light {} is missing immediate binding ${name}",
+                            "Child entity {} field {key} is missing immediate binding ${name}",
                             entity.id
                         )
                     })?;
@@ -204,7 +229,10 @@ impl<'a> Bindings<'a> {
                 } else if nested && replacement_key(key) {
                     if let Some(name) = forwarding_name(value) {
                         let (index, _) = self.get(name).ok_or_else(|| {
-                            format!("Child instance {} is missing immediate-parent light binding ${name}", entity.id)
+                            format!(
+                                "Child instance {} is missing immediate-parent binding ${name}",
+                                entity.id
+                            )
                         })?;
                         used[index] = true;
                     }
@@ -219,7 +247,7 @@ impl<'a> Bindings<'a> {
         for (index, binding) in self.values[..self.len].iter().enumerate() {
             if !used[index] {
                 return Err(format!(
-                    "Instance light binding ${} is unused by direct visible child lights or forwarding helpers",
+                    "Instance binding ${} is unused by direct visible child lights, static props or forwarding helpers",
                     binding.unwrap().name
                 ));
             }
@@ -248,7 +276,7 @@ impl<'a> Bindings<'a> {
         };
         let (_, binding) = self
             .get(name)
-            .ok_or_else(|| format!("Missing immediate-parent light binding ${name}"))?;
+            .ok_or_else(|| format!("Missing immediate-parent binding ${name}"))?;
         let (token, _) = value.split_once(' ').unwrap();
         token
             .len()
@@ -314,37 +342,33 @@ impl<'a> Bindings<'a> {
             return Ok(Cow::Borrowed(original));
         }
         let classname = original.classname().unwrap_or("");
+        let resolve = |key: &str, value: &'e str| match value_parameter(classname, key, value) {
+            Some(name) => self
+                .get(name)
+                .map(|(_, binding)| binding.value)
+                .ok_or_else(|| format!("Missing immediate binding ${name} for {key}")),
+            None => Ok(value),
+        };
         let bytes = original
             .properties
             .iter()
             .try_fold(0_usize, |bytes, (key, value)| {
-                let value =
-                    if let Some(name) = map_core::light::value_parameter(classname, key, value) {
-                        self.get(name).map(|(_, binding)| binding.value)?
-                    } else {
-                        value
-                    };
-                bytes.checked_add(key.len())?.checked_add(value.len())
-            })
-            .ok_or(
-                "Instance effective light property-work overflow or missing immediate binding",
-            )?;
+                let value = resolve(key, value)?;
+                bytes
+                    .checked_add(key.len())
+                    .and_then(|bytes| bytes.checked_add(value.len()))
+                    .ok_or_else(|| "Instance effective property-work overflow".to_owned())
+            })?;
         let amount = bytes
             .checked_mul(2)
-            .ok_or("Instance effective light copy-work overflow")?;
+            .ok_or("Instance effective copy-work overflow")?;
         charge(work, amount, control)?;
         let mut entity = Entity::new(original.id, "");
         entity.properties.0.clear();
         entity.properties.0.reserve(original.properties.0.len());
         for (key, value) in original.properties.iter() {
             control.checkpoint()?;
-            let value = if let Some(name) = map_core::light::value_parameter(classname, key, value)
-            {
-                let (_, binding) = self.get(name).ok_or("Missing immediate light binding")?;
-                binding.value
-            } else {
-                value
-            };
+            let value = resolve(key, value)?;
             entity.properties.0.push((key.to_owned(), value.to_owned()));
         }
         entities::admit_with_targets(&entity, kind, targets)?;

@@ -357,17 +357,8 @@ pub(crate) fn bake(
                 .poses
                 .and_then(|poses| poses.get(&entity.id))
             {
-                for (index, pose) in poses.iter().enumerate() {
-                    control.checkpoint()?;
-                    pose.validate_model_bounds(asset.header).map_err(|error| {
-                        let stage = if index == 0 {
-                            "source pose".to_owned()
-                        } else {
-                            format!("intermediate pose {index}")
-                        };
-                        format!("Static child prop {stage}: {error}")
-                    })?;
-                }
+                crate::instances::StaticPropPose::validate_all(poses, asset.header, control)
+                    .map_err(|error| format!("Static child prop {error}"))?;
             }
             let binding = instance_metadata
                 .lighting_origins

@@ -183,13 +183,7 @@ impl PreparedInstances<'_> {
             let Some(poses) = self.static_prop_poses(entity.id) else {
                 continue;
             };
-            let path = source_formats::gamefs::asset_relative(
-                entity
-                    .properties
-                    .get("model")
-                    .ok_or("Static child prop requires model")?,
-            )
-            .map_err(|error| error.to_string())?;
+            let path = crate::static_props::model_path(entity)?;
             let result: Result<(), String> = (|| {
                 let header = if let Some(header) = models.get(&path) {
                     *header
@@ -206,18 +200,8 @@ impl PreparedInstances<'_> {
                     models.insert(path.clone(), header);
                     header
                 };
-                for (index, pose) in poses.iter().enumerate() {
-                    control.checkpoint()?;
-                    pose.validate_model_bounds(header).map_err(|error| {
-                        let stage = if index == 0 {
-                            "source pose".to_owned()
-                        } else {
-                            format!("intermediate pose {index}")
-                        };
-                        format!("{stage}: {error}")
-                    })?;
-                }
-                Ok(())
+                crate::static_props::authored(entity, header)?;
+                StaticPropPose::validate_all(poses, header, control)
             })();
             result.map_err(|error| format!("Static child prop {} ({path}): {error}", entity.id))?;
         }

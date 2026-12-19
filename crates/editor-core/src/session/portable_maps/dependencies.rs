@@ -466,6 +466,11 @@ impl<'a> Collection<'a> {
             .unwrap_or_default()
             .to_ascii_lowercase();
         let class = class.as_str();
+        if class == "prop_static"
+            && let Some((_, message)) = compiler::instances::unresolved_parameter(entity)
+        {
+            return Err(message);
+        }
         if class == "func_instance" && matches!(self.input, Input::Package(_)) {
             return Err(format!(
                 "Entity {}: portable sharing of external VMF instances is not yet supported",

@@ -28,8 +28,10 @@ For more levels, declare an explicit forwarding slot at every step. `$Lamp $Lamp
 The root supplies literals. Up to four helper levels and ten replacement slots per helper are supported.
 
 The forwarding operand must be exactly one whole `$identifier`, without surrounding spaces or embedded text. The final `$name literal` field must fit 512 bytes, including its local name and separating space.
-Missing, duplicate or unused declarations fail. Passing a value into an unused descendant slot still fails, and invalid effective light values fail before compile-region filtering.
-Only the supported light value fields consume these bindings. Paths, names, materials and other entity properties remain literal; there is no implicit ancestor search or recursive text substitution.
+Missing, duplicate or unused declarations fail. Passing a value into an unused descendant slot still fails, and invalid field values fail before compile-region filtering.
+Use the same steps for [static props](instances.md#static-props-per-reference).
+For example, pass `$Finish $RoomFinish` to the child and `$RoomFinish 1` to its parent.
+Reference paths, names and brush materials stay literal.
 
 The ordinary property controls and **Edit instance reference…** retain forwarding text. A map whose own references need parent values cannot refresh or compile alone, including **Fullbright**. **Check file** still confirms presence only.
 

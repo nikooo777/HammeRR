@@ -21,8 +21,8 @@ assets and blocked team spawns before compilation.
 | World and ordinary `func_detail` brushes | Checked transformed geometry and textures. |
 | Terrain | Supported explicit grids, borders and transformed geometry. Parent [compile regions](compile-regions.md) can cut the expanded terrain. |
 | Point, spot and sun lights | Checked static or supported built-in appearance settings. |
-| Spotlight targets | Named static `info_target` endpoints in the same child, with Prefix names. |
-| Static props | Supported models, skins, transforms and scoped lighting origins. |
+| Spotlight targets | Named static `info_target` endpoints in the same child. See [name rules](#names-and-parameters). |
+| Static props | Supported models, skins, transforms, [per-reference values](#static-props-per-reference) and scoped lighting origins. |
 | Player spawns | Supported CS:S spawn classes. |
 | Stationary brush models | `func_brush` with supported pivots and initial poses; ordinary opaque `func_wall` with zero source angles. |
 | [Invisible water](#include-an-invisible-water-box) | Unnamed stationary `func_water` and `func_water_analog` boxes. |
@@ -101,8 +101,10 @@ world/detail faces. Automatic samples keep an absent `sides` field absent.
 Cross-occurrence face references remain unsupported.
 
 Static props keep their model, skin, collision, lighting, fade and DX settings.
-Supported scoped `info_lighting` bindings are retained. Source and intermediate
-model bounds must pass the compiler check. Stationary brush models use the same
+Collapse checks each skin against its model and each `lightingorigin`
+against its own child. A same-named helper in the parent cannot replace a
+missing local helper. Source and intermediate model bounds must pass the
+compiler check. Stationary brush models use the same
 material-aware origin and initial-pose preparation as compilation. Changes to
 checked model or material sources require a new preview. Props remain
 compiler-handled native static props; collapse does not convert their meshes
@@ -204,6 +206,25 @@ Eligible requested stationary children also [reflect their assembled baked maps]
 The compiled entity does not retain the child's original angle value.
 The parent reference preview remains unavailable for child models.
 
+## Static props per reference
+
+Use one assembly with different models, skins or collision settings.
+
+1. In the child, select a `prop_static`. Enable **Advanced properties**.
+2. Set **Property key** to `model` and **Value** to `$Part`. Press <kbd>Enter</kbd>.
+3. Set `skin` to `$Finish` the same way. Save the child.
+4. In the parent, select the reference. Set `replace01` to
+   `$Part models/props_c17/oildrum001.mdl` and `replace02` to `$Finish 0`.
+5. Set the values on each other reference. Use a skin that the model has.
+6. Click **Refresh instance contents**. Enable **Instance contents** in
+   **Overlays** to see the result. Compile the parent.
+
+You can also bind `solid` (0, 2 or 6), `ignorenormals`, `disableshadows`,
+`disablevertexlighting`, `disableselfshadowing`, `fademindist`, `fademaxdist`,
+`fadescale`, `screenspacefade`, `mindxlevel` and `maxdxlevel`.
+Use lowercase keys. Keep the whole model path in one value.
+Props and lights share ten slots. Collapse writes the resolved values.
+
 ## Light colors per reference
 
 Use one child map with different point or spot light colors in each reference.
@@ -262,7 +283,7 @@ Nested helpers may use `$name $ParentName` to [forward one immediate-parent valu
 Names are case-insensitive, with 1–64 ASCII letters, digits or underscores; the first character cannot be a digit.
 A parameter must fill the whole supported value field. Each containing reference must supply every used parameter.
 
-Missing, duplicate or unused bindings fail. Invalid effective light values also fail, including in Fullbright builds.
+Missing, duplicate or unused bindings fail. Invalid effective values also fail, including in Fullbright builds.
 An unresolved child template can be edited and saved, but cannot compile alone.
 Preview excludes unresolved lamps and reports a reason; the parent still has no child-light preview.
 
@@ -271,20 +292,31 @@ Spotlights also support `_inner_cone`, `_cone`, `_exponent` and signed `pitch`; 
 Sun lights support `_light`, `_lightHDR`, `_ambient`, `_ambientHDR`, `_lightscaleHDR`, `_AmbientScaleHDR` and `SunSpreadAngle`.
 See [light falloff bindings](instance-authoring.md#bind-light-falloff-distances) for the distance rules.
 See [legacy attenuation bindings](instance-authoring.md#bind-legacy-light-attenuation) for coefficient rules and percentage-distance precedence.
-Bindings apply only to direct child lights. Other scalar fields remain literal.
-Nested references bind their own direct child lights. Explicit forwarding can pass a literal through each of the supported four helper levels, including same-name passthrough.
+Bindings apply to supported fields on direct child lights and static props.
+Nested references bind their own direct children. Explicit forwarding can pass a literal through each of the supported four helper levels, including same-name passthrough.
 Every hop must declare its binding. Implicit ancestor search, same-helper slot lookup, recursive or partial text replacement and parameter declarations remain unsupported.
 
 ## Names and parameters
 
-Use **Advanced properties → Fix Up Name** and **Entity Name Fix Up → Prefix** for supported scoped names.
-Lighting-origin branches require explicit prefixes at every enclosing level.
-Child helper names and references must agree before expansion.
-Supported local helper names and their light/prop references may join nonempty
-ASCII letter, digit or underscore components with hyphens. Fully scoped names
-must fit 127 bytes. Each reference's **Fix Up Name** remains one component
-without hyphens.
-Unsupported replacements, name fixups, scripts or dynamic references fail explicitly.
+1. In the child, give each `info_lighting` or `info_target` a unique **Name**.
+2. Use that exact name on its prop or spotlight. Save the child.
+3. In the parent, select the reference. Enable **Advanced properties**.
+4. Set **Entity Name Fix Up**. For **Prefix** and **Postfix**, set **Fix Up Name**.
+
+| Setting | Result for name `lamp` and reference `west` |
+| --- | --- |
+| **Prefix** (default) | `west-lamp` |
+| **Postfix** | `lamp-west` |
+| **None** | `lamp` |
+
+Nested references get their names first. For example, an outer **Postfix**
+`west` and inner **Prefix** `hall` give `hall-west-lamp`.
+A leading `@` keeps the local name unchanged. The target must still be in
+the same child. A second copy with the same final name stops the build.
+
+Use ASCII letters, digits and underscores. Separate local name parts with
+hyphens. Use one part for **Fix Up Name**. Final names must fit 127 bytes.
+Automatic names, scripts and general target lookup are unavailable.
 
 ## Aim a child spotlight
 

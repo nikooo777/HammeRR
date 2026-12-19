@@ -246,13 +246,7 @@ impl Session {
                 .get(&self.game, path)
                 .and_then(|asset| {
                     asset.materials()?;
-                    for (index, pose) in prop.poses.iter().enumerate() {
-                        ready.control.checkpoint()?;
-                        pose.validate_model_bounds(asset.model.header)
-                            .map_err(|error| {
-                                format!("source/intermediate pose {index}: {error}")
-                            })?;
-                    }
+                    StaticPropPose::validate_all(&prop.poses, asset.model.header, &ready.control)?;
                     Instance::new(&prop.entity, asset)
                 })
                 .map_err(|error| prop.error(&error))?;

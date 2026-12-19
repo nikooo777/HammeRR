@@ -17,6 +17,15 @@ pub(crate) enum Binding {
     Missing,
 }
 
+impl Binding {
+    pub(crate) fn helper(self) -> Result<u32, String> {
+        match self {
+            Self::Helper(id) => Ok(id),
+            Self::Missing => Err("lightingorigin must name one visible local info_lighting".into()),
+        }
+    }
+}
+
 pub(crate) fn point(helper: &Entity) -> Result<DVec3, String> {
     let point = helper
         .origin()
@@ -74,9 +83,7 @@ impl<'a> Origins<'a> {
         let Some(name) = name.filter(|name| !name.is_empty()) else {
             return Ok(None);
         };
-        if matches!(binding, Some(Binding::Missing)) {
-            return Err("lightingorigin must name one visible local info_lighting".into());
-        }
+        let expected = binding.copied().map(Binding::helper).transpose()?;
         let helper = match self.named.get(name) {
             Some(Named::Unique(helper)) => helper,
             Some(Named::Ambiguous) => {
@@ -86,9 +93,7 @@ impl<'a> Origins<'a> {
                 return Err("lightingorigin must name one visible info_lighting".into());
             }
         };
-        if let Some(Binding::Helper(expected)) = binding
-            && helper.id != *expected
-        {
+        if expected.is_some_and(|id| id != helper.id) {
             return Err("lightingorigin does not match its local instance helper".into());
         }
         point(helper).map(Some)

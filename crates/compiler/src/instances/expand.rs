@@ -467,11 +467,14 @@ impl<'a> Expansion<'a> {
                             name: None,
                             binding: None,
                         };
-                        if matches!(kind, entities::Kind::Spot)
-                            && let Some(reference) = entity
-                                .properties
-                                .get("target")
-                                .filter(|value| !value.is_empty())
+                        let key = match kind {
+                            entities::Kind::Spot => Some("target"),
+                            entities::Kind::StaticProp => Some("lightingorigin"),
+                            _ => None,
+                        };
+                        if let Some(key) = key
+                            && let Some(reference) =
+                                entity.properties.get(key).filter(|value| !value.is_empty())
                         {
                             let name = names::compose(
                                 &self.name_scopes,
@@ -480,34 +483,21 @@ impl<'a> Expansion<'a> {
                                 self.control,
                             )
                             .map_err(EditError::Invalid)?;
-                            spec.name = Some(("target", name));
-                        }
-                        if matches!(kind, entities::Kind::StaticProp)
-                            && let Some(reference) = entity
-                                .properties
-                                .get("lightingorigin")
-                                .filter(|value| !value.is_empty())
-                        {
-                            let name = names::compose(
-                                &self.name_scopes,
-                                reference,
-                                &mut self.work,
-                                self.control,
-                            )
-                            .map_err(EditError::Invalid)?;
-                            spec.name = Some(("lightingorigin", name));
-                            spec.binding = Some(
-                                child
+                            spec.name = Some((key, name));
+                            if matches!(kind, entities::Kind::StaticProp) {
+                                use crate::lighting_origins::Binding;
+                                let binding = child
                                     .names
                                     .helpers
                                     .get(reference)
                                     .and_then(|id| local_helpers.get(id))
                                     .copied()
-                                    .map_or(
-                                        crate::lighting_origins::Binding::Missing,
-                                        crate::lighting_origins::Binding::Helper,
-                                    ),
-                            );
+                                    .map_or(Binding::Missing, Binding::Helper);
+                                if self.purpose.is_collapse() {
+                                    binding.helper().map_err(EditError::Invalid)?;
+                                }
+                                spec.binding = Some(binding);
+                            }
                         }
                         let effective = bindings
                             .resolve(

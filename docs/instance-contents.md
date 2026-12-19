@@ -19,7 +19,8 @@ Display, picking and framing load supported static-prop assets through the norma
 
 ## Show static props
 
-1. Save supported `prop_static` entities in the child.
+1. Save supported `prop_static` entities in the child. Set any
+   [prop values](instances.md#static-props-per-reference) on the parent reference.
 2. Return to the parent and click **Refresh instance contents**.
 3. Enable **Instance contents** in **Overlays**.
 4. Click a displayed prop to select its outer containing reference.

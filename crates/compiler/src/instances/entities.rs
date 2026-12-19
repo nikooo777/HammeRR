@@ -87,7 +87,7 @@ fn admit_light(
         return super::targets::admit(entity);
     }
     if matches!(kind, Kind::StaticProp) {
-        return props::admit(entity);
+        return props::admit(entity, template);
     }
     if !entity.solids.is_empty()
         || !entity.extra.is_empty()

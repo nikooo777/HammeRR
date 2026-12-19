@@ -243,7 +243,15 @@ fn field(entity: &Entity, class: Option<&Class>, key: String, stored_value: Opti
         result.description =
             "Stored in the water transition projection. Use Overlay… to refit or rebind it.".into();
     }
-    if map_core::light::value_parameter(
+    if compiler::instances::static_prop_parameter(
+        entity.classname().unwrap_or_default(),
+        &result.key,
+        &result.value,
+    )
+    .is_some()
+    {
+        result.description = "Static prop template. Bind this value with replace01–replace10 on the containing func_instance. Compile the parent map.".into();
+    } else if map_core::light::value_parameter(
         entity.classname().unwrap_or_default(),
         &result.key,
         &result.value,

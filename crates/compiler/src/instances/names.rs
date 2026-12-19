@@ -1,7 +1,8 @@
 use super::*;
 
 pub(super) fn component(name: &str) -> Result<(), String> {
-    if name.len() > MAX_LIGHTING_ORIGIN_NAME_BYTES || !name.split('-').all(valid_component) {
+    let local = name.strip_prefix('@').unwrap_or(name);
+    if name.len() > MAX_LIGHTING_ORIGIN_NAME_BYTES || !local.split('-').all(valid_component) {
         return Err(format!(
             "Local instance names require at most {MAX_LIGHTING_ORIGIN_NAME_BYTES} bytes of nonempty ASCII letter, digit or underscore components joined by hyphens"
         ));
@@ -99,43 +100,51 @@ pub(super) fn admit(entity: &Entity) -> Result<(), String> {
     check_point(entity)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Fixup {
+    Prefix,
+    Postfix,
+    None,
+}
+
+pub(super) fn fixup(entity: &Entity) -> Result<Fixup, String> {
+    match entity.properties.get("fixup_style").map(str::trim) {
+        None | Some("0") => Ok(Fixup::Prefix),
+        Some("1") => Ok(Fixup::Postfix),
+        Some("2") => Ok(Fixup::None),
+        _ => Err("Instance fixup_style must be 0, 1 or 2".into()),
+    }
+}
+
 pub(super) struct Scope {
-    name: String,
-    error: Option<&'static str>,
+    style: Fixup,
+    name: Result<String, &'static str>,
 }
 
 impl Scope {
     pub fn capture(entity: &Entity, work: &mut usize, control: &Control) -> Result<Self, String> {
+        let style = fixup(entity)?;
         let name = entity.properties.get("targetname").unwrap_or("");
-        let error = if entity.properties.iter().any(|(key, _)| {
+        let name = if entity.properties.iter().any(|(key, _)| {
             (key.eq_ignore_ascii_case("targetname") && key != "targetname")
                 || (key.eq_ignore_ascii_case("fixup_style") && key != "fixup_style")
         }) {
-            Some("Named instance branches require canonical targetname and fixup_style properties")
+            Err("Named instance branches require canonical targetname and fixup_style properties")
+        } else if style == Fixup::None {
+            Ok(String::new())
         } else if entity
             .properties
             .get("name")
             .is_some_and(|name| !name.is_empty())
         {
-            Some("Named instance branches do not support a nonempty fallback name")
-        } else if entity
-            .properties
-            .get("fixup_style")
-            .is_some_and(|style| style.trim() != "0")
-        {
-            Some("Named instance branches require Prefix fixup_style 0 on every ancestor")
+            Err("Named instance branches do not support a nonempty fallback name")
         } else if !valid_component(name) {
-            Some("Named instance branches require an explicit ASCII Fix Up Name on every ancestor")
+            Err("Prefix and Postfix require an explicit ASCII Fix Up Name")
         } else {
-            None
-        };
-        let name = if error.is_none() {
             charge(work, name.len(), control)?;
-            name.to_owned()
-        } else {
-            String::new()
+            Ok(name.to_owned())
         };
-        Ok(Self { name, error })
+        Ok(Self { name, style })
     }
 }
 
@@ -145,29 +154,27 @@ pub(super) fn compose(
     work: &mut usize,
     control: &Control,
 ) -> Result<String, String> {
-    let mut length = local.len();
-    for scope in scopes {
-        if let Some(error) = scope.error {
-            return Err(error.into());
-        }
-        length = length
-            .checked_add(scope.name.len())
-            .and_then(|value| value.checked_add(1))
-            .ok_or("Scoped lighting origin name length overflow")?;
-    }
+    let Some((scope, parents)) = scopes
+        .split_last()
+        .filter(|(scope, _)| !local.starts_with('@') && scope.style != Fixup::None)
+    else {
+        charge(work, local.len(), control)?;
+        return Ok(local.to_owned());
+    };
+    let raw = scope.name.as_deref().map_err(|error| (*error).to_owned())?;
+    let name = compose(parents, raw, work, control)?;
+    let length = local.len() + 1 + name.len();
     if length > MAX_LIGHTING_ORIGIN_NAME_BYTES {
         return Err(format!(
-            "Scoped lighting origin name exceeds {MAX_LIGHTING_ORIGIN_NAME_BYTES} bytes"
+            "Scoped instance name exceeds {MAX_LIGHTING_ORIGIN_NAME_BYTES} bytes"
         ));
     }
     charge(work, length, control)?;
-    let mut name = String::with_capacity(length);
-    for scope in scopes {
-        name.push_str(&scope.name);
-        name.push('-');
-    }
-    name.push_str(local);
-    Ok(name)
+    Ok(if scope.style == Fixup::Postfix {
+        format!("{local}-{name}")
+    } else {
+        format!("{name}-{local}")
+    })
 }
 
 #[derive(Default)]

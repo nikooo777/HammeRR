@@ -238,6 +238,7 @@ impl Session {
                         continue;
                     }
                     if let Some(property) = class.property(key)
+                        && !Self::template_field(classname, key, value, &property.kind)
                         && let Err(error) = property.validate(value)
                     {
                         let mut property_location = location.clone();
@@ -275,7 +276,22 @@ impl Session {
                     None,
                 );
             }
-            if let Some(assets) = &mut assets {
+            if let Some((key, message)) = compiler::instances::unresolved_parameter(entity) {
+                result.add(
+                    if entity.hidden {
+                        Severity::Info
+                    } else {
+                        Severity::Error
+                    },
+                    "compiler_entity",
+                    &Location {
+                        property: Some(key.into()),
+                        ..location.clone()
+                    },
+                    message,
+                    None,
+                );
+            } else if let Some(assets) = &mut assets {
                 assets.entity(entity, &location, &[], &mut result);
             }
             for (connection_index, connection) in entity.connections.iter().flatten().enumerate() {

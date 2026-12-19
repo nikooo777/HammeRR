@@ -1,14 +1,43 @@
 use super::*;
 
-pub(super) fn admit(entity: &Entity) -> Result<(), String> {
-    admit_profile(entity, false)
+pub const STATIC_PROP_FIELDS: &[(&str, &str)] = &[
+    ("model", "studio"),
+    ("skin", "integer"),
+    ("solid", "choices"),
+    ("ignorenormals", "choices"),
+    ("disableshadows", "choices"),
+    ("disablevertexlighting", "choices"),
+    ("disableselfshadowing", "choices"),
+    ("fademindist", "float"),
+    ("fademaxdist", "float"),
+    ("fadescale", "float"),
+    ("screenspacefade", "choices"),
+    ("mindxlevel", "choices"),
+    ("maxdxlevel", "choices"),
+];
+
+pub fn static_prop_parameter<'a>(
+    class: &str,
+    key: &str,
+    value: &'a str,
+) -> Option<(&'a str, &'static str)> {
+    if class != "prop_static" {
+        return None;
+    }
+    let name = map_core::light::parameter_name(value)?;
+    let (_, kind) = STATIC_PROP_FIELDS.iter().find(|(field, _)| *field == key)?;
+    Some((name, kind))
+}
+
+pub(super) fn admit(entity: &Entity, template: bool) -> Result<(), String> {
+    admit_profile(entity, false, template)
 }
 
 pub(super) fn admit_root(entity: &Entity) -> Result<(), String> {
-    admit_profile(entity, true)
+    admit_profile(entity, true, false)
 }
 
-fn admit_profile(entity: &Entity, root_name: bool) -> Result<(), String> {
+fn admit_profile(entity: &Entity, root_name: bool, template: bool) -> Result<(), String> {
     if !entity.solids.is_empty()
         || !entity.extra.is_empty()
         || entity
@@ -19,6 +48,7 @@ fn admit_profile(entity: &Entity, root_name: bool) -> Result<(), String> {
         return Err("Static child props cannot have brushes, connections or opaque blocks".into());
     }
     let mut keys = BTreeSet::new();
+    let mut has_parameters = false;
     for (key, value) in entity.properties.iter() {
         field(key)?;
         field(value)?;
@@ -30,6 +60,10 @@ fn admit_profile(entity: &Entity, root_name: bool) -> Result<(), String> {
             return Err(format!(
                 "Static child prop requires canonical property {lower}"
             ));
+        }
+        if template && static_prop_parameter("prop_static", key, value).is_some() {
+            has_parameters = true;
+            continue;
         }
         match key {
             "classname" | "origin" | "angles" | "model" => {}
@@ -87,22 +121,15 @@ fn admit_profile(entity: &Entity, root_name: bool) -> Result<(), String> {
     if entity.properties.get("classname") != Some("prop_static") {
         return Err("Static child prop requires canonical classname prop_static".into());
     }
-    let model = source_formats::gamefs::asset_relative(
-        entity
-            .properties
-            .get("model")
-            .ok_or("Static child prop requires model")?,
-    )
-    .map_err(|error| error.to_string())?;
-    if !model.starts_with("models/") || !model.ends_with(".mdl") {
-        return Err("Static child prop model must name a models/*.mdl asset".into());
+    if !has_parameters {
+        crate::static_props::model_path(entity)?;
+        crate::static_props::visibility(entity)?;
     }
     source_formats::render_color::model_appearance(
         entity.properties.get("rendermode"),
         entity.properties.get("renderamt"),
         entity.properties.get("renderfx"),
     )?;
-    crate::static_props::visibility(entity)?;
     check_pose(entity)?;
     Ok(())
 }

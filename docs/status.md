@@ -10,9 +10,10 @@ Successful tag builds publish Linux and Windows x86_64 packages, SHA-256 checksu
 
 ## Portable maps
 
-**Works:** one VMF with compressed custom materials, textures, skies and model
-resources; explicit BSP/folder imports; automatic private mounts on Open; atomic
-Save refresh; plain VMF and assets ZIP exports. UI and MCP share these operations.
+**Works:** Import custom assets from a BSP or folders. Open mounts them from
+the VMF. Save updates the package atomically. Export a plain VMF or a ZIP of
+assets. Older packages with complete DX9 base models can open on game builds
+without legacy mesh files.
 
 **Not yet:** portable external instances, arbitrary dynamic resource discovery,
 or automatic mounting by Hammer. See [Portable VMFs](portable-maps.md).

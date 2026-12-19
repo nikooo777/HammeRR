@@ -69,7 +69,7 @@ impl Session {
             )
         };
         if let Some(assets) = assets {
-            for path in assets.base_dependencies() {
+            for path in dependencies::required_base(assets.base_dependencies()) {
                 if !mounted
                     .contains(path)
                     .map_err(|e| format!("Base content {path}: {e}"))?

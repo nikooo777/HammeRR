@@ -26,6 +26,10 @@ cues are retained; custom preloaded sound scripts include all declared waves. Re
 Assets that match official installed game VPKs stay base-game dependencies.
 Explicitly imported BSP assets are retained, including unused files.
 
+For a base-game model, install the matching `.mdl`, `.vvd` and `.dx90.vtx`.
+With this set, older VMFs can open without the game's `.dx80.vtx` and
+`.sw.vtx` files. Packaged files stay in the VMF.
+
 Source order on refresh is: chosen folders, chosen BSP, retained package,
 configured content. Save and Compile refresh these dependencies. Unchanged
 compressed data is reused. A failed refresh leaves the previous file intact.

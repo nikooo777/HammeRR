@@ -17,6 +17,25 @@ use source_formats::{
 
 use crate::bounded_file::Source;
 
+const REQUIRED_MESH: [&str; 2] = [".vvd", ".dx90.vtx"];
+const LEGACY_VTX: [&str; 2] = [".dx80.vtx", ".sw.vtx"];
+
+pub(super) fn required_base(paths: &BTreeSet<String>) -> impl Iterator<Item = &String> {
+    paths.iter().filter(|path| {
+        let Some(stem) = LEGACY_VTX
+            .iter()
+            .find_map(|suffix| path.strip_suffix(suffix))
+        else {
+            return true;
+        };
+        !stem.starts_with("models/")
+            || !paths.contains(&format!("{stem}.mdl"))
+            || !REQUIRED_MESH
+                .iter()
+                .all(|suffix| paths.contains(&format!("{stem}{suffix}")))
+    })
+}
+
 #[derive(Default, Clone)]
 pub(in crate::session) struct Sources {
     pub bsp: Option<PathBuf>,
@@ -449,10 +468,10 @@ impl Collection {
                 self.surface_property(&surface, path)?;
             }
             let stem = path.strip_suffix(".mdl").ok_or("Invalid model suffix")?;
-            for suffix in [".vvd", ".dx90.vtx"] {
+            for suffix in REQUIRED_MESH {
                 self.enqueue(format!("{stem}{suffix}"), path)?;
             }
-            for suffix in [".dx80.vtx", ".sw.vtx", ".phy"] {
+            for suffix in LEGACY_VTX.into_iter().chain([".phy"]) {
                 let companion = format!("{stem}{suffix}");
                 if self.read(&companion, path, true)?.is_some() {
                     self.enqueue(companion, path)?;
@@ -473,8 +492,9 @@ impl Collection {
                 )?;
             }
         } else if path.ends_with(".vtx") || path.ends_with(".phy") {
-            let stem = [".dx90.vtx", ".dx80.vtx", ".sw.vtx", ".phy"]
-                .iter()
+            let stem = LEGACY_VTX
+                .into_iter()
+                .chain([".dx90.vtx", ".phy"])
                 .find_map(|suffix| path.strip_suffix(suffix))
                 .ok_or_else(|| format!("Unsupported model companion: {path}"))?;
             let model_path = format!("{stem}.mdl");
@@ -790,14 +810,15 @@ pub(super) fn collect(
             .map(|(name, data)| PakEntry { name, data })
             .collect(),
     };
+    let base_paths = required_base(&c.base_paths).cloned().collect();
     let assets = match &vmf.assets {
-        Some(previous) if previous.same_content(&archive, &c.base_paths) => previous.clone(),
+        Some(previous) if previous.same_content(&archive, &base_paths) => previous.clone(),
         Some(previous) if previous.same_assets(&archive) => Arc::new(
             previous
-                .with_base_dependencies(c.base_paths)
+                .with_base_dependencies(base_paths)
                 .map_err(|e| e.to_string())?,
         ),
-        _ => Arc::new(MapAssets::new(archive, c.base_paths).map_err(|error| error.to_string())?),
+        _ => Arc::new(MapAssets::new(archive, base_paths).map_err(|error| error.to_string())?),
     };
     let games = [c.roots, c.game, c.base];
     let mut guards = Vec::new();

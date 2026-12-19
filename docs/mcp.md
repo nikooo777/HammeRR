@@ -276,9 +276,10 @@ Call `portable_map` with one `action`:
 An omitted `source_vmf` uses the open map. Exports require a different path and
 preserve the source. An explicit source can be packaged without opening its
 geometry; this does not validate or repair that geometry. No BSP is inferred.
-Open mounts verified assets before configured content. Save and Compile refresh
-dependencies; failures preserve previous output. See [limits and external-tool
-steps](portable-maps.md).
+Open mounts verified assets before configured content. A base-game model with
+its MDL, VVD and DX9 VTX can omit the DX8 and software VTX files.
+Save and Compile refresh dependencies. Failures preserve previous output.
+See [limits and external-tool steps](portable-maps.md).
 
 ## Start a task
 

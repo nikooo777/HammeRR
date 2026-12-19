@@ -115,7 +115,9 @@ impl<'a> Capture<'a> {
         let magnitude = envelope.magnitude;
         let transform = StaticProp {
             origin: origin.as_vec3().to_array(),
-            angles: crate::static_props::angles(entity)?.as_vec3().to_array(),
+            angles: map_core::query::native_model_angles(entity)?
+                .as_vec3()
+                .to_array(),
             ..StaticProp::default()
         }
         .transform()

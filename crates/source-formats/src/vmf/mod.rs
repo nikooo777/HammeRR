@@ -60,6 +60,15 @@ impl Properties {
             .map(|(_, v)| v.as_str())
     }
 
+    pub fn unique<'a>(&'a self, key: &'a str) -> Result<Option<&'a str>, String> {
+        let mut values = self.get_all(key);
+        let value = values.next();
+        if values.next().is_some() {
+            return Err(format!("Ambiguous duplicate property {key}"));
+        }
+        Ok(value)
+    }
+
     /// Replaces the first value stored under `key`, or appends a new pair.
     pub fn set(&mut self, key: impl Into<String>, value: impl Into<String>) {
         let key = key.into();

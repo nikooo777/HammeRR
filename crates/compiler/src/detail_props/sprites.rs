@@ -1,4 +1,4 @@
-use glam::{DQuat, DVec3, EulerRot};
+use glam::DVec3;
 use source_formats::{
     bsp::{DetailProp, DetailSprite},
     keyvalues::Node,
@@ -100,7 +100,7 @@ impl Definition {
 }
 
 fn explicit_number(entity: &Entity, key: &str, default: f64, max: f64) -> Result<f64, String> {
-    let Some(raw) = entity.properties.get(key) else {
+    let Some(raw) = entity.properties.unique(key)? else {
         return Ok(default);
     };
     raw.trim()
@@ -111,14 +111,14 @@ fn explicit_number(entity: &Entity, key: &str, default: f64, max: f64) -> Result
 }
 
 pub(super) fn explicit(entity: &Entity, prop: &mut DetailProp) -> Result<DetailSprite, String> {
-    if let Some(raw) = entity.properties.get("spriterandomscale")
+    if let Some(raw) = entity.properties.unique("spriterandomscale")?
         && raw.parse::<f64>().ok().filter(|value| value.is_finite()) != Some(0.0)
     {
         return Err("Explicit detail sprites require spriterandomscale=0".into());
     }
     let shape = if let Some(name) = entity
         .properties
-        .get("sprite_shape")
+        .unique("sprite_shape")?
         .filter(|name| !name.trim().is_empty())
     {
         let angle = explicit_number(entity, "shape_angle", 0.0, 255.0)?;
@@ -130,10 +130,10 @@ pub(super) fn explicit(entity: &Entity, prop: &mut DetailProp) -> Result<DetailS
         }
         None
     };
-    let required = |key| {
+    let required = |key: &'static str| {
         entity
             .properties
-            .get(key)
+            .unique(key)?
             .ok_or_else(|| format!("Explicit detail sprite requires {key}"))
     };
     let upper_left = vector::<2>(required("position_ul")?, "position_ul")?;
@@ -157,7 +157,7 @@ pub(super) fn explicit(entity: &Entity, prop: &mut DetailProp) -> Result<DetailS
     }
     let scale = entity
         .properties
-        .get("scale")
+        .unique("scale")?
         .unwrap_or("1")
         .parse::<f32>()
         .ok()
@@ -277,8 +277,7 @@ fn check_orientation_bounds(
     scale: f32,
 ) -> Result<(), String> {
     if orientation == 0 {
-        let radians = angles.map(f64::to_radians);
-        let rotation = DQuat::from_euler(EulerRot::ZYX, radians.y, radians.x, radians.z);
+        let rotation = map_core::query::source_angle_rotation(angles);
         let right = rotation * DVec3::NEG_Y;
         let up = rotation * DVec3::Z;
         for x in [sprite.upper_left[0], sprite.lower_right[0]] {

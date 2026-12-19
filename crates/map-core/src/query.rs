@@ -430,38 +430,61 @@ pub fn bounds_of(doc: &Document, ids: &[ObjectId]) -> Option<(DVec3, DVec3)> {
     union(ids.iter().filter_map(|&id| bounds(doc, id)))
 }
 
-pub fn point_entity_angles(entity: &Entity) -> Option<DVec3> {
-    let mut angles = match entity.properties.get("angles") {
-        Some(value) => source_formats::vmf::parse_vec3(value)?,
+pub(crate) fn vertical_angle(angle: f64) -> Option<f64> {
+    match angle {
+        -1.0 => Some(-90.0),
+        -2.0 => Some(90.0),
+        _ => None,
+    }
+}
+
+pub fn checked_point_entity_angles(entity: &Entity) -> Result<DVec3, String> {
+    let raw = entity.properties.unique("angles")?;
+    let angles = match raw {
+        Some(value) => source_formats::vmf::parse_vec3(value)
+            .filter(|v| v.is_finite())
+            .ok_or("angles must contain finite Pitch Yaw Roll")?,
         None => DVec3::ZERO,
     };
-    if entity.properties.get("angles").is_none()
-        && let Some(value) = entity.properties.get("angle")
-    {
-        let angle = value.trim().parse::<f64>().ok()?;
-        angles = match angle {
-            -1.0 => DVec3::new(-90.0, 0.0, 0.0),
-            -2.0 => DVec3::new(90.0, 0.0, 0.0),
-            _ => DVec3::new(0.0, angle, 0.0),
-        };
+    if crate::light::directional(entity) {
+        return crate::light::orientation(entity, angles);
     }
-    if matches!(entity.classname(), Some("light_spot" | "light_environment"))
-        && let Some(value) = entity.properties.get("pitch")
+    if let Some(value) = entity.properties.unique("angle")?
+        && raw.is_none()
     {
-        let pitch = value.trim().parse::<f64>().ok()?;
-        angles.x = -pitch;
+        let angle = value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or("angle must be a finite number")?;
+        return Ok(match vertical_angle(angle) {
+            Some(pitch) => DVec3::new(pitch, 0.0, 0.0),
+            None => DVec3::new(0.0, angle, 0.0),
+        });
     }
-    angles.is_finite().then_some(angles)
+    Ok(angles)
+}
+
+pub fn point_entity_angles(entity: &Entity) -> Option<DVec3> {
+    checked_point_entity_angles(entity).ok()
+}
+
+pub fn native_model_angles(entity: &Entity) -> Result<DVec3, String> {
+    let angles = checked_point_entity_angles(entity)?;
+    if !angles.as_vec3().is_finite() {
+        return Err("Model angles must fit finite native values".into());
+    }
+    Ok(angles.map(|angle| angle % 360.0))
+}
+
+pub fn source_angle_rotation(angles: DVec3) -> DQuat {
+    let radians = angles.map(f64::to_radians);
+    DQuat::from_euler(EulerRot::ZYX, radians.y, radians.x, radians.z)
 }
 
 pub fn source_angle_basis(angles: DVec3) -> DMat3 {
-    let radians = angles.map(f64::to_radians);
-    DMat3::from_quat(DQuat::from_euler(
-        EulerRot::ZYX,
-        radians.y,
-        radians.x,
-        radians.z,
-    ))
+    DMat3::from_quat(source_angle_rotation(angles))
 }
 
 pub fn local_basis(doc: &Document, id: ObjectId) -> Option<glam::DMat3> {

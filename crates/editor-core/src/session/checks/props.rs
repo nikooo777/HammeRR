@@ -161,9 +161,6 @@ impl Checks {
         class: &str,
     ) -> Result<(), String> {
         let path = static_props::model_path(entity)?;
-        if entity.properties.get_all("model").count() != 1 {
-            return Err("Ambiguous model field".into());
-        }
         if usage == ModelUse::Static {
             self.static_count += 1;
             if self.static_count > bsp::MAX_STATIC_PROPS {
@@ -188,13 +185,11 @@ impl Checks {
             .map_err(Clone::clone)?;
         let header = model.header;
         let (solid, pose, check_followers) = if usage == ModelUse::Static {
-            if !header.is_static_prop() {
-                return Err(format!("{path} was not compiled with $staticprop"));
-            }
+            let prop = static_props::authored(entity, header)
+                .map_err(|error| format!("{path}: {error}"))?;
             for pose in poses {
                 pose.validate_model_bounds(header)?;
             }
-            let prop = static_props::authored(entity, header)?;
             (
                 prop.solid,
                 static_props::checked_transform(&prop, header)?,

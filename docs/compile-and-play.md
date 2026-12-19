@@ -238,6 +238,8 @@ Remove unnecessary light names or reduce overlapping groups.
 
 For spotlights, set **Pitch Yaw Roll (Y Z X)** and cone angles.
 For sun, place one `light_environment` and set **Pitch**, direction, **Brightness** and **Ambient**.
+For both lights, a zero or absent `pitch` uses the first value in `angles`.
+Positive values aim up. A spotlight with a target aims at that target.
 Set **SunSpreadAngle** for soft sun shadows. Only sky-visible rays admit the sky contribution.
 
 ![Baked lighting and shadows in the compiled courtyard](images/courtyard-native-shadows.png)

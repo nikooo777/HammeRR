@@ -41,17 +41,27 @@ fn unsupported(entity: &Entity) -> String {
     }
 }
 
-pub fn scale(entity: &Entity) -> Result<f32, String> {
-    if entity.properties.get_all("modelscale").count() > 1 {
-        return Err("Model scale has ambiguous duplicate modelscale properties".into());
+fn input(entity: &Entity) -> Result<Option<&str>, String> {
+    let raw = entity.properties.unique("modelscale")?;
+    if raw.is_some_and(|value| value.len() > MAX_MODEL_SCALE_TEXT_BYTES) {
+        return Err(format!(
+            "Model scale exceeds {MAX_MODEL_SCALE_TEXT_BYTES} UTF-8 bytes"
+        ));
     }
-    let raw = entity.properties.get("modelscale");
+    Ok(raw)
+}
+
+fn unit_value(raw: Option<&str>) -> bool {
+    raw.is_none_or(|value| value.parse::<f64>() == Ok(1.0))
+}
+
+pub fn is_unit_f64(entity: &Entity) -> Result<bool, String> {
+    Ok(unit_value(input(entity)?))
+}
+
+pub fn scale(entity: &Entity) -> Result<f32, String> {
+    let raw = input(entity)?;
     let value = raw.map_or(Ok(1.0), |raw| {
-        if raw.len() > MAX_MODEL_SCALE_TEXT_BYTES {
-            return Err(format!(
-                "Model scale exceeds {MAX_MODEL_SCALE_TEXT_BYTES} UTF-8 bytes"
-            ));
-        }
         let value = raw.parse::<f32>().map_err(|_| range_error())?;
         validate(value)
     })?;
@@ -63,7 +73,7 @@ pub fn scale(entity: &Entity) -> Result<f32, String> {
             if value != 1.0 {
                 return Err(unsupported(entity));
             }
-        } else if raw.is_some_and(|value| value.parse::<f64>().ok() != Some(1.0)) {
+        } else if !unit_value(raw) {
             return Err(unsupported(entity));
         }
     }

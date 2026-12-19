@@ -1,5 +1,5 @@
 use glam::DVec3;
-use source_formats::vmf::parse_vec3;
+use source_formats::vmf::{Entity, parse_vec3};
 use std::collections::BTreeMap;
 
 const MAX_PARAMETER_NAME_BYTES: usize = 64;
@@ -134,6 +134,27 @@ fn scalar(value: Option<&str>, name: &str) -> Result<f64, String> {
     Ok(value)
 }
 
+pub(crate) fn directional(entity: &Entity) -> bool {
+    entity.classname().is_some_and(|name| {
+        name.eq_ignore_ascii_case("light_spot") || name.eq_ignore_ascii_case("light_environment")
+    })
+}
+
+fn source_angles(angles: DVec3, angle: f64, pitch: f64) -> DVec3 {
+    let yaw = if angle == 0.0 { angles.y } else { angle };
+    let elevation = if pitch == 0.0 { angles.x } else { pitch };
+    DVec3::new(-elevation, yaw, angles.z)
+}
+
+pub(crate) fn orientation(entity: &Entity, angles: DVec3) -> Result<DVec3, String> {
+    let angle = scalar(entity.properties.unique("angle")?, "angle")?;
+    let pitch = scalar(entity.properties.unique("pitch")?, "pitch")?;
+    if let Some(vertical) = crate::query::vertical_angle(angle) {
+        return Ok(DVec3::new(vertical, 0.0, angles.z));
+    }
+    Ok(source_angles(angles, angle, pitch))
+}
+
 pub fn direction(
     angles: Option<&str>,
     angle: Option<&str>,
@@ -176,22 +197,15 @@ fn read_direction(
             .ok_or_else(|| "Light angles must contain finite Pitch Yaw Roll".to_string())
     })?;
     let angle = scalar(angle, "angle")?;
-    if angle == -1.0 {
-        return Ok(Some(DVec3::Z));
+    if let Some(vertical) = crate::query::vertical_angle(angle) {
+        return Ok(Some(DVec3::Z * -vertical.signum()));
     }
-    if angle == -2.0 {
-        return Ok(Some(DVec3::NEG_Z));
-    }
-    let yaw = if angle == 0.0 { angles.y } else { angle }
-        .rem_euclid(360.0)
-        .to_radians();
     if defer_pitch && pitch.and_then(parameter_name).is_some() {
         return Ok(None);
     }
-    let pitch = scalar(pitch, "pitch")?;
-    let pitch = if pitch == 0.0 { angles.x } else { pitch }
-        .rem_euclid(360.0)
-        .to_radians();
+    let orientation = source_angles(angles, angle, scalar(pitch, "pitch")?);
+    let yaw = orientation.y.rem_euclid(360.0).to_radians();
+    let pitch = (-orientation.x).rem_euclid(360.0).to_radians();
     Ok(Some(DVec3::new(
         pitch.cos() * yaw.cos(),
         pitch.cos() * yaw.sin(),

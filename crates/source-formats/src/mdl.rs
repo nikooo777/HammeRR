@@ -189,6 +189,19 @@ pub fn physics_resources(data: &[u8], checksum: i32) -> io::Result<PhysicsResour
     })
 }
 
+pub fn model_path(path: &str) -> Result<String, String> {
+    if path.len() > 1024 || path.chars().any(char::is_control) || path.contains(['*', '?']) {
+        return Err(
+            "Use a bounded model asset path without control characters or wildcards".into(),
+        );
+    }
+    let path = asset_relative(path).map_err(|error| error.to_string())?;
+    if !path.starts_with("models/") || !path.ends_with(".mdl") {
+        return Err("Model must name a models/*.mdl asset".into());
+    }
+    Ok(path)
+}
+
 fn break_model_path(name: &str) -> io::Result<String> {
     let mut path = asset_relative(name)?;
     if path.is_empty() || name.trim().is_empty() || name.ends_with(['/', '\\']) {

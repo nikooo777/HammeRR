@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use glam::{DQuat, DVec3};
 use source_formats::bsp::{self, Bsp, Leaf, Model, Node, Plane, StaticProp, StaticProps, contents};
-use source_formats::gamefs::{GameFs, asset_relative};
+use source_formats::gamefs::GameFs;
 use source_formats::mdl::ModelHeader;
 use source_formats::vmf::{Entity, Vmf, parse_vec3};
 
@@ -31,7 +31,7 @@ struct ModelAsset {
 }
 
 fn number(entity: &Entity, key: &str, default: f32) -> Result<f32, String> {
-    entity.properties.get(key).map_or(Ok(default), |raw| {
+    entity.properties.unique(key)?.map_or(Ok(default), |raw| {
         raw.parse::<f32>()
             .ok()
             .filter(|v| v.is_finite())
@@ -40,9 +40,13 @@ fn number(entity: &Entity, key: &str, default: f32) -> Result<f32, String> {
 }
 
 fn integer(entity: &Entity, key: &str, default: i32) -> Result<i32, String> {
-    entity.properties.get(key).map_or(Ok(default), |raw| {
+    entity.properties.unique(key)?.map_or(Ok(default), |raw| {
         raw.parse().map_err(|_| format!("{key} must be an integer"))
     })
+}
+
+pub(crate) fn skin(entity: &Entity) -> Result<i32, String> {
+    integer(entity, "skin", 0)
 }
 
 pub(crate) struct Visibility {
@@ -89,24 +93,6 @@ pub(crate) fn visibility(entity: &Entity) -> Result<Visibility, String> {
         flags,
         dx_levels,
     })
-}
-
-pub(crate) fn angles(entity: &Entity) -> Result<DVec3, String> {
-    let value = if let Some(raw) = entity.properties.get("angles") {
-        parse_vec3(raw).ok_or("angles must contain Pitch Yaw Roll")?
-    } else if entity.properties.get("angle").is_some() {
-        match number(entity, "angle", 0.0)? {
-            -1.0 => DVec3::new(-90.0, 0.0, 0.0),
-            -2.0 => DVec3::new(90.0, 0.0, 0.0),
-            yaw => DVec3::new(0.0, f64::from(yaw), 0.0),
-        }
-    } else {
-        DVec3::ZERO
-    };
-    if !value.is_finite() || value.to_array().iter().any(|v| !(*v as f32).is_finite()) {
-        return Err("angles must fit finite native floats".into());
-    }
-    Ok(value.map(|angle| angle % 360.0))
 }
 
 pub(crate) fn validate_bounds(
@@ -160,28 +146,36 @@ impl Space {
 }
 
 pub fn model_path(entity: &Entity) -> Result<String, String> {
-    let path =
-        asset_relative(entity.properties.get("model").unwrap_or("")).map_err(|e| e.to_string())?;
-    if !path.starts_with("models/") || !path.ends_with(".mdl") {
-        return Err("model must name a models/*.mdl asset".into());
+    let path = entity
+        .properties
+        .unique("model")?
+        .ok_or("Missing model path")?;
+    source_formats::mdl::model_path(path)
+}
+
+pub(crate) fn origin(entity: &Entity) -> Result<DVec3, String> {
+    match entity.properties.unique("origin")? {
+        Some(raw) => parse_vec3(raw)
+            .filter(|point| point.is_finite())
+            .ok_or_else(|| "origin must contain three finite coordinates".into()),
+        None => Ok(DVec3::ZERO),
     }
-    Ok(path)
 }
 
 pub fn authored(entity: &Entity, header: ModelHeader) -> Result<StaticProp, String> {
+    if !header.is_static_prop() {
+        return Err("Model was not compiled with $staticprop".into());
+    }
     if entity.solids.iter().any(|solid| !solid.hidden) {
         return Err("prop_static is a point entity; remove its brush geometry".into());
     }
-    let origin = match entity.properties.get("origin") {
-        Some(raw) => parse_vec3(raw).ok_or("origin must contain three coordinates")?,
-        None => DVec3::ZERO,
-    };
-    let angles = angles(entity)?;
+    let origin = origin(entity)?;
+    let angles = map_core::query::native_model_angles(entity)?;
     let solid = integer(entity, "solid", 6)?;
     if ![0, 2, 6].contains(&solid) {
         return Err("solid must be 0 (none), 2 (bounding box) or 6 (VPhysics)".into());
     }
-    let skin = integer(entity, "skin", 0)?;
+    let skin = skin(entity)?;
     if skin < 0 || skin as usize >= header.skins {
         return Err(format!(
             "skin must be from 0 to {} for this model",
@@ -213,29 +207,15 @@ pub fn authored(entity: &Entity, header: ModelHeader) -> Result<StaticProp, Stri
             _ => return Err(format!("{key} must be 0 or 1")),
         }
     }
-    if number(entity, "modelscale", 1.0)? != 1.0 {
-        return Err("Static-prop output does not support modelscale other than 1; use a compatible dynamic model entity for scale".into());
-    }
+    source_formats::model_scale::scale(entity)?;
     if integer(entity, "generatelightmaps", 0)? != 0 {
         return Err("Per-texel static-prop lightmaps are not supported yet".into());
     }
     if integer(entity, "body", 0)? != 0 {
         return Err("Static props require body 0; use prop_dynamic for bodygroups".into());
     }
-    if source_formats::render_color::rgb(entity.properties.get("rendercolor"))
-        .map_err(|error| error.to_string())?
-        != [255; 3]
-    {
-        return Err("Tinted static props are not supported by the current static-prop output; use prop_dynamic for model tint".into());
-    }
-    let appearance = source_formats::render_color::model_appearance(
-        entity.properties.get("rendermode"),
-        entity.properties.get("renderamt"),
-        entity.properties.get("renderfx"),
-    )?;
-    if appearance.mode != source_formats::render_color::NORMAL {
-        return Err("Static-prop output does not support authored render modes; use prop_dynamic for model opacity".into());
-    }
+    source_formats::render_color::model_tint(entity)?;
+    source_formats::render_color::appearance(entity)?;
     Ok(prop)
 }
 
@@ -364,8 +344,8 @@ pub(crate) fn bake(
                 .lighting_origins
                 .and_then(|bindings| bindings.get(&entity.id));
             let mut prop = authored(entity, asset.header)?;
-            if let Some(point) =
-                lighting.resolve_with_binding(entity.properties.get("lightingorigin"), binding)?
+            if let Some(point) = lighting
+                .resolve_with_binding(entity.properties.unique("lightingorigin")?, binding)?
             {
                 prop.flags |= 2;
                 prop.lighting_origin = point.to_array().map(|v| v as f32);

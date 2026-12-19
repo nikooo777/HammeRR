@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use glam::DVec3;
-use source_formats::vmf::{Entity, Vmf};
+use source_formats::vmf::{Entity, Vmf, parse_vec3};
 
 use crate::{Control, map::MAX_COMPILE_COORD};
 
@@ -28,7 +28,9 @@ impl Binding {
 
 pub(crate) fn point(helper: &Entity) -> Result<DVec3, String> {
     let point = helper
-        .origin()
+        .properties
+        .unique("origin")?
+        .and_then(parse_vec3)
         .filter(|point| point.is_finite() && point.abs().max_element() <= MAX_COMPILE_COORD)
         .ok_or("lighting origin is invalid")?;
     Ok(point.as_vec3().as_dvec3())
@@ -59,9 +61,14 @@ impl<'a> Origins<'a> {
                     .is_some_and(|class| class.eq_ignore_ascii_case("info_lighting"))
         }) {
             control.checkpoint()?;
-            if let Some(name) = helper.properties.get("targetname")
-                && let Some(entry) = named.get_mut(name)
-            {
+            for name in helper.properties.get_all("targetname") {
+                let Some(entry) = named.get_mut(name) else {
+                    continue;
+                };
+                helper
+                    .properties
+                    .unique("targetname")
+                    .map_err(|error| format!("info_lighting entity:{}: {error}", helper.id))?;
                 *entry = match entry {
                     Named::Missing => Named::Unique(helper),
                     _ => Named::Ambiguous,
@@ -96,6 +103,8 @@ impl<'a> Origins<'a> {
         if expected.is_some_and(|id| id != helper.id) {
             return Err("lightingorigin does not match its local instance helper".into());
         }
-        point(helper).map(Some)
+        point(helper)
+            .map(Some)
+            .map_err(|error| format!("info_lighting entity:{}: {error}", helper.id))
     }
 }

@@ -53,8 +53,7 @@ impl Shape {
     }
 
     fn quads(self, sprite: DetailSprite, origin: DVec3, angles: DVec3) -> Vec<[DVec3; 4]> {
-        let radians = angles.map(f64::to_radians);
-        let rotation = DQuat::from_euler(EulerRot::ZYX, radians.y, radians.x, radians.z);
+        let rotation = map_core::query::source_angle_rotation(angles);
         let width = f64::from(sprite.lower_right[0]) - f64::from(sprite.upper_left[0]);
         let height = f64::from(sprite.lower_right[1]) - f64::from(sprite.upper_left[1]);
         let mut result = Vec::with_capacity(4);

@@ -126,12 +126,13 @@ impl Session {
                 continue;
             }
             let replacement = choice.filter(|(ids, _)| ids.contains(&entity.id));
-            let Some(path) = entity
-                .properties
-                .get("model")
-                .filter(|path| !path.trim().is_empty())
-            else {
-                continue;
+            let path = match entity.properties.unique("model") {
+                Ok(Some(path)) if !path.trim().is_empty() => path,
+                Ok(_) => continue,
+                Err(error) => {
+                    models.issues.insert(entity.id, error);
+                    continue;
+                }
             };
             let asset = match replacement {
                 Some((_, asset)) => Ok(asset.clone()),
@@ -248,7 +249,7 @@ impl Session {
         }
         let path = entity
             .properties
-            .get("model")
+            .unique("model")?
             .ok_or("This entity has no model path")?;
         let skin = render::models::skin(entity)?;
         let body = render::models::body(entity)?;

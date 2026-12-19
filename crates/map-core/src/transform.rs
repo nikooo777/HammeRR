@@ -1,9 +1,7 @@
 use std::collections::BTreeSet;
 
 use glam::{DMat3, DQuat, DVec3, EulerRot};
-use source_formats::vmf::{
-    DispInfo, Entity, Solid, UvAxis, format_number, format_vec3, parse_vec3,
-};
+use source_formats::vmf::{DispInfo, Entity, Solid, UvAxis, format_number, format_vec3};
 
 use crate::{BrushGeometry, EditError, ObjectId, Plane, Transaction};
 
@@ -338,43 +336,15 @@ impl Mapping {
     }
 
     fn orientation(&self, entity: &mut Entity) -> Result<(), EditError> {
-        let mut angles = if let Some(value) = entity.properties.get("angles") {
-            parse_vec3(value)
-                .filter(|point| point.is_finite())
-                .ok_or_else(|| invalid(format!("Entity {} has invalid angles", entity.id)))?
-        } else if let Some(value) = entity.properties.get("angle") {
-            let angle = value
-                .trim()
-                .parse::<f64>()
-                .ok()
-                .filter(|angle| angle.is_finite())
-                .ok_or_else(|| invalid(format!("Entity {} has an invalid angle", entity.id)))?;
-            match angle {
-                -1.0 => DVec3::new(-90.0, 0.0, 0.0),
-                -2.0 => DVec3::new(90.0, 0.0, 0.0),
-                _ => DVec3::new(0.0, angle, 0.0),
-            }
-        } else {
-            DVec3::ZERO
-        };
-        let pitch = matches!(entity.classname(), Some("light_spot" | "light_environment"))
-            && entity.properties.get("pitch").is_some();
-        if pitch {
-            angles.x = -entity
-                .properties
-                .get("pitch")
-                .and_then(|value| value.trim().parse::<f64>().ok())
-                .filter(|value| value.is_finite())
-                .ok_or_else(|| invalid("Light pitch must be finite"))?;
-        }
-        let angles = angles.map(|angle| angle.rem_euclid(360.0).to_radians());
-        let orientation =
-            self.rotation * DQuat::from_euler(EulerRot::ZYX, angles.y, angles.x, angles.z);
+        let angles = crate::query::checked_point_entity_angles(entity)
+            .map_err(|error| invalid(format!("Entity {}: {error}", entity.id)))?;
+        let angles = angles.map(|angle| angle.rem_euclid(360.0));
+        let orientation = self.rotation * crate::query::source_angle_rotation(angles);
         let (yaw, pitch_angle, roll) = orientation.to_euler(EulerRot::ZYX);
         let angles = DVec3::new(pitch_angle, yaw, roll).map(entity_degrees);
         entity.properties.set("angles", format_vec3(angles));
         entity.properties.remove("angle");
-        if pitch {
+        if crate::light::directional(entity) {
             entity.properties.set("pitch", format_number(-angles.x));
         }
         Ok(())

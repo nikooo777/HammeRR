@@ -107,36 +107,8 @@ pub fn entity_local_pose(vmf: &Vmf, object: ObjectId) -> Result<(DVec3, DMat3), 
         unreachable!()
     };
     let entity = vmf.entities.iter().find(|entity| entity.id == id).unwrap();
-    let orientation_key = if entity.properties.get("angles").is_some() {
-        "angles"
-    } else {
-        "angle"
-    };
-    let mut keys = vec![orientation_key];
-    if matches!(entity.classname(), Some("light_spot" | "light_environment")) {
-        keys.push("pitch");
-    }
-    for key in keys {
-        if entity.properties.get_all(key).count() > 1 {
-            return Err(format!(
-                "Attached entity:{id} has ambiguous duplicate {key} properties"
-            ));
-        }
-    }
-    if let Some(value) = entity.properties.get(orientation_key) {
-        let valid = if orientation_key == "angles" {
-            parse_vec3(value).is_some_and(|angles| angles.is_finite())
-        } else {
-            value.trim().parse::<f64>().is_ok_and(f64::is_finite)
-        };
-        if !valid {
-            return Err(format!(
-                "Attached entity:{id} needs valid finite authored {orientation_key}"
-            ));
-        }
-    }
-    let angles = crate::query::point_entity_angles(entity)
-        .ok_or_else(|| format!("Attached entity:{id} needs a valid finite authored orientation"))?;
+    let angles = crate::query::checked_point_entity_angles(entity)
+        .map_err(|error| format!("Attached entity:{id}: {error}"))?;
     let basis = crate::query::source_angle_basis(angles.map(|angle| angle.rem_euclid(360.0)));
     if !basis.is_finite() {
         return Err(format!("Attached entity:{id} has an invalid orientation"));

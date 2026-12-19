@@ -1,4 +1,4 @@
-use glam::{DQuat, DVec3, EulerRot};
+use glam::DVec3;
 use source_formats::bsp::{
     Bsp, DetailProp, DetailPropLighting, DetailProps, LightingKind, MAX_DETAIL_PROP_LIGHTING,
     RgbExp32,
@@ -77,8 +77,8 @@ fn receiver(
         2 | 3 => DVec3::ZERO,
         _ => return Err("Baked detail lighting encountered an unsupported native type".into()),
     };
-    let angles = prop.angles.map(|value| f64::from(value).to_radians());
-    let rotation = DQuat::from_euler(EulerRot::ZYX, angles[1], angles[0], angles[2]);
+    let angles = DVec3::from_array(prop.angles.map(f64::from));
+    let rotation = map_core::query::source_angle_rotation(angles);
     let center = lighting_origin
         .unwrap_or_else(|| DVec3::from_array(prop.origin.map(f64::from)) + rotation * local);
     let normal = rotation * DVec3::Z;

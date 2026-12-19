@@ -26,26 +26,15 @@ impl Default for Tint {
 
 impl Tint {
     pub(crate) fn from_world(vmf: &Vmf) -> Result<Self, String> {
-        let mut values = vmf
+        let raw = vmf
             .world
             .properties
-            .get_all(GENERATED_DETAIL_LIGHTING_TINT_KEY);
-        let raw = values.next();
-        if values.next().is_some() {
-            return Err(format!(
-                "World repeats {GENERATED_DETAIL_LIGHTING_TINT_KEY}"
-            ));
-        }
+            .unique(GENERATED_DETAIL_LIGHTING_TINT_KEY)?;
         Self::parse_key(raw, GENERATED_DETAIL_LIGHTING_TINT_KEY)
     }
 
     pub(crate) fn from_entity(entity: &Entity) -> Result<Self, String> {
-        let mut values = entity.properties.get_all(KEY);
-        let raw = values.next();
-        if values.next().is_some() {
-            return Err("Explicit detail entity repeats _detail_lighting_tint".into());
-        }
-        Self::parse(raw)
+        Self::parse(entity.properties.unique(KEY)?)
     }
 
     fn parse(raw: Option<&str>) -> Result<Self, String> {

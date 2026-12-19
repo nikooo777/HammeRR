@@ -66,7 +66,7 @@ fn admit_profile(entity: &Entity, root_name: bool, template: bool) -> Result<(),
             continue;
         }
         match key {
-            "classname" | "origin" | "angles" | "model" => {}
+            "classname" | "origin" | "angles" | "model" | "rendercolor" => {}
             "solid" => {
                 if !matches!(value.parse::<i32>(), Ok(0 | 2 | 6)) {
                     return Err("Static child prop solid must be 0, 2 or 6".into());
@@ -93,16 +93,12 @@ fn admit_profile(entity: &Entity, root_name: bool, template: bool) -> Result<(),
                 }
             }
             "angle" => neutral(key, value, 0.0)?,
-            "modelscale" => neutral(key, value, 1.0)?,
-            "renderamt" => neutral(key, value, 255.0)?,
-            "rendercolor" => {
-                if source_formats::render_color::rgb(Some(value))
-                    .map_err(|error| error.to_string())?
-                    != [255; 3]
-                {
-                    return Err("Static child prop requires white rendercolor".into());
+            "modelscale" => {
+                if !source_formats::model_scale::is_unit_f64(entity)? {
+                    return Err("Static child prop requires modelscale 1".into());
                 }
             }
+            "renderamt" => neutral(key, value, 255.0)?,
             "lightingorigin" if !value.is_empty() => names::component(value)?,
             "targetname" if root_name => {
                 if !value.is_empty() {
@@ -125,11 +121,8 @@ fn admit_profile(entity: &Entity, root_name: bool, template: bool) -> Result<(),
         crate::static_props::model_path(entity)?;
         crate::static_props::visibility(entity)?;
     }
-    source_formats::render_color::model_appearance(
-        entity.properties.get("rendermode"),
-        entity.properties.get("renderamt"),
-        entity.properties.get("renderfx"),
-    )?;
+    source_formats::render_color::model_tint(entity)?;
+    source_formats::render_color::appearance(entity)?;
     check_pose(entity)?;
     Ok(())
 }
@@ -152,6 +145,6 @@ pub(super) fn check_pose(entity: &Entity) -> Result<StaticPropPose, String> {
     vector(entity, "angles")?;
     Ok(StaticPropPose {
         origin,
-        angles: crate::static_props::angles(entity)?,
+        angles: map_core::query::native_model_angles(entity)?,
     })
 }

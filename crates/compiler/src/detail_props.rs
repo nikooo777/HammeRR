@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use glam::{DQuat, DVec3, EulerRot};
+use glam::DVec3;
 use source_formats::bsp::{Bsp, DetailProp, DetailProps, Leaf, Model, Node, Plane, contents};
-use source_formats::gamefs::{GameFs, asset_relative};
+use source_formats::gamefs::GameFs;
 use source_formats::vmf::{Entity, Vmf};
 
 use crate::{
@@ -70,7 +70,7 @@ fn record(entity: &Entity) -> Result<DetailProp, String> {
     ] {
         if entity
             .properties
-            .get(key)
+            .unique(key)?
             .is_some_and(|value| !value.trim().is_empty())
         {
             return Err(format!(
@@ -78,10 +78,10 @@ fn record(entity: &Entity) -> Result<DetailProp, String> {
             ));
         }
     }
+    source_formats::model_scale::scale(entity)?;
     for (key, default) in [
         ("skin", 0.0),
         ("body", 0.0),
-        ("modelscale", 1.0),
         ("scale", 1.0),
         ("renderamt", 255.0),
         ("rendermode", 0.0),
@@ -97,7 +97,7 @@ fn record(entity: &Entity) -> Result<DetailProp, String> {
         if sprite && matches!(key, "scale" | "sway") {
             continue;
         }
-        if let Some(raw) = entity.properties.get(key) {
+        if let Some(raw) = entity.properties.unique(key)? {
             let value = raw.parse::<f64>().ok().filter(|value| value.is_finite());
             if value != Some(default) {
                 return Err(format!(
@@ -106,23 +106,17 @@ fn record(entity: &Entity) -> Result<DetailProp, String> {
             }
         }
     }
-    if source_formats::render_color::rgb(entity.properties.get("rendercolor"))
+    if source_formats::render_color::rgb(entity.properties.unique("rendercolor")?)
         .map_err(|error| error.to_string())?
         != [255; 3]
     {
         return Err("Detail rendercolor must be 255 255 255; _detail_lighting_tint controls only baked linear lighting".into());
     }
-    let origin = if entity.properties.get("origin").is_some() {
-        entity
-            .origin()
-            .ok_or("Detail prop origin must contain three finite coordinates")?
-    } else {
-        DVec3::ZERO
-    };
-    if !origin.is_finite() || origin.abs().max_element() > MAX_COMPILE_COORD {
+    let origin = static_props::origin(entity)?;
+    if origin.abs().max_element() > MAX_COMPILE_COORD {
         return Err("Detail prop origin must fit finite Source coordinates".into());
     }
-    let angles = static_props::angles(entity)?;
+    let angles = map_core::query::native_model_angles(entity)?;
     let orientation = if sprite {
         0
     } else {
@@ -145,7 +139,7 @@ fn checked_orientation(value: f64) -> Option<u8> {
 fn entity_orientation(entity: &Entity, source: &str) -> Result<u8, String> {
     entity
         .properties
-        .get("detailOrientation")
+        .unique("detailOrientation")?
         .unwrap_or("0")
         .parse::<f64>()
         .ok()
@@ -211,23 +205,19 @@ impl<'a> Builder<'a> {
 
     fn model(
         &mut self,
-        raw: &str,
+        path: &str,
         control: &Control,
     ) -> Result<(u16, assets::ModelBounds), String> {
-        let path = asset_relative(raw).map_err(|error| error.to_string())?;
-        if !path.starts_with("models/") || !path.ends_with(".mdl") {
-            return Err("Detail model must name a models/*.mdl asset".into());
-        }
-        if let Some(&entry) = self.models.get(&path) {
+        if let Some(&entry) = self.models.get(path) {
             return Ok(entry);
         }
         if self.models.len() >= source_formats::bsp::MAX_DETAIL_PROP_MODELS {
             return Err("Detail model dictionary exceeds the 1024-model build budget".into());
         }
-        let name = DetailProps::model_record(&path).map_err(|error| error.to_string())?;
-        let bounds = self.validator.bounds(self.fs, &path, control)?;
+        let name = DetailProps::model_record(path).map_err(|error| error.to_string())?;
+        let bounds = self.validator.bounds(self.fs, path, control)?;
         let entry = (self.props.models.len() as u16, bounds);
-        self.models.insert(path, entry);
+        self.models.insert(path.to_owned(), entry);
         self.props.models.push(name);
         Ok(entry)
     }
@@ -254,8 +244,7 @@ impl<'a> Builder<'a> {
         {
             return Err("Detail model transforms must fit finite Source coordinates".into());
         }
-        let radians = angles.map(f64::to_radians);
-        let rotation = DQuat::from_euler(EulerRot::ZYX, radians.y, radians.x, radians.z);
+        let rotation = map_core::query::source_angle_rotation(angles);
         bounds.check_transform(&prop, origin, rotation)?;
         prop.model = model;
         self.add_record(prop, leaf_point, lighting_origin, lighting_tint, control)
@@ -418,7 +407,7 @@ pub(crate) fn bake(
             {
                 if entity
                     .properties
-                    .get("lightingorigin")
+                    .unique("lightingorigin")?
                     .is_some_and(|name| !name.trim().is_empty())
                 {
                     return Err("Explicit detail sprites do not support named lightingorigin; this override is model-only".into());
@@ -429,11 +418,11 @@ pub(crate) fn bake(
             let lighting_origin = lighting.resolve(
                 entity
                     .properties
-                    .get("lightingorigin")
+                    .unique("lightingorigin")?
                     .filter(|name| !name.trim().is_empty()),
             )?;
             builder.add(
-                entity.properties.get("model").unwrap_or(""),
+                &static_props::model_path(entity)?,
                 prop,
                 point,
                 lighting_origin,

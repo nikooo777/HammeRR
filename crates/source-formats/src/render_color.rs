@@ -1,5 +1,7 @@
 use std::io;
 
+use crate::vmf::Entity;
+
 pub const NORMAL: u8 = 0;
 pub const TEXTURE: u8 = 2;
 
@@ -17,6 +19,32 @@ impl ModelAppearance {
             f32::from(self.amount) / f32::from(u8::MAX)
         }
     }
+}
+
+pub fn appearance(entity: &Entity) -> Result<ModelAppearance, String> {
+    let appearance = model_appearance(
+        entity.properties.unique("rendermode")?,
+        entity.properties.unique("renderamt")?,
+        entity.properties.unique("renderfx")?,
+    )?;
+    if appearance.mode != NORMAL && is_static(entity) {
+        return Err("Static-prop output does not support authored render modes; use prop_dynamic for model opacity".into());
+    }
+    Ok(appearance)
+}
+
+fn is_static(entity: &Entity) -> bool {
+    entity
+        .classname()
+        .is_some_and(|name| name.eq_ignore_ascii_case("prop_static"))
+}
+
+pub fn model_tint(entity: &Entity) -> Result<[u8; 3], String> {
+    let tint = rgb(entity.properties.unique("rendercolor")?).map_err(|error| error.to_string())?;
+    if tint != [255; 3] && is_static(entity) {
+        return Err("Tinted static props are not supported by the current static-prop output; use prop_dynamic for model tint".into());
+    }
+    Ok(tint)
 }
 
 pub fn model_appearance(

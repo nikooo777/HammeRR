@@ -126,7 +126,8 @@ impl<'a> Graph<'a> {
             }
             let Some(model) = entity
                 .properties
-                .get("model")
+                .unique("model")
+                .map_err(|error| format!("entity:{}: {error}", entity.id))?
                 .filter(|value| !value.trim().is_empty() && !value.starts_with('*'))
             else {
                 continue;
@@ -229,10 +230,9 @@ impl<'a> Graph<'a> {
         if depth > 32 {
             return Err("Reflection break-model dependency depth exceeds 32".into());
         }
-        let path = asset_relative(model).map_err(|error| error.to_string())?;
+        let path = source_formats::mdl::model_path(model)?;
         let stem = path
             .strip_suffix(".mdl")
-            .filter(|_| path.starts_with("models/"))
             .ok_or("Reflection model must use a relative models/*.mdl path")?;
         if !self.models.insert((path.clone(), usage)) {
             return Ok(());

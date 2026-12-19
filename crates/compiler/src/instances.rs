@@ -774,8 +774,7 @@ impl StaticPropPose {
         self,
         header: source_formats::mdl::ModelHeader,
     ) -> Result<(), String> {
-        let angles = self.angles.map(f64::to_radians);
-        let rotation = glam::DQuat::from_euler(glam::EulerRot::ZYX, angles.y, angles.x, angles.z);
+        let rotation = map_core::query::source_angle_rotation(self.angles);
         crate::static_props::validate_bounds(header, self.origin, rotation)
     }
 }

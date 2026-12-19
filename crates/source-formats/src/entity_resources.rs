@@ -118,13 +118,7 @@ pub fn picker_name(raw: &str) -> Result<String, String> {
 
 pub fn rope_material(entity: &Entity) -> Result<String, String> {
     fn property<'a>(entity: &'a Entity, key: &'a str) -> Result<Option<&'a str>, String> {
-        let mut values = entity.properties.get_all(key);
-        let value = values.next().map(str::trim);
-        if values.next().is_some() {
-            return Err(format!(
-                "{key} has ambiguous case-insensitive duplicate keys"
-            ));
-        }
+        let value = entity.properties.unique(key)?.map(str::trim);
         if value.is_some_and(|value| value.len() > MAX_REFERENCE_BYTES) {
             return Err(format!("{key} exceeds {MAX_REFERENCE_BYTES} bytes"));
         }

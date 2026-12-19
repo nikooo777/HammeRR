@@ -280,8 +280,7 @@ fn validate(entity: &Entity) -> Result<Kind, EditError> {
             .get("angle")
             .and_then(|value| value.trim().parse::<f64>().ok())
         && angle < 0.0
-        && angle != -1.0
-        && angle != -2.0
+        && crate::query::vertical_angle(angle).is_none()
     {
         return Err(invalid(format!(
             "Entity {} has an unsupported negative legacy angle; use explicit Source angles or the exact -1/-2 vertical directions before point reflection/shear",
@@ -314,13 +313,7 @@ fn angles_from_frame(frame: DMat3) -> Result<DVec3, EditError> {
 }
 
 fn source_frame(angles: DVec3) -> DMat3 {
-    let angles = angles.map(|value| value.rem_euclid(360.0).to_radians());
-    DMat3::from_quat(DQuat::from_euler(
-        EulerRot::ZYX,
-        angles.y,
-        angles.x,
-        angles.z,
-    ))
+    crate::query::source_angle_basis(angles.map(|value| value.rem_euclid(360.0)))
 }
 
 fn direction(mapping: &Mapping, entity: &mut Entity, origin: DVec3) -> Result<(), EditError> {

@@ -4,7 +4,7 @@ use std::io;
 use glam::{DAffine3, DVec3};
 use source_formats::{
     bsp::{Bsp, LightingKind, StaticProp},
-    gamefs::{GameFs, asset_relative},
+    gamefs::GameFs,
     model::{HardwareLayout, HardwareLimits, Model, Vertex},
     vhv,
     vmf::{Entity, Vmf},
@@ -127,19 +127,19 @@ fn admit_prop(entity: &Entity, prop: &StaticProp, model: &str) -> Result<(), Str
     if prop.dx_levels != [0; 2] {
         return Err("Baked prop vertices currently require unrestricted prop DX levels and the DX90 companion".into());
     }
-    let path = asset_relative(entity.properties.get("model").unwrap_or(""))
-        .map_err(|error| error.to_string())?;
+    let path = crate::static_props::model_path(entity)?;
     if path != model {
         return Err("Emitted static-prop ordinal does not match its source model".into());
     }
-    for (key, expected) in [("body", 0.0), ("modelscale", 1.0)] {
-        if entity
-            .properties
-            .get(key)
-            .is_some_and(|value| value.trim().parse::<f64>().ok() != Some(expected))
-        {
-            return Err(format!("Baked prop vertices require {key} {expected}"));
-        }
+    if entity
+        .properties
+        .unique("body")?
+        .is_some_and(|value| value.trim().parse::<f64>().ok() != Some(0.0))
+    {
+        return Err("Baked prop vertices require body 0".into());
+    }
+    if !source_formats::model_scale::is_unit_f64(entity)? {
+        return Err("Baked prop vertices require modelscale 1".into());
     }
     Ok(())
 }

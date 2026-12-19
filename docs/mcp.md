@@ -1604,6 +1604,9 @@ See [Extract an assembly](instance-extraction.md) for bounds and file rules.
 3. Inspect the counts, fresh object IDs and source routes.
 4. Use `action:"apply"` with the owned `token`, or `action:"cancel"`.
 
+Prepare rejects a child `prop_static` if its model lacks `$staticprop`.
+Correct the model in the child VMF before you prepare again.
+
 The old `selected_leading_references` spelling accepts the same selected scope;
 responses use `selected_references`. Mixed or hidden selections refuse.
 Unselected references and child files stay unchanged. Scope and selection are

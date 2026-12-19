@@ -5,16 +5,16 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use glam::{DMat3, DQuat, DVec3, EulerRot};
+use glam::{DMat3, DQuat, DVec3};
 use map_core::{
     ObjectId,
-    query::{Hit, Ray},
+    query::{Hit, Ray, source_angle_rotation},
 };
 use sha2::{Digest, Sha256};
 use source_formats::{
-    gamefs::{AssetOrigin, GameFs, MountedAsset, asset_relative},
+    gamefs::{AssetOrigin, GameFs, MountedAsset},
     model::Model,
-    vmf::{Entity, parse_vec3},
+    vmf::Entity,
 };
 
 mod pose;
@@ -28,9 +28,11 @@ const MATERIAL_BINDING_RESERVE_BYTES: usize = MAX_MATERIAL_ERROR_CHARS * 4;
 const MATERIAL_BINDINGS_ERROR: &str = "Model material state was interrupted; reload models";
 pub const MAX_SCENE_VERTICES: usize = 1_000_000;
 pub const MAX_SCENE_INDICES: usize = 6_000_000;
+pub use source_formats::mdl::model_path;
 pub use source_formats::model_scale::{
     MAX_MODEL_SCALE, MAX_MODEL_SCALE_TEXT_BYTES, MIN_MODEL_SCALE, scale, scale_editable,
 };
+pub use source_formats::render_color::appearance;
 
 #[derive(Debug)]
 pub struct Asset {
@@ -194,21 +196,8 @@ pub struct Library {
     bytes: usize,
 }
 
-pub fn model_path(path: &str) -> Result<String, String> {
-    if path.len() > 1024 || path.chars().any(char::is_control) || path.contains(['*', '?']) {
-        return Err(
-            "Use a bounded model asset path without control characters or wildcards".into(),
-        );
-    }
-    let path = asset_relative(path.trim()).map_err(|error| error.to_string())?;
-    if !path.starts_with("models/") || !path.ends_with(".mdl") {
-        return Err("Model must name a models/*.mdl asset".into());
-    }
-    Ok(path)
-}
-
 pub fn skin(entity: &Entity) -> Result<usize, String> {
-    entity.properties.get("skin").map_or(Ok(0), |value| {
+    entity.properties.unique("skin")?.map_or(Ok(0), |value| {
         value
             .parse::<usize>()
             .map_err(|_| "Model skin must be a nonnegative integer".into())
@@ -216,7 +205,7 @@ pub fn skin(entity: &Entity) -> Result<usize, String> {
 }
 
 pub fn body(entity: &Entity) -> Result<u32, String> {
-    let body = entity.properties.get("body").map_or(Ok(0), |value| {
+    let body = entity.properties.unique("body")?.map_or(Ok(0), |value| {
         value
             .parse::<u32>()
             .map_err(|_| "Model body must be a nonnegative native integer")
@@ -552,24 +541,6 @@ struct MeshTriangleHit {
     indices: [u32; 3],
 }
 
-pub fn appearance(
-    entity: &Entity,
-) -> Result<source_formats::render_color::ModelAppearance, String> {
-    let appearance = source_formats::render_color::model_appearance(
-        entity.properties.get("rendermode"),
-        entity.properties.get("renderamt"),
-        entity.properties.get("renderfx"),
-    )?;
-    if appearance.mode != source_formats::render_color::NORMAL
-        && entity
-            .classname()
-            .is_some_and(|name| name.eq_ignore_ascii_case("prop_static"))
-    {
-        return Err("Static-prop output does not support authored render modes; use prop_dynamic for model opacity".into());
-    }
-    Ok(appearance)
-}
-
 impl Instance {
     pub fn compiled_detail(
         asset: Arc<Asset>,
@@ -584,13 +555,12 @@ impl Instance {
         if !origin.is_finite() || !angles.is_finite() {
             return Err("Compiled detail model transforms must be finite".into());
         }
-        let radians = angles.map(|angle| angle.rem_euclid(360.0).to_radians());
         Self {
             id: ObjectId::Entity(0),
             draw_surface: true,
             asset,
             origin,
-            rotation: DQuat::from_euler(EulerRot::ZYX, radians.y, radians.x, radians.z),
+            rotation: source_angle_rotation(angles.map(|v| v.rem_euclid(360.0))),
             scale: 1.0,
             skin: 0,
             body: 0,
@@ -611,15 +581,7 @@ impl Instance {
     }
 
     fn with_appearance(entity: &Entity, asset: Arc<Asset>, authored: bool) -> Result<Self, String> {
-        let tint = source_formats::render_color::rgb(entity.properties.get("rendercolor"))
-            .map_err(|error| error.to_string())?;
-        if tint != [255; 3]
-            && entity
-                .classname()
-                .is_some_and(|name| name.eq_ignore_ascii_case("prop_static"))
-        {
-            return Err("Tinted static props are not supported by the current compiler output; use prop_dynamic for model tint".into());
-        }
+        let tint = source_formats::render_color::model_tint(entity)?;
         let appearance = if authored {
             appearance(entity)?
         } else {
@@ -633,19 +595,17 @@ impl Instance {
             return Err("This model requires prop_dynamic, prop_physics or another compatible model entity; prop_static requires a static-prop asset".into());
         }
         let origin = entity
-            .origin()
+            .properties
+            .unique("origin")?
+            .and_then(source_formats::vmf::parse_vec3)
             .filter(|point| point.is_finite() && point.abs().max_element() <= 65536.0)
             .ok_or("Model origin must fit finite coordinates within ±65536")?;
         let scale = if authored {
             scale(entity)?
-        } else if entity
-            .properties
-            .get("modelscale")
-            .is_some_and(|value| value.parse::<f64>().ok() != Some(1.0))
-        {
-            return Err("Literal FGD model guides require modelscale 1".into());
-        } else {
+        } else if source_formats::model_scale::is_unit_f64(entity)? {
             1.0
+        } else {
+            return Err("Literal FGD model guides require modelscale 1".into());
         };
         let body = body(entity)?;
         if body != 0
@@ -659,35 +619,13 @@ impl Instance {
         if skin >= asset.model.skins.len() {
             return Err("Model skin is outside the asset's skin families".into());
         }
-        let angles = if let Some(value) = entity.properties.get("angles") {
-            parse_vec3(value).ok_or("Model angles require Pitch Yaw Roll")?
-        } else if let Some(value) = entity.properties.get("angle") {
-            match value
-                .parse::<f64>()
-                .map_err(|_| "Model angle must be a finite number")?
-            {
-                -1.0 => DVec3::new(-90.0, 0.0, 0.0),
-                -2.0 => DVec3::new(90.0, 0.0, 0.0),
-                yaw => DVec3::new(0.0, yaw, 0.0),
-            }
-        } else {
-            DVec3::ZERO
-        };
-        if !angles.is_finite()
-            || angles
-                .to_array()
-                .iter()
-                .any(|&value| !(value as f32).is_finite())
-        {
-            return Err("Model angles must fit finite native values".into());
-        }
-        let angles = angles.map(|value| value.rem_euclid(360.0).to_radians());
+        let angles = map_core::query::native_model_angles(entity)?;
         let instance = Self {
             id: ObjectId::Entity(entity.id),
             draw_surface: true,
             asset,
             origin,
-            rotation: DQuat::from_euler(EulerRot::ZYX, angles.y, angles.x, angles.z),
+            rotation: source_angle_rotation(angles.map(|v| v.rem_euclid(360.0))),
             scale,
             skin,
             body,

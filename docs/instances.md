@@ -101,8 +101,9 @@ world/detail faces. Automatic samples keep an absent `sides` field absent.
 Cross-occurrence face references remain unsupported.
 
 Static props keep their model, skin, collision, lighting, fade and DX settings.
-Collapse checks each skin against its model and each `lightingorigin`
-against its own child. A same-named helper in the parent cannot replace a
+Collapse requires a model built with `$staticprop`. It checks each skin
+against its model and each `lightingorigin` against its own child.
+A same-named helper in the parent cannot replace a
 missing local helper. Source and intermediate model bounds must pass the
 compiler check. Stationary brush models use the same
 material-aware origin and initial-pose preparation as compilation. Changes to

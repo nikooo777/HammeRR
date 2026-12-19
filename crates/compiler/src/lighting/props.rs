@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use glam::{DQuat, DVec2, DVec3, EulerRot};
+use glam::{DQuat, DVec2, DVec3};
 use source_formats::{
     bsp::{Bsp, StaticProp},
     gamefs::GameFs,
@@ -76,10 +76,10 @@ pub(super) struct PropPose {
 
 impl PropPose {
     pub(super) fn new(prop: &StaticProp) -> Self {
-        let angles = DVec3::from_array(prop.angles.map(f64::from)).map(f64::to_radians);
+        let angles = DVec3::from_array(prop.angles.map(f64::from));
         Self {
             origin: DVec3::from_array(prop.origin.map(f64::from)),
-            rotation: DQuat::from_euler(EulerRot::ZYX, angles.y, angles.x, angles.z),
+            rotation: map_core::query::source_angle_rotation(angles),
         }
     }
 
@@ -672,16 +672,10 @@ fn needs_material_warning(material: &Material) -> bool {
 }
 
 fn exact_source(entity: &Entity, prop: &StaticProp, path: &str) -> Result<(), String> {
-    let model =
-        source_formats::gamefs::asset_relative(entity.properties.get("model").unwrap_or(""))
-            .map_err(|error| error.to_string())?;
-    let skin = entity.properties.get("skin").map_or(Ok(0), |value| {
-        value
-            .parse::<i32>()
-            .map_err(|_| "Exact emission prop skin must be an integer")
-    })?;
-    let origin = entity.origin().unwrap_or(DVec3::ZERO);
-    let angles = crate::static_props::angles(entity)?;
+    let model = crate::static_props::model_path(entity)?;
+    let skin = crate::static_props::skin(entity)?;
+    let origin = crate::static_props::origin(entity)?;
+    let angles = map_core::query::native_model_angles(entity)?;
     if model != path
         || skin != prop.skin
         || origin.to_array().map(|value| value as f32) != prop.origin

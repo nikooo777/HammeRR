@@ -195,13 +195,9 @@ fn model(nodes: &[Node], lighting_tint: Tint) -> Result<Model, String> {
         if value(nodes, "spritesize")?.is_some() || value(nodes, "spriterandomscale")?.is_some() {
             return Err("Detail sprite size and random scale require a sprite entry".into());
         }
-        let path = asset_relative(
+        let path = source_formats::mdl::model_path(
             value(nodes, "model")?.ok_or("Detail dictionary entry requires a model or sprite")?,
-        )
-        .map_err(|error| error.to_string())?;
-        if !path.starts_with("models/") || !path.ends_with(".mdl") {
-            return Err("Detail dictionary model must name a models/*.mdl asset".into());
-        }
+        )?;
         let orientation = orientation(nodes)?;
         Asset::Model { path, orientation }
     };

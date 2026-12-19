@@ -40,6 +40,20 @@ Use **Review repair… → Apply repair** for supported reviewed repairs, such a
 For **Use VPhysics**, the check verifies the collision file only.
 Check actual player placement, moving objects and ground support in CS:S.
 
+### CS:S objectives
+
+Use **Run checks** to find these problems in the visible map.
+
+- Give each buy zone, bomb target and rescue zone a visible trigger brush.
+- Set **Team Number (int)** to **Terrorist** (2) or **Counter-Terrorist** (3).
+  Legacy `team` values 1 and 2 override this setting at spawn.
+- Give **Bomb Mount Target** one unique entity name. CS:S uses the first match.
+- Place both a hostage and a rescue zone for hostage rescue.
+
+CS:S sends up to 2 bomb site positions, 4 rescue zone positions and
+12 hostage positions to clients. Extra triggers can still work.
+Check the radar and any team changes in the game.
+
 ## Design notes
 
 1. Open **Design context…**.

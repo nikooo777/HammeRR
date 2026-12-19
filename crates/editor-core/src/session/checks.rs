@@ -12,6 +12,7 @@ use source_formats::vmt::material_path;
 
 use super::{Actor, SelectMode, Session};
 
+mod objectives;
 mod spawns;
 mod static_props;
 
@@ -165,18 +166,24 @@ impl Session {
             }
         }
         let mut props = static_props::Checks::default();
-        for (index, entity) in vmf.entities.iter().enumerate() {
-            let location = Location {
+        let mut objectives = objectives::Objectives::default();
+        let entity_location = |index: usize| {
+            let entity = &vmf.entities[index];
+            Location {
                 object: Some(ObjectId::Entity(entity.id)),
                 position: entity.origin().filter(|point| point.is_finite()),
                 hidden: entity.hidden,
                 ambiguous: entity.id == 0 || counts[&entity.id] != 1,
                 path: format!("entity[{index}]"),
                 ..Default::default()
-            };
+            }
+        };
+        for (index, entity) in vmf.entities.iter().enumerate() {
+            let location = entity_location(index);
             let classname = entity.classname().unwrap_or_default();
+            let missing_trigger = objectives.inspect(entity, &location, &mut result);
             if let Some(class) = self.definitions.class(classname) {
-                if (class.kind == ClassKind::Solid && entity.solids.is_empty())
+                if (class.kind == ClassKind::Solid && entity.solids.is_empty() && !missing_trigger)
                     || (class.kind == ClassKind::Point && !entity.solids.is_empty())
                 {
                     result.add(
@@ -299,6 +306,7 @@ impl Session {
                 }
             }
         }
+        objectives.finish(&mut result);
         for reference in map_core::references::scan(&self.document, &self.definitions) {
             if !reference.declared || reference.target.starts_with('!') {
                 continue;
@@ -306,37 +314,41 @@ impl Session {
             let map_core::references::Location::Property { key, .. } = reference.location else {
                 continue;
             };
-            if map_core::connections::targets(&self.document, reference.source, &reference.target)
-                .is_empty()
-            {
-                let Some(index) = vmf
-                    .entities
-                    .iter()
-                    .position(|entity| entity.id == reference.source)
-                else {
-                    continue;
-                };
-                let entity = &vmf.entities[index];
-                let location = Location {
-                    object: Some(ObjectId::Entity(entity.id)),
-                    property: Some(key),
-                    hidden: entity.hidden,
-                    ambiguous: counts[&entity.id] != 1,
-                    path: format!("entity[{index}]"),
-                    position: entity.origin().filter(|point| point.is_finite()),
-                    ..Default::default()
-                };
-                result.add(
-                    Severity::Warning,
+            let targets =
+                map_core::connections::targets(&self.document, reference.source, &reference.target);
+            if targets.len() == 1 {
+                continue;
+            }
+            let Some(index) = vmf
+                .entities
+                .iter()
+                .position(|entity| entity.id == reference.source)
+            else {
+                continue;
+            };
+            let (code, message) = if targets.is_empty() {
+                (
                     "missing_reference",
-                    &location,
                     format!(
-                        "No visible map entity matches {:?}; it may be created at runtime.",
+                        "No visible map entity matches {:?}. It may be created at runtime.",
                         reference.target
                     ),
-                    None,
-                );
-            }
+                )
+            } else if map_core::references::is_bomb_mount(vmf.entities[index].classname(), &key) {
+                (
+                    "ambiguous_bomb_mount",
+                    format!(
+                        "{} visible entities match {:?}. CS:S mounts C4 on the first match. Use a unique target name.",
+                        targets.len(),
+                        reference.target
+                    ),
+                )
+            } else {
+                continue;
+            };
+            let mut location = entity_location(index);
+            location.property = Some(key);
+            result.add(Severity::Warning, code, &location, message, None);
         }
         for solid in vmf.solids() {
             let owner = self.document.owner_of_solid(solid.id);

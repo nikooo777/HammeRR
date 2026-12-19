@@ -3,7 +3,7 @@ use super::super::*;
 #[tool_router(router = build_tools, vis = "pub(in crate::mcp)")]
 impl EditorServer {
     #[tool(
-        description = "Check applied map data for geometry/ID problems, invalid UVs, entity properties/connections, missing material/model paths, visible static-prop settings and model companions, team spawns and native-compiler gaps. Checks standing hulls against other spawn hulls, blocking world/func_detail brushes and terrain sheets, and prop_static bounding boxes (solid 2). Verifies matching PHY for solid 6 without simulating VPhysics collision. Replaces the shared issue report and repair preview. Hidden content is excluded from spawn collision. Does not edit the map or certify playability."
+        description = "Check applied map data for geometry/ID problems, invalid UVs, entity properties/connections, missing material/model paths, visible static-prop settings and model companions, team spawns, buy-zone teams, hostage setup, bomb mounts, objective position limits and native-compiler gaps. Checks standing hulls against other spawn hulls, blocking world/func_detail brushes and terrain sheets, and prop_static bounding boxes (solid 2). Verifies matching PHY for solid 6 without simulating VPhysics collision. Replaces the shared issue report and repair preview. Hidden content is excluded from spawn collision. Does not edit the map or certify playability."
     )]
     pub(in crate::mcp) fn run_map_checks(&self) -> ToolResult {
         run(|| {

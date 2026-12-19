@@ -339,6 +339,12 @@ lists up to four blockers, including `prop_static` with `solid=2`.
 For `solid=6`, checks validate the matching PHY file without simulating contact.
 Reloading models makes the report stale. Run checks again.
 
+`run_map_checks` also checks visible CS:S objectives. Use `buy_zone_team`,
+`hostage_setup`, `entity_geometry` and `objective_slots` to find setup errors
+and radar limits. A bomb mount with no match gives `missing_reference`.
+Multiple matches give `ambiguous_bomb_mount`. The single and batch rename
+tools update exact `func_bomb_target.bomb_mount_target` references.
+
 ## Entity-definition metadata
 
 For a `choices` property, the declared `default` is valid even when

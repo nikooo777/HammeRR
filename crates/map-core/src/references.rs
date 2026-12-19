@@ -78,13 +78,25 @@ fn reference_kind(kind: &str) -> bool {
     matches!(kind, "target_destination" | "target_name_or_class")
 }
 
-fn linked_path_target(classname: Option<&str>, key: &str) -> bool {
-    key.eq_ignore_ascii_case("target")
+pub fn is_bomb_mount(classname: Option<&str>, key: &str) -> bool {
+    key.eq_ignore_ascii_case("bomb_mount_target")
+        && classname.is_some_and(|name| name.eq_ignore_ascii_case("func_bomb_target"))
+}
+
+fn builtin_target(classname: Option<&str>, key: &str) -> Option<&'static str> {
+    if key.eq_ignore_ascii_case("target")
         && classname.is_some_and(|classname| {
             ["path_corner", "path_track", "func_train", "func_tracktrain"]
                 .iter()
                 .any(|known| classname.eq_ignore_ascii_case(known))
         })
+    {
+        Some("Built-in linked path target")
+    } else if is_bomb_mount(classname, key) {
+        Some("Bomb mount target")
+    } else {
+        None
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -231,10 +243,11 @@ fn scan_visit<'a>(
                 work.charge(1)?;
             }
             let property = class.and_then(|class| class.property(key));
-            let linked_path = linked_path_target(classname, key);
+            let builtin = builtin_target(classname, key);
             if key.eq_ignore_ascii_case("targetname")
                 || key.eq_ignore_ascii_case("classname")
-                || !linked_path && property.is_some_and(|property| property.kind == "target_source")
+                || builtin.is_none()
+                    && property.is_some_and(|property| property.kind == "target_source")
                 || value.is_empty()
             {
                 continue;
@@ -249,24 +262,24 @@ fn scan_visit<'a>(
                 value
             };
             let declared = parent
-                || linked_path
+                || builtin.is_some()
                 || property.is_some_and(|property| reference_kind(&property.kind));
             let mut certain = declared;
-            let mut reason = if linked_path {
-                "Built-in linked path target"
+            let mut reason = if let Some(label) = builtin {
+                label
             } else if certain {
                 property.map_or("Parent reference", |property| property.label.as_str())
             } else {
                 "Text match; this property is not declared as an entity reference"
             };
-            if linked_path {
+            if builtin.is_some() {
                 work.properties(entity, "classname")?;
-                work.properties(entity, "target")?;
+                work.properties(entity, key)?;
                 if entity.properties.get_all("classname").count() != 1
-                    || entity.properties.get_all("target").count() != 1
+                    || entity.properties.get_all(key).count() != 1
                 {
                     certain = false;
-                    reason = "Duplicate linked path classname or target; review manually";
+                    reason = "Duplicate classname or target field; review manually";
                 }
             }
             if property.is_some_and(|property| property.read_only) {

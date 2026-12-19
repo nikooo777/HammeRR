@@ -195,7 +195,8 @@ of the class name.
 4. Check **What will change**.
 5. Click **Apply rename**.
 
-Exact references change in the same undo step. Ambiguous or unsupported references require explicit correction.
+Exact references, including **Bomb Mount Target**, change in the same undo step.
+Correct ambiguous or unsupported references manually.
 
 ## World settings
 

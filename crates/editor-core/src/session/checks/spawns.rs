@@ -24,7 +24,7 @@ const TEAMS: [(&str, &str); 2] = [
     ("info_player_counterterrorist", "Counter-Terrorist"),
 ];
 
-pub(super) const SCOPE: &str = "Spawn clearance checks visible 32 × 32 × 72 standing hulls at their authored origins against each other, blocking world/func_detail brushes and terrain sheets, and prop_static bounding boxes (solid 2). Contact within 0.01 units is allowed. Terrain cages, triggers, hints, origins and areaportals do not block. Other brush entities, VPhysics and runtime models, removed terrain triangles, compiler LOD snapping, runtime placement, ground support, player counts and objectives are unchecked.";
+pub(super) const SCOPE: &str = "Spawn clearance checks visible 32 × 32 × 72 standing hulls at their authored origins against each other, blocking world/func_detail brushes and terrain sheets, and prop_static bounding boxes (solid 2). Contact within 0.01 units is allowed. Terrain cages, triggers, hints, origins and areaportals do not block. Other brush entities, VPhysics and runtime models, removed terrain triangles, compiler LOD snapping, runtime placement, ground support and player counts are unchecked.";
 
 struct Spawn {
     location: Location,

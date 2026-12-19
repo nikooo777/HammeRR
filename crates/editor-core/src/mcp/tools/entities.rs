@@ -455,7 +455,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Begin a shared entity rename preview without editing the map. Exact references can be propagated atomically; shared names require an explicit group rename. Wildcards and untyped text remain unchanged for review."
+        description = "Begin a shared entity rename preview without editing the map. Exact references, including bomb mounts, can be propagated atomically. Shared names require an explicit group rename. Wildcards and untyped text remain unchanged for review."
     )]
     pub(in crate::mcp) fn begin_entity_rename(
         &self,

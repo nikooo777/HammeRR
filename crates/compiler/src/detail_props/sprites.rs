@@ -130,7 +130,7 @@ pub(super) fn explicit(entity: &Entity, prop: &mut DetailProp) -> Result<DetailS
         }
         None
     };
-    let required = |key: &'static str| {
+    let required = |key| {
         entity
             .properties
             .unique(key)?

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use glam::{DVec3, Vec3};
+use map_core::light::{self, LightColor, Spotlight};
 use map_core::surface::FaceId;
 use map_core::{BrushGeometry, DisplacementMesh, ObjectId, texel_uv};
 use source_formats::gamefs::GameFs;
@@ -185,6 +186,10 @@ pub enum SceneIssue {
         entity: Option<u32>,
         message: String,
     },
+    Light {
+        entity: u32,
+        message: String,
+    },
     Terrain(TerrainIssue),
     Overlay {
         entity: Option<u32>,
@@ -213,12 +218,16 @@ impl SceneIssue {
             Self::Brush { solid, .. } => Some(*solid),
             Self::Surface { face, .. } => Some(face.solid),
             Self::Terrain(issue) => Some(issue.face.solid),
-            Self::Model { .. } | Self::Overlay { .. } | Self::Particle { .. } => None,
+            Self::Light { .. }
+            | Self::Model { .. }
+            | Self::Overlay { .. }
+            | Self::Particle { .. } => None,
         }
     }
 
     pub fn entity(&self) -> Option<u32> {
         match self {
+            Self::Light { entity, .. } => Some(*entity),
             Self::Model { entity, .. }
             | Self::Overlay { entity, .. }
             | Self::Particle { entity, .. } => *entity,
@@ -230,6 +239,7 @@ impl SceneIssue {
     pub fn face(&self) -> Option<FaceId> {
         match self {
             Self::Brush { .. }
+            | Self::Light { .. }
             | Self::Model { .. }
             | Self::Overlay { .. }
             | Self::Particle { .. } => None,
@@ -245,7 +255,7 @@ impl SceneIssue {
             Self::Brush { message, .. } => message,
             Self::Surface { message, .. } => message,
             Self::Terrain(issue) => &issue.message,
-            Self::Model { message, .. } => message,
+            Self::Light { message, .. } | Self::Model { message, .. } => message,
             Self::Overlay { message, .. } => message,
             Self::Particle { message, .. } => message,
         }
@@ -262,6 +272,7 @@ impl SceneIssue {
                 "Terrain face {} on brush {}: {}",
                 issue.face.side, issue.face.solid, issue.message
             ),
+            Self::Light { entity, message } => format!("Light {entity} guide: {message}"),
             Self::Particle { entity, message } => match entity {
                 Some(id) => format!("Particle entity {id}: {message}"),
                 None => message.clone(),
@@ -1296,11 +1307,20 @@ impl Builder<'_> {
             self.add_model(instance, selected);
             return;
         }
-        if self.entity_helpers && self.add_light(entity, selected) {
-            return;
+        let light_helper =
+            self.entity_helpers && map_core::entity_helpers::specialized_light(entity);
+        if light_helper {
+            match self.add_light(entity, origin, selected) {
+                Ok(()) => return,
+                Err(message) => self.issues.push(SceneIssue::Light {
+                    entity: entity.id,
+                    message,
+                }),
+            }
         }
         let helper = self.helpers.get(&ObjectId::Entity(entity.id));
-        let diagnostic = helper.is_some_and(|helper| !helper.errors.is_empty())
+        let diagnostic = light_helper
+            || helper.is_some_and(|helper| !helper.errors.is_empty())
             || self
                 .icons
                 .get(&entity.id)
@@ -1472,8 +1492,9 @@ impl Builder<'_> {
     }
 
     fn light_cone(&mut self, center: Vec3, direction: Vec3, angle: f32, color: [u8; 4]) {
-        let length = 96.0;
-        let radius = length * angle.clamp(0.0, 85.0).to_radians().tan();
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let length = 96.0 * cos;
+        let radius = 96.0 * sin;
         let right = direction.any_orthonormal_vector();
         let up = direction.cross(right);
         let point = |segment: usize| {
@@ -1774,15 +1795,46 @@ impl Builder<'_> {
         }
     }
 
-    fn add_light(&mut self, entity: &Entity, selected: bool) -> bool {
-        let class = entity.classname().unwrap_or("").to_ascii_lowercase();
-        if !map_core::entity_helpers::specialized_light(entity) {
-            return false;
-        }
-        let center = entity.origin().expect("point entity origin").as_vec3();
-        let color = light_color(entity);
-        let direction = light_direction(entity, &self.light_targets);
-        if class == "light_spot" || class == "light_dynamic" {
+    fn add_light(&mut self, entity: &Entity, origin: DVec3, selected: bool) -> Result<(), String> {
+        let class = entity.classname().expect("specialized light");
+        let properties = &entity.properties.0;
+        let center = origin.as_vec3();
+        let dynamic = class.eq_ignore_ascii_case("light_dynamic");
+        let color = if dynamic {
+            source_formats::bsp::dynamic_light_color(properties).map_err(|e| e.to_string())?
+        } else {
+            let raw = entity.properties.unique("_light")?;
+            if raw
+                .and_then(|value| light::color_parameter(class, "_light", value))
+                .is_some()
+            {
+                [110, 118, 132]
+            } else {
+                LightColor::ldr(raw)?.components.map(|v| v.round() as u8)
+            }
+        };
+        let aim =
+            || light::aimed_direction(properties, &self.light_targets, origin).map(|v| v.as_vec3());
+        let cone = if dynamic {
+            match source_formats::bsp::dynamic_light_cone(properties).map_err(|e| e.to_string())? {
+                Some([inner, outer]) => Some((aim()?, inner, outer)),
+                None => None,
+            }
+        } else if class.eq_ignore_ascii_case("light_spot") {
+            match light::spotlight(properties, &self.light_targets, origin, false)? {
+                Spotlight::Point => None,
+                Spotlight::Cone {
+                    direction,
+                    inner,
+                    outer,
+                    ..
+                } => Some((direction.as_vec3(), inner as f32, outer as f32)),
+                Spotlight::Unresolved => return Err("Spotlight needs its instance bindings".into()),
+            }
+        } else {
+            None
+        };
+        if let Some((direction, inner, outer)) = cone {
             self.lathe(
                 center,
                 direction,
@@ -1804,20 +1856,19 @@ impl Builder<'_> {
                 selected,
             );
             if selected {
-                self.light_cone(
-                    center,
-                    direction,
-                    light_number(entity, "_cone", 45.0),
-                    SELECTED_EDGE,
-                );
-                self.light_cone(
-                    center,
-                    direction,
-                    light_number(entity, "_inner_cone", 30.0),
-                    [color[0], color[1], color[2], 255],
-                );
+                self.light_cone(center, direction, outer, SELECTED_EDGE);
+                if inner > 0.0 && inner < outer {
+                    self.light_cone(
+                        center,
+                        direction,
+                        inner,
+                        [color[0], color[1], color[2], 255],
+                    );
+                }
             }
-        } else if class == "light_environment" {
+        } else {
+            let sun = class.eq_ignore_ascii_case("light_environment");
+            let direction = sun.then(aim).transpose()?;
             self.lathe(
                 center,
                 Vec3::Z,
@@ -1825,6 +1876,9 @@ impl Builder<'_> {
                 color,
                 selected,
             );
+            let Some(direction) = direction else {
+                return Ok(());
+            };
             for ray in [
                 Vec3::X,
                 Vec3::NEG_X,
@@ -1852,49 +1906,8 @@ impl Builder<'_> {
                 }
             }
         }
-        true
+        Ok(())
     }
-}
-
-fn light_number(entity: &Entity, key: &str, default: f32) -> f32 {
-    entity
-        .properties
-        .get(key)
-        .and_then(|value| value.parse::<f32>().ok())
-        .filter(|value| value.is_finite())
-        .unwrap_or(default)
-}
-
-fn light_color(entity: &Entity) -> [u8; 3] {
-    if entity.properties.get("_light").is_some_and(|value| {
-        map_core::light::color_parameter(entity.classname().unwrap_or_default(), "_light", value)
-            .is_some()
-    }) {
-        return [110, 118, 132];
-    }
-    let color = entity.properties.get("_light").and_then(|value| {
-        source_formats::fgd::vector(value, 4).or_else(|| source_formats::fgd::vector(value, 3))
-    });
-    color
-        .filter(|color| color[..3].iter().all(|value| (0.0..=255.0).contains(value)))
-        .map_or([255, 240, 200], |values| {
-            std::array::from_fn(|i| values[i].round() as u8)
-        })
-}
-
-fn light_direction(entity: &Entity, targets: &map_core::light::Targets<'_>) -> Vec3 {
-    map_core::light::target(entity.properties.get("target"), targets)
-        .and_then(|target| {
-            map_core::light::direction(
-                entity.properties.get("angles"),
-                entity.properties.get("angle"),
-                entity.properties.get("pitch"),
-                entity.origin().unwrap_or(DVec3::ZERO),
-                target,
-            )
-        })
-        .unwrap_or(DVec3::X)
-        .as_vec3()
 }
 
 impl SceneMesh {
@@ -2440,21 +2453,11 @@ impl SceneMesh {
             displacements: terrain.meshes,
             terrain_geometry: terrain.geometries,
             unshaded_terrain: terrain.unshaded,
-            light_targets: {
-                let mut targets = map_core::light::Targets::new();
-                for entity in vmf.entities.iter().filter(|entity| !entity.hidden) {
-                    if let (Some(name), Some(origin)) = (
-                        entity
-                            .properties
-                            .get("targetname")
-                            .filter(|name| !name.is_empty()),
-                        entity.origin(),
-                    ) {
-                        targets.entry(name).or_default().push(origin);
-                    }
-                }
-                targets
-            },
+            light_targets: light::scene_targets(
+                vmf.entities
+                    .iter()
+                    .filter(|entity| !entity.hidden && include(ObjectId::Entity(entity.id))),
+            ),
         };
         for solid in &vmf.world.solids {
             let id = ObjectId::Solid(solid.id);

@@ -46,6 +46,9 @@ Use **Reload palette** after external changes to user storage. **Refresh palette
 Place `light`, `light_spot` or `light_environment` for point, spot or sun lighting.
 Set color, brightness, falloff and direction through entity properties.
 Spot cones, resource icons and supported FGD guides show placement and orientation.
+For `light_spot`, a blank or zero inner angle means 10°. A blank or zero outer
+angle uses the inner angle. Set both to 180° for a point light.
+If the guide cannot resolve the color, target or cone, check the preview warning.
 For reusable child maps, see [light colors per reference](instances.md#light-colors-per-reference).
 
 ![A selected spotlight with its cone guide](images/spotlight-guide.png)

@@ -1,8 +1,10 @@
 use glam::DVec3;
 use map_core::Plane;
+use map_core::light::{LightColor, Spotlight, nonnegative, spotlight};
 use source_formats::bsp::{
     LightingKind, MAX_LIGHTING_BYTES, RgbExp32, TexInfo, WorldLight, world_light_kind,
 };
+use source_formats::vmf::unique_property;
 
 use crate::map::MapEntity;
 pub(crate) mod asset_tracking;
@@ -188,65 +190,7 @@ fn property<'a>(entity: &'a MapEntity, name: &str) -> Option<&'a str> {
 }
 
 fn number(entity: &MapEntity, name: &str) -> Result<f64, String> {
-    let value = property(entity, name)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or("0");
-    nonnegative(value, name)
-}
-
-fn nonnegative(value: &str, name: &str) -> Result<f64, String> {
-    let value = value
-        .trim()
-        .parse::<f64>()
-        .map_err(|_| format!("Invalid light {name}"))?;
-    if !value.is_finite() || value < 0.0 {
-        return Err(format!("Light {name} must be finite and nonnegative"));
-    }
-    Ok(value)
-}
-
-#[derive(Clone, Copy)]
-struct LightColor {
-    components: [f64; 3],
-    brightness: f64,
-}
-
-impl LightColor {
-    fn parse(value: &str, kind: LightingKind) -> Result<Self, String> {
-        let values: Vec<f64> = value
-            .split_whitespace()
-            .take(9)
-            .map(str::parse)
-            .collect::<Result<_, _>>()
-            .map_err(|_| "Invalid point-light color/brightness")?;
-        let offset = usize::from(kind == LightingKind::Hdr && values.len() == 8) * 4;
-        let components = match values.len() {
-            1 => [values[0]; 3],
-            3 | 4 | 8 => [values[offset], values[offset + 1], values[offset + 2]],
-            _ => {
-                return Err(
-                    "Point light brightness needs one, three, four or eight numbers".into(),
-                );
-            }
-        };
-        let brightness = if values.len() >= 4 {
-            values[offset + 3]
-        } else {
-            255.0
-        };
-        Ok(Self {
-            components,
-            brightness,
-        })
-    }
-
-    fn intensity(self, gain: f64) -> DVec3 {
-        DVec3::from_array(
-            self.components
-                .map(|value| (value / 255.0).powf(2.2) * self.brightness * gain),
-        )
-    }
+    map_core::light::number(unique_property(&entity.properties, name)?, name)
 }
 
 fn hdr_color(
@@ -254,7 +198,9 @@ fn hdr_color(
     name: &str,
     allow_sentinel: bool,
 ) -> Result<Option<LightColor>, String> {
-    let Some(value) = property(entity, name).filter(|value| !value.trim().is_empty()) else {
+    let Some(value) =
+        unique_property(&entity.properties, name)?.filter(|value| !value.trim().is_empty())
+    else {
         return Ok(None);
     };
     let color = LightColor::parse(value, LightingKind::Hdr)
@@ -281,7 +227,7 @@ fn hdr_scale(
     name: &str,
     defer_parameters: bool,
 ) -> Result<Option<f64>, String> {
-    let Some(value) = property(entity, name) else {
+    let Some(value) = unique_property(&entity.properties, name)? else {
         return Ok(Some(1.0));
     };
     if unresolved_value(entity, name, defer_parameters) {
@@ -303,7 +249,8 @@ fn point_light_pose_style(entity: &MapEntity) -> Result<(DVec3, u8), String> {
         return Err("Point light origin must be finite and inside Source compile bounds".into());
     }
     let style = number(entity, "style")?;
-    let named = property(entity, "targetname").is_some_and(|value| !value.is_empty());
+    let named =
+        unique_property(&entity.properties, "targetname")?.is_some_and(|value| !value.is_empty());
     if style.fract() != 0.0 || style > 63.0 || (style >= 32.0) != named {
         return Err("Point/spot light styles require an authored Appearance from 0 to 31 or a compiler-assigned named style from 32 to 63".into());
     }
@@ -327,22 +274,7 @@ fn point_light_color(
             if unresolved_value(entity, "_light", defer_parameters) {
                 return Ok(None);
             }
-            let color = LightColor::parse(
-                property(entity, "_light").ok_or("Point light needs a brightness value")?,
-                kind,
-            )?;
-            if color
-                .components
-                .iter()
-                .any(|value| !value.is_finite() || !(0.0..=255.0).contains(value))
-                || !color.brightness.is_finite()
-                || color.brightness < 0.0
-            {
-                return Err(
-                    "Point light colors must be 0–255 with finite nonnegative brightness".into(),
-                );
-            }
-            color
+            LightColor::ldr(unique_property(&entity.properties, "_light")?)?
         }
         LightingKind::Hdr => {
             if unresolved_value(entity, "_lightHDR", defer_parameters) {
@@ -365,98 +297,21 @@ fn point_light_color(
 
 pub(crate) fn validate_point_light_template(
     entity: &MapEntity,
-    spotlight: bool,
+    is_spotlight: bool,
     targets: &map_core::light::Targets<'_>,
 ) -> Result<(), String> {
     for kind in [LightingKind::Ldr, LightingKind::Hdr] {
         PointLight::parse(entity, -1, kind, true)?;
     }
-    if spotlight {
-        spotlight_cone(
-            entity,
+    if is_spotlight {
+        spotlight(
+            &entity.properties,
             targets,
             entity.origin.ok_or("Point light needs an origin")?,
             true,
         )?;
     }
     Ok(())
-}
-
-enum SpotlightCone {
-    Unresolved,
-    Resolved(Option<SpotCone>),
-}
-
-fn spotlight_cone(
-    entity: &MapEntity,
-    targets: &map_core::light::Targets<'_>,
-    origin: DVec3,
-    defer_parameters: bool,
-) -> Result<SpotlightCone, String> {
-    let scalar = |key| {
-        if unresolved_value(entity, key, defer_parameters) {
-            Ok(None)
-        } else {
-            number(entity, key).map(Some)
-        }
-    };
-    let inner = if property(entity, "_inner_cone").is_none() {
-        Some(10.0)
-    } else {
-        scalar("_inner_cone")?
-    };
-    let inner = inner.map(|inner| if inner == 0.0 { 10.0 } else { inner });
-    let outer = scalar("_cone")?;
-    let outer = if outer == Some(0.0) { inner } else { outer };
-    if inner == Some(180.0) && outer == Some(180.0) {
-        return Ok(SpotlightCone::Resolved(None));
-    }
-    if inner
-        .into_iter()
-        .chain(outer)
-        .any(|angle| angle > 90.0 && angle != 180.0)
-        || matches!((inner, outer), (Some(inner), Some(outer)) if inner > 90.0 || outer > 90.0 || outer < inner)
-    {
-        return Err(
-            "Spotlight cones need inner ≤ outer ≤ 90 degrees, or both 180 for a point light".into(),
-        );
-    }
-    if inner.is_none_or(|inner| inner == 180.0) && outer.is_none_or(|outer| outer == 180.0) {
-        return Ok(SpotlightCone::Unresolved);
-    }
-    let exponent = scalar("_exponent")?;
-    if exponent.is_some_and(|exponent| exponent > f64::from(f32::MAX)) {
-        return Err("Spotlight focus exceeds native float limits".into());
-    }
-    let target = map_core::light::target(property(entity, "target"), targets)?;
-    let direction = if unresolved_value(entity, "pitch", defer_parameters) {
-        map_core::light::template_direction(
-            property(entity, "angles"),
-            property(entity, "angle"),
-            property(entity, "pitch"),
-            origin,
-            target,
-        )?
-    } else {
-        Some(map_core::light::direction(
-            property(entity, "angles"),
-            property(entity, "angle"),
-            property(entity, "pitch"),
-            origin,
-            target,
-        )?)
-    };
-    let (Some(inner), Some(outer), Some(exponent), Some(direction)) =
-        (inner, outer, exponent, direction)
-    else {
-        return Ok(SpotlightCone::Unresolved);
-    };
-    Ok(SpotlightCone::Resolved(Some(SpotCone {
-        direction,
-        inner: inner.to_radians().cos(),
-        outer: outer.to_radians().cos(),
-        exponent,
-    })))
 }
 
 impl PointLight {
@@ -511,10 +366,22 @@ impl PointLight {
         entity: &MapEntity,
         targets: &map_core::light::Targets<'_>,
     ) -> Result<Self, String> {
-        match spotlight_cone(entity, targets, self.origin, false)? {
-            SpotlightCone::Resolved(Some(cone)) => self.cone = Some(cone),
-            SpotlightCone::Resolved(None) => {}
-            SpotlightCone::Unresolved => {
+        match spotlight(&entity.properties, targets, self.origin, false)? {
+            Spotlight::Cone {
+                direction,
+                inner,
+                outer,
+                exponent,
+            } => {
+                self.cone = Some(SpotCone {
+                    direction,
+                    inner: inner.to_radians().cos(),
+                    outer: outer.to_radians().cos(),
+                    exponent,
+                });
+            }
+            Spotlight::Point => self.cone = None,
+            Spotlight::Unresolved => {
                 return Err("Spotlight has an unresolved light-value parameter".into());
             }
         }

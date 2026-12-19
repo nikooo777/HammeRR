@@ -4,9 +4,10 @@ use glam::DVec3;
 use source_formats::bsp::{FaceLighting, MAX_LIGHTING_BYTES, RgbExp32};
 
 use super::bake::Budget;
-use super::{encode_color, property};
+use super::encode_color;
 use crate::Control;
 use crate::map::{Map, MapEntity};
+use source_formats::vmf::unique_property;
 
 const FIRST_SWITCHABLE: u8 = 32;
 const MAX_SWITCHABLE_GROUPS: usize = 32;
@@ -15,7 +16,7 @@ const MAX_FACE_STYLES: usize = 4;
 pub(super) type SampleColors = [[DVec3; super::bump::MAPS]; MAX_FACE_STYLES];
 
 pub(crate) fn appearance(entity: &MapEntity, key: &str) -> Result<u8, String> {
-    let value = property(entity, key)
+    let value = unique_property(&entity.properties, key)?
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or("0")
@@ -59,18 +60,15 @@ fn prepare_entity(
 ) -> Result<(), String> {
     let style = appearance(entity, "style")?;
     let default = appearance(entity, "defaultstyle")?;
-    let pattern = property(entity, "pattern").unwrap_or_default();
+    let pattern = unique_property(&entity.properties, "pattern")?.unwrap_or_default();
     if pattern.len() > MAX_PATTERN_BYTES || !pattern.bytes().all(|value| value.is_ascii_lowercase())
     {
         return Err("Custom Appearance must contain at most 64 lowercase letters a–z".into());
     }
-    let flags = property(entity, "spawnflags")
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or("0")
-        .trim()
-        .parse::<u32>()
-        .map_err(|_| "Light spawnflags must be a nonnegative integer")?;
-    let Some(name) = property(entity, "targetname").filter(|name| !name.is_empty()) else {
+    let flags = map_core::light::spawnflags(&entity.properties)?;
+    let Some(name) =
+        unique_property(&entity.properties, "targetname")?.filter(|name| !name.is_empty())
+    else {
         if !pattern.is_empty() || flags & 1 != 0 {
             return Err("Custom Appearance and Initially dark need a named light".into());
         }

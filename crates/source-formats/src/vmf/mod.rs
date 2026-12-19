@@ -45,28 +45,39 @@ fn invalid(path: &str, message: impl Into<String>) -> Error {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Properties(pub Vec<(String, String)>);
 
+fn property_values<'a>(
+    properties: &'a [(String, String)],
+    key: &str,
+) -> impl Iterator<Item = &'a str> {
+    properties
+        .iter()
+        .filter(move |(k, _)| k.eq_ignore_ascii_case(key))
+        .map(|(_, v)| v.as_str())
+}
+
+pub fn unique_property<'a>(
+    properties: &'a [(String, String)],
+    key: &str,
+) -> Result<Option<&'a str>, String> {
+    let mut values = property_values(properties, key);
+    let value = values.next();
+    if values.next().is_some() {
+        return Err(format!("Ambiguous duplicate property {key}"));
+    }
+    Ok(value)
+}
+
 impl Properties {
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.0
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(key))
-            .map(|(_, v)| v.as_str())
+        property_values(&self.0, key).next()
     }
 
     pub fn get_all<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> + 'a {
-        self.0
-            .iter()
-            .filter(move |(k, _)| k.eq_ignore_ascii_case(key))
-            .map(|(_, v)| v.as_str())
+        property_values(&self.0, key)
     }
 
-    pub fn unique<'a>(&'a self, key: &'a str) -> Result<Option<&'a str>, String> {
-        let mut values = self.get_all(key);
-        let value = values.next();
-        if values.next().is_some() {
-            return Err(format!("Ambiguous duplicate property {key}"));
-        }
-        Ok(value)
+    pub fn unique(&self, key: &str) -> Result<Option<&str>, String> {
+        unique_property(&self.0, key)
     }
 
     /// Replaces the first value stored under `key`, or appends a new pair.

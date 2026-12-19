@@ -1,5 +1,6 @@
 use glam::DVec3;
-use source_formats::vmf::{Entity, parse_vec3};
+use source_formats::bsp::LightingKind;
+use source_formats::vmf::{Entity, parse_vec3, unique_property};
 use std::collections::BTreeMap;
 
 const MAX_PARAMETER_NAME_BYTES: usize = 64;
@@ -110,6 +111,22 @@ pub fn color_parameter<'a>(classname: &str, key: &str, value: &'a str) -> Option
 
 pub type Targets<'a> = BTreeMap<&'a str, Vec<DVec3>>;
 
+pub fn scene_targets<'a>(entities: impl Iterator<Item = &'a Entity>) -> Targets<'a> {
+    let mut targets = Targets::new();
+    for entity in entities {
+        if let (Some(name), Some(origin)) = (
+            entity
+                .properties
+                .get("targetname")
+                .filter(|name| !name.is_empty()),
+            entity.origin(),
+        ) {
+            targets.entry(name).or_default().push(origin);
+        }
+    }
+    targets
+}
+
 pub fn target(name: Option<&str>, targets: &Targets<'_>) -> Result<Option<DVec3>, String> {
     let Some(name) = name.filter(|name| !name.is_empty()) else {
         return Ok(None);
@@ -166,14 +183,29 @@ pub fn direction(
         .ok_or_else(|| "Light pitch is unresolved".into())
 }
 
-pub fn template_direction(
-    angles: Option<&str>,
-    angle: Option<&str>,
-    pitch: Option<&str>,
+pub fn aimed_direction(
+    properties: &[(String, String)],
+    targets: &Targets<'_>,
     origin: DVec3,
-    target: Option<DVec3>,
+) -> Result<DVec3, String> {
+    aim(properties, targets, origin, false)?.ok_or_else(|| "Light pitch is unresolved".into())
+}
+
+fn aim(
+    properties: &[(String, String)],
+    targets: &Targets<'_>,
+    origin: DVec3,
+    defer_pitch: bool,
 ) -> Result<Option<DVec3>, String> {
-    read_direction(angles, angle, pitch, origin, target, true)
+    let target = target(unique_property(properties, "target")?, targets)?;
+    read_direction(
+        unique_property(properties, "angles")?,
+        unique_property(properties, "angle")?,
+        unique_property(properties, "pitch")?,
+        origin,
+        target,
+        defer_pitch,
+    )
 }
 
 fn read_direction(
@@ -211,4 +243,153 @@ fn read_direction(
         pitch.cos() * yaw.sin(),
         pitch.sin(),
     )))
+}
+
+pub fn number(value: Option<&str>, name: &str) -> Result<f64, String> {
+    nonnegative(
+        value.filter(|raw| !raw.trim().is_empty()).unwrap_or("0"),
+        name,
+    )
+}
+
+pub fn spawnflags(properties: &[(String, String)]) -> Result<u32, String> {
+    unique_property(properties, "spawnflags")?
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty())
+        .unwrap_or("0")
+        .parse()
+        .map_err(|_| "Light spawnflags must be a nonnegative integer".into())
+}
+
+pub fn nonnegative(value: &str, name: &str) -> Result<f64, String> {
+    let value = value
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| format!("Invalid light {name}"))?;
+    if !value.is_finite() || value < 0.0 {
+        return Err(format!("Light {name} must be finite and nonnegative"));
+    }
+    Ok(value)
+}
+
+#[derive(Clone, Copy)]
+pub struct LightColor {
+    pub components: [f64; 3],
+    pub brightness: f64,
+}
+
+impl LightColor {
+    pub fn ldr(value: Option<&str>) -> Result<Self, String> {
+        let color = Self::parse(
+            value.ok_or("Light needs a brightness value in _light")?,
+            LightingKind::Ldr,
+        )?;
+        if color
+            .components
+            .iter()
+            .any(|value| !(0.0..=255.0).contains(value))
+            || !color.brightness.is_finite()
+            || color.brightness < 0.0
+        {
+            return Err("Light colors must be 0–255 with finite nonnegative brightness".into());
+        }
+        Ok(color)
+    }
+
+    pub fn parse(value: &str, kind: LightingKind) -> Result<Self, String> {
+        let values: Vec<f64> = value
+            .split_whitespace()
+            .take(9)
+            .map(str::parse)
+            .collect::<Result<_, _>>()
+            .map_err(|_| "Invalid point-light color/brightness")?;
+        let offset = usize::from(kind == LightingKind::Hdr && values.len() == 8) * 4;
+        let components = match values.len() {
+            1 => [values[0]; 3],
+            3 | 4 | 8 => [values[offset], values[offset + 1], values[offset + 2]],
+            _ => {
+                return Err(
+                    "Point light brightness needs one, three, four or eight numbers".into(),
+                );
+            }
+        };
+        let brightness = if values.len() >= 4 {
+            values[offset + 3]
+        } else {
+            255.0
+        };
+        Ok(Self {
+            components,
+            brightness,
+        })
+    }
+
+    pub fn intensity(self, gain: f64) -> DVec3 {
+        DVec3::from_array(
+            self.components
+                .map(|value| (value / 255.0).powf(2.2) * self.brightness * gain),
+        )
+    }
+}
+
+pub enum Spotlight {
+    Point,
+    Cone {
+        direction: DVec3,
+        inner: f64,
+        outer: f64,
+        exponent: f64,
+    },
+    Unresolved,
+}
+
+pub fn spotlight(
+    properties: &[(String, String)],
+    targets: &Targets<'_>,
+    origin: DVec3,
+    defer_parameters: bool,
+) -> Result<Spotlight, String> {
+    let scalar = |key| {
+        let value = unique_property(properties, key)?;
+        if defer_parameters && value.and_then(parameter_name).is_some() {
+            return Ok(None);
+        }
+        number(value, key).map(Some)
+    };
+    let inner = scalar("_inner_cone")?;
+    let inner = inner.map(|inner| if inner == 0.0 { 10.0 } else { inner });
+    let outer = scalar("_cone")?;
+    let outer = if outer == Some(0.0) { inner } else { outer };
+    if inner == Some(180.0) && outer == Some(180.0) {
+        return Ok(Spotlight::Point);
+    }
+    if inner
+        .into_iter()
+        .chain(outer)
+        .any(|angle| angle > 90.0 && angle != 180.0)
+        || matches!((inner, outer), (Some(inner), Some(outer)) if inner > 90.0 || outer > 90.0 || outer < inner)
+    {
+        return Err(
+            "Spotlight cones need inner ≤ outer ≤ 90 degrees, or both 180 for a point light".into(),
+        );
+    }
+    if inner.is_none_or(|inner| inner == 180.0) && outer.is_none_or(|outer| outer == 180.0) {
+        return Ok(Spotlight::Unresolved);
+    }
+    let exponent = scalar("_exponent")?;
+    if exponent.is_some_and(|exponent| exponent > f64::from(f32::MAX)) {
+        return Err("Spotlight focus exceeds native float limits".into());
+    }
+    let direction = aim(properties, targets, origin, defer_parameters)?;
+    let (Some(inner), Some(outer), Some(exponent), Some(direction)) =
+        (inner, outer, exponent, direction)
+    else {
+        return Ok(Spotlight::Unresolved);
+    };
+    Ok(Spotlight::Cone {
+        direction,
+        inner,
+        outer,
+        exponent,
+    })
 }

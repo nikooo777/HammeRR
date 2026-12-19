@@ -130,17 +130,22 @@ impl Appearance {
 }
 
 pub fn specialized_light(entity: &Entity) -> bool {
-    !entity.properties.get("pitch").is_some_and(|value| {
-        crate::light::value_parameter(entity.classname().unwrap_or_default(), "pitch", value)
-            .is_some()
-    }) && matches!(
-        entity
-            .classname()
-            .unwrap_or("")
-            .to_ascii_lowercase()
-            .as_str(),
-        "light_spot" | "light_environment" | "light_dynamic"
-    )
+    let Some(class) = entity.classname() else {
+        return false;
+    };
+    if !class.eq_ignore_ascii_case("light_spot") {
+        return class.eq_ignore_ascii_case("light_environment")
+            || class.eq_ignore_ascii_case("light_dynamic");
+    }
+    !["pitch", "_inner_cone", "_cone", "_exponent"]
+        .iter()
+        .any(|key| {
+            entity
+                .properties
+                .get(key)
+                .and_then(crate::light::parameter_name)
+                .is_some()
+        })
 }
 
 fn values(helper: &Helper) -> Result<Vec<i32>, String> {

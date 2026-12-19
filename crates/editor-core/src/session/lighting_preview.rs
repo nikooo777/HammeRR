@@ -14,7 +14,7 @@ fn constant(entity: &Entity) -> Result<(), String> {
     for key in ["targetname", "pattern", "parentname"] {
         if entity
             .properties
-            .get(key)
+            .unique(key)?
             .is_some_and(|value| !value.is_empty())
         {
             return Err(format!(
@@ -25,7 +25,7 @@ fn constant(entity: &Entity) -> Result<(), String> {
     for key in ["style", "defaultstyle"] {
         let raw = entity
             .properties
-            .get(key)
+            .unique(key)?
             .map(str::trim)
             .filter(|raw| !raw.is_empty())
             .unwrap_or("0");
@@ -35,14 +35,7 @@ fn constant(entity: &Entity) -> Result<(), String> {
             ));
         }
     }
-    let flags = entity
-        .properties
-        .get("spawnflags")
-        .map(str::trim)
-        .filter(|raw| !raw.is_empty())
-        .unwrap_or("0")
-        .parse::<u32>()
-        .map_err(|_| "Light spawnflags must be a nonnegative integer")?;
+    let flags = map_core::light::spawnflags(&entity.properties.0)?;
     if flags & 1 != 0 {
         return Err("Unshadowed preview excludes Initially dark lights".into());
     }
@@ -160,18 +153,7 @@ pub(super) fn prepare(vmf: &Vmf, visible: &HashSet<ObjectId>, view: ViewOptions)
                 .is_some_and(|class| class.eq_ignore_ascii_case("light_environment"))
         })
         .count();
-    let mut targets = map_core::light::Targets::new();
-    for entity in entities.clone() {
-        if let (Some(name), Some(origin)) = (
-            entity
-                .properties
-                .get("targetname")
-                .filter(|name| !name.is_empty()),
-            entity.origin(),
-        ) {
-            targets.entry(name).or_default().push(origin);
-        }
-    }
+    let targets = map_core::light::scene_targets(entities.clone());
     let mut valid = 0;
     let mut headroom = 0.0;
     let kind = match view.lighting_channel {

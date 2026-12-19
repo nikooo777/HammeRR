@@ -1,9 +1,10 @@
 use glam::DVec3;
 use source_formats::bsp::{LightingKind, WorldLight, world_light_kind};
+use source_formats::vmf::unique_property;
 
 use super::bake::{Allocation, Budget};
 use super::{
-    PointLight, ReceiverAngularMode, checked_intensity, hdr_color, hdr_scale, number, property,
+    PointLight, ReceiverAngularMode, checked_intensity, hdr_color, hdr_scale, number,
     unresolved_value,
 };
 use crate::map::MapEntity;
@@ -100,8 +101,9 @@ fn sun_source(
     defer_parameters: bool,
 ) -> Result<(MapEntity, Option<PointLight>, Option<f64>), String> {
     if number(entity, "style")? != 0.0
-        || property(entity, "targetname").is_some_and(|name| !name.is_empty())
-        || property(entity, "pattern").is_some_and(|pattern| !pattern.is_empty())
+        || unique_property(&entity.properties, "targetname")?.is_some_and(|name| !name.is_empty())
+        || unique_property(&entity.properties, "pattern")?
+            .is_some_and(|pattern| !pattern.is_empty())
     {
         return Err("Sun and sky lighting require unnamed static Appearance Normal".into());
     }
@@ -123,7 +125,7 @@ fn sun_source(
             return Err("Directional sky lights cannot use point-light distance falloff".into());
         }
     }
-    let authored_origin = property(entity, "origin")
+    let authored_origin = unique_property(&entity.properties, "origin")?
         .map(|raw| {
             source_formats::vmf::parse_vec3(raw)
                 .filter(|origin| {
@@ -145,21 +147,6 @@ fn sun_source(
     });
     let point = PointLight::parse(&source, -1, kind, defer_parameters)?;
     Ok((source, point, spread))
-}
-
-fn sun_direction(
-    entity: &MapEntity,
-    targets: &map_core::light::Targets<'_>,
-    origin: DVec3,
-) -> Result<DVec3, String> {
-    let target = map_core::light::target(property(entity, "target"), targets)?;
-    map_core::light::direction(
-        property(entity, "angles"),
-        property(entity, "angle"),
-        property(entity, "pitch"),
-        origin,
-        target,
-    )
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -199,8 +186,8 @@ impl SkyLight {
         let origin = source.origin.ok_or("Sun needs an origin")?;
         let ambient = match kind {
             LightingKind::Ldr => {
-                if let Some(ambient) =
-                    property(entity, "_ambient").filter(|value| !value.trim().is_empty())
+                if let Some(ambient) = unique_property(&entity.properties, "_ambient")?
+                    .filter(|value| !value.trim().is_empty())
                 {
                     let mut source = source.clone();
                     source
@@ -238,7 +225,7 @@ impl SkyLight {
                     .map_err(|error| format!("HDR sky ambient: {error}"))?
             }
         };
-        let direction = sun_direction(entity, targets, origin)?;
+        let direction = map_core::light::aimed_direction(&entity.properties, targets, origin)?;
         let (Some(point), Some(ambient), Some(spread)) = (point, ambient, spread) else {
             return Ok(None);
         };
@@ -263,7 +250,7 @@ impl SkyLight {
         let origin = point.origin;
         Ok(Self {
             source_id: entity.id,
-            direction: sun_direction(entity, targets, origin)?,
+            direction: map_core::light::aimed_direction(&entity.properties, targets, origin)?,
             intensity: point.intensity,
             ambient: DVec3::ZERO,
             origin,

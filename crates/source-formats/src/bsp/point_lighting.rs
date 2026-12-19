@@ -12,7 +12,7 @@ use super::{
 
 mod dynamic;
 mod styles;
-pub use dynamic::SettledDetailLights;
+pub use dynamic::{SettledDetailLights, dynamic_light_color, dynamic_light_cone};
 pub use styles::AuthoredLightStyles;
 use styles::{MAX_STYLE_UNITS, NORMAL_STYLE_UNITS, STYLE_UNIT_SCALE};
 

@@ -94,13 +94,12 @@ fn read(entity: &FlatBlock, receiver: Receiver) -> io::Result<Option<WorldLight>
     if integer::<i32>(entity, "style")? != 0 {
         return Err(invalid("Settled dynamic lights require style 0"));
     }
-    let cone = native_float(field(entity, "_cone")?.unwrap_or("0"));
-    if matches!(receiver, Receiver::PointOnly) && !matches!(cone, Ok(0.0)) {
+    let cone = dynamic_light_cone(entity)?;
+    if matches!(receiver, Receiver::PointOnly) && cone.is_some() {
         return Err(invalid(
             "Settled dynamic lights require point lights with zero outer cone",
         ));
     }
-    let cone = cone.map_err(|_| invalid("Settled dynamic light outer cone must be a number"))?;
     let flags: u8 = integer(entity, "spawnflags")?;
     if flags > 3 {
         return Err(invalid(
@@ -122,7 +121,7 @@ fn read(entity: &FlatBlock, receiver: Receiver) -> io::Result<Option<WorldLight>
         field(entity, "origin")?.unwrap_or_default(),
         "Settled dynamic light origin needs three finite world coordinates",
     )?;
-    let rgb = read_color(field(entity, "_light")?.unwrap_or_default())?;
+    let rgb = dynamic_light_color(entity)?;
     let scale = 2.0_f32.powi(exponent) / 255.0;
     let mut light = WorldLight {
         origin,
@@ -132,24 +131,33 @@ fn read(entity: &FlatBlock, receiver: Receiver) -> io::Result<Option<WorldLight>
         quadratic_attenuation: 1.0 / (radius * radius),
         ..WorldLight::default()
     };
-    if cone != 0.0 {
+    if let Some(cone) = cone {
         apply_detail_spotlight(entity, &mut light, cone)?;
     }
     Ok((flags & NO_MODEL_ILLUMINATION == 0).then_some(light))
 }
 
+pub fn dynamic_light_cone(entity: &FlatBlock) -> io::Result<Option<[f32; 2]>> {
+    let outer_cone = native_float(field(entity, "_cone")?.unwrap_or("0"))
+        .map_err(|_| invalid("Dynamic light outer cone must be a number"))?;
+    if outer_cone == 0.0 {
+        return Ok(None);
+    }
+    let inner_cone = native_float(field(entity, "_inner_cone")?.unwrap_or("0"))
+        .map_err(|_| invalid("Dynamic light inner cone must be a number"))?;
+    if !(0.0..=180.0).contains(&outer_cone) || !(0.0..=outer_cone).contains(&inner_cone) {
+        return Err(invalid(
+            "Dynamic spotlights require 0 ≤ inner cone ≤ outer cone ≤ 180 degrees",
+        ));
+    }
+    Ok(Some([inner_cone, outer_cone]))
+}
+
 fn apply_detail_spotlight(
     entity: &FlatBlock,
     light: &mut WorldLight,
-    outer_cone: f32,
+    [inner_cone, outer_cone]: [f32; 2],
 ) -> io::Result<()> {
-    let inner_cone = native_float(field(entity, "_inner_cone")?.unwrap_or("0"))
-        .map_err(|_| invalid("Settled detail spotlight inner cone must be a number"))?;
-    if !(0.0..=180.0).contains(&outer_cone) || !(0.0..=outer_cone).contains(&inner_cone) {
-        return Err(invalid(
-            "Settled detail spotlights require 0 ≤ inner cone ≤ outer cone ≤ 180 degrees",
-        ));
-    }
     let inner_cone = network_angle(inner_cone, CONE_BIN_MAX);
     let outer_cone = network_angle(outer_cone, CONE_BIN_MAX);
     if outer_cone == 0.0 {
@@ -418,9 +426,9 @@ fn native_float(value: &str) -> Result<f32, std::num::ParseFloatError> {
         .map(|number| number as f32)
 }
 
-fn read_color(value: &str) -> io::Result<[u8; 3]> {
-    let error =
-        || invalid("Settled dynamic light _light needs three byte channels and optional alpha");
+pub fn dynamic_light_color(entity: &FlatBlock) -> io::Result<[u8; 3]> {
+    let error = || invalid("Dynamic light _light needs three byte channels and optional alpha");
+    let value = field(entity, "_light")?.ok_or_else(error)?;
     let mut values = value.split_ascii_whitespace();
     let mut rgb = [0; 3];
     for channel in &mut rgb {

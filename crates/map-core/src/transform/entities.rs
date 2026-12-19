@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use glam::{DMat3, DQuat, DVec3, EulerRot};
 use source_formats::vmf::{Entity, format_number, format_vec3, parse_vec3};
 
-use super::{Mapping, invalid};
+use super::{Mapping, entity_degrees, invalid};
 use crate::EditError;
 
 const FRAME_ROUNDOFF: f64 = 1e-10;
@@ -303,10 +303,7 @@ fn checked_point(point: DVec3, id: u32) -> Result<DVec3, EditError> {
 fn angles_from_frame(frame: DMat3) -> Result<DVec3, EditError> {
     let orientation = DQuat::from_mat3(&frame).normalize();
     let (yaw, pitch, roll) = orientation.to_euler(EulerRot::ZYX);
-    let angles = DVec3::new(pitch, yaw, roll).map(|value| {
-        let degrees = value.to_degrees();
-        if degrees.abs() < 1e-9 { 0.0 } else { degrees }
-    });
+    let angles = DVec3::new(pitch, yaw, roll).map(entity_degrees);
     let rebuilt = source_frame(angles);
     if !angles.is_finite() || !rebuilt.abs_diff_eq(frame, FRAME_ROUNDOFF) {
         return Err(invalid(
@@ -344,11 +341,8 @@ fn direction(mapping: &Mapping, entity: &mut Entity, origin: DVec3) -> Result<()
         .get("angles")
         .and_then(parse_vec3)
         .map_or(0.0, |angles| angles.z);
-    let yaw = direction.y.atan2(direction.x).to_degrees();
-    let pitch = direction
-        .z
-        .atan2(direction.x.hypot(direction.y))
-        .to_degrees();
+    let yaw = entity_degrees(direction.y.atan2(direction.x));
+    let pitch = entity_degrees(direction.z.atan2(direction.x.hypot(direction.y)));
     entity
         .properties
         .set("angles", format_vec3(DVec3::new(0.0, yaw, roll)));

@@ -371,16 +371,23 @@ impl Mapping {
         let orientation =
             self.rotation * DQuat::from_euler(EulerRot::ZYX, angles.y, angles.x, angles.z);
         let (yaw, pitch_angle, roll) = orientation.to_euler(EulerRot::ZYX);
-        let angles = DVec3::new(pitch_angle, yaw, roll).map(|value| {
-            let degrees = value.to_degrees();
-            if degrees.abs() < 1e-9 { 0.0 } else { degrees }
-        });
+        let angles = DVec3::new(pitch_angle, yaw, roll).map(entity_degrees);
         entity.properties.set("angles", format_vec3(angles));
         entity.properties.remove("angle");
         if pitch {
             entity.properties.set("pitch", format_number(-angles.x));
         }
         Ok(())
+    }
+}
+
+fn entity_degrees(radians: f64) -> f64 {
+    let degrees = radians.to_degrees();
+    let whole = degrees.round();
+    if (degrees - whole).abs() < 1e-9 {
+        whole
+    } else {
+        degrees
     }
 }
 

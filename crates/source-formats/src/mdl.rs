@@ -84,11 +84,11 @@ impl ModelHeader {
     }
 }
 
-fn physics_parts(
-    data: &[u8],
+fn physics_parts<'a>(
+    data: &'a [u8],
     checksum: i32,
-    mut inspect: impl FnMut(&[u8]) -> io::Result<()>,
-) -> io::Result<(usize, &[u8])> {
+    mut inspect: impl FnMut(&'a [u8]) -> io::Result<()>,
+) -> io::Result<(usize, &'a [u8])> {
     if data.len() < 16 || data.len() > crate::bsp::MAX_PHYSICS_BYTES {
         return Err(invalid("model physics file size is invalid"));
     }
@@ -126,16 +126,25 @@ fn physics_parts(
 }
 
 pub fn validate_physics(data: &[u8], checksum: i32) -> io::Result<usize> {
+    physics_collision(data, checksum).map(|(count, _)| count)
+}
+
+pub(crate) fn physics_collision(data: &[u8], checksum: i32) -> io::Result<(usize, &[u8])> {
+    let mut first = None;
     let (count, _) = physics_parts(data, checksum, |solid| {
-        if !matches!(
-            crate::bsp::PhysicsSolid::parse(solid)?.header(),
-            crate::bsp::CollisionHeader::Convex { .. }
-        ) {
+        let record = crate::bsp::PhysicsSolid::parse(solid)?;
+        if !matches!(record.header(), crate::bsp::CollisionHeader::Convex { .. }) {
             return Err(invalid("model physics needs a supported convex solid"));
+        }
+        if first.is_none() {
+            first = record.body();
         }
         Ok(())
     })?;
-    Ok(count)
+    Ok((
+        count,
+        first.ok_or_else(|| invalid("model physics has no collision solid"))?,
+    ))
 }
 
 pub fn physics_keyvalues(data: &[u8], checksum: i32) -> io::Result<&str> {

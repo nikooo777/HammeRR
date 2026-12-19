@@ -4,6 +4,7 @@ use crate::mdl::ModelHeader;
 
 mod attachments;
 mod bones;
+mod collision;
 mod hardware;
 
 mod portable;
@@ -13,6 +14,7 @@ mod rigid_animation;
 mod vtx;
 mod vvd;
 
+pub use collision::{CollisionContents, ConvexHull};
 pub use hardware::{
     HardwareCharge, HardwareLayout, HardwareLimits, HardwareSection, MAX_HARDWARE_BYTES,
     MAX_HARDWARE_SECTIONS, MAX_HARDWARE_VERTICES, MAX_HARDWARE_WORK,

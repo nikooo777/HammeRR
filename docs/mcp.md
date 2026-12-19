@@ -334,11 +334,12 @@ At most 64 details are returned; `preview_issues_omitted` counts the rest.
 
 Call `run_map_checks` after edits. Use `get_map_checks` to filter the results.
 `spawn_overlap` identifies spawns that share standing space. `spawn_clearance`
-lists up to four blockers, including `prop_static` with `solid=2`.
+lists up to four blockers. For `prop_static`, it checks the bounding box
+(`solid=2`) or the player-blocking convex pieces of the first physics
+solid (`solid=6`).
 Terrain uses stored collision vertices after compiler LOD snapping.
 `spawn_clearance_unchecked` gives the reason for an incomplete check.
 `static_prop_unchecked` gives the reason for a rejected prop.
-For `solid=6`, checks validate the matching PHY file without simulating contact.
 Reloading models, materials or sounds makes the report stale. Run checks again.
 
 `asset_dependency` gives the failed reference and its first source.

@@ -10,7 +10,6 @@ use super::{
 use crate::mdl::ModelHeader;
 
 const MDL_HEADER_BYTES: usize = 408;
-const BONE_BYTES: usize = 216;
 const SEQUENCE_BYTES: usize = 212;
 const ANIMATION_BYTES: usize = 100;
 const EVENT_BYTES: usize = 80;
@@ -68,7 +67,7 @@ impl RigidAnimation {
         if animation_name != 0 && !reader.string(animation_name)?.is_empty() {
             return Err(invalid("Rigid animation requires embedded animation data"));
         }
-        let bones = reader.table(0, 156, 160, BONE_BYTES, MAX_RIGID_BONES)?;
+        let bones = reader.bones(MAX_RIGID_BONES)?;
         if bones.len == 0 || bones.start < MDL_HEADER_BYTES {
             return Err(invalid("Rigid animation needs a bounded bone table"));
         }

@@ -69,6 +69,10 @@ impl<'a> Reader<'a> {
             .ok_or_else(|| invalid("model relative offset is out of range"))
     }
 
+    pub fn bones(&self, limit: usize) -> io::Result<Table> {
+        self.table(0, 156, 160, 216, limit)
+    }
+
     pub fn table(
         &self,
         base: usize,

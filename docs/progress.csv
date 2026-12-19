@@ -80,7 +80,7 @@ P11,Reload changed assets (++),100
 P12,Physics-assisted arrangement (++),0
 P13,Editor annotations and spatial design context (++),100
 P14,Color-correction preview (++),100
-Q01,Whole-map problem checking,87
+Q01,Whole-map problem checking,91
 Q02,"Inspect, focus and fix issues",100
 Q03,Pointfile controls,100
 Q04,Compiler-owned visibility inspection,100

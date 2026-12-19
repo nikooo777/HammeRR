@@ -496,7 +496,7 @@ impl Session {
             vmf,
             asset_checks.then_some(&self.game),
             &counts,
-            &props.boxes,
+            &props.colliders,
             &mut result,
         );
         for (label, count, limit) in [

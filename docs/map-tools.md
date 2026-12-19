@@ -48,7 +48,8 @@ scripts and actual playback in the game.
 
 - **Overlapping spawn hulls** identifies two spawns that share space.
 - **Blocked standing spawn hull** identifies blocking world or `func_detail`
-  brushes, terrain or static props set to **Use Bounding Box**.
+  brushes, terrain or static props set to **Use Bounding Box** or
+  **Use VPhysics**.
 - **Check static prop** reports invalid prop settings, a missing mesh file
   or a problem with the model or its required physics file.
 
@@ -57,7 +58,9 @@ aligns the grids. A face with player collision off can still affect its
 neighbours. If preparation fails, correct the reported problem and run
 checks again.
 
-For **Use VPhysics**, the check verifies the collision file only.
+For **Use VPhysics**, the check uses the player-blocking pieces of the
+first physics solid. Empty space between pieces stays clear. A missing
+or invalid collision file stops the check for that prop.
 Check actual player placement, moving objects and ground support in CS:S.
 
 ### CS:S objectives

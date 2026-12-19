@@ -131,7 +131,8 @@ pub(super) fn check(vmf: &Vmf, game: &GameFs, spawns: &mut [Spawn]) -> Result<()
                 if !overlaps(low, high, spawn.mins, spawn.maxs) {
                     continue;
                 }
-                let projections = projections.get_or_insert_with(|| triangle_projections(points));
+                let projections =
+                    projections.get_or_insert_with(|| triangle_projections(&[points]));
                 consume(projections.len())?;
                 if intersects_box(projections, spawn.mins, spawn.maxs) {
                     blocked[index] = true;
@@ -147,29 +148,4 @@ pub(super) fn check(vmf: &Vmf, game: &GameFs, spawns: &mut [Spawn]) -> Result<()
         }
     }
     Ok(())
-}
-
-fn triangle_projections(points: [DVec3; 3]) -> Vec<Projection> {
-    let mut axes = vec![DVec3::X, DVec3::Y, DVec3::Z];
-    add_axis(
-        &mut axes,
-        (points[1] - points[0]).cross(points[2] - points[0]),
-    );
-    for index in 0..3 {
-        let edge = points[(index + 1) % 3] - points[index];
-        for axis in [DVec3::X, DVec3::Y, DVec3::Z] {
-            add_axis(&mut axes, edge.cross(axis));
-        }
-    }
-    axes.into_iter()
-        .map(|axis| {
-            let (min, max) = points
-                .into_iter()
-                .map(|point| point.dot(axis))
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), v| {
-                    (low.min(v), high.max(v))
-                });
-            Projection { axis, min, max }
-        })
-        .collect()
 }

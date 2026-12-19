@@ -1,29 +1,44 @@
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use compiler::static_props;
-use glam::DVec3;
+use glam::{DAffine3, DVec3};
 use map_core::checks::{Location, Report, Severity};
 use source_formats::bsp::{self, StaticProps};
 use source_formats::gamefs::GameFs;
 use source_formats::mdl::{self, ModelHeader};
+use source_formats::model::{CollisionContents, ConvexHull};
 use source_formats::vmf::Entity;
+
+use super::spawns::PLAYER_BLOCKING_CONTENTS;
 
 const READ_BUDGET: usize = 256 * 1024 * 1024;
 
-pub(super) struct BoxCollider {
+struct Model {
+    header: ModelHeader,
+    contents: Result<CollisionContents, String>,
+}
+
+pub(super) struct Collision {
+    bounds: [DVec3; 2],
+    pub hulls: Vec<ConvexHull>,
+}
+
+pub(super) struct Collider {
     pub id: u32,
     pub path: String,
     pub mins: DVec3,
     pub maxs: DVec3,
+    pub physics: Option<(DAffine3, Rc<Collision>)>,
 }
 
 #[derive(Default)]
 pub(super) struct Checks {
-    models: BTreeMap<String, Result<ModelHeader, String>>,
-    physics: BTreeMap<String, Result<(), String>>,
+    models: BTreeMap<String, Result<Model, String>>,
+    physics: BTreeMap<String, Result<Rc<Collision>, String>>,
     bytes: usize,
     count: usize,
-    pub boxes: Vec<BoxCollider>,
+    pub colliders: Vec<Collider>,
 }
 
 fn read(game: &GameFs, path: &str, limit: usize, bytes: &mut usize) -> Result<Vec<u8>, String> {
@@ -36,7 +51,7 @@ fn read(game: &GameFs, path: &str, limit: usize, bytes: &mut usize) -> Result<Ve
     Ok(data)
 }
 
-fn model(game: &GameFs, path: &str, bytes: &mut usize) -> Result<ModelHeader, String> {
+fn model(game: &GameFs, path: &str, bytes: &mut usize) -> Result<Model, String> {
     StaticProps::model_record(path).map_err(|e| e.to_string())?;
     let data = read(game, path, mdl::MAX_MODEL_BYTES, bytes)?;
     let header = ModelHeader::parse(&data).map_err(|e| format!("{path}: {e}"))?;
@@ -52,7 +67,35 @@ fn model(game: &GameFs, path: &str, bytes: &mut usize) -> Result<ModelHeader, St
             return Err(format!("{companion} is missing"));
         }
     }
-    Ok(header)
+    Ok(Model {
+        header,
+        contents: CollisionContents::read(&data).map_err(|e| format!("{path}: {e}")),
+    })
+}
+
+fn collision(
+    game: &GameFs,
+    path: &str,
+    model: &Model,
+    bytes: &mut usize,
+) -> Result<Rc<Collision>, String> {
+    let contents = model.contents.as_ref().map_err(Clone::clone)?;
+    let phy = format!("{}.phy", &path[..path.len() - 4]);
+    let data = read(game, &phy, bsp::MAX_PHYSICS_BYTES, bytes)?;
+    let mut hulls = contents
+        .trace_hulls(&data, model.header.checksum)
+        .map_err(|e| format!("{phy}: {e}"))?;
+    hulls.retain(|hull| hull.contents & PLAYER_BLOCKING_CONTENTS != 0);
+    let mut min = DVec3::splat(f64::INFINITY);
+    let mut max = DVec3::splat(f64::NEG_INFINITY);
+    for vertex in hulls.iter().flat_map(|h| h.triangles.iter().flatten()) {
+        min = min.min(vertex.as_dvec3());
+        max = max.max(vertex.as_dvec3());
+    }
+    Ok(Rc::new(Collision {
+        bounds: [min, max],
+        hulls,
+    }))
 }
 
 impl Checks {
@@ -98,41 +141,44 @@ impl Checks {
         if self.models.len() >= bsp::MAX_STATIC_PROP_MODELS && !self.models.contains_key(&path) {
             return Err("static-prop model dictionary limit exceeded".into());
         }
-        let header = self
+        let model = self
             .models
             .entry(path.clone())
             .or_insert_with(|| model(game, &path, &mut self.bytes))
-            .clone()?;
-        let prop = static_props::authored(entity, header)?;
-        let pose = static_props::checked_transform(&prop, header)?;
-        match prop.solid {
-            2 => {
-                let [min, max] = header
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let prop = static_props::authored(entity, model.header)?;
+        let pose = static_props::checked_transform(&prop, model.header)?;
+        let ([min, max], physics) = match prop.solid {
+            2 => (
+                model
+                    .header
                     .render_bounds()
-                    .map(|p| DVec3::from_array(p.map(f64::from)));
-                let center = pose.transform_point3((min + max) * 0.5);
-                let half = pose.matrix3.abs() * ((max - min) * 0.5);
-                self.boxes.push(BoxCollider {
-                    id: entity.id,
-                    path: location.path.clone(),
-                    mins: center - half,
-                    maxs: center + half,
-                });
-            }
+                    .map(|p| DVec3::from_array(p.map(f64::from))),
+                None,
+            ),
             6 => {
-                self.physics
+                let collision = self
+                    .physics
                     .entry(path.clone())
-                    .or_insert_with(|| {
-                        let phy = format!("{}.phy", &path[..path.len() - 4]);
-                        let data = read(game, &phy, bsp::MAX_PHYSICS_BYTES, &mut self.bytes)?;
-                        mdl::validate_physics(&data, header.checksum)
-                            .map(|_| ())
-                            .map_err(|e| format!("{phy}: {e}"))
-                    })
+                    .or_insert_with(|| collision(game, &path, model, &mut self.bytes))
                     .clone()?;
+                if collision.hulls.is_empty() {
+                    return Ok(());
+                }
+                (collision.bounds, Some((pose, collision)))
             }
-            _ => {}
-        }
+            _ => return Ok(()),
+        };
+        let center = pose.transform_point3((min + max) * 0.5);
+        let half = pose.matrix3.abs() * ((max - min) * 0.5);
+        self.colliders.push(Collider {
+            id: entity.id,
+            path: location.path.clone(),
+            mins: center - half,
+            maxs: center + half,
+            physics,
+        });
         Ok(())
     }
 }

@@ -34,7 +34,7 @@ pub struct Reference {
 }
 
 pub fn reference(reader: &Reader<'_>) -> io::Result<Reference> {
-    let bones = reader.table(0, 156, 160, 216, MAX_BONES)?;
+    let bones = reader.bones(MAX_BONES)?;
     if bones.len == 0 {
         return Err(invalid(
             "Reference-pose models need a bounded bone hierarchy",

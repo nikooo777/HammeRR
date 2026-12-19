@@ -370,7 +370,7 @@ fn animations(reader: &Reader<'_>, budget: &mut Budget<'_>) -> io::Result<()> {
 }
 
 fn bones(reader: &Reader<'_>, budget: &mut Budget<'_>, profile: StaticProfile) -> io::Result<()> {
-    let bones = reader.table(0, 156, 160, 216, super::bones::MAX_BONES)?;
+    let bones = reader.bones(super::bones::MAX_BONES)?;
     budget.charge(0, bones.len * (40 + bones.len))?;
     for index in 0..bones.len {
         budget.checkpoint(index)?;

@@ -15,16 +15,21 @@ const AXIS_TOLERANCE: f64 = 1e-12;
 const MAX_BRUSH_SIDES: usize = 256;
 const MAX_BLOCKER_NAMES: usize = 4;
 const MAX_BOX_COMPARISONS: usize = 2_000_000;
+const MAX_CONVEX_WORK: usize = 32_000_000;
 #[path = "spawns/terrain.rs"]
 mod terrain;
-const PLAYER_BLOCKING_CONTENTS: i32 =
-    contents::SOLID | contents::WINDOW | contents::PLAYERCLIP | contents::GRATE;
+pub(super) const PLAYER_BLOCKING_CONTENTS: i32 = contents::SOLID
+    | contents::WINDOW
+    | contents::PLAYERCLIP
+    | contents::GRATE
+    | contents::MOVEABLE
+    | contents::MONSTER;
 const TEAMS: [(&str, &str); 2] = [
     ("info_player_terrorist", "Terrorist"),
     ("info_player_counterterrorist", "Counter-Terrorist"),
 ];
 
-pub(super) const SCOPE: &str = "Spawn clearance checks visible 32 × 32 × 72 standing hulls at their authored origins against each other, blocking world/func_detail brushes and terrain sheets after compiler LOD snapping, and prop_static bounding boxes (solid 2). Contact within 0.01 units is allowed. Terrain cages, triggers, hints, origins and areaportals do not block. Other brush entities, VPhysics and runtime models, removed terrain triangles, runtime placement, ground support and player counts are unchecked.";
+pub(super) const SCOPE: &str = "Spawn clearance checks visible 32 × 32 × 72 standing hulls at their authored origins against each other, blocking world/func_detail brushes and terrain sheets after compiler LOD snapping, and prop_static boxes (solid 2) or VPhysics convex pieces (solid 6). Contact within 0.01 units is allowed. Terrain cages, triggers, hints, origins and areaportals do not block. Other brush entities, runtime models, removed terrain triangles, runtime placement, ground support and player counts are unchecked.";
 
 struct Spawn {
     location: Location,
@@ -107,7 +112,7 @@ pub(super) fn check(
     vmf: &Vmf,
     game: Option<&GameFs>,
     counts: &BTreeMap<u32, usize>,
-    boxes: &[super::static_props::BoxCollider],
+    colliders: &[super::static_props::Collider],
     report: &mut Report,
 ) {
     let mut spawns = Vec::new();
@@ -195,7 +200,7 @@ pub(super) fn check(
     if spawns.is_empty() {
         return;
     }
-    check_boxes(&mut spawns, boxes, report);
+    check_boxes(&mut spawns, colliders, report);
     let Some(game) = game else {
         report.add(
             Severity::Warning,
@@ -293,7 +298,7 @@ pub(super) fn check(
 
 fn check_boxes(
     spawns: &mut [Spawn],
-    boxes: &[super::static_props::BoxCollider],
+    colliders: &[super::static_props::Collider],
     report: &mut Report,
 ) {
     let mut order: Vec<_> = (0..spawns.len()).collect();
@@ -308,7 +313,7 @@ fn check_boxes(
     let mut consume = |report: &mut Report| {
         work += 1;
         if work > MAX_BOX_COMPARISONS {
-            report.add(Severity::Warning, "spawn_clearance_unchecked", &Location::default(), "Too many spawn and static-prop box pairs. Remaining box intersections were not checked.", None);
+            report.add(Severity::Warning, "spawn_clearance_unchecked", &Location::default(), "Too many spawn and static-prop box pairs. Remaining collision pairs were not checked.", None);
             return false;
         }
         true
@@ -329,7 +334,8 @@ fn check_boxes(
             }
         }
     }
-    for prop in boxes {
+    let mut remaining = MAX_CONVEX_WORK;
+    for prop in colliders {
         let start = order.partition_point(|&i| spawns[i].maxs.x <= prop.mins.x + CONTACT_TOLERANCE);
         for &index in &order[start..] {
             let spawn = &mut spawns[index];
@@ -339,11 +345,46 @@ fn check_boxes(
             if !consume(report) {
                 return;
             }
-            if overlaps(prop.mins, prop.maxs, spawn.mins, spawn.maxs) {
-                spawn.block(|| format!("prop_static {} ({})", prop.id, prop.path));
+            if !overlaps(prop.mins, prop.maxs, spawn.mins, spawn.maxs) {
+                continue;
             }
+            if let Some((pose, collision)) = &prop.physics {
+                match intersects_physics(*pose, collision, spawn, &mut remaining) {
+                    Some(true) => {}
+                    Some(false) => continue,
+                    None => {
+                        report.add(Severity::Warning, "spawn_clearance_unchecked", &spawn.location,
+                            format!("The convex collision work limit was reached at prop_static {} ({}). Remaining static prop intersections were not checked.", prop.id, prop.path), None);
+                        return;
+                    }
+                }
+            }
+            spawn.block(|| format!("prop_static {} ({})", prop.id, prop.path));
         }
     }
+}
+
+fn intersects_physics(
+    pose: glam::DAffine3,
+    collision: &super::static_props::Collision,
+    spawn: &Spawn,
+    remaining: &mut usize,
+) -> Option<bool> {
+    for hull in &collision.hulls {
+        let count = hull.triangles.len();
+        let axes = 3 + 10 * count;
+        *remaining = remaining.checked_sub(axes.checked_mul(axes + count * 3)?)?;
+        let triangles: Vec<_> = hull
+            .triangles
+            .iter()
+            .map(|triangle| triangle.map(|point| pose.transform_point3(point.as_dvec3())))
+            .collect();
+        let projections = triangle_projections(&triangles);
+        if intersects_box(&projections, spawn.mins, spawn.maxs) {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 fn inspect_brush(
@@ -387,7 +428,12 @@ fn inspect_brush(
             return;
         }
     }
-    let projections = project_axes(&geometry, &separating_axes(&geometry));
+    let projections = project_faces(
+        geometry
+            .faces
+            .iter()
+            .map(|face| (face.vertices.as_slice(), face.plane.normal)),
+    );
     for spawn in spawns {
         if overlaps(geometry.mins, geometry.maxs, spawn.mins, spawn.maxs)
             && intersects_box(&projections, spawn.mins, spawn.maxs)
@@ -464,36 +510,34 @@ fn add_axis(axes: &mut Vec<DVec3>, axis: DVec3) {
     }
 }
 
-fn separating_axes(geometry: &BrushGeometry) -> Vec<DVec3> {
+fn triangle_projections(triangles: &[[DVec3; 3]]) -> Vec<Projection> {
+    project_faces(triangles.iter().map(|points| {
+        let [a, b, c] = *points;
+        (points.as_slice(), (b - a).cross(c - a))
+    }))
+}
+
+fn project_faces<'a>(faces: impl Iterator<Item = (&'a [DVec3], DVec3)> + Clone) -> Vec<Projection> {
     let mut axes = vec![DVec3::X, DVec3::Y, DVec3::Z];
-    for face in &geometry.faces {
-        add_axis(&mut axes, face.plane.normal);
-        for (index, point) in face.vertices.iter().enumerate() {
-            let edge = face.vertices[(index + 1) % face.vertices.len()] - *point;
+    for (vertices, normal) in faces.clone() {
+        add_axis(&mut axes, normal);
+        for (index, point) in vertices.iter().enumerate() {
+            let edge = vertices[(index + 1) % vertices.len()] - *point;
             for box_axis in [DVec3::X, DVec3::Y, DVec3::Z] {
                 add_axis(&mut axes, edge.cross(box_axis));
             }
         }
     }
-    axes
-}
-
-fn project_axes(geometry: &BrushGeometry, axes: &[DVec3]) -> Vec<Projection> {
-    axes.iter()
+    axes.into_iter()
         .map(|axis| {
-            let (min, max) = geometry
-                .faces
-                .iter()
-                .flat_map(|face| &face.vertices)
-                .map(|point| point.dot(*axis))
+            let (min, max) = faces
+                .clone()
+                .flat_map(|(vertices, _)| vertices)
+                .map(|point| point.dot(axis))
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), value| {
                     (lo.min(value), hi.max(value))
                 });
-            Projection {
-                axis: *axis,
-                min,
-                max,
-            }
+            Projection { axis, min, max }
         })
         .collect()
 }

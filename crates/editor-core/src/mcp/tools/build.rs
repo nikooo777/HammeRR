@@ -300,14 +300,14 @@ impl EditorServer {
 #[tool_router(router = compile_region_tools, vis = "pub(in crate::mcp)")]
 impl EditorServer {
     #[tool(
-        description = "Get saved compile regions, committed bounds, draft ownership, suggested bounds and the inclusion policy. Use saved[].slot with this snapshot. Builds seal the union of up to eight selected boxes. Single regions return mins/maxs. Sets return boxes in saved order. Read policy for terrain, liquids and helpers. Disable regional builds to check full-map leaks."
+        description = "Get saved compile regions, committed bounds, draft ownership, suggested bounds and the inclusion policy. Suggestions round out to whole units and span at least 16 units per axis. Use saved[].slot with this snapshot. Builds seal the union of up to eight selected boxes. Single regions return mins/maxs. Sets return boxes in saved order. Read policy for terrain, liquids and helpers. Disable regional builds to check full-map leaks."
     )]
     pub(in crate::mcp) fn get_compile_region(&self) -> ToolResult {
         ok(self.session().compile_region_state())
     }
 
     #[tool(
-        description = "Preview compile-region metadata with the latest snapshot. To select saved boxes together, pass active_slots (1–8 distinct one-based slots) and enabled. To add or edit one box, pass enabled and finite mins/maxs (at least 16 units per axis, within ±16368). Use slot to edit or new_name to add. This selects that box alone. With enabled false the selection stays saved and builds use the full map. To remove one box pass slot and clear true. Without slot, clear true deletes all region metadata on Apply. Check draft.scope_after_apply, then apply or cancel with the returned token."
+        description = "Preview compile-region metadata with the latest snapshot. To select saved boxes together, pass active_slots (1–8 distinct one-based slots) and enabled. To add or edit one box, pass enabled and finite mins/maxs (at least 16 units per axis, within ±16368). Active seal planes must stay exact at BSP precision. Use slot to edit or new_name to add. This selects that box alone. With enabled false the selection stays saved and builds use the full map. To remove one box pass slot and clear true. Without slot, clear true deletes all region metadata on Apply. Check draft.scope_after_apply, then apply or cancel with the returned token."
     )]
     pub(in crate::mcp) fn preview_compile_region(
         &self,

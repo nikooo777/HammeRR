@@ -2418,6 +2418,11 @@ See [Color correction](color-correction.md) for target and resource limits.
    compiling. Read the slots again after edits or Undo.
 4. Save the VMF to keep the boxes and selection.
 
+`suggested_bounds` rounds out to whole units and spans at least 16 units
+on each axis. You can enter exact fractional bounds. Preview rejects
+seals that would move at BSP precision. The build checks the seal again
+after it converts the brushes.
+
 Use `enabled:false` with the same slots to build the full map.
 `saved[].selected` keeps the selection when builds use the full map.
 For one active box, `build_scope` and `stats.compile_region` have `mins`

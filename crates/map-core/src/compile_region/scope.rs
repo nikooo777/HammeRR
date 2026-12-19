@@ -34,9 +34,7 @@ impl Scope {
         } else {
             union_shell(&boxes)?
         };
-        if boxes.len() > 1 {
-            validate_shell(&shell)?;
-        }
+        validate_shell(&shell)?;
         Ok(Self {
             boxes,
             envelope,
@@ -298,15 +296,18 @@ fn coalesce(pieces: &mut Vec<Bounds>) {
 
 fn validate_shell(shell: &[Bounds]) -> Result<(), EditError> {
     for slab in shell {
-        if [slab.mins, slab.maxs].into_iter().any(|point| {
-            stored_vertex(point) != point
-                || point.to_array().into_iter().any(|coord| {
-                    coord != coord.round() && (coord - coord.round()).abs() < BSP_DIST_EPSILON
-                })
-        }) {
-            return Err(invalid(
-                "a sealing plane would move at native precision; align the region boundaries to the grid",
-            ));
+        for point in [slab.mins, slab.maxs] {
+            let stored = stored_vertex(point);
+            for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
+                let coord = point[axis];
+                if stored[axis] != coord
+                    || (coord != coord.round() && (coord - coord.round()).abs() < BSP_DIST_EPSILON)
+                {
+                    return Err(invalid(format!(
+                        "the seal at {name} = {coord} would move at BSP precision. Align the region to the grid"
+                    )));
+                }
+            }
         }
     }
     for axis in 0..3 {

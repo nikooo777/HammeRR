@@ -58,9 +58,6 @@ impl RegionSummary {
         map: &crate::map::Map,
         control: &Control,
     ) -> Result<(), String> {
-        if self.scope.boxes().len() == 1 && map.water_analogs.is_empty() {
-            return Ok(());
-        }
         let mut expected = self
             .generated_brushes
             .iter()
@@ -107,9 +104,6 @@ impl RegionSummary {
         control: &Control,
     ) -> Result<(), String> {
         let boxes = self.scope.boxes();
-        if boxes.len() == 1 {
-            return Ok(());
-        }
         let mut missing = boxes
             .iter()
             .copied()

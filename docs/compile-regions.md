@@ -20,6 +20,11 @@ and adds no walls between adjoining boxes. The source map stays intact.
 Adding or editing a box selects it alone. **Cancel** discards the preview.
 Compile regions are separate from the editor's [working region](working-region.md).
 
+**Use selection / map bounds** rounds the corners out to whole units.
+It widens thin selections to at least 16 units on each axis.
+You can enter exact fractions, such as `128.25`. If a boundary would
+move in the BSP, align it to the grid or move it clear of nearby faces.
+
 ## Build several boxes together
 
 1. Open **Compile region…** or **Region build…**. Select **Build a set**.
@@ -123,11 +128,11 @@ For [instances](instances.md), set the box in parent coordinates. Keep the
 child region off. Select a baked face to find its original instance and side.
 If a cut fails, include the complete terrain or disable the region.
 
-For [stationary invisible water](water.md#stationary-invisible-water)
-(`func_water_analog` or `func_water`), include the pivot.
-Cut the sides or bottom to keep one box. Keep the
-original top to preserve buoyancy. If the whole volume is inside the
-region but its pivot is outside, the build omits it and gives a warning.
+Keep the pivot of each [stationary water box](water.md#stationary-invisible-water)
+inside the region. This also applies to instances. Cut the sides or bottom
+to keep one box. CS:S uses the top of the box to set the water level.
+Keep the ceiling at or above that level. If the whole volume is inside
+the region but its pivot is outside, the build omits it and gives a warning.
 
 ## Include overlays and visibility helpers
 

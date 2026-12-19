@@ -106,6 +106,22 @@ impl Session {
             mins = mins.min(geometry.mins);
             maxs = maxs.max(geometry.maxs);
         }
+        let mut mins = mins.floor();
+        let mut maxs = maxs.ceil();
+        let width = compile_region::MIN_EXTENT;
+        let limit = compile_region::MAX_COORDINATE;
+        for axis in 0..3 {
+            if maxs[axis] - mins[axis] < width {
+                let start = ((mins[axis] + maxs[axis] - width) * 0.5)
+                    .floor()
+                    .clamp(-limit, limit - width);
+                mins[axis] = mins[axis].min(start);
+                maxs[axis] = maxs[axis].max(start + width);
+            }
+        }
+        compile_region::Bounds { mins, maxs }
+            .validate()
+            .map_err(|error| error.to_string())?;
         Ok([mins, maxs])
     }
 

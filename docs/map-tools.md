@@ -38,8 +38,17 @@ They use the active game content, including assets in the VMF.
 Load the game FGD to check typed entity fields.
 
 Each shared file links to its first source. A warning can leave that branch
-incomplete. Check external instances during compilation. Check dynamic
-scripts and actual playback in the game.
+incomplete. Check dynamic scripts and actual playback in the game.
+
+### Check an assembly
+
+1. Save the parent VMF. Use **Check map… → Run checks**.
+2. Read the child path and source IDs. **Focus issue** selects the
+   parent instance. Edit the [child VMF](instances.md) to fix its content.
+3. Save the child and run checks again.
+
+Asset and spawn checks include visible instances. **Check instance source**
+identifies a failed expansion. Resolve it before checking spawn clearance.
 
 ### Spawn clearance
 

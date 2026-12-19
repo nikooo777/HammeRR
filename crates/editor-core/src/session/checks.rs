@@ -8,10 +8,11 @@ use map_core::{ObjectId, Plane};
 use serde_json::{Value, json};
 use source_formats::fgd::ClassKind;
 use source_formats::vmf::UvAxis;
-use source_formats::vmt::material_path;
 
 use super::{Actor, SelectMode, Session};
 
+mod assets;
+mod instances;
 mod objectives;
 mod spawns;
 mod static_props;
@@ -36,6 +37,7 @@ pub struct MapReport {
     model_generation: u64,
     sound_generation: u64,
     map_version: Option<String>,
+    instance_dependencies: Option<compiler::instances::DependencyGuard>,
     instance_source_path: Option<Option<std::path::PathBuf>>,
     pub elapsed_ms: u128,
     pub result: Report,
@@ -80,6 +82,10 @@ impl Session {
                 || report.map_version.as_deref()
                     != self.document.vmf().world.properties.get("mapversion")
                 || report
+                    .instance_dependencies
+                    .as_ref()
+                    .is_some_and(|guard| guard.verify_metadata().is_err())
+                || report
                     .instance_source_path
                     .as_ref()
                     .is_some_and(|path| path != &self.path)
@@ -102,8 +108,9 @@ impl Session {
         for side in vmf.solids().flat_map(|solid| &solid.sides) {
             *face_counts.entry(side.id).or_default() += 1;
         }
+        let scene = instances::Scene::new(self, &counts, &mut result);
+        let has_instances = scene.required;
         let mut asset_checks = self.game_error.is_none();
-        let mut material_errors = BTreeMap::<String, Option<String>>::new();
         let (materials, models) = if asset_checks {
             match self.game.list("materials", ".vmt").and_then(|materials| {
                 self.game
@@ -167,12 +174,8 @@ impl Session {
                 }
             }
         }
-        let mut props = static_props::Checks::default();
-        let mut dependencies =
-            asset_checks.then(|| super::portable_maps::Collection::mounted(&self.game));
-        if let Some(collection) = &mut dependencies {
-            collection.check_world(vmf, &mut result);
-        }
+        let mut assets =
+            asset_checks.then(|| assets::Checks::new(self, materials, models, &mut result));
         let mut objectives = objectives::Objectives::default();
         let entity_location = |index: usize| {
             let entity = &vmf.entities[index];
@@ -226,21 +229,18 @@ impl Session {
             } else if has_definitions && !classname.is_empty() {
                 result.add(Severity::Warning, "unknown_class", &location, format!("{classname} is not declared in the loaded FGD. Custom classes are preserved; verify support in the game."), None);
             }
-            if !entity.hidden && classname.eq_ignore_ascii_case("func_instance") {
-                let admission=compiler::instances::helper_admission(entity).and_then(|()|self.path.as_ref().map(|_|()).ok_or_else(||"Save the parent VMF before compiling instances; an output BSP path is not a source directory".into()));
-                let (severity,message)=match admission {
-                    Ok(())=>(Severity::Info,"Brush-only instance helper admitted; referenced geometry and dependencies are checked during compilation from the saved parent directory. This check does not load the child or expand the viewport.".into()),
-                    Err(error)=>(Severity::Error,error),
-                };
-                result.add(severity, "compiler_entity", &location, message, None);
-            } else if let Some(diagnostic) = compiler::map::unresolved_instance_diagnostic(entity) {
-                result.add(
-                    Severity::Error,
-                    "compiler_entity",
-                    &location,
-                    diagnostic.message,
-                    None,
-                );
+            if compiler::map::unresolved_instance_class(classname) {
+                if !has_instances
+                    && let Some(diagnostic) = compiler::map::unresolved_instance_diagnostic(entity)
+                {
+                    result.add(
+                        Severity::Error,
+                        "compiler_entity",
+                        &location,
+                        diagnostic.message,
+                        None,
+                    );
+                }
             } else if compiler::map::unsupported_entity_class(classname) && !entity.hidden {
                 result.add(
                     Severity::Warning,
@@ -250,46 +250,8 @@ impl Session {
                     None,
                 );
             }
-            let mut missing_model = false;
-            if let Some(model) = entity
-                .properties
-                .get("model")
-                .filter(|value| !value.is_empty() && !value.starts_with('*'))
-                && asset_checks
-            {
-                let normalized = source_formats::gamefs::asset_relative(model);
-                let studio = self
-                    .definitions
-                    .class(classname)
-                    .and_then(|class| class.property("model"))
-                    .is_some_and(|property| property.kind == "studio");
-                if (studio || model.to_ascii_lowercase().ends_with(".mdl"))
-                    && !normalized.is_ok_and(|path| models.contains(&path))
-                {
-                    missing_model = true;
-                    let mut model_location = location.clone();
-                    model_location.property = Some("model".into());
-                    result.add(
-                        Severity::Warning,
-                        "missing_model",
-                        &model_location,
-                        format!("Model {model:?} was not found on the game search path."),
-                        None,
-                    );
-                }
-            }
-            if let Some(collection) = &mut dependencies {
-                collection.check_entity(
-                    entity,
-                    &self.definitions,
-                    missing_model,
-                    &location,
-                    &mut result,
-                );
-                if !missing_model && !entity.hidden && classname.eq_ignore_ascii_case("prop_static")
-                {
-                    props.inspect(&self.game, entity, &location, &mut result);
-                }
+            if let Some(assets) = &mut assets {
+                assets.entity(entity, &location, &[], &mut result);
             }
             for (connection_index, connection) in entity.connections.iter().flatten().enumerate() {
                 let mut connection_location = location.clone();
@@ -411,54 +373,24 @@ impl Session {
                     }
                 }
             }
-            if let Some(collection) = &mut dependencies {
+            if let Some(assets) = &mut assets {
                 for side in &solid.sides {
-                    if side.material.trim().is_empty() {
-                        continue;
-                    }
-                    let path = material_path(&side.material);
                     let mut location = base.clone();
                     location.ambiguous |= side.id == 0 || face_counts[&side.id] != 1;
                     location.face = Some(FaceId {
                         solid: solid.id,
                         side: side.id,
                     });
-                    if !materials.contains(&path) {
-                        result.add(
-                            Severity::Warning,
-                            "missing_material",
-                            &location,
-                            format!(
-                                "Material {:?} was not found on the game search path.",
-                                side.material
-                            ),
-                            None,
-                        );
-                    } else if let Some(error) =
-                        material_errors.entry(path).or_insert_with_key(|path| {
-                            let error =
-                                render::materials::MaterialInfo::load(&self.game, &side.material)
-                                    .error;
-                            if error.is_none() {
-                                collection.check_face(path, &location, &mut result);
-                            }
-                            error
-                        })
-                    {
-                        result.add(
-                            Severity::Error,
-                            "invalid_material",
-                            &location,
-                            error.clone(),
-                            None,
-                        );
-                    }
+                    assets.face(side, &location, &mut result);
                 }
             }
         }
-        if let Some(collection) = dependencies {
-            collection.finish_checks(&mut result);
-        }
+        let colliders = if let Some(mut assets) = assets {
+            assets.children(&scene, &mut result);
+            assets.finish(&mut result)
+        } else {
+            Vec::new()
+        };
         for issue in render::scene::terrain_issues(vmf) {
             if result.issues.iter().any(|existing| {
                 existing.location.face == Some(issue.face)
@@ -492,13 +424,15 @@ impl Session {
                 None,
             );
         }
-        spawns::check(
-            vmf,
-            asset_checks.then_some(&self.game),
-            &counts,
-            &props.colliders,
-            &mut result,
-        );
+        if scene.complete() {
+            spawns::check(
+                &scene,
+                asset_checks.then_some(&self.game),
+                &colliders,
+                &mut result,
+            );
+        }
+        let instance_dependencies = scene.dependencies(&mut result);
         for (label, count, limit) in [
             ("brushes", vmf.solids().count(), SDK_MAX_BRUSHES),
             ("entities", vmf.entities.len() + 1, SDK_MAX_ENTITIES),
@@ -531,8 +465,8 @@ impl Session {
                 .properties
                 .get("mapversion")
                 .map(str::to_owned),
-            instance_source_path: compiler::instances::requires_source(self.document.vmf())
-                .then(|| self.path.clone()),
+            instance_dependencies,
+            instance_source_path: has_instances.then(|| self.path.clone()),
             elapsed_ms: start.elapsed().as_millis(),
             result,
         });
@@ -594,7 +528,7 @@ impl Session {
             json!({"report":report.token.to_string(),"generation":report.generation,"revision":report.revision,"definitions_revision":report.definitions_revision,"elapsed_ms":report.elapsed_ms,
             "stale":self.map_checks_stale(), "total":report.result.issues.len(),"matching":matching.len(),"offset":offset,"issues":issues,"omitted":report.result.omitted,
             "counts":{"error":report.result.issues.iter().filter(|issue|issue.severity==Severity::Error).count(),"warning":report.result.issues.iter().filter(|issue|issue.severity==Severity::Warning).count(),"info":report.result.issues.iter().filter(|issue|issue.severity==Severity::Info).count()},
-            "fix_preview":self.map_fix_preview_json(),"notes":["Checks inspect applied map data, including hidden objects; pending edit previews are excluded.",spawns::SCOPE,"These checks do not prove the map is leak-free or playable. Compile and test in CS:S.","Asset checks follow mounted resources from the current VMF. A dependency warning can leave that branch incomplete. Checks do not expand instances, evaluate runtime scripts or decode all textures and sounds."]}),
+            "fix_preview":self.map_fix_preview_json(),"notes":["Checks inspect applied map data, including hidden objects; pending edit previews are excluded.",spawns::SCOPE,"These checks do not prove the map is leak-free or playable. Compile and test in CS:S.","Asset and spawn checks include resolved visible instances. Child issues select the root helper. A dependency warning can leave that branch incomplete. Checks do not evaluate runtime scripts or decode all textures and sounds."]}),
         )
     }
 

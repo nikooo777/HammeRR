@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use compiler::instances::StaticPropPose;
 use compiler::static_props;
 use glam::{DAffine3, DVec3};
 use map_core::checks::{Location, Report, Severity};
@@ -25,7 +26,6 @@ pub(super) struct Collision {
 }
 
 pub(super) struct Collider {
-    pub id: u32,
     pub path: String,
     pub mins: DVec3,
     pub maxs: DVec3,
@@ -104,6 +104,7 @@ impl Checks {
         game: &GameFs,
         entity: &Entity,
         location: &Location,
+        poses: &[StaticPropPose],
         report: &mut Report,
     ) {
         self.count += 1;
@@ -122,21 +123,27 @@ impl Checks {
             }
             return;
         }
-        if let Err(reason) = self.check(game, entity, location) {
+        if let Err(reason) = self.check(game, entity, location, poses) {
             report.add(
                 Severity::Warning,
                 "static_prop_unchecked",
                 location,
                 format!(
                     "Static prop {}: {reason}. Spawn collision was not checked for this prop.",
-                    entity.id
+                    location.path
                 ),
                 None,
             );
         }
     }
 
-    fn check(&mut self, game: &GameFs, entity: &Entity, location: &Location) -> Result<(), String> {
+    fn check(
+        &mut self,
+        game: &GameFs,
+        entity: &Entity,
+        location: &Location,
+        poses: &[StaticPropPose],
+    ) -> Result<(), String> {
         let path = static_props::model_path(entity)?;
         if self.models.len() >= bsp::MAX_STATIC_PROP_MODELS && !self.models.contains_key(&path) {
             return Err("static-prop model dictionary limit exceeded".into());
@@ -147,6 +154,9 @@ impl Checks {
             .or_insert_with(|| model(game, &path, &mut self.bytes))
             .as_ref()
             .map_err(Clone::clone)?;
+        for pose in poses {
+            pose.validate_model_bounds(model.header)?;
+        }
         let prop = static_props::authored(entity, model.header)?;
         let pose = static_props::checked_transform(&prop, model.header)?;
         let ([min, max], physics) = match prop.solid {
@@ -173,8 +183,11 @@ impl Checks {
         let center = pose.transform_point3((min + max) * 0.5);
         let half = pose.matrix3.abs() * ((max - min) * 0.5);
         self.colliders.push(Collider {
-            id: entity.id,
-            path: location.path.clone(),
+            path: if location.object == Some(map_core::ObjectId::Entity(entity.id)) {
+                format!("entity:{}", entity.id)
+            } else {
+                location.path.clone()
+            },
             mins: center - half,
             maxs: center + half,
             physics,

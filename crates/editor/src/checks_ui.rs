@@ -28,6 +28,7 @@ fn title(code: &str) -> &str {
         "entity_geometry" => "Entity geometry mismatch",
         "property_value" => "Unexpected property value",
         "unknown_class" => "Unknown entity class",
+        "instance_source" => "Check instance source",
         "compiler_entity" => "Entity not compiled yet",
         "compiler_displacement" => "Terrain not compiled yet",
         "missing_model" => "Model not found",

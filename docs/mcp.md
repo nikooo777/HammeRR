@@ -344,9 +344,15 @@ Reloading models, materials or sounds makes the report stale. Run checks again.
 
 `asset_dependency` gives the failed reference and its first source.
 Checks follow mounted files, including break models and ragdolls in PHY
-files. They do not create a package or expand child VMFs. The dependency pass allows 4,096 queued
+files. They do not create a package. The dependency pass allows 4,096 queued
 resources, 16,384 existence checks and 256 MiB of reads. It checks file
 presence for textures and audio. A warning can leave a branch incomplete.
+
+Asset and spawn checks resolve visible instances from the saved parent
+directory. Child issues give the source route in `path`. Use
+`select_map_issue` to select the root helper. If expansion fails,
+`instance_source` explains why child assets and spawn clearance were skipped.
+Changes to a resolved child file make the report stale.
 
 `run_map_checks` also checks visible CS:S objectives. Use `buy_zone_team`,
 `hostage_setup`, `entity_geometry` and `objective_slots` to find setup errors

@@ -4,7 +4,8 @@ use map_core::displacement::native;
 
 const MAX_WORK: usize = 1_000_000;
 
-pub(super) fn check(vmf: &Vmf, game: &GameFs, spawns: &mut [Spawn]) -> Result<(), String> {
+pub(super) fn check(scene: &Scene<'_>, game: &GameFs, spawns: &mut [Spawn]) -> Result<(), String> {
+    let vmf = scene.vmf();
     let mut faces = 0;
     for (solid, _) in native::visible_terrain_sources(vmf).filter(|(_, sewn)| *sewn) {
         if solid.sides.len() > MAX_BRUSH_SIDES {
@@ -57,6 +58,12 @@ pub(super) fn check(vmf: &Vmf, game: &GameFs, spawns: &mut [Spawn]) -> Result<()
         Ok::<_, String>(())
     };
     for terrain in &prepared.map.terrains {
+        let source = || {
+            scene.child_face(terrain.side).map_or_else(
+                || format!("{} on brush {}", terrain.side, terrain.solid),
+                |location| location.path,
+            )
+        };
         if terrain.info.min_tessellation & 4 != 0
             || terrain.info.contents & PLAYER_BLOCKING_CONTENTS == 0
         {
@@ -66,7 +73,7 @@ pub(super) fn check(vmf: &Vmf, game: &GameFs, spawns: &mut [Spawn]) -> Result<()
         if !material.unsupported_flags.is_empty() {
             return Err(format!(
                 "Terrain face {} has unsupported compile flags: {}.",
-                terrain.side,
+                source(),
                 material.unsupported_flags.join(", ")
             ));
         }
@@ -77,7 +84,7 @@ pub(super) fn check(vmf: &Vmf, game: &GameFs, spawns: &mut [Spawn]) -> Result<()
         {
             return Err(format!(
                 "Terrain face {} has positions outside the Source bounds.",
-                terrain.side
+                source()
             ));
         }
         let mins = positions
@@ -109,7 +116,7 @@ pub(super) fn check(vmf: &Vmf, game: &GameFs, spawns: &mut [Spawn]) -> Result<()
         }) {
             return Err(format!(
                 "Terrain face {} has collapsed collision triangles.",
-                terrain.side
+                source()
             ));
         }
         let mut blocked = vec![false; spawns.len()];
@@ -143,8 +150,7 @@ pub(super) fn check(vmf: &Vmf, game: &GameFs, spawns: &mut [Spawn]) -> Result<()
             if !blocked[index] {
                 continue;
             }
-            spawns[index]
-                .block(|| format!("terrain face {} on brush {}", terrain.side, terrain.solid));
+            spawns[index].block(|| format!("terrain face {}", source()));
         }
     }
     Ok(())

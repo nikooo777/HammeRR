@@ -11,6 +11,9 @@ Compile supported contents of saved child VMFs into a parent map.
 5. Compile the parent.
 6. Inspect **Instances**, **Files**, **Nesting depth** and diagnostics in **Build details…**.
 
+Use [Check map…](map-tools.md#check-an-assembly) to find missing child
+assets and blocked team spawns before compilation.
+
 ## Supported contents
 
 | Content | Support |

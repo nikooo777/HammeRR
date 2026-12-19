@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
+use super::instances::Scene;
 use glam::DVec3;
 use map_core::checks::{Location, Report, SOURCE_COORDINATE_LIMIT, Severity};
 use map_core::{BrushGeometry, ObjectId};
 use source_formats::bsp::{contents, surf};
 use source_formats::gamefs::GameFs;
-use source_formats::vmf::{Solid, Vmf};
+use source_formats::vmf::Solid;
 use source_formats::vmt::{CompileSemantics, Material};
 
 const HULL_MINS: DVec3 = DVec3::new(-16.0, -16.0, 0.0);
@@ -29,11 +30,10 @@ const TEAMS: [(&str, &str); 2] = [
     ("info_player_counterterrorist", "Counter-Terrorist"),
 ];
 
-pub(super) const SCOPE: &str = "Spawn clearance checks visible 32 × 32 × 72 standing hulls at their authored origins against each other, blocking world/func_detail brushes and terrain sheets after compiler LOD snapping, and prop_static boxes (solid 2) or VPhysics convex pieces (solid 6). Contact within 0.01 units is allowed. Terrain cages, triggers, hints, origins and areaportals do not block. Other brush entities, runtime models, removed terrain triangles, runtime placement, ground support and player counts are unchecked.";
+pub(super) const SCOPE: &str = "Spawn clearance includes resolved visible instances. It checks 32 × 32 × 72 standing hulls at their authored origins against each other, blocking world/func_detail brushes and terrain sheets after compiler LOD snapping, and prop_static boxes (solid 2) or VPhysics convex pieces (solid 6). Contact within 0.01 units is allowed. Terrain cages, triggers, hints, origins and areaportals do not block. Other brush entities, runtime models, removed terrain triangles, runtime placement, ground support and player counts are unchecked.";
 
 struct Spawn {
     location: Location,
-    id: u32,
     label: &'static str,
     mins: DVec3,
     maxs: DVec3,
@@ -63,7 +63,7 @@ struct Materials<'a> {
 
 impl Materials<'_> {
     fn semantics(&mut self, name: &str) -> Result<&CompileSemantics, String> {
-        let key = super::material_path(name.trim());
+        let key = source_formats::vmt::material_path(name.trim());
         let material = self.cache.entry(key.clone()).or_insert_with(|| {
             let material = Material::load(self.game, &key)
                 .map_err(|error| format!("Material {name:?} could not be read: {error}"))?
@@ -109,15 +109,16 @@ fn ambiguous(id: u32, counts: &BTreeMap<u32, usize>) -> bool {
 }
 
 pub(super) fn check(
-    vmf: &Vmf,
+    scene: &Scene<'_>,
     game: Option<&GameFs>,
-    counts: &BTreeMap<u32, usize>,
     colliders: &[super::static_props::Collider],
     report: &mut Report,
 ) {
+    let vmf = scene.vmf();
+    let counts = scene.counts;
     let mut spawns = Vec::new();
     let mut visible = [false; TEAMS.len()];
-    for (index, entity) in vmf.entities.iter().enumerate().filter(|(_, e)| !e.hidden) {
+    for entity in vmf.entities.iter().filter(|e| !e.hidden) {
         let Some(team) = TEAMS.iter().position(|(classname, _)| {
             entity
                 .classname()
@@ -126,14 +127,14 @@ pub(super) fn check(
             continue;
         };
         visible[team] = true;
-        let location = Location {
+        let mut location = scene.child_entity(entity).unwrap_or_else(|| Location {
             object: Some(ObjectId::Entity(entity.id)),
             position: entity.origin().filter(|point| point.is_finite()),
-            path: format!("entity[{index}]"),
+            path: format!("entity:{}", entity.id),
             ambiguous: ambiguous(entity.id, counts),
-            property: Some("origin".into()),
             ..Default::default()
-        };
+        });
+        location.property = Some("origin".into());
         let origin = entity.origin().filter(|point| {
             point.is_finite() && point.abs().max_element() <= SOURCE_COORDINATE_LIMIT
         });
@@ -166,7 +167,6 @@ pub(super) fn check(
         let origin = origin.unwrap();
         spawns.push(Spawn {
             location,
-            id: entity.id,
             label: TEAMS[team].1,
             mins: origin + HULL_MINS,
             maxs: origin + HULL_MAXS,
@@ -215,7 +215,7 @@ pub(super) fn check(
         game,
         cache: BTreeMap::new(),
     };
-    if let Err(error) = terrain::check(vmf, game, &mut spawns) {
+    if let Err(error) = terrain::check(scene, game, &mut spawns) {
         report.add(
             Severity::Warning,
             "spawn_clearance_unchecked",
@@ -224,27 +224,21 @@ pub(super) fn check(
             None,
         );
     }
-    for (index, solid) in vmf
-        .world
-        .solids
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| !s.hidden)
-    {
+    for solid in vmf.world.solids.iter().filter(|s| !s.hidden) {
         inspect_brush(
             solid,
-            Location {
+            scene.child_brush(solid).unwrap_or_else(|| Location {
                 object: Some(ObjectId::Solid(solid.id)),
                 ambiguous: ambiguous(solid.id, counts),
-                path: format!("world/solid[{index}]"),
+                path: format!("world/solid:{}", solid.id),
                 ..Default::default()
-            },
+            }),
             &mut materials,
             &mut spawns,
             report,
         );
     }
-    for (index, entity) in vmf.entities.iter().enumerate().filter(|(_, e)| !e.hidden) {
+    for entity in vmf.entities.iter().filter(|e| !e.hidden) {
         if !entity
             .classname()
             .is_some_and(|class| class.eq_ignore_ascii_case("func_detail"))
@@ -255,20 +249,20 @@ pub(super) fn check(
             report.add(Severity::Warning, "spawn_clearance_unchecked", &Location {
                 object: Some(ObjectId::Entity(entity.id)),
                 ambiguous: ambiguous(entity.id, counts),
-                path: format!("entity[{index}]"),
+                path: format!("entity:{}",entity.id),
                 ..Default::default()
             }, "Brush entity has repeated classnames; its static spawn-blocking collision was not checked.", None);
             continue;
         }
-        for (brush_index, solid) in entity.solids.iter().enumerate().filter(|(_, s)| !s.hidden) {
+        for solid in entity.solids.iter().filter(|s| !s.hidden) {
             inspect_brush(
                 solid,
-                Location {
+                scene.child_brush(solid).unwrap_or_else(|| Location {
                     object: Some(ObjectId::Entity(entity.id)),
                     ambiguous: ambiguous(entity.id, counts) || ambiguous(solid.id, counts),
-                    path: format!("entity[{index}]/solid[{brush_index}]"),
+                    path: format!("entity:{}/solid:{}", entity.id, solid.id),
                     ..Default::default()
-                },
+                }),
                 &mut materials,
                 &mut spawns,
                 report,
@@ -329,7 +323,7 @@ fn check_boxes(
                 return;
             }
             if overlaps(a.mins, a.maxs, b.mins, b.maxs) {
-                report.add(Severity::Warning, "spawn_overlap", &a.location, format!("{} spawn {} shares standing space with {} spawn {} ({}). Separate their 32 × 32 × 72 hulls.", a.label, a.id, b.label, b.id, b.location.path), None);
+                report.add(Severity::Warning, "spawn_overlap", &a.location, format!("{} spawn {} shares standing space with {} spawn {}. Separate their 32 × 32 × 72 hulls.", a.label, a.location.path, b.label, b.location.path), None);
                 break;
             }
         }
@@ -354,12 +348,12 @@ fn check_boxes(
                     Some(false) => continue,
                     None => {
                         report.add(Severity::Warning, "spawn_clearance_unchecked", &spawn.location,
-                            format!("The convex collision work limit was reached at prop_static {} ({}). Remaining static prop intersections were not checked.", prop.id, prop.path), None);
+                            format!("The convex collision work limit was reached at prop_static {}. Remaining static prop intersections were not checked.", prop.path), None);
                         return;
                     }
                 }
             }
-            spawn.block(|| format!("prop_static {} ({})", prop.id, prop.path));
+            spawn.block(|| format!("prop_static {}", prop.path));
         }
     }
 }
@@ -406,7 +400,7 @@ fn inspect_brush(
                 &location,
                 format!(
                     "Brush {} was excluded from spawn clearance: {reason}.",
-                    solid.id
+                    location.path
                 ),
                 None,
             );
@@ -424,7 +418,7 @@ fn inspect_brush(
         Ok(false) => return,
         Ok(true) => {}
         Err(reason) => {
-            report.add(Severity::Warning, "spawn_clearance_unchecked", &location, format!("Brush {} near a spawn was excluded from clearance: {reason}. Its collision is uncertain.", solid.id), None);
+            report.add(Severity::Warning, "spawn_clearance_unchecked", &location, format!("Brush {} near a spawn was excluded from clearance: {reason}. Its collision is uncertain.", location.path), None);
             return;
         }
     }
@@ -438,7 +432,7 @@ fn inspect_brush(
         if overlaps(geometry.mins, geometry.maxs, spawn.mins, spawn.maxs)
             && intersects_box(&projections, spawn.mins, spawn.maxs)
         {
-            spawn.block(|| format!("brush {} ({})", solid.id, location.path));
+            spawn.block(|| format!("brush {}", location.path));
         }
     }
 }

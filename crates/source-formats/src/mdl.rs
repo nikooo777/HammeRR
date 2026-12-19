@@ -1,6 +1,9 @@
 use std::ffi::CStr;
 use std::io;
 
+use crate::gamefs::asset_relative;
+use crate::keyvalues::{self, Node};
+
 pub const MAX_MODEL_BYTES: usize = 64 * 1024 * 1024;
 pub const REQUIRED_MESH: [&str; 2] = [".vvd", ".dx90.vtx"];
 pub const STATIC_PROP_FLAG: u32 = 0x10;
@@ -88,7 +91,7 @@ fn physics_parts<'a>(
     data: &'a [u8],
     checksum: i32,
     mut inspect: impl FnMut(&'a [u8]) -> io::Result<()>,
-) -> io::Result<(usize, &'a [u8])> {
+) -> io::Result<(usize, &'a CStr)> {
     if data.len() < 16 || data.len() > crate::bsp::MAX_PHYSICS_BYTES {
         return Err(invalid("model physics file size is invalid"));
     }
@@ -115,14 +118,12 @@ fn physics_parts<'a>(
         inspect(solid)?;
         payload = tail;
     }
-    if payload.len() > crate::bsp::MAX_PHYSICS_KEY_BYTES
-        || CStr::from_bytes_with_nul(payload).is_err()
-    {
-        return Err(invalid(
-            "model physics keys need bounded, singly terminated text",
-        ));
+    if payload.len() > crate::bsp::MAX_PHYSICS_KEY_BYTES {
+        return Err(invalid("model physics keys exceed the size limit"));
     }
-    Ok((count as usize, payload))
+    let text = CStr::from_bytes_with_nul(payload)
+        .map_err(|_| invalid("model physics keys need singly terminated text"))?;
+    Ok((count as usize, text))
 }
 
 pub fn validate_physics(data: &[u8], checksum: i32) -> io::Result<usize> {
@@ -147,10 +148,71 @@ pub(crate) fn physics_collision(data: &[u8], checksum: i32) -> io::Result<(usize
     ))
 }
 
-pub fn physics_keyvalues(data: &[u8], checksum: i32) -> io::Result<&str> {
+pub struct PhysicsResources {
+    pub properties: Vec<Node>,
+    pub break_models: Vec<String>,
+}
+
+pub fn physics_resources(data: &[u8], checksum: i32) -> io::Result<PhysicsResources> {
     let (_, text) = physics_parts(data, checksum, |_| Ok(()))?;
-    CStr::from_bytes_with_nul(text)
-        .map_err(|_| invalid("model physics keys need terminated text"))?
+    let text = text
         .to_str()
-        .map_err(|_| invalid("model physics keys must be UTF-8"))
+        .map_err(|_| invalid("model physics keys must be UTF-8"))?;
+    let nodes = keyvalues::parse_lenient_bounded(text, 32, 16_384)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let mut properties = Vec::new();
+    let mut break_models = Vec::new();
+    for node in nodes {
+        if !node.key.eq_ignore_ascii_case("break") {
+            properties.push(node);
+            continue;
+        }
+        let fields = node
+            .children()
+            .ok_or_else(|| invalid("physics break block must contain fields"))?;
+        let mut references = fields.iter().filter(|field| {
+            field.key.eq_ignore_ascii_case("model") || field.key.eq_ignore_ascii_case("ragdoll")
+        });
+        let (Some(reference), None) = (references.next(), references.next()) else {
+            return Err(invalid(
+                "physics break block needs exactly one model or ragdoll",
+            ));
+        };
+        let value = reference
+            .as_str()
+            .ok_or_else(|| invalid("physics break model must be a path"))?;
+        break_models.push(break_model_path(value)?);
+    }
+    Ok(PhysicsResources {
+        properties,
+        break_models,
+    })
+}
+
+fn break_model_path(name: &str) -> io::Result<String> {
+    let mut path = asset_relative(name)?;
+    if path.is_empty() || name.trim().is_empty() || name.ends_with(['/', '\\']) {
+        return Err(invalid(
+            "physics break model needs a nonempty relative name",
+        ));
+    }
+    let mut length = name.len();
+    let prefix = "models/";
+    if !name
+        .get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    {
+        length += prefix.len();
+        path.insert_str(0, prefix);
+    }
+    if !path.ends_with(".mdl") {
+        length += ".mdl".len();
+        path.push_str(".mdl");
+    }
+    if length >= 512 || path.ends_with("/.mdl") {
+        return Err(invalid(
+            "physics break model name is empty or exceeds the engine buffer",
+        ));
+    }
+    Ok(path)
 }

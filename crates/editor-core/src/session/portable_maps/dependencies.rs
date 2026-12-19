@@ -828,11 +828,12 @@ impl<'a> Collection<'a> {
             let header = source_formats::mdl::ModelHeader::parse(&mdl)
                 .map_err(|e| format!("{path}: {e}"))?;
             if path.ends_with(".phy") {
-                let text = source_formats::mdl::physics_keyvalues(&bytes, header.checksum)
+                let resources = source_formats::mdl::physics_resources(&bytes, header.checksum)
                     .map_err(|e| format!("{path}: {e}"))?;
-                let nodes = keyvalues::parse_lenient_bounded(text, 32, 16384)
-                    .map_err(|e| format!("{path}: {e}"))?;
-                self.script_nodes(&nodes, path)?;
+                self.script_nodes(&resources.properties, path)?;
+                for model in resources.break_models {
+                    self.enqueue(model, path)?;
+                }
                 Ok(())
             } else {
                 model::validate_vtx_material_dependencies(&bytes, header.checksum)

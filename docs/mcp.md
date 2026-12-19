@@ -343,8 +343,8 @@ Terrain uses stored collision vertices after compiler LOD snapping.
 Reloading models, materials or sounds makes the report stale. Run checks again.
 
 `asset_dependency` gives the failed reference and its first source.
-Checks follow mounted files from the current VMF. They do not create a
-package or expand child VMFs. The dependency pass allows 4,096 queued
+Checks follow mounted files, including break models and ragdolls in PHY
+files. They do not create a package or expand child VMFs. The dependency pass allows 4,096 queued
 resources, 16,384 existence checks and 256 MiB of reads. It checks file
 presence for textures and audio. A warning can leave a branch incomplete.
 

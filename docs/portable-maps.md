@@ -19,10 +19,12 @@ configured content. The recipient still needs the required base game.
    Each root contains folders such as `materials` and `models`. The first root wins.
 5. Select **Attach assets**, then use **File → Save**.
 
-HammeRR follows material includes, textures, sky faces, model companions and
-model materials, rope materials, sound cues and files, color lookup tables and
-the declared material-emission file. Surface registries and their selected sound
-cues are retained; custom preloaded sound scripts include all declared waves. Required custom resources from configured mounts are included.
+HammeRR follows material includes, textures, sky faces, model files and
+materials, rope materials, sound cues and files, color lookup tables and
+the declared material-emission file. It also follows break models and
+ragdolls in physics files, including names without `models/` or `.mdl`.
+It keeps surface registries, their sound cues and all waves in custom
+preloaded sound scripts.
 Assets that match official installed game VPKs stay base-game dependencies.
 Explicitly imported BSP assets are retained, including unused files.
 

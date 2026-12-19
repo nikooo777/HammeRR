@@ -286,43 +286,12 @@ impl<'a> Graph<'a> {
                     if !usage.breakable() {
                         continue;
                     }
-                    let text =
-                        source_formats::mdl::physics_keyvalues(&data, parsed.header.checksum)
+                    let resources =
+                        source_formats::mdl::physics_resources(&data, parsed.header.checksum)
                             .map_err(|error| {
                                 format!("Reflection model companion {companion}: {error}")
                             })?;
-                    let nodes =
-                        keyvalues::parse_lenient_bounded(text, 32, 16384).map_err(|error| {
-                            format!("Reflection model companion {companion}: {error}")
-                        })?;
-                    for block in nodes
-                        .iter()
-                        .filter(|node| node.key.eq_ignore_ascii_case("break"))
-                    {
-                        let fields = block.children().ok_or_else(|| {
-                            format!("Reflection break-model block must contain fields: {companion}")
-                        })?;
-                        let references = fields
-                            .iter()
-                            .filter(|node| {
-                                node.key.eq_ignore_ascii_case("model")
-                                    || node.key.eq_ignore_ascii_case("ragdoll")
-                            })
-                            .collect::<Vec<_>>();
-                        let [reference] = references.as_slice() else {
-                            return Err(format!(
-                                "Reflection break block requires exactly one model or ragdoll: {companion}"
-                            ));
-                        };
-                        let value = reference.as_str().filter(|value| !value.is_empty())
-                            .ok_or_else(|| format!("Reflection break-model reference must be a nonempty path: {companion}"))?;
-                        let mut child = asset_relative(value).map_err(|error| error.to_string())?;
-                        if !child.starts_with("models/") {
-                            child.insert_str(0, "models/");
-                        }
-                        if !child.ends_with(".mdl") {
-                            child.push_str(".mdl");
-                        }
+                    for child in resources.break_models {
                         self.record_model_depth(&child, ModelUse::Physics, depth + 1)
                             .map_err(|error| {
                                 format!("Reflection break model in {companion}: {error}")

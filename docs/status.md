@@ -12,8 +12,8 @@ Successful tag builds publish Linux and Windows x86_64 packages, SHA-256 checksu
 
 **Works:** Import custom assets from a BSP or folders. Open mounts them from
 the VMF. Save updates the package atomically. Export a plain VMF or a ZIP of
-assets. Older packages with complete DX9 base models can open on game builds
-without legacy mesh files.
+assets. Checks and sharing follow physics break models and ragdolls. Older
+packages with complete DX9 base models can open without legacy mesh files.
 
 **Not yet:** portable external instances, arbitrary dynamic resource discovery,
 or automatic mounting by Hammer. See [Portable VMFs](portable-maps.md).

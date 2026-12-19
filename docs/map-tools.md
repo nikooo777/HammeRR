@@ -32,8 +32,8 @@ Use **Review repair… → Apply repair** for supported reviewed repairs, such a
 2. Read the resource path. Use **Focus issue** for an entity or face.
 3. Correct the reference or mount the missing content. Run checks again.
 
-Checks follow materials and textures, sky faces, models and their files,
-sprites, ropes, detail scripts, surface properties and sound cues.
+Checks follow materials and textures, sky faces, models, physics
+break models, sprites, ropes, detail scripts, surface properties and sound cues.
 They use the active game content, including assets in the VMF.
 Load the game FGD to check typed entity fields.
 

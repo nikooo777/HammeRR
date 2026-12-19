@@ -335,16 +335,20 @@ fn field(entity: &Entity, class: Option<&Class>, key: String, stored_value: Opti
                     value: choice.value.clone(),
                 })
                 .collect();
-            if !result
-                .choices
-                .iter()
-                .any(|choice| choice.value == result.value)
+            for (value, source) in property
+                .and_then(|p| p.default.as_deref())
+                .map(|default| (default, "FGD default"))
+                .into_iter()
+                .chain([(result.value.as_str(), "stored value")])
             {
+                if result.choices.iter().any(|choice| choice.value == value) {
+                    continue;
+                }
                 result.choices.insert(
                     0,
                     Choice {
-                        label: format!("{} (stored value)", result.value),
-                        value: result.value.clone(),
+                        label: format!("{value} ({source})"),
+                        value: value.to_owned(),
                     },
                 );
             }

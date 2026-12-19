@@ -25,7 +25,20 @@ Use **Compare external map…** to [compare authored objects with a chosen VMF](
 5. Repair the source, then run checks again.
 
 Use **Review repair… → Apply repair** for supported reviewed repairs, such as duplicate IDs.
-Checks do not certify every compiler or engine behavior.
+
+### Spawn clearance
+
+**Run checks** compares the standing space of visible team spawns
+(32 × 32 × 72 units). The check allows 0.01 units for surface contact.
+
+- **Overlapping spawn hulls** identifies two spawns that share space.
+- **Blocked standing spawn hull** identifies blocking world or `func_detail`
+  brushes, terrain or static props set to **Use Bounding Box**.
+- **Check static prop** reports invalid prop settings, a missing mesh file
+  or a problem with the model or its required physics file.
+
+For **Use VPhysics**, the check verifies the collision file only.
+Check actual player placement, moving objects and ground support in CS:S.
 
 ## Design notes
 

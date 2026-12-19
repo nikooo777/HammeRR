@@ -84,7 +84,9 @@ impl Property {
             "color1" => vector(value, 3)
                 .is_some_and(|values| values.iter().all(|v| (0.0..=1.0).contains(v))),
             "choices" => {
-                self.choices.is_empty() || self.choices.iter().any(|choice| choice.value == value)
+                self.choices.is_empty()
+                    || self.default.as_deref() == Some(value)
+                    || self.choices.iter().any(|choice| choice.value == value)
             }
             _ => true,
         };

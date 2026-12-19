@@ -2,6 +2,7 @@ use std::ffi::CStr;
 use std::io;
 
 pub const MAX_MODEL_BYTES: usize = 64 * 1024 * 1024;
+pub const REQUIRED_MESH: [&str; 2] = [".vvd", ".dx90.vtx"];
 pub const STATIC_PROP_FLAG: u32 = 0x10;
 const HEADER_BYTES: usize = 240;
 
@@ -72,6 +73,14 @@ impl ModelHeader {
 
     pub fn is_static_prop(self) -> bool {
         self.flags & STATIC_PROP_FLAG != 0
+    }
+
+    pub fn render_bounds(self) -> [[f32; 3]; 2] {
+        if self.render_mins == [0.0; 3] && self.render_maxs == [0.0; 3] {
+            [self.hull_mins, self.hull_maxs]
+        } else {
+            [self.render_mins, self.render_maxs]
+        }
     }
 }
 

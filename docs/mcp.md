@@ -330,7 +330,19 @@ whole-map checks still inspect them.
 Each issue includes `brush`, optional `face`, and `message`.
 At most 64 details are returned; `preview_issues_omitted` counts the rest.
 
+## Check the map
+
+Call `run_map_checks` after edits. Use `get_map_checks` to filter the results.
+`spawn_overlap` identifies spawns that share standing space. `spawn_clearance`
+lists up to four blockers, including `prop_static` with `solid=2`.
+`static_prop_unchecked` gives the reason for a rejected prop.
+For `solid=6`, checks validate the matching PHY file without simulating contact.
+Reloading models makes the report stale. Run checks again.
+
 ## Entity-definition metadata
+
+For a `choices` property, the declared `default` is valid even when
+the FGD omits it from `choices`.
 
 Call `get_entity_definitions` after `load_entity_definitions` to inspect
 `available`, `serial`, `status_serial`, source files and load errors, alongside the loaded classes

@@ -22,6 +22,9 @@ For surface marks, see [Place a decal](overlays.md#place-a-decal).
 3. Use sliders, color pickers and asset browsers where available.
 4. Use **Advanced properties** for additional raw keys.
 
+If a choice list omits its declared default, select **(FGD default)** to
+restore that value. A different unlisted value appears as **(stored value)**.
+
 For a batch, open **Edit selected entity properties…**.
 Blank mixed fields preserve each entity's value. Click **Apply properties** to commit the draft.
 

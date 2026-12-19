@@ -13,6 +13,7 @@ use source_formats::vmt::material_path;
 use super::{Actor, SelectMode, Session};
 
 mod spawns;
+mod static_props;
 
 const SDK_MAX_BRUSHES: usize = 8192;
 const SDK_MAX_ENTITIES: usize = 8192;
@@ -31,6 +32,7 @@ pub struct MapReport {
     pub revision: u64,
     pub definitions_revision: u64,
     material_generation: u64,
+    model_generation: u64,
     map_version: Option<String>,
     instance_source_path: Option<Option<std::path::PathBuf>>,
     pub elapsed_ms: u128,
@@ -71,6 +73,7 @@ impl Session {
                 || report.revision != self.document.revision()
                 || report.definitions_revision != self.definitions_serial
                 || report.material_generation != self.materials.generation()
+                || report.model_generation != self.models.borrow().reload_generation()
                 || report.map_version.as_deref()
                     != self.document.vmf().world.properties.get("mapversion")
                 || report
@@ -161,6 +164,7 @@ impl Session {
                 }
             }
         }
+        let mut props = static_props::Checks::default();
         for (index, entity) in vmf.entities.iter().enumerate() {
             let location = Location {
                 object: Some(ObjectId::Entity(entity.id)),
@@ -232,19 +236,23 @@ impl Session {
                     None,
                 );
             }
+            let mut missing_model = false;
             if let Some(model) = entity
                 .properties
                 .get("model")
                 .filter(|value| !value.is_empty() && !value.starts_with('*'))
                 && asset_checks
             {
-                let normalized = model.replace('\\', "/").to_ascii_lowercase();
+                let normalized = source_formats::gamefs::asset_relative(model);
                 let studio = self
                     .definitions
                     .class(classname)
                     .and_then(|class| class.property("model"))
                     .is_some_and(|property| property.kind == "studio");
-                if (studio || normalized.ends_with(".mdl")) && !models.contains(&normalized) {
+                if (studio || model.to_ascii_lowercase().ends_with(".mdl"))
+                    && !normalized.is_ok_and(|path| models.contains(&path))
+                {
+                    missing_model = true;
                     let mut model_location = location.clone();
                     model_location.property = Some("model".into());
                     result.add(
@@ -255,6 +263,13 @@ impl Session {
                         None,
                     );
                 }
+            }
+            if asset_checks
+                && !missing_model
+                && !entity.hidden
+                && classname.eq_ignore_ascii_case("prop_static")
+            {
+                props.inspect(&self.game, entity, &location, &mut result);
             }
             for (connection_index, connection) in entity.connections.iter().flatten().enumerate() {
                 let mut connection_location = location.clone();
@@ -445,6 +460,7 @@ impl Session {
             vmf,
             asset_checks.then_some(&self.game),
             &counts,
+            &props.boxes,
             &mut result,
         );
         for (label, count, limit) in [
@@ -470,6 +486,7 @@ impl Session {
             revision: self.document.revision(),
             definitions_revision: self.definitions_serial,
             material_generation: self.materials.generation(),
+            model_generation: self.models.borrow().reload_generation(),
             map_version: self
                 .document
                 .vmf()

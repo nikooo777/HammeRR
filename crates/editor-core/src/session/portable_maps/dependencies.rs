@@ -7,6 +7,7 @@ use source_formats::{
     fgd::Catalog,
     gamefs::{GameFs, Mount, MountedPath, asset_relative},
     keyvalues::{self, Node},
+    mdl::REQUIRED_MESH,
     model, sound,
     vmf::{
         Vmf,
@@ -17,7 +18,6 @@ use source_formats::{
 
 use crate::bounded_file::Source;
 
-const REQUIRED_MESH: [&str; 2] = [".vvd", ".dx90.vtx"];
 const LEGACY_VTX: [&str; 2] = [".dx80.vtx", ".sw.vtx"];
 
 pub(super) fn required_base(paths: &BTreeSet<String>) -> impl Iterator<Item = &String> {

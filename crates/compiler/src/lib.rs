@@ -35,7 +35,7 @@ pub mod sky_assets;
 pub mod sky_region;
 pub mod static_prop_assets;
 pub mod static_prop_origins;
-mod static_props;
+pub mod static_props;
 mod terrain_lighting;
 pub mod tree;
 mod visclusters;

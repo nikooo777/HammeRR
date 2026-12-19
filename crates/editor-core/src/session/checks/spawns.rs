@@ -14,6 +14,7 @@ const CONTACT_TOLERANCE: f64 = 0.01;
 const AXIS_TOLERANCE: f64 = 1e-12;
 const MAX_BRUSH_SIDES: usize = 256;
 const MAX_BLOCKER_NAMES: usize = 4;
+const MAX_BOX_COMPARISONS: usize = 2_000_000;
 #[path = "spawns/terrain.rs"]
 mod terrain;
 const PLAYER_BLOCKING_CONTENTS: i32 =
@@ -23,15 +24,25 @@ const TEAMS: [(&str, &str); 2] = [
     ("info_player_counterterrorist", "Counter-Terrorist"),
 ];
 
-pub(super) const SCOPE: &str = "Spawn clearance checks the 32 × 32 × 72 standing hull at the authored origin against visible world/func_detail brushes and world/func_detail terrain sheets with known player-blocking materials and player collision enabled. Touching within 0.01 units is allowed; terrain parent volumes do not block. Trigger, hint, origin and areaportal brushes are excluded. Other brush entities, models, removed terrain triangles, compiler LOD snapping, runtime spawn placement, ground support, player counts and objectives are unchecked.";
+pub(super) const SCOPE: &str = "Spawn clearance checks visible 32 × 32 × 72 standing hulls at their authored origins against each other, blocking world/func_detail brushes and terrain sheets, and prop_static bounding boxes (solid 2). Contact within 0.01 units is allowed. Terrain cages, triggers, hints, origins and areaportals do not block. Other brush entities, VPhysics and runtime models, removed terrain triangles, compiler LOD snapping, runtime placement, ground support, player counts and objectives are unchecked.";
 
 struct Spawn {
     location: Location,
+    id: u32,
     label: &'static str,
     mins: DVec3,
     maxs: DVec3,
     blockers: Vec<String>,
     blocker_count: usize,
+}
+
+impl Spawn {
+    fn block(&mut self, name: impl FnOnce() -> String) {
+        self.blocker_count += 1;
+        if self.blockers.len() < MAX_BLOCKER_NAMES {
+            self.blockers.push(name());
+        }
+    }
 }
 
 struct Projection {
@@ -96,6 +107,7 @@ pub(super) fn check(
     vmf: &Vmf,
     game: Option<&GameFs>,
     counts: &BTreeMap<u32, usize>,
+    boxes: &[super::static_props::BoxCollider],
     report: &mut Report,
 ) {
     let mut spawns = Vec::new();
@@ -149,6 +161,7 @@ pub(super) fn check(
         let origin = origin.unwrap();
         spawns.push(Spawn {
             location,
+            id: entity.id,
             label: TEAMS[team].1,
             mins: origin + HULL_MINS,
             maxs: origin + HULL_MAXS,
@@ -182,12 +195,13 @@ pub(super) fn check(
     if spawns.is_empty() {
         return;
     }
+    check_boxes(&mut spawns, boxes, report);
     let Some(game) = game else {
         report.add(
             Severity::Warning,
             "spawn_clearance_unchecked",
             &Location::default(),
-            "Game content is unavailable. Spawn hull intersections were not checked because player-blocking material contents cannot be resolved.",
+            "Game content is unavailable. Brush, terrain and static-prop collision were not checked.",
             None,
         );
         return;
@@ -271,6 +285,61 @@ pub(super) fn check(
     }
 }
 
+fn check_boxes(
+    spawns: &mut [Spawn],
+    boxes: &[super::static_props::BoxCollider],
+    report: &mut Report,
+) {
+    let mut order: Vec<_> = (0..spawns.len()).collect();
+    order.sort_unstable_by(|&a, &b| {
+        spawns[a]
+            .mins
+            .x
+            .total_cmp(&spawns[b].mins.x)
+            .then(a.cmp(&b))
+    });
+    let mut work = 0;
+    let mut consume = |report: &mut Report| {
+        work += 1;
+        if work > MAX_BOX_COMPARISONS {
+            report.add(Severity::Warning, "spawn_clearance_unchecked", &Location::default(), "Too many spawn and static-prop box pairs. Remaining box intersections were not checked.", None);
+            return false;
+        }
+        true
+    };
+    for (i, &index) in order.iter().enumerate() {
+        let a = &spawns[index];
+        for &other in &order[i + 1..] {
+            let b = &spawns[other];
+            if b.mins.x >= a.maxs.x - CONTACT_TOLERANCE {
+                break;
+            }
+            if !consume(report) {
+                return;
+            }
+            if overlaps(a.mins, a.maxs, b.mins, b.maxs) {
+                report.add(Severity::Warning, "spawn_overlap", &a.location, format!("{} spawn {} shares standing space with {} spawn {} ({}). Separate their 32 × 32 × 72 hulls.", a.label, a.id, b.label, b.id, b.location.path), None);
+                break;
+            }
+        }
+    }
+    for prop in boxes {
+        let start = order.partition_point(|&i| spawns[i].maxs.x <= prop.mins.x + CONTACT_TOLERANCE);
+        for &index in &order[start..] {
+            let spawn = &mut spawns[index];
+            if spawn.mins.x >= prop.maxs.x - CONTACT_TOLERANCE {
+                break;
+            }
+            if !consume(report) {
+                return;
+            }
+            if overlaps(prop.mins, prop.maxs, spawn.mins, spawn.maxs) {
+                spawn.block(|| format!("prop_static {} ({})", prop.id, prop.path));
+            }
+        }
+    }
+}
+
 fn inspect_brush(
     solid: &Solid,
     mut location: Location,
@@ -301,7 +370,7 @@ fn inspect_brush(
     };
     if !spawns
         .iter()
-        .any(|spawn| bounds_overlap(&geometry, spawn.mins, spawn.maxs))
+        .any(|spawn| overlaps(geometry.mins, geometry.maxs, spawn.mins, spawn.maxs))
     {
         return;
     }
@@ -316,15 +385,10 @@ fn inspect_brush(
     }
     let projections = project_axes(&geometry, &separating_axes(&geometry));
     for spawn in spawns {
-        if bounds_overlap(&geometry, spawn.mins, spawn.maxs)
+        if overlaps(geometry.mins, geometry.maxs, spawn.mins, spawn.maxs)
             && intersects_box(&projections, spawn.mins, spawn.maxs)
         {
-            spawn.blocker_count += 1;
-            if spawn.blockers.len() < MAX_BLOCKER_NAMES {
-                spawn
-                    .blockers
-                    .push(format!("brush {} ({})", solid.id, location.path));
-            }
+            spawn.block(|| format!("brush {} ({})", solid.id, location.path));
         }
     }
 }
@@ -375,14 +439,11 @@ fn closed_corner(point: DVec3, geometry: &BrushGeometry) -> bool {
     false
 }
 
-fn bounds_overlap(geometry: &BrushGeometry, mins: DVec3, maxs: DVec3) -> bool {
-    geometry
-        .mins
-        .cmplt(maxs - DVec3::splat(CONTACT_TOLERANCE))
+fn overlaps(mins: DVec3, maxs: DVec3, other_mins: DVec3, other_maxs: DVec3) -> bool {
+    mins.cmplt(other_maxs - DVec3::splat(CONTACT_TOLERANCE))
         .all()
-        && geometry
-            .maxs
-            .cmpgt(mins + DVec3::splat(CONTACT_TOLERANCE))
+        && maxs
+            .cmpgt(other_mins + DVec3::splat(CONTACT_TOLERANCE))
             .all()
 }
 

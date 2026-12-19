@@ -16,6 +16,9 @@ Compile static scenery models with visibility, collision options and lighting.
 
 Use **Not Solid**, **Use Bounding Box** or **Use VPhysics** under **Collisions**, as supported.
 VPhysics needs compatible model collision data from a matching `.phy` file.
+**Use Bounding Box** encloses the rotated model bounds in a box aligned
+with the world axes. Use [Check map…](map-tools.md#spawn-clearance) to find
+boxes that block a team spawn.
 The **Physics bodies** setting controls compiled brush and terrain bodies separately.
 
 For visibility, the compiler reads the model's `.mdl` and matching `.vvd`.

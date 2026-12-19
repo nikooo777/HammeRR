@@ -159,16 +159,23 @@ impl Space {
     }
 }
 
-fn record(
-    entity: &Entity,
-    header: ModelHeader,
-    lighting: &crate::lighting_origins::Origins<'_>,
-    binding: Option<&crate::lighting_origins::Binding>,
-) -> Result<StaticProp, String> {
+pub fn model_path(entity: &Entity) -> Result<String, String> {
+    let path =
+        asset_relative(entity.properties.get("model").unwrap_or("")).map_err(|e| e.to_string())?;
+    if !path.starts_with("models/") || !path.ends_with(".mdl") {
+        return Err("model must name a models/*.mdl asset".into());
+    }
+    Ok(path)
+}
+
+pub fn authored(entity: &Entity, header: ModelHeader) -> Result<StaticProp, String> {
     if entity.solids.iter().any(|solid| !solid.hidden) {
         return Err("prop_static is a point entity; remove its brush geometry".into());
     }
-    let origin = entity.origin().unwrap_or(DVec3::ZERO);
+    let origin = match entity.properties.get("origin") {
+        Some(raw) => parse_vec3(raw).ok_or("origin must contain three coordinates")?,
+        None => DVec3::ZERO,
+    };
     let angles = angles(entity)?;
     let solid = integer(entity, "solid", 6)?;
     if ![0, 2, 6].contains(&solid) {
@@ -229,13 +236,17 @@ fn record(
     if appearance.mode != source_formats::render_color::NORMAL {
         return Err("Static-prop output does not support authored render modes; use prop_dynamic for model opacity".into());
     }
-    if let Some(point) =
-        lighting.resolve_with_binding(entity.properties.get("lightingorigin"), binding)?
-    {
-        prop.flags |= 2;
-        prop.lighting_origin = point.to_array().map(|v| v as f32);
-    }
     Ok(prop)
+}
+
+pub fn checked_transform(prop: &StaticProp, header: ModelHeader) -> Result<glam::DAffine3, String> {
+    let transform = prop.transform().map_err(|error| error.to_string())?;
+    validate_bounds(
+        header,
+        transform.translation,
+        DQuat::from_mat3(&transform.matrix3),
+    )?;
+    Ok(transform)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -293,11 +304,7 @@ pub(crate) fn bake(
             if props.props.len() >= bsp::MAX_STATIC_PROPS {
                 return Err("Static-prop count exceeds the native limit".into());
             }
-            let path = asset_relative(entity.properties.get("model").unwrap_or(""))
-                .map_err(|e| e.to_string())?;
-            if !path.starts_with("models/") || !path.ends_with(".mdl") {
-                return Err("model must name a models/*.mdl asset".into());
-            }
+            let path = model_path(entity)?;
             if !models.contains_key(&path) {
                 if models.len() >= bsp::MAX_STATIC_PROP_MODELS {
                     return Err("Static-prop model dictionary exceeds the native limit".into());
@@ -365,7 +372,13 @@ pub(crate) fn bake(
             let binding = instance_metadata
                 .lighting_origins
                 .and_then(|bindings| bindings.get(&entity.id));
-            let mut prop = record(entity, asset.header, &lighting, binding)?;
+            let mut prop = authored(entity, asset.header)?;
+            if let Some(point) =
+                lighting.resolve_with_binding(entity.properties.get("lightingorigin"), binding)?
+            {
+                prop.flags |= 2;
+                prop.lighting_origin = point.to_array().map(|v| v as f32);
+            }
             if prop.solid == 6 {
                 if asset.collision.is_none() {
                     let phy_path = format!("{}.phy", &path[..path.len() - 4]);
@@ -398,12 +411,7 @@ pub(crate) fn bake(
                     ));
                 }
             }
-            let transform = prop.transform().map_err(|error| error.to_string())?;
-            validate_bounds(
-                asset.header,
-                transform.translation,
-                DQuat::from_mat3(&transform.matrix3),
-            )?;
+            let transform = checked_transform(&prop, asset.header)?;
             let leaves = space.prop_leaves(&asset.meshes, transform, control)?;
             if props.leaves.len() + leaves.len() > bsp::MAX_STATIC_PROP_LEAVES {
                 return Err("Static-prop leaf table exceeds the native limit".into());

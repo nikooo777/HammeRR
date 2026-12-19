@@ -204,24 +204,14 @@ pub(super) fn inspect(
             if !blocked[index] {
                 continue;
             }
-            let spawn = &mut spawns[index];
-            spawn.blocker_count += 1;
-            if spawn.blockers.len() < MAX_BLOCKER_NAMES {
-                spawn.blockers.push(format!(
+            spawns[index].block(|| {
+                format!(
                     "terrain face {} on brush {} ({})",
                     side.id, solid.id, location.path
-                ));
-            }
+                )
+            });
         }
     }
-}
-
-fn overlaps(mins: DVec3, maxs: DVec3, other_mins: DVec3, other_maxs: DVec3) -> bool {
-    mins.cmplt(other_maxs - DVec3::splat(CONTACT_TOLERANCE))
-        .all()
-        && maxs
-            .cmpgt(other_mins + DVec3::splat(CONTACT_TOLERANCE))
-            .all()
 }
 
 fn triangle_projections(points: [DVec3; 3]) -> Vec<Projection> {

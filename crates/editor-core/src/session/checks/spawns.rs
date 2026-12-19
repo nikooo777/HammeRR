@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 
 use super::instances::Scene;
-use compiler::map::initial_brush_collision_pose;
-use compiler::materials::{BrushContents, Materials};
+use compiler::map::BrushCollisionScene;
+use compiler::materials::Materials;
 use glam::{DAffine3, DVec3};
-use map_core::checks::{Location, Report, SOURCE_COORDINATE_LIMIT, Severity};
+use map_core::checks::{
+    Location, MAX_CHECKED_BRUSH_SIDES as MAX_BRUSH_SIDES, Report, SOURCE_COORDINATE_LIMIT, Severity,
+};
 use map_core::{BrushGeometry, ObjectId};
 use source_formats::bsp::contents;
 use source_formats::gamefs::GameFs;
@@ -14,7 +16,6 @@ const HULL_MINS: DVec3 = DVec3::new(-16.0, -16.0, 0.0);
 const HULL_MAXS: DVec3 = DVec3::new(16.0, 16.0, 72.0);
 const CONTACT_TOLERANCE: f64 = 0.01;
 const AXIS_TOLERANCE: f64 = 1e-12;
-const MAX_BRUSH_SIDES: usize = 256;
 const MAX_BLOCKER_NAMES: usize = 4;
 const MAX_BOX_COMPARISONS: usize = 2_000_000;
 const MAX_CONVEX_WORK: usize = 32_000_000;
@@ -28,7 +29,7 @@ const TEAMS: [(&str, &str); 2] = [
     ("info_player_counterterrorist", "Counter-Terrorist"),
 ];
 
-pub(super) const SCOPE: &str = "Checks visible 32 × 32 × 72 standing hulls at their initial positions, including resolved instances. Covers world and detail brushes, func_brush, func_wall, func_wall_toggle, func_conveyor, terrain after LOD snapping and static, dynamic and physics prop boxes or VPhysics pieces. Player clips affect movement only. Allows 0.01 units of surface contact. Other runtime entities, parented poses, removed triangles, ground support and live game changes are outside this check.";
+pub(super) const SCOPE: &str = "Checks visible 32 × 32 × 72 standing hulls at their initial positions, including resolved instances. Covers world and detail brushes, solid walls, brushes, conveyors, breakables, doors, buttons, linear movers, rotators, LOD-snapped terrain and static, dynamic and physics props. Player clips affect movement only. Allows 0.01 units of surface contact. Includes direct brush children of doors. Other runtime entities, other parents, removed triangles, ground support and later motion are outside this check.";
 
 #[derive(Default)]
 struct Blockers {
@@ -77,33 +78,6 @@ struct Projection {
     axis: DVec3,
     min: f64,
     max: f64,
-}
-
-fn brush_contents(
-    materials: &mut Materials<'_>,
-    solid: &Solid,
-    geometry: &BrushGeometry,
-) -> Result<i32, String> {
-    let mut composition = BrushContents::default();
-    for face in &geometry.faces {
-        let index = materials.load(&solid.sides[face.side].material)?;
-        let info = materials.get(index);
-        if !info.unsupported_flags.is_empty() {
-            return Err(format!(
-                "Material {:?} has unsupported compile flags {}",
-                info.name,
-                info.unsupported_flags.join(", ")
-            ));
-        }
-        if info.contents & (contents::ORIGIN | contents::AREAPORTAL) != 0 {
-            return Ok(0);
-        }
-        composition.add(info);
-    }
-    if composition.hint {
-        return Ok(0);
-    }
-    composition.resolve(0).map_err(str::to_owned)
 }
 
 fn ambiguous(id: u32, counts: &BTreeMap<u32, usize>) -> bool {
@@ -242,12 +216,13 @@ pub(super) fn check(
             report,
         );
     }
+    let mut brushes = BrushCollisionScene::new(vmf);
     for entity in vmf
         .entities
         .iter()
         .filter(|e| !e.hidden && e.solids.iter().any(|s| !s.hidden))
     {
-        let pose = match initial_brush_collision_pose(&mut materials, entity) {
+        let pose = match brushes.pose(&mut materials, entity) {
             Ok(Some(pose)) => pose,
             Ok(None) => continue,
             Err(error) => {
@@ -447,7 +422,7 @@ fn inspect_brush(
         return;
     }
     location.position = Some(geometry.center());
-    let mask = match brush_contents(materials, solid, &geometry) {
+    let mask = match materials.collision_contents(solid, &geometry) {
         Ok(mask) if mask & PLAYER_BLOCKING_CONTENTS == 0 => return,
         Ok(mask) => mask,
         Err(reason) => {

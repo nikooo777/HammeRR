@@ -337,8 +337,11 @@ Call `run_map_checks` after edits. Use `get_map_checks` to filter the results.
 `spawn_overlap` identifies spawns that share standing space.
 `spawn_movement` identifies player clips that can trap a player.
 `spawn_clearance` lists up to four blockers. Checks include the initial
-solidity and pose of unparented `func_brush`, `func_wall`, `func_wall_toggle`
-and `func_conveyor` entities. For `prop_static`, they check the bounding box
+solidity and pose of brushes, walls, conveyors, breakables,
+buttons, linear movers and rotators. Open doors use `movedir` and `lip`
+or the pivot, axis and `distance` for `func_door_rotating`. Direct brush
+children follow the initial motion of a uniquely named root door.
+For `prop_static`, they check the bounding box
 (`solid=2`) or the player-blocking convex pieces of the first physics
 solid (`solid=6`). For `prop_dynamic`, `prop_physics` and their override
 classes, checks use the initial pose. Dynamic boxes use movement bounds.

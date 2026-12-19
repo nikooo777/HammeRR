@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 
 use source_formats::bsp::surf;
-use source_formats::entity_resources::ModelUse;
 use source_formats::vmf::{Entity, Solid};
 
 use super::*;
@@ -124,156 +123,6 @@ pub fn nodraw_brush_model_origin(game: &GameFs, entity: &Entity) -> Result<DVec3
     Ok(nodraw_brush_model(game, entity)?.origin)
 }
 
-pub struct BrushCollisionPose {
-    pub transform: glam::DAffine3,
-    pub origin_solid: Option<u32>,
-}
-
-impl BrushCollisionPose {
-    pub const WORLD: Self = Self {
-        transform: glam::DAffine3::IDENTITY,
-        origin_solid: None,
-    };
-}
-
-fn collision_field<'a>(entity: &'a Entity, name: &str) -> Result<Option<&'a str>, String> {
-    let mut field = None;
-    for (key, value) in &entity.properties.0 {
-        let base = crate::brush_model_pose::pose_key(key)?;
-        if base.eq_ignore_ascii_case(name) {
-            if base.len() != key.len() || field.is_some() {
-                return Err(format!("Ambiguous {name} field"));
-            }
-            field = Some(value.trim());
-        }
-    }
-    Ok(field)
-}
-
-fn collision_integer(entity: &Entity, name: &str) -> Result<i32, String> {
-    collision_field(entity, name)?.map_or(Ok(0), |raw| {
-        raw.parse()
-            .map_err(|_| format!("{name} must be an integer"))
-    })
-}
-
-pub struct RuntimePropPose {
-    pub solid: u8,
-    pub transform: glam::DAffine3,
-    pub check_followers: bool,
-}
-
-pub fn initial_prop_collision_pose(entity: &Entity) -> Result<Option<RuntimePropPose>, String> {
-    use crate::brush_model_pose::{initial_offset, require_unparented};
-    let class = collision_field(entity, "classname")?
-        .ok_or("Missing classname")?
-        .to_ascii_lowercase();
-    let flags = collision_integer(entity, "spawnflags")?;
-    let (solid, check_followers) = match ModelUse::prop(&class) {
-        Some(ModelUse::Physics) => {
-            if flags & 0x200000 != 0 {
-                return Err("Physics with disabled simulation collisions is unsupported".into());
-            }
-            (6, false)
-        }
-        Some(ModelUse::Dynamic) => {
-            let solid = match collision_integer(entity, "solid")? {
-                0 => return Ok(None),
-                2 => 2,
-                6 => 6,
-                _ => return Err("Dynamic prop solid must be 0, 2 or 6".into()),
-            };
-            if flags & 256 != 0 {
-                return Ok(None);
-            }
-            (
-                solid,
-                collision_integer(entity, "DisableBoneFollowers")? == 0,
-            )
-        }
-        _ => return Err("Expected a dynamic or physics prop".into()),
-    };
-    require_unparented(&entity.properties.0)?;
-    if let Some(raw) = collision_field(entity, "modelscale")?
-        && raw.parse::<f32>() != Ok(1.0)
-    {
-        return Err("Collision requires unit model scale".into());
-    }
-    if collision_integer(entity, "CollisionGroup")? != 0 {
-        return Err("Custom collision groups are unsupported".into());
-    }
-    let origin = native_position(initial_offset(&entity.properties.0)?)?;
-    let transform = if solid == 2 {
-        glam::DAffine3::from_translation(origin)
-    } else {
-        if let (Some(_), Some(_)) = (
-            collision_field(entity, "angle")?,
-            collision_field(entity, "angles")?,
-        ) {
-            return Err("Use only one angle or angles field".into());
-        }
-        let angles = map_core::query::point_entity_angles(entity)
-            .map(|a| a.as_vec3().as_dvec3())
-            .filter(|a| a.is_finite())
-            .ok_or("Invalid prop angles")?;
-        glam::DAffine3::from_mat3_translation(map_core::query::source_angle_basis(angles), origin)
-    };
-    Ok(Some(RuntimePropPose {
-        solid,
-        transform,
-        check_followers,
-    }))
-}
-
-pub fn initial_brush_collision_pose(
-    materials: &mut Materials<'_>,
-    entity: &Entity,
-) -> Result<Option<BrushCollisionPose>, String> {
-    use crate::brush_model_pose::{initial_rotation, require_unparented};
-    let field = |name: &str| collision_integer(entity, name);
-    let class = entity
-        .classname()
-        .ok_or("Missing classname")?
-        .to_ascii_lowercase();
-    if entity.properties.get_all("classname").count() != 1 {
-        return Err("Multiple classnames".into());
-    }
-    let rotation = match class.as_str() {
-        "func_detail" => return Ok(Some(BrushCollisionPose::WORLD)),
-        "func_brush" => {
-            match field("Solidity")? {
-                0 if field("StartDisabled")? != 0 => return Ok(None),
-                1 => return Ok(None),
-                0 | 2 => {}
-                _ => return Err("Solidity must be 0, 1 or 2".into()),
-            }
-            initial_rotation(&class, &entity.properties.0)?
-        }
-        "func_wall_toggle" if field("spawnflags")? & 1 != 0 => return Ok(None),
-        "func_conveyor" if field("spawnflags")? & 2 != 0 => return Ok(None),
-        "func_wall" | "func_wall_toggle" | "func_conveyor" => None,
-        _ => return Ok(None),
-    };
-    require_unparented(&entity.properties.0)?;
-    let mut report = Report::default();
-    let plan = prepare_brush_model_origins(materials, entity, &mut report, &Control::default())?;
-    if let Some(error) = report
-        .diagnostics
-        .into_iter()
-        .find(|item| item.level == crate::Level::Error)
-    {
-        return Err(error.message);
-    }
-    let pivot = plan.position.unwrap_or(DVec3::ZERO);
-    let transform = rotation.map_or(glam::DAffine3::IDENTITY, |r| {
-        glam::DAffine3::from_mat3_translation(r, pivot - r * pivot)
-    });
-    Ok(Some(BrushCollisionPose {
-        transform,
-        origin_solid: plan.volumes.first().copied(),
-    }))
-}
-
 pub struct NodrawBrushModel {
     pub origin: DVec3,
     pub local_bounds: [DVec3; 2],
@@ -356,7 +205,7 @@ pub fn nodraw_brush_model(game: &GameFs, entity: &Entity) -> Result<NodrawBrushM
     })
 }
 
-fn prepare_brush_model_origins(
+pub(super) fn prepare_brush_model_origins(
     materials: &mut Materials<'_>,
     entity: &Entity,
     report: &mut Report,

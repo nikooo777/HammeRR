@@ -78,12 +78,21 @@ identifies a failed expansion. Resolve it before checking spawn clearance.
 - **Check dynamic or physics prop** identifies incompatible models and
   collision that the check cannot evaluate.
 
-Check the initial state of each unparented brush model.
+Check the initial state of each brush model.
 
 1. For `func_brush`, check the pivot, rotation and **Solidity**.
    **Always Solid** blocks even when the brush starts disabled.
 2. A `func_wall` blocks. A `func_wall_toggle` that starts off does not.
 3. For `func_conveyor`, check the **Not Solid** flag.
+4. For a door, check **Spawn Position**. If it starts open, check
+   **Move Direction (Pitch Yaw Roll)** and **Lip**, or the pivot and
+   **Distance** for a rotating door. **Passable** removes the blocker.
+   **Non-solid to Player** alone does not clear the spawn check.
+5. Check breakables, buttons, linear movers and rotators at their start
+   positions. Leave space for their motion during play.
+
+A brush attached directly to a door moves with it. Give the parent
+door a unique name. Check each attachment and longer chain in CS:S.
 
 For joined terrain, the check uses collision triangles after the compiler
 aligns the grids. A face with player collision off can still affect its

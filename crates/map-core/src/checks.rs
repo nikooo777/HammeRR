@@ -7,7 +7,7 @@ use crate::surface::FaceId;
 use crate::{BrushGeometry, DisplacementMesh, ObjectId, Plane};
 
 pub const SOURCE_COORDINATE_LIMIT: f64 = 16_384.0;
-const MAX_CHECKED_BRUSH_SIDES: usize = 256;
+pub const MAX_CHECKED_BRUSH_SIDES: usize = 256;
 const MAX_ISSUES: usize = 10_000;
 const ALPHA_ROUNDING_TOLERANCE: f64 = 0.01;
 const DISPLACEMENT_CORNER_TOLERANCE: f64 = 0.1;

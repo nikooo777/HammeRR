@@ -29,9 +29,11 @@ mod support;
 
 #[path = "origins.rs"]
 pub(crate) mod origins;
-pub use origins::{
-    BrushCollisionPose, NodrawBrushModel, RuntimePropPose, initial_brush_collision_pose,
-    initial_prop_collision_pose, nodraw_brush_model, nodraw_brush_model_origin,
+pub use origins::{NodrawBrushModel, nodraw_brush_model, nodraw_brush_model_origin};
+
+mod spawn_collision;
+pub use spawn_collision::{
+    BrushCollisionPose, BrushCollisionScene, RuntimePropPose, initial_prop_collision_pose,
 };
 
 #[path = "cubemaps.rs"]

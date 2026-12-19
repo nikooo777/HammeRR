@@ -265,6 +265,33 @@ pub fn capture_solid_fragment_materials<'a>(
 }
 
 impl<'a> Materials<'a> {
+    pub fn collision_contents(
+        &mut self,
+        solid: &source_formats::vmf::Solid,
+        geometry: &map_core::BrushGeometry,
+    ) -> Result<i32, String> {
+        let mut composition = BrushContents::default();
+        for face in &geometry.faces {
+            let index = self.load(&solid.sides[face.side].material)?;
+            let info = self.get(index);
+            if !info.unsupported_flags.is_empty() {
+                return Err(format!(
+                    "Material {:?} has unsupported compile flags {}",
+                    info.name,
+                    info.unsupported_flags.join(", ")
+                ));
+            }
+            if info.contents & (contents::ORIGIN | contents::AREAPORTAL) != 0 {
+                return Ok(0);
+            }
+            composition.add(info);
+        }
+        if composition.hint {
+            return Ok(0);
+        }
+        composition.resolve(0).map_err(str::to_owned)
+    }
+
     pub fn new(fs: &'a GameFs) -> Self {
         Self::with_requirements(fs, Requirements::Compile)
     }

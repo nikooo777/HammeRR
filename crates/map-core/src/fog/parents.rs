@@ -14,7 +14,7 @@ const MAX_NAME_BYTES: usize = 256;
 const MAX_TOTAL_NAME_BYTES: usize = 16 * 1024 * 1024;
 const MAX_FRAME_PROPERTIES: usize = 256;
 const MAX_FRAME_BYTES: usize = 64 * 1024;
-const MAX_NAME_MATCH_BYTES: usize = 128 * 1024 * 1024;
+pub const MAX_NAME_MATCH_BYTES: usize = 128 * 1024 * 1024;
 const EF_NODRAW: i32 = 0x20;
 
 #[derive(Clone, Copy)]
@@ -229,7 +229,7 @@ impl<'a> ParentContext<'a> {
 
     pub fn named_entity(&self, name: &str, key: &str) -> Result<&'a Entity, String> {
         let mut remaining = MAX_NAME_MATCH_BYTES;
-        self.find_entity(name, key, &mut remaining)
+        self.named_entity_bounded(name, key, &mut remaining)
     }
 
     fn checked_client_point(
@@ -238,7 +238,7 @@ impl<'a> ParentContext<'a> {
         validate_parent: Option<&mut ParentValidator<'_>>,
     ) -> Result<(&'a Entity, DVec3), String> {
         let mut remaining = MAX_NAME_MATCH_BYTES;
-        let target = self.find_entity(name, "Point binding", &mut remaining)?;
+        let target = self.named_entity_bounded(name, "Point binding", &mut remaining)?;
         let (origin, flags) = fixed_point(target, "Point binding")?;
         if flags == 0 {
             return Err("Enable Transmit to client on the named info_target".into());
@@ -286,7 +286,7 @@ impl<'a> ParentContext<'a> {
                 }
                 _ => (binding, None),
             };
-            let parent = self.find_entity(name, "parentname", remaining)?;
+            let parent = self.named_entity_bounded(name, "parentname", remaining)?;
             if !visited.insert(parent.id) {
                 return Err("Fixed parent chain contains a cycle".into());
             }
@@ -311,7 +311,7 @@ impl<'a> ParentContext<'a> {
         Ok(chain)
     }
 
-    fn find_entity(
+    pub fn named_entity_bounded(
         &self,
         name: &str,
         key: &str,
@@ -334,11 +334,11 @@ impl<'a> ParentContext<'a> {
         }
         let target = match matched.ok_or_else(|| format!("{key} has no authored target"))? {
             Target::Unique(target) => target,
-            Target::World => return Err("Worldspawn cannot serve as a fixed info_target".into()),
+            Target::World => return Err(format!("{key} cannot refer to worldspawn")),
             Target::Ambiguous => return Err(format!("{key} matches ambiguous source entries")),
         };
         if !matches!(self.ids.get(&target.id), Some(Target::Unique(_))) {
-            return Err("Fixed info_target entity ID is duplicated".into());
+            return Err(format!("{key} target entity ID is duplicated"));
         }
         identifier(target, "targetname")?;
         if target.hidden {

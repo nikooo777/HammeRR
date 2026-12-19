@@ -11,6 +11,10 @@ mod audio;
 mod catalog;
 
 impl State {
+    pub(super) fn asset_generation(&self) -> u64 {
+        self.assets
+    }
+
     pub(super) fn has_draft(&self) -> bool {
         self.draft.is_some()
     }

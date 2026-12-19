@@ -337,7 +337,13 @@ Call `run_map_checks` after edits. Use `get_map_checks` to filter the results.
 lists up to four blockers, including `prop_static` with `solid=2`.
 `static_prop_unchecked` gives the reason for a rejected prop.
 For `solid=6`, checks validate the matching PHY file without simulating contact.
-Reloading models makes the report stale. Run checks again.
+Reloading models, materials or sounds makes the report stale. Run checks again.
+
+`asset_dependency` gives the failed reference and its first source.
+Checks follow mounted files from the current VMF. They do not create a
+package or expand child VMFs. The dependency pass allows 4,096 queued
+resources, 16,384 existence checks and 256 MiB of reads. It checks file
+presence for textures and audio. A warning can leave a branch incomplete.
 
 `run_map_checks` also checks visible CS:S objectives. Use `buy_zone_team`,
 `hostage_setup`, `entity_geometry` and `objective_slots` to find setup errors

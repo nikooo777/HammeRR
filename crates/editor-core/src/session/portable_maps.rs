@@ -17,7 +17,7 @@ use super::{Actor, Session};
 use crate::bounded_file::Source;
 
 mod dependencies;
-pub(super) use dependencies::{Prepared, Sources};
+pub(super) use dependencies::{Collection, Prepared, Sources};
 
 #[derive(Clone, Copy, Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]

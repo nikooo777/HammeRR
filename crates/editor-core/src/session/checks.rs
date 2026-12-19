@@ -34,6 +34,7 @@ pub struct MapReport {
     pub definitions_revision: u64,
     material_generation: u64,
     model_generation: u64,
+    sound_generation: u64,
     map_version: Option<String>,
     instance_source_path: Option<Option<std::path::PathBuf>>,
     pub elapsed_ms: u128,
@@ -75,6 +76,7 @@ impl Session {
                 || report.definitions_revision != self.definitions_serial
                 || report.material_generation != self.materials.generation()
                 || report.model_generation != self.models.borrow().reload_generation()
+                || report.sound_generation != self.sounds.asset_generation()
                 || report.map_version.as_deref()
                     != self.document.vmf().world.properties.get("mapversion")
                 || report
@@ -166,6 +168,11 @@ impl Session {
             }
         }
         let mut props = static_props::Checks::default();
+        let mut dependencies =
+            asset_checks.then(|| super::portable_maps::Collection::mounted(&self.game));
+        if let Some(collection) = &mut dependencies {
+            collection.check_world(vmf, &mut result);
+        }
         let mut objectives = objectives::Objectives::default();
         let entity_location = |index: usize| {
             let entity = &vmf.entities[index];
@@ -271,12 +278,18 @@ impl Session {
                     );
                 }
             }
-            if asset_checks
-                && !missing_model
-                && !entity.hidden
-                && classname.eq_ignore_ascii_case("prop_static")
-            {
-                props.inspect(&self.game, entity, &location, &mut result);
+            if let Some(collection) = &mut dependencies {
+                collection.check_entity(
+                    entity,
+                    &self.definitions,
+                    missing_model,
+                    &location,
+                    &mut result,
+                );
+                if !missing_model && !entity.hidden && classname.eq_ignore_ascii_case("prop_static")
+                {
+                    props.inspect(&self.game, entity, &location, &mut result);
+                }
             }
             for (connection_index, connection) in entity.connections.iter().flatten().enumerate() {
                 let mut connection_location = location.clone();
@@ -398,7 +411,7 @@ impl Session {
                     }
                 }
             }
-            if asset_checks {
+            if let Some(collection) = &mut dependencies {
                 for side in &solid.sides {
                     if side.material.trim().is_empty() {
                         continue;
@@ -421,9 +434,17 @@ impl Session {
                             ),
                             None,
                         );
-                    } else if let Some(error) = material_errors.entry(path).or_insert_with(|| {
-                        render::materials::MaterialInfo::load(&self.game, &side.material).error
-                    }) {
+                    } else if let Some(error) =
+                        material_errors.entry(path).or_insert_with_key(|path| {
+                            let error =
+                                render::materials::MaterialInfo::load(&self.game, &side.material)
+                                    .error;
+                            if error.is_none() {
+                                collection.check_face(path, &location, &mut result);
+                            }
+                            error
+                        })
+                    {
                         result.add(
                             Severity::Error,
                             "invalid_material",
@@ -434,6 +455,9 @@ impl Session {
                     }
                 }
             }
+        }
+        if let Some(collection) = dependencies {
+            collection.finish_checks(&mut result);
         }
         for issue in render::scene::terrain_issues(vmf) {
             if result.issues.iter().any(|existing| {
@@ -499,6 +523,7 @@ impl Session {
             definitions_revision: self.definitions_serial,
             material_generation: self.materials.generation(),
             model_generation: self.models.borrow().reload_generation(),
+            sound_generation: self.sounds.asset_generation(),
             map_version: self
                 .document
                 .vmf()
@@ -569,7 +594,7 @@ impl Session {
             json!({"report":report.token.to_string(),"generation":report.generation,"revision":report.revision,"definitions_revision":report.definitions_revision,"elapsed_ms":report.elapsed_ms,
             "stale":self.map_checks_stale(), "total":report.result.issues.len(),"matching":matching.len(),"offset":offset,"issues":issues,"omitted":report.result.omitted,
             "counts":{"error":report.result.issues.iter().filter(|issue|issue.severity==Severity::Error).count(),"warning":report.result.issues.iter().filter(|issue|issue.severity==Severity::Warning).count(),"info":report.result.issues.iter().filter(|issue|issue.severity==Severity::Info).count()},
-            "fix_preview":self.map_fix_preview_json(),"notes":["Checks inspect applied map data, including hidden objects; pending edit previews are excluded.",spawns::SCOPE,"These checks do not prove the map is leak-free or playable. Compile and test in CS:S.","Native builds use conservative visibility and shared Fullbright or Direct LDR lighting settings. Asset checks verify material/model paths, not complete dependencies."]}),
+            "fix_preview":self.map_fix_preview_json(),"notes":["Checks inspect applied map data, including hidden objects; pending edit previews are excluded.",spawns::SCOPE,"These checks do not prove the map is leak-free or playable. Compile and test in CS:S.","Asset checks follow mounted resources from the current VMF. A dependency warning can leave that branch incomplete. Checks do not expand instances, evaluate runtime scripts or decode all textures and sounds."]}),
         )
     }
 

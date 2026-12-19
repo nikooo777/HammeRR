@@ -20,7 +20,7 @@ or automatic mounting by Hammer. See [Portable VMFs](portable-maps.md).
 
 ## Group completion
 
-![Estimated implementation: 93.84% across 107 equally weighted capability groups](images/roadmap-progress.svg)
+![Estimated implementation: 93.89% across 107 equally weighted capability groups](images/roadmap-progress.svg)
 
 The bar averages the [per-group implementation estimates](progress.csv).
 Each group has equal weight: a 10% implemented group contributes 0.1 of a complete group.
@@ -103,6 +103,7 @@ Completed workflows retain the limits in [Materials](textures.md) and
 | [Coordinated views](basics.md#coordinated-views) | Single, two-column, two-row and four-pane layouts; independent cameras, shared selection/editing, linked orthographic navigation and Frame all views. | Session-local configuration; four panes and 16,777,216 physical canvas pixels. |
 | [VMF and recovery](map-tools.md) | Preserved imported fields, checked Open/Save, plane-defined brush geometry and retained editor vertex caches, selected-camera validation, bounded VPK mounting, recovery snapshots and map checks. | Unsupported external-editor extensions; general automatic repairs. |
 | [Spawn clearance](map-tools.md#spawn-clearance) | Standing hull overlaps, blocking world and detail brushes, terrain and static-prop boxes. Static prop checks include model settings, mesh paths and required physics data. | VPhysics contact, moving objects, compiled terrain LOD and runtime placement. |
+| [Asset dependencies](map-tools.md#asset-dependencies) | Mounted materials, models, sky faces, sprites, ropes, detail scripts and sound files. | Child VMFs, dynamic resources and playback. |
 | [CS:S objectives](map-tools.md#css-objectives) | Trigger brushes, buy teams, hostage rescue pairs, bomb mounts and radar position limits. | Runtime team changes, navigation labels and playability. |
 | [Design notes](map-tools.md#design-notes) | Bounded map, object and region notes; shared drafts, source-change status, Undo and checked segmented VMF storage retained by the Hammer++ format. | Other editors must retain all segments. External compilers can emit the storage keys. |
 | [Recent maps](recent-maps.md) | Frozen content/FGD/build/launch context, guarded background reopen, cancellation and explicit relocation with preserved source routes. | Assets do not move with the map. Old records retain compatible legacy build context. |

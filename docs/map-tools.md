@@ -26,6 +26,21 @@ Use **Compare external map…** to [compare authored objects with a chosen VMF](
 
 Use **Review repair… → Apply repair** for supported reviewed repairs, such as duplicate IDs.
 
+### Asset dependencies
+
+1. Select **Check asset dependency** in the results.
+2. Read the resource path. Use **Focus issue** for an entity or face.
+3. Correct the reference or mount the missing content. Run checks again.
+
+Checks follow materials and textures, sky faces, models and their files,
+sprites, ropes, detail scripts, surface properties and sound cues.
+They use the active game content, including assets in the VMF.
+Load the game FGD to check typed entity fields.
+
+Each shared file links to its first source. A warning can leave that branch
+incomplete. Check external instances during compilation. Check dynamic
+scripts and actual playback in the game.
+
 ### Spawn clearance
 
 **Run checks** compares the standing space of visible team spawns

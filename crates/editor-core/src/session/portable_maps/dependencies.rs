@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use map_core::checks::{Location, Report, Severity};
 use source_formats::{
     bsp::{Bsp, PakArchive, PakEntry, PakLimits},
     fgd::Catalog,
@@ -10,7 +11,7 @@ use source_formats::{
     mdl::REQUIRED_MESH,
     model, sound,
     vmf::{
-        Vmf,
+        Entity, Vmf,
         portable::{MapAssets, asset_path},
     },
     vmt::{self, Material},
@@ -62,39 +63,18 @@ impl Prepared {
     }
 }
 
-struct Collection {
+struct Package {
     game: Arc<GameFs>,
     base: Arc<GameFs>,
     roots: Arc<GameFs>,
     captures: [compiler::asset_sources::BuildMaterialSources; 3],
     assets: BTreeMap<String, Vec<u8>>,
     base_paths: BTreeSet<String>,
-    visited: BTreeSet<String>,
-    queued: BTreeSet<String>,
-    pending: VecDeque<(String, String)>,
     read_bytes: usize,
-    emission: Option<String>,
-    surfaces: Option<BTreeMap<String, Vec<Node>>>,
-    surface_uses: BTreeSet<String>,
-    registry_sources: BTreeSet<String>,
-    cues: Option<BTreeMap<String, Option<Vec<String>>>>,
-    sound_sources: BTreeSet<String>,
 }
 
-impl Collection {
-    fn enqueue(&mut self, path: String, from: impl Into<String>) -> Result<(), String> {
-        let path = asset_path(&path).map_err(|error| error.to_string())?;
-        if !self.queued.insert(path.clone()) {
-            return Ok(());
-        }
-        if self.queued.len() > 4096 {
-            return Err("Portable dependency graph exceeds 4096 resources".into());
-        }
-        self.pending.push_back((path, from.into()));
-        Ok(())
-    }
-
-    fn read(&mut self, path: &str, from: &str, optional: bool) -> Result<Option<Vec<u8>>, String> {
+impl Package {
+    fn read(&mut self, path: &str, from: &str) -> Result<Option<Vec<u8>>, String> {
         let maximum = PakLimits::default().max_entry_bytes;
         self.roots
             .validate_case_identity(path)
@@ -118,11 +98,7 @@ impl Collection {
             },
         };
         let Some(bytes) = bytes else {
-            return if optional {
-                Ok(None)
-            } else {
-                Err(format!("Missing portable dependency: {from} → {path}"))
-            };
+            return Ok(None);
         };
         self.read_bytes = self
             .read_bytes
@@ -163,28 +139,9 @@ impl Collection {
             .is_some_and(|asset| asset.bytes() == bytes))
     }
 
-    fn enqueue_audio(&mut self, value: &str, from: impl Into<String>) -> Result<(), String> {
-        let from = from.into();
-        if value.to_ascii_lowercase().contains("$gender") {
-            return Err(format!(
-                "{from}: dynamic $gender sound paths are unsupported"
-            ));
-        }
-        let relative = sound::audio_path(value).map_err(|e| format!("{from}: {e}"))?;
-        self.enqueue(format!("sound/{relative}"), from)
-    }
-
-    fn sound_cue(&mut self, name: &str, from: &str) -> Result<(), String> {
-        if name.is_empty() {
-            return Ok(());
-        }
-        if self.cues.is_none() {
-            let manifest = "scripts/game_sounds_manifest.txt";
-            let bytes = self
-                .read(manifest, from, false)?
-                .ok_or("Sound manifest was not read")?;
-            let mut total = bytes.len();
-            let base_preloaded = match self.captures[2]
+    fn base_preloaded(&mut self, manifest: &str) -> Result<BTreeSet<String>, String> {
+        Ok(
+            match self.captures[2]
                 .read_asset(&self.base, manifest, sound::MAX_SCRIPT_BYTES)
                 .map_err(|e| format!("Base sound manifest: {e}"))?
             {
@@ -198,58 +155,409 @@ impl Collection {
                         .collect::<BTreeSet<_>>()
                 }
                 None => BTreeSet::new(),
+            },
+        )
+    }
+}
+
+enum Input<'a> {
+    Package(&'a mut Package),
+    Mounted {
+        game: &'a GameFs,
+        remaining: usize,
+        lookups: usize,
+    },
+}
+
+type Cues = BTreeMap<String, Option<Vec<String>>>;
+type Surfaces = BTreeMap<String, Vec<Node>>;
+
+pub(in crate::session) struct Collection<'a> {
+    input: Input<'a>,
+    location: Location,
+    queued: BTreeSet<String>,
+    pending: VecDeque<(String, String, Location)>,
+    emission: Option<String>,
+    surfaces: Option<Result<Surfaces, String>>,
+    surface_uses: BTreeSet<String>,
+    registry_sources: BTreeSet<String>,
+    cues: Option<Result<Cues, String>>,
+    sound_sources: BTreeSet<String>,
+}
+
+impl<'a> Collection<'a> {
+    fn new(input: Input<'a>) -> Self {
+        Self {
+            input,
+            location: Location::default(),
+            queued: BTreeSet::new(),
+            pending: VecDeque::new(),
+            emission: None,
+            surfaces: None,
+            surface_uses: BTreeSet::new(),
+            registry_sources: BTreeSet::new(),
+            cues: None,
+            sound_sources: BTreeSet::new(),
+        }
+    }
+
+    pub(in crate::session) fn mounted(game: &'a GameFs) -> Self {
+        Self::new(Input::Mounted {
+            game,
+            remaining: 256 * 1024 * 1024,
+            lookups: 16384,
+        })
+    }
+
+    fn path(&self, path: &str) -> std::io::Result<String> {
+        match self.input {
+            Input::Package(_) => asset_path(path),
+            Input::Mounted { .. } => asset_relative(path),
+        }
+    }
+
+    fn enqueue(&mut self, path: String, from: impl Into<String>) -> Result<(), String> {
+        let path = self.path(&path).map_err(|error| error.to_string())?;
+        if self.queued.contains(&path) {
+            return Ok(());
+        }
+        if self.queued.len() >= PakLimits::default().max_entries {
+            return Err("Dependency graph exceeds 4096 resources".into());
+        }
+        self.queued.insert(path.clone());
+        self.pending
+            .push_back((path, from.into(), self.location.clone()));
+        Ok(())
+    }
+
+    fn read(&mut self, path: &str, from: &str) -> Result<Vec<u8>, String> {
+        match &mut self.input {
+            Input::Package(package) => package.read(path, from)?,
+            Input::Mounted {
+                game, remaining, ..
+            } => {
+                let max = if path.ends_with(".vmt") {
+                    1024 * 1024
+                } else {
+                    source_formats::mdl::MAX_MODEL_BYTES
+                };
+                let data = game
+                    .read_limited(path, max.min(*remaining))
+                    .map_err(|e| format!("{from} → {path} ({remaining} check bytes left): {e}"))?;
+                if let Some(bytes) = &data {
+                    *remaining -= bytes.len();
+                }
+                data
+            }
+        }
+        .ok_or_else(|| format!("Missing dependency: {from} → {path}"))
+    }
+
+    fn exists(&mut self, path: &str, from: &str) -> Result<bool, String> {
+        match &mut self.input {
+            Input::Package(package) => Ok(package.read(path, from)?.is_some()),
+            Input::Mounted { game, lookups, .. } => {
+                *lookups = lookups
+                    .checked_sub(1)
+                    .ok_or_else(|| format!("Dependency lookup limit reached at {from} → {path}"))?;
+                game.contains(path)
+                    .map_err(|e| format!("{from} → {path}: {e}"))
+            }
+        }
+    }
+
+    fn world(&mut self, vmf: &Vmf) -> Result<(), String> {
+        let emission = compiler::material_emission_file_field(&vmf.world.properties)?
+            .filter(|path| !path.trim().is_empty())
+            .map(|path| {
+                compiler::validate_material_emission_file(path)?;
+                self.path(path.trim()).map_err(|e| e.to_string())
+            })
+            .transpose()?;
+        if let Some(path) = emission {
+            self.emission = Some(path.clone());
+            self.enqueue(path, "world emission file")?;
+        }
+        if let Some(sky) = vmf
+            .world
+            .properties
+            .get("skyname")
+            .filter(|value| !value.is_empty())
+        {
+            for suffix in compiler::sky_assets::SUFFIXES {
+                self.enqueue(
+                    vmt::material_path(&format!("skybox/{sky}{suffix}")),
+                    "world skyname",
+                )?;
+            }
+        }
+        if let Some(detail) = vmf
+            .world
+            .properties
+            .get("detailvbsp")
+            .filter(|value| !value.is_empty())
+        {
+            self.enqueue(detail.into(), "world detailvbsp")?;
+        }
+        if let Some(detail) = vmf
+            .world
+            .properties
+            .get("detailmaterial")
+            .filter(|value| !value.is_empty())
+        {
+            self.enqueue(vmt::material_path(detail), "world detailmaterial")?;
+        }
+        Ok(())
+    }
+
+    fn entity(
+        &mut self,
+        entity: &Entity,
+        catalog: &Catalog,
+        missing_model: bool,
+    ) -> Result<(), String> {
+        let class = entity
+            .properties
+            .get("classname")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let class = class.as_str();
+        if class == "func_instance" && matches!(self.input, Input::Package(_)) {
+            return Err(format!(
+                "Entity {}: portable sharing of external VMF instances is not yet supported",
+                entity.id
+            ));
+        }
+        if matches!(class, "move_rope" | "keyframe_rope") {
+            self.enqueue(
+                vmt::material_path(&render::ropes::material_name(entity)?),
+                format!("entity {} rope material", entity.id),
+            )?;
+        }
+        let water_transition = map_core::overlay::water::is_transition(entity);
+        if water_transition && map_core::overlay::water::has_transition_data(entity) {
+            for projection in map_core::overlay::water::parse(entity)
+                .map_err(|error| format!("Entity {} water transition: {error}", entity.id))?
+            {
+                self.enqueue(
+                    vmt::material_path(&projection.options.material),
+                    format!("entity {} water transition material", entity.id),
+                )?;
+            }
+        }
+        let definition = catalog.class(class);
+        if matches!(self.input, Input::Package(_))
+            && definition.is_none()
+            && !compiler::decals::is_class(class)
+            && !water_transition
+        {
+            return Err(format!(
+                "Entity {} class {class}: load its entity definitions before collecting portable dependencies",
+                entity.id
+            ));
+        }
+        for (key, value) in entity.properties.iter() {
+            if value.is_empty() || missing_model && key.eq_ignore_ascii_case("model") {
+                continue;
+            }
+            self.location.property = Some(key.into());
+            let kind = definition
+                .and_then(|definition| definition.property(key))
+                .map(|property| property.kind.as_str());
+            let from = format!("entity {} {key}", entity.id);
+            if key.eq_ignore_ascii_case("vscripts") {
+                return Err(format!(
+                    "{from}: dynamic script dependencies are unsupported"
+                ));
+            }
+            if matches!(class, "color_correction" | "color_correction_volume")
+                && key.eq_ignore_ascii_case("filename")
+            {
+                self.enqueue(asset_relative(value).map_err(|e| e.to_string())?, from)?;
+            } else if class.starts_with("env_soundscape") && key.eq_ignore_ascii_case("soundscape")
+                || class == "info_particle_system" && key.eq_ignore_ascii_case("effect_name")
+            {
+                return Err(format!("{from}: unresolved named resource {value}"));
+            } else if (key.eq_ignore_ascii_case("model")
+                || matches!(kind, Some("studio" | "sprite")))
+                && !value.starts_with('*')
+            {
+                if value.to_ascii_lowercase().ends_with(".mdl") {
+                    self.enqueue(asset_relative(value).map_err(|e| e.to_string())?, from)?;
+                } else {
+                    self.enqueue(crate::sprite_resource::material_path(value)?, from)?;
+                }
+            } else if matches!(kind, Some("material" | "decal"))
+                || (class == "info_overlay" || water_transition)
+                    && key.eq_ignore_ascii_case("material")
+                || compiler::decals::is_class(class)
+                    && key.eq_ignore_ascii_case(compiler::decals::TEXTURE_KEY)
+            {
+                self.enqueue(vmt::material_path(value), from)?;
+            } else if matches!(kind, Some("sound")) {
+                if value.to_ascii_lowercase().ends_with(".wav")
+                    || value.to_ascii_lowercase().ends_with(".mp3")
+                {
+                    self.enqueue_audio(value, from)?;
+                } else {
+                    self.sound_cue(value, &from)?;
+                }
+            } else if matches!(kind, Some("particlesystem" | "soundscape")) {
+                return Err(format!("{from}: unresolved named resource {value}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn next(&mut self) -> Option<Result<(), String>> {
+        let (path, from, location) = self.pending.pop_front()?;
+        self.location = location;
+        Some(self.process(&path, &from))
+    }
+
+    fn warn(&self, report: &mut Report, error: String) {
+        report.add(
+            Severity::Warning,
+            "asset_dependency",
+            &self.location,
+            error,
+            None,
+        );
+    }
+
+    pub(in crate::session) fn check_world(&mut self, vmf: &Vmf, report: &mut Report) {
+        self.location = Location {
+            path: "world".into(),
+            ..Default::default()
+        };
+        if let Err(error) = self.world(vmf) {
+            self.warn(report, error);
+        }
+        if let Err(error) = self.surface_property("default", "map surface defaults") {
+            self.warn(report, error);
+        }
+    }
+
+    pub(in crate::session) fn check_entity(
+        &mut self,
+        entity: &Entity,
+        catalog: &Catalog,
+        missing_model: bool,
+        location: &Location,
+        report: &mut Report,
+    ) {
+        self.location = location.clone();
+        if let Err(error) = self.entity(entity, catalog, missing_model) {
+            self.warn(
+                report,
+                format!(
+                    "{error}. Remaining fields on entity {} were not checked for dependencies.",
+                    entity.id
+                ),
+            );
+        }
+    }
+
+    pub(in crate::session) fn check_face(
+        &mut self,
+        path: &str,
+        location: &Location,
+        report: &mut Report,
+    ) {
+        self.location = location.clone();
+        if let Err(error) = self.enqueue(path.into(), "brush material") {
+            self.warn(report, error);
+        }
+    }
+
+    pub(in crate::session) fn finish_checks(mut self, report: &mut Report) {
+        while let Some(result) = self.next() {
+            if let Err(error) = result {
+                self.warn(report, error);
+            }
+        }
+    }
+
+    fn enqueue_audio(&mut self, value: &str, from: impl Into<String>) -> Result<(), String> {
+        let from = from.into();
+        if value.to_ascii_lowercase().contains("$gender") {
+            return Err(format!(
+                "{from}: dynamic $gender sound paths are unsupported"
+            ));
+        }
+        let relative = sound::audio_path(value).map_err(|e| format!("{from}: {e}"))?;
+        self.enqueue(format!("sound/{relative}"), from)
+    }
+
+    fn load_cues(&mut self) -> Result<Cues, String> {
+        let manifest = "scripts/game_sounds_manifest.txt";
+        let bytes = self.read(manifest, "map")?;
+        let mut total = bytes.len();
+        let base_preloaded = match &mut self.input {
+            Input::Package(package) => package.base_preloaded(manifest)?,
+            Input::Mounted { .. } => BTreeSet::new(),
+        };
+        let text = std::str::from_utf8(&bytes).map_err(|e| format!("{manifest}: {e}"))?;
+        let paths = sound::manifest_scripts(text).map_err(|e| format!("{manifest}: {e}"))?;
+        self.sound_sources.insert(manifest.into());
+        let preloaded = paths
+            .iter()
+            .filter(|script| script.preload)
+            .map(|script| script.path.clone())
+            .collect::<BTreeSet<_>>();
+        let mut cues = BTreeMap::new();
+        for script in paths {
+            let path = script.path;
+            if !self.sound_sources.insert(path.clone()) {
+                continue;
+            }
+            let bytes = self.read(&path, manifest)?;
+            total += bytes.len();
+            if total > 32 * 1024 * 1024 {
+                return Err("Sound scripts exceed 32 MiB".into());
+            }
+            let text = std::str::from_utf8(&bytes).map_err(|e| format!("{path}: {e}"))?;
+            let custom_preload = match &mut self.input {
+                Input::Package(package) => {
+                    preloaded.contains(&path)
+                        && (!base_preloaded.contains(&path)
+                            || !package.matches_base(&path, &bytes)?)
+                }
+                Input::Mounted { .. } => false,
             };
-            let text = std::str::from_utf8(&bytes).map_err(|e| format!("{manifest}: {e}"))?;
-            let paths = sound::manifest_scripts(text).map_err(|e| format!("{manifest}: {e}"))?;
-            self.sound_sources.insert(manifest.into());
-            let preloaded = paths
-                .iter()
-                .filter(|script| script.preload)
-                .map(|script| script.path.clone())
-                .collect::<BTreeSet<_>>();
-            let mut cues = BTreeMap::new();
-            for script in paths {
-                let path = script.path;
-                if !self.sound_sources.insert(path.clone()) {
-                    continue;
+            for cue in sound::parse_script(text).map_err(|e| format!("{path}: {e}"))? {
+                if custom_preload {
+                    for wave in &cue.waves {
+                        self.enqueue_audio(wave, format!("preload file {path} → {}", cue.name))?;
+                    }
                 }
-                let bytes = self
-                    .read(&path, manifest, false)?
-                    .ok_or("Sound script was not read")?;
-                total += bytes.len();
-                if total > 32 * 1024 * 1024 {
-                    return Err("Sound scripts exceed 32 MiB".into());
+                let key = cue.name.to_ascii_lowercase();
+                if let std::collections::btree_map::Entry::Vacant(entry) = cues.entry(key.clone()) {
+                    entry.insert(Some(cue.waves));
+                } else {
+                    cues.insert(key, None);
                 }
-                let text = std::str::from_utf8(&bytes).map_err(|e| format!("{path}: {e}"))?;
-                let custom_preload = preloaded.contains(&path)
-                    && (!base_preloaded.contains(&path) || !self.matches_base(&path, &bytes)?);
-                for cue in sound::parse_script(text).map_err(|e| format!("{path}: {e}"))? {
-                    if custom_preload {
-                        for wave in &cue.waves {
-                            self.enqueue_audio(
-                                wave,
-                                format!("preload file {path} → {}", cue.name),
-                            )?;
-                        }
-                    }
-                    let key = cue.name.to_ascii_lowercase();
-                    if let std::collections::btree_map::Entry::Vacant(entry) =
-                        cues.entry(key.clone())
-                    {
-                        entry.insert(Some(cue.waves));
-                    } else {
-                        cues.insert(key, None);
-                    }
-                    if cues.len() > 32768 {
-                        return Err("Sound catalog exceeds 32768 cues".into());
-                    }
+                if cues.len() > 32768 {
+                    return Err("Sound catalog exceeds 32768 cues".into());
                 }
             }
-            self.cues = Some(cues);
+        }
+        Ok(cues)
+    }
+
+    fn sound_cue(&mut self, name: &str, from: &str) -> Result<(), String> {
+        if name.is_empty() {
+            return Ok(());
+        }
+        if self.cues.is_none() {
+            self.cues = Some(self.load_cues());
         }
         let waves = self
             .cues
             .as_ref()
+            .map(Result::as_ref)
+            .transpose()
+            .map_err(|error| format!("{from}: {error}"))?
             .and_then(|cues| cues.get(&name.to_ascii_lowercase()))
             .ok_or_else(|| format!("{from}: unresolved sound cue {name}"))?
             .as_ref()
@@ -264,44 +572,44 @@ impl Collection {
         Ok(())
     }
 
+    fn load_surfaces(&mut self) -> Result<Surfaces, String> {
+        let manifest = "scripts/surfaceproperties_manifest.txt";
+        let bytes = self.read(manifest, "map")?;
+        self.registry_sources.insert(manifest.into());
+        let text = std::str::from_utf8(&bytes).map_err(|e| format!("{manifest}: {e}"))?;
+        let paths = compiler::surface_property_definition_paths(text)?;
+        let mut surfaces = BTreeMap::<String, Vec<Node>>::new();
+        let mut total = bytes.len();
+        for path in paths {
+            let path = self.path(&path).map_err(|e| e.to_string())?;
+            let bytes = self.read(&path, manifest)?;
+            total += bytes.len();
+            if total > 8 * 1024 * 1024 {
+                return Err("Surface definitions exceed 8 MiB".into());
+            }
+            self.registry_sources.insert(path.clone());
+            let text = std::str::from_utf8(&bytes).map_err(|e| format!("{path}: {e}"))?;
+            let nodes =
+                keyvalues::parse_bounded(text, 2, 65536).map_err(|e| format!("{path}: {e}"))?;
+            for node in nodes {
+                let fields = node
+                    .children()
+                    .ok_or_else(|| format!("{path}: surface {} requires a block", node.key))?;
+                surfaces
+                    .entry(node.key.to_ascii_lowercase())
+                    .or_default()
+                    .extend_from_slice(fields);
+            }
+            if surfaces.len() > 4096 {
+                return Err("Surface definitions exceed 4096 names".into());
+            }
+        }
+        Ok(surfaces)
+    }
+
     fn surface_property(&mut self, name: &str, from: &str) -> Result<(), String> {
         if self.surfaces.is_none() {
-            let manifest = "scripts/surfaceproperties_manifest.txt";
-            let bytes = self
-                .read(manifest, from, false)?
-                .ok_or("Surface manifest was not read")?;
-            self.registry_sources.insert(manifest.into());
-            let text = std::str::from_utf8(&bytes).map_err(|e| format!("{manifest}: {e}"))?;
-            let paths = compiler::surface_property_definition_paths(text)?;
-            let mut surfaces = BTreeMap::<String, Vec<Node>>::new();
-            let mut total = bytes.len();
-            for path in paths {
-                let path = asset_path(&path).map_err(|e| e.to_string())?;
-                let bytes = self
-                    .read(&path, manifest, false)?
-                    .ok_or("Surface definitions were not read")?;
-                total += bytes.len();
-                if total > 8 * 1024 * 1024 {
-                    return Err("Surface definitions exceed 8 MiB".into());
-                }
-                self.registry_sources.insert(path.clone());
-                let text = std::str::from_utf8(&bytes).map_err(|e| format!("{path}: {e}"))?;
-                let nodes =
-                    keyvalues::parse_bounded(text, 2, 65536).map_err(|e| format!("{path}: {e}"))?;
-                for node in nodes {
-                    let fields = node
-                        .children()
-                        .ok_or_else(|| format!("{path}: surface {} requires a block", node.key))?;
-                    surfaces
-                        .entry(node.key.to_ascii_lowercase())
-                        .or_default()
-                        .extend_from_slice(fields);
-                }
-                if surfaces.len() > 4096 {
-                    return Err("Surface definitions exceed 4096 names".into());
-                }
-            }
-            self.surfaces = Some(surfaces);
+            self.surfaces = Some(self.load_surfaces());
         }
         let mut pending = vec![name.to_ascii_lowercase()];
         while let Some(name) = pending.pop() {
@@ -311,6 +619,9 @@ impl Collection {
             let fields = self
                 .surfaces
                 .as_ref()
+                .map(Result::as_ref)
+                .transpose()
+                .map_err(|error| format!("{from}: {error}"))?
                 .and_then(|surfaces| surfaces.get(&name))
                 .ok_or_else(|| format!("{from}: undefined surface property {name}"))?
                 .clone();
@@ -442,9 +753,29 @@ impl Collection {
         if self.registry_sources.contains(path) || self.sound_sources.contains(path) {
             return Ok(());
         }
-        let bytes = self
-            .read(path, from, false)?
-            .ok_or("Required asset was not read")?;
+        if matches!(self.input, Input::Mounted { .. }) {
+            if path.ends_with(".vmt") {
+                let mut material = self.resolve_material(path, from)?;
+                let mut fields = material
+                    .params
+                    .into_iter()
+                    .map(|(key, value)| Node::string(key, value))
+                    .collect::<Vec<_>>();
+                fields.append(&mut material.blocks);
+                return self.material_nodes(&fields, path);
+            }
+            if matches!(
+                path.rsplit_once('.').map(|(_, ext)| ext),
+                Some("vtf" | "vvd" | "wav" | "mp3" | "raw" | "rad")
+            ) {
+                return if self.exists(path, from)? {
+                    Ok(())
+                } else {
+                    Err(format!("Missing dependency: {from} → {path}"))
+                };
+            }
+        }
+        let bytes = self.read(path, from)?;
         if path.ends_with(".vmt") {
             if bytes.len() > 1024 * 1024 {
                 return Err(format!("Material exceeds 1 MiB: {path}"));
@@ -453,12 +784,7 @@ impl Collection {
             let nodes = keyvalues::parse_lenient_bounded(text, 64, 4096)
                 .map_err(|error| format!("{path}: {error}"))?;
             self.material_nodes(&nodes, path)?;
-            Material::load_with_reader(path, &mut |include| {
-                self.read(include, path, false)
-                    .map_err(std::io::Error::other)
-            })
-            .map_err(|error| format!("{path}: {error}"))?
-            .ok_or_else(|| format!("Missing material: {path}"))?;
+            self.resolve_material(path, from)?;
         } else if path.ends_with(".mdl") {
             let (materials, directories) =
                 model::material_resources(&bytes).map_err(|error| format!("{path}: {error}"))?;
@@ -473,7 +799,7 @@ impl Collection {
             }
             for suffix in LEGACY_VTX.into_iter().chain([".phy"]) {
                 let companion = format!("{stem}{suffix}");
-                if self.read(&companion, path, true)?.is_some() {
+                if self.exists(&companion, path)? {
                     self.enqueue(companion, path)?;
                 }
             }
@@ -481,7 +807,7 @@ impl Collection {
                 let mut winner = None;
                 for name in model::material_candidates(&material, &directories) {
                     let candidate = vmt::material_path(&name);
-                    if self.read(&candidate, path, true)?.is_some() {
+                    if self.exists(&candidate, path)? {
                         winner = Some(candidate);
                         break;
                     }
@@ -498,9 +824,7 @@ impl Collection {
                 .find_map(|suffix| path.strip_suffix(suffix))
                 .ok_or_else(|| format!("Unsupported model companion: {path}"))?;
             let model_path = format!("{stem}.mdl");
-            let mdl = self
-                .read(&model_path, path, false)?
-                .ok_or("Companion model was not read")?;
+            let mdl = self.read(&model_path, path)?;
             let header = source_formats::mdl::ModelHeader::parse(&mdl)
                 .map_err(|e| format!("{path}: {e}"))?;
             if path.ends_with(".phy") {
@@ -516,9 +840,7 @@ impl Collection {
             .map_err(|e| format!("Unsupported model dependencies in {path}: {e}"))?;
             self.enqueue(model_path, path)?;
         } else if path.ends_with(".pcf") || path.ends_with(".vcd") || path.ends_with(".res") {
-            return Err(format!(
-                "Portable dependency discovery is unavailable for {path}; no complete package was produced"
-            ));
+            return Err(format!("Cannot resolve dependencies of {path} from {from}"));
         } else if self.emission.as_deref() != Some(path)
             && (path.ends_with(".vbsp") || path.starts_with("scripts/") && path.ends_with(".txt"))
         {
@@ -528,6 +850,16 @@ impl Collection {
             self.script_nodes(&nodes, path)?;
         }
         Ok(())
+    }
+
+    fn resolve_material(&mut self, path: &str, from: &str) -> Result<Material, String> {
+        Material::load_with_reader(path, &mut |include| {
+            self.read(include, if include == path { from } else { path })
+                .map(Some)
+                .map_err(std::io::Error::other)
+        })
+        .map_err(|error| format!("{path}: {error}"))?
+        .ok_or_else(|| format!("Missing material: {path}"))
     }
 
     fn script_nodes(&mut self, fields: &[Node], from: &str) -> Result<(), String> {
@@ -631,14 +963,7 @@ pub(super) fn collect(
             assets.insert(name, entry.data);
         }
     }
-    let emission = compiler::material_emission_file_field(&vmf.world.properties)?
-        .filter(|path| !path.trim().is_empty())
-        .map(|path| {
-            compiler::validate_material_emission_file(path)?;
-            asset_path(path.trim()).map_err(|e| e.to_string())
-        })
-        .transpose()?;
-    let mut c = Collection {
+    let mut package = Package {
         game: game.clone(),
         base: base.clone(),
         roots: Arc::new(roots),
@@ -652,22 +977,13 @@ pub(super) fn collect(
         }),
         assets,
         base_paths: BTreeSet::new(),
-        visited: BTreeSet::new(),
-        queued: BTreeSet::new(),
-        pending: VecDeque::new(),
         read_bytes: 0,
-        emission: emission.clone(),
-        surfaces: None,
-        surface_uses: BTreeSet::new(),
-        registry_sources: BTreeSet::new(),
-        cues: None,
-        sound_sources: BTreeSet::new(),
     };
+    let imported = package.assets.keys().cloned().collect::<Vec<_>>();
+    let mut c = Collection::new(Input::Package(&mut package));
     c.surface_property("default", "map surface defaults")?;
-    if let Some(path) = emission {
-        c.enqueue(path, "world emission file")?;
-    }
-    for path in c.assets.keys().cloned().collect::<Vec<_>>() {
+    c.world(vmf)?;
+    for path in imported {
         c.enqueue(path, "imported package")?;
     }
     for solid in vmf.solids() {
@@ -678,139 +994,21 @@ pub(super) fn collect(
             )?;
         }
     }
-    if let Some(sky) = vmf
-        .world
-        .properties
-        .get("skyname")
-        .filter(|value| !value.is_empty())
-    {
-        for suffix in compiler::sky_assets::SUFFIXES {
-            c.enqueue(
-                vmt::material_path(&format!("skybox/{sky}{suffix}")),
-                "world skyname",
-            )?;
-        }
-    }
-    if let Some(detail) = vmf
-        .world
-        .properties
-        .get("detailvbsp")
-        .filter(|value| !value.is_empty())
-    {
-        c.enqueue(detail.into(), "world detailvbsp")?;
-    }
-    if let Some(detail) = vmf
-        .world
-        .properties
-        .get("detailmaterial")
-        .filter(|value| !value.is_empty())
-    {
-        c.enqueue(vmt::material_path(detail), "world detailmaterial")?;
-    }
     for entity in &vmf.entities {
-        let class = entity
-            .properties
-            .get("classname")
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let class = class.as_str();
-        if class == "func_instance" {
-            return Err(format!(
-                "Entity {}: portable sharing of external VMF instances is not yet supported",
-                entity.id
-            ));
-        }
-        if matches!(class, "move_rope" | "keyframe_rope") {
-            c.enqueue(
-                vmt::material_path(&render::ropes::material_name(entity)?),
-                format!("entity {} rope material", entity.id),
-            )?;
-        }
-        let water_transition = map_core::overlay::water::is_transition(entity);
-        if water_transition && map_core::overlay::water::has_transition_data(entity) {
-            for projection in map_core::overlay::water::parse(entity)
-                .map_err(|error| format!("Entity {} water transition: {error}", entity.id))?
-            {
-                c.enqueue(
-                    vmt::material_path(&projection.options.material),
-                    format!("entity {} water transition material", entity.id),
-                )?;
-            }
-        }
-        let definition = catalog.class(class);
-        if definition.is_none() && !compiler::decals::is_class(class) && !water_transition {
-            return Err(format!(
-                "Entity {} class {class}: load its entity definitions before collecting portable dependencies",
-                entity.id
-            ));
-        }
-        for (key, value) in entity.properties.iter() {
-            if value.is_empty() {
-                continue;
-            }
-            let kind = definition
-                .and_then(|definition| definition.property(key))
-                .map(|property| property.kind.as_str());
-            let from = format!("entity {} {key}", entity.id);
-            if key.eq_ignore_ascii_case("vscripts") {
-                return Err(format!(
-                    "{from}: dynamic script dependencies are unsupported"
-                ));
-            }
-            if matches!(class, "color_correction" | "color_correction_volume")
-                && key.eq_ignore_ascii_case("filename")
-            {
-                c.enqueue(asset_relative(value).map_err(|e| e.to_string())?, from)?;
-            } else if class.starts_with("env_soundscape") && key.eq_ignore_ascii_case("soundscape")
-                || class == "info_particle_system" && key.eq_ignore_ascii_case("effect_name")
-            {
-                return Err(format!("{from}: unresolved named resource {value}"));
-            } else if (key.eq_ignore_ascii_case("model")
-                || matches!(kind, Some("studio" | "sprite")))
-                && !value.starts_with('*')
-            {
-                if value.to_ascii_lowercase().ends_with(".mdl") {
-                    c.enqueue(asset_relative(value).map_err(|e| e.to_string())?, from)?;
-                } else {
-                    c.enqueue(crate::sprite_resource::material_path(value)?, from)?;
-                }
-            } else if matches!(kind, Some("material" | "decal"))
-                || (class == "info_overlay" || water_transition)
-                    && key.eq_ignore_ascii_case("material")
-                || compiler::decals::is_class(class)
-                    && key.eq_ignore_ascii_case(compiler::decals::TEXTURE_KEY)
-            {
-                c.enqueue(vmt::material_path(value), from)?;
-            } else if matches!(kind, Some("sound")) {
-                if value.to_ascii_lowercase().ends_with(".wav")
-                    || value.to_ascii_lowercase().ends_with(".mp3")
-                {
-                    c.enqueue_audio(value, from)?;
-                } else {
-                    c.sound_cue(value, &from)?;
-                }
-            } else if matches!(kind, Some("particlesystem" | "soundscape")) {
-                return Err(format!("{from}: unresolved named resource {value}"));
-            }
-        }
+        c.entity(entity, catalog, false)?;
     }
-    while let Some((path, from)) = c.pending.pop_front() {
-        if !c.visited.insert(path.clone()) {
-            continue;
-        }
-        if c.visited.len() > PakLimits::default().max_entries {
-            return Err("Portable dependency count exceeds 4096".into());
-        }
-        c.process(&path, &from)?;
+    while let Some(result) = c.next() {
+        result?;
     }
+    drop(c);
     let archive = PakArchive {
-        entries: c
+        entries: package
             .assets
             .into_iter()
             .map(|(name, data)| PakEntry { name, data })
             .collect(),
     };
-    let base_paths = required_base(&c.base_paths).cloned().collect();
+    let base_paths = required_base(&package.base_paths).cloned().collect();
     let assets = match &vmf.assets {
         Some(previous) if previous.same_content(&archive, &base_paths) => previous.clone(),
         Some(previous) if previous.same_assets(&archive) => Arc::new(
@@ -820,9 +1018,9 @@ pub(super) fn collect(
         ),
         _ => Arc::new(MapAssets::new(archive, base_paths).map_err(|error| error.to_string())?),
     };
-    let games = [c.roots, c.game, c.base];
+    let games = [package.roots, package.game, package.base];
     let mut guards = Vec::new();
-    for (capture, game) in c.captures.into_iter().zip(games) {
+    for (capture, game) in package.captures.into_iter().zip(games) {
         guards.push((
             game.clone(),
             capture

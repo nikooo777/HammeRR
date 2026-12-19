@@ -33,6 +33,7 @@ fn title(code: &str) -> &str {
         "missing_model" => "Model not found",
         "static_prop_unchecked" => "Check static prop",
         "missing_material" => "Material not found",
+        "asset_dependency" => "Check asset dependency",
         "invalid_connection" => "Invalid connection",
         "connection" => "Check entity connection",
         "missing_reference" => "Referenced entity not found",

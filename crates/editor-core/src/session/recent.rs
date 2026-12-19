@@ -279,22 +279,32 @@ impl Session {
         self.log(Actor::System, error);
     }
 
-    pub(crate) fn remember_recent_map(&mut self, path: &Path) {
-        self.remember_map(path, true, true);
+    pub(crate) fn remember_recent_map(&mut self) {
+        self.remember_map(true, true);
     }
 
-    pub(super) fn remember_saved_map(&mut self, path: &Path) {
-        self.remember_map(path, true, false);
+    pub(super) fn remember_saved_map(&mut self) {
+        self.remember_map(true, false);
     }
 
-    fn remember_map(&mut self, path: &Path, reorder: bool, preserve_incompatible: bool) {
+    fn remember_map(&mut self, reorder: bool, preserve_incompatible: bool) {
         if self.recent_maps.authority().blocked() {
             return;
         }
-        let (path, reopen_path) = match recent_maps::source_paths(path) {
+        let Some(claim) = &self.file_claims.source else {
+            self.recent_map_error(
+                "Recent maps has no retained source. Reopen the map or use Save as…".into(),
+            );
+            return;
+        };
+        let source = claim.destination();
+        let (path, reopen_path) = match recent_maps::bound_source_paths(&source) {
             Ok(paths) => paths,
             Err(error) => {
-                self.recent_map_error(error);
+                self.recent_map_error(format!(
+                    "Recent maps could not verify {}. {error}. Reopen the map or use Save as…",
+                    source.authored_path().display()
+                ));
                 return;
             }
         };
@@ -315,19 +325,16 @@ impl Session {
     }
 
     pub(super) fn remember_current_map_context(&mut self) {
-        if let Some(path) = self.path.clone() {
-            self.remember_map(&path, false, false);
+        if self.path.is_some() {
+            self.remember_map(false, false);
         }
     }
 
-    pub(super) fn restore_recent_map_context(&mut self, path: &Path, remember: bool) {
+    pub(super) fn restore_recent_map_context(&mut self, physical_path: &Path, remember: bool) {
         if self.compiling() || self.closing {
             return;
         }
-        let Ok(path) = recent_maps::absolute_path(path) else {
-            return;
-        };
-        let Some(entry) = self.recent_maps.authority().entry(&path) else {
+        let Some(entry) = self.recent_maps.authority().entry(physical_path) else {
             return;
         };
         if entry.content.is_some() {
@@ -344,7 +351,7 @@ impl Session {
             return;
         }
         if let Err(error) =
-            self.update_build_settings_inner(Actor::System, entry.build_settings.update(), remember)
+            self.update_build_settings_inner(Actor::System, entry.build_settings.update(), false)
         {
             let error = format!("Recent map build settings could not restore: {error}");
             if remember {
@@ -382,11 +389,7 @@ impl Session {
         discard_changes: bool,
         full_context: bool,
     ) -> Result<(), String> {
-        self.ensure_discardable(discard_changes)?;
         if !full_context {
-            if !discard_changes && self.document_close_review().requires_discard() {
-                return Err("Apply or cancel pending drafts before opening a recent map, or explicitly discard the reviewed changes".into());
-            }
             return Ok(());
         }
         if self.content_profile_worker_busy() {
@@ -444,7 +447,7 @@ impl Session {
         review: &BufferReplacementReview,
         expected_serial: Option<u64>,
     ) -> Result<Request, String> {
-        self.ensure_buffer_replacement_review(review)?;
+        self.ensure_discardable(discard_changes, Some(review))?;
         let (entry, snapshot) = self.recent_maps.authority().find(path, expected_serial)?;
         self.ensure_recent_map_open_available(discard_changes, entry.content.is_some())?;
         let destination = entry_destination(&entry)?;
@@ -536,7 +539,7 @@ impl Session {
                 discard_changes,
                 review,
             } => {
-                self.ensure_buffer_replacement_review(review)?;
+                self.ensure_discardable(*discard_changes, Some(review))?;
                 if request.intent != self.content_profile_intent() {
                     return Err("Content configuration changed while preparing the recent map; review Open again".into());
                 }
@@ -605,7 +608,7 @@ impl Session {
                     self.file_claims.source = Some(claim);
                     Ok(())
                 })?;
-                self.remember_recent_map(&path);
+                self.remember_recent_map();
                 self.log(actor, &message);
                 Ok(json!({
                     "message":message,"path":path,"context_restored":full_context,

@@ -21,10 +21,10 @@ pub(in crate::mcp) struct StatisticsArgs {
 pub struct OpenMapArgs {
     /// Absolute path of a .vmf file.
     pub path: String,
-    /// Open even if the current map has unsaved changes, losing them.
+    /// Discard the current map's unsaved edits and pending drafts.
     #[serde(default)]
     pub discard_changes: bool,
-    /// Exact replacement_review from get_map_info; rejects edits, saves or partition-preview changes since review.
+    /// Exact replacement_review from get_map_info. Rejects edits, saves, content changes and draft changes since review.
     pub expected_review: Option<String>,
 }
 
@@ -316,13 +316,13 @@ pub struct RecoveryIdArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RestoreRecoveryArgs {
     pub id: String,
-    /// Explicitly discard unsaved edits in the current map.
+    /// Discard the current map's unsaved edits and pending drafts.
     #[serde(default)]
     pub discard_changes: bool,
     /// Optional stale-map guard; supply both generation and revision from get_recovery.status.
     pub generation: Option<u64>,
     pub revision: Option<u64>,
-    /// Exact replacement_review from get_map_info; also checks saves and partition-preview changes.
+    /// Exact replacement_review from get_map_info. Also checks saves, content changes and draft changes.
     pub expected_review: Option<String>,
 }
 

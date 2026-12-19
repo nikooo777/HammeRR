@@ -1,5 +1,6 @@
 use super::*;
 use editor_core::runtime::{DocumentAccess, DocumentContinuation};
+use editor_core::session::BufferReplacementReview;
 
 pub(super) fn file_access(ui: &SharedUi) -> DocumentAccess {
     ui.borrow().document_access()
@@ -114,34 +115,28 @@ fn complete_file_action(
 pub(super) fn confirm_discard(
     app: &AppWindow,
     ui: &SharedUi,
-    then: impl FnOnce(DocumentContinuation, editor_core::session::BufferReplacementReview) + 'static,
+    then: impl FnOnce(DocumentContinuation, bool, BufferReplacementReview) + 'static,
 ) {
     let access = file_access(ui);
-    let observation = access.with_session(|session| {
-        Ok((
-            session.document().is_dirty() || session.partition_preview_token().is_some(),
-            session.buffer_replacement_review(),
-        ))
-    });
-    let (dirty, review) = match observation {
-        Ok(observation) => observation,
+    let review = match access.with_session(|session| Ok(session.buffer_replacement_review())) {
+        Ok(review) => review,
         Err(error) => {
             app.set_message(error.into());
             return;
         }
     };
     let continuation = access.downgrade();
-    if !dirty {
-        then(continuation, review);
+    if !review.requires_discard() {
+        then(continuation, false, review);
         return;
     }
     let dialog = rfd::AsyncMessageDialog::new()
-        .set_title("Unsaved changes")
-        .set_description("The map has unsaved changes. Discard them?")
+        .set_title("Unsaved changes and drafts")
+        .set_description("Discard unsaved map changes and pending drafts?")
         .set_buttons(rfd::MessageButtons::YesNoCancel);
     slint::spawn_local(async move {
         if dialog.show().await == rfd::MessageDialogResult::Yes {
-            then(continuation, review);
+            then(continuation, true, review);
         }
     })
     .expect("event loop is running");
@@ -150,11 +145,11 @@ pub(super) fn confirm_discard(
 pub(super) fn new_map(app: &AppWindow, ui: &SharedUi) {
     let weak = app.as_weak();
     let owner = Rc::downgrade(ui);
-    confirm_discard(app, ui, move |continuation, review| {
+    confirm_discard(app, ui, move |continuation, discard_changes, review| {
         let Some(_ui) = owner.upgrade() else { return };
         complete_file_action(&weak, &continuation, |session| {
             session
-                .new_map_reviewed(Actor::User, true, &review)
+                .new_map_reviewed(Actor::User, discard_changes, &review)
                 .map(|()| "New map".into())
         });
     });
@@ -190,12 +185,16 @@ pub(super) fn open_dialog(app: &AppWindow, ui: &SharedUi) {
         };
         let path = file.path().to_owned();
         let owner = Rc::downgrade(&ui);
-        confirm_discard(&window, &ui, move |continuation, review| {
-            let Some(_ui) = owner.upgrade() else { return };
-            complete_file_action(&app, &continuation, |session| {
-                session.open_reviewed(Actor::User, &path, true, &review)
-            });
-        });
+        confirm_discard(
+            &window,
+            &ui,
+            move |continuation, discard_changes, review| {
+                let Some(_ui) = owner.upgrade() else { return };
+                complete_file_action(&app, &continuation, |session| {
+                    session.open_reviewed(Actor::User, &path, discard_changes, &review)
+                });
+            },
+        );
     })
     .expect("event loop is running");
 }

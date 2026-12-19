@@ -11,7 +11,7 @@ pub struct OpenRecentMapArgs {
     pub path: String,
     /// Shared list serial from get_recent_maps.
     pub serial: u64,
-    /// Explicitly discard the reviewed current map's unsaved changes.
+    /// Discard the current map's unsaved edits and pending drafts.
     #[serde(default)]
     pub discard_changes: bool,
     /// Exact replacement_review from get_map_info; rejects changed buffers.

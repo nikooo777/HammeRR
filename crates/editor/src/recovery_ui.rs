@@ -36,13 +36,12 @@ pub fn refresh(window: &RecoveryWindow, session: &Session) {
     let (settings, status) = session.recovery_status_snapshot();
     window.set_busy(session.recovery_busy());
     window.set_available(status["available"].as_bool().unwrap_or(false));
-    window.set_dirty_map(
-        session.document().is_dirty() || session.partition_preview_token().is_some(),
-    );
-    let review = session.buffer_replacement_review().token();
-    if window.get_map_review() != review {
+    let review = session.buffer_replacement_review();
+    window.set_dirty_map(review.requires_discard());
+    let token = review.token();
+    if window.get_map_review() != token {
         window.set_discard_changes(false);
-        window.set_map_review(review.into());
+        window.set_map_review(token.into());
     }
     if !window.get_settings_dirty() {
         window.set_autosave_enabled(settings.settings.enabled);

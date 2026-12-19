@@ -155,7 +155,8 @@ Notes use checked, segmented VMF world properties. Old HammeRR root-block notes 
 1. Open **Recovery…**.
 2. Configure the available recovery settings, then click **Apply settings**.
 3. Use **Save snapshot now** for an explicit copy.
-4. Select a retained snapshot and click **Open recovered copy** to inspect it.
+4. Select a snapshot. Apply or cancel pending drafts first. To discard them, select **Discard unsaved edits and drafts to open this copy**.
+5. Click **Open recovered copy**.
 
 Use **Reload settings** after another editor changes recovery storage settings.
 

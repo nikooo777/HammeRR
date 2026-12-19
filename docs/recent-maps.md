@@ -34,14 +34,17 @@ A destination already listed under another path requires resolving that duplicat
 - **Close** closes the dialog and cancels its pending work.
 
 These actions do not delete map files. Successful Open/Save moves the path to the front.
-Changes to current content, definitions, game paths and build settings update the current map's context.
+**Open…** keeps your current settings and preserves the map's saved full context.
+Use **Recent maps…** to restore that context. Saving the map or changing its
+content, definitions, game paths or build settings updates the saved context.
 
 ## Limits
 
 - The list holds twenty maps. Missing maps remain listed until relocated or removed.
 - Full context restoration requires an installed CS:S client. Wait for builds, managed games and content workers before restoring it.
 - Old entries without content metadata keep current mounts and FGD. They restore compatible build settings only while no build is active.
-- A missing or retargeted alias needs **Locate moved map…** or an explicit **Open…**.
+- If a symbolic link changes while a map is open, the editor stops updating its entry. Reopen the intended file or use **Save as…**.
+- A missing file needs **Locate moved map…** or an explicit **Open…**.
 - A storage conflict requires **Reload saved list** before another change.
 - A map can save successfully even when updating its recent-list entry fails.
 

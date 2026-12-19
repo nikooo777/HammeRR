@@ -863,7 +863,9 @@ See [authored lighting preview](lighting-preview.md) for supported sources, rece
 - MCP-created and restored maps stay hidden. `show_document` selects a persistent tab explicitly. Set `focus:false` for **Select silently** in an already visible workspace window; it does not request desktop focus. Finish pointer gestures, text composition and menus before switching.
 - Result metadata identifies the routed document.
 
-For replacement, use the current `replacement_review` from `get_map_info`.
+Before New, Open, Recent maps or recovery, check `get_map_info.document_close.discard_required`.
+Pending drafts can require confirmation even on a saved map.
+Pass the current `replacement_review` as `expected_review`.
 Set `discard_changes:true` only when you intend to discard that reviewed state.
 Changed state requires a new review.
 
@@ -927,6 +929,7 @@ this does not prove that the remote client read the response.
 
 `get_recent_maps` reports a shared `serial`, saved source paths, availability
 errors and each entry's `content` and `context_mode`.
+`open_map` preserves a saved full context. Use `open_recent_map` to apply it.
 `open_recent_map` needs the exact listed `path` and `serial`. Pass
 `expected_review` from `get_map_info.replacement_review` to guard the current
 buffer; `discard_changes:true` authorizes discarding only that reviewed state.

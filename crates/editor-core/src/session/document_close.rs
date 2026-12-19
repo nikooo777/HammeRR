@@ -20,9 +20,10 @@ pub struct DocumentCloseReview {
 }
 
 impl DocumentCloseReview {
-    pub(super) fn replacement_drafts(&self) -> BTreeMap<&'static str, Value> {
-        self.drafts.clone()
+    pub(super) fn into_replacement_drafts(self) -> BTreeMap<&'static str, Value> {
+        self.drafts
     }
+
     pub(super) fn first_draft_except(&self, kind: &str) -> Option<&'static str> {
         self.first_draft_outside(&[kind])
     }

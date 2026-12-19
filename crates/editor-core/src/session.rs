@@ -1643,15 +1643,23 @@ impl Session {
         Ok(())
     }
 
-    fn ensure_discardable(&self, discard_changes: bool) -> Result<(), String> {
+    fn ensure_discardable(
+        &self,
+        discard_changes: bool,
+        review: Option<&BufferReplacementReview>,
+    ) -> Result<(), String> {
         self.ensure_not_closing()?;
-        if !discard_changes {
-            self.ensure_partitions_resolved()?;
-            self.ensure_bulk_entities_resolved()?;
+        if let Some(review) = review {
+            self.ensure_buffer_replacement_review(review)?;
         }
-        if self.document.is_dirty() && !discard_changes {
+        if !discard_changes
+            && review.map_or_else(
+                || self.document_close_review().requires_discard(),
+                BufferReplacementReview::requires_discard,
+            )
+        {
             return Err(format!(
-                "{} has unsaved changes; save first or pass discard_changes",
+                "{} has unsaved changes or pending drafts. Save, apply or cancel them first, or pass discard_changes to discard them",
                 self.title()
             ));
         }
@@ -1780,18 +1788,15 @@ impl Session {
         path: &Path,
         discard_changes: bool,
         remember: bool,
-        expected_physical: Option<&Path>,
+        review: Option<&BufferReplacementReview>,
     ) -> Result<String, String> {
-        self.ensure_discardable(discard_changes)?;
+        self.ensure_discardable(discard_changes, review)?;
         let start = Instant::now();
         let destination = source_formats::file_publication::BoundDestination::capture(
             path,
             source_formats::file_publication::Policy::FollowSource,
         )
         .map_err(|error| format!("{}: {error}", path.display()))?;
-        if expected_physical.is_some_and(|expected| destination.physical_path() != expected) {
-            return Err("Recent map alias changed its destination; open the intended map explicitly before remembering it again".into());
-        }
         let claim = self.file_claims.source(destination.clone())?;
         let prepared = recent::PreparedMap::load(destination, &compiler::Control::default())?;
         let message = format!(
@@ -1803,17 +1808,26 @@ impl Session {
         );
         self.replace_document(prepared.document, Some(path.to_owned()), prepared.camera)?;
         self.update_recovery_path(prepared.recovery);
+        self.restore_recent_map_context(claim.destination().physical_path(), remember);
         self.file_claims.source = Some(claim);
-        self.restore_recent_map_context(path, remember);
         if remember {
-            self.remember_recent_map(path);
+            self.remember_recent_map();
         }
         self.log(actor, &message);
         Ok(message)
     }
 
     pub fn new_map(&mut self, actor: Actor, discard_changes: bool) -> Result<(), String> {
-        self.ensure_discardable(discard_changes)?;
+        self.new_map_inner(actor, discard_changes, None)
+    }
+
+    fn new_map_inner(
+        &mut self,
+        actor: Actor,
+        discard_changes: bool,
+        review: Option<&BufferReplacementReview>,
+    ) -> Result<(), String> {
+        self.ensure_discardable(discard_changes, review)?;
         self.replace_document(
             Document::empty(),
             None,
@@ -1897,7 +1911,7 @@ impl Session {
         self.history_save_serial += 1;
         self.path = Some(path.clone());
         self.update_recovery_path(recovery_path);
-        self.remember_saved_map(&path);
+        self.remember_saved_map();
         self.changed();
         self.log(
             actor,

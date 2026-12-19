@@ -288,7 +288,6 @@ impl Workspace {
             document: Some(document),
             selector,
             open_message: None,
-            remember: None,
         })
     }
 
@@ -483,7 +482,6 @@ pub struct PreparedDocument {
     document: Option<DocumentHandle>,
     selector: String,
     open_message: Option<String>,
-    remember: Option<PathBuf>,
 }
 
 impl PreparedDocument {
@@ -505,7 +503,6 @@ impl PreparedDocument {
     pub(super) fn open(&mut self, actor: Actor, path: &Path) -> Result<(), String> {
         let message = lock(self.document().session()).open_workspace_candidate(actor, path)?;
         self.open_message = Some(message);
-        self.remember = Some(path.to_owned());
         Ok(())
     }
 
@@ -542,8 +539,8 @@ impl PreparedDocument {
             state.documents.push(entry.clone());
         }
         self.document = None;
-        if let Some(path) = &self.remember {
-            lock(document.session()).remember_recent_map(path);
+        if self.open_message.is_some() {
+            lock(document.session()).remember_recent_map();
         }
         self.membership.release();
         Ok(entry)

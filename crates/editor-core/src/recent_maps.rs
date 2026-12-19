@@ -56,19 +56,8 @@ impl Entry {
     }
 
     fn content_differs(&self, other: &Self) -> bool {
-        if self.game_directory != other.game_directory {
-            return true;
-        }
-        match (&self.content, &other.content) {
-            (Some(saved), Some(current)) => {
-                saved.gameinfo != current.gameinfo
-                    || saved.fgd != current.fgd
-                    || saved.engine_root != current.engine_root
-                    || saved.steam_root != current.steam_root
-            }
-            (Some(_), None) => true,
-            _ => false,
-        }
+        self.game_directory != other.game_directory
+            || (self.content.is_some() && self.content != other.content)
     }
 }
 
@@ -112,13 +101,7 @@ pub fn absolute_path(path: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-pub(crate) fn source_paths(path: &Path) -> Result<(PathBuf, Option<PathBuf>), String> {
-    let destination = BoundDestination::capture(path, Policy::FollowSource)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    bound_source_paths(&destination)
-}
-
-fn bound_source_paths(
+pub(crate) fn bound_source_paths(
     destination: &BoundDestination,
 ) -> Result<(PathBuf, Option<PathBuf>), String> {
     destination.verify().map_err(|error| error.to_string())?;

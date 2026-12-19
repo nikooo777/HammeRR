@@ -96,7 +96,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Open a retained recovery snapshot as a dirty, unnamed copy. It leaves the source file untouched and clears selection/history/previews like opening a map. Save with an explicit path to keep the recovered copy. Refuses to replace unsaved edits unless discard_changes is explicitly true. Invalid snapshots leave the current map unchanged."
+        description = "Open a retained recovery snapshot as a dirty, unnamed copy. It leaves the source file untouched and clears selection/history/previews like opening a map. Save with an explicit path to keep the recovered copy. Unsaved edits or pending drafts require discard_changes=true. Invalid snapshots leave the current map unchanged."
     )]
     pub(in crate::mcp) fn restore_recovery_snapshot(
         &self,

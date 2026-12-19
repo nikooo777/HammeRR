@@ -163,7 +163,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Open a .vmf map file in the editor. Optional expected_review is the opaque replacement_review from get_map_info; a stale review rejects without replacing the map. discard_changes remains required for unsaved edits."
+        description = "Open a .vmf map file in the editor. Optional expected_review is the opaque replacement_review from get_map_info. A stale review rejects without replacing the map. Unsaved edits or pending drafts require discard_changes=true."
     )]
     pub(in crate::mcp) fn open_map(&self, Parameters(args): Parameters<OpenMapArgs>) -> ToolResult {
         run(|| {
@@ -319,7 +319,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Start a new empty map. Optional expected_review is the opaque replacement_review from get_map_info; a stale review rejects without replacing the map. discard_changes remains required for unsaved edits."
+        description = "Start a new empty map. Optional expected_review is the opaque replacement_review from get_map_info. A stale review rejects without replacing the map. Unsaved edits or pending drafts require discard_changes=true."
     )]
     pub(in crate::mcp) fn new_map(&self, Parameters(args): Parameters<NewMapArgs>) -> ToolResult {
         run(|| {

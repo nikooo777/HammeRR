@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use source_formats::keyvalues::WriteOptions;
 use source_formats::vmf::Vmf;
 
-use super::{Actor, Document, Session, Snapshot};
+use super::{Actor, BufferReplacementReview, Document, Session, Snapshot};
 use crate::recovery::{
     Authority, Entry, Kind, Listing, Settings, SettingsSnapshot, SettingsUpdate, Store,
 };
@@ -690,7 +690,18 @@ impl Session {
         discard_changes: bool,
         expected: Option<(u64, u64)>,
     ) -> Result<(), String> {
-        self.ensure_not_closing()?;
+        self.restore_recovery_snapshot_inner(actor, id, discard_changes, expected, None)
+    }
+
+    pub(super) fn restore_recovery_snapshot_inner(
+        &mut self,
+        actor: Actor,
+        id: &str,
+        discard_changes: bool,
+        expected: Option<(u64, u64)>,
+        review: Option<&BufferReplacementReview>,
+    ) -> Result<(), String> {
+        self.ensure_discardable(discard_changes, review)?;
         if expected.is_some_and(|(generation, revision)| {
             generation != self.document_generation || revision != self.document.revision()
         }) {
@@ -698,7 +709,6 @@ impl Session {
                 "Map changed since recovery was inspected; refresh before replacing it".into(),
             );
         }
-        self.ensure_discardable(discard_changes)?;
         let (entry, text) = self
             .recovery
             .store

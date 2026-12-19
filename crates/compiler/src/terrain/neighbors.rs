@@ -1,8 +1,8 @@
 use map_core::displacement::neighbors::{self, Span, SurfaceGrid};
 
 use super::{NeighborStats, Terrain};
-use crate::emit::stored_vertex;
 use crate::{Control, Diagnostic, Report};
+use map_core::displacement::native::stored_base_corners;
 
 const MAX_WORK: usize = 2_000_000;
 
@@ -26,25 +26,15 @@ pub(super) fn connect(
     let mut positions = Vec::with_capacity(terrains.len());
     for terrain in terrains.iter() {
         consume(&mut work, terrain.triangles.len(), control)?;
-        positions.push(
-            terrain
-                .native_positions()?
-                .into_iter()
-                .map(|point| glam::DVec3::from_array(point.map(f64::from)))
-                .collect::<Vec<_>>(),
-        );
+        positions.push(terrain.stored_points()?);
     }
     let grids = terrains
         .iter()
         .zip(&positions)
-        .map(|(terrain, positions)| {
-            let size = terrain.mesh.size;
-            SurfaceGrid {
-                power: terrain.info.power as u32,
-                corners: [0, (size - 1) * size, size * size - 1, size - 1]
-                    .map(|index| stored_vertex(terrain.mesh.base_positions[index])),
-                positions,
-            }
+        .map(|(terrain, positions)| SurfaceGrid {
+            power: terrain.info.power as u32,
+            corners: stored_base_corners(&terrain.mesh),
+            positions,
         })
         .collect::<Vec<_>>();
     let (neighbors, connections) =

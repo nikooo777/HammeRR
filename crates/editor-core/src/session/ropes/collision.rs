@@ -1,5 +1,5 @@
 use compiler::asset_sources::{AssetSourceGuard, BuildMaterialSources};
-use compiler::{Control, Level, Report};
+use compiler::{Control, Report};
 use glam::DVec3;
 use map_core::rope_collision::{self, Brush, TerrainPatch, Triangle, World};
 use source_formats::bsp::contents;
@@ -113,20 +113,6 @@ impl Admission {
     }
 }
 
-fn preparation_error(report: &Report, error: String) -> String {
-    match report
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.level == Level::Error)
-    {
-        Some(diagnostic) => match &diagnostic.object {
-            Some(object) => format!("Rope collision {object}: {}", diagnostic.message),
-            None => format!("Rope collision: {}", diagnostic.message),
-        },
-        None => format!("Rope collision preparation: {error}"),
-    }
-}
-
 pub(in crate::session) fn prepare(
     vmf: &Vmf,
     game: &GameFs,
@@ -147,7 +133,7 @@ pub(in crate::session) fn prepare(
         &mut report,
         control,
     )
-    .map_err(|error| preparation_error(&report, error))?;
+    .map_err(|error| report.preparation_error("Rope collision", error))?;
     for material in prepared.map.materials.iter() {
         control.checkpoint()?;
         if !material.found || !material.unsupported_flags.is_empty() {
@@ -188,14 +174,7 @@ pub(in crate::session) fn prepare(
     let mut disabled_terrain_faces = 0;
     for terrain in &prepared.map.terrains {
         control.checkpoint()?;
-        let positions = map_core::displacement::native::positions(
-            terrain.base,
-            terrain.info,
-            terrain.vertices.clone(),
-        )?
-        .into_iter()
-        .map(|point| DVec3::from_array(point.map(f64::from)))
-        .collect::<Vec<_>>();
+        let positions = terrain.stored_points()?;
         let (mins, maxs) = positions
             .iter()
             .fold((DVec3::MAX, DVec3::MIN), |(mins, maxs), point| {

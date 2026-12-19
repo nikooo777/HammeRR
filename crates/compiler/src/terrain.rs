@@ -120,6 +120,14 @@ impl Geometry {
 }
 
 impl Terrain {
+    pub fn stored_points(&self) -> Result<Vec<DVec3>, String> {
+        Ok(self
+            .native_positions()?
+            .into_iter()
+            .map(|point| DVec3::from_array(point.map(f64::from)))
+            .collect())
+    }
+
     pub(crate) fn native_positions(&self) -> Result<Vec<[f32; 3]>, String> {
         map_core::displacement::native::positions(self.base, self.info, self.vertices.clone())
     }

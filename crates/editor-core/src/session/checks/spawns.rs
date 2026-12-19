@@ -24,7 +24,7 @@ const TEAMS: [(&str, &str); 2] = [
     ("info_player_counterterrorist", "Counter-Terrorist"),
 ];
 
-pub(super) const SCOPE: &str = "Spawn clearance checks visible 32 × 32 × 72 standing hulls at their authored origins against each other, blocking world/func_detail brushes and terrain sheets, and prop_static bounding boxes (solid 2). Contact within 0.01 units is allowed. Terrain cages, triggers, hints, origins and areaportals do not block. Other brush entities, VPhysics and runtime models, removed terrain triangles, compiler LOD snapping, runtime placement, ground support and player counts are unchecked.";
+pub(super) const SCOPE: &str = "Spawn clearance checks visible 32 × 32 × 72 standing hulls at their authored origins against each other, blocking world/func_detail brushes and terrain sheets after compiler LOD snapping, and prop_static bounding boxes (solid 2). Contact within 0.01 units is allowed. Terrain cages, triggers, hints, origins and areaportals do not block. Other brush entities, VPhysics and runtime models, removed terrain triangles, runtime placement, ground support and player counts are unchecked.";
 
 struct Spawn {
     location: Location,
@@ -210,7 +210,15 @@ pub(super) fn check(
         game,
         cache: BTreeMap::new(),
     };
-    let mut terrain_budget = terrain::Budget::default();
+    if let Err(error) = terrain::check(vmf, game, &mut spawns) {
+        report.add(
+            Severity::Warning,
+            "spawn_clearance_unchecked",
+            &Location::default(),
+            format!("Terrain spawn clearance is incomplete. {error}"),
+            None,
+        );
+    }
     for (index, solid) in vmf
         .world
         .solids
@@ -229,7 +237,6 @@ pub(super) fn check(
             &mut materials,
             &mut spawns,
             report,
-            &mut terrain_budget,
         );
     }
     for (index, entity) in vmf.entities.iter().enumerate().filter(|(_, e)| !e.hidden) {
@@ -260,7 +267,6 @@ pub(super) fn check(
                 &mut materials,
                 &mut spawns,
                 report,
-                &mut terrain_budget,
             );
         }
     }
@@ -346,10 +352,8 @@ fn inspect_brush(
     materials: &mut Materials<'_>,
     spawns: &mut [Spawn],
     report: &mut Report,
-    terrain_budget: &mut terrain::Budget,
 ) {
     if solid.sides.iter().any(|side| side.displacement.is_some()) {
-        terrain::inspect(solid, location, materials, spawns, report, terrain_budget);
         return;
     }
     let geometry = match checked_geometry(solid) {

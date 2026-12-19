@@ -302,6 +302,13 @@ pub struct PreparedWorld<'a> {
     pub terrain_surfaces: Vec<PreparedTerrain>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GeometryScope {
+    World,
+    Collision,
+    TerrainCollision,
+}
+
 impl<'a> Map<'a> {
     fn empty(fs: &'a GameFs, requirements: Requirements) -> Self {
         Self {
@@ -366,7 +373,7 @@ impl<'a> Map<'a> {
         report: &mut Report,
         control: &Control,
     ) -> Result<PreparedWorld<'a>, String> {
-        Self::prepare_geometry_controlled(vmf, fs, report, control, false, None)
+        Self::prepare_geometry_controlled(vmf, fs, report, control, GeometryScope::World, None)
     }
 
     pub fn prepare_sky_geometry_controlled(
@@ -376,7 +383,14 @@ impl<'a> Map<'a> {
         report: &mut Report,
         control: &Control,
     ) -> Result<PreparedWorld<'a>, String> {
-        Self::prepare_geometry_controlled(vmf, fs, report, control, false, Some(sources))
+        Self::prepare_geometry_controlled(
+            vmf,
+            fs,
+            report,
+            control,
+            GeometryScope::World,
+            Some(sources),
+        )
     }
 
     /// Converts static world/detail collision, including native terrain.
@@ -387,7 +401,30 @@ impl<'a> Map<'a> {
         report: &mut Report,
         control: &Control,
     ) -> Result<PreparedWorld<'a>, String> {
-        Self::prepare_geometry_controlled(vmf, fs, report, control, true, Some(sources))
+        Self::prepare_geometry_controlled(
+            vmf,
+            fs,
+            report,
+            control,
+            GeometryScope::Collision,
+            Some(sources),
+        )
+    }
+
+    pub fn prepare_terrain_collision_controlled(
+        vmf: &Vmf,
+        fs: &'a GameFs,
+        report: &mut Report,
+        control: &Control,
+    ) -> Result<PreparedWorld<'a>, String> {
+        Self::prepare_geometry_controlled(
+            vmf,
+            fs,
+            report,
+            control,
+            GeometryScope::TerrainCollision,
+            None,
+        )
     }
 
     fn prepare_geometry_controlled(
@@ -395,7 +432,7 @@ impl<'a> Map<'a> {
         fs: &'a GameFs,
         report: &mut Report,
         control: &Control,
-        collision: bool,
+        scope: GeometryScope,
         material_sources: Option<&crate::asset_sources::BuildMaterialSources>,
     ) -> Result<PreparedWorld<'a>, String> {
         control.checkpoint()?;
@@ -431,7 +468,11 @@ impl<'a> Map<'a> {
             );
         for (owner, solid, extra_contents) in sources.filter(|(_, solid, _)| !solid.hidden) {
             control.checkpoint()?;
-            if !collision && solid.sides.iter().any(|side| side.displacement.is_some()) {
+            let terrain = solid.sides.iter().any(|side| side.displacement.is_some());
+            if scope == GeometryScope::TerrainCollision && !terrain {
+                continue;
+            }
+            if scope == GeometryScope::World && terrain {
                 if let Some(geometry) = origins::checked_geometry(solid, report) {
                     terrain_bounds.add(owner, solid, &geometry, control)?;
                     displacements.push(UnsupportedBrush {
@@ -459,7 +500,7 @@ impl<'a> Map<'a> {
                 );
             }
         }
-        if collision {
+        if scope != GeometryScope::World {
             map.connect_terrain(report, control)?;
         } else {
             let prepared = terrain_bounds.finish(control)?;

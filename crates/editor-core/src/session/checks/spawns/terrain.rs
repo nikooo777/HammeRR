@@ -1,103 +1,96 @@
 use super::*;
-use map_core::displacement::DisplacementMesh;
-use map_core::surface::FaceId;
+use compiler::map::Map;
+use map_core::displacement::native;
 
 const MAX_WORK: usize = 1_000_000;
-const MAX_TRIANGLES: usize = source_formats::bsp::MAX_DISPLACEMENT_TRIANGLES;
-const GEOMETRY_TOLERANCE: f64 = 0.02;
 
-#[derive(Default)]
-pub(super) struct Budget {
-    work: usize,
-    triangles: usize,
-    exhausted: bool,
-}
-
-impl Budget {
-    fn consume(&mut self, amount: usize, report: &mut Report) -> bool {
-        if self.exhausted {
-            return false;
+pub(super) fn check(vmf: &Vmf, game: &GameFs, spawns: &mut [Spawn]) -> Result<(), String> {
+    let mut faces = 0;
+    for (solid, _) in native::visible_terrain_sources(vmf).filter(|(_, sewn)| *sewn) {
+        if solid.sides.len() > MAX_BRUSH_SIDES {
+            return Err(format!(
+                "Terrain brush {} exceeds {MAX_BRUSH_SIDES} sides.",
+                solid.id
+            ));
         }
-        self.work = self.work.saturating_add(amount);
-        if self.work > MAX_WORK || self.triangles > MAX_TRIANGLES {
-            self.exhausted = true;
-            report.add(Severity::Warning,"spawn_clearance_unchecked",&Location::default(),"Terrain spawn clearance exceeded its bounded work/triangle limit. Remaining terrain was not checked.",None);
-            return false;
-        }
-        true
+        faces += solid
+            .sides
+            .iter()
+            .filter(|side| side.displacement.is_some())
+            .count();
     }
-}
-
-fn unchecked(location: &Location, report: &mut Report, reason: impl std::fmt::Display) {
-    report.add(
-        Severity::Warning,
-        "spawn_clearance_unchecked",
-        location,
-        format!("Terrain near a spawn was excluded from clearance: {reason}."),
-        None,
-    );
-}
-
-pub(super) fn inspect(
-    solid: &Solid,
-    location: Location,
-    materials: &mut Materials<'_>,
-    spawns: &mut [Spawn],
-    report: &mut Report,
-    budget: &mut Budget,
-) {
-    if budget.exhausted {
-        return;
+    if faces == 0 {
+        return Ok(());
     }
-    let geometry = match checked_geometry(solid) {
-        Ok(geometry) => geometry,
-        Err(error) => {
-            unchecked(&location, report, error);
-            return;
-        }
+    if let Some(entity) = vmf.entities.iter().find(|entity| {
+        !entity.hidden
+            && entity.classname() == Some("func_detail")
+            && entity.properties.get_all("classname").count() != 1
+            && entity.solids.iter().any(|solid| {
+                !solid.hidden && solid.sides.iter().any(|side| side.displacement.is_some())
+            })
+    }) {
+        return Err(format!(
+            "Terrain entity {} has ambiguous classnames.",
+            entity.id
+        ));
+    }
+    let mut report = compiler::Report::default();
+    let prepared = Map::prepare_terrain_collision_controlled(
+        vmf,
+        game,
+        &mut report,
+        &compiler::Control::default(),
+    )
+    .map_err(|error| report.preparation_error("Terrain collision", error))?;
+    if prepared.map.terrains.len() != faces {
+        return Err(format!(
+            "The compiler produced {} of {faces} terrain faces.",
+            prepared.map.terrains.len()
+        ));
+    }
+    let mut remaining = MAX_WORK;
+    let mut consume = |amount| {
+        remaining = remaining
+            .checked_sub(amount)
+            .ok_or("Terrain spawn clearance exceeded its work limit.")?;
+        Ok::<_, String>(())
     };
-    for face in &geometry.faces {
-        let side = &solid.sides[face.side];
-        let Some(info) = &side.displacement else {
-            continue;
-        };
-        if info.flags.unwrap_or(0) & 4 != 0 {
+    for terrain in &prepared.map.terrains {
+        if terrain.info.min_tessellation & 4 != 0
+            || terrain.info.contents & PLAYER_BLOCKING_CONTENTS == 0
+        {
             continue;
         }
-        let mesh = match DisplacementMesh::build(face, info) {
-            Ok(mesh) => mesh,
-            Err(error) => {
-                unchecked(&location, report, error);
-                continue;
-            }
-        };
-        if mesh
-            .positions
+        let material = prepared.map.materials.get(terrain.material);
+        if !material.unsupported_flags.is_empty() {
+            return Err(format!(
+                "Terrain face {} has unsupported compile flags: {}.",
+                terrain.side,
+                material.unsupported_flags.join(", ")
+            ));
+        }
+        let positions = terrain.stored_points()?;
+        if positions
             .iter()
             .any(|point| !point.is_finite() || point.abs().max_element() > SOURCE_COORDINATE_LIMIT)
         {
-            unchecked(
-                &location,
-                report,
-                "positions are not finite and within Source bounds",
-            );
-            continue;
+            return Err(format!(
+                "Terrain face {} has positions outside the Source bounds.",
+                terrain.side
+            ));
         }
-        let mins = mesh
-            .positions
+        let mins = positions
             .iter()
             .copied()
             .fold(DVec3::splat(f64::INFINITY), DVec3::min);
-        let maxs = mesh
-            .positions
+        let maxs = positions
             .iter()
             .copied()
             .fold(DVec3::splat(f64::NEG_INFINITY), DVec3::max);
         let mut candidates = Vec::new();
         for (index, spawn) in spawns.iter().enumerate() {
-            if !budget.consume(1, report) {
-                return;
-            }
+            consume(1)?;
             if overlaps(mins, maxs, spawn.mins, spawn.maxs) {
                 candidates.push(index);
             }
@@ -105,74 +98,23 @@ pub(super) fn inspect(
         if candidates.is_empty() {
             continue;
         }
-        let mut location = location.clone();
-        location.face = Some(FaceId {
-            solid: solid.id,
-            side: side.id,
-        });
-        location.position = Some((mins + maxs) * 0.5);
-        if info.flags.unwrap_or(0) & !14 != 0
-            || info.normals.is_some() != info.distances.is_some()
-            || !info.start_position.is_finite()
-            || face
-                .vertices
-                .iter()
-                .all(|point| point.distance(info.start_position) > GEOMETRY_TOLERANCE)
-            || info.triangle_tags.as_ref().is_some_and(|rows| {
-                rows.len() != mesh.size - 1
-                    || rows.iter().any(|row| {
-                        row.len() != (mesh.size - 1) * 2
-                            || row.iter().any(|&tag| {
-                                u16::try_from(tag).is_err()
-                                    || tag & i32::from(map_core::displacement::triangles::REMOVE)
-                                        != 0
-                            })
-                    })
-            })
-        {
-            unchecked(
-                &location,
-                report,
-                "unsupported flags, removed triangles or malformed source geometry",
-            );
-            continue;
-        }
-        let semantics = match materials.semantics(&side.material) {
-            Ok(semantics) => semantics,
-            Err(error) => {
-                unchecked(&location, report, error);
-                continue;
-            }
-        };
-        if semantics.contents & PLAYER_BLOCKING_CONTENTS == 0 {
-            continue;
-        }
-        if !semantics.draws
-            || semantics.contents & !contents::DETAIL != contents::SOLID
-            || semantics.surface & (surf::SKY | surf::SKY2D | surf::WARP) != 0
-        {
-            unchecked(
-                &location,
-                report,
-                "native terrain needs a visible ordinary solid material",
-            );
-            continue;
-        }
-        let triangles = mesh.triangles().collect::<Vec<_>>();
-        budget.triangles = budget.triangles.saturating_add(triangles.len());
-        if !budget.consume(1, report) {
-            return;
-        }
+        let triangles = terrain
+            .info
+            .collision_triangle_indices()
+            .map_err(|error| error.to_string())?;
+        consume(triangles.len())?;
         if triangles.iter().any(|&indices| {
-            let [a, b, c] = indices.map(|index| mesh.positions[index]);
+            let [a, b, c] = indices.map(|index| positions[index]);
             (b - a).cross(c - a).length_squared() < AXIS_TOLERANCE
         }) {
-            unchecked(&location, report, "collapsed surface triangles");
-            continue;
+            return Err(format!(
+                "Terrain face {} has collapsed collision triangles.",
+                terrain.side
+            ));
         }
         let mut blocked = vec![false; spawns.len()];
         for indices in triangles {
-            let points = indices.map(|index| mesh.positions[index]);
+            let points = indices.map(|index| positions[index]);
             let low = points
                 .into_iter()
                 .fold(DVec3::splat(f64::INFINITY), DVec3::min);
@@ -184,17 +126,13 @@ pub(super) fn inspect(
                 if blocked[index] {
                     continue;
                 }
-                if !budget.consume(1, report) {
-                    return;
-                }
+                consume(1)?;
                 let spawn = &spawns[index];
                 if !overlaps(low, high, spawn.mins, spawn.maxs) {
                     continue;
                 }
                 let projections = projections.get_or_insert_with(|| triangle_projections(points));
-                if !budget.consume(projections.len(), report) {
-                    return;
-                }
+                consume(projections.len())?;
                 if intersects_box(projections, spawn.mins, spawn.maxs) {
                     blocked[index] = true;
                 }
@@ -204,14 +142,11 @@ pub(super) fn inspect(
             if !blocked[index] {
                 continue;
             }
-            spawns[index].block(|| {
-                format!(
-                    "terrain face {} on brush {} ({})",
-                    side.id, solid.id, location.path
-                )
-            });
+            spawns[index]
+                .block(|| format!("terrain face {} on brush {}", terrain.side, terrain.solid));
         }
     }
+    Ok(())
 }
 
 fn triangle_projections(points: [DVec3; 3]) -> Vec<Projection> {

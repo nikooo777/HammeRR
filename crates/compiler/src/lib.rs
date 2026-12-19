@@ -559,6 +559,20 @@ pub struct Report {
 }
 
 impl Report {
+    pub fn preparation_error(&self, stage: &str, error: String) -> String {
+        match self
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.level == Level::Error)
+        {
+            Some(diagnostic) => match &diagnostic.object {
+                Some(object) => format!("{stage} {object}: {}", diagnostic.message),
+                None => format!("{stage}: {}", diagnostic.message),
+            },
+            None => format!("{stage} preparation: {error}"),
+        }
+    }
+
     pub fn has_errors(&self) -> bool {
         self.diagnostics.iter().any(|d| d.level == Level::Error)
     }

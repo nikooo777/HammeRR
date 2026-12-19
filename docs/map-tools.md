@@ -52,6 +52,11 @@ scripts and actual playback in the game.
 - **Check static prop** reports invalid prop settings, a missing mesh file
   or a problem with the model or its required physics file.
 
+For joined terrain, the check uses collision triangles after the compiler
+aligns the grids. A face with player collision off can still affect its
+neighbours. If preparation fails, correct the reported problem and run
+checks again.
+
 For **Use VPhysics**, the check verifies the collision file only.
 Check actual player placement, moving objects and ground support in CS:S.
 

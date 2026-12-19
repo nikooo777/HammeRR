@@ -171,6 +171,46 @@ impl MaterialInfo {
     }
 }
 
+#[derive(Default)]
+pub struct BrushContents {
+    mask: i32,
+    solid_sides: bool,
+    pub hint: bool,
+}
+
+impl BrushContents {
+    pub fn add(&mut self, info: &MaterialInfo) {
+        self.mask |= info.contents;
+        self.solid_sides |= info.contents == contents::SOLID;
+        self.hint |= info.hint;
+    }
+
+    pub fn resolve(&self, extra_contents: i32) -> Result<i32, &'static str> {
+        let mut brush_contents = self.mask;
+        if brush_contents & contents::GRATE != 0 {
+            let special_contents = brush_contents
+                & !(contents::SOLID
+                    | contents::WINDOW
+                    | contents::GRATE
+                    | contents::DETAIL
+                    | contents::TRANSLUCENT);
+            if special_contents != 0 || extra_contents & !contents::DETAIL != 0 {
+                return Err(
+                    "GRATE material cannot share a brush with liquid, clip, origin, ladder, areaportal or other special contents; use separate brushes",
+                );
+            }
+            brush_contents = (brush_contents & !contents::SOLID) | contents::TRANSLUCENT;
+        } else if self.solid_sides && brush_contents & !(contents::SOLID | contents::DETAIL) != 0 {
+            // A mix like nodraw + clip; the special contents win.
+            brush_contents &= !contents::SOLID;
+            if brush_contents & (contents::WINDOW | contents::TRANSLUCENT) != 0 {
+                brush_contents |= contents::WINDOW;
+            }
+        }
+        Ok(brush_contents)
+    }
+}
+
 pub struct Materials<'a> {
     fs: &'a GameFs,
     requirements: Requirements,
@@ -227,6 +267,10 @@ pub fn capture_solid_fragment_materials<'a>(
 impl<'a> Materials<'a> {
     pub fn new(fs: &'a GameFs) -> Self {
         Self::with_requirements(fs, Requirements::Compile)
+    }
+
+    pub fn for_geometry(fs: &'a GameFs) -> Self {
+        Self::with_requirements(fs, Requirements::GeometrySemantics)
     }
 
     pub(crate) fn with_requirements(fs: &'a GameFs, requirements: Requirements) -> Self {

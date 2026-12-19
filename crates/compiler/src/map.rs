@@ -9,7 +9,7 @@ use source_formats::bsp::{self, contents};
 use source_formats::gamefs::GameFs;
 use source_formats::vmf::{Entity, Side, Solid, Vmf};
 
-use crate::materials::{Materials, PropSourceMode, Requirements};
+use crate::materials::{BrushContents, Materials, PropSourceMode, Requirements};
 use crate::planes::PlaneSet;
 use crate::winding::Winding;
 use crate::{Control, Diagnostic, Report};
@@ -29,7 +29,10 @@ mod support;
 
 #[path = "origins.rs"]
 pub(crate) mod origins;
-pub use origins::{NodrawBrushModel, nodraw_brush_model, nodraw_brush_model_origin};
+pub use origins::{
+    BrushCollisionPose, NodrawBrushModel, initial_brush_collision_pose, nodraw_brush_model,
+    nodraw_brush_model_origin,
+};
 
 #[path = "cubemaps.rs"]
 mod cubemaps;
@@ -761,9 +764,7 @@ impl<'a> Map<'a> {
         }
 
         let mut sides = Vec::with_capacity(geometry.faces.len() + 6);
-        let mut brush_contents = 0;
-        let mut solid_sides = false;
-        let mut hint = false;
+        let mut composition = BrushContents::default();
         let mut submerged_top = None;
         let faces = geometry
             .faces
@@ -774,9 +775,7 @@ impl<'a> Map<'a> {
             control.checkpoint()?;
             let material = self.materials.load(&side.material)?;
             let info = self.materials.get(material);
-            brush_contents |= info.contents;
-            solid_sides |= info.contents == contents::SOLID;
-            hint |= info.hint;
+            composition.add(info);
             let visible = info.draws;
             self.unsupported_material_warning(material, solid.id, side.id, world_center, report);
             let plane = if is_submerged {
@@ -821,7 +820,7 @@ impl<'a> Map<'a> {
                 sides.push(mapped);
             }
         }
-        if hint {
+        if composition.hint {
             if let Err(error) =
                 crate::hints::collect(self, solid.id, entity, extra_contents, &sides)
             {
@@ -831,29 +830,17 @@ impl<'a> Map<'a> {
             }
             return Ok(());
         }
-        if brush_contents & contents::GRATE != 0 {
-            let special_contents = brush_contents
-                & !(contents::SOLID
-                    | contents::WINDOW
-                    | contents::GRATE
-                    | contents::DETAIL
-                    | contents::TRANSLUCENT);
-            if special_contents != 0 || extra_contents & !contents::DETAIL != 0 {
+        let mut brush_contents = match composition.resolve(extra_contents) {
+            Ok(contents) => contents,
+            Err(reason) => {
                 report.diagnostics.push(Diagnostic::error(
-                    "GRATE material cannot share a brush with liquid, clip, origin, ladder, areaportal or other special contents; use separate brushes",
+                    reason,
                     Some(object),
                     Some(world_center),
                 ));
                 return Ok(());
             }
-            brush_contents = (brush_contents & !contents::SOLID) | contents::TRANSLUCENT;
-        } else if solid_sides && brush_contents & !(contents::SOLID | contents::DETAIL) != 0 {
-            // A mix like nodraw + clip; the special contents win.
-            brush_contents &= !contents::SOLID;
-            if brush_contents & (contents::WINDOW | contents::TRANSLUCENT) != 0 {
-                brush_contents |= contents::WINDOW;
-            }
-        }
+        };
         if extra_contents & contents::AREAPORTAL != 0 {
             brush_contents = contents::AREAPORTAL;
             for side in &mut sides {

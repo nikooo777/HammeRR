@@ -150,7 +150,9 @@ pub(super) fn check(scene: &Scene<'_>, game: &GameFs, spawns: &mut [Spawn]) -> R
             if !blocked[index] {
                 continue;
             }
-            spawns[index].block(|| format!("terrain face {}", source()));
+            spawns[index]
+                .blockers
+                .add(|| format!("terrain face {}", source()));
         }
     }
     Ok(())

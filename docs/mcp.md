@@ -333,8 +333,12 @@ At most 64 details are returned; `preview_issues_omitted` counts the rest.
 ## Check the map
 
 Call `run_map_checks` after edits. Use `get_map_checks` to filter the results.
-`spawn_overlap` identifies spawns that share standing space. `spawn_clearance`
-lists up to four blockers. For `prop_static`, it checks the bounding box
+`spawn_origin` flags a missing, invalid or all-zero position.
+`spawn_overlap` identifies spawns that share standing space.
+`spawn_movement` identifies player clips that can trap a player.
+`spawn_clearance` lists up to four blockers. Checks include the initial
+solidity and pose of unparented `func_brush`, `func_wall`, `func_wall_toggle`
+and `func_conveyor` entities. For `prop_static`, they check the bounding box
 (`solid=2`) or the player-blocking convex pieces of the first physics
 solid (`solid=6`).
 Terrain uses stored collision vertices after compiler LOD snapping.

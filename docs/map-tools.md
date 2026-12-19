@@ -66,12 +66,23 @@ identifies a failed expansion. Resolve it before checking spawn clearance.
 **Run checks** compares the standing space of visible team spawns
 (32 × 32 × 72 units). The check allows 0.01 units for surface contact.
 
+- **Check spawn origin** identifies an invalid position. Normal CS:S
+  spawn selection skips the world origin `0 0 0`.
 - **Overlapping spawn hulls** identifies two spawns that share space.
 - **Blocked standing spawn hull** identifies blocking world or `func_detail`
-  brushes, terrain or static props set to **Use Bounding Box** or
+  brushes, brush models, terrain or static props set to **Use Bounding Box** or
   **Use VPhysics**.
+- **Player clip at spawn** identifies a movement hazard. A player can
+  spawn inside a player clip and get stuck.
 - **Check static prop** reports invalid prop settings, a missing mesh file
   or a problem with the model or its required physics file.
+
+Check the initial state of each unparented brush model.
+
+1. For `func_brush`, check the pivot, rotation and **Solidity**.
+   **Always Solid** blocks even when the brush starts disabled.
+2. A `func_wall` blocks. A `func_wall_toggle` that starts off does not.
+3. For `func_conveyor`, check the **Not Solid** flag.
 
 For joined terrain, the check uses collision triangles after the compiler
 aligns the grids. A face with player collision off can still affect its

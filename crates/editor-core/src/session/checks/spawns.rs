@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
 
 use super::instances::Scene;
-use glam::DVec3;
+use compiler::map::initial_brush_collision_pose;
+use compiler::materials::{BrushContents, Materials};
+use glam::{DAffine3, DVec3};
 use map_core::checks::{Location, Report, SOURCE_COORDINATE_LIMIT, Severity};
 use map_core::{BrushGeometry, ObjectId};
-use source_formats::bsp::{contents, surf};
+use source_formats::bsp::contents;
 use source_formats::gamefs::GameFs;
 use source_formats::vmf::Solid;
-use source_formats::vmt::{CompileSemantics, Material};
 
 const HULL_MINS: DVec3 = DVec3::new(-16.0, -16.0, 0.0);
 const HULL_MAXS: DVec3 = DVec3::new(16.0, 16.0, 72.0);
@@ -19,33 +20,55 @@ const MAX_BOX_COMPARISONS: usize = 2_000_000;
 const MAX_CONVEX_WORK: usize = 32_000_000;
 #[path = "spawns/terrain.rs"]
 mod terrain;
-pub(super) const PLAYER_BLOCKING_CONTENTS: i32 = contents::SOLID
-    | contents::WINDOW
-    | contents::PLAYERCLIP
-    | contents::GRATE
-    | contents::MOVEABLE
-    | contents::MONSTER;
+const SPAWN_CONTENTS: i32 =
+    contents::SOLID | contents::WINDOW | contents::GRATE | contents::MOVEABLE | contents::MONSTER;
+pub(super) const PLAYER_BLOCKING_CONTENTS: i32 = SPAWN_CONTENTS | contents::PLAYERCLIP;
 const TEAMS: [(&str, &str); 2] = [
     ("info_player_terrorist", "Terrorist"),
     ("info_player_counterterrorist", "Counter-Terrorist"),
 ];
 
-pub(super) const SCOPE: &str = "Spawn clearance includes resolved visible instances. It checks 32 × 32 × 72 standing hulls at their authored origins against each other, blocking world/func_detail brushes and terrain sheets after compiler LOD snapping, and prop_static boxes (solid 2) or VPhysics convex pieces (solid 6). Contact within 0.01 units is allowed. Terrain cages, triggers, hints, origins and areaportals do not block. Other brush entities, runtime models, removed terrain triangles, runtime placement, ground support and player counts are unchecked.";
+pub(super) const SCOPE: &str = "Checks visible 32 × 32 × 72 standing hulls at their initial positions, including resolved instances. Covers world and detail brushes, func_brush, func_wall, func_wall_toggle, func_conveyor, terrain after LOD snapping and prop_static boxes or VPhysics pieces. Player clips affect movement only. Allows 0.01 units of surface contact. Other runtime entities, parented poses, removed triangles, ground support and live game changes are outside this check.";
+
+#[derive(Default)]
+struct Blockers {
+    names: Vec<String>,
+    count: usize,
+}
+
+impl Blockers {
+    fn add(&mut self, name: impl FnOnce() -> String) {
+        self.count += 1;
+        if self.names.len() < MAX_BLOCKER_NAMES {
+            self.names.push(name());
+        }
+    }
+
+    fn describe(&self) -> String {
+        let mut names = self.names.join(", ");
+        let extra = self.count - self.names.len();
+        if extra > 0 {
+            names.push_str(&format!(" and {extra} more"));
+        }
+        names
+    }
+}
 
 struct Spawn {
     location: Location,
     label: &'static str,
     mins: DVec3,
     maxs: DVec3,
-    blockers: Vec<String>,
-    blocker_count: usize,
+    blockers: Blockers,
+    clips: Blockers,
 }
 
 impl Spawn {
-    fn block(&mut self, name: impl FnOnce() -> String) {
-        self.blocker_count += 1;
-        if self.blockers.len() < MAX_BLOCKER_NAMES {
-            self.blockers.push(name());
+    fn block(&mut self, contents: i32, name: impl FnOnce() -> String) {
+        if contents & SPAWN_CONTENTS != 0 {
+            self.blockers.add(name);
+        } else if contents & contents::PLAYERCLIP != 0 {
+            self.clips.add(name);
         }
     }
 }
@@ -56,52 +79,31 @@ struct Projection {
     max: f64,
 }
 
-struct Materials<'a> {
-    game: &'a GameFs,
-    cache: BTreeMap<String, Result<CompileSemantics, String>>,
-}
-
-impl Materials<'_> {
-    fn semantics(&mut self, name: &str) -> Result<&CompileSemantics, String> {
-        let key = source_formats::vmt::material_path(name.trim());
-        let material = self.cache.entry(key.clone()).or_insert_with(|| {
-            let material = Material::load(self.game, &key)
-                .map_err(|error| format!("Material {name:?} could not be read: {error}"))?
-                .ok_or_else(|| format!("Material {name:?} was not found"))?;
-            let semantics = material.compile_semantics();
-            if !semantics.unsupported_flags.is_empty() {
-                return Err(format!(
-                    "Material {name:?} has unsupported compile flags {}",
-                    semantics.unsupported_flags.join(", ")
-                ));
-            }
-            Ok(semantics)
-        });
-        material.as_ref().map_err(Clone::clone)
-    }
-
-    fn blocks_player(&mut self, solid: &Solid, geometry: &BrushGeometry) -> Result<bool, String> {
-        let mut brush_contents = 0;
-        let mut solid_sides = false;
-        for face in &geometry.faces {
-            let semantics = self.semantics(&solid.sides[face.side].material)?;
-            if semantics.hint
-                || semantics.contents & (contents::ORIGIN | contents::AREAPORTAL) != 0
-                || semantics.surface & surf::TRIGGER != 0
-            {
-                return Ok(false);
-            }
-            brush_contents |= semantics.contents;
-            solid_sides |= semantics.contents == contents::SOLID;
+fn brush_contents(
+    materials: &mut Materials<'_>,
+    solid: &Solid,
+    geometry: &BrushGeometry,
+) -> Result<i32, String> {
+    let mut composition = BrushContents::default();
+    for face in &geometry.faces {
+        let index = materials.load(&solid.sides[face.side].material)?;
+        let info = materials.get(index);
+        if !info.unsupported_flags.is_empty() {
+            return Err(format!(
+                "Material {:?} has unsupported compile flags {}",
+                info.name,
+                info.unsupported_flags.join(", ")
+            ));
         }
-        if solid_sides && brush_contents & !(contents::SOLID | contents::DETAIL) != 0 {
-            brush_contents &= !contents::SOLID;
-            if brush_contents & (contents::WINDOW | contents::TRANSLUCENT) != 0 {
-                brush_contents |= contents::WINDOW;
-            }
+        if info.contents & (contents::ORIGIN | contents::AREAPORTAL) != 0 {
+            return Ok(0);
         }
-        Ok(brush_contents & PLAYER_BLOCKING_CONTENTS != 0)
+        composition.add(info);
     }
+    if composition.hint {
+        return Ok(0);
+    }
+    composition.resolve(0).map_err(str::to_owned)
 }
 
 fn ambiguous(id: u32, counts: &BTreeMap<u32, usize>) -> bool {
@@ -164,14 +166,18 @@ pub(super) fn check(
             );
             continue;
         }
-        let origin = origin.unwrap();
+        let origin = origin.unwrap().as_vec3().as_dvec3();
+        if origin == DVec3::ZERO {
+            report.add(Severity::Warning, "spawn_origin", &location,
+                format!("CS:S skips the {} spawn at 0 0 0 during normal spawn selection. Move it away from the world origin.", TEAMS[team].1), None);
+        }
         spawns.push(Spawn {
             location,
             label: TEAMS[team].1,
             mins: origin + HULL_MINS,
             maxs: origin + HULL_MAXS,
-            blockers: Vec::new(),
-            blocker_count: 0,
+            blockers: Blockers::default(),
+            clips: Blockers::default(),
         });
     }
     for (team, (classname, label)) in TEAMS.iter().enumerate() {
@@ -211,10 +217,7 @@ pub(super) fn check(
         );
         return;
     };
-    let mut materials = Materials {
-        game,
-        cache: BTreeMap::new(),
-    };
+    let mut materials = Materials::for_geometry(game);
     if let Err(error) = terrain::check(scene, game, &mut spawns) {
         report.add(
             Severity::Warning,
@@ -233,28 +236,45 @@ pub(super) fn check(
                 path: format!("world/solid:{}", solid.id),
                 ..Default::default()
             }),
+            DAffine3::IDENTITY,
             &mut materials,
             &mut spawns,
             report,
         );
     }
-    for entity in vmf.entities.iter().filter(|e| !e.hidden) {
-        if !entity
-            .classname()
-            .is_some_and(|class| class.eq_ignore_ascii_case("func_detail"))
+    for entity in vmf
+        .entities
+        .iter()
+        .filter(|e| !e.hidden && e.solids.iter().any(|s| !s.hidden))
+    {
+        let pose = match initial_brush_collision_pose(&mut materials, entity) {
+            Ok(Some(pose)) => pose,
+            Ok(None) => continue,
+            Err(error) => {
+                let location = scene.child_entity(entity).unwrap_or_else(|| Location {
+                    object: Some(ObjectId::Entity(entity.id)),
+                    ambiguous: ambiguous(entity.id, counts),
+                    path: format!("entity:{}", entity.id),
+                    ..Location::default()
+                });
+                report.add(
+                    Severity::Warning,
+                    "spawn_clearance_unchecked",
+                    &location,
+                    format!(
+                        "Initial brush collision for {} was not checked: {error}.",
+                        location.path
+                    ),
+                    None,
+                );
+                continue;
+            }
+        };
+        for solid in entity
+            .solids
+            .iter()
+            .filter(|s| !s.hidden && Some(s.id) != pose.origin_solid)
         {
-            continue;
-        }
-        if entity.properties.get_all("classname").count() != 1 {
-            report.add(Severity::Warning, "spawn_clearance_unchecked", &Location {
-                object: Some(ObjectId::Entity(entity.id)),
-                ambiguous: ambiguous(entity.id, counts),
-                path: format!("entity:{}",entity.id),
-                ..Default::default()
-            }, "Brush entity has repeated classnames; its static spawn-blocking collision was not checked.", None);
-            continue;
-        }
-        for solid in entity.solids.iter().filter(|s| !s.hidden) {
             inspect_brush(
                 solid,
                 scene.child_brush(solid).unwrap_or_else(|| Location {
@@ -263,30 +283,22 @@ pub(super) fn check(
                     path: format!("entity:{}/solid:{}", entity.id, solid.id),
                     ..Default::default()
                 }),
+                pose.transform,
                 &mut materials,
                 &mut spawns,
                 report,
             );
         }
     }
-    for spawn in spawns
-        .into_iter()
-        .filter(|spawn| !spawn.blockers.is_empty())
-    {
-        let names = spawn.blockers.join(", ");
-        let extra = spawn.blocker_count.saturating_sub(MAX_BLOCKER_NAMES);
-        let suffix = if extra == 0 {
-            String::new()
-        } else {
-            format!(" and {extra} more")
-        };
-        report.add(
-            Severity::Warning,
-            "spawn_clearance",
-            &spawn.location,
-            format!("{} spawn's 32 × 32 × 72 standing hull intersects {names}{suffix}. Move the spawn or inspect the blocking geometry. This checks the authored origin; runtime placement still needs testing in CS:S.", spawn.label),
-            None,
-        );
+    for spawn in spawns {
+        if spawn.blockers.count != 0 {
+            report.add(Severity::Warning, "spawn_clearance", &spawn.location,
+                format!("{} spawn's 32 × 32 × 72 standing hull intersects {}. Move the spawn or inspect the blocking geometry.", spawn.label, spawn.blockers.describe()), None);
+        }
+        if spawn.clips.count != 0 {
+            report.add(Severity::Warning, "spawn_movement", &spawn.location,
+                format!("{} spawn intersects {}. CS:S ignores player clips when choosing spawns. A player can get stuck here.", spawn.label, spawn.clips.describe()), None);
+        }
     }
 }
 
@@ -342,18 +354,19 @@ fn check_boxes(
             if !overlaps(prop.mins, prop.maxs, spawn.mins, spawn.maxs) {
                 continue;
             }
-            if let Some((pose, collision)) = &prop.physics {
+            let mask = if let Some((pose, collision)) = &prop.physics {
                 match intersects_physics(*pose, collision, spawn, &mut remaining) {
-                    Some(true) => {}
-                    Some(false) => continue,
+                    Some(mask) => mask,
                     None => {
                         report.add(Severity::Warning, "spawn_clearance_unchecked", &spawn.location,
                             format!("The convex collision work limit was reached at prop_static {}. Remaining static prop intersections were not checked.", prop.path), None);
                         return;
                     }
                 }
-            }
-            spawn.block(|| format!("prop_static {}", prop.path));
+            } else {
+                contents::SOLID
+            };
+            spawn.block(mask, || format!("prop_static {}", prop.path));
         }
     }
 }
@@ -363,7 +376,8 @@ fn intersects_physics(
     collision: &super::static_props::Collision,
     spawn: &Spawn,
     remaining: &mut usize,
-) -> Option<bool> {
+) -> Option<i32> {
+    let mut mask = 0;
     for hull in &collision.hulls {
         let count = hull.triangles.len();
         let axes = 3 + 10 * count;
@@ -375,15 +389,19 @@ fn intersects_physics(
             .collect();
         let projections = triangle_projections(&triangles);
         if intersects_box(&projections, spawn.mins, spawn.maxs) {
-            return Some(true);
+            mask |= hull.contents;
+            if mask & SPAWN_CONTENTS != 0 {
+                break;
+            }
         }
     }
-    Some(false)
+    Some(mask)
 }
 
 fn inspect_brush(
     solid: &Solid,
     mut location: Location,
+    transform: DAffine3,
     materials: &mut Materials<'_>,
     spawns: &mut [Spawn],
     report: &mut Report,
@@ -391,7 +409,7 @@ fn inspect_brush(
     if solid.sides.iter().any(|side| side.displacement.is_some()) {
         return;
     }
-    let geometry = match checked_geometry(solid) {
+    let mut geometry = match checked_geometry(solid) {
         Ok(geometry) => geometry,
         Err(reason) => {
             report.add(
@@ -407,6 +425,19 @@ fn inspect_brush(
             return;
         }
     };
+    if transform != DAffine3::IDENTITY {
+        geometry.mins = DVec3::MAX;
+        geometry.maxs = DVec3::MIN;
+        for face in &mut geometry.faces {
+            face.plane.normal = transform.transform_vector3(face.plane.normal);
+            face.plane.dist += face.plane.normal.dot(transform.translation);
+            for point in &mut face.vertices {
+                *point = transform.transform_point3(*point);
+                geometry.mins = geometry.mins.min(*point);
+                geometry.maxs = geometry.maxs.max(*point);
+            }
+        }
+    }
     if !spawns
         .iter()
         .any(|spawn| overlaps(geometry.mins, geometry.maxs, spawn.mins, spawn.maxs))
@@ -414,14 +445,14 @@ fn inspect_brush(
         return;
     }
     location.position = Some(geometry.center());
-    match materials.blocks_player(solid, &geometry) {
-        Ok(false) => return,
-        Ok(true) => {}
+    let mask = match brush_contents(materials, solid, &geometry) {
+        Ok(mask) if mask & PLAYER_BLOCKING_CONTENTS == 0 => return,
+        Ok(mask) => mask,
         Err(reason) => {
             report.add(Severity::Warning, "spawn_clearance_unchecked", &location, format!("Brush {} near a spawn was excluded from clearance: {reason}. Its collision is uncertain.", location.path), None);
             return;
         }
-    }
+    };
     let projections = project_faces(
         geometry
             .faces
@@ -432,7 +463,7 @@ fn inspect_brush(
         if overlaps(geometry.mins, geometry.maxs, spawn.mins, spawn.maxs)
             && intersects_box(&projections, spawn.mins, spawn.maxs)
         {
-            spawn.block(|| format!("brush {}", location.path));
+            spawn.block(mask, || format!("brush {}", location.path));
         }
     }
 }

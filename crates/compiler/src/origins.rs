@@ -123,6 +123,78 @@ pub fn nodraw_brush_model_origin(game: &GameFs, entity: &Entity) -> Result<DVec3
     Ok(nodraw_brush_model(game, entity)?.origin)
 }
 
+pub struct BrushCollisionPose {
+    pub transform: glam::DAffine3,
+    pub origin_solid: Option<u32>,
+}
+
+impl BrushCollisionPose {
+    pub const WORLD: Self = Self {
+        transform: glam::DAffine3::IDENTITY,
+        origin_solid: None,
+    };
+}
+
+pub fn initial_brush_collision_pose(
+    materials: &mut Materials<'_>,
+    entity: &Entity,
+) -> Result<Option<BrushCollisionPose>, String> {
+    use crate::brush_model_pose::{initial_rotation, require_unparented};
+    let field = |name: &str| -> Result<i32, String> {
+        let mut values = entity.properties.get_all(name);
+        let Some(raw) = values.next() else {
+            return Ok(0);
+        };
+        if values.next().is_some() {
+            return Err(format!("Multiple {name} fields"));
+        }
+        raw.trim()
+            .parse()
+            .map_err(|_| format!("{name} must be an integer"))
+    };
+    let class = entity
+        .classname()
+        .ok_or("Missing classname")?
+        .to_ascii_lowercase();
+    if entity.properties.get_all("classname").count() != 1 {
+        return Err("Multiple classnames".into());
+    }
+    let rotation = match class.as_str() {
+        "func_detail" => return Ok(Some(BrushCollisionPose::WORLD)),
+        "func_brush" => {
+            match field("Solidity")? {
+                0 if field("StartDisabled")? != 0 => return Ok(None),
+                1 => return Ok(None),
+                0 | 2 => {}
+                _ => return Err("Solidity must be 0, 1 or 2".into()),
+            }
+            initial_rotation(&class, &entity.properties.0)?
+        }
+        "func_wall_toggle" if field("spawnflags")? & 1 != 0 => return Ok(None),
+        "func_conveyor" if field("spawnflags")? & 2 != 0 => return Ok(None),
+        "func_wall" | "func_wall_toggle" | "func_conveyor" => None,
+        _ => return Ok(None),
+    };
+    require_unparented(&entity.properties.0)?;
+    let mut report = Report::default();
+    let plan = prepare_brush_model_origins(materials, entity, &mut report, &Control::default())?;
+    if let Some(error) = report
+        .diagnostics
+        .into_iter()
+        .find(|item| item.level == crate::Level::Error)
+    {
+        return Err(error.message);
+    }
+    let pivot = plan.position.unwrap_or(DVec3::ZERO);
+    let transform = rotation.map_or(glam::DAffine3::IDENTITY, |r| {
+        glam::DAffine3::from_mat3_translation(r, pivot - r * pivot)
+    });
+    Ok(Some(BrushCollisionPose {
+        transform,
+        origin_solid: plan.volumes.first().copied(),
+    }))
+}
+
 pub struct NodrawBrushModel {
     pub origin: DVec3,
     pub local_bounds: [DVec3; 2],
@@ -140,7 +212,7 @@ pub fn nodraw_brush_model(game: &GameFs, entity: &Entity) -> Result<NodrawBrushM
         return Err("Nodraw brush model needs bounded brush solids without displacements".into());
     }
     let control = Control::default();
-    let mut materials = Materials::with_requirements(game, Requirements::GeometrySemantics);
+    let mut materials = Materials::for_geometry(game);
     let mut report = Report::default();
     let plan = prepare_brush_model_origins(&mut materials, entity, &mut report, &control)?;
     let mut carriers = 0;

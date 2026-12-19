@@ -44,6 +44,9 @@ A refused Apply keeps the previous content and map.
 
 ## Limits
 
+- A missing file lets the search continue to the next mount. A broken link,
+  a link outside the mount or a directory in place of a file stops the search.
+  If the exact path is absent, only one case-insensitive match is allowed.
 - Keep up to 32 profiles. Names must be unique.
 - Use absolute paths and a valid installed CS:S client. Steam need not be running to save or apply ordinary editing profiles.
 - Optional native build features require their supported platform and runtime files.

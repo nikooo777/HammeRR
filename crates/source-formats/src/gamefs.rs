@@ -63,13 +63,9 @@ impl Mount {
     fn read_limited(&self, path: &str, maximum: usize) -> io::Result<Option<Vec<u8>>> {
         match self {
             Self::Pak(vpk) => vpk.read_limited(path, maximum),
-            Self::Directory(root) => match find_case_insensitive(root, path)? {
-                Some(file) if fs::metadata(&file)?.is_file() => {
-                    read_file_limited(&file, maximum).map(Some)
-                }
-                Some(_) => Ok(None),
-                None => Ok(None),
-            },
+            Self::Directory(root) => find_asset_file(root, path, None)?
+                .map(|(file, _)| read_file_limited(&file, maximum))
+                .transpose(),
         }
     }
 
@@ -171,13 +167,86 @@ fn search_path_key(path: &Path) -> Vec<u8> {
         .collect()
 }
 
-/// Resolves `relative` under `root`, matching each component without regard
-/// to case when the exact path doesn't exist.
-fn find_case_insensitive(root: &Path, relative: &str) -> io::Result<Option<PathBuf>> {
-    find_case_insensitive_traced(root, relative, None)
+fn unique_case_match(directory: &Path, component: &str) -> io::Result<Option<PathBuf>> {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let mut matched = None;
+    for entry in entries {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(component))
+        {
+            if matched.is_some() {
+                return Err(io::Error::other(format!(
+                    "Case-colliding asset identity in {}: {component}",
+                    directory.display()
+                )));
+            }
+            matched = Some(entry.path());
+        }
+    }
+    Ok(matched)
 }
 
-fn find_case_insensitive_traced(
+fn canonical_entry(path: &Path) -> io::Result<Option<PathBuf>> {
+    let canonical = existing(path, path.canonicalize())?;
+    if canonical.is_none()
+        && existing(path, path.symlink_metadata())?.is_some_and(|entry| entry.is_symlink())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{}: dangling symlink", path.display()),
+        ));
+    }
+    Ok(canonical)
+}
+
+fn check_mount(path: &Path, canonical: &Path, boundary: &Path) -> io::Result<()> {
+    if !canonical.starts_with(boundary) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "{}: asset resolves outside its content mount",
+                path.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn find_asset_file(
+    root: &Path,
+    relative: &str,
+    trace: Option<&mut SourceTrace>,
+) -> io::Result<Option<(PathBuf, u64)>> {
+    let Some(file) = find_case_insensitive(root, relative, trace)? else {
+        return Ok(None);
+    };
+    let metadata = fs::metadata(&file)?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{}: expected a regular asset file", file.display()),
+        ));
+    }
+    Ok(Some((file, metadata.len())))
+}
+
+/// Resolves `relative` under `root`, matching each component without regard
+/// to case when the exact path doesn't exist.
+fn find_case_insensitive(
     root: &Path,
     relative: &str,
     mut trace: Option<&mut SourceTrace>,
@@ -185,7 +254,7 @@ fn find_case_insensitive_traced(
     if let Some(trace) = trace.as_deref_mut() {
         trace.directory(root)?;
     }
-    let Some(boundary) = existing(root, root.canonicalize())? else {
+    let Some(boundary) = canonical_entry(root)? else {
         return Ok(None);
     };
     let exact = root.join(relative);
@@ -193,6 +262,7 @@ fn find_case_insensitive_traced(
         trace.symlinks(&exact, 0)?;
     }
     if let Some(canonical) = existing(&exact, exact.canonicalize())? {
+        check_mount(&exact, &canonical, &boundary)?;
         if let Some(trace) = trace.as_deref_mut() {
             let mut parent = root.to_path_buf();
             for part in relative.split('/').filter(|part| !part.is_empty()) {
@@ -200,7 +270,7 @@ fn find_case_insensitive_traced(
                 parent.push(part);
             }
         }
-        return Ok(canonical.starts_with(&boundary).then_some(exact));
+        return Ok(Some(exact));
     }
     let mut current = root.to_path_buf();
     for part in relative.split('/').filter(|part| !part.is_empty()) {
@@ -208,28 +278,10 @@ fn find_case_insensitive_traced(
             trace.directory(&current)?;
         }
         let exact = current.join(part);
-        if let Some(trace) = trace.as_deref_mut() {
-            trace.symlinks(&exact, 0)?;
-        }
-        current = if existing(&exact, fs::metadata(&exact))?.is_some() {
+        current = if existing(&exact, exact.symlink_metadata())?.is_some() {
             exact
         } else {
-            let Some(entries) = existing(&current, fs::read_dir(&current))? else {
-                return Ok(None);
-            };
-            let mut matched = None;
-            for entry in entries {
-                let entry = entry?;
-                if entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(part))
-                {
-                    matched = Some(entry.path());
-                    break;
-                }
-            }
-            let Some(matched) = matched else {
+            let Some(matched) = unique_case_match(&current, part)? else {
                 return Ok(None);
             };
             matched
@@ -237,12 +289,10 @@ fn find_case_insensitive_traced(
         if let Some(trace) = trace.as_deref_mut() {
             trace.symlinks(&current, 0)?;
         }
-        let Some(canonical) = existing(&current, current.canonicalize())? else {
+        let Some(canonical) = canonical_entry(&current)? else {
             return Ok(None);
         };
-        if !canonical.starts_with(&boundary) {
-            return Ok(None);
-        }
+        check_mount(&current, &canonical, &boundary)?;
     }
     Ok(Some(current))
 }
@@ -460,40 +510,20 @@ impl GameFs {
             if self.map_asset_dirs.iter().any(|owner| owner.path() == root) {
                 continue;
             }
+            let Some(boundary) = canonical_entry(root)? else {
+                continue;
+            };
             let mut directory = root.clone();
             for component in relative.split('/') {
-                let entries = match fs::read_dir(&directory) {
-                    Ok(entries) => entries,
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                        ) =>
-                    {
-                        break;
-                    }
-                    Err(error) => return Err(error),
-                };
-                let mut matched = None;
-                for entry in entries {
-                    let entry = entry?;
-                    if entry
-                        .file_name()
-                        .to_str()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(component))
-                    {
-                        if matched.is_some() {
-                            return Err(io::Error::other(format!(
-                                "Case-colliding asset identity in {}: {component}",
-                                directory.display()
-                            )));
-                        }
-                        matched = Some(entry.path());
-                    }
-                }
-                let Some(next) = matched else {
+                let Some(next) = unique_case_match(&directory, component)? else {
                     break;
                 };
+                let Some(canonical) = canonical_entry(&next)? else {
+                    break;
+                };
+                if !canonical.starts_with(&boundary) {
+                    break;
+                }
                 directory = next;
             }
         }
@@ -860,10 +890,7 @@ impl GameFs {
                     pak.verify_index()?;
                     found
                 }
-                Mount::Directory(root) => match find_case_insensitive(root, &path)? {
-                    Some(file) => fs::metadata(file)?.is_file(),
-                    None => false,
-                },
+                Mount::Directory(root) => find_asset_file(root, &path, None)?.is_some(),
             };
             if found {
                 return Ok(true);
@@ -910,18 +937,16 @@ impl GameFs {
                 trace = SourceTrace::default();
             }
             let asset = match &mounted.mount {
-                Mount::Directory(root) => {
-                    match find_case_insensitive_traced(root, &path, Some(&mut trace))? {
-                        Some(file) if fs::metadata(&file)?.is_file() => Some(MountedAsset {
-                            data: read_file_limited(&file, maximum)?,
-                            origin: AssetOrigin::Directory {
-                                mount: root.clone(),
-                                file,
-                            },
-                        }),
-                        _ => None,
-                    }
-                }
+                Mount::Directory(root) => match find_asset_file(root, &path, Some(&mut trace))? {
+                    Some((file, _)) => Some(MountedAsset {
+                        data: read_file_limited(&file, maximum)?,
+                        origin: AssetOrigin::Directory {
+                            mount: root.clone(),
+                            file,
+                        },
+                    }),
+                    None => None,
+                },
                 Mount::Pak(pak) => {
                     if trace_limits.is_some() {
                         trace.file(pak.path())?;
@@ -1022,24 +1047,17 @@ impl GameFs {
                         None
                     }
                 }
-                Mount::Directory(root) => {
-                    match find_case_insensitive_traced(root, &path, Some(&mut sources))? {
-                        Some(file) => {
-                            let metadata = fs::metadata(&file)?;
-                            if metadata.is_file() {
-                                check_file_size(metadata.len(), maximum)?;
-                                sources.file(&file)?;
-                                Some(AssetOrigin::Directory {
-                                    mount: root.clone(),
-                                    file,
-                                })
-                            } else {
-                                None
-                            }
-                        }
-                        None => None,
+                Mount::Directory(root) => match find_asset_file(root, &path, Some(&mut sources))? {
+                    Some((file, size)) => {
+                        check_file_size(size, maximum)?;
+                        sources.file(&file)?;
+                        Some(AssetOrigin::Directory {
+                            mount: root.clone(),
+                            file,
+                        })
                     }
-                }
+                    None => None,
+                },
             };
             if found.is_some() {
                 sources.finish();
@@ -1099,7 +1117,7 @@ impl GameFs {
                     vpk.verify_index()?;
                 }
                 Mount::Directory(root) => {
-                    let Some(start) = find_case_insensitive(root, &dir)? else {
+                    let Some(start) = find_case_insensitive(root, &dir, None)? else {
                         continue;
                     };
                     let boundary = root.canonicalize()?;

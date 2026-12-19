@@ -14,17 +14,8 @@ pub(crate) const MAX_LOG: usize = 2 * 1024 * 1024;
 #[cfg(target_os = "linux")]
 pub(crate) const MAX_CONFIG: usize = 16 * 1024 * 1024;
 #[cfg(target_os = "linux")]
-pub(crate) const ENGINE_SHA: &str =
-    "965b90157cbec58187c553ce8bb65907e186c990b08453cb4abd75e909ec794a";
-#[cfg(target_os = "linux")]
 pub(crate) const STEAM_SHA: &str =
     "c0cc3d2802e5f2463bfa0046c41d2f65a6335baaeefbba6c7dbd5681d5ca7c46";
-#[cfg(target_os = "linux")]
-pub(crate) const VTEX_SHA: &str =
-    "923e9723cbd925c63d20fa035c95ada879c4d2fb27b7b133b7306dedef6d8c6e";
-#[cfg(target_os = "linux")]
-pub(crate) const BSPPACK_SHA: &str =
-    "294b689c698888d3b1d12d7a26440a9aed977275f120a784fc7a8be39a73425c";
 
 pub(crate) fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())

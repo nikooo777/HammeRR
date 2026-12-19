@@ -6,7 +6,9 @@ Capture scene cubemaps and pack them into the published BSP.
 
 > [!NOTE]
 > Native capture requires Linux and a signed-in Steam client.
-> Keep the CS:S engine, texture compiler and BSP packer on the same supported build.
+> Use the CS:S engine, texture compiler and BSP packer from the same
+> supported build. HammeRR accepts Linux build 27426680. If a file does
+> not match, verify the game files in Steam.
 
 ## Generate reflections
 
@@ -36,6 +38,7 @@ Captures include supported [final detail models, cards and shapes](material-deta
 Their original assets must stay mounted; reflection generation does not pack them.
 Capture also includes native physics and dynamic props, sprites and ropes.
 Model companions, break models and material dependencies must resolve.
+Physics files can use short names for break models and ragdolls.
 The private client runs the authored scene through its normal startup and warmup;
 physics, animation and map I/O stay active. Props keep their original classes.
 The capture does not represent a later gameplay state.

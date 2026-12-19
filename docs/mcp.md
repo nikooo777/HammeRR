@@ -2703,6 +2703,8 @@ For an eligible stationary root or child `func_brush`, set `vrad_brush_cast_shad
 The same eligible stationary request also makes the model's baked maps reflected-light sources. `set_compile_settings` keeps the existing `bounces:0` through `4` depth for world/model maps and opted-in VHV; ambient/details keep filtered final-map reception. Supported source materials include existing opaque and enabled cutout/fractional/colored forms, with checked reflectivity providers. `get_compile_settings.brush_model_shadowing` reports this brush scope. Moving, parented and unrequested brush-model sources remain unavailable. Eligible VHV static-prop sources instead require `reflect_static_props`; other MDL source families remain unsupported. No intrinsic emission or native VRAD parity is implied.
 Game launches use `-insecure` and private validation uses `sv_lan 1`.
 Reflection capture also needs a ready `get_native_capture_runtime` result.
+The engine, texture compiler and BSP packer must match a supported set.
+Sign in to Steam before starting the build.
 Sign in to Steam before compilation. Readiness checks the installation and
 the running client. Capture checks the account.
 

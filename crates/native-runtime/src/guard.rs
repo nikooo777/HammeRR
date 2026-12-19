@@ -194,15 +194,31 @@ pub fn validate_environment(environment: &CaptureEnvironment) -> io::Result<()> 
             "Configured native engine root is not a Linux CS:S installation",
         ));
     }
+    let bin = root.join("bin/linux64");
+    let engine = util::hash_file(&bin.join("engine.so"), util::MAX_BSP)?;
+    let (vtex, bsppack) = match engine.as_str() {
+        "965b90157cbec58187c553ce8bb65907e186c990b08453cb4abd75e909ec794a" => (
+            "923e9723cbd925c63d20fa035c95ada879c4d2fb27b7b133b7306dedef6d8c6e",
+            "294b689c698888d3b1d12d7a26440a9aed977275f120a784fc7a8be39a73425c",
+        ),
+        "00a22356ac478eef637018c8ce9aa3a18145ea6f71aacc60dcbb3aa3fc31e57a" => (
+            "e58be806a6c31a255702e197a56e982fcf027503ae900a70a79672c41361526d",
+            "f2fba1a27fab354ec6046b78adbb476618ccb929571b0de61e8e37143368014e",
+        ),
+        _ => {
+            return Err(invalid(
+                "Unsupported native engine.so for reflection capture",
+            ));
+        }
+    };
     for (name, expected) in [
-        ("engine.so", util::ENGINE_SHA),
-        ("vtex_dll.so", util::VTEX_SHA),
-        ("bsppack.so", util::BSPPACK_SHA),
+        ("vtex_dll.so", vtex),
+        ("bsppack.so", bsppack),
         ("libsteam_api.so", util::STEAM_SHA),
     ] {
-        if util::hash_file(&root.join("bin/linux64").join(name), util::MAX_BSP)? != expected {
+        if util::hash_file(&bin.join(name), util::MAX_BSP)? != expected {
             return Err(invalid(format!(
-                "Native {name} changed; the supported runtime must be re-verified"
+                "Native {name} does not match the installed CS:S engine"
             )));
         }
     }

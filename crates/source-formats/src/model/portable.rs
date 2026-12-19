@@ -230,16 +230,10 @@ fn metadata(
     budget: &mut Budget<'_>,
     profile: StaticProfile,
 ) -> io::Result<()> {
-    let length = reader.count(316, MAX_METADATA_BYTES)?;
-    if length == 0 {
+    let Some(text) = reader.metadata(MAX_METADATA_BYTES)? else {
         return Ok(());
-    }
-    let start = reader.count(312, crate::mdl::MAX_MODEL_BYTES)?;
-    let bytes = reader.bytes(start, length)?;
-    let text = CStr::from_bytes_with_nul(bytes)
-        .map_err(|_| invalid("portable MDL metadata needs one terminal NUL"))?
-        .to_str()
-        .map_err(|_| invalid("portable MDL metadata must be UTF-8"))?;
+    };
+    let length = text.len() + 1;
     budget.charge(
         length * 32 + MAX_METADATA_NODES * std::mem::size_of::<Node>(),
         length,

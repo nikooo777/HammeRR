@@ -6,12 +6,12 @@ use source_formats::vmf::{Entity, Side};
 use source_formats::vmt::material_path;
 
 use super::super::portable_maps::Collection;
-use super::{Session, instances::Scene, static_props};
+use super::{Session, instances::Scene, props};
 
 pub(super) struct Checks<'a> {
     session: &'a Session,
     collection: Collection<'a>,
-    props: static_props::Checks,
+    props: props::Checks,
     models: BTreeSet<String>,
     materials: BTreeSet<String>,
     material_errors: BTreeMap<String, Option<String>>,
@@ -29,7 +29,7 @@ impl<'a> Checks<'a> {
         Self {
             session,
             collection,
-            props: static_props::Checks::default(),
+            props: props::Checks::default(),
             models,
             materials,
             material_errors: BTreeMap::new(),
@@ -100,7 +100,7 @@ impl<'a> Checks<'a> {
             location,
             result,
         );
-        if !missing_model && !entity.hidden && classname.eq_ignore_ascii_case("prop_static") {
+        if !missing_model && !entity.hidden {
             self.props
                 .inspect(&self.session.game, entity, location, poses, result);
         }
@@ -140,7 +140,7 @@ impl<'a> Checks<'a> {
         }
     }
 
-    pub fn finish(self, report: &mut Report) -> Vec<static_props::Collider> {
+    pub fn finish(self, report: &mut Report) -> Vec<props::Collider> {
         self.collection.finish_checks(report);
         self.props.colliders
     }

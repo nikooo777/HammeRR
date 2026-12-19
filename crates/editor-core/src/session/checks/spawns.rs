@@ -28,7 +28,7 @@ const TEAMS: [(&str, &str); 2] = [
     ("info_player_counterterrorist", "Counter-Terrorist"),
 ];
 
-pub(super) const SCOPE: &str = "Checks visible 32 × 32 × 72 standing hulls at their initial positions, including resolved instances. Covers world and detail brushes, func_brush, func_wall, func_wall_toggle, func_conveyor, terrain after LOD snapping and prop_static boxes or VPhysics pieces. Player clips affect movement only. Allows 0.01 units of surface contact. Other runtime entities, parented poses, removed triangles, ground support and live game changes are outside this check.";
+pub(super) const SCOPE: &str = "Checks visible 32 × 32 × 72 standing hulls at their initial positions, including resolved instances. Covers world and detail brushes, func_brush, func_wall, func_wall_toggle, func_conveyor, terrain after LOD snapping and static, dynamic and physics prop boxes or VPhysics pieces. Player clips affect movement only. Allows 0.01 units of surface contact. Other runtime entities, parented poses, removed triangles, ground support and live game changes are outside this check.";
 
 #[derive(Default)]
 struct Blockers {
@@ -113,7 +113,7 @@ fn ambiguous(id: u32, counts: &BTreeMap<u32, usize>) -> bool {
 pub(super) fn check(
     scene: &Scene<'_>,
     game: Option<&GameFs>,
-    colliders: &[super::static_props::Collider],
+    colliders: &[super::props::Collider],
     report: &mut Report,
 ) {
     let vmf = scene.vmf();
@@ -212,7 +212,7 @@ pub(super) fn check(
             Severity::Warning,
             "spawn_clearance_unchecked",
             &Location::default(),
-            "Game content is unavailable. Brush, terrain and static-prop collision were not checked.",
+            "Game content is unavailable. Brush, terrain and prop collision were not checked.",
             None,
         );
         return;
@@ -302,11 +302,7 @@ pub(super) fn check(
     }
 }
 
-fn check_boxes(
-    spawns: &mut [Spawn],
-    colliders: &[super::static_props::Collider],
-    report: &mut Report,
-) {
+fn check_boxes(spawns: &mut [Spawn], colliders: &[super::props::Collider], report: &mut Report) {
     let mut order: Vec<_> = (0..spawns.len()).collect();
     order.sort_unstable_by(|&a, &b| {
         spawns[a]
@@ -319,7 +315,13 @@ fn check_boxes(
     let mut consume = |report: &mut Report| {
         work += 1;
         if work > MAX_BOX_COMPARISONS {
-            report.add(Severity::Warning, "spawn_clearance_unchecked", &Location::default(), "Too many spawn and static-prop box pairs. Remaining collision pairs were not checked.", None);
+            report.add(
+                Severity::Warning,
+                "spawn_clearance_unchecked",
+                &Location::default(),
+                "Too many spawn and prop box pairs. Remaining collision pairs were not checked.",
+                None,
+            );
             return false;
         }
         true
@@ -359,21 +361,21 @@ fn check_boxes(
                     Some(mask) => mask,
                     None => {
                         report.add(Severity::Warning, "spawn_clearance_unchecked", &spawn.location,
-                            format!("The convex collision work limit was reached at prop_static {}. Remaining static prop intersections were not checked.", prop.path), None);
+                            format!("The convex collision work limit was reached at {}. Remaining prop intersections were not checked.", prop.path), None);
                         return;
                     }
                 }
             } else {
                 contents::SOLID
             };
-            spawn.block(mask, || format!("prop_static {}", prop.path));
+            spawn.block(mask, || prop.path.clone());
         }
     }
 }
 
 fn intersects_physics(
     pose: glam::DAffine3,
-    collision: &super::static_props::Collision,
+    collision: &super::props::Collision,
     spawn: &Spawn,
     remaining: &mut usize,
 ) -> Option<i32> {

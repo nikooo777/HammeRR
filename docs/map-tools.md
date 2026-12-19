@@ -70,12 +70,13 @@ identifies a failed expansion. Resolve it before checking spawn clearance.
   spawn selection skips the world origin `0 0 0`.
 - **Overlapping spawn hulls** identifies two spawns that share space.
 - **Blocked standing spawn hull** identifies blocking world or `func_detail`
-  brushes, brush models, terrain or static props set to **Use Bounding Box** or
-  **Use VPhysics**.
+  brushes, brush models, terrain or props.
 - **Player clip at spawn** identifies a movement hazard. A player can
   spawn inside a player clip and get stuck.
 - **Check static prop** reports invalid prop settings, a missing mesh file
   or a problem with the model or its required physics file.
+- **Check dynamic or physics prop** identifies incompatible models and
+  collision that the check cannot evaluate.
 
 Check the initial state of each unparented brush model.
 
@@ -89,9 +90,17 @@ aligns the grids. A face with player collision off can still affect its
 neighbours. If preparation fails, correct the reported problem and run
 checks again.
 
-For **Use VPhysics**, the check uses the player-blocking pieces of the
-first physics solid. Empty space between pieces stays clear. A missing
-or invalid collision file stops the check for that prop.
+Check the prop class and the starting position.
+
+1. Use a model with physics data for `prop_physics`. CS:S removes
+   `prop_dynamic` if the model has physics-only prop data.
+2. For **Use Bounding Box**, a static prop uses the bounds after rotation.
+   A dynamic prop uses the axis-aligned movement bounds.
+3. For **Use VPhysics**, leave space for the solid pieces. Gaps between
+   pieces stay clear. A missing physics file stops this check.
+
+The override classes skip the model class restriction. The check covers
+unparented props with one physics body. It reports unsupported poses.
 Check actual player placement, moving objects and ground support in CS:S.
 
 ### CS:S objectives

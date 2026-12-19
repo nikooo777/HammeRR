@@ -2,6 +2,29 @@ use crate::{fgd::Class, gamefs::asset_relative, vmf::Entity};
 
 pub const MAX_REFERENCE_BYTES: usize = 256;
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ModelUse {
+    Static,
+    Detail,
+    Dynamic,
+    Physics,
+}
+
+impl ModelUse {
+    pub fn prop(class: &str) -> Option<Self> {
+        match class {
+            "prop_static" => Some(Self::Static),
+            "prop_physics" | "prop_physics_override" => Some(Self::Physics),
+            "prop_dynamic" | "prop_dynamic_override" => Some(Self::Dynamic),
+            _ => None,
+        }
+    }
+
+    pub fn breakable(self) -> bool {
+        matches!(self, Self::Dynamic | Self::Physics)
+    }
+}
+
 pub fn is_source(class: Option<&Class>) -> bool {
     class
         .and_then(|class| class.property("model"))

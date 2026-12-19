@@ -29,8 +29,8 @@ impl CollisionContents {
         Ok(Self(contents))
     }
 
-    pub fn trace_hulls(&self, phy: &[u8], checksum: i32) -> io::Result<Vec<ConvexHull>> {
-        let (_, body) = mdl::physics_collision(phy, checksum)?;
+    pub fn trace_hulls(&self, phy: &[u8], checksum: i32) -> io::Result<(usize, Vec<ConvexHull>)> {
+        let (solids, body) = mdl::physics_collision(phy, checksum)?;
         let header = Reader::new(body, HEADER_BYTES)?;
         let size = (header.int(28)? >> 8) as usize;
         let reader = Reader::new(header.bytes(0, size)?, HEADER_BYTES)?;
@@ -101,6 +101,6 @@ impl CollisionContents {
                 triangles,
             });
         }
-        Ok(hulls)
+        Ok((solids, hulls))
     }
 }

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use source_formats::bsp::PakEntry;
+use source_formats::entity_resources::ModelUse;
 use source_formats::gamefs::{GameFs, asset_relative};
 use source_formats::keyvalues::{self, Node, Value};
 use source_formats::vmt::{self, Material};
@@ -10,20 +11,6 @@ use crate::Control;
 use crate::asset_sources::BuildMaterialSources;
 
 const DEPENDENCIES: [&str; 3] = ["$bottommaterial", "$crackmaterial", "$fallbackmaterial"];
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum ModelUse {
-    Static,
-    Detail,
-    Dynamic,
-    Physics,
-}
-
-impl ModelUse {
-    fn breakable(self) -> bool {
-        matches!(self, Self::Dynamic | Self::Physics)
-    }
-}
 
 pub(super) fn self_bottom(name: &str, key: &str, value: &str) -> bool {
     crate::water_dependencies::native_self_bottom(name, key, value)
@@ -157,16 +144,11 @@ impl<'a> Graph<'a> {
                     .map_err(|error| format!("entity:{}: {error}", entity.id))?;
                 continue;
             }
-            let usage = match class.as_str() {
-                "prop_static" => ModelUse::Static,
-                "prop_physics" | "prop_physics_override" => ModelUse::Physics,
-                "prop_dynamic" | "prop_dynamic_override" => ModelUse::Dynamic,
-                _ => {
-                    return Err(format!(
-                        "entity:{}: native reflection capture does not support the external model resource on {class}",
-                        entity.id
-                    ));
-                }
+            let Some(usage) = ModelUse::prop(&class) else {
+                return Err(format!(
+                    "entity:{}: native reflection capture does not support the external model resource on {class}",
+                    entity.id
+                ));
             };
             self.record_model(model, usage)
                 .map_err(|error| format!("entity:{}: {error}", entity.id))?;

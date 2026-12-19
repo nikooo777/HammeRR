@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use source_formats::bsp::surf;
+use source_formats::entity_resources::ModelUse;
 use source_formats::vmf::{Entity, Solid};
 
 use super::*;
@@ -135,23 +136,101 @@ impl BrushCollisionPose {
     };
 }
 
+fn collision_field<'a>(entity: &'a Entity, name: &str) -> Result<Option<&'a str>, String> {
+    let mut field = None;
+    for (key, value) in &entity.properties.0 {
+        let base = crate::brush_model_pose::pose_key(key)?;
+        if base.eq_ignore_ascii_case(name) {
+            if base.len() != key.len() || field.is_some() {
+                return Err(format!("Ambiguous {name} field"));
+            }
+            field = Some(value.trim());
+        }
+    }
+    Ok(field)
+}
+
+fn collision_integer(entity: &Entity, name: &str) -> Result<i32, String> {
+    collision_field(entity, name)?.map_or(Ok(0), |raw| {
+        raw.parse()
+            .map_err(|_| format!("{name} must be an integer"))
+    })
+}
+
+pub struct RuntimePropPose {
+    pub solid: u8,
+    pub transform: glam::DAffine3,
+    pub check_followers: bool,
+}
+
+pub fn initial_prop_collision_pose(entity: &Entity) -> Result<Option<RuntimePropPose>, String> {
+    use crate::brush_model_pose::{initial_offset, require_unparented};
+    let class = collision_field(entity, "classname")?
+        .ok_or("Missing classname")?
+        .to_ascii_lowercase();
+    let flags = collision_integer(entity, "spawnflags")?;
+    let (solid, check_followers) = match ModelUse::prop(&class) {
+        Some(ModelUse::Physics) => {
+            if flags & 0x200000 != 0 {
+                return Err("Physics with disabled simulation collisions is unsupported".into());
+            }
+            (6, false)
+        }
+        Some(ModelUse::Dynamic) => {
+            let solid = match collision_integer(entity, "solid")? {
+                0 => return Ok(None),
+                2 => 2,
+                6 => 6,
+                _ => return Err("Dynamic prop solid must be 0, 2 or 6".into()),
+            };
+            if flags & 256 != 0 {
+                return Ok(None);
+            }
+            (
+                solid,
+                collision_integer(entity, "DisableBoneFollowers")? == 0,
+            )
+        }
+        _ => return Err("Expected a dynamic or physics prop".into()),
+    };
+    require_unparented(&entity.properties.0)?;
+    if let Some(raw) = collision_field(entity, "modelscale")?
+        && raw.parse::<f32>() != Ok(1.0)
+    {
+        return Err("Collision requires unit model scale".into());
+    }
+    if collision_integer(entity, "CollisionGroup")? != 0 {
+        return Err("Custom collision groups are unsupported".into());
+    }
+    let origin = native_position(initial_offset(&entity.properties.0)?)?;
+    let transform = if solid == 2 {
+        glam::DAffine3::from_translation(origin)
+    } else {
+        if let (Some(_), Some(_)) = (
+            collision_field(entity, "angle")?,
+            collision_field(entity, "angles")?,
+        ) {
+            return Err("Use only one angle or angles field".into());
+        }
+        let angles = map_core::query::point_entity_angles(entity)
+            .map(|a| a.as_vec3().as_dvec3())
+            .filter(|a| a.is_finite())
+            .ok_or("Invalid prop angles")?;
+        glam::DAffine3::from_mat3_translation(map_core::query::source_angle_basis(angles), origin)
+    };
+    Ok(Some(RuntimePropPose {
+        solid,
+        transform,
+        check_followers,
+    }))
+}
+
 pub fn initial_brush_collision_pose(
     materials: &mut Materials<'_>,
     entity: &Entity,
 ) -> Result<Option<BrushCollisionPose>, String> {
     use crate::brush_model_pose::{initial_rotation, require_unparented};
-    let field = |name: &str| -> Result<i32, String> {
-        let mut values = entity.properties.get_all(name);
-        let Some(raw) = values.next() else {
-            return Ok(0);
-        };
-        if values.next().is_some() {
-            return Err(format!("Multiple {name} fields"));
-        }
-        raw.trim()
-            .parse()
-            .map_err(|_| format!("{name} must be an integer"))
-    };
+    let field = |name: &str| collision_integer(entity, name);
     let class = entity
         .classname()
         .ok_or("Missing classname")?

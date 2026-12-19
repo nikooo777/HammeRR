@@ -15,8 +15,8 @@ use super::{Actor, SelectMode, Session};
 mod assets;
 mod instances;
 mod objectives;
+mod props;
 mod spawns;
-mod static_props;
 
 const SDK_MAX_ENTITIES: usize = 8192;
 

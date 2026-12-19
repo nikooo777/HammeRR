@@ -648,6 +648,10 @@ fn material_names(
     Ok((materials, material_directories))
 }
 
+pub fn model_metadata(mdl: &[u8]) -> io::Result<Option<&str>> {
+    reader::Reader::new(mdl, 320)?.metadata(256 * 1024)
+}
+
 pub fn material_resources(mdl: &[u8]) -> io::Result<(Vec<String>, Vec<String>)> {
     ModelHeader::parse(mdl)?;
     let reader = reader::Reader::new(mdl, 408)?;

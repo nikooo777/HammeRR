@@ -47,6 +47,19 @@ impl<'a> Reader<'a> {
         ))
     }
 
+    pub fn metadata(&self, limit: usize) -> io::Result<Option<&'a str>> {
+        let length = self.count(316, limit)?;
+        if length == 0 {
+            return Ok(None);
+        }
+        let start = self.count(312, crate::mdl::MAX_MODEL_BYTES)?;
+        CStr::from_bytes_with_nul(self.bytes(start, length)?)
+            .map_err(|_| invalid("MDL metadata needs one terminal NUL"))?
+            .to_str()
+            .map(Some)
+            .map_err(|_| invalid("MDL metadata must be UTF-8"))
+    }
+
     pub fn short(&self, offset: usize) -> io::Result<u16> {
         Ok(u16::from_le_bytes(
             self.bytes(offset, 2)?.try_into().unwrap(),

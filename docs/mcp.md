@@ -340,10 +340,13 @@ Call `run_map_checks` after edits. Use `get_map_checks` to filter the results.
 solidity and pose of unparented `func_brush`, `func_wall`, `func_wall_toggle`
 and `func_conveyor` entities. For `prop_static`, they check the bounding box
 (`solid=2`) or the player-blocking convex pieces of the first physics
-solid (`solid=6`).
+solid (`solid=6`). For `prop_dynamic`, `prop_physics` and their override
+classes, checks use the initial pose. Dynamic boxes use movement bounds.
+Physics props use the model's collision file.
 Terrain uses stored collision vertices after compiler LOD snapping.
 `spawn_clearance_unchecked` gives the reason for an incomplete check.
-`static_prop_unchecked` gives the reason for a rejected prop.
+`static_prop_unchecked` and `runtime_prop_unchecked` identify rejected
+props. Check the model class, prop data, parent and collision file.
 Reloading models, materials or sounds makes the report stale. Run checks again.
 
 `asset_dependency` gives the failed reference and its first source.

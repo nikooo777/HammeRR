@@ -5,7 +5,8 @@
 Capture scene cubemaps and pack them into the published BSP.
 
 > [!NOTE]
-> Native capture requires Linux; it is unavailable on Windows.
+> Native capture requires Linux and a signed-in Steam client.
+> Keep the CS:S engine, texture compiler and BSP packer on the same supported build.
 
 ## Generate reflections
 
@@ -48,7 +49,8 @@ Unused detail models and sprite atlases are not required.
 4. Click **Apply capture runtime**.
 5. Check the resolved paths and readiness.
 
-**Cancel runtime edit** discards pending paths. Configuration does not launch the game.
+**Cancel runtime edit** discards pending paths. The client checks Steam sign-in
+when capture starts. Configuration does not launch the game.
 These machine paths stay outside build recipes.
 
 ## Reflective props

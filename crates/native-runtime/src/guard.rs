@@ -19,6 +19,8 @@ use crate::util::{self, MAX_CONFIG, invalid};
 mod cloud_log;
 use cloud_log::Observation as CloudLog;
 
+const SIGN_IN: &str = "Steam is offline. Sign in to Steam before capturing CS:S reflections";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Identity {
@@ -282,8 +284,13 @@ pub(crate) fn identity_worker(root: &Path, steam_root: &Path) -> io::Result<Iden
         let result = (|| {
             let user = user();
             let utils = utils();
-            if user.is_null() || utils.is_null() || app_id(utils) != 240 || !logged_on(user) {
-                return Err(invalid("Steam must have a live logged-on App240 identity"));
+            if user.is_null() || utils.is_null() || app_id(utils) != 240 {
+                return Err(invalid(
+                    "Steam did not supply a CS:S user and App240 identity",
+                ));
+            }
+            if !logged_on(user) {
+                return Err(invalid(SIGN_IN));
             }
             let id = get_id(user);
             let account = id as u32;
@@ -346,6 +353,11 @@ pub(crate) fn query_identity(
             if let Some(status) = child.try_wait()? {
                 return if status.success() {
                     Ok(())
+                } else if util::text(&log_path, 1024 * 1024)?
+                    .lines()
+                    .any(|line| line == SIGN_IN)
+                {
+                    Err(invalid(SIGN_IN))
                 } else {
                     Err(invalid(format!(
                         "Steam identity query failed; inspect {}",

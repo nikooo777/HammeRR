@@ -466,16 +466,32 @@ pub(crate) fn supervise(directory: &Path) -> io::Result<()> {
         },
     )?;
     let _lease = inherited_lease()?;
-    check_caller(&request, &directory)?;
+    let start = Instant::now();
+    let operation = run_supervised(&directory, &request);
+    let record = match &operation {
+        Ok(result) => result,
+        Err(error) => &WorkerResult {
+            success: false,
+            error: Some(error.to_string()),
+            elapsed_ms: start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+            verified_controls: false,
+        },
+    };
+    util::json_write(&directory.join("supervisor-result.json"), record)?;
+    operation.map(|_| ())
+}
+
+fn run_supervised(directory: &Path, request: &WorkerRequest) -> io::Result<WorkerResult> {
+    check_caller(request, directory)?;
     guard::validate_environment(&request.environment)?;
     guard::ensure_no_client(&request.environment.engine_root)?;
     let helper = helper()?;
-    check_caller(&request, &directory)?;
-    let baseline = match guard::begin(&request.environment, &helper, &directory) {
+    check_caller(request, directory)?;
+    let baseline = match guard::begin(&request.environment, &helper, directory) {
         Ok(baseline) => baseline,
         Err(error) => {
-            let drain = drain_record(&directory);
-            let audit = guard::finish_preflight(&directory);
+            let drain = drain_record(directory);
+            let audit = guard::finish_preflight(directory);
             let cleanup = combine([
                 ("preflight session drain".into(), drain),
                 ("preflight preservation".into(), audit),
@@ -488,7 +504,7 @@ pub(crate) fn supervise(directory: &Path) -> io::Result<()> {
     };
     let start = Instant::now();
     let operation = (|| {
-        check_caller(&request, &directory)?;
+        check_caller(request, directory)?;
         let wayland = directory.join(WAYLAND_DIRECTORY);
         fs::create_dir(&wayland)?;
         fs::set_permissions(&wayland, fs::Permissions::from_mode(0o700))?;
@@ -498,8 +514,8 @@ pub(crate) fn supervise(directory: &Path) -> io::Result<()> {
             .arg("--")
             .arg(&helper)
             .arg("--capture-worker")
-            .arg(&directory)
-            .current_dir(&directory)
+            .arg(directory)
+            .current_dir(directory)
             .env("WLR_BACKENDS", "headless")
             .env("WLR_HEADLESS_OUTPUTS", "1")
             .env("WLR_RENDERER", "pixman")
@@ -517,18 +533,18 @@ pub(crate) fn supervise(directory: &Path) -> io::Result<()> {
             child,
             session: std::process::id(),
             baseline: baseline.clone(),
-            directory: directory.clone(),
+            directory: directory.to_owned(),
             audited: false,
         };
         let waiting = (|| {
             let mut cancel_at = None;
             loop {
-                let parent_alive = caller_alive(&request);
+                let parent_alive = caller_alive(request);
                 if (!parent_alive || directory.join("cancel").exists()) && cancel_at.is_none() {
                     cancel_at = Some(Instant::now());
                     util::atomic_write(&directory.join("cancel"), b"cancel\n")?;
                 }
-                util::private_budget(&directory, &request.environment.engine_root)?;
+                util::private_budget(directory, &request.environment.engine_root)?;
                 if fs::metadata(directory.join("compositor.log"))?.len() > 8 * 1024 * 1024 {
                     return Err(invalid("Native compositor log exceeds 8 MiB"));
                 }
@@ -584,9 +600,9 @@ pub(crate) fn supervise(directory: &Path) -> io::Result<()> {
             (Err(e), _) | (_, Err(e)) => Err(e),
         }
     })();
-    let operation = if let Err(error) = operation {
-        let drain = drain_record(&directory);
-        let audit = guard::finish(&baseline, &directory, "supervisor-failure");
+    if let Err(error) = operation {
+        let drain = drain_record(directory);
+        let audit = guard::finish(&baseline, directory, "supervisor-failure");
         let cleanup = combine([
             ("drain".into(), drain),
             ("preservation audit".into(), audit),
@@ -597,23 +613,7 @@ pub(crate) fn supervise(directory: &Path) -> io::Result<()> {
         })
     } else {
         operation
-    };
-    let record = match &operation {
-        Ok(result) => WorkerResult {
-            success: true,
-            error: None,
-            elapsed_ms: result.elapsed_ms,
-            verified_controls: true,
-        },
-        Err(error) => WorkerResult {
-            success: false,
-            error: Some(error.to_string()),
-            elapsed_ms: start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
-            verified_controls: false,
-        },
-    };
-    util::json_write(&directory.join("supervisor-result.json"), &record)?;
-    operation.map(|_| ())
+    }
 }
 
 pub fn capture(

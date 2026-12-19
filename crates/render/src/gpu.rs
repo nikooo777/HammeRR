@@ -12,6 +12,7 @@ use crate::materials::{MaterialId, MaterialInfo, MaterialLibrary};
 use crate::scene::{Batch, LineVertex, SceneMesh, Vertex};
 
 mod baked_faces;
+pub(crate) use baked_faces::GPU_MATERIAL_OVERHEAD;
 mod color_correction;
 mod detail_radiance;
 mod environment;
@@ -1012,20 +1013,8 @@ impl Renderer {
                 uniform_entry(3, wgpu::ShaderStages::FRAGMENT),
                 texture_entry(4),
                 texture_entry(5),
-                wgpu::BindGroupLayoutEntry {
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::Cube,
-                        multisampled: false,
-                    },
-                    ..texture_entry(7)
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 8,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
+                environment::cube_entry(),
+                environment::sampler_entry(),
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -1529,7 +1518,20 @@ impl Renderer {
             .map(|source| {
                 source
                     .as_ref()
-                    .map(|source| self.baked_faces.upload_material(ctx, source))
+                    .map(|source| {
+                        let channel = mesh
+                            .baked_faces
+                            .as_ref()
+                            .ok_or("Missing baked lighting channel")?
+                            .channel;
+                        self.baked_faces.upload_material(
+                            ctx,
+                            source,
+                            channel,
+                            &self.black_cube,
+                            &self.sky_sampler,
+                        )
+                    })
                     .transpose()
             })
             .collect::<Result<Vec<_>, _>>()?;

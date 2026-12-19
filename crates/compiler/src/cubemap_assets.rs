@@ -17,7 +17,10 @@ pub use inspection::{
     CubemapBindingInspection, CubemapBindingSources, CubemapHelperSource, inspect_cubemap_bindings,
     inspect_root_cubemap_bindings,
 };
-pub use manifest::{read_generated_cubemaps, rebase_generated_cubemaps, verify_generated_cubemaps};
+pub use manifest::{
+    read_generated_cubemaps, read_generated_cubemaps_from_pak, rebase_generated_cubemaps,
+    verify_generated_cubemaps,
+};
 pub use sources::{ReflectionSourceGuard, capture_reflection_source_guard};
 
 pub(crate) use binding::prepare;

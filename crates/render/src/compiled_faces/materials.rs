@@ -1,20 +1,35 @@
 use std::{io, sync::Arc};
 
-use source_formats::{bsp::PakArchive, vmt, vtf::ImageFormat};
+use source_formats::{
+    bsp::PakArchive,
+    vmt,
+    vtf::{ImageFormat, Vtf},
+};
 
 use crate::materials::uv::checked_matrix as transform;
+use crate::materials::{detail, environment};
 
 mod normals;
 pub use normals::{validate_directional_inputs, validate_directional_inputs_controlled};
 
-pub const POLICY: &str = "Exact compiled static diffuse closure, PAK first and guarded original assets only when absent; base mip, linear repeat filtering for ordinary materials and mip0 nearest clamp/repeat for supported plain LightmappedGeneric alpha materials. Cutouts use the checked alpha-test reference; fractional base alpha uses ordered alpha blending without depth writes. Terrain paint alpha is not opacity. LDR diffuse sRGB to linear, HDR diffuse linear; finite static colour modulation; genuine UnlitGeneric without a lightmap retains final diffuse geometry without fabricated samples. Directional tangent normals use normalized squared positive compiler-basis projections; SSBump RGB directly weights the three directional maps. No native appearance, overbright upload or adaptation parity.";
+pub const POLICY: &str = "Exact compiled static diffuse closure, PAK first and guarded original assets only when absent; base mip, linear repeat filtering for ordinary materials and mip0 nearest clamp/repeat for supported plain LightmappedGeneric alpha materials. Cutouts use the checked alpha-test reference; fractional base alpha uses ordered alpha blending without depth writes. Terrain paint alpha is not opacity. LDR diffuse sRGB to linear, HDR diffuse linear; static colour, mode-0 detail and unmasked named or channel-specific packed reflections; genuine UnlitGeneric without a lightmap retains final diffuse geometry without fabricated samples. Directional tangent normals use normalized squared positive compiler-basis projections; SSBump RGB directly weights the three directional maps. No native appearance, overbright upload or adaptation parity.";
 pub const PROP_POLICY: &str = "Compiler-admitted selected-skin VertexLitGeneric and strict cutout closure; absent optional base texture means white, declared missing textures refuse. Base mip and linear repeat filtering; material alpha supplies native default 178/255 cutout coverage independently of VHV alpha. Decoded vertex radiance interpolates before diffuse and shared EV, safe Reinhard and one sRGB output; no VHV style decomposition. Double-sided editor inspection retains final triangles in diagnostic views; FACE luxel density and smoothing groups do not apply. Native culling, composed cutout appearance, gamma and adaptation parity are not established.";
 
 pub type Transform = [[f32; 3]; 2];
-pub const GPU_MATERIAL_OVERHEAD: usize = 176;
+pub(super) fn gpu_bytes<'a>(
+    materials: impl Iterator<Item = &'a Option<Arc<Material>>>,
+    channel: crate::LightingChannel,
+) -> Result<usize, String> {
+    materials.flatten().try_fold(0usize, |total, material| {
+        total
+            .checked_add(material.gpu_bytes(channel)?)
+            .ok_or_else(|| "Compiled material GPU byte count overflow".to_owned())
+    })
+}
 
 enum TextureMode {
     Diffuse,
+    Detail { tint: [f32; 3], factor: f32 },
     Alpha,
     Normal { ssbump: bool },
 }
@@ -22,6 +37,7 @@ enum TextureMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Single,
+    Detail,
     VertexTransition,
     TwoTextureBlend,
 }
@@ -67,11 +83,36 @@ pub struct NormalTexture {
 }
 
 #[derive(Debug)]
+pub(crate) struct Reflection {
+    ldr: Vtf,
+    hdr: Option<Vtf>,
+    pub parameters: [f32; 4],
+    pub hdr_peak: [f32; 3],
+}
+
+impl Reflection {
+    fn textures(&self) -> impl Iterator<Item = &Vtf> {
+        std::iter::once(&self.ldr).chain(&self.hdr)
+    }
+
+    pub(crate) fn cube(&self, channel: crate::LightingChannel) -> Result<&Vtf, String> {
+        match channel {
+            crate::LightingChannel::Ldr => Ok(&self.ldr),
+            crate::LightingChannel::Hdr => self
+                .hdr
+                .as_ref()
+                .ok_or_else(|| "Missing packed HDR reflection".into()),
+        }
+    }
+}
+
+#[derive(Debug)]
 pub struct Material {
     pub name: String,
     pub kind: Kind,
     pub diffuse: [Option<Arc<Texture>>; 2],
     pub normals: [Option<NormalTexture>; 2],
+    pub(crate) reflection: Option<Box<Reflection>>,
     pub diffuse_transform: [Transform; 2],
     pub normal_transform: [Transform; 2],
     pub color: [f32; 3],
@@ -83,7 +124,7 @@ pub struct Material {
 }
 
 impl Material {
-    pub fn decoded_bytes(&self) -> usize {
+    fn image_bytes(&self) -> usize {
         self.diffuse
             .iter()
             .flatten()
@@ -97,8 +138,22 @@ impl Material {
                 .sum::<usize>()
     }
 
-    pub fn gpu_bytes(&self) -> usize {
-        self.decoded_bytes() + GPU_MATERIAL_OVERHEAD
+    pub fn decoded_bytes(&self) -> usize {
+        self.image_bytes()
+            + self.reflection.as_ref().map_or(0, |reflection| {
+                reflection.textures().map(Vtf::encoded_size).sum()
+            })
+    }
+
+    pub fn gpu_bytes(&self, channel: crate::LightingChannel) -> Result<usize, String> {
+        let cube = self
+            .reflection
+            .as_ref()
+            .map(|reflection| reflection.cube(channel))
+            .transpose()?;
+        Ok(self.image_bytes()
+            + crate::gpu::GPU_MATERIAL_OVERHEAD
+            + cube.map_or(0, environment::gpu_bytes))
     }
 }
 
@@ -111,20 +166,19 @@ pub struct Budget {
 }
 
 pub fn load(
-    name: &str,
-    directional: bool,
-    lightmapped: bool,
+    reference: &super::MaterialReference,
+    include_hdr: bool,
     pak: &PakArchive,
     read: &mut dyn FnMut(&str) -> io::Result<Option<Vec<u8>>>,
     control: &mut dyn FnMut() -> Result<(), String>,
     budget: &mut Budget,
 ) -> Result<Material, String> {
     let initial = budget.decoded_bytes;
-    let result = load_inner(name, directional, lightmapped, pak, read, control, budget);
+    let result = load_inner(reference, include_hdr, pak, read, control, budget);
     if result.is_err() {
         budget.decoded_bytes = initial;
     }
-    result.map_err(|error| format!("Baked material {name}: {error}"))
+    result.map_err(|error| format!("Baked material {}: {error}", reference.name))
 }
 
 /// The resolved material must have passed the compiler's static-prop receiver admission.
@@ -170,6 +224,7 @@ fn load_static_prop_inner(
         kind: Kind::Single,
         diffuse: [diffuse, None],
         normals: [None, None],
+        reflection: None,
         diffuse_transform: [transform; 2],
         normal_transform: [transform; 2],
         color: [1.0; 3],
@@ -193,15 +248,17 @@ fn load_static_prop_inner(
 }
 
 fn load_inner(
-    name: &str,
-    directional: bool,
-    lightmapped: bool,
+    reference: &super::MaterialReference,
+    include_hdr: bool,
     pak: &PakArchive,
     read: &mut dyn FnMut(&str) -> io::Result<Option<Vec<u8>>>,
     control: &mut dyn FnMut() -> Result<(), String>,
     budget: &mut Budget,
 ) -> Result<Material, String> {
     control()?;
+    let name = &reference.name;
+    let directional = reference.directional;
+    let lightmapped = reference.lightmapped;
     source_formats::gamefs::asset_relative(name).map_err(|error| error.to_string())?;
     let maximum = budget.max_asset_bytes;
     let material = vmt::Material::load_with_reader(&vmt::material_path(name), &mut |path| {
@@ -216,6 +273,7 @@ fn load_inner(
         {
             Kind::VertexTransition
         }
+        "lightmappedgeneric" if material.get("$detail").is_some() => Kind::Detail,
         "lightmappedgeneric" | "unlitgeneric" => Kind::Single,
         "worldvertextransition" => Kind::VertexTransition,
         "worldtwotextureblend" => Kind::TwoTextureBlend,
@@ -268,15 +326,24 @@ fn load_inner(
         } else if material.shader == "worldvertextransition" {
             return Err("WorldVertexTransition requires $basetexture2".into());
         }
-    } else if kind == Kind::TwoTextureBlend
-        && let Some(detail) = material.get("$detail")
-    {
-        diffuse[1] =
-            Some(load_texture(detail, TextureMode::Diffuse, pak, read, control, budget)?.0);
-        let scale = scalar(&material, "$detailscale", vmt::DEFAULT_DETAIL_SCALE)?;
-        if scale == 0.0 {
-            return Err("WorldTwoTextureBlend requires nonzero $detailscale".into());
-        }
+    } else if let Some(detail) = material.get("$detail") {
+        let (mode, scale) = if kind == Kind::Detail {
+            let params = detail::Declaration::parameters(&material)?;
+            (
+                TextureMode::Detail {
+                    tint: params.tint,
+                    factor: params.factor,
+                },
+                params.scale,
+            )
+        } else {
+            let scale = scalar(&material, "$detailscale", vmt::DEFAULT_DETAIL_SCALE)?;
+            if scale == 0.0 {
+                return Err("WorldTwoTextureBlend requires nonzero $detailscale".into());
+            }
+            (TextureMode::Diffuse, scale)
+        };
+        diffuse[1] = Some(load_texture(detail, mode, pak, read, control, budget)?.0);
         diffuse_transform[1] = base_transform.map(|row| row.map(|value| value * scale));
     }
     let mut normals = [None, None];
@@ -326,6 +393,8 @@ fn load_inner(
         name: name.to_ascii_lowercase(),
         kind,
         diffuse,
+        reflection: load_reflection(&material, include_hdr, pak, read, control, budget)?
+            .map(Box::new),
         normals,
         diffuse_transform,
         normal_transform,
@@ -342,6 +411,88 @@ fn load_inner(
     };
     validate_directional_inputs_controlled(&material, control)?;
     Ok(material)
+}
+
+fn load_reflection(
+    material: &vmt::Material,
+    include_hdr: bool,
+    pak: &PakArchive,
+    read: &mut dyn FnMut(&str) -> io::Result<Option<Vec<u8>>>,
+    control: &mut dyn FnMut() -> Result<(), String>,
+    budget: &mut Budget,
+) -> Result<Option<Reflection>, String> {
+    let Some(reference) = material
+        .get("$envmap")
+        .filter(|value| !value.eq_ignore_ascii_case("env_cubemap"))
+    else {
+        return Ok(None);
+    };
+    for (key, value) in &material.params {
+        match key.as_str() {
+            "$envmap" | "$envmaptint" => {}
+            "$envmapframe" | "$envmapcontrast" if value.trim().parse::<f32>() == Ok(0.0) => {}
+            "$envmapsaturation" if value.trim().parse::<f32>() == Ok(1.0) => {}
+            "$basealphaenvmapmask"
+            | "$normalmapalphaenvmapmask"
+            | "$basetexturenoenvmap"
+            | "$basetexture2noenvmap"
+            | "$ssbump"
+            | "$nodiffusebumplighting"
+                if !flag(material, key)? => {}
+            _ if key.contains("envmap") || key == "$ssbump" || key == "$nodiffusebumplighting" => {
+                return Err(format!("Baked reflection preview excludes {key}"));
+            }
+            _ => {}
+        }
+    }
+    let ([r, g, b], fresnel) = environment::reflection_parameters(material)?;
+    let mut load = |hdr| {
+        let path = vmt::cubemap_path(reference, hdr).map_err(|error| error.to_string())?;
+        let bytes = read_asset(&path, pak, read, control, budget.max_asset_bytes)
+            .map_err(|error| format!("{path}: {error}"))?
+            .ok_or_else(|| format!("Missing reflection {path}"))?;
+        budget.decoded_bytes = budget
+            .decoded_bytes
+            .checked_add(bytes.len())
+            .filter(|&total| total <= budget.max_decoded_bytes)
+            .ok_or("Reflections exceed the material working budget")?;
+        let cube = Vtf::parse(bytes).map_err(|error| format!("{path}: {error}"))?;
+        environment::validate_cube(&cube, hdr).map_err(|error| format!("{path}: {error}"))?;
+        Ok::<_, String>(cube)
+    };
+    let ldr = load(false)?;
+    let hdr = include_hdr.then(|| load(true)).transpose()?;
+    let mut hdr_peak = [0.0_f32; 3];
+    if let Some(cube) = &hdr {
+        if (ldr.width, ldr.mip_count) != (cube.width, cube.mip_count) {
+            return Err(format!(
+                "LDR and HDR cubemap layouts differ for {reference}"
+            ));
+        }
+        for mip in 0..cube.mip_count {
+            for face in 0..6 {
+                control()?;
+                let bytes = cube
+                    .image_data(mip, 0, face)
+                    .map_err(|error| error.to_string())?;
+                for pixel in bytes.as_chunks::<8>().0 {
+                    for (peak, value) in hdr_peak.iter_mut().zip(pixel.as_chunks::<2>().0) {
+                        let value = half::f16::from_le_bytes(*value).to_f32();
+                        if !value.is_finite() || value < 0.0 {
+                            return Err("HDR reflection has negative or nonfinite radiance".into());
+                        }
+                        *peak = peak.max(value);
+                    }
+                }
+            }
+        }
+    }
+    Ok(Some(Reflection {
+        ldr,
+        hdr,
+        parameters: [r, g, b, fresnel],
+        hdr_peak,
+    }))
 }
 
 pub fn read_asset(
@@ -467,6 +618,7 @@ fn validate_parameters(material: &vmt::Material, kind: Kind) -> Result<(Coverage
                     | "$surfaceprop2"
                     | "$reflectivity"
                     | "$nodecal"
+                    | "$fresnelreflection"
                     | "$nolod"
                     | "$basetexture"
                     | "$albedo"
@@ -491,6 +643,9 @@ fn validate_parameters(material: &vmt::Material, kind: Kind) -> Result<(Coverage
             }
             "$detail" | "$detailscale" | "$detail_alpha_mask_base_texture"
                 if kind == Kind::TwoTextureBlend => {}
+            "$detail" | "$detailscale" | "$detailblendmode" | "$detailblendfactor"
+            | "$detailtint"
+                if kind == Kind::Detail => {}
             "$frame" | "$bumpframe" | "$bumpframe2" | "$detailframe" if value.trim() == "0" => {}
             "$alpha" | "$alpha2" if value.trim() == "1" => {}
             "$translucent" | "$alphatest" | "$additive" | "$selfillum" | "$vertexcolor"
@@ -575,7 +730,7 @@ fn load_texture(
     budget: &mut Budget,
 ) -> Result<(Arc<Texture>, NormalEncoding), String> {
     let (normal, ssbump, alpha) = match mode {
-        TextureMode::Diffuse => (false, false, false),
+        TextureMode::Diffuse | TextureMode::Detail { .. } => (false, false, false),
         TextureMode::Alpha => (false, false, true),
         TextureMode::Normal { ssbump } => (true, ssbump, false),
     };
@@ -590,7 +745,11 @@ fn load_texture(
     let source_bytes = bytes.len();
     let texture =
         source_formats::vtf::Vtf::parse(bytes).map_err(|error| format!("{path}: {error}"))?;
-    crate::normal_maps::validate_static_texture(&texture, budget.max_texture_axis)?;
+    if matches!(mode, TextureMode::Detail { .. }) {
+        detail::validate_texture(&texture, budget.max_texture_axis)?;
+    } else {
+        crate::normal_maps::validate_static_texture(&texture, budget.max_texture_axis)?;
+    }
     if alpha {
         texture
             .validate_native_mips()
@@ -647,6 +806,14 @@ fn load_texture(
     control()?;
     let mut pixels = if normal {
         decode_normals(&texture, encoding)?
+    } else if let TextureMode::Detail { tint, factor } = mode {
+        let mut gains = linear_sampler_components(&texture)?;
+        for pixel in &mut gains {
+            for (value, tint) in pixel.iter_mut().zip(tint) {
+                *value = 1.0 + (2.0 * *value * tint - 1.0) * factor;
+            }
+        }
+        gains
     } else {
         decode_diffuse(&texture)?
     };

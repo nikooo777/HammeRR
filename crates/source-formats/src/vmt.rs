@@ -308,6 +308,37 @@ pub fn texture_path(name: &str) -> String {
     asset_path(name, "vtf")
 }
 
+pub fn cubemap_path(reference: &str, hdr: bool) -> io::Result<String> {
+    let name = asset_relative(reference)?;
+    if name.is_empty()
+        || name.starts_with("materials/")
+        || name.starts_with('_')
+        || name == "env_cubemap"
+        || name
+            .rsplit('/')
+            .next()
+            .is_none_or(|file| file.contains('.') || file.starts_with("_rt_"))
+        || !reference.is_ascii()
+        || reference.trim() != reference
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "Expected a logical cubemap name without a prefix, extension or runtime target: {reference:?}"
+            ),
+        ));
+    }
+    let suffix = if hdr { ".hdr" } else { "" };
+    let path = format!("materials/{name}{suffix}.vtf");
+    if path.len() > 259 || reference.len() + suffix.len() > 259 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Cubemap name exceeds the 259-byte native path limit",
+        ));
+    }
+    Ok(path)
+}
+
 fn asset_path(name: &str, extension: &str) -> String {
     let mut path = normalize(name.trim());
     if !path.starts_with("materials/") {

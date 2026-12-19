@@ -95,6 +95,16 @@ impl Declaration {
                 _ => return Err(format!("Detail layers exclude material parameter {key}")),
             }
         }
+        let base_path = texture_reference(material, "$basetexture")?;
+        let base = base
+            .filter(|_| display_texture == Some(base_path.as_str()))
+            .ok_or("Detail layers require the exact declared base display texture")?;
+        validate_texture(base, u32::from(u16::MAX))
+            .map_err(|error| format!("{base_path}: {error}"))?;
+        Self::parameters(material)
+    }
+
+    pub(crate) fn parameters(material: &Material) -> Result<Self, String> {
         if let Some(mode) = material.get("$detailblendmode")
             && mode.trim().parse::<i32>() != Ok(0)
         {
@@ -103,12 +113,6 @@ impl Declaration {
         if !super::uv::is_axis_identity(material.get("$basetexturetransform")) {
             return Err("Detail layers require an identity base texture transform".into());
         }
-        let base_path = texture_reference(material, "$basetexture")?;
-        let base = base
-            .filter(|_| display_texture == Some(base_path.as_str()))
-            .ok_or("Detail layers require the exact declared base display texture")?;
-        validate_texture(base, u32::from(u16::MAX))
-            .map_err(|error| format!("{base_path}: {error}"))?;
         let path = texture_reference(material, "$detail")?;
         let scale = scalar(
             material,
@@ -209,7 +213,7 @@ fn scalar(
     }
 }
 
-fn validate_texture(texture: &Vtf, maximum_axis: u32) -> Result<(), String> {
+pub(crate) fn validate_texture(texture: &Vtf, maximum_axis: u32) -> Result<(), String> {
     validate_ordinary_color_texture(texture, maximum_axis)?;
     if texture.flags & FLAG_NOMIP != 0 && texture.mip_count != 1 {
         return Err("Detail layers require one mip with the No mip flag".into());

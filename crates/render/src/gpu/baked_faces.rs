@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use wgpu::util::DeviceExt;
 
-use super::GpuContext;
+use super::{GpuContext, environment};
+use crate::LightingChannel;
 use crate::compiled_faces::materials::{
     Coverage, Kind, Material, MaterialLighting, NormalEncoding, Texture,
     validate_directional_inputs,
@@ -75,7 +76,10 @@ struct MaterialParams {
     color: [f32; 4],
     diffuse_transform: [[[f32; 4]; 2]; 2],
     normal_transform: [[[f32; 4]; 2]; 2],
+    environment: [f32; 4],
 }
+
+pub(crate) const GPU_MATERIAL_OVERHEAD: usize = size_of::<MaterialParams>() + PARAM_BYTES;
 
 pub(super) struct MaterialResources {
     source: Arc<Material>,
@@ -89,7 +93,7 @@ pub(super) struct State {
     pub material_layout: wgpu::BindGroupLayout,
     pub settings_layout: wgpu::BindGroupLayout,
     resources: HashMap<usize, Weak<Resources>>,
-    materials: HashMap<usize, Weak<MaterialResources>>,
+    materials: HashMap<(usize, bool), Weak<MaterialResources>>,
     geometries: Vec<Weak<Reservation>>,
     allocated: Arc<AtomicUsize>,
     uploaded: usize,
@@ -113,7 +117,7 @@ impl State {
         }
         for material in mesh.baked_face_materials.iter().flatten() {
             bytes = bytes
-                .checked_add(validate_material(ctx, material)?)
+                .checked_add(validate_material(ctx, material, source.channel)?)
                 .ok_or("Baked surface aggregate GPU byte size overflowed")?;
         }
         let vertices = mesh
@@ -293,6 +297,8 @@ impl State {
                 texture(4),
                 texture(5),
                 super::uniform_entry(6, wgpu::ShaderStages::FRAGMENT),
+                environment::cube_entry(),
+                environment::sampler_entry(),
             ],
         });
         let settings_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -386,20 +392,33 @@ impl State {
         &mut self,
         ctx: &GpuContext,
         source: &Arc<Material>,
+        channel: LightingChannel,
+        black_cube: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
     ) -> Result<Arc<MaterialResources>, String> {
-        let id = Arc::as_ptr(source) as usize;
+        let id = (
+            Arc::as_ptr(source) as usize,
+            source.reflection.is_some() && channel == LightingChannel::Hdr,
+        );
         if let Some(resources) = self.materials.get(&id).and_then(Weak::upgrade)
             && Arc::ptr_eq(&resources.source, source)
         {
             return Ok(resources);
         }
-        let bytes = validate_material(ctx, source)?;
+        let bytes = validate_material(ctx, source, channel)?;
         self.prepare_upload(ctx, bytes)?;
         let reservation = Reservation::new(&self.allocated, bytes)?;
         let allocation = ctx.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let internal = ctx.device.push_error_scope(wgpu::ErrorFilter::Internal);
         let validation = ctx.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let group = material_binding(ctx, &self.material_layout, source);
+        let group = material_binding(
+            ctx,
+            &self.material_layout,
+            source,
+            channel,
+            black_cube,
+            sampler,
+        );
         self.uploaded += bytes;
         let validation = pollster::block_on(validation.pop());
         let internal = pollster::block_on(internal.pop());
@@ -411,7 +430,7 @@ impl State {
         }
         let resources = Arc::new(MaterialResources {
             source: source.clone(),
-            binding: group,
+            binding: group?,
             lighting: source.lighting,
             _reservation: reservation,
         });
@@ -636,7 +655,11 @@ fn binding(
     (lighting, settings)
 }
 
-fn validate_material(ctx: &GpuContext, source: &Material) -> Result<usize, String> {
+fn validate_material(
+    ctx: &GpuContext,
+    source: &Material,
+    channel: LightingChannel,
+) -> Result<usize, String> {
     let face_alpha = source.coverage != Coverage::Opaque
         && source.lighting == (MaterialLighting::Lightmap { directional: false });
     if source.coverage != Coverage::Opaque
@@ -671,7 +694,6 @@ fn validate_material(ctx: &GpuContext, source: &Material) -> Result<usize, Strin
             "Compiled surface material has incompatible lighting or coverage inputs".into(),
         );
     }
-    let mut bytes = size_of::<MaterialParams>() + size_of::<[f32; 4]>();
     let maximum = ctx.device.limits().max_texture_dimension_2d;
     for texture in source.diffuse.iter().flatten().chain(
         source
@@ -703,13 +725,8 @@ fn validate_material(ctx: &GpuContext, source: &Material) -> Result<usize, Strin
                 source.name
             ));
         }
-        bytes = texture
-            .pixels
-            .len()
-            .checked_mul(size_of::<[f32; 4]>())
-            .and_then(|size| bytes.checked_add(size))
-            .ok_or("Baked surface material GPU byte size overflowed")?;
     }
+    let bytes = source.gpu_bytes(channel)?;
     if bytes > MAX_GPU_BYTES {
         return Err("Baked surface material GPU payload exceeds its byte budget".into());
     }
@@ -743,7 +760,14 @@ fn material_binding(
     ctx: &GpuContext,
     layout: &wgpu::BindGroupLayout,
     source: &Material,
-) -> wgpu::BindGroup {
+    channel: LightingChannel,
+    black_cube: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+) -> Result<wgpu::BindGroup, String> {
+    let reflection = source.reflection.as_deref();
+    let cube = reflection
+        .map(|r| environment::upload(ctx, r.cube(channel)?))
+        .transpose()?;
     let absent = texture(
         ctx,
         &Texture {
@@ -781,6 +805,7 @@ fn material_binding(
                 Kind::Single => 0,
                 Kind::VertexTransition => 1,
                 Kind::TwoTextureBlend => u32::from(source.diffuse[1].is_some()) * 2,
+                Kind::Detail => 3,
             },
             encoding(0),
             encoding(1),
@@ -805,6 +830,7 @@ fn material_binding(
         ],
         diffuse_transform: transform(&source.diffuse_transform),
         normal_transform: transform(&source.normal_transform),
+        environment: reflection.map_or([0.0; 4], |r| r.parameters),
     };
     let params = ctx
         .device
@@ -813,7 +839,7 @@ fn material_binding(
             contents: bytemuck::bytes_of(&params),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-    ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+    Ok(ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some(&source.name),
         layout,
         entries: &[
@@ -837,8 +863,16 @@ fn material_binding(
                 binding: 6,
                 resource: params.as_entire_binding(),
             },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::TextureView(cube.as_ref().unwrap_or(black_cube)),
+            },
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
         ],
-    })
+    }))
 }
 
 fn texture(ctx: &GpuContext, source: &Texture) -> wgpu::Texture {

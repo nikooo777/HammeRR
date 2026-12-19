@@ -416,7 +416,11 @@ fn material_bound(material: &Material) -> Result<MaterialBounds, String> {
     if material.kind != Kind::Single {
         let second = texture_bound(material.diffuse[1].as_deref(), true)?;
         for channel in 0..3 {
-            diffuse[channel] = diffuse[channel].max(second[channel]);
+            diffuse[channel] = if material.kind == Kind::Detail {
+                diffuse[channel] * second[channel]
+            } else {
+                diffuse[channel].max(second[channel])
+            };
         }
     }
     let tint = material.color.map(f64::from);
@@ -513,6 +517,22 @@ fn baked_bound(
         }
     }
     let mut result = [0.0_f64; 3];
+    let mut reflected = [0.0_f64; 3];
+    if let Some(cube) = &material.reflection {
+        let lighting = mesh
+            .baked_faces
+            .as_ref()
+            .ok_or("Missing baked reflection channel")?;
+        let texture = cube.cube(lighting.channel)?;
+        for (index, peak) in reflected.iter_mut().enumerate() {
+            let brightness = if texture.format == source_formats::vtf::ImageFormat::Rgba16161616F {
+                cube.hdr_peak[index]
+            } else {
+                1.0
+            };
+            *peak = f64::from(brightness) * f64::from(cube.parameters[index]);
+        }
+    }
     for &index in indices {
         let vertex = &mesh.vertices[index as usize];
         let (light, scale, weight, final_light) = match material.lighting {
@@ -562,8 +582,9 @@ fn baked_bound(
                     );
                 }
             }
-            result[channel] =
-                result[channel].max(diffuse_tint * final_light[channel] * COMPOSITION_HEADROOM);
+            result[channel] = result[channel].max(
+                (diffuse_tint * final_light[channel] + reflected[channel]) * COMPOSITION_HEADROOM,
+            );
         }
     }
     Ok(result)

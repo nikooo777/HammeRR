@@ -236,6 +236,14 @@ pub fn read_generated_cubemaps(
 ) -> io::Result<Option<CubemapAssetManifest>> {
     let mut check = || checkpoint(control);
     let archive = bsp.pak_data_controlled(PakLimits::default(), &mut check)?;
+    read_generated_cubemaps_from_pak(bsp, &archive, control)
+}
+
+pub fn read_generated_cubemaps_from_pak(
+    bsp: &Bsp,
+    archive: &PakArchive,
+    control: &Control,
+) -> io::Result<Option<CubemapAssetManifest>> {
     let Some(entry) = archive
         .entries
         .iter()
@@ -248,7 +256,7 @@ pub fn read_generated_cubemaps(
     }
     let manifest: CubemapAssetManifest =
         serde_json::from_slice(&entry.data).map_err(invalid_json)?;
-    verify_generated_cubemaps(bsp, &manifest, control)?;
+    verify_archive(bsp, archive, &manifest, control)?;
     Ok(Some(manifest))
 }
 
@@ -506,9 +514,19 @@ pub fn verify_generated_cubemaps(
     control: &Control,
 ) -> io::Result<()> {
     checkpoint(control)?;
-    validate_manifest(manifest)?;
     let mut check = || checkpoint(control);
     let archive = bsp.pak_data_controlled(PakLimits::default(), &mut check)?;
+    verify_archive(bsp, &archive, manifest, control)
+}
+
+fn verify_archive(
+    bsp: &Bsp,
+    archive: &PakArchive,
+    manifest: &CubemapAssetManifest,
+    control: &Control,
+) -> io::Result<()> {
+    checkpoint(control)?;
+    validate_manifest(manifest)?;
     let entries: BTreeMap<_, _> = archive
         .entries
         .iter()

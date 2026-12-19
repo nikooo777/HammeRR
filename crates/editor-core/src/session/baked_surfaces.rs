@@ -28,7 +28,7 @@ const SOURCE_MODE: baked_build::SourceVerification =
     baked_build::SourceVerification::OriginalMetadata {
         maximum_bytes: MAX_METADATA_BYTES,
     };
-const DISPLAY_POLICY: &str = "Selected final BSP FACE and LIGHTING channel, without substitution. Stored style 0 defaults to unity; other omitted stored IDs default to zero. Linear RGBExp32/255 maps use face-isolated bilinear sampling at native luxel centers and static material directional reconstruction. Resolved compiled diffuse/blend and static tint multiply linear lighting times 2^EV, then one Reinhard transform and one sRGB output. No editor lighting or native appearance/adaptation parity.";
+const DISPLAY_POLICY: &str = "Selected final BSP FACE and LIGHTING channel, without substitution. Stored style 0 defaults to unity; other omitted stored IDs default to zero. Linear RGBExp32/255 maps use face-isolated bilinear sampling at native luxel centers and static material directional reconstruction. Lit diffuse, detail and tint plus view-dependent reflections receive 2^EV, one Reinhard transform and one sRGB output. No editor lighting or native appearance/adaptation parity.";
 const VIEW_POLICY: &str = "The compiled surface layer replaces authored brush and terrain draw surfaces. Working regions and draw distance include whole final faces and props by their initial-pose world AABB, without clipping triangles. Camera-following uses the effective working box. Authored query filters suppress the compiled layer because native records have no authored object identity; no contributor-derived subsets are inferred. Authored hiding, selection outlines, picking, entities and helpers remain authored; native FACE ordinals are not authored identities.";
 const PROP_POLICY: &str = "Final static-prop geometry uses the exact selected hardware draw LOD and native placement/skin. VHV RGB is decoded per hardware vertex as pow(2*byte/255,2.2_f32) before interpolation. Shared channel and exposure apply; static weight is fixed at 1 and FACE style gains do not affect VHV. Runtime point/spot style contributions are not simulated. Material coverage is independent of VHV alpha. Inspection is double-sided and does not claim native appearance/adaptation parity.";
 
@@ -407,7 +407,7 @@ fn decode(
         .checked_sub(particle_bytes)
         .ok_or("Compiled particle lighting exceeds the baked surface CPU budget")?;
     let assets = (!options.particle_lighting_only)
-        .then(|| assets::prepare(game, &bsp, scene.materials(), remaining, control))
+        .then(|| assets::prepare(game, &bsp, &scene, remaining, control))
         .transpose()?;
     let lighting = if scene.available_channels().contains(&LightingChannel::Ldr) {
         Some(scene.lighting(&LightingSettings::default())?)
@@ -826,7 +826,7 @@ impl Session {
             "material":render::compiled_faces::materials::POLICY,
             "style_zero_policy":if particle_styles {"fixed_unity"}else{"implicit_unity_unless_explicit_gain"},
             "styles_apply_to":if authored_styles {"authored_particle_timeline"}else if particle_styles {"faces_and_compiled_particle_tint"}else{"faces"},
-            "display_policy":if display.as_ref().is_ok_and(|display|display.active) {"Selected FACE/prop content and style composition remain linear through material multiplication, fog and translucency, then receive shared scene exposure and one Reinhard display pass; no native appearance/adaptation parity"}else{DISPLAY_POLICY},
+            "display_policy":if display.as_ref().is_ok_and(|display|display.active) {"Selected FACE/prop content and style composition remain linear through material multiplication, reflections, fog and translucency, then receive shared scene exposure and one Reinhard display pass; no native appearance/adaptation parity"}else{DISPLAY_POLICY},
             "static_props":{"enabled":self.baked_surfaces.preparation.compiled_static_props,"draw_lod":self.baked_surfaces.preparation.draw_lod,"static_weight":1,"style_decomposition":false,"runtime_direct_lighting":"not_simulated","policy":PROP_POLICY}})
     }
 

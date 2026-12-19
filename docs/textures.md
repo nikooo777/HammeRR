@@ -74,6 +74,7 @@ static textures and exclude proxies, alternate modes and combined effects.
 
 Static LDR cubes use `$envmaptint` and `$fresnelreflection`. Runtime
 `env_cubemap`, masks, bump layers, models and terrain are outside this preview.
+For generated map reflections, use [Baked surfaces](reflections.md#preview-a-capture).
 
 ## Preview animated base textures
 

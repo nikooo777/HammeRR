@@ -753,15 +753,10 @@ impl Scene {
                 total.checked_add(material.decoded_bytes())
             })
             .ok_or("Compiled prop material bytes overflow")?;
-        let material_gpu = mesh
-            .baked_face_materials
-            .iter()
-            .chain(materials)
-            .flatten()
-            .try_fold(0usize, |total, material| {
-                total.checked_add(material.gpu_bytes())
-            })
-            .ok_or("Compiled prop material GPU bytes overflow")?;
+        let material_gpu = super::materials::gpu_bytes(
+            mesh.baked_face_materials.iter().chain(materials),
+            lighting.channel,
+        )?;
         if sum_bytes(&[
             self.retained_bytes,
             extra_cpu_bytes,

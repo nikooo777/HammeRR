@@ -2675,6 +2675,14 @@ For an eligible stationary root or child `func_brush`, set `vrad_brush_cast_shad
 The same eligible stationary request also makes the model's baked maps reflected-light sources. `set_compile_settings` keeps the existing `bounces:0` through `4` depth for world/model maps and opted-in VHV; ambient/details keep filtered final-map reception. Supported source materials include existing opaque and enabled cutout/fractional/colored forms, with checked reflectivity providers. `get_compile_settings.brush_model_shadowing` reports this brush scope. Moving, parented and unrequested brush-model sources remain unavailable. Eligible VHV static-prop sources instead require `reflect_static_props`; other MDL source families remain unsupported. No intrinsic emission or native VRAD parity is implied.
 Game launches use `-insecure` and private validation uses `sv_lan 1`.
 Reflection capture also needs a ready `get_native_capture_runtime` result.
+Sign in to Steam before compilation. Readiness checks the installation and
+the running client. Capture checks the account.
+
+To view generated reflections, use `set_baked_surfaces` with `action:"prepare"`,
+then `action:"show"` with the returned token. The `lighting` action selects the
+LDR or HDR samples with their lightmaps. Named cubes need a matching
+`.hdr.vtf` in a dual build. Use `render_view` to see the result.
+See [reflection limits](baked-surfaces.md#limits).
 
 With `generate_reflections:true`, capture checks used final detail models and,
 when cards or shapes are emitted, the World's `detailmaterial` atlas (default

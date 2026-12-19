@@ -107,7 +107,7 @@ fn canonical_path(path: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn logical_path(reference: &str, material: bool, hdr: bool) -> io::Result<String> {
+fn logical_path(reference: &str, material: bool) -> io::Result<String> {
     canonical_path(reference)?;
     if reference.starts_with("materials/")
         || reference
@@ -121,20 +121,14 @@ fn logical_path(reference: &str, material: bool, hdr: bool) -> io::Result<String
             "Water dependencies require logical paths without materials/ or a terminal extension; runtime env_cubemap is unsupported",
         ));
     }
-    let extension = if material {
-        ".vmt"
-    } else if hdr {
-        ".hdr.vtf"
-    } else {
-        ".vtf"
-    };
+    let extension = if material { ".vmt" } else { ".vtf" };
     let path = format!("materials/{reference}{extension}");
     canonical_path(&path)?;
     Ok(path)
 }
 
 pub(crate) fn logical_material_path(reference: &str) -> io::Result<String> {
-    logical_path(reference, true, false)
+    logical_path(reference, true)
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -408,12 +402,12 @@ where
             }
             self.runtime_materials.insert(path.into());
         } else if matches!(key, "$bottommaterial" | "$underwateroverlay") {
-            let target = logical_path(reference, true, false)?;
+            let target = logical_path(reference, true)?;
             self.walk(&target, depth + 1)?;
         } else if key == "$envmap" {
             self.cubemap_pair(reference)?;
         } else {
-            let target = logical_path(reference, false, false)?;
+            let target = logical_path(reference, false)?;
             self.texture(&target, TextureRole::image(key))?;
         }
         Ok(())
@@ -524,7 +518,7 @@ where
             }
             if matches!(key.as_str(), "$basetexture" | "$bumpmap" | "%tooltexture") {
                 self.edge()?;
-                let target = logical_path(&parameter.value, false, false)?;
+                let target = logical_path(&parameter.value, false)?;
                 let layout = self.texture(&target, TextureRole::image(key))?;
                 if layout.first_frame != 0 {
                     return Err(invalid(format!(
@@ -538,9 +532,10 @@ where
     }
 
     fn cubemap_pair(&mut self, reference: &str) -> io::Result<()> {
-        let target = logical_path(reference, false, false)?;
+        canonical_path(reference)?;
+        let target = source_formats::vmt::cubemap_path(reference, false)?;
+        let hdr_path = source_formats::vmt::cubemap_path(reference, true)?;
         let ldr = self.texture(&target, TextureRole::Cubemap { hdr: false })?;
-        let hdr_path = logical_path(reference, false, true)?;
         let hdr = self.texture(&hdr_path, TextureRole::Cubemap { hdr: true })?;
         if (ldr.width, ldr.height, ldr.mips) != (hdr.width, hdr.height, hdr.mips) {
             return Err(invalid(format!(

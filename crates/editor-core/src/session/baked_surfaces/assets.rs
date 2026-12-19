@@ -5,7 +5,7 @@ use compiler::{
     asset_sources::{AssetSourceGuard, BuildMaterialSources},
 };
 use render::compiled_faces::{
-    MaterialReference,
+    Scene,
     materials::{self, Budget, Material},
 };
 use source_formats::{
@@ -40,10 +40,14 @@ impl Prepared {
 pub(super) fn prepare(
     game: &GameFs,
     bsp: &Bsp,
-    references: &[MaterialReference],
+    scene: &Scene,
     maximum_decoded_bytes: usize,
     control: &Control,
 ) -> Result<Prepared, String> {
+    let references = scene.materials();
+    let hdr = scene
+        .available_channels()
+        .contains(&render::LightingChannel::Hdr);
     if game.mounts.len() > MAX_MOUNTS
         || references.iter().filter(|material| material.used).count() > MAX_MATERIALS
     {
@@ -60,6 +64,16 @@ pub(super) fn prepare(
             control.checkpoint().map_err(std::io::Error::other)
         })
         .map_err(|error| error.to_string())?;
+    let manifest = compiler::cubemap_assets::read_generated_cubemaps_from_pak(bsp, &pak, control)
+        .map_err(|error| format!("Baked reflection bindings: {error}"))?;
+    if let Some(manifest) = manifest {
+        if manifest.phase != compiler::CubemapAssetPhase::Verified {
+            return Err("Baked surfaces require finished reflection captures".into());
+        }
+        if hdr && manifest.hdr_samples.len() != manifest.samples.len() {
+            return Err("The HDR build lacks matching HDR reflection captures".into());
+        }
+    }
     let sources = BuildMaterialSources::bounded(MAX_ASSET_BYTES, 4096, 16_384, 32_768);
     let mut budget = Budget {
         max_asset_bytes: MAX_ASSET_FILE_BYTES,
@@ -78,9 +92,8 @@ pub(super) fn prepare(
             continue;
         }
         let material = materials::load(
-            &reference.name,
-            reference.directional,
-            reference.lightmapped,
+            reference,
+            hdr,
             &pak,
             &mut |path| {
                 control.checkpoint().map_err(std::io::Error::other)?;

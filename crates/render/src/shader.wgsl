@@ -145,14 +145,12 @@ fn view_direction(position: vec3<f32>) -> vec3<f32> {
     return -globals.forward.xyz;
 }
 
-fn environment_reflection(in: VertexOut) -> vec3<f32> {
-    let params = material.environment;
+fn environment_reflection(position: vec3<f32>, surface_normal: vec3<f32>, params: vec4<f32>, enabled: bool) -> vec3<f32> {
     if globals.surface_view.x != 0u || all(params.rgb == vec3<f32>(0.0)) {
         return vec3<f32>(0.0);
     }
-    let enabled = (in.texture_flags & ENVIRONMENT_LAYER) != 0u;
-    let normal = normalize(select(vec3<f32>(0.0, 0.0, 1.0), in.normal, enabled));
-    let eye = view_direction(in.world_position);
+    let normal = normalize(select(vec3<f32>(0.0, 0.0, 1.0), surface_normal, enabled));
+    let eye = view_direction(position);
     let sampled = textureSample(environment_cube, environment_sampler, reflect(-eye, normal)).rgb;
     let edge = clamp(1.0 - dot(normal, eye), 0.0, 1.0);
     let squared = edge * edge;
@@ -285,7 +283,7 @@ fn shade_main(in: VertexOut) -> vec4<f32> {
         base_uv = affine_uv(base_uv, material.base_uv_transform);
     }
     var texel = textureSample(base_texture, texture_sampler, base_uv);
-    let reflected = environment_reflection(in);
+    let reflected = environment_reflection(in.world_position, in.normal, material.environment, (in.texture_flags & ENVIRONMENT_LAYER) != 0u);
     let uv_dx = dpdx(in.uv);
     let uv_dy = dpdy(in.uv);
     let grid_width = max(fwidth(in.lightmap.xy), vec2<f32>(0.00001));
@@ -437,6 +435,7 @@ struct BakedMaterial {
     color: vec4<f32>,
     diffuse_transform: array<array<vec4<f32>, 2>, 2>,
     normal_transform: array<array<vec4<f32>, 2>, 2>,
+    environment: vec4<f32>,
 }
 
 const BAKED_ALPHA_TEST: u32 = 4u;
@@ -505,7 +504,7 @@ fn baked_map(face: BakedFace, map: u32, uv: vec2<f32>) -> vec3<f32> {
     return mix(mix(a, b, fraction.x), mix(c, d, fraction.x), fraction.y);
 }
 
-fn baked_weights(in: VertexOut) -> vec3<f32> {
+fn baked_weights(in: VertexOut, normal: ptr<function, vec3<f32>>) -> vec3<f32> {
     var sampled = baked_texture(normal_texture, affine_uv(in.uv, baked_material.normal_transform[0])).xyz;
     if baked_material.options.x == 1u && baked_material.options.z != 0u {
         let second = baked_texture(second_normal_texture, affine_uv(in.uv, baked_material.normal_transform[1])).xyz;
@@ -518,14 +517,15 @@ fn baked_weights(in: VertexOut) -> vec3<f32> {
     let tangent = normalize(in.tangent.xyz - n * dot(in.tangent.xyz, n));
     let bitangent = cross(n, tangent) * in.tangent.w;
     let mapped = tangent * tangent_normal.x + bitangent * tangent_normal.y + n * tangent_normal.z;
+    *normal = mapped;
     let basis = bump_basis(n, tangent, bitangent);
     let projected = max(transpose(basis) * mapped, vec3<f32>(0.0));
     let squared = projected * projected;
     return squared / dot(squared, vec3<f32>(1.0));
 }
 
-fn baked_tonemap(diffuse: vec3<f32>, tint: vec3<f32>, light: vec3<f32>, scale: vec3<f32>, weight_scale: f32) -> vec3<f32> {
-    if globals.scene_display.x > 0.5 { return diffuse * tint * light * scale * weight_scale; }
+fn baked_tonemap(diffuse: vec3<f32>, tint: vec3<f32>, light: vec3<f32>, scale: vec3<f32>, weight_scale: f32, reflected: vec3<f32>) -> vec3<f32> {
+    if globals.scene_display.x > 0.5 { return diffuse * tint * light * scale * weight_scale + reflected; }
     let logarithm = log2(select(vec3<f32>(1.0), diffuse, diffuse > vec3<f32>(0.0)))
         + log2(select(vec3<f32>(1.0), tint, tint > vec3<f32>(0.0)))
         + log2(select(vec3<f32>(1.0), light, light > vec3<f32>(0.0)))
@@ -537,11 +537,17 @@ fn baked_tonemap(diffuse: vec3<f32>, tint: vec3<f32>, light: vec3<f32>, scale: v
     let small = exp2(-abs(logarithm));
     let denominator = vec3<f32>(1.0) + small;
     let mapped = select(small / denominator, vec3<f32>(1.0) / denominator, logarithm >= vec3<f32>(0.0));
-    return select(vec3<f32>(0.0), mapped, positive);
+    let base = select(vec3<f32>(0.0), mapped, positive);
+    // Reinhard(x + y) from Reinhard(x) keeps large diffuse products in log space.
+    let extra = reflected * baked_settings.x * (vec3<f32>(1.0) - base);
+    return (base + extra) / (vec3<f32>(1.0) + extra);
 }
 
 fn baked_diffuse(in: VertexOut, first: vec4<f32>) -> vec3<f32> {
     var diffuse = first.rgb;
+    if baked_material.options.x == 3u {
+        diffuse *= baked_texture(blend_texture, affine_uv(in.uv, baked_material.diffuse_transform[1])).rgb;
+    }
     if baked_material.options.x == 1u && (baked_material.options.w & 2u) != 0u {
         let second = baked_texture(blend_texture, affine_uv(in.uv, baked_material.diffuse_transform[1]));
         diffuse = mix(first.rgb, second.rgb, clamp(in.opacity, 0.0, 1.0));
@@ -563,9 +569,8 @@ fn fs_baked(in: VertexOut) -> SurfaceOutput {
 
 fn shade_baked(in: VertexOut) -> vec4<f32> {
     let surface_overlay = surface_diagnostic(in, max(fwidth(in.lightmap.xy), vec2<f32>(0.00001)));
-    if surface_overlay.a > 0.0 { return surface_overlay; }
     let first = baked_base(in);
-    let alpha = baked_coverage(first.a);
+    var normal = in.normal;
     let diffuse = baked_diffuse(in, first);
     let face = baked_faces[in.lighting_receiver >> 4u];
     var light = baked_map(face, 0u, in.lightmap.xy);
@@ -576,13 +581,16 @@ fn shade_baked(in: VertexOut) -> vec4<f32> {
         let b = baked_map(face, 2u, in.lightmap.xy);
         let c = baked_map(face, 3u, in.lightmap.xy);
         scale = max(a, max(b, c));
-        let weights = baked_weights(in);
+        let weights = baked_weights(in, &normal);
         weight_scale = max(weights.x, max(weights.y, weights.z));
         let divisor = select(vec3<f32>(1.0), scale, scale > vec3<f32>(0.0));
         let normalized_weights = weights / select(1.0, weight_scale, weight_scale > 0.0);
         light = (a / divisor) * normalized_weights.x + (b / divisor) * normalized_weights.y + (c / divisor) * normalized_weights.z;
     }
-    let color = baked_tonemap(diffuse, in.color.rgb * baked_material.color.rgb, light, scale, weight_scale);
+    let reflected = environment_reflection(in.world_position, normal, baked_material.environment, true);
+    if surface_overlay.a > 0.0 { return surface_overlay; }
+    let alpha = baked_coverage(first.a);
+    let color = baked_tonemap(diffuse, in.color.rgb * baked_material.color.rgb, light, scale, weight_scale, reflected);
     return vec4<f32>(apply_fog(in.world_position, color), alpha);
 }
 
@@ -592,12 +600,13 @@ fn fs_baked_unlit(in: VertexOut) -> SurfaceOutput {
 }
 
 fn shade_baked_unlit(in: VertexOut) -> vec4<f32> {
+    let reflected = environment_reflection(in.world_position, in.normal, baked_material.environment, true);
     let surface_overlay = surface_diagnostic(in, max(fwidth(in.lightmap.xy), vec2<f32>(0.00001)));
     if surface_overlay.a > 0.0 { return surface_overlay; }
     let first = baked_base(in);
     let alpha = baked_coverage(first.a);
     let diffuse = baked_diffuse(in, first);
-    let color = baked_tonemap(diffuse, in.color.rgb * baked_material.color.rgb, vec3<f32>(1.0), vec3<f32>(1.0), 1.0);
+    let color = baked_tonemap(diffuse, in.color.rgb * baked_material.color.rgb, vec3<f32>(1.0), vec3<f32>(1.0), 1.0, reflected);
     return vec4<f32>(apply_fog(in.world_position, color), alpha);
 }
 
@@ -613,7 +622,7 @@ fn shade_baked_vertex(in: VertexOut) -> vec4<f32> {
         return vec4<f32>(vec3<f32>(0.65) * in.color.rgb, 1.0);
     }
     let diffuse = baked_diffuse(in, first);
-    let color = baked_tonemap(diffuse, in.color.rgb * baked_material.color.rgb, in.baked_irradiance, vec3<f32>(1.0), 1.0);
+    let color = baked_tonemap(diffuse, in.color.rgb * baked_material.color.rgb, in.baked_irradiance, vec3<f32>(1.0), 1.0, vec3<f32>(0.0));
     return vec4<f32>(apply_fog(in.world_position, color), alpha);
 }
 

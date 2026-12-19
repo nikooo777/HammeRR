@@ -107,20 +107,14 @@ impl Declaration {
         base: Option<&Vtf>,
         display_texture: Option<&str>,
     ) -> Result<Self, String> {
-        let path = texture_reference(material, "$envmap")?;
-        if path == "materials/env_cubemap.vtf" {
+        let reference = material.get("$envmap").ok_or("Missing $envmap")?;
+        if reference.eq_ignore_ascii_case("env_cubemap") {
             return Err(
-                "Environment preview requires a named cube VTF for runtime env_cubemap materials"
-                    .into(),
+                "Use Generate reflections and Baked surfaces to preview env_cubemap".into(),
             );
         }
-        if path
-            .rsplit('/')
-            .next()
-            .is_some_and(|name| name.starts_with("_rt_"))
-        {
-            return Err("Environment preview excludes live render targets".into());
-        }
+        let path = source_formats::vmt::cubemap_path(reference, false)
+            .map_err(|error| error.to_string())?;
         if material.shader != "lightmappedgeneric"
             || material.is_tool()
             || material.translucent()
@@ -162,21 +156,13 @@ impl Declaration {
         {
             return Err("Environment preview requires an identity base texture transform".into());
         }
-        let base_path = texture_reference(material, "$basetexture")?;
+        let base_path = base_texture(material)?;
         let base = base
             .filter(|_| display_texture == Some(base_path.as_str()))
             .ok_or("Environment preview requires the exact declared base display texture")?;
         validate_ordinary_color_texture(base, u32::from(u16::MAX))
             .map_err(|error| format!("{base_path}: {error}"))?;
-        let tint = material.get("$envmaptint").map_or(Ok([1.0; 3]), |value| {
-            super::emission::tint(value, "$envmaptint")
-        })?;
-        let fresnel = material
-            .get("$fresnelreflection")
-            .map_or(Ok(1.0), |value| value.trim().parse::<f32>())
-            .ok()
-            .filter(|value| (0.0..=1.0).contains(value))
-            .ok_or("$fresnelreflection requires a finite scalar in 0..=1")?;
+        let (tint, fresnel) = reflection_parameters(material)?;
         Ok(Self {
             path,
             tint,
@@ -187,14 +173,8 @@ impl Declaration {
     fn load(self, fs: &GameFs, available: usize) -> Result<Asset, String> {
         let texture = super::read_vtf(fs, &self.path, Some(MAX_SOURCE_BYTES.min(available)))?
             .ok_or_else(|| format!("Environment cube {} was not found", self.path))?;
-        validate_cube(&texture).map_err(|error| format!("{}: {error}", self.path))?;
-        let gpu_bytes: usize = (0..texture.mip_count)
-            .map(|mip| {
-                let (w, h) = texture.mip_size(mip);
-                w as usize * h as usize * 6 * 4
-            })
-            .sum();
-        let bytes = texture.encoded_size() + gpu_bytes;
+        validate_cube(&texture, false).map_err(|error| format!("{}: {error}", self.path))?;
+        let bytes = texture.encoded_size() + gpu_bytes(&texture);
         if bytes > available {
             return Err(cache_limit());
         }
@@ -206,17 +186,51 @@ impl Declaration {
     }
 }
 
-fn texture_reference(material: &Material, key: &str) -> Result<String, String> {
+pub(crate) fn gpu_bytes(texture: &Vtf) -> usize {
+    let stride = if texture.format == source_formats::vtf::ImageFormat::Rgba16161616F {
+        8
+    } else {
+        4
+    };
+    (0..texture.mip_count)
+        .map(|mip| {
+            let (w, h) = texture.mip_size(mip);
+            w as usize * h as usize * 6 * stride
+        })
+        .sum()
+}
+
+pub(crate) fn reflection_parameters(material: &Material) -> Result<([f32; 3], f32), String> {
+    let tint = material.get("$envmaptint").map_or(Ok([1.0; 3]), |value| {
+        super::emission::tint(value, "$envmaptint")
+    })?;
+    let fresnel = material
+        .get("$fresnelreflection")
+        .map_or(Ok(1.0), |value| value.trim().parse::<f32>())
+        .ok()
+        .filter(|value| (0.0..=1.0).contains(value))
+        .ok_or("$fresnelreflection requires a finite scalar in 0..=1")?;
+    Ok((tint, fresnel))
+}
+
+fn base_texture(material: &Material) -> Result<String, String> {
     material
-        .get(key)
+        .get("$basetexture")
         .map(str::trim)
         .filter(|name| !name.is_empty() && asset_relative(name).is_ok())
         .map(texture_path)
         .filter(|path| path.len() <= MAX_PATH_BYTES && asset_relative(path).is_ok())
-        .ok_or_else(|| format!("Environment preview requires a bounded mounted {key} texture path"))
+        .ok_or_else(|| "Environment preview requires a bounded mounted $basetexture path".into())
 }
 
-fn validate_cube(texture: &Vtf) -> Result<(), String> {
+pub(crate) fn validate_cube(texture: &Vtf, hdr: bool) -> Result<(), String> {
+    if hdr {
+        if texture.format != source_formats::vtf::ImageFormat::Rgba16161616F {
+            return Err("HDR reflections require an RGBA16F cubemap".into());
+        }
+    } else if !crate::normal_maps::ordinary_ldr_format(texture.format) {
+        return Err("Environment preview requires an ordinary LDR cubemap".into());
+    }
     if !matches!(texture.faces, 6 | 7)
         || texture.frames != 1
         || texture.authored_frames != 1
@@ -231,10 +245,11 @@ fn validate_cube(texture: &Vtf) -> Result<(), String> {
             "Environment preview needs a static square power-of-two cubemap with axes 1–512".into(),
         );
     }
-    if texture.flags & !ALLOWED_FLAGS != 0
-        || !crate::normal_maps::ordinary_ldr_format(texture.format)
-    {
-        return Err("Environment preview requires an ordinary LDR cubemap without special sampling, procedural or render-target flags".into());
+    if texture.flags & !ALLOWED_FLAGS != 0 {
+        return Err(
+            "Environment preview excludes special sampling, procedural and render-target flags"
+                .into(),
+        );
     }
     if texture.flags & FLAG_NOMIP != 0 && texture.mip_count != 1 {
         return Err("Environment cubes with the No mip flag require exactly one mip".into());

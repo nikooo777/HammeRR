@@ -455,13 +455,7 @@ impl Scene {
                 total.checked_add(material.decoded_bytes())
             })
             .ok_or("Baked surface material byte count overflow")?;
-        let material_gpu_bytes = materials
-            .iter()
-            .flatten()
-            .try_fold(0usize, |total, material| {
-                total.checked_add(material.gpu_bytes())
-            })
-            .ok_or("Baked surface material GPU byte count overflow")?;
+        let material_gpu_bytes = materials::gpu_bytes(materials.iter(), lighting.channel)?;
         let cpu_bytes = sum_bytes(&[
             self.retained_bytes,
             lighting.cpu_byte_len()?,

@@ -16,6 +16,9 @@ The layer includes world/detail brushes, terrain, initial-pose brush models and 
 
 Face style 0 defaults to gain 1. Other stored face styles default to 0.
 Static props keep baked weight 1. Channel and exposure affect both.
+Enable [Generate reflections](reflections.md) before compilation to see the
+packed cubemaps. **Channel** selects the matching lightmaps and reflections.
+Style gains change the lightmaps. Recompile to change the captured scene.
 Gains range from 0 to 2; exposure ranges from −8 to +8 EV.
 A failed update keeps the previous settings. **Prepare** and **Clear** reset them.
 **Previous**, **Next** and **Inspect** page the selected records. Change **Draw LOD** before **Prepare**; an unavailable LOD stops preparation.
@@ -122,6 +125,14 @@ prepare again. Other objects still cast shadows on the prop.
 - The layer needs the current session's successful lit build. Recompile and prepare after source, asset or build-setting changes.
 - Missing selected channels, malformed inputs and unsupported material effects stop the complete preparation. Channels are never substituted.
 - Supported static shaders are `LightmappedGeneric`, `WorldVertexTransition`, `WorldTwoTextureBlend` and `UnlitGeneric`. Proxies and animated effects are unavailable.
+- A static `LightmappedGeneric` surface can use a mode-0 detail layer with
+  scale, tint and blend factor. Keep the base texture transform at identity.
+- Generated and named cubemaps support static tint and Fresnel on unmasked
+  surfaces. A named cube needs `name.vtf`. A dual build also needs a matching
+  `name.hdr.vtf` with RGBA16F pixels. Use a logical name such as `my_map/room`.
+- Without **Generate reflections**, `env_cubemap` surfaces show diffuse
+  lighting only. Reflection masks, SSBump reflections and custom contrast
+  or saturation stop preparation for bound cubes. Props use vertex lighting.
 - Face alpha requires the [supported plain material forms](brush-texture-shadows.md#material-opacity). Alpha modulation, combined cutout/translucent modes and alpha normal/blend effects reject. Translucent display sorts whole batches; intersecting surfaces can sort differently from the game.
 - Normal inputs include ordinary RGB/BGR, DXT, SSBump, signed vector formats and supported 16-bit float/UNORM formats. Undefined or uncertifiable filtered directional responses refuse explicitly.
 - Editing tools, drafts and Faces mode suppress the layer. Working boxes, camera-following and draw distance filter whole final faces and props by their bounds; they do not clip triangles.

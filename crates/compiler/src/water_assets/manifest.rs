@@ -199,7 +199,7 @@ fn verify_archive(
         .iter()
         .map(|entry| (entry.name.as_str(), entry.data.as_slice()))
         .collect::<BTreeMap<_, _>>();
-    let generated = crate::cubemap_assets::read_generated_cubemaps(bsp, control)?;
+    let generated = crate::cubemap_assets::read_generated_cubemaps_from_pak(bsp, archive, control)?;
     let reflections = LiquidReflections::new(generated.as_ref());
     let mut registered = BTreeSet::new();
     for asset in &manifest.assets {

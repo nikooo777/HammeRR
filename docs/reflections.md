@@ -41,6 +41,16 @@ physics, animation and map I/O stay active. Props keep their original classes.
 The capture does not represent a later gameplay state.
 Unused detail models and sprite atlases are not required.
 
+## Preview a capture
+
+1. After compilation, open **Build details… → Baked surfaces…**.
+2. Click **Prepare**, then **Show**.
+3. Choose **Channel** and click **Apply lighting**.
+4. Move the camera. Each reflective face uses its assigned sample from the BSP.
+
+The preview uses the captured scene. Moving objects do not update the textures.
+Use [Baked surfaces](baked-surfaces.md) for the supported materials.
+
 ## Configure the capture runtime
 
 1. Click **Configure capture…** in build settings.

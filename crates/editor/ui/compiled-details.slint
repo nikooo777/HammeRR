@@ -33,6 +33,10 @@ export component CompiledDetailsWindow inherits Window {
     in-out property <string> style-time: "0";
     in-out property <bool> settled-dynamic-lights;
     in property <string> settled-lights-error;
+    in property <int> settled-light-count;
+    in property <bool> has-spot-transition;
+    in-out property <string> spot-falloff;
+    in-out property <string> light-order;
     in-out property <bool> distance-fade;
     in-out property <string> sway-time: "0";
     in-out property <string> sway-amplitude: "0";
@@ -48,6 +52,7 @@ export component CompiledDetailsWindow inherits Window {
     in-out property <string> avoidance-recovery;
     in property <string> appearance-status;
     private property <bool> appearance-editable: root.has-token && !root.worker-active;
+    private property <length> light-input-width: 180px;
     callback choose-style(int);
     callback apply-lighting();
     callback apply-appearance();
@@ -150,6 +155,30 @@ export component CompiledDetailsWindow inherits Window {
                             CheckBox { text: "Settled dynamic lights"; checked <=> root.settled-dynamic-lights; enabled: root.has-token && !root.worker-active && root.settled-lights-error == ""; }
                         }
                         if root.style-mode-index == 1 && root.settled-lights-error != "": Text { text: root.settled-lights-error; wrap: word-wrap; color: Theme.text-muted; }
+                        if root.style-mode-index == 1 && root.settled-dynamic-lights && root.has-spot-transition: FieldRow {
+                            inset: false; label: "Spot falloff"; label-width: 132px;
+                            LineEdit {
+                                width: root.light-input-width;
+                                text <=> root.spot-falloff;
+                                placeholder-text: "No assumed exponent";
+                                accessible-label: "Preview spotlight falloff exponent";
+                                enabled: root.appearance-editable;
+                                accepted => { root.apply-lighting(); }
+                            }
+                            Text { text: "Preview only. Use 1 for a linear fade."; wrap: word-wrap; horizontal-stretch: 1; }
+                        }
+                        if root.style-mode-index == 1 && root.settled-dynamic-lights && root.modulation-index == 1 && root.settled-light-count >= 3: FieldRow {
+                            inset: false; label: "Light order"; label-width: 132px;
+                            LineEdit {
+                                width: root.light-input-width;
+                                text <=> root.light-order;
+                                placeholder-text: "Check all orders";
+                                accessible-label: "Preview light order";
+                                enabled: root.appearance-editable;
+                                accepted => { root.apply-lighting(); }
+                            }
+                            Text { text: "Preview only. Use 1 to " + root.settled-light-count + " once each. Separate with spaces."; wrap: word-wrap; horizontal-stretch: 1; }
+                        }
                         HorizontalLayout {
                             spacing: Theme.space;
                             Rectangle { horizontal-stretch: 1; }

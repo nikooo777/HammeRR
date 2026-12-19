@@ -67,6 +67,10 @@ fn read_lighting(value: &Value) -> Result<LightingSettings, String> {
             .map_err(|error| format!("Invalid detail modulation profile: {error}"))?,
         style_gains: serde_json::from_value(value["style_gains"].clone())
             .map_err(|error| format!("Invalid detail style settings: {error}"))?,
+        spot_falloff: serde_json::from_value(value["spot_falloff"].clone())
+            .map_err(|error| format!("Invalid spot falloff: {error}"))?,
+        light_order: serde_json::from_value(value["light_order"].clone())
+            .map_err(|error| format!("Invalid light order: {error}"))?,
         ..Default::default()
     })
 }
@@ -75,7 +79,7 @@ fn show_lighting(
     window: &CompiledDetailsWindow,
     settings: &LightingSettings,
     style_time_seconds: Option<f64>,
-    settled_dynamic_lights: bool,
+    lights: &Value,
 ) {
     window.set_lighting_index(mode_index(settings.mode));
     window.set_lighting_channel_index(i32::from(settings.channel == LightingChannel::Hdr));
@@ -85,7 +89,32 @@ fn show_lighting(
         settings.modulation_profile == ModulationProfile::NativeDetail,
     ));
     window.set_style_time(style_time_seconds.unwrap_or_default().to_string().into());
-    window.set_settled_dynamic_lights(settled_dynamic_lights);
+    window.set_settled_dynamic_lights(lights["settled_dynamic_lights"] == true);
+    window.set_settled_lights_error(
+        lights["settled_dynamic_lights_unavailable_reason"]
+            .as_str()
+            .unwrap_or("")
+            .into(),
+    );
+    window.set_settled_light_count(lights["settled_light_count"].as_u64().unwrap_or(0) as i32);
+    window.set_has_spot_transition(lights["has_spot_transition"] == true);
+    window.set_spot_falloff(
+        settings
+            .spot_falloff
+            .map(|value| value.to_string())
+            .unwrap_or_default()
+            .into(),
+    );
+    window.set_light_order(
+        settings
+            .light_order
+            .iter()
+            .flatten()
+            .map(u8::to_string)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .into(),
+    );
 }
 
 fn show_exposure_context(window: &CompiledDetailsWindow, session: &Session) {
@@ -264,6 +293,22 @@ fn chosen_lighting(
         (true, 1) => ModulationProfile::NativeDetail,
         _ => return Err("Unknown compiled detail modulation profile".into()),
     };
+    let settled = style_time_seconds.is_some() && window.get_settled_dynamic_lights();
+    let falloff = window.get_spot_falloff();
+    let spot_falloff = (settled && !falloff.trim().is_empty())
+        .then(|| parse_appearance_number(&falloff, "Enter a positive spot falloff exponent"))
+        .transpose()?;
+    let order = window.get_light_order();
+    let light_order = (settled
+        && modulation_profile == ModulationProfile::NativeDetail
+        && !order.trim().is_empty())
+    .then(|| {
+        order
+            .split_ascii_whitespace()
+            .map(|index| parse_appearance_number(index, "Separate light numbers with spaces"))
+            .collect::<Result<Vec<_>, _>>()
+    })
+    .transpose()?;
     Ok((
         LightingSettings {
             mode,
@@ -275,6 +320,8 @@ fn chosen_lighting(
             },
             modulation_profile,
             style_gains,
+            spot_falloff,
+            light_order,
             ..Default::default()
         },
         style_time_seconds,
@@ -383,15 +430,7 @@ fn present(
         window,
         &state.lighting,
         style_time_seconds,
-        report["lighting"]["settled_dynamic_lights"]
-            .as_bool()
-            .unwrap_or(false),
-    );
-    window.set_settled_lights_error(
-        report["lighting"]["settled_dynamic_lights_unavailable_reason"]
-            .as_str()
-            .unwrap_or("")
-            .into(),
+        &report["lighting"],
     );
     show_appearance(window, &report["appearance"])?;
     show_style(window, state);
@@ -768,15 +807,7 @@ impl Form {
             &self.window,
             &settings,
             observation["lighting_options"]["style_time_seconds"].as_f64(),
-            observation["settled_dynamic_lights"]
-                .as_bool()
-                .unwrap_or(false),
-        );
-        self.window.set_settled_lights_error(
-            observation["settled_dynamic_lights_unavailable_reason"]
-                .as_str()
-                .unwrap_or("")
-                .into(),
+            &observation,
         );
         {
             let mut state = self.state.borrow_mut();

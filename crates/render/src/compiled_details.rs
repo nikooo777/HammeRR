@@ -392,6 +392,8 @@ pub struct LightingSettings {
     pub exposure_ev: f64,
     pub modulation_profile: ModulationProfile,
     pub style_gains: Vec<StyleGain>,
+    pub spot_falloff: Option<f32>,
+    pub light_order: Option<Vec<u8>>,
     #[serde(flatten)]
     pub map_start_styles: Option<MapStartStyles>,
 }
@@ -430,6 +432,21 @@ impl LightingSettings {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        if self.spot_falloff.is_some() || self.light_order.is_some() {
+            let lights = self
+                .map_start_styles
+                .as_ref()
+                .and_then(|styles| styles.dynamic_lights.as_ref())
+                .ok_or("Spot falloff and light order require Settled dynamic lights")?;
+            if self.light_order.is_some()
+                && self.modulation_profile != ModulationProfile::NativeDetail
+            {
+                return Err("Light order requires Native detail modulation".into());
+            }
+            lights
+                .validate_preview(self.spot_falloff, self.light_order.as_deref())
+                .map_err(|error| error.to_string())?;
+        }
         if !self.exposure_ev.is_finite()
             || !(MIN_EXPOSURE_EV..=MAX_EXPOSURE_EV).contains(&self.exposure_ev)
         {
@@ -607,7 +624,7 @@ impl BakedLighting {
                 && !prop.uses_fast_sprite_path()
             {
                 let dynamic = lights
-                    .sample(prop.origin)
+                    .sample(prop.origin, settings.spot_falloff)
                     .map_err(|error| error.to_string())?;
                 for (total, value) in color.iter_mut().zip(dynamic) {
                     *total += f64::from(value);
@@ -649,7 +666,11 @@ impl BakedLighting {
                     .as_ref()
                     .map_or(Ok(([0.0; 3], [[0.0; 3]; 2])), |lights| {
                         lights
-                            .sample_order_bounds(prop.origin)
+                            .sample_order_bounds(
+                                prop.origin,
+                                settings.spot_falloff,
+                                settings.light_order.as_deref(),
+                            )
                             .map_err(|error| error.to_string())
                     })?;
             let candidate_count = if minimum == maximum { 1 } else { linear.len() };
@@ -684,7 +705,7 @@ impl BakedLighting {
         // The ordered style additions and gamma lookup are monotone in each channel.
         if minimum != maximum && transfer.lookup(minimum)? != transfer.lookup(maximum)? {
             return Err(
-                "Settled dynamic light slot order changes the native detail gamma bytes".into(),
+                "Settled lights give different native colours in different orders. Set Light order for this preview".into(),
             );
         }
         let decode = if prop.kind == 0 {

@@ -42,15 +42,28 @@ Enable **Settled dynamic lights** in **Map-start styles** to use up to four
 active `light_dynamic` points or spotlights. Fast vertical cards keep their
 stored colours.
 
-For a spotlight, set **Inner (bright) angle** and **Outer (fading) angle**.
-Use equal angles for a hard edge. Aim with the angles or the separate
-**Pitch** control. If a detail needs the undefined falloff between the
-two cones, the preview identifies the detail and the light.
-
 **Editor linear** adds the direct contributions in compiled entity order.
 **Native detail** uses the Source 1,024-entry lookup and the card or model
-colour transfer before exposure. It requires the same colour bytes in every
-light order. If the bytes differ, the previous settings stay active.
+colour transfer before exposure.
+
+### Set the spotlight fade and light order
+
+For a hard edge, set **Inner (bright) angle** and **Outer (fading) angle**
+to the same value. Aim with the angles or the separate **Pitch** control.
+
+CS:S can leave the fade between two cones undefined. Light order can also
+change the final colour. Leave both fields empty to stop on an uncertain
+result and keep the previous settings.
+
+1. For a spotlight with different inner and outer angles, set **Spot falloff**
+   to a positive exponent. Use `1` for a linear fade between the cones or
+   `2` for a faster decrease. This applies to all soft spotlights.
+2. For three or four lights in **Native detail**, enter **Light order**.
+   Number active lights from 1 in compiled entity order. Use each number
+   once, for example `3 1 2`. Skip lights with **Do not light models** set.
+3. Click **Apply lighting**. The VMF and BSP stay unchanged.
+
+### Styles and exposure
 
 Manual styles without a gain are off. Gains range from 0 to 2. Map-start
 styles use the compiled patterns at 10 Hz. Exposure ranges from −8 to +8 EV.

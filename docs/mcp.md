@@ -2799,8 +2799,20 @@ Set `settled_dynamic_lights:true` with `style_mode:"map_start"` to include up
 to four active, fixed, unnamed style-0 points or spotlights. Use a 1/32-unit
 origin grid and consistent `angles` and `pitch`. Spotlights require
 `0 ≤ _inner_cone ≤ _cone ≤ 180` and a positive outer angle at network
-precision. Settled lights are unavailable if a detail needs the undefined
-falloff between the cones. Fast vertical cards keep their stored lighting.
+precision. Fast vertical cards keep their stored lighting.
+
+Two optional `action:"lighting"` inputs require `settled_dynamic_lights:true`.
+They affect only the preview. Read `lighting.has_spot_transition` and
+`lighting.settled_light_count` after preparation.
+
+- Set `spot_falloff` to a positive exponent for all soft spotlights.
+  Use `1` for a linear fade. Omit it to reject undefined cone contributions.
+- With `modulation_profile:"native_detail"` and three or four active lights,
+  set `light_order` to a permutation such as `[3,1,2]`. Number the lights
+  from 1 in compiled entity order. Skip lights with `spawnflags & 2` set.
+  Omit the order to require the same colour
+  bytes in every order.
+
 Set `modulation_profile:"native_detail"` with `style_mode:"map_start"`. Cards
 need a translucent static `UnlitGeneric` atlas with vertex colour and alpha.
 Models need plain opaque, alpha-tested or translucent `UnlitGeneric` materials.
@@ -2808,10 +2820,9 @@ Use `action:"show"` to resolve them first. The default is `editor_linear`.
 Per record, `lighting.effective_linear` is the source sum before quantization,
 `lighting.native_gamma_bytes` is the native lookup result, and
 `lighting.native_linear_modulation` is the decoded value used for display.
-The linear sum uses compiled entity order. Native detail requires identical
-gamma bytes for each detail in every light order. A mismatch identifies the
-record and preserves the previous settings. Exposure and tone mapping use
-the editor display pipeline.
+The linear sum uses the specified order or compiled entity order.
+An uncertain result identifies the record and preserves the previous
+settings. Exposure and tone mapping use the editor display pipeline.
 New dual builds retain separate static LDR/HDR colours when they differ.
 Inspection reports options, available channels, raw extras, effective linear
 colour and exposed colour. Exposed values use the resolved pane's scene EV in

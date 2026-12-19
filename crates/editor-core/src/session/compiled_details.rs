@@ -29,7 +29,7 @@ const SOURCE_MODE: baked_build::SourceVerification =
     baked_build::SourceVerification::OriginalMetadata {
         maximum_bytes: MAX_METADATA_BYTES,
     };
-const NOTES: &str = "Final native dprp v4 records from the retained successful BSP, including explicit and scattered details; native ordinals have no authored identity. Editor shading is the default preview lighting. Baked LDR adds the shared native base and stored LDR style 0 at editor unity, divides RGBExp32 by 255 as linear modulation, clamps to 0–1 and rounds to 8-bit vertex color, with the editor's sRGB output and no editor lighting. Ordinary runtime styles refuse the complete Baked LDR layer. Cards can apply an authored sway time and amplitude. Swaying crosses and tris need a fixed angle or a seed for repeatable per-shape directions. The seed applies to native record ordinals for this build. Distance fade uses the native unzoomed range in Textured Perspective. One compatible map detail controller can reduce width and cutoff independently. Baked radiance combines the shared base and selected LDR/HDR style records with manual gains or authored map-start patterns. Independent EV preserves linear range until material multiplication and Reinhard display. Static contribution provenance is reported per record; old shared bases keep their original interpretation. Map-start styles can include up to four settled unnamed points or spotlights for models and scalar details. No receiver may require an undefined soft-cone falloff. Native fast vertical cards retain their stored lighting. Native detail modulation requires the same gamma bytes for each record across all native light slot orders and applies the receiver transfer before editor exposure. Cross and tri avoidance can sample one synthetic player path. Runtime light mutations, gameplay lighting, the live game random stream and native display adaptation are outside the preview. Even BSP ordinals mirror plain cards. Fast upright cards rotate about the bottom center and collapse when viewed along their vertical axis. Other pole views use the Source VectorAngles basis. Original compiler source guards and separately captured preview asset observations are checked independently. Preview texture reads do not acquire compiler provenance. Preparation verifies exact MDL/VVD/VTX identities in the shared model cache and refreshes requested stable material IDs. Currentness covers the committed map/settings/content epoch and tracked guards, not every world material. Unapplied drafts are not compiled. The layer never participates in authored picking, bounds, selection or Undo.";
+const NOTES: &str = "Final native dprp v4 records from the retained successful BSP, including explicit and scattered details; native ordinals have no authored identity. Editor shading is the default preview lighting. Baked LDR adds the shared native base and stored LDR style 0 at editor unity, divides RGBExp32 by 255 as linear modulation, clamps to 0–1 and rounds to 8-bit vertex color, with the editor's sRGB output and no editor lighting. Ordinary runtime styles refuse the complete Baked LDR layer. Cards can apply an authored sway time and amplitude. Swaying crosses and tris need a fixed angle or a seed for repeatable per-shape directions. The seed applies to native record ordinals for this build. Distance fade uses the native unzoomed range in Textured Perspective. One compatible map detail controller can reduce width and cutoff independently. Baked radiance combines the shared base and selected LDR/HDR style records with manual gains or authored map-start patterns. Independent EV preserves linear range until material multiplication and Reinhard display. Static contribution provenance is reported per record; old shared bases keep their original interpretation. Map-start styles can include up to four settled unnamed points or spotlights for models and scalar details. Set spot_falloff to preview details between spotlight cones. Native fast vertical cards retain their stored lighting. Native detail checks that each record gives the same gamma bytes across orders unless you specify light_order. Spot falloff and order are preview choices. Cross and tri avoidance can sample one synthetic player path. Runtime light mutations, gameplay lighting, the live game random stream and native display adaptation are outside the preview. Even BSP ordinals mirror plain cards. Fast upright cards rotate about the bottom center and collapse when viewed along their vertical axis. Other pole views use the Source VectorAngles basis. Original compiler source guards and separately captured preview asset observations are checked independently. Preview texture reads do not acquire compiler provenance. Preparation verifies exact MDL/VVD/VTX identities in the shared model cache and refreshes requested stable material IDs. Currentness covers the committed map/settings/content epoch and tracked guards, not every world material. Unapplied drafts are not compiled. The layer never participates in authored picking, bounds, selection or Undo.";
 
 struct Pending {
     token: u64,
@@ -221,12 +221,6 @@ fn decode(
         Ok((styles, lights)) => (
             Ok(styles),
             lights
-                .and_then(|lights| {
-                    lights.validate_receivers_controlled(&records.props, &mut || {
-                        control.checkpoint().map_err(std::io::Error::other)
-                    })?;
-                    Ok(lights)
-                })
                 .map(Arc::new)
                 .map_err(|error| baked_build::bounded_message(&error.to_string())),
         ),
@@ -621,12 +615,19 @@ impl Session {
     }
 
     pub fn compiled_details_observation(&self) -> Value {
+        let lights = self
+            .compiled_details
+            .ready
+            .as_ref()
+            .and_then(|ready| ready.settled_detail_lights.as_deref().ok());
         json!({"build":self.compiled_world_light_observation(),"token":self.detail_token(),
             "status":if self.compiled_details.requested && self.compiled_details.ready.as_ref().is_some_and(|ready|ready.assets.is_some()) && !self.detail_context_ready(){"context_suppressed"}else if self.compiled_details.status.is_empty(){"not_loaded"}else{self.compiled_details.status},
             "worker_active":self.compiled_details.worker.busy(),"requested":self.compiled_details.requested,
             "displayed":self.compiled_details.displayed && self.detail_context_ready(),"error":self.compiled_details.error,
             "lighting":self.compiled_details.lighting.mode.name(),"lighting_options":self.compiled_details.lighting,
             "settled_dynamic_lights":self.compiled_details.lighting.settled_dynamic_lights(),
+            "settled_light_count":lights.map(SettledDetailLights::source_count),
+            "has_spot_transition":lights.map(SettledDetailLights::has_spot_transition),
             "settled_dynamic_lights_unavailable_reason":self.compiled_details.ready.as_ref().and_then(|ready|ready.settled_detail_lights.as_ref().err()),
             "appearance":self.compiled_detail_appearance(),
             "complete":self.compiled_details.ready.as_ref().is_some_and(|ready|ready.assets.is_some()),
@@ -692,6 +693,7 @@ impl Session {
             .map_start_styles
             .as_ref()
             .map(MapStartStyles::time_seconds);
+        let lights = ready.and_then(|ready| ready.settled_detail_lights.as_deref().ok());
         json!({
             "mode":settings.mode.name(),"channel":settings.channel,"exposure_ev":settings.exposure_ev,"style_gains":settings.style_gains,
             "modulation_profile":settings.modulation_profile,
@@ -699,6 +701,9 @@ impl Session {
             "map_start_available":ready.map(|ready|ready.authored_styles.is_ok()),
             "map_start_unavailable_reason":ready.and_then(|ready|ready.authored_styles.as_ref().err()),
             "settled_dynamic_lights":settings.settled_dynamic_lights(),
+            "settled_light_count":lights.map(SettledDetailLights::source_count),
+            "has_spot_transition":lights.map(SettledDetailLights::has_spot_transition),
+            "spot_falloff":settings.spot_falloff,"light_order":settings.light_order,
             "settled_dynamic_lights_available":ready.map(|ready|ready.settled_detail_lights.is_ok()),
             "settled_dynamic_lights_unavailable_reason":ready.and_then(|ready|ready.settled_detail_lights.as_ref().err()),
             "requested_channel":settings.channel,"effective_channel":match settings.mode {Lighting::BakedRadiance if ready.is_some() && radiance_issue.is_none()=>Some(settings.channel), Lighting::BakedLdr if ready.is_some_and(|ready|ready.baked.baked_ldr_issue(&ready.records).is_none())=>Some(LightingChannel::Ldr), _=>None},
@@ -864,6 +869,8 @@ impl Session {
                 "map_start_available",
                 "map_start_unavailable_reason",
                 "settled_dynamic_lights_available",
+                "settled_light_count",
+                "has_spot_transition",
                 "settled_dynamic_lights_unavailable_reason",
             ] {
                 report["lighting"][field] = Value::Null;
@@ -1086,7 +1093,6 @@ impl Session {
         if lighting.map_start_styles.is_some() {
             return Err("Use a map-start time to resolve styles from the prepared build".into());
         }
-        lighting.validate()?;
         if lighting.modulation_profile == ModulationProfile::NativeDetail
             && style_time_seconds.is_none()
         {

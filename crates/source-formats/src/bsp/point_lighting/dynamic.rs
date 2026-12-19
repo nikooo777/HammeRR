@@ -1,6 +1,6 @@
 use std::io;
 
-use crate::{bsp::DetailProp, keyvalues::FlatBlock};
+use crate::keyvalues::FlatBlock;
 
 use super::styles::{field, integer};
 use super::{
@@ -238,38 +238,66 @@ impl SettledDetailLights {
         self.lights.len()
     }
 
-    pub fn validate_receivers_controlled(
-        &self,
-        props: &[DetailProp],
-        checkpoint: &mut impl FnMut() -> io::Result<()>,
-    ) -> io::Result<()> {
-        if !self
-            .lights
+    pub fn has_spot_transition(&self) -> bool {
+        self.lights
             .iter()
             .any(|light| light.stop_dot > light.stop_dot2)
-        {
-            return Ok(());
+    }
+
+    pub fn validate_preview(
+        &self,
+        spot_falloff: Option<f32>,
+        light_order: Option<&[u8]>,
+    ) -> io::Result<()> {
+        if let Some(exponent) = spot_falloff {
+            if !exponent.is_finite() || exponent <= 0.0 {
+                return Err(invalid("Spot falloff must be a finite, positive exponent"));
+            }
+            if !self.has_spot_transition() {
+                return Err(invalid(
+                    "Spot falloff needs an active spotlight with distinct inner and outer cones",
+                ));
+            }
         }
-        for (ordinal, prop) in props.iter().enumerate() {
-            checkpoint()?;
-            if !prop.uses_fast_sprite_path() {
-                self.sample(prop.origin)
-                    .map_err(|error| invalid(format!("Detail record {ordinal}: {error}")))?;
+        if let Some(order) = light_order {
+            let count = self.source_count();
+            if count < 3 {
+                return Err(invalid(
+                    "Light order needs at least three active lights. With fewer lights all orders give the same result",
+                ));
+            }
+            if order.len() != count || !(1..=count as u8).all(|index| order.contains(&index)) {
+                return Err(invalid(format!(
+                    "Light order must include each active light from 1 to {count} exactly once"
+                )));
             }
         }
         Ok(())
     }
 
-    pub fn sample(&self, origin: Point) -> io::Result<[f32; 3]> {
-        Ok(self.sample_terms(origin)?[..self.source_count()]
-            .iter()
-            .copied()
-            .fold([0.0; 3], Self::add_term))
+    pub fn sample(&self, origin: Point, spot_falloff: Option<f32>) -> io::Result<Point> {
+        Ok(
+            self.sample_terms(origin, spot_falloff, None)?[..self.source_count()]
+                .iter()
+                .copied()
+                .fold([0.0; 3], Self::add_term),
+        )
     }
 
-    pub fn sample_order_bounds(&self, origin: Point) -> io::Result<(Point, [Point; 2])> {
-        let mut terms = self.sample_terms(origin)?;
+    pub fn sample_order_bounds(
+        &self,
+        origin: Point,
+        spot_falloff: Option<f32>,
+        light_order: Option<&[u8]>,
+    ) -> io::Result<(Point, [Point; 2])> {
+        let mut terms = self.sample_terms(origin, spot_falloff, light_order)?;
         let terms = &mut terms[..self.source_count()];
+        if let Some(order) = light_order {
+            let sum = order.iter().copied().fold([0.0; 3], |sum, index| {
+                Self::add_term(sum, terms[usize::from(index) - 1])
+            });
+            return Ok((sum, [sum; 2]));
+        }
         let compiled = terms.iter().copied().fold([0.0; 3], Self::add_term);
         let mut bounds = [compiled; 2];
         if terms.len() > 2 {
@@ -300,7 +328,13 @@ impl SettledDetailLights {
         std::array::from_fn(|axis| sum[axis] + term[axis])
     }
 
-    fn sample_terms(&self, origin: Point) -> io::Result<[Point; MAX_DETAIL_LIGHTS]> {
+    fn sample_terms(
+        &self,
+        origin: Point,
+        spot_falloff: Option<f32>,
+        light_order: Option<&[u8]>,
+    ) -> io::Result<[Point; MAX_DETAIL_LIGHTS]> {
+        self.validate_preview(spot_falloff, light_order)?;
         if !world_point(origin) {
             return Err(invalid(
                 "Settled detail lighting needs a finite, in-range native origin",
@@ -308,12 +342,16 @@ impl SettledDetailLights {
         }
         let mut terms = [[0.0; 3]; MAX_DETAIL_LIGHTS];
         for (index, light) in self.lights.iter().enumerate() {
-            terms[index] = Self::sample_term(light, origin)?;
+            terms[index] = Self::sample_term(light, origin, spot_falloff)?;
         }
         Ok(terms)
     }
 
-    fn sample_term(light: &WorldLight, origin: Point) -> io::Result<Point> {
+    fn sample_term(
+        light: &WorldLight,
+        origin: Point,
+        spot_falloff: Option<f32>,
+    ) -> io::Result<Point> {
         let [x, y, z] = std::array::from_fn(|axis| light.origin[axis] - origin[axis]);
         let xy = x * x + y * y;
         let squared = xy + z * z;
@@ -321,7 +359,7 @@ impl SettledDetailLights {
             return Ok([0.0; 3]);
         }
         let inverse_length = inverse_sqrt_refined((z * z + NORMALIZE_EPSILON) + xy);
-        let direction_x = x * inverse_length;
+        let mut direction_x = x * inverse_length;
         if direction_x <= 0.0 {
             return Ok([0.0; 3]);
         }
@@ -336,10 +374,15 @@ impl SettledDetailLights {
             if cosine < light.stop_dot {
                 let fraction = (cosine - light.stop_dot2) / (light.stop_dot - light.stop_dot2);
                 if fraction != 1.0 {
-                    return Err(invalid(format!(
-                        "Settled detail spotlight at {:?} needs an undefined native falloff exponent. Use equal inner and outer cones or turn off Settled dynamic lights",
+                    let exponent = spot_falloff.ok_or_else(|| invalid(format!(
+                        "Spotlight at {:?} has no defined falloff between its cones. Set Spot falloff for this preview or use equal cones",
                         light.origin
-                    )));
+                    )))?;
+                    direction_x *= if exponent == 1.0 {
+                        fraction
+                    } else {
+                        fraction.powf(exponent)
+                    };
                 }
             }
         }

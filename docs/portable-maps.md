@@ -28,6 +28,9 @@ preloaded sound scripts.
 For [soundscapes](sounds.md#set-a-soundscape), it follows nested names,
 loops and random waves. A renamed copy or BSP gets its map script under
 the new name. If a different script uses that name, choose another name.
+For [particles](particles.md#use-a-map-particle-manifest), it keeps active
+manifests, PCFs and the materials for referenced and preloaded effects.
+For smoke stacks, it includes each numbered material up to the first gap.
 
 Assets that match official installed game VPKs stay base-game dependencies.
 Explicitly imported BSP assets are retained, including unused files.
@@ -79,10 +82,10 @@ Hammer is not supported. Use the plain export for external editing or builds.
 - Portable paths use lowercase printable ASCII, including spaces. Windows
   forbidden characters, trailing dots/spaces, reserved names, unsafe paths and
   case collisions refuse the package. Content lives under `materials`, `models`,
-  `sound`, `scripts`, `particles`, `resource` or `maps`; root `.vbsp`/`.rad` files
-  are also accepted.
-- External VMF instances, external model animation/includes, custom particle
-  files, choreography, resource files, dynamic scripts, ambiguous sound cues
+  `sound`, `scripts`, `particles`, `resource` or `maps`. Root `.vbsp` and `.rad`
+  files and `particles.txt` are also accepted.
+- External VMF instances, external model animation/includes, unlisted PCFs,
+  choreography, resource files, dynamic scripts, ambiguous sound cues
   and sound-script include/base directives, dynamic `$gender` sound paths,
   VTX LOD material replacements and unsupported dynamic material dependencies
   refuse sharing explicitly.

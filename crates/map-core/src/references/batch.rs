@@ -277,9 +277,7 @@ fn admit_scope(
         }
         if let Some(connection) = entity.connections.iter().flatten().find(|connection| {
             connection.fields().nth(1).is_some_and(|input| {
-                ["AddOutput", "RunScriptCode", "RunScriptFile", "Command"]
-                    .iter()
-                    .any(|known| input.eq_ignore_ascii_case(known))
+                crate::connections::is_dynamic_input(input) || input.eq_ignore_ascii_case("Command")
             })
         }) {
             return Err(format!(

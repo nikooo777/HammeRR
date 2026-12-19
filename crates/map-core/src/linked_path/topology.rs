@@ -152,9 +152,7 @@ fn check_conversion(
                     | "fireuser4"
                     | "inpass"
             );
-            let dynamic = ["AddOutput", "RunScriptCode", "RunScriptFile"]
-                .iter()
-                .any(|input| spec.input.eq_ignore_ascii_case(input));
+            let dynamic = connections::is_dynamic_input(&spec.input);
             let old_input = catalog.class(&graph.classname).and_then(|class| {
                 class
                     .inputs

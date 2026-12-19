@@ -11,6 +11,8 @@ pub use preview::{Child, MAX_PREVIEW_COLLECTIONS, Operator, Program, program};
 
 pub const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
+pub const PACKED_MANIFEST: &str = "particles.txt";
+pub const DEFAULT_MATERIAL: &str = "vgui/white";
 const MAX_GLOBAL_MANIFEST_FILES: usize = 128;
 const MAX_MAP_MANIFEST_FILES: usize = 64;
 const MAX_ELEMENTS: usize = 16384;
@@ -28,11 +30,19 @@ pub struct ManifestFile {
 #[derive(Clone, Debug)]
 pub struct Definition {
     pub name: String,
-    pub name_based_lookup: bool,
+    pub private_id: Option<[u8; 16]>,
+    pub root: bool,
     pub material: Option<String>,
+    pub cull_replacement: Option<String>,
     pub max_particles: Option<i32>,
     pub functions: BTreeMap<String, Vec<String>>,
-    pub children: Vec<String>,
+    pub children: Vec<ChildReference>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChildReference {
+    pub name: String,
+    pub private_id: Option<[u8; 16]>,
 }
 
 #[derive(Debug)]
@@ -205,9 +215,10 @@ enum Field {
     Constraints,
     Delay,
     PreventNameLookup,
+    CullReplacement,
 }
 
-const FIELD_NAMES: [&str; 14] = [
+const FIELD_NAMES: [&str; 15] = [
     "particlesystemdefinitions",
     "material",
     "max_particles",
@@ -222,6 +233,7 @@ const FIELD_NAMES: [&str; 14] = [
     "constraints",
     "delay",
     "preventnamebasedlookup",
+    "cull_replacement_definition",
 ];
 type FieldKeys = [Option<usize>; FIELD_NAMES.len()];
 
@@ -242,6 +254,16 @@ struct Element {
 }
 
 impl Element {
+    fn private_id(&self, keys: &FieldKeys) -> io::Result<Option<[u8; 16]>> {
+        match self.field(keys, Field::PreventNameLookup) {
+            Some(Attribute::Value(Property::Bool(disabled))) => {
+                Ok(disabled.then_some(self.identity))
+            }
+            None => Ok(None),
+            _ => Err(invalid("Particle name-based lookup flag must be boolean")),
+        }
+    }
+
     fn field(&self, keys: &FieldKeys, field: Field) -> Option<&Attribute> {
         self.attributes.get(&keys[field as usize]?)
     }
@@ -490,12 +512,16 @@ pub fn parse(data: &[u8]) -> io::Result<File> {
     } = &decoded;
     let mut metadata_bytes = 0usize;
     let mut definitions = Vec::new();
-    let mut roots = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut pending = std::collections::VecDeque::new();
     for index in elements[0].references(field_keys, Field::Definitions)? {
         let index = index.ok_or_else(|| invalid("Particle definition root is null"))?;
-        if !roots.insert(index) {
+        if !seen.insert(index) {
             return Err(invalid("Particle definition root is repeated"));
         }
+        pending.push_back((index, true));
+    }
+    while let Some((index, root)) = pending.pop_front() {
         let element = &elements[index];
         definition_name(element, strings)?;
         let mut functions = BTreeMap::new();
@@ -517,11 +543,17 @@ pub fn parse(data: &[u8]) -> io::Result<File> {
         for index in element.references(field_keys, Field::Children)? {
             let (_, child) = decoded.child_definition(*index)?;
             let name = &elements[child].name;
-            metadata_bytes += name.len();
+            metadata_bytes += name.len() + size_of::<ChildReference>();
             if metadata_bytes > MAX_METADATA_BYTES {
                 return Err(invalid("Particle definition metadata exceeds 8 MiB"));
             }
-            children.push(name.clone());
+            children.push(ChildReference {
+                name: name.clone(),
+                private_id: elements[child].private_id(field_keys)?,
+            });
+            if seen.insert(child) {
+                pending.push_back((child, false));
+            }
         }
         let material = match element.field(field_keys, Field::Material) {
             Some(Attribute::Value(Property::Text(value))) => Some(value.clone()),
@@ -533,19 +565,29 @@ pub fn parse(data: &[u8]) -> io::Result<File> {
             None => None,
             _ => return Err(invalid("Particle maximum count must be an integer")),
         };
-        let name_based_lookup = match element.field(field_keys, Field::PreventNameLookup) {
-            Some(Attribute::Value(Property::Bool(disabled))) => !*disabled,
-            None => true,
-            _ => return Err(invalid("Particle name-based lookup flag must be boolean")),
+        let cull_replacement = match element.field(field_keys, Field::CullReplacement) {
+            Some(Attribute::Value(Property::Text(value))) if value.len() < 128 => {
+                (!value.is_empty()).then(|| value.clone())
+            }
+            None => None,
+            _ => {
+                return Err(invalid(
+                    "Particle cull replacement must be a string under 128 bytes",
+                ));
+            }
         };
-        metadata_bytes += element.name.len() + material.as_ref().map_or(0, String::len);
+        metadata_bytes += element.name.len()
+            + material.as_ref().map_or(0, String::len)
+            + cull_replacement.as_ref().map_or(0, String::len);
         if metadata_bytes > MAX_METADATA_BYTES {
             return Err(invalid("Particle definition metadata exceeds 8 MiB"));
         }
         definitions.push(Definition {
             name: element.name.clone(),
-            name_based_lookup,
+            private_id: element.private_id(field_keys)?,
+            root,
             material,
+            cull_replacement,
             max_particles,
             functions,
             children,

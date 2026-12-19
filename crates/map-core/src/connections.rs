@@ -12,6 +12,14 @@ pub struct Spec {
     pub times: i32,
 }
 
+pub fn runs_script(input: &str) -> bool {
+    input.eq_ignore_ascii_case("RunScriptCode") || input.eq_ignore_ascii_case("RunScriptFile")
+}
+
+pub fn is_dynamic_input(input: &str) -> bool {
+    input.eq_ignore_ascii_case("AddOutput") || runs_script(input)
+}
+
 pub fn parse(connection: &Connection) -> Result<Spec, String> {
     let fields: Vec<_> = connection.fields().collect();
     if fields.len() != 5 {

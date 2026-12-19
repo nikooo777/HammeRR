@@ -47,6 +47,9 @@ Checks follow materials and textures, sky faces, models, physics
 break models, sprites, ropes, detail scripts, surface properties and sound cues.
 For [soundscapes](sounds.md#set-a-soundscape), checks follow loops, random
 waves and nested soundscapes. Save the map to include its local script.
+For [particles](particles.md#use-a-map-particle-manifest), checks follow
+child effects, cull replacements and materials. Smoke stacks include each
+numbered frame up to the first gap.
 They use the active game content, including assets in the VMF.
 Load the game FGD to check typed entity fields.
 

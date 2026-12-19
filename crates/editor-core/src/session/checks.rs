@@ -62,6 +62,7 @@ pub struct MapReport {
     material_generation: u64,
     model_generation: u64,
     sound_generation: u64,
+    particle_generation: u64,
     map_version: Option<String>,
     instance_dependencies: Option<compiler::instances::DependencyGuard>,
     source_path: Option<std::path::PathBuf>,
@@ -105,6 +106,7 @@ impl Session {
                 || report.material_generation != self.materials.generation()
                 || report.model_generation != self.models.borrow().reload_generation()
                 || report.sound_generation != self.sounds.asset_generation()
+                || report.particle_generation != self.particles.assets
                 || report.map_version.as_deref()
                     != self.document.vmf().world.properties.get("mapversion")
                 || report
@@ -469,6 +471,7 @@ impl Session {
             material_generation: self.materials.generation(),
             model_generation: self.models.borrow().reload_generation(),
             sound_generation: self.sounds.asset_generation(),
+            particle_generation: self.particles.assets,
             map_version: self
                 .document
                 .vmf()

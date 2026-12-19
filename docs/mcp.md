@@ -352,13 +352,16 @@ Terrain uses stored collision vertices after compiler LOD snapping.
 `spawn_clearance_unchecked` gives the reason for an incomplete check.
 `static_prop_unchecked` and `runtime_prop_unchecked` identify rejected
 props. Check the model class, prop data, parent and collision file.
-Reloading models, materials or sounds makes the report stale. Run checks again.
+Reloading models, materials, particles or sounds makes the report stale. Run checks again.
 
 `asset_dependency` gives the failed reference and its first source.
 Checks follow mounted files, including break models and ragdolls in PHY
 files. They do not create a package. The dependency pass allows 4,096 queued
 resources, 16,384 existence checks and 256 MiB of reads. It checks file
 presence for textures and audio. A warning can leave a branch incomplete.
+Smoke stacks include consecutive frames from 1. Check the connection index
+for `AddOutput` and `Command` notes. These inputs can change assets at runtime.
+Script and scene dependencies give a warning and block portable sharing.
 
 Set `soundscape` on `env_soundscape` or `env_soundscape_triggerable` to a
 script name. Checks and sharing resolve the global and map scripts, loop
@@ -720,7 +723,9 @@ See [Water and slime](water.md#preview-water-reflections-and-refraction).
 `browse_particles` returns the active `map_manifest`, or `null`. Browse and
 `inspect_particle` give each definition's `manifest` and PCF `source`. A
 mounted `maps/<saved map stem>_particles.txt` takes precedence for matching
-system names. Save As and Open update the active manifest.
+system names. A `particles.txt` from an attached BSP replaces that map list.
+Save As and Open update the active manifest. Checks and sharing follow
+preloaded and referenced systems, their children, replacement effects and materials.
 
 Set `particle_preview` to `off` to hide the preview. See [Particle effects](particles.md#preview-in-the-viewport).
 Use `set_entity_properties` with `set: {"angles": "90 0 0"}` to pitch the

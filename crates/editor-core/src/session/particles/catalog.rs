@@ -12,7 +12,7 @@ const MAX_SYSTEMS: usize = 16384;
 const MAX_METADATA_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone)]
-pub(super) struct Entry {
+pub(in crate::session) struct Entry {
     pub definition: particle::Definition,
     pub source: String,
     pub manifest: Arc<str>,
@@ -22,21 +22,22 @@ pub(super) struct Entry {
     pub fingerprint: u64,
 }
 
-pub(super) struct Catalog {
+pub(in crate::session) struct Catalog {
     pub entries: Vec<Entry>,
+    private: BTreeMap<[u8; 16], Entry>,
     aliases: BTreeMap<String, usize>,
     pub ambiguous: BTreeSet<String>,
     pub files: usize,
     pub map_manifest: Option<Arc<str>>,
 }
 
-pub(super) enum LookupError {
+pub(in crate::session) enum LookupError {
     Ambiguous,
     Missing,
 }
 
 impl LookupError {
-    pub(super) fn preview_message(self) -> &'static str {
+    pub(in crate::session) fn preview_message(self) -> &'static str {
         match self {
             Self::Ambiguous => "Particle system name matches more than one mounted definition",
             Self::Missing => "Particle system is outside the active manifest",
@@ -45,7 +46,7 @@ impl LookupError {
 }
 
 impl Catalog {
-    pub(super) fn unique_entry(&self, key: &str) -> Result<&Entry, LookupError> {
+    pub(in crate::session) fn unique_entry(&self, key: &str) -> Result<&Entry, LookupError> {
         if self.ambiguous.contains(key) {
             return Err(LookupError::Ambiguous);
         }
@@ -53,6 +54,23 @@ impl Catalog {
             .get(key)
             .map(|&index| &self.entries[index])
             .ok_or(LookupError::Missing)
+    }
+
+    pub(in crate::session) fn precached(&self) -> impl Iterator<Item = &Entry> {
+        self.entries
+            .iter()
+            .chain(self.private.values())
+            .filter(|entry| entry.definition.root && entry.precache)
+    }
+
+    pub(in crate::session) fn child(
+        &self,
+        child: &particle::ChildReference,
+    ) -> Result<&Entry, LookupError> {
+        match child.private_id {
+            Some(id) => self.private.get(&id).ok_or(LookupError::Missing),
+            None => self.unique_entry(&child.name.to_ascii_lowercase()),
+        }
     }
 }
 
@@ -68,21 +86,43 @@ pub(super) fn fingerprint(data: &[u8]) -> u64 {
     hasher.finish()
 }
 
-pub(super) fn map_manifest_path(path: &Path) -> Result<String, String> {
+pub(in crate::session) fn packed_manifest(vmf: &source_formats::vmf::Vmf) -> bool {
+    vmf.assets.as_ref().is_some_and(|assets| {
+        assets
+            .entries()
+            .iter()
+            .any(|entry| entry.name == particle::PACKED_MANIFEST)
+    })
+}
+
+pub(in crate::session) fn map_manifest_path(path: &Path) -> Result<String, String> {
     source_formats::entity_resources::map_script_path(path, "maps/", "_particles")
 }
 
 pub(super) fn load(game: &GameFs, map_manifest: Option<&str>) -> Result<Catalog, String> {
-    let global = read(game, GLOBAL_MANIFEST, particle::MAX_MANIFEST_BYTES)?;
+    let manifest = match map_manifest {
+        Some(path @ particle::PACKED_MANIFEST) => {
+            Some((path.into(), read(game, path, particle::MAX_MANIFEST_BYTES)?))
+        }
+        Some(path) => game
+            .read_limited(path, particle::MAX_MANIFEST_BYTES)
+            .map_err(|error| format!("{path}: {error}"))?
+            .map(|bytes| (path.to_owned(), bytes)),
+        None => None,
+    };
+    load_with_reader(manifest, |path, limit| read(game, path, limit))
+}
+
+pub(in crate::session) fn load_with_reader(
+    map_manifest: Option<(String, Vec<u8>)>,
+    mut read: impl FnMut(&str, usize) -> Result<Vec<u8>, String>,
+) -> Result<Catalog, String> {
+    let global = read(GLOBAL_MANIFEST, particle::MAX_MANIFEST_BYTES)?;
     let mut files =
         particle::manifest(&global).map_err(|error| format!("{GLOBAL_MANIFEST}: {error}"))?;
     let mut map_files = Vec::new();
     let mut active_map_manifest = None;
-    if let Some(path) = map_manifest
-        && let Some(data) = game
-            .read_limited(path, particle::MAX_MANIFEST_BYTES)
-            .map_err(|error| format!("{path}: {error}"))?
-    {
+    if let Some((path, data)) = map_manifest {
         map_files = particle::map_manifest(&data).map_err(|error| format!("{path}: {error}"))?;
         active_map_manifest = Some(Arc::<str>::from(path));
         let paths = map_files
@@ -93,6 +133,7 @@ pub(super) fn load(game: &GameFs, map_manifest: Option<&str>) -> Result<Catalog,
     }
     let mut catalog = Catalog {
         entries: Vec::new(),
+        private: BTreeMap::new(),
         aliases: BTreeMap::new(),
         ambiguous: BTreeSet::new(),
         files: files.len() + map_files.len(),
@@ -108,7 +149,6 @@ pub(super) fn load(game: &GameFs, map_manifest: Option<&str>) -> Result<Catalog,
         .chain(map_files.into_iter().map(|file| (file, map_source)))
     {
         let data = read(
-            game,
             &file.path,
             particle::MAX_FILE_BYTES.min(MAX_TOTAL_BYTES - total),
         )?;
@@ -116,34 +156,46 @@ pub(super) fn load(game: &GameFs, map_manifest: Option<&str>) -> Result<Catalog,
         let parsed = particle::parse(&data).map_err(|error| format!("{}: {error}", file.path))?;
         let fingerprint = fingerprint(&data);
         for definition in parsed.definitions {
-            if !definition.name_based_lookup {
-                continue;
-            }
-            if catalog.entries.len() == MAX_SYSTEMS {
-                return Err("Particle catalog exceeds 16,384 named systems".into());
+            if catalog.entries.len() + catalog.private.len() == MAX_SYSTEMS {
+                return Err("Particle catalog exceeds 16,384 systems".into());
             }
             metadata_bytes += definition.name.len()
                 + file.path.len()
                 + definition.material.as_ref().map_or(0, String::len)
+                + definition.cull_replacement.as_ref().map_or(0, String::len)
                 + definition
                     .functions
                     .values()
                     .flatten()
                     .map(String::len)
                     .sum::<usize>()
-                + definition.children.iter().map(String::len).sum::<usize>();
+                + definition
+                    .children
+                    .iter()
+                    .map(|child| size_of_val(child) + child.name.len())
+                    .sum::<usize>();
             if metadata_bytes > MAX_METADATA_BYTES {
                 return Err("Particle catalog metadata exceeds 16 MiB".into());
             }
-            catalog.entries.push(Entry {
+            let entry = Entry {
                 definition,
                 source: file.path.clone(),
                 manifest: manifest.clone(),
-                precache: file.precache,
+                precache: file.precache || !Arc::ptr_eq(manifest, &global_manifest),
                 encoded_bytes: data.len(),
                 elements: parsed.elements,
                 fingerprint,
-            });
+            };
+            if let Some(id) = entry.definition.private_id {
+                if catalog.private.insert(id, entry).is_some() {
+                    return Err(format!(
+                        "{}: duplicate private particle system ID",
+                        file.path
+                    ));
+                }
+            } else {
+                catalog.entries.push(entry);
+            }
         }
     }
     if let Some(manifest) = &active_map_manifest {

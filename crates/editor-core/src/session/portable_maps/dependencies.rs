@@ -19,9 +19,30 @@ use source_formats::{
 
 use crate::bounded_file::Source;
 
+mod particles;
 mod soundscapes;
 
 const LEGACY_VTX: [&str; 2] = [".dx80.vtx", ".sw.vtx"];
+
+fn effect_field(class: &str, key: &str) -> Option<&'static str> {
+    match (class, key.to_ascii_lowercase().as_str()) {
+        ("env_spritetrail", "spritename") => Some("sprite"),
+        ("point_tesla", "m_soundname") => Some("sound"),
+        ("env_screenoverlay", name)
+            if name
+                .strip_prefix("overlayname")
+                .is_some_and(|slot| matches!(slot.as_bytes(), [b'1'..=b'9'] | b"10")) =>
+        {
+            Some("material")
+        }
+        ("vgui_screen", "overlaymaterial") | ("material_modify_control", "materialname") => {
+            Some("material")
+        }
+        ("env_effectscript", "scriptfile") | ("env_speaker", "rulescript") => Some("script"),
+        ("logic_choreographed_scene", "scenefile" | "resumescenefile") => Some("scene"),
+        _ => None,
+    }
+}
 
 pub(super) fn required_base(paths: &BTreeSet<String>) -> impl Iterator<Item = &String> {
     paths.iter().filter(|path| {
@@ -194,11 +215,13 @@ pub(in crate::session) struct Collection<'a> {
     emission: Option<String>,
     surfaces: Option<Result<Surfaces, String>>,
     surface_uses: BTreeSet<String>,
+    smoke_sequences: BTreeSet<String>,
     registry_sources: BTreeSet<String>,
     cues: Option<Result<Cues, String>>,
     sound_sources: BTreeSet<String>,
     soundscapes: Option<Result<Arc<soundscapes::Catalog>, String>>,
     used_soundscapes: BTreeSet<(String, usize)>,
+    particles: particles::Dependencies,
 }
 
 impl<'a> Collection<'a> {
@@ -213,11 +236,13 @@ impl<'a> Collection<'a> {
             emission: None,
             surfaces: None,
             surface_uses: BTreeSet::new(),
+            smoke_sequences: BTreeSet::new(),
             registry_sources: BTreeSet::new(),
             cues: None,
             sound_sources: BTreeSet::new(),
             soundscapes: None,
             used_soundscapes: BTreeSet::new(),
+            particles: particles::Dependencies::default(),
         }
     }
 
@@ -314,17 +339,17 @@ impl<'a> Collection<'a> {
         let Some(map) = self.source.or(self.destination) else {
             return Ok(None);
         };
-        let script = |path: &Path| {
-            let name = script_path(path)?;
-            self.path(&name).map_err(|error| error.to_string())
-        };
-        let source = script(map)?;
-        let target = script(self.destination.unwrap_or(map))?;
+        let source = script_path(map)?;
+        let target = script_path(self.destination.unwrap_or(map))?;
         let bytes = if global.contains(&source) {
             None
         } else {
             self.read_optional(&source, "map script", limit)?
         };
+        if bytes.is_some() {
+            self.path(&source).map_err(|error| error.to_string())?;
+            self.path(&target).map_err(|error| error.to_string())?;
+        }
         if source != target && global.contains(&target) && bytes.is_some() {
             return Err(format!(
                 "A global script already uses {target}. Choose another map name."
@@ -403,7 +428,38 @@ impl<'a> Collection<'a> {
         entity: &Entity,
         catalog: &Catalog,
         missing_model: bool,
+        mut report: Option<&mut Report>,
     ) -> Result<(), String> {
+        for (index, connection) in entity.connections.iter().flatten().enumerate() {
+            let Some(input) = connection.fields().nth(1) else {
+                continue;
+            };
+            if map_core::connections::runs_script(input) {
+                self.location.connection = Some(index);
+                return Err(format!(
+                    "Entity {} {} → {input}: runtime script dependencies are unsupported",
+                    entity.id, connection.output
+                ));
+            }
+            if let Some(report) = report.as_deref_mut()
+                && (input.eq_ignore_ascii_case("AddOutput")
+                    || input.eq_ignore_ascii_case("Command"))
+            {
+                report.add(
+                    Severity::Info,
+                    "asset_dependency",
+                    &Location {
+                        connection: Some(index),
+                        ..self.location.clone()
+                    },
+                    format!(
+                        "{} → {input}: check assets chosen at runtime in CS:S.",
+                        connection.output
+                    ),
+                    None,
+                );
+            }
+        }
         let class = entity
             .properties
             .get("classname")
@@ -430,6 +486,17 @@ impl<'a> Collection<'a> {
         {
             self.location.property = Some("soundscape".into());
             return Err(format!("Entity {} needs a soundscape name", entity.id));
+        }
+        if class == "info_particle_system" {
+            self.location.property = Some("effect_name".into());
+            crate::session::particles::validate_particle_entity(entity)?;
+            if entity
+                .properties
+                .get("effect_name")
+                .is_none_or(|name| name.trim().is_empty())
+            {
+                return Err(format!("Entity {} needs a particle system name", entity.id));
+            }
         }
         let water_transition = map_core::overlay::water::is_transition(entity);
         if water_transition && map_core::overlay::water::has_transition_data(entity) {
@@ -458,16 +525,23 @@ impl<'a> Collection<'a> {
                 continue;
             }
             self.location.property = Some(key.into());
-            let kind = definition
-                .and_then(|definition| definition.property(key))
-                .map(|property| property.kind.as_str());
+            let kind = effect_field(class, key).or_else(|| {
+                definition
+                    .and_then(|definition| definition.property(key))
+                    .map(|property| property.kind.as_str())
+            });
             let from = format!("entity {} {key}", entity.id);
-            if key.eq_ignore_ascii_case("vscripts") {
+            if matches!(kind, Some("script" | "scene"))
+                || key.eq_ignore_ascii_case("vscripts")
+                || key.eq_ignore_ascii_case("thinkfunction")
+            {
                 return Err(format!(
-                    "{from}: dynamic script dependencies are unsupported"
+                    "{from}: runtime script or choreography dependencies are unsupported"
                 ));
             }
-            if matches!(class, "color_correction" | "color_correction_volume")
+            if class == "env_smokestack" && key.eq_ignore_ascii_case("SmokeMaterial") {
+                self.smoke_material(value, &from)?;
+            } else if matches!(class, "color_correction" | "color_correction_volume")
                 && key.eq_ignore_ascii_case("filename")
             {
                 self.enqueue(asset_relative(value).map_err(|e| e.to_string())?, from)?;
@@ -475,8 +549,10 @@ impl<'a> Collection<'a> {
                 || sound::uses_soundscape(class) && key.eq_ignore_ascii_case("soundscape")
             {
                 self.soundscape(value, &from)?;
-            } else if class == "info_particle_system" && key.eq_ignore_ascii_case("effect_name") {
-                return Err(format!("{from}: unresolved named resource {value}"));
+            } else if matches!(kind, Some("particlesystem"))
+                || class == "info_particle_system" && key.eq_ignore_ascii_case("effect_name")
+            {
+                self.particle(value, &from)?;
             } else if (key.eq_ignore_ascii_case("model")
                 || matches!(kind, Some("studio" | "sprite")))
                 && !value.starts_with('*')
@@ -501,8 +577,6 @@ impl<'a> Collection<'a> {
                 } else {
                     self.sound_cue(value, &from)?;
                 }
-            } else if matches!(kind, Some("particlesystem")) {
-                return Err(format!("{from}: unresolved named resource {value}"));
             }
         }
         Ok(())
@@ -532,6 +606,9 @@ impl<'a> Collection<'a> {
         if let Err(error) = self.world(vmf) {
             self.warn(report, error);
         }
+        if let Err(error) = self.prepare_particles(vmf) {
+            self.warn(report, error);
+        }
         if let Err(error) = self.surface_property("default", "map surface defaults") {
             self.warn(report, error);
         }
@@ -546,11 +623,11 @@ impl<'a> Collection<'a> {
         report: &mut Report,
     ) {
         self.location = location.clone();
-        if let Err(error) = self.entity(entity, catalog, missing_model) {
+        if let Err(error) = self.entity(entity, catalog, missing_model, Some(report)) {
             self.warn(
                 report,
                 format!(
-                    "{error}. Remaining fields on entity {} were not checked for dependencies.",
+                    "{error}. The dependency check for entity {} is incomplete.",
                     entity.id
                 ),
             );
@@ -586,6 +663,30 @@ impl<'a> Collection<'a> {
         }
         let relative = sound::audio_path(value).map_err(|e| format!("{from}: {e}"))?;
         self.enqueue(format!("sound/{relative}"), from)
+    }
+
+    fn smoke_material(&mut self, value: &str, from: &str) -> Result<(), String> {
+        let raw = asset_relative(value).map_err(|error| format!("{from}: {error}"))?;
+        let stem = raw.strip_suffix(".vmt").unwrap_or(&raw);
+        if !stem.is_ascii() || stem.ends_with('/') || stem.is_empty() {
+            return Err(format!("{from}: expected an ASCII smoke material name"));
+        }
+        let primary = crate::sprite_resource::material_path(&format!("{stem}.vmt"))?;
+        self.enqueue(primary, from)?;
+        let prefix = &stem[..stem.len() - 1];
+        if !self.smoke_sequences.insert(prefix.to_owned()) {
+            return Ok(());
+        }
+        for index in 1..=PakLimits::default().max_entries {
+            let frame = format!("{prefix}{index}.vmt");
+            if !self.exists(&format!("materials/{frame}"), from)? {
+                return Ok(());
+            }
+            self.enqueue(crate::sprite_resource::material_path(&frame)?, from)?;
+        }
+        Err(format!(
+            "{from}: smoke sequence exceeds the dependency limit"
+        ))
     }
 
     fn load_cues(&mut self) -> Result<Cues, String> {
@@ -1076,6 +1177,7 @@ pub(super) fn collect(
     let mut c = Collection::new(Input::Package(&mut package), source, destination);
     c.surface_property("default", "map surface defaults")?;
     c.world(vmf)?;
+    c.prepare_particles(vmf)?;
     for path in imported {
         c.enqueue(path, "imported package")?;
     }
@@ -1088,7 +1190,7 @@ pub(super) fn collect(
         }
     }
     for entity in &vmf.entities {
-        c.entity(entity, catalog, false)?;
+        c.entity(entity, catalog, false, None)?;
     }
     while let Some(result) = c.next() {
         result?;

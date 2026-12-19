@@ -38,6 +38,7 @@ pub fn asset_path(path: &str) -> io::Result<String> {
             .all(|b| b.is_ascii_graphic() && !b"<>:\"|?*".contains(&b) || b == b' ')
         || (!canonical.ends_with(".vbsp")
             && !canonical.ends_with(".rad")
+            && canonical != crate::particle::PACKED_MANIFEST
             && ![
                 "materials/",
                 "models/",

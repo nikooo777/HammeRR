@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use source_formats::vmf::Entity;
 use std::collections::{BTreeMap, BTreeSet};
 
-mod catalog;
+pub(super) mod catalog;
 mod preview;
 
 const MAX_CHOICE_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
@@ -31,7 +31,7 @@ impl State {
     }
 }
 
-pub(super) const LIMITS: &str = "The catalog reads the global manifest and the mounted maps/<saved map stem>_particles.txt sidecar. Map definitions take precedence over global definitions. An unnamed map uses the global manifest. BSP-packed manifests, includes, external element references and other DMX encodings or versions are unsupported.";
+pub(super) const LIMITS: &str = "Map definitions override the global list. Packaged particles.txt takes priority over maps/<saved map stem>_particles.txt. Use DMX binary 2, PCF 1 without includes or external element references.";
 
 #[derive(Default)]
 pub(super) struct State {
@@ -91,7 +91,7 @@ fn is_particle_entity(entity: &Entity) -> bool {
         .is_some_and(|class| class.eq_ignore_ascii_case("info_particle_system"))
 }
 
-fn validate_particle_entity(entity: &Entity) -> Result<(), String> {
+pub(super) fn validate_particle_entity(entity: &Entity) -> Result<(), String> {
     if !entity.solids.is_empty() || !is_particle_entity(entity) {
         return Err("Choose an info_particle_system point entity".into());
     }
@@ -106,6 +106,9 @@ fn validate_particle_entity(entity: &Entity) -> Result<(), String> {
 
 impl Session {
     fn particle_map_manifest(&self) -> Result<Option<String>, String> {
+        if catalog::packed_manifest(self.document.vmf()) {
+            return Ok(Some(source_formats::particle::PACKED_MANIFEST.into()));
+        }
         self.path().map(catalog::map_manifest_path).transpose()
     }
 
@@ -234,7 +237,13 @@ impl Session {
     }
 
     fn particle_report(entry: &catalog::Entry) -> Value {
-        json!({"name":entry.definition.name,"source":entry.source,"manifest":entry.manifest.as_ref(),"precache":entry.precache,"material":entry.definition.material,"max_particles":entry.definition.max_particles,"functions":entry.definition.functions,"children":entry.definition.children,"encoded_bytes":entry.encoded_bytes,"elements":entry.elements,"fingerprint":format!("{:016x}",entry.fingerprint),"encoding":"binary","encoding_version":2,"format":"pcf","format_version":1,"limits":LIMITS})
+        let children = entry
+            .definition
+            .children
+            .iter()
+            .map(|child| &child.name)
+            .collect::<Vec<_>>();
+        json!({"name":entry.definition.name,"source":entry.source,"manifest":entry.manifest.as_ref(),"precache":entry.precache,"material":entry.definition.material,"max_particles":entry.definition.max_particles,"functions":entry.definition.functions,"children":children,"encoded_bytes":entry.encoded_bytes,"elements":entry.elements,"fingerprint":format!("{:016x}",entry.fingerprint),"encoding":"binary","encoding_version":2,"format":"pcf","format_version":1,"limits":LIMITS})
     }
 
     pub fn inspect_particle(&mut self, name: &str) -> Result<Value, String> {

@@ -206,11 +206,10 @@ pub(crate) fn validate_opaque_links(
                     || key.eq_ignore_ascii_case("thinkfunction"))
         });
         let dynamic = entity.connections.iter().flatten().any(|connection| {
-            connection.fields().nth(1).is_some_and(|input| {
-                ["AddOutput", "RunScriptCode", "RunScriptFile"]
-                    .iter()
-                    .any(|dynamic| input.eq_ignore_ascii_case(dynamic))
-            })
+            connection
+                .fields()
+                .nth(1)
+                .is_some_and(connections::is_dynamic_input)
         });
         if script || dynamic {
             return Err(invalid(format!(

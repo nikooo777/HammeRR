@@ -24,6 +24,11 @@ Use **Reload particles** after changing assets. Reopen the browser afterward.
    the mounted `particles/` folder.
 3. Click **Reload particles** and reopen the browser. A map definition takes
    precedence over a global definition with the same name.
+4. Use **Check map… → Run checks**. Fix missing systems, materials or textures.
+
+To use a manifest from a BSP, [attach the BSP](portable-maps.md).
+The root `particles.txt` in the package takes priority over the map file.
+Sharing, Save As and Compile keep the manifest with the map.
 
 ## Preview in the viewport
 
@@ -221,10 +226,8 @@ unavailable.
   sequences, spread ember settings and child start delays. Up to five
   collections can span three levels. Repeated children count separately.
   Other force operators, sheet layouts and live lighting are unavailable.
-- Discovery uses mounted content order, the global `particles/particles_manifest.txt`
-  and the saved map's sidecar, when present. An unnamed map uses the global list.
 - Supported PCFs use DMX binary 2, format pcf 1.
-- BSP-packed manifests, unlisted files, include/base directives and external references are unavailable.
+- Unlisted files, include/base directives and external element references are unavailable.
 - Missing, corrupt or over-budget active data fails explicitly. Ambiguous system names cannot be chosen.
 - Limits include 128 global files, 64 map files, 16 MiB per PCF, 64 MiB total and 16,384 systems.
 

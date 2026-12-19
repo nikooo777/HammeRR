@@ -1379,7 +1379,7 @@ impl Session {
         }
         let control = compiler::Control::default();
         let mut vmf = self.document.vmf().clone();
-        let portable = self.refresh_portable_map(&mut vmf)?;
+        let portable = self.refresh_portable_map(&mut vmf, &path)?;
         let game = self.prepare_map_asset_game(&self.game, vmf.assets.as_deref())?;
         let instances = compiler::instances::requires_source(self.document.vmf());
         let guarded = self

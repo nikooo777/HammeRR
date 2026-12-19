@@ -279,6 +279,8 @@ geometry; this does not validate or repair that geometry. No BSP is inferred.
 Open mounts verified assets before configured content. A base-game model with
 its MDL, VVD and DX9 VTX can omit the DX8 and software VTX files.
 Save and Compile refresh dependencies. Failures preserve previous output.
+For a renamed map, the package uses the destination name for its
+`scripts/soundscapes_<map>.txt`. A different script at that path blocks export.
 See [limits and external-tool steps](portable-maps.md).
 
 ## Start a task
@@ -357,6 +359,11 @@ Checks follow mounted files, including break models and ragdolls in PHY
 files. They do not create a package. The dependency pass allows 4,096 queued
 resources, 16,384 existence checks and 256 MiB of reads. It checks file
 presence for textures and audio. A warning can leave a branch incomplete.
+
+Set `soundscape` on `env_soundscape` or `env_soundscape_triggerable` to a
+script name. Checks and sharing resolve the global and map scripts, loop
+and random waves, and up to eight nested soundscapes. Save As makes the
+previous check report stale.
 
 Asset and spawn checks resolve visible instances from the saved parent
 directory. Child issues give the source route in `path`. Use

@@ -24,7 +24,7 @@ impl<'a> Checks<'a> {
         models: BTreeSet<String>,
         report: &mut Report,
     ) -> Self {
-        let mut collection = Collection::mounted(&session.game);
+        let mut collection = Collection::mounted(&session.game, session.path());
         collection.check_world(session.document.vmf(), report);
         Self {
             session,

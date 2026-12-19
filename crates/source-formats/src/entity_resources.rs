@@ -2,6 +2,24 @@ use crate::{fgd::Class, gamefs::asset_relative, vmf::Entity};
 
 pub const MAX_REFERENCE_BYTES: usize = 256;
 
+pub fn map_script_path(
+    path: &std::path::Path,
+    prefix: &str,
+    suffix: &str,
+) -> Result<String, String> {
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty() && !stem.contains(['/', '\\']))
+        .filter(|stem| !stem.chars().any(char::is_control))
+        .ok_or("The saved map name cannot form a map script path")?;
+    let path = format!("{prefix}{stem}{suffix}.txt");
+    if path.len() > 259 {
+        return Err("The map script path exceeds 259 bytes".into());
+    }
+    asset_relative(&path).map_err(|error| format!("Map script path: {error}"))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ModelUse {
     Static,

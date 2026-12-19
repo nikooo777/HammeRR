@@ -1,7 +1,4 @@
-use source_formats::{
-    gamefs::{GameFs, asset_relative},
-    particle,
-};
+use source_formats::{gamefs::GameFs, particle};
 use std::{
     collections::{BTreeMap, BTreeSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -10,7 +7,6 @@ use std::{
 };
 
 pub(super) const GLOBAL_MANIFEST: &str = "particles/particles_manifest.txt";
-const MAX_NATIVE_MAP_MANIFEST_PATH: usize = 259;
 const MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SYSTEMS: usize = 16384;
 const MAX_METADATA_BYTES: usize = 16 * 1024 * 1024;
@@ -73,17 +69,7 @@ pub(super) fn fingerprint(data: &[u8]) -> u64 {
 }
 
 pub(super) fn map_manifest_path(path: &Path) -> Result<String, String> {
-    let stem = path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .filter(|stem| !stem.is_empty() && !stem.contains(['/', '\\']))
-        .filter(|stem| !stem.chars().any(char::is_control))
-        .ok_or("The saved map name cannot form a particle manifest path")?;
-    let path = format!("maps/{stem}_particles.txt");
-    if path.len() > MAX_NATIVE_MAP_MANIFEST_PATH {
-        return Err("The map particle manifest path exceeds 259 bytes".into());
-    }
-    asset_relative(&path).map_err(|error| format!("Map particle manifest path: {error}"))
+    source_formats::entity_resources::map_script_path(path, "maps/", "_particles")
 }
 
 pub(super) fn load(game: &GameFs, map_manifest: Option<&str>) -> Result<Catalog, String> {

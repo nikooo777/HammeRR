@@ -1834,7 +1834,7 @@ impl Session {
             .or_else(|| self.path.clone())
             .ok_or("the map has no file name yet; give a path")?;
         let mut vmf = self.document.snapshot_for_save();
-        let package = self.refresh_portable_map(&mut vmf)?;
+        let package = self.refresh_portable_map(&mut vmf, &path)?;
         let game = self.prepare_map_asset_game(&self.game, vmf.assets.as_deref())?;
         let text = vmf
             .try_write(&WriteOptions::default())

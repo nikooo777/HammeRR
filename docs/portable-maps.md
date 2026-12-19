@@ -25,6 +25,10 @@ the declared material-emission file. It also follows break models and
 ragdolls in physics files, including names without `models/` or `.mdl`.
 It keeps surface registries, their sound cues and all waves in custom
 preloaded sound scripts.
+For [soundscapes](sounds.md#set-a-soundscape), it follows nested names,
+loops and random waves. A renamed copy or BSP gets its map script under
+the new name. If a different script uses that name, choose another name.
+
 Assets that match official installed game VPKs stay base-game dependencies.
 Explicitly imported BSP assets are retained, including unused files.
 

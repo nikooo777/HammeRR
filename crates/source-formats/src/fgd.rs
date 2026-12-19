@@ -225,6 +225,16 @@ impl Catalog {
                 budget,
             )?;
         }
+        for class in classes.values_mut() {
+            if crate::sound::uses_soundscape(&class.name)
+                && let Some(field) = class.properties.iter_mut().find(|field| {
+                    field.name.eq_ignore_ascii_case("soundscape") && field.kind == "choices"
+                })
+            {
+                field.kind = "soundscape".into();
+                field.choices.clear();
+            }
+        }
         Ok(Self {
             classes,
             sources,

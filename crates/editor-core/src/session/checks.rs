@@ -64,7 +64,7 @@ pub struct MapReport {
     sound_generation: u64,
     map_version: Option<String>,
     instance_dependencies: Option<compiler::instances::DependencyGuard>,
-    instance_source_path: Option<Option<std::path::PathBuf>>,
+    source_path: Option<std::path::PathBuf>,
     pub elapsed_ms: u128,
     pub result: Report,
 }
@@ -111,10 +111,7 @@ impl Session {
                     .instance_dependencies
                     .as_ref()
                     .is_some_and(|guard| guard.verify_metadata().is_err())
-                || report
-                    .instance_source_path
-                    .as_ref()
-                    .is_some_and(|path| path != &self.path)
+                || report.source_path != self.path
         })
     }
 
@@ -480,7 +477,7 @@ impl Session {
                 .get("mapversion")
                 .map(str::to_owned),
             instance_dependencies,
-            instance_source_path: has_instances.then(|| self.path.clone()),
+            source_path: self.path.clone(),
             elapsed_ms: start.elapsed().as_millis(),
             result,
         });

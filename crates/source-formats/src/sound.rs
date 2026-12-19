@@ -10,6 +10,11 @@ pub const MAX_SCRIPT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_CUES: usize = 8192;
 pub const MAX_VARIANTS: usize = 128;
 
+pub fn uses_soundscape(class: &str) -> bool {
+    class.eq_ignore_ascii_case("env_soundscape")
+        || class.eq_ignore_ascii_case("env_soundscape_triggerable")
+}
+
 #[derive(Debug, Clone)]
 pub struct Cue {
     pub name: String,
@@ -78,23 +83,49 @@ pub struct ManifestScript {
     pub preload: bool,
 }
 
-pub fn manifest_scripts(text: &str) -> io::Result<Vec<ManifestScript>> {
+fn manifest_fields(text: &str, root_name: Option<&str>) -> io::Result<Vec<Node>> {
     let nodes = document(text)?;
-    let [root] = nodes.as_slice() else {
-        return Err(invalid(
-            "Sound manifest needs one game_sounds_manifest block",
-        ));
-    };
-    if !root.key.eq_ignore_ascii_case("game_sounds_manifest") {
+    let [root]: [Node; 1] = nodes
+        .try_into()
+        .map_err(|_| invalid("Sound manifest needs one root block"))?;
+    if root_name.is_some_and(|name| !root.key.eq_ignore_ascii_case(name)) {
         return Err(invalid("Sound manifest root is missing"));
     }
-    let fields = root
-        .children()
-        .ok_or_else(|| invalid("Sound manifest requires a block"))?;
+    let keyvalues::Value::Block(fields) = root.value else {
+        return Err(invalid("Sound manifest requires a block"));
+    };
     if fields.len() > MAX_MANIFEST_SCRIPTS {
         return Err(invalid("Sound manifest exceeds 128 scripts"));
     }
-    fields
+    Ok(fields)
+}
+
+fn script_path(field: &Node) -> io::Result<String> {
+    let path = asset_relative(
+        field
+            .as_str()
+            .ok_or_else(|| invalid("Sound script path must be a string"))?,
+    )?;
+    if !path.starts_with("scripts/") || !path.ends_with(".txt") {
+        return Err(invalid("Sound script paths require scripts/*.txt"));
+    }
+    Ok(path)
+}
+
+pub fn soundscape_files(text: &str) -> io::Result<Vec<String>> {
+    manifest_fields(text, None)?
+        .iter()
+        .map(|field| {
+            if !field.key.eq_ignore_ascii_case("file") {
+                return Err(invalid("Expected file in soundscape manifest"));
+            }
+            script_path(field)
+        })
+        .collect()
+}
+
+pub fn manifest_scripts(text: &str) -> io::Result<Vec<ManifestScript>> {
+    manifest_fields(text, Some("game_sounds_manifest"))?
         .iter()
         .map(|field| {
             if !field.key.eq_ignore_ascii_case("preload_file")
@@ -102,16 +133,8 @@ pub fn manifest_scripts(text: &str) -> io::Result<Vec<ManifestScript>> {
             {
                 return Err(invalid("Unsupported sound manifest declaration"));
             }
-            let path = asset_relative(
-                field
-                    .as_str()
-                    .ok_or_else(|| invalid("Sound script path must be a string"))?,
-            )?;
-            if !path.starts_with("scripts/") || !path.ends_with(".txt") {
-                return Err(invalid("Sound script paths require scripts/*.txt"));
-            }
             Ok(ManifestScript {
-                path,
+                path: script_path(field)?,
                 preload: field.key.eq_ignore_ascii_case("preload_file"),
             })
         })

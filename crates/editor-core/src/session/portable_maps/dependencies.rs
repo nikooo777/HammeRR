@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use map_core::checks::{Location, Report, Severity};
@@ -18,6 +18,8 @@ use source_formats::{
 };
 
 use crate::bounded_file::Source;
+
+mod soundscapes;
 
 const LEGACY_VTX: [&str; 2] = [".dx80.vtx", ".sw.vtx"];
 
@@ -73,9 +75,27 @@ struct Package {
     read_bytes: usize,
 }
 
+fn retain_asset(
+    assets: &mut BTreeMap<String, Vec<u8>>,
+    path: String,
+    bytes: Vec<u8>,
+) -> Result<(), String> {
+    let previous = assets.get(&path).map_or(0, Vec::len);
+    let total = assets.values().map(Vec::len).sum::<usize>() - previous + bytes.len();
+    if total > PakLimits::default().max_total_bytes
+        || (!assets.contains_key(&path) && assets.len() >= PakLimits::default().max_entries)
+    {
+        return Err(format!(
+            "Portable asset budget exceeded while adding {path}"
+        ));
+    }
+    assets.insert(path, bytes);
+    Ok(())
+}
+
 impl Package {
-    fn read(&mut self, path: &str, from: &str) -> Result<Option<Vec<u8>>, String> {
-        let maximum = PakLimits::default().max_entry_bytes;
+    fn read(&mut self, path: &str, from: &str, maximum: usize) -> Result<Option<Vec<u8>>, String> {
+        let maximum = maximum.min(PakLimits::default().max_entry_bytes);
         self.roots
             .validate_case_identity(path)
             .map_err(|e| format!("{from} → {path}: {e}"))?;
@@ -86,11 +106,13 @@ impl Package {
             .read_asset(&self.roots, path, maximum)
             .map(|asset| asset.map(|asset| asset.bytes().to_vec()))
             .map_err(|error| format!("{from} → {path}: {error}"))?;
-        let retained = self.assets.get(path).cloned();
         let bytes = match root {
             Some(bytes) => Some(bytes),
-            None => match retained {
-                Some(bytes) => Some(bytes),
+            None => match self.assets.get(path) {
+                Some(bytes) if bytes.len() > maximum => {
+                    return Err(format!("{from} → {path}: exceeds {maximum} bytes"));
+                }
+                Some(bytes) => Some(bytes.clone()),
                 None => self.captures[1]
                     .read_asset(&self.game, path, maximum)
                     .map(|asset| asset.map(|asset| asset.bytes().to_vec()))
@@ -115,18 +137,8 @@ impl Package {
         if official {
             self.base_paths.insert(path.into());
         } else {
-            let previous = self.assets.get(path).map_or(0, Vec::len);
-            let total = self.assets.values().map(Vec::len).sum::<usize>() - previous + bytes.len();
-            if total > PakLimits::default().max_total_bytes
-                || (!self.assets.contains_key(path)
-                    && self.assets.len() >= PakLimits::default().max_entries)
-            {
-                return Err(format!(
-                    "Portable asset budget exceeded while adding {path}"
-                ));
-            }
+            retain_asset(&mut self.assets, path.into(), bytes.clone())?;
             self.base_paths.remove(path);
-            self.assets.insert(path.into(), bytes.clone());
         }
         Ok(Some(bytes))
     }
@@ -174,6 +186,8 @@ type Surfaces = BTreeMap<String, Vec<Node>>;
 
 pub(in crate::session) struct Collection<'a> {
     input: Input<'a>,
+    source: Option<&'a Path>,
+    destination: Option<&'a Path>,
     location: Location,
     queued: BTreeSet<String>,
     pending: VecDeque<(String, String, Location)>,
@@ -183,12 +197,16 @@ pub(in crate::session) struct Collection<'a> {
     registry_sources: BTreeSet<String>,
     cues: Option<Result<Cues, String>>,
     sound_sources: BTreeSet<String>,
+    soundscapes: Option<Result<Arc<soundscapes::Catalog>, String>>,
+    used_soundscapes: BTreeSet<(String, usize)>,
 }
 
 impl<'a> Collection<'a> {
-    fn new(input: Input<'a>) -> Self {
+    fn new(input: Input<'a>, source: Option<&'a Path>, destination: Option<&'a Path>) -> Self {
         Self {
             input,
+            source,
+            destination,
             location: Location::default(),
             queued: BTreeSet::new(),
             pending: VecDeque::new(),
@@ -198,15 +216,21 @@ impl<'a> Collection<'a> {
             registry_sources: BTreeSet::new(),
             cues: None,
             sound_sources: BTreeSet::new(),
+            soundscapes: None,
+            used_soundscapes: BTreeSet::new(),
         }
     }
 
-    pub(in crate::session) fn mounted(game: &'a GameFs) -> Self {
-        Self::new(Input::Mounted {
-            game,
-            remaining: 256 * 1024 * 1024,
-            lookups: 16384,
-        })
+    pub(in crate::session) fn mounted(game: &'a GameFs, source: Option<&'a Path>) -> Self {
+        Self::new(
+            Input::Mounted {
+                game,
+                remaining: 256 * 1024 * 1024,
+                lookups: 16384,
+            },
+            source,
+            None,
+        )
     }
 
     fn path(&self, path: &str) -> std::io::Result<String> {
@@ -231,31 +255,46 @@ impl<'a> Collection<'a> {
     }
 
     fn read(&mut self, path: &str, from: &str) -> Result<Vec<u8>, String> {
+        let maximum = match self.input {
+            Input::Package(_) => PakLimits::default().max_entry_bytes,
+            Input::Mounted { .. } if path.ends_with(".vmt") => 1024 * 1024,
+            Input::Mounted { .. } => source_formats::mdl::MAX_MODEL_BYTES,
+        };
+        self.read_required(path, from, maximum)
+    }
+
+    fn read_required(&mut self, path: &str, from: &str, maximum: usize) -> Result<Vec<u8>, String> {
+        self.read_optional(path, from, maximum)?
+            .ok_or_else(|| format!("Missing dependency: {from} → {path}"))
+    }
+
+    fn read_optional(
+        &mut self,
+        path: &str,
+        from: &str,
+        maximum: usize,
+    ) -> Result<Option<Vec<u8>>, String> {
         match &mut self.input {
-            Input::Package(package) => package.read(path, from)?,
+            Input::Package(package) => package.read(path, from, maximum),
             Input::Mounted {
                 game, remaining, ..
             } => {
-                let max = if path.ends_with(".vmt") {
-                    1024 * 1024
-                } else {
-                    source_formats::mdl::MAX_MODEL_BYTES
-                };
                 let data = game
-                    .read_limited(path, max.min(*remaining))
+                    .read_limited(path, maximum.min(*remaining))
                     .map_err(|e| format!("{from} → {path} ({remaining} check bytes left): {e}"))?;
                 if let Some(bytes) = &data {
                     *remaining -= bytes.len();
                 }
-                data
+                Ok(data)
             }
         }
-        .ok_or_else(|| format!("Missing dependency: {from} → {path}"))
     }
 
     fn exists(&mut self, path: &str, from: &str) -> Result<bool, String> {
         match &mut self.input {
-            Input::Package(package) => Ok(package.read(path, from)?.is_some()),
+            Input::Package(package) => Ok(package
+                .read(path, from, PakLimits::default().max_entry_bytes)?
+                .is_some()),
             Input::Mounted { game, lookups, .. } => {
                 *lookups = lookups
                     .checked_sub(1)
@@ -264,6 +303,55 @@ impl<'a> Collection<'a> {
                     .map_err(|e| format!("{from} → {path}: {e}"))
             }
         }
+    }
+
+    fn map_script(
+        &mut self,
+        script_path: impl Fn(&Path) -> Result<String, String>,
+        global: &[String],
+        limit: usize,
+    ) -> Result<Option<(String, Vec<u8>)>, String> {
+        let Some(map) = self.source.or(self.destination) else {
+            return Ok(None);
+        };
+        let script = |path: &Path| {
+            let name = script_path(path)?;
+            self.path(&name).map_err(|error| error.to_string())
+        };
+        let source = script(map)?;
+        let target = script(self.destination.unwrap_or(map))?;
+        let bytes = if global.contains(&source) {
+            None
+        } else {
+            self.read_optional(&source, "map script", limit)?
+        };
+        if source != target && global.contains(&target) && bytes.is_some() {
+            return Err(format!(
+                "A global script already uses {target}. Choose another map name."
+            ));
+        }
+        if source != target && !global.contains(&target) {
+            let existing = self.read_optional(&target, "destination map script", limit)?;
+            if existing.is_some() && existing != bytes {
+                return Err(format!(
+                    "The destination loads a different {target}. Choose another map name."
+                ));
+            }
+            if let Some(data) = &bytes
+                && let Input::Package(package) = &mut self.input
+            {
+                package.assets.remove(&source);
+                package.base_paths.remove(&source);
+                if existing.is_none() {
+                    retain_asset(&mut package.assets, target.clone(), data.clone())?;
+                }
+            }
+        }
+        if bytes.is_some() {
+            self.registry_sources.insert(source);
+            self.registry_sources.insert(target.clone());
+        }
+        Ok(bytes.map(|data| (target, data)))
     }
 
     fn world(&mut self, vmf: &Vmf) -> Result<(), String> {
@@ -334,6 +422,15 @@ impl<'a> Collection<'a> {
                 format!("entity {} rope material", entity.id),
             )?;
         }
+        if sound::uses_soundscape(class)
+            && entity
+                .properties
+                .get("soundscape")
+                .is_none_or(|name| name.trim().is_empty())
+        {
+            self.location.property = Some("soundscape".into());
+            return Err(format!("Entity {} needs a soundscape name", entity.id));
+        }
         let water_transition = map_core::overlay::water::is_transition(entity);
         if water_transition && map_core::overlay::water::has_transition_data(entity) {
             for projection in map_core::overlay::water::parse(entity)
@@ -374,9 +471,11 @@ impl<'a> Collection<'a> {
                 && key.eq_ignore_ascii_case("filename")
             {
                 self.enqueue(asset_relative(value).map_err(|e| e.to_string())?, from)?;
-            } else if class.starts_with("env_soundscape") && key.eq_ignore_ascii_case("soundscape")
-                || class == "info_particle_system" && key.eq_ignore_ascii_case("effect_name")
+            } else if matches!(kind, Some("soundscape"))
+                || sound::uses_soundscape(class) && key.eq_ignore_ascii_case("soundscape")
             {
+                self.soundscape(value, &from)?;
+            } else if class == "info_particle_system" && key.eq_ignore_ascii_case("effect_name") {
                 return Err(format!("{from}: unresolved named resource {value}"));
             } else if (key.eq_ignore_ascii_case("model")
                 || matches!(kind, Some("studio" | "sprite")))
@@ -402,7 +501,7 @@ impl<'a> Collection<'a> {
                 } else {
                     self.sound_cue(value, &from)?;
                 }
-            } else if matches!(kind, Some("particlesystem" | "soundscape")) {
+            } else if matches!(kind, Some("particlesystem")) {
                 return Err(format!("{from}: unresolved named resource {value}"));
             }
         }
@@ -900,6 +999,8 @@ pub(super) fn collect(
     base: &Arc<GameFs>,
     catalog: &Catalog,
     sources: &Sources,
+    source: Option<&Path>,
+    destination: Option<&Path>,
 ) -> Result<Prepared, String> {
     if sources.roots.len() > 32 {
         return Err("Choose at most 32 content roots".into());
@@ -952,16 +1053,7 @@ pub(super) fn collect(
                     entry.name
                 ));
             }
-            let previous = assets.get(&name).map_or(0, Vec::len);
-            let total = assets.values().map(Vec::len).sum::<usize>() - previous + entry.data.len();
-            if total > PakLimits::default().max_total_bytes
-                || (!assets.contains_key(&name) && assets.len() >= PakLimits::default().max_entries)
-            {
-                return Err(format!(
-                    "Imported assets exceed the portable package budget at {name}"
-                ));
-            }
-            assets.insert(name, entry.data);
+            retain_asset(&mut assets, name, entry.data)?;
         }
     }
     let mut package = Package {
@@ -981,7 +1073,7 @@ pub(super) fn collect(
         read_bytes: 0,
     };
     let imported = package.assets.keys().cloned().collect::<Vec<_>>();
-    let mut c = Collection::new(Input::Package(&mut package));
+    let mut c = Collection::new(Input::Package(&mut package), source, destination);
     c.surface_property("default", "map surface defaults")?;
     c.world(vmf)?;
     for path in imported {

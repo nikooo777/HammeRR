@@ -141,7 +141,11 @@ impl Session {
         Ok(Arc::new(base))
     }
 
-    pub(super) fn refresh_portable_map(&self, vmf: &mut Vmf) -> Result<Option<Prepared>, String> {
+    pub(super) fn refresh_portable_map(
+        &self,
+        vmf: &mut Vmf,
+        destination: &Path,
+    ) -> Result<Option<Prepared>, String> {
         if vmf.assets.is_none() {
             return Ok(None);
         }
@@ -151,6 +155,8 @@ impl Session {
             &self.portable_base_game()?,
             &self.definitions,
             &self.portable_sources,
+            self.path(),
+            Some(destination),
         )?;
         vmf.assets = Some(prepared.assets.clone());
         Ok(Some(prepared))
@@ -216,6 +222,8 @@ impl Session {
                 &self.portable_base_game()?,
                 &self.definitions,
                 &sources,
+                options.source_vmf.as_deref().or(self.path()),
+                options.destination.as_deref(),
             )?;
             vmf.assets = Some(prepared.assets.clone());
             Some(prepared)

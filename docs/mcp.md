@@ -741,7 +741,7 @@ launch direction of a supported fire emitter. Set `parentname` to a unique
 fixed `info_target` to preview the emitter at its authored world pose.
 For a fixed rigid model parent, use a unique `prop_dynamic` or
 `prop_dynamic_override` name, or `name,attachment` for a named attachment.
-For either dynamic prop with a rigid animation, set `DefaultAnim` and bind
+For either dynamic prop with a model sequence, set `DefaultAnim` and bind
 `parentname` as `name,attachment`. Enable `authored_models` and seek within
 the clip. Supported looping clips repeat. The stock airlock scanner's
 `spray` clip can rotate its leaf attachments. Pass the same
@@ -1456,6 +1456,7 @@ context; endpoint tolerances do not relax cut geometry or authorize neighbor edi
    from `sequences`. Send the latest string `token` with each later action.
 3. Use `preview` with `sequence`, then `play`, `pause` or `seek`.
    A seek takes `seconds` from zero through `duration` and pauses playback.
+   If `duration` is zero, the sequence holds a single pose. Skip playback.
 4. Use `apply` to write `DefaultAnim` in one undo step or `cancel` to discard.
 
 `get_model_animation` returns the current owner, state and time.

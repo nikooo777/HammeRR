@@ -55,7 +55,9 @@ impl Form {
         window.set_default_animation(default.into());
         window.set_previewed(preview.into());
         window.set_playback_mode(
-            if state["looping"] == true {
+            if state["duration"] == 0.0 {
+                "Single pose"
+            } else if state["looping"] == true {
                 "Looping"
             } else {
                 "Once"

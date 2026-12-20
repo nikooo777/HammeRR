@@ -10,7 +10,7 @@ use super::checked_parent_offset;
 
 const MAX_CACHED_CLIPS: usize = 16;
 
-type ClipKey = ([u8; 32], String, bool);
+type ClipKey = ([u8; 32], String, String, bool);
 
 #[derive(Default)]
 pub(super) struct Cache {
@@ -39,7 +39,12 @@ impl Cache {
         let validate_prop = entity
             .classname()
             .is_some_and(|name| name.eq_ignore_ascii_case("prop_dynamic"));
-        let key = (identity, sequence.to_ascii_lowercase(), validate_prop);
+        let key = (
+            identity,
+            instance.asset.path.clone(),
+            sequence.to_ascii_lowercase(),
+            validate_prop,
+        );
         if let Some(clip) = self.clips.get(&key) {
             return clip.clone();
         }
@@ -89,7 +94,7 @@ impl Parent {
         if motion.has_rotation() && point.world_aligned() {
             return Err("Rotating particle bindings need a bone-aligned model attachment".into());
         }
-        Ok(motion.clone())
+        Ok(motion)
     }
 
     pub(super) fn at(&self, seconds: f32) -> Result<Instance, String> {

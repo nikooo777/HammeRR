@@ -127,12 +127,16 @@ impl ParentModels<'_> {
                 })
                 .as_ref()
                 .map_err(Clone::clone)?;
-            let motion = Motion::Model(animated.attached_motion(child, attachment)?);
+            let track = animated.attached_motion(child, attachment)?;
+            self.bound_this_source.insert(id);
+            if track.is_stationary() {
+                return Ok(None);
+            }
+            let motion = Motion::Model(track);
             let origin = child
                 .origin()
                 .ok_or("Particle source needs an authored origin")?;
             motion.validate(origin.as_vec3())?;
-            self.bound_this_source.insert(id);
             return Ok(Some(motion));
         }
         if !direct || attachment.is_some() {

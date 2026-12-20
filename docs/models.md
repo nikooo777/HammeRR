@@ -28,7 +28,8 @@ Use [surface placement](placement.md) to put the model on a floor or slope.
 1. Select one unparented `prop_dynamic` or `prop_dynamic_override`.
 2. Enable **Authored models** and set **Particle preview** to **Off**.
 3. Open **Entity → Model animation…**. Click **Prepare selection**.
-4. Select a sequence. Click **Preview**, then **Play**.
+4. Select a sequence. Click **Preview**. For a **Single pose**, go to step 6.
+   For an animation, click **Play**.
 5. Click **Pause**, drag **Time (s)** or enter a time and click **Seek**.
 6. Click **Apply** to set **Default Animation**. Use **Cancel** to discard it.
 
@@ -39,9 +40,13 @@ Switching tabs pauses playback. To stop an MCP preview, click **Cancel agent pre
 Use **Undo** to restore the previous value.
 
 Use an enabled, unit-scale model with random animation off. The list shows
-local sequences. **Preview** checks for an embedded MDL 44 clip with rigid
-bones and a single unblended track per bone. It reports unsupported clips.
-A looping clip repeats. Other clips stop on the last frame.
+local sequences. **Preview** checks the embedded MDL 44 clip. A vertex can
+follow up to three bones. A rotating parent moves its children.
+
+For a door that stays open, choose `models/props_combine/combine_door01.mdl`
+and `idle_open`. A loop needs matching end poses. Other clips stop on the
+last frame. The limits are 128 bones, 4,096 frames, 16,384 bone frames and
+16,384 vertices. Blended sequences and external animation files are unavailable.
 
 ## Scale and tint
 

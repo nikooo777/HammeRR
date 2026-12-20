@@ -17,7 +17,7 @@ const MAX_SEQUENCES: usize = 256;
 const MAX_SEQUENCE_NAME_BYTES: usize = 63;
 const MAX_ANIMATIONS: usize = 256;
 pub const MAX_RIGID_ANIMATION_FRAMES: usize = 4096;
-const MAX_RIGID_BONES: usize = 16;
+const MAX_RIGID_BONES: usize = 128;
 const MAX_RIGID_BONE_FRAMES: usize = 16_384;
 const MAX_EVENTS: usize = 32;
 const MAX_VERTICES: usize = 16_384;
@@ -25,19 +25,23 @@ const MAX_MODEL_COORDINATE: f32 = 65_536.0;
 const AUTOPLAY: i32 = 0x08;
 const LOOPING: i32 = 0x01;
 const NAMED_EVENT: i32 = 0x400;
+const RAW_POSITION: u8 = 0x01;
+const RAW_ROTATION: u8 = 0x02;
+const RAW_ROTATION_64: u8 = 0x20;
 const ANIMATED_POSITION: u8 = 0x04;
 const ANIMATED_ROTATION: u8 = 0x08;
 
 #[derive(Debug)]
 pub struct RigidAnimation {
     bones: Box<[RigidBone]>,
-    vertex_bones: Box<[u8]>,
+    mesh: super::AnimationMesh,
     fps: f64,
     looping: bool,
 }
 
 #[derive(Debug)]
 pub struct RigidBone {
+    parent: Option<usize>,
     reference: DAffine3,
     start: DAffine3,
     translations: Box<[DVec3]>,
@@ -102,15 +106,7 @@ impl RigidAnimation {
             .map(|index| validate_bone(&reader, bones.at(index)?, index))
             .collect::<io::Result<Vec<_>>>()?;
         let reference = bones::reference(&reader)?;
-        for skinning in &reference.skinning {
-            if !skinning.matrix3.abs_diff_eq(DMat3::IDENTITY, 0.001)
-                || skinning.translation.abs().max_element() > 0.01
-            {
-                return Err(invalid(
-                    "Rigid animation requires unit bone bind transforms",
-                ));
-            }
-        }
+        bones::validate_animation_skinning(&reference.skinning)?;
 
         let sequence = sequence(&reader, sequence_name, bones.len)?;
         let cycle_flags = reader.int(sequence + 12)?;
@@ -125,33 +121,33 @@ impl RigidAnimation {
         }
         let bones = bone_tracks(&reader, &bones, start, frames, &reference.poses, &parents)?;
         let looping = cycle_flags == LOOPING;
-        if looping && bones.iter().any(|bone| bone.rotations.is_some()) {
-            return Err(invalid(
-                "Rigid animation with changing rotations needs a non-looping sequence",
-            ));
-        }
         if looping
-            && bones
-                .iter()
-                .any(|bone| bone.translations[frames - 1] != DVec3::ZERO)
+            && bones.iter().any(|bone| {
+                bone.translations[frames - 1] != DVec3::ZERO
+                    || bone.rotations.as_ref().is_some_and(|samples| {
+                        !samples[frames - 1].abs_diff_eq(DQuat::IDENTITY, 1e-12)
+                    })
+            })
         {
             return Err(invalid(
                 "Rigid animation needs matching first and last loop poses",
             ));
         }
-        if !bones.iter().any(|bone| {
-            bone.rotations.is_some()
-                || bone
-                    .translations
-                    .iter()
-                    .any(|sample| *sample != DVec3::ZERO)
-        }) {
+        if frames > 1
+            && !bones.iter().any(|bone| {
+                bone.rotations.is_some()
+                    || bone
+                        .translations
+                        .iter()
+                        .any(|sample| *sample != DVec3::ZERO)
+            })
+        {
             return Err(invalid("Rigid animation needs at least one moving bone"));
         }
-        let vertex_bones = vvd::rigid_bones(vvd, header.checksum, MAX_VERTICES, bones.len())?;
+        let mesh = vvd::animation_mesh(vvd, header.checksum, MAX_VERTICES, reference.skinning)?;
         Ok(Self {
             bones,
-            vertex_bones,
+            mesh,
             fps,
             looping,
         })
@@ -169,8 +165,8 @@ impl RigidAnimation {
         &self.bones
     }
 
-    pub fn vertex_bones(&self) -> &[u8] {
-        &self.vertex_bones
+    pub fn mesh(&self) -> &super::AnimationMesh {
+        &self.mesh
     }
 }
 
@@ -184,6 +180,10 @@ fn animation_reader(mdl: &[u8]) -> io::Result<(ModelHeader, Reader<'_>)> {
 }
 
 impl RigidBone {
+    pub fn parent(&self) -> Option<usize> {
+        self.parent
+    }
+
     pub fn initial_delta(&self) -> DAffine3 {
         self.start * self.reference.inverse()
     }
@@ -319,7 +319,7 @@ fn animation_info(reader: &Reader<'_>, base: usize, flags: i32) -> io::Result<(f
     if base < MDL_HEADER_BYTES
         || reader.relative(base, 0)? != 0
         || reader.int(base + 12)? != flags
-        || frames < 2
+        || frames == 0
         || !(1.0..=240.0).contains(&fps)
         || reader.int(base + 56)? < ANIMATION_BYTES as i32
     {
@@ -375,6 +375,7 @@ fn bone_tracks(
     for (index, ((&reference, &parent), track)) in
         reference.iter().zip(parents).zip(tracks).enumerate()
     {
+        let parent_index = parent;
         let parent = parent.map(|index| &decoded[index]);
         let reference_local =
             parent.map_or(reference, |parent| parent.reference.inverse() * reference);
@@ -398,14 +399,9 @@ fn bone_tracks(
             },
         };
         if let Some(parent) = parent {
-            if parent.rotations.is_some() {
-                return Err(invalid(
-                    "Rigid animation only supports changing rotations on leaf bones",
-                ));
-            }
             start = parent.start * start;
-            for (offset, parent_offset) in translations.iter_mut().zip(parent.translations.iter()) {
-                *offset = parent.start.transform_vector3(*offset) + *parent_offset;
+            for offset in &mut translations {
+                *offset = parent.start.transform_vector3(*offset);
             }
             if let Some(samples) = &mut rotations {
                 let basis = DQuat::from_mat3(&parent.start.matrix3).normalize();
@@ -424,6 +420,7 @@ fn bone_tracks(
             ));
         }
         decoded.push(RigidBone {
+            parent: parent_index,
             reference,
             start,
             translations,
@@ -431,6 +428,77 @@ fn bone_tracks(
         });
     }
     Ok(decoded.into_boxed_slice())
+}
+
+fn packed_rotation(reader: &Reader<'_>, start: usize, wide: bool) -> io::Result<DQuat> {
+    let (x, y, z, negative) = if wide {
+        let packed = u64::from_le_bytes(reader.bytes(start, 8)?.try_into().unwrap());
+        let component = |shift: u32| {
+            let value = ((packed >> shift) & 0x1f_ffff) as i32;
+            (value - 0x10_0000) as f32 * (1.0 / 1_048_576.5)
+        };
+        (
+            component(0),
+            component(21),
+            component(42),
+            packed >> 63 != 0,
+        )
+    } else {
+        let x = reader.short(start)?;
+        let y = reader.short(start + 2)?;
+        let z = reader.short(start + 4)?;
+        (
+            (f32::from(x) - 32768.0) / 32768.0,
+            (f32::from(y) - 32768.0) / 32768.0,
+            (f32::from(z & 0x7fff) - 16384.0) / 16384.0,
+            z & 0x8000 != 0,
+        )
+    };
+    let w = (1.0 - x * x - y * y - z * z).sqrt();
+    if !w.is_finite() {
+        return Err(invalid(
+            "MDL packed bone rotation is outside the unit sphere",
+        ));
+    }
+    Ok(
+        glam::Quat::from_xyzw(x, y, z, if negative { -w } else { w })
+            .as_dquat()
+            .normalize(),
+    )
+}
+
+fn packed_pose(
+    reader: &Reader<'_>,
+    start: usize,
+    limit: usize,
+    flags: u8,
+    reference: DAffine3,
+) -> io::Result<DAffine3> {
+    let rotation_bytes = match flags & (RAW_ROTATION | RAW_ROTATION_64) {
+        0 => 0,
+        RAW_ROTATION => 6,
+        RAW_ROTATION_64 => 8,
+        _ => return Err(invalid("MDL bone has two packed rotation formats")),
+    };
+    let has_position = flags & RAW_POSITION != 0;
+    if start + rotation_bytes + usize::from(has_position) * 6 > limit {
+        return Err(invalid("Packed MDL pose overlaps the next bone track"));
+    }
+    let mut pose = reference;
+    if rotation_bytes != 0 {
+        let rotation = packed_rotation(reader, start, rotation_bytes == 8)?;
+        pose.matrix3 = DMat3::from_quat(rotation);
+    }
+    if has_position {
+        for axis in 0..3 {
+            let bits = reader.short(start + rotation_bytes + axis * 2)?;
+            pose.translation[axis] = half::f16::from_bits(bits).to_f64();
+        }
+        if !pose.translation.is_finite() {
+            return Err(invalid("MDL packed bone position is not finite"));
+        }
+    }
+    Ok(pose)
 }
 
 fn bone_track(
@@ -442,9 +510,16 @@ fn bone_track(
     reference_local: DAffine3,
 ) -> io::Result<BoneTrack> {
     let flags = reader.byte(start + 1)?;
+    if flags & !(RAW_POSITION | RAW_ROTATION | RAW_ROTATION_64) == 0 {
+        return Ok(BoneTrack {
+            start: packed_pose(reader, start + 4, limit, flags, reference_local)?,
+            translations: vec![DVec3::ZERO; frames].into_boxed_slice(),
+            rotations: None,
+        });
+    }
     if flags & !(ANIMATED_POSITION | ANIMATED_ROTATION) != 0 {
         return Err(invalid(
-            "Rigid animation needs embedded compressed position and rotation channels",
+            "Unsupported MDL bone track flags or mixed packed and animated channels",
         ));
     }
     let rotation_start = start + 4;
@@ -556,7 +631,7 @@ fn decode_channels(
             .checked_add_signed(isize::from(offset))
             .filter(|head| offset > 0 && range.contains(head))
             .ok_or_else(|| invalid("Rigid animation channel offset is out of range"))?;
-        if reader.byte(head + 1)? == 1 {
+        if frames.len() > 1 && reader.byte(head + 1)? == 1 {
             return Err(invalid(
                 "Rigid animation does not support a one-sample first channel run",
             ));

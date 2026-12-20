@@ -328,6 +328,9 @@ impl Session {
             }
             Play { .. } => {
                 let clip = self.model_animation.draft_mut()?.clip_mut()?;
+                if clip.motion.duration() == 0.0 {
+                    return Err("A single-frame pose cannot play. Apply the pose or choose another sequence".into());
+                }
                 if clip.started.is_some() {
                     return Err("Model animation is already playing".into());
                 }

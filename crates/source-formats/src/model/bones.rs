@@ -1,11 +1,32 @@
 use std::io;
 
-use glam::{DAffine3, DQuat, DVec3};
+use glam::{DAffine3, DMat3, DQuat, DVec3};
 
 use super::{invalid, reader::Reader};
 
 pub(super) const MAX_BONES: usize = 256;
 const WEIGHT_EPSILON: f64 = 4.0 * f32::EPSILON as f64;
+const MAX_SKIN_INFLUENCES: usize = 3;
+pub(super) const MAX_SKIN_COORDINATE: f64 = 65_536.0;
+
+pub(super) fn rigid(transform: &DAffine3) -> bool {
+    let basis = transform.matrix3;
+    transform.is_finite()
+        && (basis.transpose() * basis).abs_diff_eq(DMat3::IDENTITY, 0.001)
+        && (basis.determinant() - 1.0).abs() <= 0.001
+}
+
+pub(super) fn validate_animation_skinning(skinning: &[DAffine3]) -> io::Result<()> {
+    if skinning
+        .iter()
+        .any(|bone| !rigid(bone) || bone.translation.abs().max_element() > MAX_SKIN_COORDINATE)
+    {
+        return Err(invalid(
+            "Animated mesh needs finite rigid bone bind transforms",
+        ));
+    }
+    Ok(())
+}
 
 pub(super) fn bone_name(reader: &Reader<'_>, base: usize) -> io::Result<String> {
     let name = reader.string(reader.relative(base, 0)?)?;
@@ -113,89 +134,122 @@ pub(super) fn reference_with_overrides(
     })
 }
 
-fn for_vertex_influence(
-    reader: &Reader<'_>,
-    offset: usize,
-    transforms: &[DAffine3],
-    mut apply: impl FnMut(&DAffine3, f64),
-) -> io::Result<()> {
-    let count = usize::from(reader.byte(offset + 15)?);
-    if !(1..=3).contains(&count) {
-        return Err(invalid(
-            "VVD reference vertices need one to three bone weights",
-        ));
-    }
-    let mut total = 0.0;
-    for index in 0..count {
-        let weight = f64::from(reader.float(offset + index * 4)?);
-        if !(-WEIGHT_EPSILON..=1.0 + WEIGHT_EPSILON).contains(&weight) {
+#[derive(Debug)]
+pub(super) struct VertexWeights {
+    weights: [f32; MAX_SKIN_INFLUENCES],
+    bones: [u8; MAX_SKIN_INFLUENCES],
+    count: u8,
+}
+
+impl VertexWeights {
+    pub(super) fn read(reader: &Reader<'_>, offset: usize, bones: usize) -> io::Result<Self> {
+        let count = usize::from(reader.byte(offset + 15)?);
+        if !(1..=MAX_SKIN_INFLUENCES).contains(&count) {
+            return Err(invalid("VVD vertices need one to three bone weights"));
+        }
+        let mut result = Self {
+            weights: [0.0; MAX_SKIN_INFLUENCES],
+            bones: [0; MAX_SKIN_INFLUENCES],
+            count: count as u8,
+        };
+        for index in 0..count {
+            let weight = reader.float(offset + index * 4)?;
+            if !(-WEIGHT_EPSILON..=1.0 + WEIGHT_EPSILON).contains(&f64::from(weight)) {
+                return Err(invalid(
+                    "VVD bone weights exceed unit-range precision tolerance",
+                ));
+            }
+            let bone = reader.byte(offset + 12 + index)?;
+            if usize::from(bone) >= bones {
+                return Err(invalid("VVD bone index is outside the model hierarchy"));
+            }
+            result.weights[index] = weight;
+            result.bones[index] = bone;
+        }
+        if (result.total() - 1.0).abs() > 0.001 {
             return Err(invalid(
-                "VVD bone weights exceed unit-range precision tolerance",
+                "VVD vertex weights must sum to one within precision tolerance",
             ));
         }
-        let bone = usize::from(reader.byte(offset + 12 + index)?);
-        let transform = transforms
-            .get(bone)
-            .ok_or_else(|| invalid("VVD bone index is outside the model hierarchy"))?;
-        apply(transform, weight);
-        total += weight;
+        Ok(result)
     }
-    if (total - 1.0).abs() > 0.001 {
-        return Err(invalid(
-            "VVD reference weights or transformed position exceed bounds",
-        ));
+
+    pub(super) fn for_animation(self) -> io::Result<Self> {
+        if self.count == 1 && self.weights[0] != 1.0 {
+            return Err(invalid("Single-bone animated vertices need a unit weight"));
+        }
+        for (index, (bone, weight)) in self.influences().enumerate() {
+            if !(0.0..=1.0).contains(&weight) || self.bones[..index].contains(&(bone as u8)) {
+                return Err(invalid(
+                    "Animated VVD vertices need distinct bones with nonnegative unit-range weights",
+                ));
+            }
+        }
+        let total = self.total();
+        if (total - 1.0).abs() > WEIGHT_EPSILON {
+            return Err(invalid(
+                "Animated VVD weights must sum to one within float precision",
+            ));
+        }
+        Ok(self)
     }
-    Ok(())
+
+    fn total(&self) -> f64 {
+        self.weights.iter().copied().map(f64::from).sum()
+    }
+
+    pub(super) fn influences(&self) -> impl Iterator<Item = (usize, f64)> + '_ {
+        self.bones[..usize::from(self.count)]
+            .iter()
+            .copied()
+            .map(usize::from)
+            .zip(self.weights.map(f64::from))
+    }
+
+    pub(super) fn vertex(
+        &self,
+        transforms: &[DAffine3],
+        position: [f32; 3],
+        normal: [f32; 3],
+    ) -> io::Result<([f32; 3], [f32; 3])> {
+        let position = DVec3::from_array(position.map(f64::from));
+        let normal = DVec3::from_array(normal.map(f64::from));
+        let mut point = DVec3::ZERO;
+        let mut direction = DVec3::ZERO;
+        for (bone, weight) in self.influences() {
+            let transform = transforms[bone];
+            point += transform.transform_point3(position) * weight;
+            direction += transform.transform_vector3(normal) * weight;
+        }
+        if !point.is_finite() || point.abs().max_element() > MAX_SKIN_COORDINATE {
+            return Err(invalid(
+                "VVD skinned position exceeds model coordinate bounds",
+            ));
+        }
+        Ok((point.as_vec3().to_array(), normalized_direction(direction)?))
+    }
+
+    pub(super) fn tangent(
+        &self,
+        transforms: &[DAffine3],
+        [x, y, z, sign]: [f32; 4],
+    ) -> io::Result<[f32; 4]> {
+        let tangent = DVec3::new(f64::from(x), f64::from(y), f64::from(z));
+        let mut direction = DVec3::ZERO;
+        for (bone, weight) in self.influences() {
+            direction += transforms[bone].transform_vector3(tangent) * weight;
+        }
+        let [x, y, z] = normalized_direction(direction)?;
+        Ok([x, y, z, sign])
+    }
 }
 
-pub fn vertex(
-    reader: &Reader<'_>,
-    offset: usize,
-    transforms: &[DAffine3],
-    position: [f32; 3],
-    normal: [f32; 3],
-) -> io::Result<([f32; 3], [f32; 3])> {
-    let position = DVec3::from_array(position.map(f64::from));
-    let normal = DVec3::from_array(normal.map(f64::from));
-    let mut point = DVec3::ZERO;
-    let mut direction = DVec3::ZERO;
-    for_vertex_influence(reader, offset, transforms, |transform, weight| {
-        point += transform.transform_point3(position) * weight;
-        direction += transform.transform_vector3(normal) * weight;
-    })?;
-    if !point.is_finite() || point.abs().max_element() > 65536.0 {
-        return Err(invalid(
-            "VVD reference weights or transformed position exceed bounds",
-        ));
+fn normalized_direction(direction: DVec3) -> io::Result<[f32; 3]> {
+    if direction == DVec3::ZERO {
+        return Ok([0.0; 3]);
     }
-    let direction = if direction == DVec3::ZERO {
-        direction
-    } else {
-        direction
-            .try_normalize()
-            .ok_or_else(|| invalid("VVD reference normal is degenerate"))?
-    };
-    Ok((point.as_vec3().to_array(), direction.as_vec3().to_array()))
-}
-
-pub fn tangent(
-    reader: &Reader<'_>,
-    offset: usize,
-    transforms: &[DAffine3],
-    [x, y, z, sign]: [f32; 4],
-) -> io::Result<[f32; 4]> {
-    let tangent = DVec3::new(f64::from(x), f64::from(y), f64::from(z));
-    let mut direction = DVec3::ZERO;
-    for_vertex_influence(reader, offset, transforms, |transform, weight| {
-        direction += transform.transform_vector3(tangent) * weight;
-    })?;
-    let direction = if direction == DVec3::ZERO {
-        direction
-    } else {
-        direction
-            .try_normalize()
-            .ok_or_else(|| invalid("VVD reference tangent is not finite"))?
-    };
-    let [x, y, z] = direction.as_vec3().to_array();
-    Ok([x, y, z, sign])
+    direction
+        .try_normalize()
+        .map(|direction| direction.as_vec3().to_array())
+        .ok_or_else(|| invalid("VVD skinned normal or tangent cannot be normalized"))
 }

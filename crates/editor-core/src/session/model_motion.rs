@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
-use glam::{DAffine3, DQuat, DVec3, Vec3};
-use map_core::{ObjectId, checks::SOURCE_COORDINATE_LIMIT};
-use render::{models::Instance, particle_preview::ModelMotion};
+use glam::DAffine3;
+use map_core::ObjectId;
+use render::{
+    models::Instance,
+    particle_preview::{ModelMotion, ModelMotions, checked_time},
+};
 use source_formats::{gamefs::GameFs, model::RigidAnimation, vmf::Entity};
 
 use super::model_attachments::unique_property;
@@ -11,7 +14,7 @@ pub(super) struct Motion {
     initial: Instance,
     clip: Arc<RigidAnimation>,
     bone_deltas: Box<[DAffine3]>,
-    motions: Box<[ModelMotion]>,
+    motions: Arc<ModelMotions>,
 }
 
 pub(super) fn sequences(game: &GameFs, instance: &Instance) -> Result<Vec<String>, String> {
@@ -72,54 +75,22 @@ impl Motion {
             .iter()
             .map(|bone| bone.initial_delta())
             .collect::<Box<_>>();
-        let bounds = instance.rigid_preview_bone_bounds(clip.vertex_bones(), &bone_deltas)?;
-        let mut motions = Vec::with_capacity(bounds.len());
-        for (bone, bounds) in clip.bones().iter().zip(bounds) {
-            let pivot = instance.origin + instance.rotation * bone.initial_position();
-            let rotations = bone.rotation_deltas();
-            let offsets = bone
-                .translations()
-                .iter()
-                .map(|&offset| (instance.rotation * offset).as_vec3())
-                .collect::<Vec<_>>();
+        let bounds = instance.rigid_preview_bone_bounds(clip.mesh(), &bone_deltas)?;
+        let motions = ModelMotions::new(&clip, instance.origin, instance.rotation)?;
+        for (index, bounds) in bounds.into_iter().enumerate() {
+            let motion = motions
+                .bone(index)
+                .ok_or("Animated model bone is unavailable")?;
             if let Some((low, high)) = bounds {
-                let (low, high) = if rotations.is_some() {
-                    let radius = (low - pivot).abs().max((high - pivot).abs()).length();
-                    let extent = DVec3::splat(radius);
-                    (pivot - extent, pivot + extent)
-                } else {
-                    (low, high)
-                };
-                for offset in &offsets {
-                    let offset = offset.as_dvec3();
-                    if [low + offset, high + offset].iter().any(|point| {
-                        !point.is_finite() || point.abs().max_element() > SOURCE_COORDINATE_LIMIT
-                    }) {
-                        return Err("Animated model mesh leaves Source map coordinates".into());
-                    }
-                }
+                motion.validate_bounds(low, high)?;
             }
-            let mut motion = ModelMotion::new(clip.duration() as f32, offsets, clip.looping())?;
-            if let Some(rotations) = rotations {
-                let basis = instance.rotation;
-                let inverse = basis.conjugate();
-                let samples = std::iter::once(DQuat::IDENTITY)
-                    .chain(
-                        rotations[1..]
-                            .iter()
-                            .map(|&sample| (basis * sample * inverse).normalize()),
-                    )
-                    .collect();
-                motion = motion.with_rotation(pivot, samples)?;
-            }
-            motions.push(motion);
         }
-        let initial = instance.with_rigid_preview_pose(clip.vertex_bones(), bone_deltas.clone())?;
+        let initial = instance.with_rigid_preview_pose(clip.mesh(), bone_deltas.clone())?;
         Ok(Self {
             initial,
             clip,
             bone_deltas,
-            motions: motions.into_boxed_slice(),
+            motions,
         })
     }
 
@@ -135,8 +106,8 @@ impl Motion {
         &self.initial
     }
 
-    pub(super) fn bone_motion(&self, bone: usize) -> Option<&ModelMotion> {
-        self.motions.get(bone)
+    pub(super) fn bone_motion(&self, bone: usize) -> Option<ModelMotion> {
+        self.motions.bone(bone)
     }
 
     pub(super) fn at(&self, seconds: f64) -> Result<Instance, String> {
@@ -150,43 +121,30 @@ impl Motion {
         if self.looping() && f64::from(seconds) == duration {
             return Ok(self.initial.clone());
         }
-        self.sample(seconds, ModelMotion::displacement_and_rotation_in_clip)
+        self.sample(seconds, ModelMotions::deltas_in_clip)
     }
 
     pub(super) fn at_particle_time(&self, seconds: f32) -> Result<Instance, String> {
-        self.sample(seconds, ModelMotion::displacement_and_rotation)
+        if self.duration() == 0.0 {
+            checked_time(f64::from(seconds))?;
+            return Ok(self.initial.clone());
+        }
+        self.sample(seconds, ModelMotions::deltas_at_particle_time)
     }
 
     fn sample(
         &self,
         seconds: f32,
-        sample_bone: impl Fn(&ModelMotion, f32) -> Result<(Vec3, DQuat), String>,
+        sample_bones: impl FnOnce(&ModelMotions, f32) -> Result<Vec<DAffine3>, String>,
     ) -> Result<Instance, String> {
         if seconds == 0.0 {
             return Ok(self.initial.clone());
         }
-        let to_local = self.initial.rotation.conjugate();
-        let mut bone_deltas = self.bone_deltas.clone();
-        for ((delta, motion), bone) in bone_deltas
-            .iter_mut()
-            .zip(self.motions.iter())
-            .zip(self.clip.bones())
-        {
-            let (offset, rotation) = sample_bone(motion, seconds)?;
-            let offset = to_local * offset.as_dvec3();
-            if rotation == DQuat::IDENTITY {
-                delta.translation += offset;
-            } else {
-                let rotation = (to_local * rotation * self.initial.rotation).normalize();
-                let pivot = bone.initial_position();
-                let transform = DAffine3::from_rotation_translation(
-                    rotation,
-                    pivot + offset - rotation * pivot,
-                );
-                *delta = transform * *delta;
-            }
+        let mut deltas = sample_bones(&self.motions, seconds)?;
+        for (delta, &initial) in deltas.iter_mut().zip(self.bone_deltas.iter()) {
+            *delta *= initial;
         }
         self.initial
-            .with_rigid_preview_pose(self.clip.vertex_bones(), bone_deltas)
+            .with_rigid_preview_pose(self.clip.mesh(), deltas.into_boxed_slice())
     }
 }

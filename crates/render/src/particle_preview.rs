@@ -3,18 +3,19 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use glam::{DQuat, DVec3, Quat, Vec3};
+use glam::{DVec3, Quat, Vec3};
 use map_core::checks::SOURCE_COORDINATE_LIMIT;
 use source_formats::bsp::{AuthoredLightStyles, LightingKind, PointLighting};
 use source_formats::gamefs::GameFs;
-use source_formats::model::MAX_RIGID_ANIMATION_FRAMES;
 use source_formats::particle::{MAX_PREVIEW_COLLECTIONS, Program};
 use source_formats::vtf::{PARTICLE_SHEET_SAMPLE_COUNT, SheetFramePair};
 
 mod appearance;
+mod model_motion;
 mod simulation;
 pub(crate) use appearance::Appearance;
 use appearance::{CardKind, CardTexture};
+pub use model_motion::{ModelMotion, ModelMotions};
 pub use simulation::MAX_NAMED_CONTROL_POINTS;
 use simulation::{Sample, Simulation, TimelineStart};
 
@@ -371,20 +372,6 @@ struct TrainCorner {
     time: f32,
 }
 
-#[derive(Debug, Clone)]
-pub struct ModelMotion {
-    duration: f32,
-    offsets: Arc<[Vec3]>,
-    looping: bool,
-    rotation: Option<ModelRotation>,
-}
-
-#[derive(Debug, Clone)]
-struct ModelRotation {
-    pivot: DVec3,
-    samples: Arc<[DQuat]>,
-}
-
 impl Motion {
     pub fn validate(&self, position: Vec3) -> Result<(), String> {
         match self {
@@ -498,140 +485,6 @@ impl TrackMotion {
     }
 }
 
-impl ModelMotion {
-    pub fn new(duration: f32, offsets: Vec<Vec3>, looping: bool) -> Result<Self, String> {
-        if !duration.is_finite() || duration <= 0.0 {
-            return Err(
-                "Particle model motion requires a finite positive playback duration".into(),
-            );
-        }
-        if !(2..=MAX_RIGID_ANIMATION_FRAMES).contains(&offsets.len()) {
-            return Err(format!(
-                "Particle model motion requires 2–{MAX_RIGID_ANIMATION_FRAMES} frames"
-            ));
-        }
-        if offsets[0] != Vec3::ZERO {
-            return Err("Particle model motion must start with zero displacement".into());
-        }
-        if looping && offsets[offsets.len() - 1] != Vec3::ZERO {
-            return Err("Particle model loops need matching first and last poses".into());
-        }
-        if offsets.iter().any(|offset| {
-            !offset.is_finite()
-                || offset.as_dvec3().abs().max_element() > 2.0 * SOURCE_COORDINATE_LIMIT
-        }) {
-            return Err(
-                "Particle model motion requires finite offsets within Source coordinates".into(),
-            );
-        }
-        Ok(Self {
-            duration,
-            offsets: offsets.into(),
-            looping,
-            rotation: None,
-        })
-    }
-
-    pub fn with_rotation(mut self, pivot: DVec3, samples: Vec<DQuat>) -> Result<Self, String> {
-        if self.looping
-            || !pivot.is_finite()
-            || pivot.abs().max_element() > SOURCE_COORDINATE_LIMIT
-            || samples.len() != self.offsets.len()
-            || samples[0] != DQuat::IDENTITY
-            || samples
-                .iter()
-                .any(|sample| !sample.is_finite() || !sample.is_normalized())
-            || samples
-                .windows(2)
-                .any(|pair| pair[0].dot(pair[1]).abs() < 0.001)
-        {
-            return Err("Particle model rotation needs a bounded first-playback pose track".into());
-        }
-        self.rotation = Some(ModelRotation {
-            pivot,
-            samples: samples.into(),
-        });
-        Ok(self)
-    }
-
-    pub fn has_rotation(&self) -> bool {
-        self.rotation.is_some()
-    }
-
-    pub fn displacement_and_rotation(&self, seconds: f32) -> Result<(Vec3, DQuat), String> {
-        self.validate_time(seconds)?;
-        Ok(self.sample_at(seconds))
-    }
-
-    pub fn displacement_and_rotation_in_clip(&self, seconds: f32) -> Result<(Vec3, DQuat), String> {
-        self.validate_first_playback(seconds)?;
-        Ok(self.sample_at(seconds))
-    }
-
-    fn validate_time(&self, seconds: f32) -> Result<(), String> {
-        if self.looping {
-            checked_time(f64::from(seconds))?;
-            return Ok(());
-        }
-        self.validate_first_playback(seconds)
-    }
-
-    fn validate_first_playback(&self, seconds: f32) -> Result<(), String> {
-        if !(0.0..=self.duration).contains(&seconds) {
-            return Err(format!(
-                "Particle model motion requires time within its first playback (0–{} seconds)",
-                self.duration
-            ));
-        }
-        Ok(())
-    }
-
-    fn validate_path(&self, position: Vec3) -> Result<(), String> {
-        let position = position.as_dvec3();
-        let (center, radius) = self.rotation.as_ref().map_or((position, 0.0), |rotation| {
-            (rotation.pivot, position.distance(rotation.pivot))
-        });
-        if !position.is_finite()
-            || self.offsets.iter().any(|offset| {
-                (center + offset.as_dvec3()).abs().max_element() + radius > SOURCE_COORDINATE_LIMIT
-            })
-        {
-            return Err("Particle model motion leaves Source map coordinates".into());
-        }
-        Ok(())
-    }
-
-    fn sample_at(&self, seconds: f32) -> (Vec3, DQuat) {
-        const STUDIO_INTERPOLATION_THRESHOLD: f32 = 0.001;
-        let last = self.offsets.len() - 1;
-        let seconds = if self.looping {
-            seconds.rem_euclid(self.duration)
-        } else {
-            seconds
-        };
-        let frame = (seconds / self.duration) * last as f32;
-        let index = (frame as usize).min(last);
-        let rotation = self
-            .rotation
-            .as_ref()
-            .map_or(DQuat::IDENTITY, |rotation| rotation.samples[index]);
-        let fraction = frame.fract();
-        if index == last || fraction <= STUDIO_INTERPOLATION_THRESHOLD {
-            return (self.offsets[index], rotation);
-        }
-        let offset = self.offsets[index].lerp(self.offsets[index + 1], fraction);
-        let rotation = self.rotation.as_ref().map_or(rotation, |track| {
-            let mut next = track.samples[index + 1];
-            if rotation.dot(next) < 0.0 {
-                next = -next;
-            }
-            let fraction = f64::from(fraction);
-            (rotation * (1.0 - fraction) + next * fraction).normalize()
-        });
-        (offset, rotation)
-    }
-}
-
 impl Rotation {
     const START_DELAY: f32 = 0.2;
     const SPIN_UP_INTERVAL: f32 = 0.1;
@@ -742,18 +595,8 @@ impl ControlPoint {
             }
             Some(Motion::Track(track)) => pose.position += track.displacement_at(seconds),
             Some(Motion::Model(model)) => {
-                let (offset, orientation) = model.sample_at(seconds);
-                if let Some(rotation) = &model.rotation
-                    && orientation != DQuat::IDENTITY
-                {
-                    pose.position = (rotation.pivot
-                        + offset.as_dvec3()
-                        + orientation * (self.position.as_dvec3() - rotation.pivot))
-                        .as_vec3();
-                    pose.up = (orientation * self.up.as_dvec3()).as_vec3();
-                } else {
-                    pose.position += offset;
-                }
+                (pose.position, pose.up) =
+                    model.transform_point_and_up(seconds, self.position, self.up);
             }
             None => {}
         }

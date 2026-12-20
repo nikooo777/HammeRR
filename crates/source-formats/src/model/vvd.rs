@@ -1,6 +1,14 @@
 use std::io;
 
-use super::{MAX_VERTICES, Vertex, hardware::Budget, invalid, reader::Reader, reader::Table};
+use glam::{DAffine3, DVec3};
+
+use super::{
+    MAX_VERTICES, PreviewTangents, Vertex,
+    bones::{self, MAX_SKIN_COORDINATE, VertexWeights},
+    hardware::Budget,
+    invalid,
+    reader::{Reader, Table},
+};
 
 const HEADER_BYTES: usize = 64;
 const VERTEX_BYTES: usize = 48;
@@ -14,10 +22,106 @@ pub struct Vertices {
     pub tangents: Option<io::Result<Box<[[f32; 4]]>>>,
 }
 
+#[derive(Debug)]
+pub struct AnimationMesh {
+    vertices: Box<[AnimationVertex]>,
+    tangents: PreviewTangents,
+    reference_skinning: Box<[DAffine3]>,
+}
+
+#[derive(Debug)]
+struct AnimationVertex {
+    position: [f32; 3],
+    normal: [f32; 3],
+    weights: VertexWeights,
+}
+
+impl AnimationMesh {
+    pub fn vertex_count(&self) -> usize {
+        self.vertices.len()
+    }
+
+    pub fn bone_bounds(
+        &self,
+        deltas: &[DAffine3],
+        world: DAffine3,
+    ) -> io::Result<Vec<Option<(DVec3, DVec3)>>> {
+        let skinning = self.skinning(deltas)?;
+        let mut bounds = vec![None::<(DVec3, DVec3)>; skinning.len()];
+        for vertex in &self.vertices {
+            let bind = DVec3::from_array(vertex.position.map(f64::from));
+            for (bone, weight) in vertex.weights.influences() {
+                if weight == 0.0 {
+                    continue;
+                }
+                let point = world.transform_point3(skinning[bone].transform_point3(bind));
+                if !point.is_finite() {
+                    return Err(invalid("Animated mesh influence has a nonfinite position"));
+                }
+                let (low, high) = bounds[bone].get_or_insert((point, point));
+                *low = low.min(point);
+                *high = high.max(point);
+            }
+        }
+        Ok(bounds)
+    }
+
+    pub fn deform(
+        &self,
+        deltas: &[DAffine3],
+        reference_vertices: &[Vertex],
+    ) -> io::Result<(Box<[Vertex]>, PreviewTangents)> {
+        if self.vertices.len() != reference_vertices.len() {
+            return Err(invalid(
+                "Animated mesh does not match its reference vertex stream",
+            ));
+        }
+        let skinning = self.skinning(deltas)?;
+        let mut vertices = Vec::with_capacity(self.vertices.len());
+        for (vertex, source) in self.vertices.iter().zip(reference_vertices) {
+            let (position, normal) =
+                vertex
+                    .weights
+                    .vertex(&skinning, vertex.position, vertex.normal)?;
+            vertices.push(Vertex {
+                position,
+                normal,
+                uv: source.uv,
+            });
+        }
+        let tangents = self
+            .tangents
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|rows| {
+                self.vertices
+                    .iter()
+                    .zip(rows.iter())
+                    .map(|(vertex, &row)| vertex.weights.tangent(&skinning, row))
+                    .collect::<io::Result<Box<_>>>()
+                    .map_err(|error| error.to_string())
+            });
+        Ok((vertices.into_boxed_slice(), tangents))
+    }
+
+    fn skinning(&self, deltas: &[DAffine3]) -> io::Result<Vec<DAffine3>> {
+        if deltas.len() != self.reference_skinning.len() || !deltas.iter().all(bones::rigid) {
+            return Err(invalid(
+                "Animated mesh needs matching finite rigid bone transforms",
+            ));
+        }
+        Ok(deltas
+            .iter()
+            .zip(self.reference_skinning.iter())
+            .map(|(&delta, &bind)| delta * bind)
+            .collect())
+    }
+}
+
 pub fn parse(
     data: &[u8],
     checksum: i32,
-    reference: Option<&[glam::DAffine3]>,
+    reference: Option<&[DAffine3]>,
     budget: &mut Budget<'_>,
     preview_tangents: bool,
 ) -> io::Result<Vertices> {
@@ -30,27 +134,18 @@ pub fn parse(
     budget.array::<usize>(count)?;
     budget.array::<Vertex>(count)?;
     budget.charge(0, fixups.len)?;
-    let order = fixed_vertex_order(&reader, &fixups, lods, count, budget)?;
+    let order = fixed_vertex_order(&reader, &fixups, lods, count, budget.enabled(), budget)?;
     let mut vertices = Vec::with_capacity(count);
     for (work, &index) in order.iter().enumerate() {
         budget.checkpoint(work)?;
         let offset = start + index * VERTEX_BYTES;
-        let position = reader.vector(offset + 16)?;
-        if position.iter().any(|value| value.abs() > 65536.0) {
-            return Err(invalid("model vertices must fit ±65536 units"));
+        let mut vertex = bind_vertex(&reader, offset)?;
+        if let Some(transforms) = reference {
+            let weights = VertexWeights::read(&reader, offset, transforms.len())?;
+            (vertex.position, vertex.normal) =
+                weights.vertex(transforms, vertex.position, vertex.normal)?;
         }
-        let normal = reader.vector(offset + 28)?;
-        let (position, normal) = match reference {
-            Some(transforms) => {
-                super::bones::vertex(&reader, offset, transforms, position, normal)?
-            }
-            None => (position, normal),
-        };
-        vertices.push(Vertex {
-            position,
-            normal,
-            uv: [reader.float(offset + 40)?, reader.float(offset + 44)?],
-        });
+        vertices.push(vertex);
     }
     let tangents =
         preview_tangents.then(|| read_tangents(&reader, start, &fixups, &order, reference));
@@ -98,6 +193,7 @@ fn fixed_vertex_order(
     fixups: &Table,
     lods: usize,
     count: usize,
+    check_lods: bool,
     budget: &mut Budget<'_>,
 ) -> io::Result<Vec<usize>> {
     let mut order = Vec::with_capacity(count);
@@ -121,7 +217,7 @@ fn fixed_vertex_order(
             if order.len() + size > count {
                 return Err(invalid("VVD fixups exceed the root vertex count"));
             }
-            if budget.enabled() {
+            if check_lods {
                 for value in &mut fixed_counts[..=lod] {
                     *value = value
                         .checked_add(size)
@@ -133,7 +229,7 @@ fn fixed_vertex_order(
         if order.len() != count {
             return Err(invalid("VVD fixups do not cover the root vertex count"));
         }
-        if budget.enabled() {
+        if check_lods {
             for (lod, &fixed_count) in fixed_counts[..lods].iter().enumerate() {
                 if fixed_count != reader.count(16 + lod * 4, MAX_VERTICES)? {
                     return Err(invalid(
@@ -146,39 +242,70 @@ fn fixed_vertex_order(
     Ok(order)
 }
 
-pub(super) fn rigid_bones(
+pub(super) fn animation_mesh(
     data: &[u8],
     checksum: i32,
     limit: usize,
-    bones: usize,
-) -> io::Result<Box<[u8]>> {
+    reference_skinning: Vec<DAffine3>,
+) -> io::Result<AnimationMesh> {
     let reader = Reader::new(data, HEADER_BYTES)?;
     let (lods, counts) = vertex_counts(&reader, checksum, limit)?;
     let count = counts[0];
     let start = reader.count(56, data.len())?;
     if start < HEADER_BYTES {
         return Err(invalid(
-            "Rigid animation needs a bounded VVD root vertex stream",
+            "Animated mesh needs a bounded VVD root vertex stream",
         ));
     }
     reader.bytes(start, count * VERTEX_BYTES)?;
     let fixups = reader.table(0, 48, 52, FIXUP_BYTES, limit)?;
-    let order = fixed_vertex_order(&reader, &fixups, lods, count, &mut Budget::ordinary())?;
-    let mut vertex_bones = Vec::with_capacity(count);
-    for index in order {
-        let vertex = start + index * VERTEX_BYTES;
-        let bone = reader.byte(vertex + 12)?;
-        if reader.byte(vertex + 15)? != 1
-            || usize::from(bone) >= bones
-            || reader.float(vertex)? != 1.0
-        {
-            return Err(invalid(
-                "Rigid animation vertices need one unit bone weight",
-            ));
-        }
-        vertex_bones.push(bone);
+    if fixups.len != 0
+        && (fixups.start < HEADER_BYTES
+            || (fixups.start < start + count * VERTEX_BYTES
+                && start < fixups.start + fixups.len * FIXUP_BYTES))
+    {
+        return Err(invalid("VVD fixups overlap the vertex stream or header"));
     }
-    Ok(vertex_bones.into_boxed_slice())
+    let order = fixed_vertex_order(&reader, &fixups, lods, count, true, &mut Budget::ordinary())?;
+    let mut seen = vec![false; count];
+    let mut vertices = Vec::with_capacity(count);
+    for &index in &order {
+        if std::mem::replace(&mut seen[index], true) {
+            return Err(invalid("Animated VVD fixups repeat a root vertex"));
+        }
+        let offset = start + index * VERTEX_BYTES;
+        let Vertex {
+            position, normal, ..
+        } = bind_vertex(&reader, offset)?;
+        vertices.push(AnimationVertex {
+            position,
+            normal,
+            weights: VertexWeights::read(&reader, offset, reference_skinning.len())?
+                .for_animation()?,
+        });
+    }
+    let tangents =
+        read_tangents(&reader, start, &fixups, &order, None).map_err(|error| error.to_string());
+    Ok(AnimationMesh {
+        vertices: vertices.into_boxed_slice(),
+        tangents,
+        reference_skinning: reference_skinning.into_boxed_slice(),
+    })
+}
+
+fn bind_vertex(reader: &Reader<'_>, offset: usize) -> io::Result<Vertex> {
+    let position = reader.vector(offset + 16)?;
+    if position
+        .iter()
+        .any(|value| f64::from(value.abs()) > MAX_SKIN_COORDINATE)
+    {
+        return Err(invalid("model vertices must fit ±65536 units"));
+    }
+    Ok(Vertex {
+        position,
+        normal: reader.vector(offset + 28)?,
+        uv: [reader.float(offset + 40)?, reader.float(offset + 44)?],
+    })
 }
 
 fn tangent_start(reader: &Reader<'_>, vertex_start: usize, count: usize) -> io::Result<usize> {
@@ -212,7 +339,7 @@ fn read_tangents(
     vertex_start: usize,
     fixups: &Table,
     order: &[usize],
-    reference: Option<&[glam::DAffine3]>,
+    reference: Option<&[DAffine3]>,
 ) -> io::Result<Box<[[f32; 4]]>> {
     let count = order.len();
     let start = tangent_start(reader, vertex_start, count)?;
@@ -229,12 +356,11 @@ fn read_tangents(
     for &index in order {
         let tangent = tangent(reader, start, index)?;
         tangents.push(match reference {
-            Some(transforms) => super::bones::tangent(
-                reader,
-                vertex_start + index * VERTEX_BYTES,
-                transforms,
-                tangent,
-            )?,
+            Some(transforms) => {
+                let offset = vertex_start + index * VERTEX_BYTES;
+                VertexWeights::read(reader, offset, transforms.len())?
+                    .tangent(transforms, tangent)?
+            }
             None => tangent,
         });
     }

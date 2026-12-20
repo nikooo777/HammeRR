@@ -12,7 +12,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Prepare one selected unparented prop_dynamic or prop_dynamic_override with Authored models on and Particle preview off. Preview a local rigid sequence by name. Play, pause or seek in seconds. Seek pauses. Use each new token. Apply writes only DefaultAnim in one undo step. Cancel drops the preview."
+        description = "Prepare one selected unparented prop_dynamic or prop_dynamic_override with Authored models on and Particle preview off. Preview a local sequence by name. Apply a single pose directly (duration zero). For motion, play, pause or seek in seconds. Seek pauses. Use each new token. Apply writes only DefaultAnim in one undo step. Cancel drops the preview."
     )]
     pub(in crate::mcp) fn set_model_animation(
         &self,

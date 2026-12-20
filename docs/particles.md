@@ -216,11 +216,10 @@ unavailable.
 - Fixed parents need unique names. Preview supports up to 16 parents in a chain. A model parent must be visible and unscaled.
 - Rotators and trains use a direct nodraw parent. Trains use fixed speed.
   Collision, server tick timing and runtime I/O are unavailable.
-- Model animation needs a direct named attachment, one embedded clip and one
-  bone per vertex. Up to 16 bones can translate in parent-first chains.
-  A nonlooping clip can rotate leaf bones through its first playback.
-  A loop needs constant local rotations and matching start and end poses.
-  Rotating ancestors, multiweight skinning and clip blends are unavailable.
+- Model animation needs a direct named attachment and one supported
+  [model sequence](models.md#play-a-model-animation). Parent bones can
+  rotate. A single pose stays fixed. A nonlooping clip stops at its end.
+  Keep **Particle time** within that clip.
 - The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state by default.
 - Preview supports compatible custom PCFs with authored sprite rates, fixed
   sequences, spread ember settings and child start delays. Up to five

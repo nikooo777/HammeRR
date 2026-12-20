@@ -5134,6 +5134,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "glam",
+ "half",
  "libc",
  "png",
  "rustix 1.1.5",

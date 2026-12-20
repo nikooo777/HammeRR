@@ -1,0 +1,152 @@
+import { Theme } from "theme.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView } from "widgets.slint";
+import { FieldRow, SectionHeader, SelectableRow } from "kit.slint";
+
+export component ArrangementWindow inherits Window {
+    title: "Arrange with physics - HammeRR";
+    default-font-size: Theme.font;
+    preferred-width: 694px;
+    preferred-height: 600px;
+    min-width: 560px;
+    min-height: 480px;
+    background: Theme.panel;
+
+    in property <string> selection;
+    in property <string> message;
+    in property <bool> busy;
+    in property <bool> active;
+    in property <bool> ready;
+    in property <bool> can-bake;
+    in property <[string]> names;
+    in property <[bool]> fixed;
+    in property <[bool]> bake;
+    in property <[bool]> changed-props;
+    in property <int> current;
+    in property <[string]> bodies;
+    in-out property <int> body-index;
+    in-out property <string> angles;
+    in-out property <string> seconds: "1";
+    callback choose-prop(int);
+    callback choose-body(int);
+    callback mark(int, bool, bool);
+    callback prepare();
+    callback pose();
+    callback simulate();
+    callback apply();
+    callback discard();
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(event) => { if event.text == Key.Escape { root.discard(); accept } else { reject } }
+        VerticalLayout {
+            padding: Theme.space-xl;
+            spacing: Theme.space;
+            Text { text: "Arrange with physics"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
+            Text { text: root.selection; color: Theme.text-muted; wrap: word-wrap; }
+            if !root.active: VerticalLayout {
+                spacing: Theme.space;
+                alignment: center;
+                vertical-stretch: 1;
+                Text { text: "Select props and their supports"; color: Theme.text; font-weight: 600; }
+                Text {
+                    text: "Select the props or ragdolls to arrange. Include the floor and other brushes they can hit. Only selected objects take part.";
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "The preview uses the model’s physics file. Brushes stay fixed. You can pose a body, run a short simulation or do both.";
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                }
+            }
+            if root.active && root.names.length > 0: VerticalLayout {
+                spacing: Theme.space;
+                vertical-stretch: 1;
+                HorizontalLayout {
+                    spacing: Theme.space;
+                    Text { text: "Prop or ragdoll"; color: Theme.text; font-weight: 600; horizontal-stretch: 1; }
+                    Text { text: "Fixed"; width: 56px; horizontal-alignment: center; color: Theme.text-muted; }
+                    Text { text: "Bake"; width: 56px; horizontal-alignment: center; color: Theme.text-muted; }
+                    Rectangle { width: Theme.space-lg; }
+                }
+                ScrollView {
+                    content-width: self.width;
+                    vertical-stretch: 1;
+                    min-height: 55px;
+                    VerticalLayout {
+                        alignment: start;
+                        padding-right: Theme.space-lg;
+                        spacing: Theme.space-xs;
+                        for item[i] in root.names: HorizontalLayout {
+                            spacing: Theme.space;
+                            SelectableRow {
+                                horizontal-stretch: 1;
+                                height: Theme.control-height;
+                                label: item;
+                                selected: i == root.current;
+                                enabled: root.ready;
+                                clicked => { root.choose-prop(i); }
+                                Text { x: Theme.space; width: parent.width - 2 * Theme.space; text: item; color: Theme.text; overflow: elide; vertical-alignment: center; }
+                            }
+                            for kind in [false, true]: HorizontalLayout {
+                                spacing: 0px;
+                                width: 56px;
+                                alignment: center;
+                                CheckBox {
+                                    accessible-label: (kind ? "Bake " : "Keep fixed ") + item;
+                                    enabled: root.ready && (!kind || root.changed-props[i]);
+                                    property <bool> source: kind ? root.bake[i] : root.fixed[i];
+                                    checked: self.source;
+                                    changed source => { self.checked = self.source; }
+                                    toggled => { root.mark(i, kind, self.checked); }
+                                }
+                            }
+                        }
+                    }
+                }
+                SectionHeader { text: "Pose"; detail: "World angles in degrees"; inset: false; collapsible: false; }
+                FieldRow {
+                    label: "Body";
+                    label-width: 111px;
+                    inset: false;
+                    ComboBox {
+                        model: root.bodies;
+                        current-index <=> root.body-index;
+                        enabled: root.ready && root.bodies.length > 1;
+                        accessible-label: "Physics body";
+                        selected(value) => { root.choose-body(self.current-index); }
+                    }
+                }
+                FieldRow {
+                    label: "Pitch yaw roll";
+                    label-width: 111px;
+                    inset: false;
+                    LineEdit { text <=> root.angles; enabled: root.ready; accessible-label: "Pitch yaw roll"; horizontal-stretch: 1; }
+                    Button { text: "Pose"; enabled: root.ready; clicked => { root.pose(); } }
+                }
+                SectionHeader { text: "Simulation"; detail: "Starts from rest"; inset: false; collapsible: false; }
+                FieldRow {
+                    label: "Seconds";
+                    label-width: 111px;
+                    inset: false;
+                    LineEdit { text <=> root.seconds; enabled: root.ready; accessible-label: "Seconds"; horizontal-stretch: 1; }
+                    Button { text: "Simulate"; enabled: root.ready; clicked => { root.simulate(); } }
+                }
+                Text {
+                    text: "Earth gravity. Limbs of the same ragdoll do not collide. Bake keeps only the checked results.";
+                    wrap: word-wrap;
+                    color: Theme.text-muted;
+                }
+            }
+            if root.busy: Text { text: "Preparing the physics preview…"; color: Theme.info; }
+            if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: Theme.space;
+                Button { text: "Cancel"; clicked => { root.discard(); } }
+                Rectangle { horizontal-stretch: 1; }
+                if !root.active: Button { text: "Prepare selection"; primary: true; enabled: !root.busy; clicked => { root.prepare(); } }
+                if root.active: Button { text: "Bake selected"; primary: true; enabled: root.ready && root.can-bake; clicked => { root.apply(); } }
+            }
+        }
+    }
+}

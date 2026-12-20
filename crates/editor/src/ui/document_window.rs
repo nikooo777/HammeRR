@@ -308,6 +308,7 @@ impl Ui {
             particles,
             placement,
             entity_placement,
+            arrangement,
             rope_placement,
             entity_gallery,
             repeat,

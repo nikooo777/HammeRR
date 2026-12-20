@@ -42,6 +42,8 @@ pub struct Asset {
     materials: RwLock<Result<Vec<String>, String>>,
     material_bytes: AtomicUsize,
     source_identity: Option<[u8; 32]>,
+    pose_key: Option<[u8; 32]>,
+    pose_source: Option<([u8; 32], AssetOrigin)>,
     pub source_origins: Option<[AssetOrigin; 3]>,
 }
 
@@ -85,6 +87,8 @@ impl Asset {
             materials: RwLock::new(materials),
             material_bytes,
             source_identity: None,
+            pose_key: None,
+            pose_source: None,
             source_origins: None,
         }
     }
@@ -102,6 +106,10 @@ impl Asset {
 
     pub fn source_identity(&self) -> Option<[u8; 32]> {
         self.source_identity
+    }
+
+    pub fn physics_identity(&self) -> Option<[u8; 32]> {
+        self.pose_source.as_ref().map(|source| source.0)
     }
 
     pub fn verify_source(&self, fs: &GameFs) -> Result<(), String> {
@@ -135,6 +143,12 @@ impl Asset {
                 "Model sources changed since loading; Reload models and choose again".into(),
             );
         }
+        if let Some(expected) = &self.pose_source {
+            let phy = read_physics(fs, stem)?;
+            if expected.0 != physics_identity(&phy.data) || expected.1 != phy.origin {
+                return Err("Ragdoll physics changed since loading. Reload models".into());
+            }
+        }
         Ok([mdl, vvd, vtx])
     }
 
@@ -158,6 +172,10 @@ impl Asset {
         self.model.memory_bytes() + std::mem::size_of::<Self>() - std::mem::size_of::<Model>()
             + 2 * std::mem::size_of::<usize>()
             + self.path.capacity()
+            + self
+                .pose_source
+                .as_ref()
+                .map_or(0, |(_, origin)| origin_bytes(origin))
             + material_bytes
             + self
                 .source_origins
@@ -189,7 +207,7 @@ struct Entry {
 
 #[derive(Default)]
 pub struct Library {
-    entries: BTreeMap<String, Entry>,
+    entries: BTreeMap<(String, Option<[u8; 32]>), Entry>,
     serial: u64,
     generation: u64,
     reload_generation: u64,
@@ -222,6 +240,10 @@ fn read(fs: &GameFs, path: &str) -> Result<MountedAsset, String> {
         .ok_or_else(|| format!("Model asset {path} was not found"))
 }
 
+pub fn physics_identity(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
 pub fn source_identity(mdl: &[u8], vvd: &[u8], vtx: &[u8]) -> [u8; 32] {
     let mut digest = Sha256::new();
     for bytes in [mdl, vvd, vtx] {
@@ -231,15 +253,70 @@ pub fn source_identity(mdl: &[u8], vvd: &[u8], vtx: &[u8]) -> [u8; 32] {
     digest.finalize().into()
 }
 
-fn load(fs: &GameFs, path: &str, material_bindings: bool) -> Result<Asset, String> {
+struct Ragdoll {
+    key: [u8; 32],
+    rotation: DQuat,
+    angles: Vec<DVec3>,
+}
+
+impl Ragdoll {
+    fn read(entity: &Entity) -> Result<Option<Self>, String> {
+        let Some(angles) = map_core::ragdoll::overrides(entity)? else {
+            return Ok(None);
+        };
+        if !source_formats::model_scale::is_unit_f64(entity)? {
+            return Err("Posed ragdolls require unit model scale".into());
+        }
+        let orientation = map_core::query::native_model_angles(entity)?;
+        let mut hash = Sha256::new();
+        for vector in std::iter::once(&orientation).chain(&angles) {
+            for value in vector.to_array() {
+                hash.update(value.to_le_bytes());
+            }
+        }
+        Ok(Some(Self {
+            key: hash.finalize().into(),
+            rotation: source_angle_rotation(orientation),
+            angles,
+        }))
+    }
+}
+
+fn read_physics(fs: &GameFs, stem: &str) -> Result<MountedAsset, String> {
+    let path = format!("{stem}.phy");
+    fs.read_asset_limited(&path, source_formats::model::MAX_PHY_BYTES)
+        .map_err(|error| format!("{path}: {error}"))?
+        .ok_or_else(|| format!("Physics asset {path} was not found"))
+}
+
+fn load(
+    fs: &GameFs,
+    path: &str,
+    material_bindings: bool,
+    pose: Option<&Ragdoll>,
+) -> Result<Asset, String> {
     let stem = path.strip_suffix(".mdl").unwrap();
     let mdl = read(fs, path)?;
     source_formats::mdl::ModelHeader::parse(&mdl.data)
         .map_err(|error| format!("{path}: {error}"))?;
     let vvd = read(fs, &format!("{stem}.vvd"))?;
     let vtx = read(fs, &format!("{stem}.dx90.vtx"))?;
-    let (model, tangents) = Model::parse_preview(&mdl.data, &vvd.data, &vtx.data)
-        .map_err(|error| format!("{path}: {error}"))?;
+    let mut pose_source = None;
+    let (model, tangents) = if let Some(pose) = pose {
+        let phy = read_physics(fs, stem)?;
+        let rig = source_formats::model::PhysicsRig::read(&mdl.data, &phy.data)
+            .map_err(|error| format!("{stem}.phy: {error}"))?;
+        let mut frames = map_core::ragdoll::frames(&rig, DVec3::ZERO, &pose.angles)?;
+        let local = glam::DAffine3::from_quat(pose.rotation.inverse());
+        for frame in &mut frames {
+            *frame = local * *frame;
+        }
+        pose_source = Some((physics_identity(&phy.data), phy.origin));
+        Model::parse_physics_pose(&mdl.data, &vvd.data, &vtx.data, &rig, &frames)
+    } else {
+        Model::parse_preview(&mdl.data, &vvd.data, &vtx.data)
+    }
+    .map_err(|error| format!("{path}: {error}"))?;
     let tangents = tangents
         .map_err(|error| Cow::Owned(error.chars().take(MAX_MATERIAL_ERROR_CHARS).collect()));
     let materials = if material_bindings {
@@ -250,6 +327,8 @@ fn load(fs: &GameFs, path: &str, material_bindings: bool) -> Result<Asset, Strin
     let mut asset = Asset::new(path.into(), model, tangents, materials);
     asset.source_identity = Some(source_identity(&mdl.data, &vvd.data, &vtx.data));
     asset.source_origins = Some([mdl.origin, vvd.origin, vtx.origin]);
+    asset.pose_key = pose.map(|p| p.key);
+    asset.pose_source = pose_source;
     Ok(asset)
 }
 
@@ -314,7 +393,8 @@ impl Library {
         expected: [u8; 32],
     ) -> Result<Arc<Asset>, String> {
         let path = model_path(path)?;
-        if let Some(entry) = self.entries.get_mut(&path) {
+        let key = (path.clone(), None);
+        if let Some(entry) = self.entries.get_mut(&key) {
             let matches = entry
                 .result
                 .as_ref()
@@ -329,7 +409,7 @@ impl Library {
                 {
                     return Err("A cached model with older bytes is still in use; Reload models and compile again before preparing details".into());
                 }
-                self.bytes -= self.entries.remove(&path).unwrap().bytes;
+                self.bytes -= self.entries.remove(&key).unwrap().bytes;
                 self.generation += 1;
             }
         }
@@ -341,7 +421,7 @@ impl Library {
     }
 
     pub fn get(&mut self, fs: &GameFs, path: &str) -> Result<Arc<Asset>, String> {
-        self.get_with_materials(fs, path, true)
+        self.get_with_materials(fs, path, true, None)
     }
 
     pub fn check_cached_source(&self, asset: &Asset) -> Result<(), String> {
@@ -349,12 +429,13 @@ impl Library {
         if asset.source_identity.is_none() || asset.source_origins.is_none() {
             return Err("Resolved model lacks its original source identity; Reload models and prepare again".into());
         }
-        let Some(entry) = self.entries.get(&path) else {
+        let Some(entry) = self.entries.get(&(path, asset.pose_key)) else {
             return Ok(());
         };
         if entry.result.as_ref().is_ok_and(|cached| {
             cached.source_identity == asset.source_identity
                 && cached.source_origins == asset.source_origins
+                && cached.pose_source == asset.pose_source
         }) {
             Ok(())
         } else {
@@ -365,13 +446,41 @@ impl Library {
     pub fn cached_error(&self, path: &str) -> Option<String> {
         let path = model_path(path).ok()?;
         self.entries
-            .get(&path)
+            .get(&(path, None))
             .and_then(|entry| entry.result.as_ref().err())
             .cloned()
     }
 
     pub fn get_geometry(&mut self, fs: &GameFs, path: &str) -> Result<Arc<Asset>, String> {
-        self.get_with_materials(fs, path, false)
+        self.get_with_materials(fs, path, false, None)
+    }
+
+    pub fn for_choice(
+        &mut self,
+        fs: &GameFs,
+        asset: &Arc<Asset>,
+        entity: &Entity,
+    ) -> Result<Arc<Asset>, String> {
+        let Some(pose) = Ragdoll::read(entity)? else {
+            return Ok(asset.clone());
+        };
+        let posed = self.get_with_materials(fs, &asset.path, true, Some(&pose))?;
+        if asset.source_identity != posed.source_identity
+            || asset.source_origins != posed.source_origins
+        {
+            return Err("The posed model source changed. Reload models and choose again".into());
+        }
+        Ok(posed)
+    }
+
+    pub fn get_for_entity(
+        &mut self,
+        fs: &GameFs,
+        path: &str,
+        entity: &Entity,
+        material_bindings: bool,
+    ) -> Result<Arc<Asset>, String> {
+        self.get_with_materials(fs, path, material_bindings, Ragdoll::read(entity)?.as_ref())
     }
 
     fn get_with_materials(
@@ -379,10 +488,12 @@ impl Library {
         fs: &GameFs,
         path: &str,
         material_bindings: bool,
+        pose: Option<&Ragdoll>,
     ) -> Result<Arc<Asset>, String> {
         let path = model_path(path)?;
         self.serial = self.serial.wrapping_add(1);
-        if let Some(entry) = self.entries.get_mut(&path) {
+        let key = (path.clone(), pose.map(|p| p.key));
+        if let Some(entry) = self.entries.get_mut(&key) {
             entry.used = self.serial;
             if material_bindings && !entry.material_bindings {
                 if let Ok(asset) = &entry.result {
@@ -408,7 +519,7 @@ impl Library {
             }
             return entry.result.clone();
         }
-        let mut result = load(fs, &path, material_bindings)
+        let mut result = load(fs, &path, material_bindings, pose)
             .map_err(|error| error.chars().take(1024).collect::<String>());
         let bytes = result.as_ref().map_or(0, Asset::geometry_bytes);
         while self.entries.len() >= MAX_CACHE_ENTRIES || self.bytes + bytes > MAX_CACHE_BYTES {
@@ -448,7 +559,7 @@ impl Library {
         self.bytes += bytes;
         self.generation += 1;
         self.entries.insert(
-            path,
+            key,
             Entry {
                 result: result.clone(),
                 used: self.serial,
@@ -462,7 +573,7 @@ impl Library {
     pub fn reload_materials(&mut self, fs: &GameFs) -> MaterialReloadReport {
         let mut report = MaterialReloadReport::default();
         let mut names = BTreeSet::new();
-        for (path, entry) in &mut self.entries {
+        for ((path, _), entry) in &mut self.entries {
             if !entry.material_bindings {
                 continue;
             }
@@ -581,6 +692,9 @@ impl Instance {
     }
 
     fn with_appearance(entity: &Entity, asset: Arc<Asset>, authored: bool) -> Result<Self, String> {
+        if asset.pose_key != Ragdoll::read(entity)?.map(|p| p.key) {
+            return Err("This operation needs the mesh for the current ragdoll pose".into());
+        }
         let tint = source_formats::render_color::model_tint(entity)?;
         let appearance = if authored {
             appearance(entity)?

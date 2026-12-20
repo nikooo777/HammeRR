@@ -7,6 +7,7 @@ mod bones;
 mod collision;
 mod hardware;
 
+mod physics_rig;
 mod portable;
 mod reader;
 mod rigid_animation;
@@ -19,6 +20,7 @@ pub use hardware::{
     HardwareCharge, HardwareLayout, HardwareLimits, HardwareSection, MAX_HARDWARE_BYTES,
     MAX_HARDWARE_SECTIONS, MAX_HARDWARE_VERTICES, MAX_HARDWARE_WORK,
 };
+pub use physics_rig::{MAX_PHY_BYTES, PhysicsJoint, PhysicsPart, PhysicsRig};
 pub use portable::{
     validate_fixed_static_geometry, validate_portable_physics, validate_portable_static,
 };
@@ -135,14 +137,31 @@ struct Parsed {
     tangents: Option<io::Result<Box<[[f32; 4]]>>>,
 }
 
+impl Parsed {
+    fn into_preview(self) -> io::Result<(Model, PreviewTangents)> {
+        let tangents = self
+            .tangents
+            .ok_or_else(|| invalid("VVD preview did not collect tangent data"))?
+            .map_err(|error| error.to_string());
+        Ok((self.model, tangents))
+    }
+}
+
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
 impl Model {
     pub fn parse(mdl: &[u8], vvd: &[u8], vtx: &[u8]) -> io::Result<Self> {
-        Self::parse_inner(mdl, vvd, vtx, &mut hardware::Budget::ordinary(), false)
-            .map(|parsed| parsed.model)
+        Self::parse_inner(
+            mdl,
+            vvd,
+            vtx,
+            &mut hardware::Budget::ordinary(),
+            false,
+            None,
+        )
+        .map(|parsed| parsed.model)
     }
 
     /// Tangent rows follow the same fixed-up root LOD order as the returned model's vertices.
@@ -151,12 +170,27 @@ impl Model {
         vvd: &[u8],
         vtx: &[u8],
     ) -> io::Result<(Self, PreviewTangents)> {
-        let parsed = Self::parse_inner(mdl, vvd, vtx, &mut hardware::Budget::ordinary(), true)?;
-        let tangents = parsed
-            .tangents
-            .ok_or_else(|| invalid("VVD preview did not collect tangent data"))?
-            .map_err(|error| error.to_string());
-        Ok((parsed.model, tangents))
+        Self::parse_inner(mdl, vvd, vtx, &mut hardware::Budget::ordinary(), true, None)?
+            .into_preview()
+    }
+
+    /// Body poses map bone-local coordinates into model space in native PHY index order.
+    pub fn parse_physics_pose(
+        mdl: &[u8],
+        vvd: &[u8],
+        vtx: &[u8],
+        rig: &PhysicsRig,
+        model_poses: &[glam::DAffine3],
+    ) -> io::Result<(Self, PreviewTangents)> {
+        Self::parse_inner(
+            mdl,
+            vvd,
+            vtx,
+            &mut hardware::Budget::ordinary(),
+            true,
+            Some((rig, model_poses)),
+        )?
+        .into_preview()
     }
 
     /// Charges cumulative parsing allocations and work before growth, with zero-charge
@@ -169,7 +203,7 @@ impl Model {
         charge: &mut impl FnMut(HardwareCharge) -> io::Result<()>,
     ) -> io::Result<(Self, HardwareLayout)> {
         let mut budget = hardware::Budget::hardware(limits, charge)?;
-        let parsed = Self::parse_inner(mdl, vvd, vtx, &mut budget, false)?;
+        let parsed = Self::parse_inner(mdl, vvd, vtx, &mut budget, false, None)?;
         Ok((parsed.model, parsed.hardware.unwrap()))
     }
 
@@ -179,6 +213,7 @@ impl Model {
         vtx: &[u8],
         budget: &mut hardware::Budget<'_>,
         preview_tangents: bool,
+        physics_pose: Option<(&PhysicsRig, &[glam::DAffine3])>,
     ) -> io::Result<Parsed> {
         let header = ModelHeader::parse(mdl)?;
         if budget.enabled() && !header.is_static_prop() {
@@ -195,9 +230,14 @@ impl Model {
             budget.array::<Attachment>(attachment_count)?;
             budget.array::<u8>(attachment_count * reader::MAX_STRING_BYTES)?;
         }
-        let reference = (!header.is_static_prop() || attachment_count > 0)
-            .then(|| bones::reference(&reader))
-            .transpose()?;
+        let reference = if let Some((rig, model_poses)) = physics_pose {
+            let overrides = rig.bone_overrides(header, &reader, model_poses)?;
+            Some(bones::reference_with_overrides(&reader, &overrides)?)
+        } else {
+            (!header.is_static_prop() || attachment_count > 0)
+                .then(|| bones::reference(&reader))
+                .transpose()?
+        };
         let attachments = attachments::parse(
             &reader,
             reference.as_ref().map_or(&[], |pose| pose.poses.as_slice()),

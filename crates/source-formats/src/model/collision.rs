@@ -12,6 +12,7 @@ const INCHES_PER_METRE: f32 = 39.37008;
 
 pub struct CollisionContents(Vec<i32>);
 
+#[derive(Debug)]
 pub struct ConvexHull {
     pub contents: i32,
     pub triangles: Vec<[Vec3; 3]>,
@@ -31,6 +32,14 @@ impl CollisionContents {
 
     pub fn trace_hulls(&self, phy: &[u8], checksum: i32) -> io::Result<(usize, Vec<ConvexHull>)> {
         let (solids, body) = mdl::physics_collision(phy, checksum)?;
+        Ok((solids, self.solid_hulls(body, |_, _| Ok(()))?))
+    }
+
+    pub(super) fn solid_hulls(
+        &self,
+        body: &[u8],
+        mut admit_ledge: impl FnMut(usize, usize) -> io::Result<()>,
+    ) -> io::Result<Vec<ConvexHull>> {
         let header = Reader::new(body, HEADER_BYTES)?;
         let size = (header.int(28)? >> 8) as usize;
         let reader = Reader::new(header.bytes(0, size)?, HEADER_BYTES)?;
@@ -69,10 +78,12 @@ impl CollisionContents {
                 return Err(invalid("invalid physics convex offsets or triangle count"));
             }
             remaining -= count;
+            let bone_slot = reader.int(ledge + 4)? as usize;
             let contents = *self
                 .0
-                .get(reader.int(ledge + 4)? as usize)
+                .get(bone_slot)
                 .ok_or_else(|| invalid("physics convex references an unknown model bone"))?;
+            admit_ledge(bone_slot, count)?;
             reader.bytes(ledge + UNIT_BYTES, count * UNIT_BYTES)?;
             let mut triangles = Vec::with_capacity(count);
             for index in 1..=count {
@@ -101,6 +112,6 @@ impl CollisionContents {
                 triangles,
             });
         }
-        Ok((solids, hulls))
+        Ok(hulls)
     }
 }

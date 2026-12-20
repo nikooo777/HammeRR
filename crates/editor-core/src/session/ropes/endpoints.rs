@@ -134,8 +134,8 @@ fn load_parent_model(
         .filter(|path| !path.is_empty())
         .ok_or("Rope parent needs a model asset path")?;
     let asset = match choice.filter(|(ids, _)| ids.contains(&parent.id)) {
-        Some((_, asset)) => asset.clone(),
-        None => library.get_geometry(game, path)?,
+        Some((_, asset)) => library.for_choice(game, asset, parent)?,
+        None => library.get_for_entity(game, path, parent, false)?,
     };
     Instance::new(parent, asset)
 }

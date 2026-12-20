@@ -33,7 +33,7 @@ enum Target {
         vertex: query::TerrainVertex,
         cage_corners: [Vec<u32>; 4],
     },
-    Model(ModelPick),
+    Model(Box<ModelPick>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +41,7 @@ pub(super) struct ModelPick {
     entity: ObjectId,
     path: String,
     identity: Option<[u8; 32]>,
+    physics: Option<[u8; 32]>,
     generation: u64,
     content: u64,
     checksum: i32,
@@ -65,6 +66,7 @@ impl ModelPick {
             entity: instance.id,
             path: instance.asset.path.clone(),
             identity: instance.asset.source_identity(),
+            physics: instance.asset.physics_identity(),
             generation,
             content,
             checksum: instance.asset.model.header.checksum,
@@ -192,7 +194,7 @@ impl Session {
         let PickedSurface { surface, model } = picked;
         let owner = surface.hit.object;
         let target = if let Some(model) = model {
-            Target::Model(model)
+            Target::Model(Box::new(model))
         } else if let Some(vertex) = surface.terrain_vertex {
             let solid = visible_solid(&self.document, vertex.face.solid, owner)?;
             let mesh = terrain_mesh(&self.document, vertex.face)?;
@@ -342,8 +344,14 @@ impl Session {
                 if path != target.path {
                     return Err("Surface vertex model changed; attach it again".into());
                 }
-                let asset = self.models.borrow_mut().get(&self.game, &path)?;
-                if target.identity.is_none() || asset.source_identity() != target.identity {
+                let asset = self
+                    .models
+                    .borrow_mut()
+                    .get_for_entity(&self.game, &path, entity, true)?;
+                if target.identity.is_none()
+                    || asset.source_identity() != target.identity
+                    || asset.physics_identity() != target.physics
+                {
                     return Err("Model source bytes changed; attach the vertex again".into());
                 }
                 let instance = Instance::new(entity, asset)?;

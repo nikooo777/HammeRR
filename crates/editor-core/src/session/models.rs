@@ -135,8 +135,14 @@ impl Session {
                 }
             };
             let asset = match replacement {
-                Some((_, asset)) => Ok(asset.clone()),
-                None => self.models.borrow_mut().get(&self.game, path),
+                Some((_, asset)) => self
+                    .models
+                    .borrow_mut()
+                    .for_choice(&self.game, asset, entity),
+                None => self
+                    .models
+                    .borrow_mut()
+                    .get_for_entity(&self.game, path, entity, true),
             };
             let result = asset.and_then(|asset| Instance::new(entity, asset));
             match result {

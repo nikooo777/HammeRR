@@ -15,4 +15,5 @@ bench = false
 [dependencies]
 base64 = "0.23.1"
 glam.workspace = true
+rapier3d-f64 = { version = "0.26.1", features = ["enhanced-determinism"] }
 source-formats.workspace = true

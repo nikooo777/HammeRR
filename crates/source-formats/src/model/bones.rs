@@ -11,6 +11,7 @@ fn resolve(
     index: usize,
     parents: &[Option<usize>],
     local: &[DAffine3],
+    overrides: &[Option<DAffine3>],
     global: &mut [DAffine3],
     state: &mut [u8],
 ) -> io::Result<DAffine3> {
@@ -20,10 +21,15 @@ fn resolve(
         _ => {}
     }
     state[index] = 1;
-    global[index] = match parents[index] {
-        Some(parent) => resolve(parent, parents, local, global, state)? * local[index],
-        None => local[index],
+    let parent = match parents[index] {
+        Some(parent) => Some(resolve(parent, parents, local, overrides, global, state)?),
+        None => None,
     };
+    global[index] = overrides
+        .get(index)
+        .copied()
+        .flatten()
+        .unwrap_or_else(|| parent.map_or(local[index], |pose| pose * local[index]));
     state[index] = 2;
     Ok(global[index])
 }
@@ -34,6 +40,13 @@ pub struct Reference {
 }
 
 pub fn reference(reader: &Reader<'_>) -> io::Result<Reference> {
+    reference_with_overrides(reader, &[])
+}
+
+pub(super) fn reference_with_overrides(
+    reader: &Reader<'_>,
+    overrides: &[Option<DAffine3>],
+) -> io::Result<Reference> {
     let bones = reader.bones(MAX_BONES)?;
     if bones.len == 0 {
         return Err(invalid(
@@ -66,10 +79,20 @@ pub fn reference(reader: &Reader<'_>) -> io::Result<Reference> {
         ));
         inverse_bind.push(reader.affine(base + 96)?);
     }
+    if !overrides.is_empty()
+        && parents
+            .iter()
+            .zip(overrides)
+            .any(|(parent, pose)| parent.is_none() && pose.is_none())
+    {
+        return Err(invalid(
+            "Physics pose has an MDL bone tree without a posed root",
+        ));
+    }
     let mut global = vec![DAffine3::IDENTITY; bones.len];
     let mut state = vec![0; bones.len];
     for index in 0..bones.len {
-        resolve(index, &parents, &local, &mut global, &mut state)?;
+        resolve(index, &parents, &local, overrides, &mut global, &mut state)?;
     }
     let skinning = global
         .iter()

@@ -8,6 +8,8 @@ use crate::{BrushGeometry, EditError, ObjectId, Plane, Transaction};
 mod entities;
 mod terrain;
 
+pub use entities::angles_from_frame;
+
 pub const MAX_SHEAR_FACTOR: f64 = 64.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -327,6 +329,7 @@ impl Mapping {
             )));
         }
         if rotate && entity.solids.is_empty() {
+            crate::ragdoll::rotate(entity, self.rotation).map_err(invalid)?;
             self.orientation(entity)?;
         }
         for solid in &mut entity.solids {

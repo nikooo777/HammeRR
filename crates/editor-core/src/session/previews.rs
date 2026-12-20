@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) arrangement: arrangement::State,
     pub(super) instance_collapse: instance_collapse::State,
     pub(super) entity_gallery: entity_gallery::State,
     pub(super) entity_placement: entity_placement::State,
@@ -23,8 +24,9 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn document<'a>(&'a self, committed: &'a Document) -> &'a Document {
-        self.instance_collapse
+        self.arrangement
             .document()
+            .or_else(|| self.instance_collapse.document())
             .or_else(|| self.rope_placement.document())
             .or_else(|| self.entity_placement.document())
             .or_else(|| self.entity_gallery.document())
@@ -180,6 +182,7 @@ impl Session {
     }
 
     pub(super) fn clear_geometry_previews_except(&mut self, retained: &[Kind]) {
+        self.clear_arrangement();
         if !retained.contains(&Kind::InstanceCollapse) {
             self.clear_instance_collapse();
         }

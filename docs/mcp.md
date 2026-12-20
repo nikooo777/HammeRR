@@ -1883,6 +1883,24 @@ unattached pivots and clear attached bindings.
 Surface picks save only fixed coordinates when explicitly requested.
 Attached pivots must be detached before Save current as defaults.
 
+## Arrange with physics
+
+Select props and support brushes. Call `set_physics_arrangement` with
+`action:"prepare"`. Use the returned string `token` for the next action.
+Read `get_physics_arrangement` for the current token, owner, state, numeric
+entity IDs and body angles.
+
+| Action | Additional fields |
+| --- | --- |
+| `pose` | `entity`, zero-based `body`, world `angles:[pitch,yaw,roll]` in degrees |
+| `simulate` | `seconds` from 1/120 to 10, optional `fixed` array of prop IDs |
+| `bake` | `entities` array of changed prop IDs to keep in one Undo step |
+| `cancel` | None |
+
+Bake discards unchecked results. Cancel a stale preview before you prepare
+again. MCP cannot change an editor-owned preview.
+See [collision and pose limits](placement.md#arrange-with-physics).
+
 ## Repeated placement
 
 Call `get_repeat_array`, then `preview_repeat_array` with its `snapshot` and

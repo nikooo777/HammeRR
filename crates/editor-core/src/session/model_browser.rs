@@ -354,8 +354,14 @@ impl Session {
         )?;
         for &id in entities {
             let entity = document.entity(id).ok_or("Model entity is missing")?;
-            Instance::new(entity, asset.clone())
-                .map_err(|error| format!("entity:{id}: {error}"))?;
+            let resolved = self
+                .models
+                .borrow_mut()
+                .for_choice(&self.game, asset, entity)?;
+            if resolved.physics_identity().is_some() {
+                resolved.verify_source(&self.game)?;
+            }
+            Instance::new(entity, resolved).map_err(|error| format!("entity:{id}: {error}"))?;
         }
         let original = self.model_instances_with_choice(&self.document, None);
         let models = self.model_instances_with_choice(&document, Some((entities, asset)));

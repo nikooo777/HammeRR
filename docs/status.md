@@ -22,7 +22,7 @@ or automatic mounting by Hammer. See [Portable VMFs](portable-maps.md).
 
 ## Group completion
 
-![Estimated implementation: 94.88% across 107 equally weighted capability groups](images/roadmap-progress.svg)
+![Estimated implementation: 95.82% across 107 equally weighted capability groups](images/roadmap-progress.svg)
 
 The bar averages the [per-group implementation estimates](progress.csv).
 Each group has equal weight: a 10% implemented group contributes 0.1 of a complete group.
@@ -97,6 +97,7 @@ Completed workflows retain the limits in [Materials](textures.md) and
 
 | Area | Works | Not yet / limits |
 | --- | --- | --- |
+| [Arrange with physics](placement.md#arrange-with-physics) | Pose a prop or ragdoll, simulate selected objects and bake chosen results in one Undo step. | Unit scale, no parents, selected supports only. The editor solver skips self-contact within a ragdoll. |
 | [MCP](mcp.md) | Live desktop and private headless sessions; shared editing, rendering and builds. Explicit empty edit targets and unknown compile/run argument names reject. Object bounds identify their source; repeated reflection warnings share a group. | Select a document explicitly when two maps are open. |
 | [Documents](open-documents.md) | Two persistent tabs, silent selection, explicit saved workspace restoration, reviewed Quit all, named Close blockers and per-map Save results. | Two live maps; workspace saving needs clean named sources and valid content. Restoration opens current files at saved paths. |
 | [Content profiles](content-profiles.md) | Up to 32 profiles with checked mounts, FGD, build and game paths. Asset reads report broken links and ambiguous case matches. Apply validates each document before switching. Detached mods use the selected CS:S root for native physics. | Installed CS:S client required. Profiles do not relocate external assets. |

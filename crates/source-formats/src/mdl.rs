@@ -132,20 +132,32 @@ pub fn validate_physics(data: &[u8], checksum: i32) -> io::Result<usize> {
 
 pub(crate) fn physics_collision(data: &[u8], checksum: i32) -> io::Result<(usize, &[u8])> {
     let mut first = None;
-    let (count, _) = physics_parts(data, checksum, |solid| {
-        let record = crate::bsp::PhysicsSolid::parse(solid)?;
-        if !matches!(record.header(), crate::bsp::CollisionHeader::Convex { .. }) {
-            return Err(invalid("model physics needs a supported convex solid"));
-        }
-        if first.is_none() {
-            first = record.body();
-        }
+    let (count, _) = physics_convex_parts(data, checksum, |body| {
+        first.get_or_insert(body);
         Ok(())
     })?;
     Ok((
         count,
         first.ok_or_else(|| invalid("model physics has no collision solid"))?,
     ))
+}
+
+pub(crate) fn physics_convex_parts<'a>(
+    data: &'a [u8],
+    checksum: i32,
+    mut inspect: impl FnMut(&'a [u8]) -> io::Result<()>,
+) -> io::Result<(usize, &'a CStr)> {
+    physics_parts(data, checksum, |solid| {
+        let record = crate::bsp::PhysicsSolid::parse(solid)?;
+        if !matches!(record.header(), crate::bsp::CollisionHeader::Convex { .. }) {
+            return Err(invalid("model physics needs a supported convex solid"));
+        }
+        inspect(
+            record
+                .body()
+                .ok_or_else(|| invalid("model physics has no collision body"))?,
+        )
+    })
 }
 
 pub struct PhysicsResources {

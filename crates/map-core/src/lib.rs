@@ -1,5 +1,6 @@
 //! Editor-independent map model.
 
+pub mod arrangement;
 pub mod block_batch;
 pub mod brush;
 pub mod carve;
@@ -35,6 +36,7 @@ pub mod plane;
 pub mod polygon;
 pub mod primitive;
 pub mod query;
+pub mod ragdoll;
 pub mod reference_images;
 pub mod references;
 pub mod region;

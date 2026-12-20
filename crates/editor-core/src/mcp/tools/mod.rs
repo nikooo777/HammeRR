@@ -1,3 +1,4 @@
+mod arrangement;
 mod assets;
 mod atlas;
 pub(super) mod baked_surfaces;

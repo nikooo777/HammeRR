@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use viewport::{Viewport, key_text};
 
+mod arrangement;
 mod brush_batch;
 mod clipping;
 use clipping::*;
@@ -126,6 +127,7 @@ struct Ui {
     particles: Option<particles_ui::Controller>,
     placement: Option<placement_ui::Controller>,
     entity_placement: Option<entity_placement_ui::Controller>,
+    arrangement: Option<arrangement::Controller>,
     rope_placement: Option<rope_placement_ui::Controller>,
     repeat: Option<repeat_ui::Controller>,
     clipboard: Option<clipboard_ui::Controller>,
@@ -282,6 +284,7 @@ impl Ui {
             particles: None,
             placement: None,
             entity_placement: None,
+            arrangement: None,
             rope_placement: None,
             repeat: None,
             clipboard: None,
@@ -1274,6 +1277,23 @@ fn create_document_window(
             .show(&mut lock(&ui.session), aspect)
         {
             app.unwrap().set_message(error.to_string().into());
+        }
+    });
+    root_callback!(app, ui, on_arrange_physics, |app| {
+        let app = app.unwrap();
+        if ui.borrow().arrangement.is_none() {
+            match arrangement::Controller::new(&file_access(&ui)) {
+                Ok(controller) => ui.borrow_mut().arrangement = Some(controller),
+                Err(error) => {
+                    app.set_message(error.to_string().into());
+                    return;
+                }
+            }
+        }
+        let state = ui.borrow();
+        let controller = state.arrangement.as_ref().unwrap();
+        if let Err(error) = controller.show(&lock(&state.session)) {
+            app.set_message(error.to_string().into());
         }
     });
     root_callback!(app, ui, on_place_rope, |app| {

@@ -77,7 +77,7 @@ P08,Model/entity appearance preview (++),60
 P09,Helper visibility and selection presentation,100
 P10,Lighting diagnostics (++),100
 P11,Reload changed assets (++),100
-P12,Physics-assisted arrangement (++),0
+P12,Physics-assisted arrangement (++),100
 P13,Editor annotations and spatial design context (++),100
 P14,Color-correction preview (++),100
 Q01,Whole-map problem checking,100

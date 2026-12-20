@@ -184,6 +184,29 @@ impl Session {
             inspector::unique_property(current, key)?;
             self.validate_property(classname, key, value.as_deref())?;
         }
+        if map_core::ragdoll::is_ragdoll(current)
+            && let Some((_, new)) = changes
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case("model"))
+            && !changes
+                .iter()
+                .any(|(key, _)| key.eq_ignore_ascii_case(map_core::ragdoll::OVERRIDE))
+            && current
+                .properties
+                .unique(map_core::ragdoll::OVERRIDE)?
+                .is_some_and(|s| !s.is_empty())
+        {
+            let same_model = current
+                .properties
+                .unique("model")?
+                .zip(new.as_deref())
+                .is_some_and(|(old, new)| old.eq_ignore_ascii_case(new));
+            if !same_model {
+                return Err(
+                    "Clear angleOverride before changing the model of a posed ragdoll".into(),
+                );
+            }
+        }
         let canonical = self.definitions.class(classname).map(|class| &class.name);
         let mut changes = changes.to_vec();
         if let Some(canonical) = canonical {

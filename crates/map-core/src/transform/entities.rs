@@ -299,7 +299,7 @@ fn checked_point(point: DVec3, id: u32) -> Result<DVec3, EditError> {
     Ok(point)
 }
 
-fn angles_from_frame(frame: DMat3) -> Result<DVec3, EditError> {
+pub fn angles_from_frame(frame: DMat3) -> Result<DVec3, EditError> {
     let orientation = DQuat::from_mat3(&frame).normalize();
     let (yaw, pitch, roll) = orientation.to_euler(EulerRot::ZYX);
     let angles = DVec3::new(pitch, yaw, roll).map(entity_degrees);

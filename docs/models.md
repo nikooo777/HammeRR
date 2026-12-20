@@ -4,6 +4,9 @@
 
 Place Source model meshes with their materials, skins and reference poses.
 
+Use [Arrange with physics](placement.md#arrange-with-physics) to pose a
+ragdoll or drop selected props onto support brushes.
+
 ## Choose a model
 
 1. Use **Entity…** to place `prop_static` or `prop_dynamic`.
@@ -50,7 +53,7 @@ White tint preserves the original texture colors. Scale is uniform about the ent
 3. Enable **Show attachment axes**.
 4. Click **Frame attachment** to inspect it.
 
-X is red, Y is green and Z is blue. Positions follow the displayed reference pose.
+X is red, Y is green and Z is blue. Positions follow the displayed pose.
 
 ## Preview authored lighting
 

@@ -23,6 +23,7 @@ use crate::game;
 use crate::inspector;
 use crate::spatial;
 
+pub mod arrangement;
 pub mod atlas_texturing;
 mod baked_build;
 pub mod baked_lightmaps;
@@ -2924,6 +2925,7 @@ impl Session {
         self.shutdown_fog_preview();
         self.shutdown_instance_extraction();
         self.clear_external_comparison();
+        self.clear_arrangement();
         self.clear_instance_collapse();
         self.shutdown_sound_preview();
         self.cancel_compile_on_shutdown();
@@ -2956,6 +2958,7 @@ impl Session {
             || self.instance_contents.worker.busy()
             || self.instance_extraction.worker.busy()
             || self.external_comparison.worker.busy()
+            || self.geometry.arrangement.worker.busy()
             || self.geometry.instance_collapse.worker.busy()
             || self.sky3d_preview.worker.busy()
     }

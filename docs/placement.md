@@ -20,6 +20,32 @@ Positive offsets leave space above the surface. Negative offsets embed the selec
 
 ![Barrels and a crate follow the normal of a sloping ramp](images/slope-placement.png)
 
+## Arrange with physics
+
+1. Select unparented props or ragdolls at scale 1. Include the floor and
+   other support brushes. Only selected objects take part.
+2. Choose **Entity → Arrange with physics…**. Click **Prepare selection**.
+3. To pose a prop, select its row and a **Body**. Enter **Pitch yaw roll**
+   in world degrees. Click **Pose**. Child bodies turn with the parent.
+4. To drop props, check **Fixed** for props that must stay in place.
+   Set **Seconds** and click **Simulate**. Each run starts from rest.
+5. Check **Bake** for the results to keep. Click **Bake selected**.
+   This makes one Undo step. **Cancel** discards the preview.
+
+![A ragdoll stays fixed while the crates, stool and oil drum settle](images/physics-arrangement.png)
+
+The editor uses the model's PHY hulls, masses and joint limits. Use flat
+convex brushes for supports. Select at most 32 props and 128 prop bodies.
+Each model needs an MDL, VVD, DX90 VTX and matching PHY.
+
+The solver uses Earth gravity and a friction coefficient of 0.7.
+It skips collisions between limbs of the same ragdoll. **Pose** can
+place bodies inside other objects. **Simulate** checks the final contacts.
+The game can move props after spawn.
+
+Ragdolls use `angleOverride` with one world rotation per physics body,
+in index order. Clear this field before you change the model.
+
 ## Snap a real corner
 
 1. Select whole objects, including a flat brush.

@@ -34,6 +34,24 @@ pub use source_formats::model_scale::{
 };
 pub use source_formats::render_color::appearance;
 
+#[derive(Debug, PartialEq)]
+struct IncludedModel {
+    path: String,
+    origin: AssetOrigin,
+    digest: [u8; 32],
+}
+
+fn read_limited(fs: &GameFs, path: &str, remaining: usize) -> std::io::Result<MountedAsset> {
+    fs.read_asset_limited(path, remaining)
+        .map_err(|error| std::io::Error::new(error.kind(), format!("Model asset {path}: {error}")))?
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("Model asset {path} was not found"),
+            )
+        })
+}
+
 #[derive(Debug)]
 pub struct Asset {
     pub path: String,
@@ -42,6 +60,7 @@ pub struct Asset {
     materials: RwLock<Result<Vec<String>, String>>,
     material_bytes: AtomicUsize,
     source_identity: Option<[u8; 32]>,
+    included: Vec<IncludedModel>,
     pose_key: Option<[u8; 32]>,
     pose_source: Option<([u8; 32], AssetOrigin)>,
     pub source_origins: Option<[AssetOrigin; 3]>,
@@ -87,6 +106,7 @@ impl Asset {
             materials: RwLock::new(materials),
             material_bytes,
             source_identity: None,
+            included: Vec::new(),
             pose_key: None,
             pose_source: None,
             source_origins: None,
@@ -102,6 +122,13 @@ impl Asset {
             return Err(error.clone());
         }
         Ok(MaterialBindings(materials))
+    }
+
+    fn same_model_source(&self, other: &Self) -> bool {
+        self.source_identity == other.source_identity
+            && self.source_origins == other.source_origins
+            && self.included == other.included
+            && self.model.attachment_error == other.model.attachment_error
     }
 
     pub fn source_identity(&self) -> Option<[u8; 32]> {
@@ -133,6 +160,9 @@ impl Asset {
     }
 
     fn verified_source_files(&self, fs: &GameFs) -> Result<[MountedAsset; 3], String> {
+        if let Some(error) = &self.model.attachment_error {
+            return Err(error.clone());
+        }
         let stem = self.path.strip_suffix(".mdl").unwrap();
         let mdl = read(fs, &self.path)?;
         let vvd = read(fs, &format!("{stem}.vvd"))?;
@@ -153,6 +183,20 @@ impl Asset {
             let phy = read_physics(fs, stem)?;
             if expected.0 != physics_identity(&phy.data) || expected.1 != phy.origin {
                 return Err("Ragdoll physics changed since loading. Reload models".into());
+            }
+        }
+        let mut remaining = source_formats::mdl::MAX_MODEL_BYTES;
+        for include in &self.included {
+            let source =
+                read_limited(fs, &include.path, remaining).map_err(|error| error.to_string())?;
+            remaining -= source.data.len();
+            if source.origin != include.origin
+                || <[u8; 32]>::from(Sha256::digest(&source.data)) != include.digest
+            {
+                return Err(format!(
+                    "Included model {} changed since loading. Reload models",
+                    include.path
+                ));
             }
         }
         Ok([mdl, vvd, vtx])
@@ -178,6 +222,12 @@ impl Asset {
         self.model.memory_bytes() + std::mem::size_of::<Self>() - std::mem::size_of::<Model>()
             + 2 * std::mem::size_of::<usize>()
             + self.path.capacity()
+            + self.included.capacity() * std::mem::size_of::<IncludedModel>()
+            + self
+                .included
+                .iter()
+                .map(|model| model.path.capacity() + origin_bytes(&model.origin))
+                .sum::<usize>()
             + self
                 .pose_source
                 .as_ref()
@@ -241,9 +291,7 @@ pub fn body(entity: &Entity) -> Result<u32, String> {
 }
 
 fn read(fs: &GameFs, path: &str) -> Result<MountedAsset, String> {
-    fs.read_asset_limited(path, source_formats::mdl::MAX_MODEL_BYTES)
-        .map_err(|error| format!("{path}: {error}"))?
-        .ok_or_else(|| format!("Model asset {path} was not found"))
+    read_limited(fs, path, source_formats::mdl::MAX_MODEL_BYTES).map_err(|error| error.to_string())
 }
 
 pub fn physics_identity(bytes: &[u8]) -> [u8; 32] {
@@ -308,7 +356,7 @@ fn load(
     let vvd = read(fs, &format!("{stem}.vvd"))?;
     let vtx = read(fs, &format!("{stem}.dx90.vtx"))?;
     let mut pose_source = None;
-    let (model, tangents) = if let Some(pose) = pose {
+    let physics_pose = if let Some(pose) = pose {
         let phy = read_physics(fs, stem)?;
         let rig = source_formats::model::PhysicsRig::read(&mdl.data, &phy.data)
             .map_err(|error| format!("{stem}.phy: {error}"))?;
@@ -318,10 +366,28 @@ fn load(
             *frame = local * *frame;
         }
         pose_source = Some((physics_identity(&phy.data), phy.origin));
-        Model::parse_physics_pose(&mdl.data, &vvd.data, &vtx.data, &rig, &frames)
+        Some((rig, frames))
     } else {
-        Model::parse_preview(&mdl.data, &vvd.data, &vtx.data)
-    }
+        None
+    };
+    let mut included = Vec::new();
+    let (model, tangents) = Model::parse_preview(
+        &mdl.data,
+        &vvd.data,
+        &vtx.data,
+        physics_pose
+            .as_ref()
+            .map(|(rig, frames)| (rig, frames.as_slice())),
+        |path, remaining| {
+            let source = read_limited(fs, path, remaining)?;
+            included.push(IncludedModel {
+                path: path.to_owned(),
+                origin: source.origin,
+                digest: Sha256::digest(&source.data).into(),
+            });
+            Ok(source.data)
+        },
+    )
     .map_err(|error| format!("{path}: {error}"))?;
     let tangents = tangents
         .map_err(|error| Cow::Owned(error.chars().take(MAX_MATERIAL_ERROR_CHARS).collect()));
@@ -333,6 +399,7 @@ fn load(
     let mut asset = Asset::new(path.into(), model, tangents, materials);
     asset.source_identity = Some(source_identity(&mdl.data, &vvd.data, &vtx.data));
     asset.source_origins = Some([mdl.origin, vvd.origin, vtx.origin]);
+    asset.included = included;
     asset.pose_key = pose.map(|p| p.key);
     asset.pose_source = pose_source;
     Ok(asset)
@@ -439,9 +506,7 @@ impl Library {
             return Ok(());
         };
         if entry.result.as_ref().is_ok_and(|cached| {
-            cached.source_identity == asset.source_identity
-                && cached.source_origins == asset.source_origins
-                && cached.pose_source == asset.pose_source
+            cached.same_model_source(asset) && cached.pose_source == asset.pose_source
         }) {
             Ok(())
         } else {
@@ -471,9 +536,7 @@ impl Library {
             return Ok(asset.clone());
         };
         let posed = self.get_with_materials(fs, &asset.path, true, Some(&pose))?;
-        if asset.source_identity != posed.source_identity
-            || asset.source_origins != posed.source_origins
-        {
+        if !asset.same_model_source(&posed) {
             return Err("The posed model source changed. Reload models and choose again".into());
         }
         Ok(posed)

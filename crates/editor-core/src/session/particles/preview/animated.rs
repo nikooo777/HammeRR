@@ -4,13 +4,13 @@ use map_core::checks::SOURCE_COORDINATE_LIMIT;
 use render::{models::Instance, particle_preview::ModelMotion};
 use source_formats::{gamefs::GameFs, model::RigidAnimation, vmf::Entity};
 
-use crate::session::{model_attachments::parent_attachment_frame, model_motion::Motion};
+use crate::session::{model_attachments::named_attachment_frame, model_motion::Motion};
 
 use super::checked_parent_offset;
 
 const MAX_CACHED_CLIPS: usize = 16;
 
-type ClipKey = ([u8; 32], String);
+type ClipKey = ([u8; 32], String, bool);
 
 #[derive(Default)]
 pub(super) struct Cache {
@@ -23,6 +23,7 @@ impl Cache {
         &mut self,
         game: &GameFs,
         instance: &Instance,
+        entity: &Entity,
         sequence: &str,
         epoch: u64,
     ) -> Result<Arc<RigidAnimation>, String> {
@@ -35,7 +36,10 @@ impl Cache {
             .asset
             .source_identity()
             .ok_or("Animated model needs its original mounted model sources")?;
-        let key = (identity, sequence.to_ascii_lowercase());
+        let validate_prop = entity
+            .classname()
+            .is_some_and(|name| name.eq_ignore_ascii_case("prop_dynamic"));
+        let key = (identity, sequence.to_ascii_lowercase(), validate_prop);
         if let Some(clip) = self.clips.get(&key) {
             return clip.clone();
         }
@@ -44,7 +48,9 @@ impl Cache {
                 "Particle preview model animation cache is full. Reload models to clear it".into(),
             );
         }
-        let clip = instance.asset.rigid_animation(game, sequence).map(Arc::new);
+        let clip = crate::session::checks::verify_dynamic_prop_data(game, entity)
+            .and_then(|()| instance.asset.rigid_animation(game, sequence))
+            .map(Arc::new);
         self.clips.insert(key, clip.clone());
         clip
     }
@@ -62,7 +68,7 @@ impl Parent {
         sequence: &str,
     ) -> Result<Self, String> {
         Motion::load(entity, instance, || {
-            cache.clip(game, instance, sequence, epoch)
+            cache.clip(game, instance, entity, sequence, epoch)
         })
         .map(Self)
     }
@@ -73,20 +79,14 @@ impl Parent {
         attachment: &str,
     ) -> Result<ModelMotion, String> {
         let initial = self.0.initial();
-        let (frame, bone) = parent_attachment_frame(initial, attachment, SOURCE_COORDINATE_LIMIT)?;
+        let (frame, point) =
+            named_attachment_frame(initial, attachment, SOURCE_COORDINATE_LIMIT, true)?;
         checked_parent_offset(frame, child)?;
         let motion = self
             .0
-            .bone_motion(bone)
+            .bone_motion(point.bone)
             .ok_or("Animated parent attachment bone is unavailable")?;
-        if motion.has_rotation()
-            && initial
-                .asset
-                .model
-                .attachments
-                .iter()
-                .any(|point| point.name.eq_ignore_ascii_case(attachment) && point.world_aligned())
-        {
+        if motion.has_rotation() && point.world_aligned() {
             return Err("Rotating particle bindings need a bone-aligned model attachment".into());
         }
         Ok(motion.clone())

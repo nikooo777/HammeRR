@@ -63,7 +63,7 @@ impl PhysicsRig {
         if count > 1 {
             for index in 0..table.len {
                 let base = table.at(index)?;
-                let name = bone_name(&reader, base)?;
+                let name = bones::bone_name(&reader, base)?;
                 if bone_names
                     .insert(name.to_ascii_lowercase(), index)
                     .is_some()
@@ -149,7 +149,7 @@ impl PhysicsRig {
         let mut overrides = vec![None; table.len];
         for ((&bone, part), &pose) in self.bone_indices.iter().zip(&self.parts).zip(model_poses) {
             let base = table.at(bone)?;
-            if !bone_name(reader, base)?.eq_ignore_ascii_case(&part.name)
+            if !bones::bone_name(reader, base)?.eq_ignore_ascii_case(&part.name)
                 || bone_bind(reader, base)? != part.bind
             {
                 return Err(invalid("Physics pose MDL no longer matches its rig bones"));
@@ -159,14 +159,6 @@ impl PhysicsRig {
         }
         Ok(overrides)
     }
-}
-
-fn bone_name(reader: &Reader<'_>, base: usize) -> io::Result<String> {
-    let name = reader.string(reader.relative(base, 0)?)?;
-    if name.is_empty() {
-        return Err(invalid("Articulated MDL bone name cannot be empty"));
-    }
-    Ok(name)
 }
 
 fn check_rigid(pose: DAffine3) -> io::Result<()> {

@@ -75,6 +75,27 @@ White tint preserves the original texture colors. Scale is uniform about the ent
 
 X is red, Y is green and Z is blue. Positions follow the displayed pose.
 
+## Place or parent a child
+
+1. Select a visible, unparented `prop_dynamic` or `prop_dynamic_override`.
+   For parenting, give it a unique **Name**.
+2. Enable **Authored models** and turn **Particle preview** off.
+3. Open **Entity → Model details…**. Choose an **Attachment**.
+4. Keep the window open. Select one other dynamic prop, `info_target`
+   or `info_particle_system`. Check **Selected child**.
+5. Choose an action and click **Apply**. Use **Undo** to reverse it.
+
+| Action | Result |
+| --- | --- |
+| **Parent** | Keep the world pose. Set **Parent** to `name,attachment`. |
+| **Place** | Move only the origin to the attachment. |
+| **Place and parent** | Move the origin and set **Parent** in one change. |
+
+Use an enabled, unit-scale parent and an unparented child. Placement uses
+the first frame of **Default Animation**. If unset, it uses the reference
+pose. It keeps the child's angles. Use [particle preview](particles.md#follow-a-rigid-animation)
+for a moving effect. A prop child follows its parent in the game.
+
 ## Preview authored lighting
 
 1. Choose **Textured** and enable **Unshadowed authored lighting**.
@@ -104,7 +125,10 @@ their bytes and winning source origins before accepting a model choice.
 - Drawn vertices need finite, nonzero normals. Unused zero normals stay unchanged and do not block loading.
 - Missing or unsupported geometry retains a selectable helper with a diagnostic.
 - Animation preview does not run game events, flexes, procedural poses, IK or runtime physics.
-- Attachment parenting and attachment placement are unavailable.
+- **Parent** supports attachment indices 1–63. **Place** can use higher indices.
+- Included models share attachment names. The first matching name wins across
+  model files. An unreadable include leaves the local list visible with an
+  error. Correct the source and click **Reload models** before binding.
 - Opacity uses batch sorting, not triangle sorting. Intersecting transparent geometry can sort incorrectly.
 - Authored lighting excludes blend, reflection, Phong, proxy and other unsupported model materials.
 - Static-prop output has separate [compiler limits](static-props.md).

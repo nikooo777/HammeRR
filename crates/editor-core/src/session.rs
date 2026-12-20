@@ -96,6 +96,7 @@ pub mod model_animation;
 mod model_attachments;
 pub mod model_browser;
 mod model_motion;
+pub mod model_parenting;
 pub mod models;
 mod native_capture;
 pub mod navigation_preferences;

@@ -741,7 +741,7 @@ launch direction of a supported fire emitter. Set `parentname` to a unique
 fixed `info_target` to preview the emitter at its authored world pose.
 For a fixed rigid model parent, use a unique `prop_dynamic` or
 `prop_dynamic_override` name, or `name,attachment` for a named attachment.
-For a rigid animated `prop_dynamic_override`, set `DefaultAnim` and bind
+For either dynamic prop with a rigid animation, set `DefaultAnim` and bind
 `parentname` as `name,attachment`. Enable `authored_models` and seek within
 the clip. Supported looping clips repeat. The stock airlock scanner's
 `spray` clip can rotate its leaf attachments. Pass the same
@@ -1462,6 +1462,21 @@ context; endpoint tolerances do not relax cut geometry or authorize neighbor edi
 Playback ticks keep the token stable. The owner controls playback and Apply.
 The desktop user can also cancel an agent preview.
 See [model limits](models.md#play-a-model-animation).
+
+### Place or parent at a model attachment
+
+Use `inspect_entity_model` to choose a name from `attachments`. Check
+`attachment_error` for an incomplete list. Use two visible root entities
+with `authored_models` on and `particle_preview` off.
+
+Call `attach_to_model` with the two entity IDs and one mode.
+
+```json
+{"parent":"entity:2","child":"entity:3","attachment":"corkboard_attachment","mode":"place_and_parent"}
+```
+
+`parent` preserves the world pose. `place` moves only the origin.
+`place_and_parent` does both. See [model limits](models.md#place-or-parent-a-child).
 
 ### Asset source filters
 

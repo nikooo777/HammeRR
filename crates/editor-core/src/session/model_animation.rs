@@ -5,7 +5,7 @@ use render::models::Instance;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::model_attachments::parent_model_sequence;
+use super::model_attachments::{parent_model_sequence, validate_model_view};
 use super::model_motion::{self, Motion};
 use super::worker::{Slot, Ticket};
 use super::{Actor, Session};
@@ -138,17 +138,10 @@ impl State {
 
     pub(super) fn check_view(&self, view: render::ViewOptions) -> Result<(), String> {
         if self.draft.is_some() {
-            validate_view(view)?;
+            validate_model_view(view)?;
         }
         Ok(())
     }
-}
-
-fn validate_view(view: render::ViewOptions) -> Result<(), String> {
-    if !view.authored_models || view.particle_preview != render::particle_preview::Scope::Off {
-        return Err("Model animation requires Authored models on and particle preview off".into());
-    }
-    Ok(())
 }
 
 impl Session {
@@ -187,7 +180,7 @@ impl Session {
         {
             return Err("Apply or cancel other edits and select one dynamic prop".into());
         }
-        validate_view(self.view())?;
+        validate_model_view(self.view())?;
         let [object @ ObjectId::Entity(id)] = self.selected_ids()[..] else {
             return Err("Select one prop_dynamic or prop_dynamic_override".into());
         };
@@ -325,6 +318,8 @@ impl Session {
                 if draft.default_animation.as_deref() == Some(clip.name.as_str()) {
                     return Err("This sequence is already the Default Animation".into());
                 }
+                let entity = self.document.entity(id).ok_or("Missing dynamic prop")?;
+                super::checks::verify_dynamic_prop_data(&self.game, entity)?;
                 draft.original.asset.verify_source(&self.game)?;
                 let changes = [("DefaultAnim".into(), Some(clip.name.clone()))];
                 self.set_entity_properties(actor, id, &changes)?;

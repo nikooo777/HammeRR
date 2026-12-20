@@ -25,6 +25,26 @@ struct Guide {
     model_choice: Option<u64>,
 }
 
+pub(super) fn check_parent_offset(frame: DAffine3, origin: DVec3) -> Result<(), String> {
+    let local = frame.inverse().transform_point3(origin);
+    if !local.is_finite()
+        || local.abs().max_element() > map_core::checks::SOURCE_COORDINATE_LIMIT
+        || frame.transform_point3(local).distance(origin) > FRAME_TOLERANCE
+    {
+        return Err(
+            "The child offset from its model attachment exceeds Source map coordinates".into(),
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn validate_model_view(view: render::ViewOptions) -> Result<(), String> {
+    if !view.authored_models || view.particle_preview != render::particle_preview::Scope::Off {
+        return Err("Turn Authored models on and particle preview off".into());
+    }
+    Ok(())
+}
+
 pub(super) fn fixed_parent_frame(
     instance: &Instance,
     attachment: Option<&str>,
@@ -42,7 +62,7 @@ pub(super) fn parent_frame(
     extent: f64,
 ) -> Result<DAffine3, String> {
     if let Some(attachment) = attachment {
-        return parent_attachment_frame(instance, attachment, extent).map(|(frame, _)| frame);
+        return named_attachment_frame(instance, attachment, extent, true).map(|(frame, _)| frame);
     }
     if instance.scale != 1.0 {
         return Err("Fixed model parents require modelscale 1".into());
@@ -52,13 +72,17 @@ pub(super) fn parent_frame(
     Ok(frame)
 }
 
-pub(super) fn parent_attachment_frame(
-    instance: &Instance,
+pub(super) fn named_attachment_frame<'a>(
+    instance: &'a Instance,
     name: &str,
     extent: f64,
-) -> Result<(DAffine3, usize), String> {
+    bind: bool,
+) -> Result<(DAffine3, &'a source_formats::model::Attachment), String> {
     if instance.scale != 1.0 {
         return Err("Model parents require modelscale 1".into());
+    }
+    if let Some(error) = &instance.asset.model.attachment_error {
+        return Err(error.clone());
     }
     let mut attachments = instance
         .asset
@@ -73,14 +97,14 @@ pub(super) fn parent_attachment_frame(
     if attachments.next().is_some() {
         return Err("Parent model attachment name is ambiguous".into());
     }
-    if index >= MAX_PARENT_ATTACHMENT {
+    if bind && index >= MAX_PARENT_ATTACHMENT {
         return Err("Parent attachment index exceeds the native parent attachment field".into());
     }
     let frame = instance
         .attachment(index + 1)
         .ok_or("Parent model attachment transform is unavailable")?;
     validate_parent_frame(frame, extent)?;
-    Ok((frame, attachment.bone))
+    Ok((frame, attachment))
 }
 
 fn validate_parent_frame(frame: DAffine3, extent: f64) -> Result<(), String> {

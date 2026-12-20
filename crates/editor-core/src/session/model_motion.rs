@@ -18,13 +18,15 @@ pub(super) fn sequences(game: &GameFs, instance: &Instance) -> Result<Vec<String
     instance.asset.rigid_animation_sequences(game)
 }
 
+pub(super) fn dynamic_class(class: &str) -> bool {
+    class.eq_ignore_ascii_case("prop_dynamic")
+        || class.eq_ignore_ascii_case("prop_dynamic_override")
+}
+
 pub(super) fn validate_target(entity: &Entity) -> Result<(), String> {
     if entity.hidden
         || !entity.solids.is_empty()
-        || !unique_property(entity, "classname")?.is_some_and(|class| {
-            class.eq_ignore_ascii_case("prop_dynamic")
-                || class.eq_ignore_ascii_case("prop_dynamic_override")
-        })
+        || !unique_property(entity, "classname")?.is_some_and(dynamic_class)
         || unique_property(entity, "parentname")?.is_some_and(|value| !value.trim().is_empty())
     {
         return Err("Select a visible, unparented prop_dynamic or prop_dynamic_override".into());

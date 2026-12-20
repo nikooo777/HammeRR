@@ -97,6 +97,11 @@ impl DocumentWindow {
             .try_borrow()
             .map_err(|_| "The document view is busy; retry switching tabs")?;
         if !active {
+            if let Some(controller) = &ui.model
+                && controller.window.window().is_visible()
+            {
+                controller.window.invoke_cancel();
+            }
             if let Some(controller) = &ui.model_animation {
                 controller
                     .window

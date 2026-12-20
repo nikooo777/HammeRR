@@ -168,7 +168,7 @@ fn validate_static(
     animations(&reader, &mut budget)?;
     bones(&reader, &mut budget, profile)?;
     super::vvd::validate_tangents(vvd, &mut budget)?;
-    Model::parse_inner(mdl, vvd, vtx, &mut budget, false, None).map(|parsed| parsed.model)
+    Model::parse_inner(mdl, vvd, vtx, &mut budget, None, None).map(|parsed| parsed.model)
 }
 
 fn terminated(bytes: &[u8]) -> io::Result<&str> {

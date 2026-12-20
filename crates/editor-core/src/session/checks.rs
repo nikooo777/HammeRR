@@ -18,6 +18,8 @@ mod objectives;
 mod props;
 mod spawns;
 
+pub(super) use props::verify_dynamic_prop_data;
+
 const SDK_MAX_ENTITIES: usize = 8192;
 
 fn check_source_counts(vmf: &source_formats::vmf::Vmf, report: &mut Report) {

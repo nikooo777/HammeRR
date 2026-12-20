@@ -7,6 +7,14 @@ use super::{invalid, reader::Reader};
 pub(super) const MAX_BONES: usize = 256;
 const WEIGHT_EPSILON: f64 = 4.0 * f32::EPSILON as f64;
 
+pub(super) fn bone_name(reader: &Reader<'_>, base: usize) -> io::Result<String> {
+    let name = reader.string(reader.relative(base, 0)?)?;
+    if name.is_empty() {
+        return Err(invalid("MDL bone name cannot be empty"));
+    }
+    Ok(name)
+}
+
 fn resolve(
     index: usize,
     parents: &[Option<usize>],

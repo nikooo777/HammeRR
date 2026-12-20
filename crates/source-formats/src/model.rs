@@ -115,6 +115,7 @@ pub struct Model {
     pub reference_bones: usize,
     pub body_groups: Vec<BodyGroup>,
     pub attachments: Vec<Attachment>,
+    pub attachment_error: Option<String>,
 }
 
 pub type PreviewTangents = Result<Box<[[f32; 4]]>, String>;
@@ -153,15 +154,8 @@ fn invalid(message: &str) -> io::Error {
 
 impl Model {
     pub fn parse(mdl: &[u8], vvd: &[u8], vtx: &[u8]) -> io::Result<Self> {
-        Self::parse_inner(
-            mdl,
-            vvd,
-            vtx,
-            &mut hardware::Budget::ordinary(),
-            false,
-            None,
-        )
-        .map(|parsed| parsed.model)
+        Self::parse_inner(mdl, vvd, vtx, &mut hardware::Budget::ordinary(), None, None)
+            .map(|parsed| parsed.model)
     }
 
     /// Tangent rows follow the same fixed-up root LOD order as the returned model's vertices.
@@ -169,26 +163,16 @@ impl Model {
         mdl: &[u8],
         vvd: &[u8],
         vtx: &[u8],
-    ) -> io::Result<(Self, PreviewTangents)> {
-        Self::parse_inner(mdl, vvd, vtx, &mut hardware::Budget::ordinary(), true, None)?
-            .into_preview()
-    }
-
-    /// Body poses map bone-local coordinates into model space in native PHY index order.
-    pub fn parse_physics_pose(
-        mdl: &[u8],
-        vvd: &[u8],
-        vtx: &[u8],
-        rig: &PhysicsRig,
-        model_poses: &[glam::DAffine3],
+        physics_pose: Option<(&PhysicsRig, &[glam::DAffine3])>,
+        mut load_include: impl FnMut(&str, usize) -> io::Result<Vec<u8>>,
     ) -> io::Result<(Self, PreviewTangents)> {
         Self::parse_inner(
             mdl,
             vvd,
             vtx,
             &mut hardware::Budget::ordinary(),
-            true,
-            Some((rig, model_poses)),
+            Some(&mut load_include),
+            physics_pose,
         )?
         .into_preview()
     }
@@ -203,7 +187,7 @@ impl Model {
         charge: &mut impl FnMut(HardwareCharge) -> io::Result<()>,
     ) -> io::Result<(Self, HardwareLayout)> {
         let mut budget = hardware::Budget::hardware(limits, charge)?;
-        let parsed = Self::parse_inner(mdl, vvd, vtx, &mut budget, false, None)?;
+        let parsed = Self::parse_inner(mdl, vvd, vtx, &mut budget, None, None)?;
         Ok((parsed.model, parsed.hardware.unwrap()))
     }
 
@@ -212,7 +196,7 @@ impl Model {
         vvd: &[u8],
         vtx: &[u8],
         budget: &mut hardware::Budget<'_>,
-        preview_tangents: bool,
+        load_include: Option<&mut attachments::IncludeLoader<'_>>,
         physics_pose: Option<(&PhysicsRig, &[glam::DAffine3])>,
     ) -> io::Result<Parsed> {
         let header = ModelHeader::parse(mdl)?;
@@ -230,18 +214,28 @@ impl Model {
             budget.array::<Attachment>(attachment_count)?;
             budget.array::<u8>(attachment_count * reader::MAX_STRING_BYTES)?;
         }
+        let preview_tangents = load_include.is_some();
+        let includes = preview_tangents && reader.int(336)? != 0;
         let reference = if let Some((rig, model_poses)) = physics_pose {
             let overrides = rig.bone_overrides(header, &reader, model_poses)?;
             Some(bones::reference_with_overrides(&reader, &overrides)?)
         } else {
-            (!header.is_static_prop() || attachment_count > 0)
+            (!header.is_static_prop() || attachment_count > 0 || includes)
                 .then(|| bones::reference(&reader))
                 .transpose()?
         };
-        let attachments = attachments::parse(
-            &reader,
-            reference.as_ref().map_or(&[], |pose| pose.poses.as_slice()),
-        )?;
+        let poses = reference
+            .as_ref()
+            .map_or(&[][..], |pose| pose.poses.as_slice());
+        let mut attachments = attachments::parse(&reader, poses)?;
+        let mut attachment_error = None;
+        if includes
+            && let Some(load) = load_include
+            && let Err(error) = attachments::append_included(&reader, poses, load, &mut attachments)
+        {
+            attachments.truncate(attachment_count);
+            attachment_error = Some(format!("Included attachments unavailable: {error}"));
+        }
         let (materials, material_directories) = material_names(&reader, mdl.len(), budget)?;
         let skin_refs = reader.count(220, MAX_MATERIALS)?;
         let skin_entries = skin_refs
@@ -332,6 +326,7 @@ impl Model {
             reference_bones: skinning.map_or(0, <[_]>::len),
             body_groups,
             attachments,
+            attachment_error,
         };
         result.bounds = result.bounds_for_body(0).unwrap_or(result.bounds);
         Ok(Parsed {
@@ -593,6 +588,7 @@ impl Model {
         std::mem::size_of::<Self>()
             + self.vertices.capacity() * std::mem::size_of::<Vertex>()
             + self.parts.capacity() * std::mem::size_of::<Part>()
+            + self.attachment_error.as_ref().map_or(0, String::capacity)
             + self.attachments.capacity() * std::mem::size_of::<Attachment>()
             + self
                 .attachments

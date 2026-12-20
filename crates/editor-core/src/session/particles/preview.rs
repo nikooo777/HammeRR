@@ -20,8 +20,9 @@ use source_formats::{
 };
 
 use super::super::model_attachments::{
-    FRAME_TOLERANCE, fixed_parent_frame, parent_model_sequence, unique_property,
+    check_parent_offset, fixed_parent_frame, parent_model_sequence, unique_property,
 };
+use super::super::model_motion::dynamic_class;
 use super::super::working_region::Evaluation;
 use super::{Session, catalog, is_particle_entity, validate_particle_entity};
 
@@ -105,9 +106,6 @@ impl ParentModels<'_> {
                 checked_parent_offset(frame, child)?;
                 return Ok(None);
             };
-            if !class.eq_ignore_ascii_case("prop_dynamic_override") {
-                return Err("Animated particle parents require prop_dynamic_override".into());
-            }
             let attachment = attachment
                 .filter(|_| direct)
                 .ok_or("Animated particle parents need a direct name,attachment binding")?;
@@ -327,10 +325,7 @@ fn parent_instance<'a>(
     evaluation: &'a Evaluation,
     parent: &Entity,
 ) -> Result<&'a Instance, String> {
-    if !parent.classname().is_some_and(|class| {
-        class.eq_ignore_ascii_case("prop_dynamic")
-            || class.eq_ignore_ascii_case("prop_dynamic_override")
-    }) {
+    if !parent.classname().is_some_and(dynamic_class) {
         return Err(
             "Particle attachments require a prop_dynamic or prop_dynamic_override parent".into(),
         );
@@ -358,14 +353,7 @@ fn checked_parent_offset(frame: DAffine3, child: &Entity) -> Result<(), String> 
     let origin = child
         .origin()
         .ok_or("Particle attachment child requires an authored origin")?;
-    let local_origin = frame.inverse().transform_point3(origin);
-    if !local_origin.is_finite()
-        || local_origin.abs().max_element() > SOURCE_COORDINATE_LIMIT
-        || frame.transform_point3(local_origin).distance(origin) > FRAME_TOLERANCE
-    {
-        return Err("Particle parent attachment offset exceeds Source map coordinates".into());
-    }
-    Ok(())
+    check_parent_offset(frame, origin)
 }
 
 fn source<'a>(
@@ -462,9 +450,7 @@ impl Session {
             .iter()
             .filter(|entity| {
                 !entity.hidden
-                    && entity
-                        .classname()
-                        .is_some_and(|class| class.eq_ignore_ascii_case("prop_dynamic_override"))
+                    && entity.classname().is_some_and(dynamic_class)
                     && entity
                         .properties
                         .get("DefaultAnim")

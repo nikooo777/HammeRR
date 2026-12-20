@@ -62,6 +62,25 @@ fn read(game: &GameFs, path: &str, limit: usize, bytes: &mut usize) -> Result<Ve
     Ok(data)
 }
 
+pub(in crate::session) fn verify_dynamic_prop_data(
+    game: &GameFs,
+    entity: &Entity,
+) -> Result<(), String> {
+    if !entity
+        .classname()
+        .is_some_and(|class| class.eq_ignore_ascii_case("prop_dynamic"))
+    {
+        return Ok(());
+    }
+    let path = static_props::model_path(entity)?;
+    let mut bytes = 0;
+    let model = read(game, &path, mdl::MAX_MODEL_BYTES, &mut bytes)?;
+    let metadata = data::Metadata::read(&model).map_err(|error| format!("{path}: {error}"))?;
+    data::Bases::default()
+        .validate(game, ModelUse::Dynamic, &metadata, &mut bytes)
+        .map_err(|error| format!("{path}: {error}"))
+}
+
 fn model(game: &GameFs, path: &str, bytes: &mut usize) -> Result<Model, String> {
     let data = read(game, path, mdl::MAX_MODEL_BYTES, bytes)?;
     let header = ModelHeader::parse(&data).map_err(|e| format!("{path}: {e}"))?;

@@ -1,7 +1,38 @@
 use super::super::*;
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AttachToModelArgs {
+    pub parent: String,
+    pub child: String,
+    pub attachment: String,
+    pub mode: crate::session::model_parenting::Mode,
+}
+
 #[tool_router(router = assets_tools, vis = "pub(in crate::mcp)")]
 impl EditorServer {
+    #[tool(
+        description = "Use a visible prop_dynamic or prop_dynamic_override and a named attachment from inspect_entity_model. Give parent and child IDs as entity:NN. Child must be an unparented dynamic prop, info_target or info_particle_system. Parent preserves world pose and writes parentname. Place moves only the origin to the first DefaultAnim frame or reference pose if unset. Place_and_parent does both. Parenting needs a unique parent targetname. One undo step. UI: Model details → Attachment → Apply."
+    )]
+    pub(in crate::mcp) fn attach_to_model(
+        &self,
+        Parameters(args): Parameters<AttachToModelArgs>,
+    ) -> ToolResult {
+        run(|| {
+            let mut session = self.session();
+            let parent = single_entity(&session, Some(&args.parent))?;
+            let child = single_entity(&session, Some(&args.child))?;
+            let change = session.attach_to_model(
+                Actor::Agent,
+                parent,
+                child,
+                &args.attachment,
+                args.mode,
+            )?;
+            Ok(json!(change))
+        })
+    }
+
     #[tool(
         description = "Browse mounted WAV/MP3 files and manifest sound-script names. Optional query, group (all/files/scripts/used/folder:…/script:…), offset and limit1–100. Returns variants, groups and load warnings. Shared with an entity sound field's Browse… control.",
         annotations(read_only_hint = true)

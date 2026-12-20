@@ -104,11 +104,11 @@ pose. In CS:S, the target's transmission also depends on player visibility.
 
 ### Follow a rigid animation
 
-1. Place a `prop_dynamic_override`. Set **Name**, **Model** and
+1. Place a `prop_dynamic` or `prop_dynamic_override`. Set **Name**, **Model** and
    **Default Animation**. For example, use `models/props_doors/doorklab01.mdl`
    with `open`.
-2. Set the source or named point's **Parent** to `name,attachment`. The example
-   door has `corkboard_attachment`.
+2. [Place and parent](models.md#place-or-parent-a-child) the source or named point.
+   For the door, choose `corkboard_attachment`.
 3. Turn on **Authored models** and **Particles**. Move **Particle time** to see
    the model and particle source move together.
 

@@ -1,12 +1,15 @@
+import { FieldRow, SectionHeader, Segmented } from "kit.slint";
 import { Theme } from "theme.slint";
-import {Button, CheckBox, ComboBox, ListView} from "widgets.slint";
+import { Button, CheckBox, ComboBox, ListView, ScrollView } from "widgets.slint";
 
 export component ModelWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
-    title:"Model details - HammeRR";
-    preferred-width:620px;
-    preferred-height:min(850px, 380px + root.materials.length * 20px + root.bodygroups.length * 40px + (root.attachments.length>0 ? 170px : 0px));
+    title: "Model details - HammeRR";
+    preferred-width: 620px;
+    preferred-height: 640px;
+    min-width: 440px;
+    min-height: 415px;
     in property <string> model-path;
     in property <string> geometry;
     in property <string> skin-info;
@@ -15,52 +18,132 @@ export component ModelWindow inherits Window {
     in property <[string]> materials;
     in property <[string]> bodygroups;
     in property <[string]> attachments;
-    in-out property <int> attachment-index:0;
+    in-out property <int> attachment-index: 0;
     in property <string> attachment-info;
-    in-out property <bool> show-axes:false;
-    in property <float> aspect:1;
+    in property <string> parent-label;
+    in property <bool> child-ready;
+    in property <string> child-label;
+    in property <string> parent-link;
+    in-out property <int> attachment-mode;
+    in property <bool> attachment-failed;
+    in-out property <string> attachment-result;
+    in-out property <bool> show-axes: false;
+    in property <float> aspect: 1;
     in property <string> message;
     callback reload();
     callback cancel();
     callback attachment-changed();
     callback show-attachment();
     callback frame-attachment();
-    forward-focus:dialog-focus;
-    dialog-focus:=FocusScope {
-        key-pressed(event)=>{if event.text==Key.Escape {root.cancel();accept} else {reject}}
+    callback apply-attachment();
+
+    property <bool> has-attachments: root.attachments.length > 1;
+    property <bool> chosen: root.attachment-index > 0 && root.attachment-index < root.attachments.length;
+    property <bool> can-apply: root.chosen && root.child-ready && (root.attachment-mode == 1 || root.parent-link != "");
+
+    forward-focus: dialog-focus;
+    dialog-focus := FocusScope {
+        key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
-            padding: Theme.space-xl;spacing:12px;
-            Text {text:"Model details";font-size: Theme.font-display;font-weight:600;}
-            if root.model-path!="": Text {text:root.model-path;wrap:word-wrap;color:Theme.text-muted;}
-            if root.geometry!="": Text {text:root.geometry;wrap:word-wrap;}
-            if root.skin-info!="": Text {text:root.skin-info;wrap:word-wrap;}
-            if root.bounds!="": Text {text:root.bounds;wrap:word-wrap;color:Theme.text-muted;}
-            Text {text:"Skin materials";font-weight:600;}
-            ListView {vertical-stretch:1;for material in root.materials:Text {text:material;wrap:word-wrap;color:Theme.text-muted;}}
-            if root.bodygroups.length > 0:VerticalLayout {
-                spacing:6px;
-                for group in root.bodygroups:Text {text:group;wrap:word-wrap;color:Theme.text-muted;}
-            }
-            if root.attachments.length > 0:VerticalLayout {
-                spacing:8px;
-                Text {text:"Attachment";font-weight:600;}
-                ComboBox {model:root.attachments;current-index<=>root.attachment-index;selected=>{root.attachment-changed();}}
-                Text {text:root.attachment-info;wrap:word-wrap;color:Theme.text-muted;}
-                HorizontalLayout {
-                    spacing:8px;
-                    CheckBox {text:"Show attachment axes";checked<=>root.show-axes;toggled=>{root.show-attachment();}}
-                    Button {text:"Frame attachment";clicked=>{root.frame-attachment();}}
-                    Rectangle {horizontal-stretch:1;}
+            padding: Theme.space-xl;
+            spacing: Theme.space;
+            Text { text: "Model details"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
+            if root.model-path != "": Text { text: root.model-path; color: Theme.text-muted; overflow: elide; }
+            if root.has-attachments: VerticalLayout {
+                spacing: Theme.space-xs;
+                SectionHeader { text: "ATTACHMENTS"; inset: false; collapsible: false; }
+                FieldRow {
+                    inset: false;
+                    label: "Model entity";
+                    Text { text: root.parent-label; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                 }
-                Text {text:"Attachment axes · X red · Y green · Z blue";font-size: Theme.font;color:Theme.text-faint;}
+                FieldRow {
+                    inset: false;
+                    label: "Attachment";
+                    ComboBox { model: root.attachments; current-index <=> root.attachment-index; accessible-label: "Attachment"; selected => { root.attachment-changed(); } }
+                }
+                FieldRow {
+                    inset: false;
+                    label: "Selected child";
+                    Text { text: root.child-label; color: root.child-ready ? Theme.text : Theme.text-muted; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                }
+                FieldRow {
+                    inset: false;
+                    label: "Action";
+                    Segmented {
+                        options: ["Parent", "Place", "Place and parent"];
+                        current: root.attachment-mode;
+                        label: "attachment action";
+                        activated(index) => { root.attachment-mode = index; root.attachment-result = ""; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
             }
-            if root.pose-info!="": Text {text:root.pose-info;wrap:word-wrap;font-size: Theme.font;color:Theme.text-muted;}
-            if root.message!="": Text {text:root.message;wrap:word-wrap;color:Theme.text-faint;}
+            ScrollView {
+                content-width: self.width;
+                horizontal-scrollbar-policy: always-off;
+                vertical-stretch: 1;
+                min-height: 58px;
+                VerticalLayout {
+                    alignment: start;
+                    padding-right: Theme.space-lg;
+                    spacing: Theme.space-sm;
+                    if root.chosen && root.child-ready: Text {
+                        text: root.attachment-mode == 1 ? "Move only the child’s origin to the attachment."
+                            : root.parent-link == "" ? "Parenting requires a named prop_dynamic or prop_dynamic_override."
+                            : root.attachment-mode == 0 ? "Keep the child’s world position and set parentname to " + root.parent-link + "."
+                            : "Move the child’s origin to the attachment and set parentname to " + root.parent-link + ".";
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                    }
+                    if root.chosen && root.attachment-mode != 0: Text {
+                        text: "Placement uses the first frame of Default Animation, or the model’s reference pose when unset.";
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                    }
+                    if root.chosen: VerticalLayout {
+                        spacing: Theme.space-sm;
+                        HorizontalLayout {
+                            spacing: Theme.space;
+                            CheckBox { text: "Show attachment axes"; checked <=> root.show-axes; toggled => { root.show-attachment(); } }
+                            Button { text: "Frame attachment"; clicked => { root.frame-attachment(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        if root.attachment-info != "": Text { text: root.attachment-info; color: Theme.text-muted; wrap: word-wrap; }
+                        if root.show-axes: Text { text: "Attachment axes · X red · Y green · Z blue"; color: Theme.text-muted; wrap: word-wrap; }
+                    }
+                    if root.geometry != "": Text { text: root.geometry; color: Theme.text; wrap: word-wrap; }
+                    if root.skin-info != "": Text { text: root.skin-info; color: Theme.text; wrap: word-wrap; }
+                    if root.bounds != "": Text { text: root.bounds; color: Theme.text-muted; wrap: word-wrap; }
+                    if root.pose-info != "": Text { text: root.pose-info; color: Theme.text-muted; wrap: word-wrap; }
+                    for group in root.bodygroups: Text { text: group; color: Theme.text-muted; wrap: word-wrap; }
+                    if root.materials.length > 0: VerticalLayout {
+                        spacing: Theme.space-xs;
+                        SectionHeader { text: "SKIN MATERIALS"; inset: false; collapsible: false; }
+                        ListView {
+                            height: min(130px, root.materials.length * 24px);
+                            content-width: self.width;
+                            horizontal-scrollbar-policy: always-off;
+                            for material in root.materials: Text {
+                                width: parent.width - Theme.space-lg;
+                                min-height: 24px;
+                                text: material;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+            if root.message != "": Text { text: root.message; color: Theme.text-muted; wrap: word-wrap; }
+            if root.attachment-result != "": Text { text: root.attachment-result; color: root.attachment-failed ? Theme.warning : Theme.text-muted; wrap: word-wrap; }
             HorizontalLayout {
-                spacing:8px;
-                Button {text:"Reload models";clicked=>{root.reload();}}
-                Rectangle {horizontal-stretch:1;}
-                Button {text:"Close";clicked=>{root.cancel();}}
+                spacing: Theme.space;
+                if root.has-attachments: Button { text: "Close"; clicked => { root.cancel(); } }
+                Button { text: "Reload models"; clicked => { root.reload(); } }
+                Rectangle { horizontal-stretch: 1; }
+                if !root.has-attachments: Button { text: "Close"; clicked => { root.cancel(); } }
+                if root.has-attachments: Button { text: "Apply"; primary: true; enabled: root.can-apply; clicked => { root.apply-attachment(); } }
             }
         }
     }

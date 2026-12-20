@@ -472,6 +472,9 @@ reduce splits through brushwork. Reflection materials also use texture records.
 ## Leaks and pointfiles
 
 A leak connects the playable interior to outside space.
+Close gaps between world brushes, even if a player cannot pass through.
+Leak checks and visibility keep narrow portal fragments with an area
+greater than 0.0001 square units after BSP clipping.
 Read the build diagnostic, then use **Leak path** to display the route.
 For an external pointfile, open **Pointfile…**, click **Load**, then **Frame path**.
 Use **Previous**, **Next** and **Go** to inspect points. **Unload path** removes the guide.

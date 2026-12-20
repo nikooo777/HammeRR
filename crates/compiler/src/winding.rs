@@ -1,10 +1,10 @@
 //! Convex polygons on planes, wound clockwise when seen from the front.
 
 use glam::DVec3;
+pub use map_core::plane::BSP_DIST_EPSILON as ON_EPSILON;
 use map_core::plane::BSP_MIN_EDGE;
 
-/// Points this close to a plane count as lying on it.
-pub const ON_EPSILON: f64 = 0.01;
+pub(crate) const MIN_AREA: f64 = ON_EPSILON * ON_EPSILON;
 /// Half the size of the starting polygon on a plane; covers the ±16384
 /// map limit with room to spare.
 const BASE_EXTENT: f64 = 65_536.0;
@@ -131,9 +131,11 @@ impl Winding {
     }
 
     pub fn area(&self) -> f64 {
-        let p0 = self.0[0];
-        (1..self.0.len() - 1)
-            .map(|i| (self.0[i] - p0).cross(self.0[i + 1] - p0).length() * 0.5)
+        let Some((&p0, rest)) = self.0.split_first() else {
+            return 0.0;
+        };
+        rest.windows(2)
+            .map(|pair| (pair[0] - p0).cross(pair[1] - p0).length() * 0.5)
             .sum()
     }
 

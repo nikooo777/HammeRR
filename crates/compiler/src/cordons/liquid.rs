@@ -18,7 +18,7 @@ use crate::{
     materials::Materials,
     water::{self, LIQUID_CONTENTS},
     water_analog,
-    winding::{ON_EPSILON, Winding},
+    winding::{MIN_AREA, ON_EPSILON, Winding},
 };
 
 const CAP_MATERIAL: &str = "tools/toolsnodraw";
@@ -151,7 +151,7 @@ fn valid_horizontal(face: &Face, limits: &[Plane]) -> bool {
                 *point = stored_vertex(*point);
             }
         }
-        if winding.is_tiny() || winding.area() <= ON_EPSILON.powi(2) {
+        if winding.is_tiny() || winding.area() <= MIN_AREA {
             return false;
         }
         let points = &winding.0;

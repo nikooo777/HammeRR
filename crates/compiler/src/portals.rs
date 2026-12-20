@@ -6,7 +6,7 @@ use source_formats::bsp::contents;
 use crate::map::MapEntity;
 use crate::planes::PlaneSet;
 use crate::tree::Tree;
-use crate::winding::{Side, Winding};
+use crate::winding::{MIN_AREA, Side, Winding};
 use crate::{Control, Diagnostic, Report};
 
 mod budget;
@@ -38,7 +38,11 @@ fn connect(
     pending.push((leaves, winding));
     while let Some((leaves, winding)) = pending.pop() {
         budget.visit(winding.0.len())?;
-        if winding.is_tiny() {
+        let area = winding.area();
+        if !area.is_finite() {
+            return Err("BSP portal has non-finite area".into());
+        }
+        if area <= MIN_AREA {
             continue;
         }
         let split = leaves

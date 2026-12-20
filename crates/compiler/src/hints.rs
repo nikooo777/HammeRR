@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use crate::map::{Map, MapSide};
 use crate::planes::PlaneSet;
 use crate::tree::{Polyhedron, Tree};
-use crate::winding::{ON_EPSILON, Side, Winding};
+use crate::winding::{MIN_AREA, ON_EPSILON, Side, Winding};
 use crate::{Control, Diagnostic, Report};
 
 const MAX_HINT_SURFACES: usize = 4096;
@@ -69,7 +69,7 @@ impl Priority {
                 winding = current.clip_back(plane.normal, plane.dist);
             }
             if let Some(winding) = winding
-                && winding.area() > ON_EPSILON.powi(2)
+                && winding.area() > MIN_AREA
             {
                 fragments.push(Fragment {
                     source,
@@ -102,7 +102,7 @@ impl Priority {
             };
             for (half, winding) in halves.iter_mut().zip([front, back]) {
                 if let Some(winding) = winding
-                    && winding.area() > ON_EPSILON.powi(2)
+                    && winding.area() > MIN_AREA
                 {
                     half.push(Fragment {
                         winding,
@@ -292,5 +292,5 @@ fn intersects(
         };
         clipped = next;
     }
-    Ok(clipped.area() > ON_EPSILON * ON_EPSILON)
+    Ok(clipped.area() > MIN_AREA)
 }

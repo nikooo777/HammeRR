@@ -8,7 +8,7 @@ use crate::Control;
 use crate::map::Map;
 use crate::tree::Tree;
 use crate::water;
-use crate::winding::{ON_EPSILON, Winding};
+use crate::winding::{MIN_AREA, Winding};
 
 const MAX_LIGHTMAP_EXTENT: i32 = 32;
 const MAX_PROVENANCE_WORK: usize = 4_000_000;
@@ -397,7 +397,7 @@ fn build_impl(
                             }
                         }
                     }
-                    None if !node.solid() && winding.area() > ON_EPSILON * ON_EPSILON => {
+                    None if !node.solid() && winding.area() > MIN_AREA => {
                         if below_water
                             && node.contents & water::LIQUID_CONTENTS
                                 != brush.contents & water::LIQUID_CONTENTS

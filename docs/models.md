@@ -39,14 +39,21 @@ Switching tabs pauses playback. To stop an MCP preview, click **Cancel agent pre
 **Apply** saves the sequence name. The playhead position stays in the editor.
 Use **Undo** to restore the previous value.
 
-Use an enabled, unit-scale model with random animation off. The list shows
-local sequences. **Preview** checks the embedded MDL 44 clip. A vertex can
-follow up to three bones. A rotating parent moves its children.
+Use an enabled, unit-scale model with random animation off. Choose a local
+sequence that can start directly. **Preview** checks the embedded MDL 44
+clip. A vertex can follow up to three bones. A rotating parent moves its
+children.
+
+The list omits automatic layers. **Preview** includes supported aim layers
+at their initial server settings. For example, choose `activate` on
+`models/props_combine/bunker_gun01.mdl`. The muzzle follows the gun.
+A timed idle can hold the same pose throughout.
 
 For a door that stays open, choose `models/props_combine/combine_door01.mdl`
 and `idle_open`. A loop needs matching end poses. Other clips stop on the
 last frame. The limits are 128 bones, 4,096 frames, 16,384 bone frames and
-16,384 vertices. Blended sequences and external animation files are unavailable.
+16,384 vertices. Automatic layers need fixed additive poses. Preview does
+not run pose controllers, scripts, intermediate sequences or external clips.
 
 ## Scale and tint
 

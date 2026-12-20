@@ -1,6 +1,8 @@
-use std::{collections::BTreeSet, ffi::CStr, io};
+use std::{collections::BTreeSet, ffi::CStr, io, ops::Range};
 
-use glam::{DAffine3, DMat3, DQuat, DVec3, Vec3};
+mod autoplay;
+
+use glam::{DAffine3, DQuat, DVec3, Vec3};
 
 use super::{
     bones, invalid,
@@ -74,12 +76,15 @@ impl RigidAnimation {
         let mut seen = BTreeSet::new();
         let mut names = Vec::with_capacity(table.len);
         for index in 0..table.len {
-            let name = sequence_label(&reader, table.at(index)?)?;
+            let base = table.at(index)?;
+            let name = sequence_label(&reader, base)?;
             Self::validate_sequence_name(&name)?;
             if !seen.insert(name.to_ascii_lowercase()) {
                 return Err(invalid("Rigid animation sequence name is ambiguous"));
             }
-            names.push(name);
+            if reader.int(base + 12)? & AUTOPLAY == 0 {
+                names.push(name);
+            }
         }
         Ok(names)
     }
@@ -87,7 +92,7 @@ impl RigidAnimation {
     pub fn parse(mdl: &[u8], vvd: &[u8], sequence_name: &str) -> io::Result<Self> {
         Self::validate_sequence_name(sequence_name)?;
         let (header, reader) = animation_reader(mdl)?;
-        for offset in [164, 260, 268, 276, 284, 300, 320, 336, 352, 384, 400] {
+        for offset in [164, 260, 268, 276, 284, 320, 336, 352, 384, 400] {
             if reader.int(offset)? != 0 {
                 return Err(invalid(
                     "Rigid animation requires local bones without procedural deformation, IK or external models",
@@ -108,7 +113,7 @@ impl RigidAnimation {
         let reference = bones::reference(&reader)?;
         bones::validate_animation_skinning(&reference.skinning)?;
 
-        let sequence = sequence(&reader, sequence_name, bones.len)?;
+        let (sequence, layers) = sequence(&reader, sequence_name, bones.len)?;
         let cycle_flags = reader.int(sequence + 12)?;
         let animations = reader.table(0, 180, 184, ANIMATION_BYTES, MAX_ANIMATIONS)?;
         let blend = usize::from(reader.short(reader.relative(sequence, 60)?)?);
@@ -119,7 +124,16 @@ impl RigidAnimation {
                 "Rigid animation exceeds its total bone frame limit",
             ));
         }
-        let bones = bone_tracks(&reader, &bones, start, frames, &reference.poses, &parents)?;
+        let overlays = autoplay::starting_pose(&reader, &bones, &animations, &layers)?;
+        let bones = bone_tracks(
+            &reader,
+            &bones,
+            start,
+            frames,
+            &reference.poses,
+            &parents,
+            &overlays,
+        )?;
         let looping = cycle_flags == LOOPING;
         if looping
             && bones.iter().any(|bone| {
@@ -132,17 +146,6 @@ impl RigidAnimation {
             return Err(invalid(
                 "Rigid animation needs matching first and last loop poses",
             ));
-        }
-        if frames > 1
-            && !bones.iter().any(|bone| {
-                bone.rotations.is_some()
-                    || bone
-                        .translations
-                        .iter()
-                        .any(|sample| *sample != DVec3::ZERO)
-            })
-        {
-            return Err(invalid("Rigid animation needs at least one moving bone"));
         }
         let mesh = vvd::animation_mesh(vvd, header.checksum, MAX_VERTICES, reference.skinning)?;
         Ok(Self {
@@ -223,13 +226,14 @@ fn validate_bone(reader: &Reader<'_>, base: usize, index: usize) -> io::Result<O
     Ok(parent)
 }
 
-fn sequence(reader: &Reader<'_>, name: &str, bones: usize) -> io::Result<usize> {
+fn sequence(reader: &Reader<'_>, name: &str, bones: usize) -> io::Result<(usize, Vec<usize>)> {
     let sequences = local_sequences(reader)?;
     let mut selected = None;
+    let mut layers = Vec::new();
     for index in 0..sequences.len {
         let base = sequences.at(index)?;
         if reader.int(base + 12)? & AUTOPLAY != 0 {
-            return Err(invalid("Rigid animation does not support autoplay layers"));
+            layers.push(base);
         }
         let label = sequence_label(reader, base)?;
         if label.eq_ignore_ascii_case(name) && selected.replace(base).is_some() {
@@ -237,38 +241,70 @@ fn sequence(reader: &Reader<'_>, name: &str, bones: usize) -> io::Result<usize> 
         }
     }
     let base = selected.ok_or_else(|| invalid("Rigid animation sequence is unavailable"))?;
-    if base < MDL_HEADER_BYTES
-        || reader.relative(base, 0)? != 0
-        || !matches!(reader.int(base + 12)?, 0 | LOOPING)
+    if layers.contains(&base) {
+        return Err(invalid("An autoplay layer cannot be the primary sequence"));
+    }
+    if !matches!(reader.int(base + 12)?, 0 | LOOPING)
         || reader.int(base + 56)? != 1
-        || reader.int(base + 60)? <= 0
         || reader.int(base + 68)? != 1
         || reader.int(base + 72)? != 1
         || reader.int(base + 76)? != -1
         || reader.int(base + 80)? != -1
-        || reader.int(base + 156)? <= 0
+        || reader.int(base + 160)? != 0
     {
         return Err(invalid("Rigid animation needs one unblended sequence"));
     }
+    validate_sequence(reader, base)?;
+    validate_start_node(reader, sequences.at(0)?, base)?;
     let weights = reader.relative(base, 156)?;
     for index in 0..bones {
         if reader.float(weights + index * 4)? != 1.0 {
             return Err(invalid(
-                "Rigid animation needs a unit sequence weight for every bone",
+                "Primary animation needs a unit weight for every bone",
             ));
         }
     }
-    for offset in [
-        64, 100, 112, 116, 120, 136, 140, 144, 148, 160, 164, 180, 184,
-    ] {
+    Ok((base, layers))
+}
+
+fn validate_start_node(reader: &Reader<'_>, initial: usize, target: usize) -> io::Result<()> {
+    let nodes = reader.count(248, u8::MAX.into())?;
+    let start = reader.count(initial + 112, nodes)?;
+    let end = reader.count(initial + 116, nodes)?;
+    let goal = reader.count(target + 112, nodes)?;
+    reader.count(target + 116, nodes)?;
+    if start == 0 || goal == 0 || (start == end && end == goal) {
+        return Ok(());
+    }
+    if start == end && reader.int(252)? >= MDL_HEADER_BYTES as i32 {
+        let graph = reader.bytes(reader.relative(0, 252)?, nodes * nodes)?;
+        if graph[(end - 1) * nodes + goal - 1] == 0 {
+            return Ok(());
+        }
+    }
+    Err(invalid(
+        "Animation preview needs a direct start from the initial model sequence",
+    ))
+}
+
+fn validate_sequence(reader: &Reader<'_>, base: usize) -> io::Result<()> {
+    if base < MDL_HEADER_BYTES
+        || reader.relative(base, 0)? != 0
+        || reader.int(base + 60)? < SEQUENCE_BYTES as i32
+        || reader.int(base + 156)? < SEQUENCE_BYTES as i32
+    {
+        return Err(invalid(
+            "Invalid sequence header, animation grid or bone weights",
+        ));
+    }
+    for offset in [64, 100, 120, 136, 140, 144, 148, 164, 180, 184] {
         if reader.int(base + offset)? != 0 {
             return Err(invalid(
-                "Rigid animation does not support sequence movement, transitions, pose parameters, IK or layers",
+                "Rigid animation does not support sequence movement, reverse transitions, IK or nested layers",
             ));
         }
     }
-    validate_events(reader, base)?;
-    Ok(base)
+    validate_events(reader, base)
 }
 
 fn local_sequences(reader: &Reader<'_>) -> io::Result<Table> {
@@ -337,22 +373,19 @@ fn animation_info(reader: &Reader<'_>, base: usize, flags: i32) -> io::Result<(f
     Ok((f64::from(fps), frames, reader.relative(base, 56)?))
 }
 
-fn bone_tracks(
+fn track_ranges(
     reader: &Reader<'_>,
-    bones: &Table,
     mut track: usize,
-    frames: usize,
-    reference: &[DAffine3],
-    parents: &[Option<usize>],
-) -> io::Result<Box<[RigidBone]>> {
-    let mut tracks = vec![None; bones.len];
+    count: usize,
+) -> io::Result<Vec<Option<Range<usize>>>> {
+    let mut tracks = vec![None; count];
     let mut previous = None;
     loop {
         let index = usize::from(reader.byte(track)?);
         let next = reader.short(track + 2)? as i16;
-        if index >= bones.len
+        if index >= count
             || previous.is_some_and(|previous| index <= previous)
-            || (next != 0 && (next < 4 || index + 1 == bones.len))
+            || (next != 0 && (next < 4 || index + 1 == count))
         {
             return Err(invalid(
                 "Rigid animation needs ordered embedded tracks with valid bone indices and offsets",
@@ -370,7 +403,19 @@ fn bone_tracks(
         previous = Some(index);
         track = limit;
     }
+    Ok(tracks)
+}
 
+fn bone_tracks(
+    reader: &Reader<'_>,
+    bones: &Table,
+    track: usize,
+    frames: usize,
+    reference: &[DAffine3],
+    parents: &[Option<usize>],
+    overlays: &[DAffine3],
+) -> io::Result<Box<[RigidBone]>> {
+    let tracks = track_ranges(reader, track, bones.len)?;
     let mut decoded = Vec::<RigidBone>::with_capacity(bones.len);
     for (index, ((&reference, &parent), track)) in
         reference.iter().zip(parents).zip(tracks).enumerate()
@@ -398,6 +443,9 @@ fn bone_tracks(
                 rotations: None,
             },
         };
+        // A constant POST rotation cancels from the bone's rotation relative to frame zero.
+        start.matrix3 *= overlays[index].matrix3;
+        start.translation += overlays[index].translation;
         if let Some(parent) = parent {
             start = parent.start * start;
             for offset in &mut translations {
@@ -467,13 +515,26 @@ fn packed_rotation(reader: &Reader<'_>, start: usize, wide: bool) -> io::Result<
     )
 }
 
+#[derive(Clone, Copy)]
+struct LocalPose {
+    rotation: DQuat,
+    translation: DVec3,
+}
+
+impl LocalPose {
+    const IDENTITY: Self = Self {
+        rotation: DQuat::IDENTITY,
+        translation: DVec3::ZERO,
+    };
+}
+
 fn packed_pose(
     reader: &Reader<'_>,
     start: usize,
     limit: usize,
     flags: u8,
-    reference: DAffine3,
-) -> io::Result<DAffine3> {
+    mut pose: LocalPose,
+) -> io::Result<LocalPose> {
     let rotation_bytes = match flags & (RAW_ROTATION | RAW_ROTATION_64) {
         0 => 0,
         RAW_ROTATION => 6,
@@ -484,10 +545,8 @@ fn packed_pose(
     if start + rotation_bytes + usize::from(has_position) * 6 > limit {
         return Err(invalid("Packed MDL pose overlaps the next bone track"));
     }
-    let mut pose = reference;
     if rotation_bytes != 0 {
-        let rotation = packed_rotation(reader, start, rotation_bytes == 8)?;
-        pose.matrix3 = DMat3::from_quat(rotation);
+        pose.rotation = packed_rotation(reader, start, rotation_bytes == 8)?;
     }
     if has_position {
         for axis in 0..3 {
@@ -511,8 +570,18 @@ fn bone_track(
 ) -> io::Result<BoneTrack> {
     let flags = reader.byte(start + 1)?;
     if flags & !(RAW_POSITION | RAW_ROTATION | RAW_ROTATION_64) == 0 {
+        let pose = packed_pose(
+            reader,
+            start + 4,
+            limit,
+            flags,
+            LocalPose {
+                rotation: DQuat::from_mat3(&reference_local.matrix3).normalize(),
+                translation: reference_local.translation,
+            },
+        )?;
         return Ok(BoneTrack {
-            start: packed_pose(reader, start + 4, limit, flags, reference_local)?,
+            start: DAffine3::from_rotation_translation(pose.rotation, pose.translation),
             translations: vec![DVec3::ZERO; frames].into_boxed_slice(),
             rotations: None,
         });

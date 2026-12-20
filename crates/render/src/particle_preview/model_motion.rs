@@ -77,11 +77,7 @@ impl Track {
         if fraction != 0.0 {
             translation = offset.lerp(self.translations[index + 1], fraction);
             if let Some(samples) = &self.rotations {
-                let mut next = samples[index + 1];
-                if rotation.dot(next) < 0.0 {
-                    next = -next;
-                }
-                rotation = (rotation * (1.0 - fraction) + next * fraction).normalize();
+                rotation = rotation.lerp(samples[index + 1], fraction);
             }
         }
         if rotation != DQuat::IDENTITY {

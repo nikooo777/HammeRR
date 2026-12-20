@@ -174,9 +174,16 @@ impl VertexWeights {
         Ok(result)
     }
 
-    pub(super) fn for_animation(self) -> io::Result<Self> {
-        if self.count == 1 && self.weights[0] != 1.0 {
-            return Err(invalid("Single-bone animated vertices need a unit weight"));
+    pub(super) fn for_animation(mut self) -> io::Result<Self> {
+        if (self.total() - 1.0).abs() > WEIGHT_EPSILON {
+            return Err(invalid(
+                "Animated VVD weights must sum to one within float precision",
+            ));
+        }
+        if self.count == 1 {
+            // StudioRender selects the one matrix directly.
+            self.weights[0] = 1.0;
+            return Ok(self);
         }
         for (index, (bone, weight)) in self.influences().enumerate() {
             if !(0.0..=1.0).contains(&weight) || self.bones[..index].contains(&(bone as u8)) {
@@ -184,12 +191,6 @@ impl VertexWeights {
                     "Animated VVD vertices need distinct bones with nonnegative unit-range weights",
                 ));
             }
-        }
-        let total = self.total();
-        if (total - 1.0).abs() > WEIGHT_EPSILON {
-            return Err(invalid(
-                "Animated VVD weights must sum to one within float precision",
-            ));
         }
         Ok(self)
     }

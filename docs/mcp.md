@@ -1453,7 +1453,8 @@ context; endpoint tolerances do not relax cut geometry or authorize neighbor edi
 1. Select one unparented dynamic prop. Enable `authored_models` and set
    `particle_preview` to `off`.
 2. Call `set_model_animation` with `{"action":"prepare"}`. Choose a name
-   from `sequences`. Send the latest string `token` with each later action.
+   from `sequences`. Automatic layers use the initial server pose. Do not
+   pass a layer name. Send the latest string `token` with each later action.
 3. Use `preview` with `sequence`, then `play`, `pause` or `seek`.
    A seek takes `seconds` from zero through `duration` and pauses playback.
    If `duration` is zero, the sequence holds a single pose. Skip playback.

@@ -113,7 +113,7 @@ fn encoded(metadata: &Metadata) -> Result<Vec<(String, String)>, String> {
     retained_metadata::encode(PREFIX, "Context", &value, MAX_SERIALIZED_BYTES)
 }
 
-pub(crate) fn store(vmf: &mut Vmf, metadata: &Metadata) -> Result<(), String> {
+pub fn store(vmf: &mut Vmf, metadata: &Metadata) -> Result<(), String> {
     metadata.validate()?;
     let carrier = encoded(metadata)?;
     retained_metadata::store(vmf, PREFIX, "Context", carrier)?;

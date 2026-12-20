@@ -3,6 +3,109 @@ use crate::runtime::{DocumentAccess, DocumentContinuation};
 use std::cell::Cell;
 
 use crate::InstanceContentsWindow;
+use crate::session::instance_contents::{ChildChange, Request};
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+struct ChildPage {
+    file: String,
+    offset: usize,
+    ids: Vec<ObjectId>,
+    selected: BTreeSet<ObjectId>,
+}
+
+impl ChildPage {
+    fn show_selection(&self, window: &InstanceContentsWindow) {
+        window.set_child_chosen(ModelRc::new(VecModel::from(
+            self.ids
+                .iter()
+                .map(|id| self.selected.contains(id))
+                .collect::<Vec<_>>(),
+        )));
+        window.set_child_selection(if self.selected.is_empty() {
+            SharedString::default()
+        } else {
+            format!(
+                "{} selected",
+                crate::count::count(self.selected.len(), "object", "objects")
+            )
+            .into()
+        });
+    }
+
+    fn change(window: &InstanceContentsWindow) -> Result<ChildChange, String> {
+        let input = window.get_operand();
+        let vector = |input: &str| {
+            source_formats::vmf::parse_vec3(input)
+                .filter(|value| value.is_finite())
+                .map(|value| value.to_array())
+                .ok_or_else(|| "Enter three finite XYZ values separated by spaces".to_owned())
+        };
+        match window.get_operation() {
+            0 => Ok(ChildChange::Move {
+                delta: vector(&input)?,
+            }),
+            1 => Ok(ChildChange::Rotate {
+                degrees: vector(&input)?,
+                pivot: vector(&window.get_pivot())?,
+            }),
+            2 => Ok(ChildChange::Scale {
+                factors: vector(&input)?,
+                pivot: vector(&window.get_pivot())?,
+            }),
+            3 => Ok(ChildChange::Prefix {
+                name: input.to_string(),
+            }),
+            4 => Ok(ChildChange::Postfix {
+                name: input.to_string(),
+            }),
+            5 => Ok(ChildChange::NoFixup {}),
+            _ => Err("Choose a child edit".into()),
+        }
+    }
+}
+
+fn child_label(row: &Value) -> SharedString {
+    let mut parts = vec![row["id"].as_str().expect("source object ID")];
+    for field in ["classname", "targetname", "file", "model"] {
+        if let Some(value) = row[field].as_str().filter(|value| !value.is_empty()) {
+            parts.push(value);
+        }
+    }
+    if let Some(material) = row["materials"][0].as_str() {
+        parts.push(material);
+    }
+    let mut label = parts.join("   ·   ");
+    if let Some([lo, hi]) = row["bounds"].as_array().map(Vec::as_slice) {
+        label.push_str(&format!(
+            "   ·   ({}) to ({})",
+            coordinates(lo),
+            coordinates(hi)
+        ));
+    }
+    label.into()
+}
+
+fn child_summary(preview: &Value) -> SharedString {
+    if preview.is_null() {
+        return SharedString::default();
+    }
+    let ids = preview["ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "Child preview by {}   ·   {}\n{ids}\n{}",
+        preview["owner"].as_str().expect("preview owner"),
+        preview["file"].as_str().expect("preview source"),
+        preview["description"].as_str().expect("child change")
+    )
+    .into()
+}
 
 pub(super) struct Controller {
     window: InstanceContentsWindow,
@@ -10,6 +113,7 @@ pub(super) struct Controller {
     offset: Cell<usize>,
     token: Cell<Option<u64>>,
     timer: slint::Timer,
+    child: RefCell<ChildPage>,
 }
 
 fn coordinates(value: &serde_json::Value) -> String {
@@ -89,7 +193,40 @@ impl Controller {
                 return;
             }
         };
-        self.token.set(state["token"].as_u64());
+        let next_token = state["token"].as_u64();
+        let files = state["stats"]["dependencies"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if self.token.replace(next_token) != next_token
+            || self.window.get_child_files().row_count() != files.len()
+        {
+            self.window.set_editing(false);
+            self.window.set_child_files(ModelRc::new(VecModel::from(
+                files
+                    .iter()
+                    .filter_map(|file| file["path"].as_str().map(SharedString::from))
+                    .collect::<Vec<_>>(),
+            )));
+            self.window.set_child_index(0);
+            self.reset_child();
+        }
+        let preview = &state["child_preview"];
+        let current = state["child_preview_current"] == true;
+        self.window.set_child_preview(child_summary(preview));
+        self.window.set_can_save(current);
+        let status = if !preview.is_null() && !current {
+            "This preview is out of date. Discard it, then refresh the references."
+        } else if !preview.is_null() && state["requested"] != true {
+            "Enable Instance contents in Overlays to see the preview."
+        } else if !preview.is_null() && state["displayed"] != true {
+            "The preview is hidden or unavailable. Check the messages below."
+        } else if files.is_empty() && state["state"] == "not_loaded" {
+            "Refresh to show references and edit their source objects."
+        } else {
+            ""
+        };
+        self.window.set_preview_status(status.into());
         let mut summary = state["summary"]
             .as_str()
             .unwrap_or("Instance contents have not been refreshed")
@@ -345,6 +482,72 @@ impl Controller {
         self.window.set_diagnostics(diagnostics.into());
     }
 
+    fn reset_child(&self) {
+        let mut child = self.child.borrow_mut();
+        *child = ChildPage::default();
+        self.window.set_child_rows(ModelRc::default());
+        self.window.set_child_next(false);
+        self.window.set_child_previous(false);
+        child.show_selection(&self.window);
+    }
+
+    fn load_child(&self, direction: i32) {
+        self.with_shared(true, |shared| {
+            if direction == 0 {
+                self.reset_child();
+            }
+            self.window.set_message("".into());
+            if let Err(error) = self.load_child_page(&lock(shared), direction) {
+                self.reset_child();
+                self.window.set_message(error.into());
+            }
+        });
+    }
+
+    fn load_child_page(&self, session: &Session, direction: i32) -> Result<(), String> {
+        let token = self.token.get().ok_or("Refresh instance contents")?;
+        let file = self
+            .window
+            .get_child_files()
+            .row_data(self.window.get_child_index() as usize)
+            .ok_or("Choose a child VMF")?
+            .to_string();
+        let mut child = self.child.borrow_mut();
+        let offset = match direction {
+            -1 => child.offset.saturating_sub(64),
+            1 => child.offset + child.ids.len(),
+            _ => 0,
+        };
+        let result = session.instance_source_objects(token, &file, offset)?;
+        let rows = result["objects"]
+            .as_array()
+            .ok_or("Missing child objects")?;
+        child.ids = rows
+            .iter()
+            .map(|row| identity::parse_id(row["id"].as_str().ok_or("Missing child ID")?))
+            .collect::<Result<_, String>>()?;
+        child.file = file;
+        child.offset = offset;
+        self.window.set_child_rows(ModelRc::new(VecModel::from(
+            rows.iter().map(child_label).collect::<Vec<_>>(),
+        )));
+        self.window.set_child_next(result["has_more"] == true);
+        self.window.set_child_previous(offset > 0);
+        child.show_selection(&self.window);
+        Ok(())
+    }
+
+    fn preview_child(&self, session: &mut Session) -> Result<Request, String> {
+        let child = self.child.borrow();
+        session.begin_instance_source_preview(
+            Actor::User,
+            self.token.get().ok_or("Refresh instance contents")?,
+            child.file.clone(),
+            child.selected.iter().copied().collect(),
+            ChildPage::change(&self.window)?,
+        )
+    }
+
     fn action(&self, action: &str) {
         self.with_shared(true, |shared| {
             self.window.set_message("".into());
@@ -357,6 +560,8 @@ impl Controller {
             let result = match action {
                 "cancel" => session.cancel_instance_contents_refresh(Actor::User, token),
                 "clear" => session.clear_instance_contents(Actor::User, token),
+                "discard" => session.discard_instance_source(Actor::User, token),
+                "save" => session.save_instance_source(Actor::User, token),
                 "frame" => {
                     let ids = session.selected_ids();
                     session.frame_instance_contents(
@@ -368,18 +573,39 @@ impl Controller {
                 }
                 _ => unreachable!(),
             };
-            if let Err(error) = result {
-                self.window.set_message(error.into());
+            match result {
+                Err(error) => self.window.set_message(error.into()),
+                Ok(value) if action == "save" => {
+                    let mut message = format!(
+                        "Saved {}. Refresh to see the saved placements.",
+                        value["saved"]
+                    );
+                    for warning in value["warnings"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                    {
+                        message.push('\n');
+                        message.push_str(warning);
+                    }
+                    self.window.set_message(message.into());
+                }
+                Ok(_) => {}
             }
             drop(session);
             self.refresh_admitted(shared);
         });
     }
 
-    fn start(&self) {
+    fn start(&self, edit: bool) {
         self.with_shared(true, |shared| {
             self.window.set_message("".into());
-            let started = { lock(shared).begin_instance_contents_refresh(Actor::User) };
+            let started = if edit {
+                self.preview_child(&mut lock(shared))
+            } else {
+                lock(shared).begin_instance_contents_refresh(Actor::User)
+            };
             let request = match started {
                 Ok(request) => request,
                 Err(error) => {
@@ -408,6 +634,15 @@ impl Controller {
         });
     }
 
+    fn handler(self: &Rc<Self>, action: impl Fn(&Self) + 'static) -> impl Fn() + 'static {
+        let weak = Rc::downgrade(self);
+        move || {
+            if let Some(controller) = weak.upgrade() {
+                action(&controller);
+            }
+        }
+    }
+
     fn new_with_access(access: &DocumentAccess) -> Result<Rc<Self>, slint::PlatformError> {
         let controller = Rc::new(Self {
             window: InstanceContentsWindow::new()?,
@@ -415,63 +650,43 @@ impl Controller {
             offset: Cell::new(0),
             token: Cell::new(None),
             timer: slint::Timer::default(),
+            child: RefCell::default(),
         });
-        controller.window.on_refresh_contents({
+        controller.window.on_load_child({
             let weak = Rc::downgrade(&controller);
-            move || {
+            move |direction| {
                 if let Some(controller) = weak.upgrade() {
-                    controller.start();
+                    controller.load_child(direction);
                 }
             }
         });
-        controller.window.on_cancel_refresh({
+        controller.window.on_toggle_child({
             let weak = Rc::downgrade(&controller);
-            move || {
+            move |index| {
                 if let Some(controller) = weak.upgrade() {
-                    controller.action("cancel");
+                    let mut child = controller.child.borrow_mut();
+                    if let Some(&id) = child.ids.get(index as usize) {
+                        if !child.selected.remove(&id) {
+                            child.selected.insert(id);
+                        }
+                        child.show_selection(&controller.window);
+                    }
                 }
             }
         });
-        controller.window.on_clear_contents({
-            let weak = Rc::downgrade(&controller);
-            move || {
-                if let Some(controller) = weak.upgrade() {
-                    controller.action("clear");
-                }
-            }
-        });
-        controller.window.on_frame_contents({
-            let weak = Rc::downgrade(&controller);
-            move || {
-                if let Some(controller) = weak.upgrade() {
-                    controller.action("frame");
-                }
-            }
-        });
-        controller.window.on_previous({
-            let weak = Rc::downgrade(&controller);
-            move || {
-                if let Some(controller) = weak.upgrade() {
-                    controller.page(false);
-                }
-            }
-        });
-        controller.window.on_next({
-            let weak = Rc::downgrade(&controller);
-            move || {
-                if let Some(controller) = weak.upgrade() {
-                    controller.page(true);
-                }
-            }
-        });
-        controller.window.on_close_dialog({
-            let weak = Rc::downgrade(&controller);
-            move || {
-                if let Some(controller) = weak.upgrade() {
-                    let _ = controller.window.hide();
-                }
-            }
-        });
+        let window = &controller.window;
+        window.on_preview_child(controller.handler(|c| c.start(true)));
+        window.on_save_child(controller.handler(|c| c.action("save")));
+        window.on_discard_child(controller.handler(|c| c.action("discard")));
+        window.on_refresh_contents(controller.handler(|c| c.start(false)));
+        window.on_cancel_refresh(controller.handler(|c| c.action("cancel")));
+        window.on_clear_contents(controller.handler(|c| c.action("clear")));
+        window.on_frame_contents(controller.handler(|c| c.action("frame")));
+        window.on_previous(controller.handler(|c| c.page(false)));
+        window.on_next(controller.handler(|c| c.page(true)));
+        window.on_close_dialog(controller.handler(|c| {
+            let _ = c.window.hide();
+        }));
         controller.timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(250),

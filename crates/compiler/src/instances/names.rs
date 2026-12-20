@@ -10,6 +10,14 @@ pub(super) fn component(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn validate_fixup_name(name: &str) -> Result<(), &'static str> {
+    if name.len() <= MAX_FIELD_BYTES && valid_component(name) {
+        Ok(())
+    } else {
+        Err("Prefix and Postfix require an explicit ASCII Fix Up Name")
+    }
+}
+
 fn valid_component(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -138,8 +146,8 @@ impl Scope {
             .is_some_and(|name| !name.is_empty())
         {
             Err("Named instance branches do not support a nonempty fallback name")
-        } else if !valid_component(name) {
-            Err("Prefix and Postfix require an explicit ASCII Fix Up Name")
+        } else if let Err(error) = validate_fixup_name(name) {
+            Err(error)
         } else {
             charge(work, name.len(), control)?;
             Ok(name.to_owned())

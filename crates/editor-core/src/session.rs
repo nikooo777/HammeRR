@@ -572,6 +572,24 @@ impl LaunchRequest {
     }
 }
 
+fn serialize_instance_child(vmf: &Vmf) -> Result<String, String> {
+    use compiler::instances;
+    let text = serialize_map(vmf)?;
+    if text.len() > instances::MAX_FILE_BYTES {
+        return Err("Child VMF exceeds 4 MiB".into());
+    }
+    let nodes = source_formats::keyvalues::parse_bounded(
+        &text,
+        instances::MAX_DEPTH,
+        instances::MAX_FILE_NODES,
+    )
+    .map_err(|error| error.to_string())?;
+    if Vmf::from_nodes(&nodes).map_err(|error| error.to_string())? != *vmf {
+        return Err("Child serialization changed typed IDs, metadata or source fields".into());
+    }
+    Ok(text)
+}
+
 fn serialize_map(vmf: &Vmf) -> Result<String, String> {
     map_core::editor_metadata::check_storage_limit(vmf)?;
     let text = vmf
@@ -1891,36 +1909,13 @@ impl Session {
             )
             .map_err(|error| format!("{}: {error}", path.display()))?,
         };
-        destination
-            .verify()
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        let recovery_path = recovery::PathMetadata::from_destination(&destination)?;
-        let claim = self.file_claims.source(destination.clone())?;
-        let backup = self.backup_before_save(&destination, &recovery_path);
-        let publication = (|| {
-            use std::io::Write;
-            let mut stage = destination.stage()?;
-            stage.file_mut().write_all(text.as_bytes())?;
-            stage.sync_all()?;
+        let (claim, recovery_path, warnings) = self.publish_map_text(destination, &text, || {
             if let Some(package) = &package {
                 package.verify().map_err(std::io::Error::other)?;
             }
-            stage.commit()
-        })();
-        let receipt = match publication {
-            Ok(receipt) => receipt,
-            Err(error) => {
-                let _ =
-                    self.finish_save_backup(backup.as_ref().ok().and_then(Option::as_ref), false);
-                return Err(format!("{}: {error}", path.display()));
-            }
-        };
-        claim.published(receipt.destination);
+            Ok(())
+        })?;
         self.file_claims.source = Some(claim);
-        let retention_error = self
-            .finish_save_backup(backup.as_ref().ok().and_then(Option::as_ref), true)
-            .err();
-        let backup_error = backup.err().or(retention_error);
         self.document.set_map_assets(vmf.assets);
         if !Arc::ptr_eq(&self.game, &game) {
             self.game = game;
@@ -1934,20 +1929,60 @@ impl Session {
         self.update_recovery_path(recovery_path);
         self.remember_saved_map();
         self.changed();
-        self.log(
-            actor,
-            match backup_error {
-                Some(error) => format!(
-                    "saved {}, but the previous-file backup failed: {error}",
-                    path.display()
-                ),
-                None => format!("saved {}", path.display()),
-            },
-        );
-        if let Some(warning) = receipt.warning {
-            self.log(actor, format!("saved {}, but {warning}", path.display()));
+        self.log(actor, format!("saved {}", path.display()));
+        for warning in warnings {
+            self.log(actor, format!("{}: {warning}", path.display()));
         }
         Ok(path)
+    }
+
+    fn publish_map_text(
+        &mut self,
+        destination: source_formats::file_publication::BoundDestination,
+        text: &str,
+        verify: impl FnOnce() -> std::io::Result<()>,
+    ) -> Result<
+        (
+            crate::path_claims::Claim,
+            recovery::PathMetadata,
+            Vec<String>,
+        ),
+        String,
+    > {
+        let path = destination.authored_path();
+        destination
+            .verify()
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let recovery_path = recovery::PathMetadata::from_destination(&destination)?;
+        let claim = self.file_claims.source(destination.clone())?;
+        let backup = self.backup_before_save(&destination, &recovery_path);
+        let publication = (|| {
+            use std::io::Write;
+            let mut stage = destination.stage()?;
+            stage.file_mut().write_all(text.as_bytes())?;
+            stage.sync_all()?;
+            verify()?;
+            stage.commit()
+        })();
+        let receipt = match publication {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                let _ =
+                    self.finish_save_backup(backup.as_ref().ok().and_then(Option::as_ref), false);
+                return Err(format!("{}: {error}", path.display()));
+            }
+        };
+        claim.published(receipt.destination);
+        let retention_error = self
+            .finish_save_backup(backup.as_ref().ok().and_then(Option::as_ref), true)
+            .err();
+        let backup_error = backup.err().or(retention_error);
+        let mut warnings = Vec::new();
+        if let Some(error) = backup_error {
+            warnings.push(format!("Previous-file backup failed: {error}"));
+        }
+        warnings.extend(receipt.warning);
+        Ok((claim, recovery_path, warnings))
     }
 
     /// Runs one undoable edit and logs it under `label`.

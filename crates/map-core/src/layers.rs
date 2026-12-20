@@ -396,6 +396,24 @@ pub(crate) fn subset(groups: &[VisGroup], included: &BTreeSet<u32>) -> Vec<VisGr
         .collect()
 }
 
+pub fn remove_detached_roots(tx: &mut Transaction, ids: &BTreeSet<u32>) -> Result<(), EditError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let retained = tx
+        .vmf()
+        .visgroups
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .filter(|root| !ids.contains(&root.id))
+        .cloned()
+        .collect();
+    tx.set_visgroups(Some(retained));
+    Graph::read(tx.document())?;
+    Ok(())
+}
+
 pub(crate) fn remap(groups: &mut [VisGroup], mapping: &BTreeMap<u32, u32>) {
     for group in groups {
         group.id = mapping[&group.id];

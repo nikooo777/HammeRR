@@ -19,8 +19,7 @@ pub const MAX_REGION_COORDINATE: f64 = 1_000_000.0;
 const VERSION: &str = "1";
 
 mod storage;
-pub(crate) use storage::store;
-pub use storage::{has_storage, is_storage_key};
+pub use storage::{has_storage, is_storage_key, store};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Scope {
@@ -412,18 +411,27 @@ pub fn fingerprint(
                 format_vec3(region.maxs)
             );
         }
-        Scope::Object(ObjectId::Solid(id)) => {
-            let solid = doc
-                .vmf()
+        Scope::Object(id) => return object_fingerprint(doc.vmf(), id),
+    }
+    Ok(format!("{:016x}", fingerprint.0))
+}
+
+pub fn object_fingerprint(vmf: &Vmf, id: ObjectId) -> Result<String, EditError> {
+    let mut fingerprint = Fingerprint::default();
+    match id {
+        ObjectId::Solid(solid) => {
+            let solid = vmf
                 .solids()
-                .find(|solid| solid.id == id)
-                .ok_or(EditError::NotFound(ObjectId::Solid(id)))?;
+                .find(|record| record.id == solid)
+                .ok_or(EditError::NotFound(id))?;
             let _ = write!(fingerprint, "{}{:?}", solid.hidden, solid.to_node());
         }
-        Scope::Object(ObjectId::Entity(id)) => {
-            let entity = doc
-                .entity(id)
-                .ok_or(EditError::NotFound(ObjectId::Entity(id)))?;
+        ObjectId::Entity(entity) => {
+            let entity = vmf
+                .entities
+                .iter()
+                .find(|record| record.id == entity)
+                .ok_or(EditError::NotFound(id))?;
             let _ = write!(fingerprint, "{:?}", entity.to_node());
         }
     }

@@ -131,8 +131,25 @@ impl<'a> Expansion<'a> {
         let path = resolve_path(self.source, relative)
             .map_err(|error| format!("Instance {relative}: {error}"))?;
         let limit = MAX_FILE_BYTES.min(MAX_TOTAL_BYTES.saturating_sub(self.bytes));
-        let (identity, input) = FileIdentity::read_bounded(&path, limit as u64, self.control)
-            .map_err(|error| format!("Instance {relative}: {error}"))?;
+        let (identity, input) = match self.purpose {
+            PreparationPurpose::Edit(file, text) if file == relative => {
+                if text.len() > limit {
+                    return Err(format!(
+                        "Edited child {relative} exceeds the remaining {limit} source bytes"
+                    ));
+                }
+                let identity =
+                    FileIdentity::capture_bounded(&path, MAX_FILE_BYTES as u64, self.control)
+                        .map_err(|error| format!("Instance {relative}: {error}"))?;
+                (identity, Cow::Borrowed(text.as_bytes()))
+            }
+            _ => {
+                let (identity, input) =
+                    FileIdentity::read_bounded(&path, limit as u64, self.control)
+                        .map_err(|error| format!("Instance {relative}: {error}"))?;
+                (identity, Cow::Owned(input))
+            }
+        };
         check_cycle(relative, &identity, ancestors)?;
         self.bytes = self.bytes.saturating_add(input.len());
         if self.bytes > MAX_TOTAL_BYTES {
@@ -1460,7 +1477,13 @@ impl<'a> Expansion<'a> {
             .map(|(path, child)| DependencyInfo {
                 path: path.clone(),
                 bytes: child.bytes,
-                sha256: child.identity.sha256().unwrap().to_owned(),
+                sha256: match self.purpose {
+                    PreparationPurpose::Edit(file, text) if file == path => {
+                        use sha2::{Digest, Sha256};
+                        format!("{:x}", Sha256::digest(text.as_bytes()))
+                    }
+                    _ => child.identity.sha256().unwrap().to_owned(),
+                },
             })
             .collect();
         let ordering = self

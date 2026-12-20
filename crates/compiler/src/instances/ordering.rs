@@ -486,3 +486,132 @@ pub fn remap_collapsed_ordering(
     }
     Ok(())
 }
+
+pub struct ExtractionOrder {
+    order: Ordering,
+    position: usize,
+}
+
+impl ExtractionOrder {
+    pub fn install(
+        &self,
+        tx: &mut map_core::Transaction<'_>,
+        helper: u32,
+    ) -> Result<(), map_core::EditError> {
+        let mut order = self.order.clone();
+        let token = order
+            .slots
+            .get(self.position)
+            .and_then(|slot| {
+                order
+                    .nested_entities
+                    .iter()
+                    .position(|&id| id == slot.original_root)
+            })
+            .unwrap_or(order.nested_entities.len());
+        order.nested_entities.insert(token, helper);
+        order.slots.insert(
+            self.position,
+            Slot {
+                original_root: helper,
+                content: Content::LiveReference,
+            },
+        );
+        map_core::instance_order::install(tx, &order)
+    }
+
+    pub fn allocation_bytes(&self) -> Result<usize, String> {
+        self.order.allocation_bytes()
+    }
+}
+
+pub fn extraction_order(vmf: &Vmf, child: &mut Vmf) -> Result<ExtractionOrder, String> {
+    let control = Control::default();
+    let mut work = 0;
+    let mut plan = ScopePlan::capture(vmf, true, &mut work, &control)?;
+    let world = child
+        .world
+        .solids
+        .iter()
+        .map(|solid| solid.id)
+        .collect::<BTreeSet<_>>();
+    let entities = child
+        .entities
+        .iter()
+        .map(|entity| entity.id)
+        .collect::<BTreeSet<_>>();
+    let has_authored_brushes = world
+        .iter()
+        .any(|id| !plan.materialized_world.contains_key(id))
+        || entities
+            .iter()
+            .any(|id| !plan.live.contains_key(id) && !plan.materialized_entities.contains_key(id));
+    let keys = child
+        .entities
+        .iter()
+        .map(|entity| {
+            let key = match plan.live.get(&entity.id) {
+                Some(&slot) => vec![2, slot],
+                None => plan.root_key(entity.id, false)?,
+            };
+            Ok((entity.id, key))
+        })
+        .collect::<Result<BTreeMap<_, _>, String>>()?;
+    child
+        .entities
+        .sort_unstable_by(|a, b| keys[&a.id].cmp(&keys[&b.id]));
+    let keys = child
+        .world
+        .solids
+        .iter()
+        .map(|solid| Ok((solid.id, plan.root_key(solid.id, true)?)))
+        .collect::<Result<BTreeMap<_, _>, String>>()?;
+    child
+        .world
+        .solids
+        .sort_unstable_by(|a, b| keys[&a.id].cmp(&keys[&b.id]));
+
+    let mut order = plan
+        .order
+        .take()
+        .ok_or("Extraction has no compiler ordering plan")?;
+    let mut position = has_authored_brushes.then_some(0);
+    let mut retained_slots = 0;
+    let mut removed_tokens = entities.clone();
+    order.slots.retain_mut(|slot| {
+        let (affected, retained) = match &mut slot.content {
+            Content::LiveReference => {
+                let removed = entities.contains(&slot.original_root);
+                (removed, !removed)
+            }
+            Content::Materialized {
+                world: held_world,
+                entities: held_entities,
+            } => {
+                let before = held_world.len() + held_entities.len();
+                held_world.retain(|id| !world.contains(id));
+                held_entities.retain(|id| !entities.contains(id));
+                let count = held_world.len() + held_entities.len();
+                (count != before, count != 0)
+            }
+        };
+        retained_slots += usize::from(retained);
+        if affected {
+            position.get_or_insert(retained_slots);
+        }
+        if !retained {
+            removed_tokens.insert(slot.original_root);
+        }
+        retained
+    });
+    order
+        .nested_entities
+        .retain(|id| !removed_tokens.contains(id));
+    order
+        .origin_custody
+        .retain(|origin| !entities.contains(&origin.entity));
+    Ok(ExtractionOrder {
+        position: position.unwrap_or(retained_slots),
+        order,
+    })
+}

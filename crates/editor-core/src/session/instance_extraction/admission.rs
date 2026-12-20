@@ -1,29 +1,6 @@
 use super::*;
-use map_core::{context, groups, layers, measurements, partition_metadata};
+use map_core::{context, measurements, partition_metadata};
 use source_formats::vmf::{Properties, Solid};
-
-fn editor(properties: Option<&Properties>) -> Result<(), String> {
-    let mut seen = BTreeSet::new();
-    for (key, value) in properties.into_iter().flat_map(Properties::iter) {
-        if (key.eq_ignore_ascii_case("visgroupshown")
-            || key.eq_ignore_ascii_case("visgroupautoshown"))
-            && value != "1"
-        {
-            return Err("Selected brush/editor visibility must be shown before extraction".into());
-        }
-        if !["color", "visgroupshown", "visgroupautoshown", "logicalpos"]
-            .iter()
-            .any(|allowed| key.eq_ignore_ascii_case(allowed))
-            || !seen.insert(key.to_ascii_lowercase())
-            || value.len() > instances::MAX_FIELD_BYTES
-        {
-            return Err(format!(
-                "Selected editor metadata {key} cannot be preserved by an instance; remove its group/layer/extension first"
-            ));
-        }
-    }
-    Ok(())
-}
 
 fn solid(solid: &Solid) -> Result<(), String> {
     if solid.hidden {
@@ -40,7 +17,7 @@ fn solid(solid: &Solid) -> Result<(), String> {
             "Selected brush exceeds supported bounded ordinary face/metadata admission".into(),
         );
     }
-    editor(solid.editor.as_ref())
+    metadata::editor(solid.editor.as_ref(), false)
 }
 
 pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result<Plan, String> {
@@ -53,29 +30,35 @@ pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result
     }
     if session.face_mode || !session.face_selection.is_empty() {
         return Err(
-            "Use Objects mode and select complete world brushes or func_detail owners".into(),
+            "Use Objects mode and select complete world brushes, func_detail owners or instance references".into(),
         );
     }
     if session.selection.is_empty() || session.selection.len() > MAX_OBJECTS {
-        return Err("Select 1–64 complete world brushes or ordinary func_detail owners".into());
+        return Err("Select 1–64 complete world brushes, ordinary func_detail owners or instance references".into());
     }
     session.require_root_objects(&session.selected_ids())?;
-    if instances::requires_source(vmf) {
-        return Err("Extracting a parent with existing visible instance references is not supported; compiler brush order must remain unchanged".into());
-    }
-    let prepared = instances::resolve(
-        vmf,
-        None,
-        &Control::default(),
-        &mut compiler::Report::default(),
-    )
-    .map_err(|error| error.message)?;
-    let vmf = prepared.vmf();
+    let has_references = instances::requires_source(vmf);
+    let prepared = if has_references {
+        None
+    } else {
+        Some(
+            instances::resolve(
+                vmf,
+                None,
+                &Control::default(),
+                &mut compiler::Report::default(),
+            )
+            .map_err(|error| error.message)?,
+        )
+    };
+    let vmf = prepared
+        .as_ref()
+        .map_or(vmf, instances::PreparedInstances::vmf);
     metadata_budget(&vmf.extra, 0, &mut (0, 0))?;
-    groups::Graph::read(&session.document).map_err(|error| error.to_string())?;
-    layers::Graph::read(&session.document).map_err(|error| error.to_string())?;
-    let context = context::Metadata::parse(vmf)?;
-    context.validate()?;
+    let context = session
+        .document
+        .context()
+        .map_err(|error| error.to_string())?;
     let measurements = measurements::Measurements::parse(vmf)?;
     measurements.validate()?;
     let partitions = partition_metadata::Metadata::parse(vmf)?;
@@ -117,30 +100,43 @@ pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result
             solid(brush)?;
             side_count += brush.sides.len();
             if side_count > MAX_SIDES {
-                return Err("Extraction exceeds2048 sides".into());
+                return Err("Extraction exceeds 2048 sides".into());
             }
             brush_count += 1;
             if brush_count > MAX_BRUSHES {
-                return Err("Extraction exceeds256 brushes".into());
+                return Err("Extraction exceeds 256 brushes".into());
             }
             child.world.solids.push(brush.clone());
             selected.push(ObjectId::Solid(brush.id));
-        } else if world_selected && !brush.hidden {
+        } else if world_selected && !brush.hidden && !has_references {
             return Err("Selected world brushes must form the visible world-brush suffix to preserve compiler plane order".into());
         }
     }
     let mut detail_selected = false;
+    let mut reference_ids = Vec::new();
     for entity in &vmf.entities {
         if !session.selection.contains(&ObjectId::Entity(entity.id)) {
-            if detail_selected && !entity.hidden && entity.solids.iter().any(|solid| !solid.hidden)
+            if detail_selected
+                && !has_references
+                && !entity.hidden
+                && entity.solids.iter().any(|solid| !solid.hidden)
             {
                 return Err("Selected detail owners must follow all retained visible brush entities to preserve compiler plane order".into());
             }
             continue;
         }
+        if !entity.hidden && is_reference(entity) {
+            instances::helper_admission(entity)
+                .map_err(|error| format!("Instance {}: {error}", entity.id))?;
+            metadata::editor(entity.editor.as_ref(), false)?;
+            child.entities.push(entity.clone());
+            selected.push(ObjectId::Entity(entity.id));
+            reference_ids.push(entity.id);
+            continue;
+        }
         if entity.hidden || !map_core::brush::is_detail(entity) || entity.solids.is_empty() {
             return Err(
-                "Only visible world brushes and whole ordinary func_detail owners can be extracted"
+                "Only visible world brushes, whole ordinary func_detail owners and whole instance references can be extracted"
                     .into(),
             );
         }
@@ -163,15 +159,15 @@ pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result
             .checked_add(entity.solids.len())
             .ok_or("Brush count overflow")?;
         if brush_count > MAX_BRUSHES {
-            return Err("Extraction exceeds256 brushes".into());
+            return Err("Extraction exceeds 256 brushes".into());
         }
         detail_selected = true;
-        editor(entity.editor.as_ref())?;
+        metadata::editor(entity.editor.as_ref(), false)?;
         for brush in &entity.solids {
             solid(brush)?;
             side_count += brush.sides.len();
             if side_count > MAX_SIDES {
-                return Err("Extraction exceeds2048 sides".into());
+                return Err("Extraction exceeds 2048 sides".into());
             }
         }
         child.entities.push(entity.clone());
@@ -182,6 +178,20 @@ pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result
             "Selection contains an owned brush, missing object or unsupported entity".into(),
         );
     }
+    if !reference_ids.is_empty() {
+        let catalog = map_core::references::CollapseCatalog::capture(&session.definitions)?;
+        if map_core::references::has_incoming_checked(
+            &session.document,
+            &catalog,
+            &reference_ids,
+            &mut || Ok(()),
+        )? {
+            return Err("Selected instance reference has an inbound entity binding".into());
+        }
+    }
+    let ordering = has_references
+        .then(|| instances::extraction_order(vmf, &mut child))
+        .transpose()?;
     let world_brushes = child.world.solids.len();
     let detail_brushes = child
         .entities
@@ -189,7 +199,7 @@ pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result
         .map(|entity| entity.solids.len())
         .sum::<usize>();
     if world_brushes + detail_brushes > MAX_BRUSHES {
-        return Err("Extraction exceeds256 brushes".into());
+        return Err("Extraction exceeds 256 brushes".into());
     }
     for id in &selected {
         removed.insert(match id {
@@ -199,23 +209,14 @@ pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result
     for brush in child.solids() {
         removed.insert(brush.id);
         if brush.sides.len() > instances::MAX_BRUSH_SIDES {
-            return Err("Extraction brush exceeds128 sides".into());
+            return Err("Extraction brush exceeds 128 sides".into());
         }
         side_ids.extend(brush.sides.iter().map(|side| side.id));
     }
     if side_ids.len() > MAX_SIDES {
-        return Err("Extraction exceeds2048 sides".into());
+        return Err("Extraction exceeds 2048 sides".into());
     }
-    for scope in context.notes.keys() {
-        if let context::Scope::Object(ObjectId::Solid(id) | ObjectId::Entity(id)) = scope
-            && removed.contains(id)
-        {
-            return Err(
-                "Selected objects have attached notes; extraction cannot preserve child context"
-                    .into(),
-            );
-        }
-    }
+    let metadata = metadata::Migration::prepare(&session.document, &mut child)?;
     measurements.validate_retained_references(&removed, &side_ids)?;
     if partitions
         .entries
@@ -238,7 +239,7 @@ pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result
     let retained = vmf
         .object_ids()
         .count()
-        .checked_sub(removed.len())
+        .checked_sub(removed.len() + child.world.groups.len())
         .ok_or("Object count underflow")?;
     if retained
         .checked_add(added)
@@ -279,6 +280,7 @@ pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result
             ("file".into(), file.into()),
             ("origin".into(), source_formats::vmf::format_vec3(pivot)),
             ("angles".into(), "0 0 0".into()),
+            ("fixup_style".into(), "2".into()),
         ]),
     )?;
     let mut helper = Entity::new(0, &classname);
@@ -291,40 +293,65 @@ pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result
         return Err("Instance extraction does not support nonempty replacement defaults; author light or prop bindings on an ordinary instance reference".into());
     }
     instances::helper_admission(&helper)?;
-    let mut allocator_metadata = vmf
-        .extra
-        .iter()
-        .filter(|node| node.key == measurements::KEY)
-        .cloned()
-        .collect::<Vec<_>>();
-    if context::has_storage(vmf) {
-        allocator_metadata.push(context.to_node());
+    let mut allocator_metadata = Vec::new();
+    if !has_references {
+        allocator_metadata.extend(
+            vmf.extra
+                .iter()
+                .filter(|node| node.key == measurements::KEY)
+                .cloned(),
+        );
+        if context::has_storage(vmf) {
+            allocator_metadata.push(context.to_node());
+        }
     }
     let allocator_bytes = allocator_metadata.capacity()
         * std::mem::size_of::<source_formats::keyvalues::Node>()
         + allocator_metadata.iter().map(node_bytes).sum::<usize>();
-    let source_bytes = (world_brushes + detail_brushes) * std::mem::size_of::<(Solid, bool)>()
-        + child.solids().map(solid_bytes).sum::<usize>();
-    if plan_bytes(&child, &helper, selected.capacity()) + allocator_bytes + source_bytes
-        > MAX_PLAN_BYTES
-    {
-        return Err("Extraction retained plan exceeds16 MiB".into());
+    let source_bytes = if has_references {
+        0
+    } else {
+        (world_brushes + detail_brushes) * std::mem::size_of::<(Solid, bool)>()
+            + child.solids().map(solid_bytes).sum::<usize>()
+    };
+    let ordering_bytes = ordering
+        .as_ref()
+        .map_or(Ok(0), instances::ExtractionOrder::allocation_bytes)?;
+    let remaining = MAX_PLAN_BYTES
+        .checked_sub(
+            plan_bytes(&child, &helper, selected.capacity())
+                + metadata.bytes(&child)
+                + allocator_bytes
+                + source_bytes
+                + ordering_bytes,
+        )
+        .ok_or("Extraction retained plan exceeds 16 MiB")?;
+    let parent = if has_references {
+        map_core::references::admit_snapshot_storage(vmf, remaining, &mut || Ok(())).map_err(
+            |error| format!("Cannot prepare extraction with existing references: {error}"),
+        )?;
+        Some(Box::new(session.document.preview_snapshot_uncached()))
+    } else {
+        None
+    };
+    let mut originals = Vec::new();
+    if parent.is_none() {
+        originals.reserve_exact(world_brushes + detail_brushes);
+        originals.extend(
+            child
+                .world
+                .solids
+                .iter()
+                .cloned()
+                .map(|solid| (solid, false)),
+        );
+        originals.extend(
+            child
+                .entities
+                .iter()
+                .flat_map(|entity| entity.solids.iter().cloned().map(|solid| (solid, true))),
+        );
     }
-    let mut originals = Vec::with_capacity(world_brushes + detail_brushes);
-    originals.extend(
-        child
-            .world
-            .solids
-            .iter()
-            .cloned()
-            .map(|solid| (solid, false)),
-    );
-    originals.extend(
-        child
-            .entities
-            .iter()
-            .flat_map(|entity| entity.solids.iter().cloned().map(|solid| (solid, true))),
-    );
     Ok(Plan {
         child,
         originals,
@@ -336,10 +363,14 @@ pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result
         detail_brushes,
         sides: side_ids.len(),
         allocator_metadata,
+        metadata,
+        parent,
+        ordering,
+        references: reference_ids.len(),
     })
 }
 
-fn properties_bytes(properties: &Properties) -> usize {
+pub(super) fn properties_bytes(properties: &Properties) -> usize {
     properties.0.capacity() * std::mem::size_of::<(String, String)>()
         + properties
             .0
@@ -400,7 +431,7 @@ fn metadata_budget(
     budget: &mut (usize, usize),
 ) -> Result<(), String> {
     if depth > 64 {
-        return Err("Extraction metadata exceeds64 levels".into());
+        return Err("Extraction metadata exceeds 64 levels".into());
     }
     for node in nodes {
         budget.0 += 1;
@@ -413,7 +444,7 @@ fn metadata_budget(
             )
             .ok_or("Extraction metadata size overflow")?;
         if budget.0 > 32768 || budget.1 > 8 * 1024 * 1024 {
-            return Err("Extraction metadata exceeds32768 nodes or8 MiB".into());
+            return Err("Extraction metadata exceeds 32,768 nodes or 8 MiB".into());
         }
         if let Some(children) = node.children() {
             metadata_budget(children, depth + 1, budget)?;

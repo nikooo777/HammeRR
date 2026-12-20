@@ -16,6 +16,7 @@ mod cubemaps;
 mod editor_metadata;
 mod entities;
 mod expand;
+mod extraction;
 mod fog;
 mod names;
 mod occluders;
@@ -37,8 +38,12 @@ pub use brush_models::is_model as is_brush_model;
 pub(crate) use collapse::custodied_origin as validate_origin_custody;
 pub use collapse::{CollapseEntityKind, collapse_entity_kind, remap_collapsed_entity_sides};
 pub use cubemaps::remap_collapsed_cubemap_sides;
+pub use extraction::{equivalent_extraction, verify_extracted_solid};
+pub use names::validate_fixup_name;
 pub use occurrences::{MAX_OCCURRENCE_BYTES, OccurrencePath, OccurrenceStep, serialize_occurrence};
-pub use ordering::{collapse_root_order, remap_collapsed_ordering};
+pub use ordering::{
+    ExtractionOrder, collapse_root_order, extraction_order, remap_collapsed_ordering,
+};
 pub use props::{STATIC_PROP_FIELDS, static_prop_parameter};
 
 pub const MAX_INSTANCES: usize = map_core::instance_order::MAX_SLOTS;
@@ -332,6 +337,56 @@ pub struct DependencyGuard {
 }
 
 impl DependencyGuard {
+    pub fn child_source(&self, file: &str) -> Result<&FileIdentity, String> {
+        let (_, selected) = self
+            .files
+            .iter()
+            .find(|(path, _)| path == file)
+            .ok_or("Choose an exact child path from the refreshed instance contents")?;
+        let stamp = |source: &FileIdentity| {
+            FileStamp::capture(source.path()).map_err(|error| error.to_string())
+        };
+        let target = stamp(selected)?;
+        if target.same_file(&stamp(&self.source.root)?) {
+            return Err("The selected child aliases its parent".into());
+        }
+        for (path, other) in &self.files {
+            if path != file && target.same_file(&stamp(other)?) {
+                return Err(
+                    "Multiple instance paths refer to this child. Use one path before editing it"
+                        .into(),
+                );
+            }
+        }
+        Ok(selected)
+    }
+
+    pub fn preview_child<'a>(
+        &self,
+        vmf: &'a Vmf,
+        file: &str,
+        text: &str,
+        control: &Control,
+        report: &mut Report,
+    ) -> Result<PreparedInstances<'a>, String> {
+        self.child_source(file)?;
+        self.verify(control).map_err(|error| error.to_string())?;
+        let prepared = resolve_purpose(
+            vmf,
+            Some(&self.source),
+            control,
+            report,
+            PreparationPurpose::Edit(file, text),
+        )
+        .map_err(|error| error.message)?;
+        prepared
+            .dependencies()
+            .ok_or("Parent has no visible references")?
+            .child_source(file)?;
+        self.verify_metadata().map_err(|error| error.to_string())?;
+        Ok(prepared)
+    }
+
     pub fn verify_metadata(&self) -> io::Result<()> {
         self.source.verify_metadata()?;
         for (relative, identity) in &self.files {
@@ -798,6 +853,7 @@ pub enum BrushModelPreparation {
 #[derive(Clone, Copy)]
 enum PreparationPurpose<'a> {
     Reference,
+    Edit(&'a str, &'a str),
     Collapse(Option<(&'a source_formats::gamefs::GameFs, bool)>),
     Compile(&'a source_formats::gamefs::GameFs, bool),
 }
@@ -810,7 +866,7 @@ impl<'a> PreparationPurpose<'a> {
         match self {
             Self::Compile(fs, shadows) => Some((fs, shadows)),
             Self::Collapse(materials) => materials,
-            Self::Reference => None,
+            Self::Reference | Self::Edit(..) => None,
         }
     }
 }

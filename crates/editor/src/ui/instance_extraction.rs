@@ -85,9 +85,9 @@ impl Controller {
                 Some(2) => "Custom",
                 _ => "Unavailable",
             };
-            self.window.set_summary(format!("Parent: {}\nOwner: {} · {}\nPivot: {} · {}\nSelection: {}\nWorld brushes: {} · Detail brushes: {} · Faces: {}\nChild bytes: {} · SHA-256: {}\n{}",
+            self.window.set_summary(format!("Parent: {}\nOwner: {} · {}\nPivot: {} · {}\nSelection: {}\nWorld brushes: {} · Detail brushes: {} · References: {} · Faces: {}\nChild bytes: {} · SHA-256: {}\n{}",
                 report["source"].as_str().unwrap_or("Unavailable"),report["owner"].as_str().unwrap_or("Unknown"),report["status"].as_str().unwrap_or("Unknown"),pivot_label,pivot.map(format_vec3).unwrap_or_else(||"Unavailable".into()),report["selected"].as_array().map(|ids|ids.iter().filter_map(|id|id.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
-                report["world_brushes"],report["detail_brushes"],report["sides"],report["bytes"],report["sha256"].as_str().unwrap_or("Not prepared"),
+                report["world_brushes"],report["detail_brushes"],report["references"],report["sides"],report["bytes"],report["sha256"].as_str().unwrap_or("Not prepared"),
                 report["error"].as_str().or_else(||report["cleanup_error"].as_str()).unwrap_or(if report["ready"]==true {"Serialized child and compiler-expanded geometry match. Extract publishes the new file and replaces this selection."}else{"Preparing uses a private file; the final child does not exist yet."})).into());
         } else if let Some(error) = report["cleanup_error"].as_str() {
             self.window
@@ -95,7 +95,7 @@ impl Controller {
         } else if report["last"]["published"] == true {
             self.window.set_summary(format!("Created {} · {} bytes\nReference {} selected. The parent is unsaved; Undo retains the child file.",report["last"]["file"].as_str().unwrap_or_default(),report["last"]["bytes"],report["last"]["id"].as_str().unwrap_or_default()).into());
         } else {
-            self.window.set_summary("Select visible world brushes and whole ordinary func_detail owners. World brushes must follow retained world brushes; detail owners must follow retained brush entities. Existing visible references, groups, layers, attached notes, partitions and inbound face bindings are rejected. The child directory must already exist.".into());
+            self.window.set_summary("Select visible world brushes, whole func_detail entities or references. Include complete group and layer trees. Object notes move with their objects. The new reference keeps existing names. Use an existing directory.".into());
         }
     }
 

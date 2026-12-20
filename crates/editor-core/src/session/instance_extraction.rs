@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use compiler::instances::{self, NewReferencePath, SourceContext, SourceLocation};
+use compiler::asset_sources::AssetSourceGuard;
+use compiler::instances::{self, DependencyGuard, NewReferencePath, SourceContext, SourceLocation};
 use compiler::{Control, FileIdentity};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -10,6 +11,7 @@ use super::worker::{Slot, Ticket};
 use super::*;
 
 mod admission;
+mod metadata;
 #[cfg(not(windows))]
 mod staging;
 #[cfg(windows)]
@@ -57,6 +59,7 @@ struct Key {
     revision: u64,
     definitions: u64,
     saved: u64,
+    brush_texture_shadows: bool,
     selection: BTreeSet<ObjectId>,
     path: Option<PathBuf>,
 }
@@ -67,6 +70,7 @@ impl Key {
             && self.revision == session.document.revision()
             && self.definitions == session.definitions_serial
             && self.saved == session.history_save_serial
+            && self.brush_texture_shadows == session.compile_options().brush_texture_shadows
             && self.selection == session.selection
             && self.path == session.path
     }
@@ -97,15 +101,46 @@ struct Plan {
     detail_brushes: usize,
     sides: usize,
     allocator_metadata: Vec<source_formats::keyvalues::Node>,
+    metadata: metadata::Migration,
+    parent: Option<Box<Document>>,
+    ordering: Option<instances::ExtractionOrder>,
+    references: usize,
 }
 
 struct Ready {
     plan: Plan,
     stage: Stage,
-    identity: FileIdentity,
-    source: SourceContext,
+    dependencies: DependencyGuard,
+    asset_sources: Vec<AssetSourceGuard>,
     bytes: usize,
     sha256: String,
+}
+
+impl Ready {
+    fn verify_metadata(&self) -> Result<(), String> {
+        self.dependencies
+            .verify_metadata()
+            .map_err(|error| error.to_string())?;
+        for sources in &self.asset_sources {
+            sources
+                .verify_metadata()
+                .map_err(|error| error.to_string())?;
+        }
+        self.stage.verify_owned()
+    }
+
+    fn verify_sources(&self, game: &GameFs, control: &Control) -> Result<(), String> {
+        self.dependencies
+            .verify(control)
+            .map_err(|error| error.to_string())?;
+        for sources in &self.asset_sources {
+            sources
+                .verify_sources(game, control)
+                .map_err(|error| error.to_string())?;
+        }
+        self.stage.verify_owned()?;
+        control.checkpoint()
+    }
 }
 
 enum Work {
@@ -123,6 +158,7 @@ pub struct Request {
     control: Control,
     destination: NewReferencePath,
     work: Work,
+    game: Arc<GameFs>,
     cleanup: staging::Cleanup,
     worker: Ticket,
 }
@@ -142,16 +178,16 @@ impl Request {
     }
 
     pub fn run(self) -> Completed {
-        self.run_with(run_work)
-    }
-
-    fn run_with(
-        self,
-        run: impl FnOnce(Work, &NewReferencePath, &Control, staging::Cleanup) -> Result<Ready, String>,
-    ) -> Completed {
         let publishing = matches!(&self.work, Work::Publish(_));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run(self.work, &self.destination, &self.control, self.cleanup)
+            run_work(
+                self.work,
+                &self.destination,
+                &self.game,
+                self.key.brush_texture_shadows,
+                &self.control,
+                self.cleanup,
+            )
         }))
         .unwrap_or_else(|_| Err("Instance extraction worker panicked".into()));
         Completed {
@@ -168,6 +204,8 @@ impl Request {
 fn run_work(
     work: Work,
     destination: &NewReferencePath,
+    game: &GameFs,
+    brush_texture_shadows: bool,
     control: &Control,
     cleanup: staging::Cleanup,
 ) -> Result<Ready, String> {
@@ -175,30 +213,34 @@ fn run_work(
     destination
         .verify_metadata()
         .map_err(|error| error.to_string())?;
-    match work {
-        Work::Publish(ready) => {
-            ready
-                .source
-                .verify(control)
-                .map_err(|error| error.to_string())?;
-            ready
-                .identity
-                .verify(control)
-                .map_err(|error| error.to_string())?;
-            ready.stage.verify_owned()?;
-            control.checkpoint()?;
-            Ok(*ready)
-        }
-        Work::Prepare { plan, location } => {
-            prepare(*plan, *location, destination, control, cleanup)
-        }
-    }
+    let ready = match work {
+        Work::Publish(ready) => *ready,
+        Work::Prepare { plan, location } => prepare(
+            *plan,
+            *location,
+            destination,
+            game,
+            brush_texture_shadows,
+            control,
+            cleanup,
+        )?,
+    };
+    ready.verify_sources(game, control)?;
+    Ok(ready)
+}
+
+fn is_reference(entity: &Entity) -> bool {
+    entity
+        .classname()
+        .is_some_and(|class| class.eq_ignore_ascii_case("func_instance"))
 }
 
 fn prepare(
     mut plan: Plan,
     location: SourceLocation,
     destination: &NewReferencePath,
+    game: &GameFs,
+    brush_texture_shadows: bool,
     control: &Control,
     cleanup: staging::Cleanup,
 ) -> Result<Ready, String> {
@@ -213,23 +255,29 @@ fn prepare(
             map_core::edit::translate_solid(solid, -plan.pivot, true)
                 .map_err(|error| error.to_string())?;
         }
+        for entity in &mut plan.child.entities {
+            control.checkpoint()?;
+            let origin = match entity.properties.get("origin") {
+                Some(origin) => source_formats::vmf::parse_vec3(origin)
+                    .filter(|point| point.is_finite())
+                    .ok_or("Selected entity has an invalid origin")?,
+                None if is_reference(entity) => DVec3::ZERO,
+                None => continue,
+            };
+            let local = origin - plan.pivot;
+            if local + plan.pivot != origin {
+                return Err(format!(
+                    "Extraction pivot changes the origin of entity {}; choose another pivot",
+                    entity.id
+                ));
+            }
+            entity
+                .properties
+                .set("origin", source_formats::vmf::format_vec3(local));
+        }
     }
-    let input = plan
-        .child
-        .try_write(&Default::default())
-        .map_err(|error| error.to_string())?;
-    if input.len() > instances::MAX_FILE_BYTES {
-        return Err("Extracted child exceeds 4 MiB".into());
-    }
-    let nodes = source_formats::keyvalues::parse_bounded(
-        &input,
-        instances::MAX_DEPTH,
-        instances::MAX_FILE_NODES,
-    )
-    .map_err(|error| error.to_string())?;
-    if Vmf::from_nodes(&nodes).map_err(|error| error.to_string())? != plan.child {
-        return Err("Child serialization changed typed IDs, metadata or source fields".into());
-    }
+    plan.metadata.localize_notes(&mut plan.child)?;
+    let input = serialize_instance_child(&plan.child)?;
     let source = location
         .clone()
         .hydrate(control)
@@ -246,88 +294,159 @@ fn prepare(
     let reference = location
         .reference_from_path(stage.path())
         .map_err(|error| error.to_string())?;
-    let mut isolated = Document::empty().into_vmf();
-    isolated.world.properties = source_formats::vmf::Properties::default();
-    isolated.world.properties.set("classname", "worldspawn");
-    let mut helper = plan.helper.clone();
-    helper.id = isolated
-        .world
-        .id
-        .checked_add(1)
-        .ok_or("Helper ID overflow")?;
-    helper.properties.set("file", reference.relative());
-    isolated.entities.push(helper);
-    let mut report = compiler::Report::default();
-    let resolved = instances::resolve(&isolated, Some(&source), control, &mut report)
+    let mut asset_sources = Vec::new();
+    let dependencies = if let Some(parent) = plan.parent.take() {
+        let mut candidate = parent.preview_snapshot_uncached();
+        let wrapper = candidate
+            .edit("prepare extraction placement", |tx| {
+                install_parent(tx, &plan, reference.relative())
+            })
+            .map_err(|error| error.to_string())?;
+        let ObjectId::Entity(wrapper) = wrapper else {
+            return Err("Staged extraction wrapper is missing".into());
+        };
+        let before = instances::resolve_for_compile_with_texture_shadows(
+            parent.vmf(),
+            Some(&source),
+            game,
+            brush_texture_shadows,
+            control,
+            &mut compiler::Report::default(),
+        )
         .map_err(|error| error.message)?;
-    let expected = plan
-        .originals
-        .iter()
-        .map(|(solid, detail)| (solid, *detail));
-    let generated = resolved.generated_brushes().collect::<Vec<_>>();
-    if generated.len() != plan.originals.len() {
-        return Err("Serialized child changed the extracted brush count".into());
-    }
-    for ((original, detail), generated) in expected.zip(generated) {
-        control.checkpoint()?;
-        if generated.original != original.id || generated.detail != detail {
-            return Err("Serialized child changed brush order or ownership".into());
-        }
-        let mut actual = generated.solid.clone();
-        actual.id = original.id;
-        actual.editor = original.editor.clone();
-        for side in &mut actual.sides {
-            let (_, _, solid, original_side) = resolved
-                .face_origin(side.id)
-                .ok_or("Missing extracted face provenance")?;
-            if solid != original.id {
-                return Err("Extracted face changed owner".into());
-            }
-            side.id = original_side;
-        }
-        for (side, source) in actual.sides.iter_mut().zip(&original.sides) {
-            let restored = compiler::map::native_side_projections(side, DVec3::ZERO)?;
-            let expected = compiler::map::native_side_projections(source, DVec3::ZERO)?;
-            if !restored
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(f32::to_bits)
-                .eq(expected.into_iter().flatten().flatten().map(f32::to_bits))
-            {
-                return Err("Serialized child changed native texture or lightmap projections; extraction rejected".into());
-            }
-            side.u_axis.offset = source.u_axis.offset;
-            side.v_axis.offset = source.v_axis.offset;
-        }
-        if actual != *original {
-            return Err("Serialized child changed planes, UVs, materials or face metadata; extraction rejected".into());
-        }
-    }
-    drop(resolved);
+        let after = instances::resolve_for_compile_with_texture_shadows(
+            candidate.vmf(),
+            Some(&source),
+            game,
+            brush_texture_shadows,
+            control,
+            &mut compiler::Report::default(),
+        )
+        .map_err(|error| error.message)?;
+        instances::equivalent_extraction(&before, &after, wrapper, reference.relative(), control)?;
+        asset_sources.extend(before.collapse_material_sources(game, control)?);
+        asset_sources.extend(after.collapse_material_sources(game, control)?);
+        asset_sources.extend(after.validate_instance_static_prop_poses(
+            game,
+            Some(wrapper),
+            control,
+        )?);
+        after.extraction_dependencies(reference.relative(), destination.relative())?
+    } else {
+        verify_isolated_child(
+            &plan,
+            &source,
+            reference.relative(),
+            destination.relative(),
+            control,
+        )?
+    };
     plan.originals = Vec::new();
     reference
         .verify_metadata()
         .map_err(|error| error.to_string())?;
-    let (identity, staged) =
+    let (_, staged) =
         FileIdentity::read_bounded(stage.path(), instances::MAX_FILE_BYTES as u64, control)
             .map_err(|error| error.to_string())?;
     if staged != input.as_bytes() {
         return Err("Staged child bytes changed".into());
     }
     stage.verify_owned()?;
-    source.verify(control).map_err(|error| error.to_string())?;
     destination
         .verify_metadata()
         .map_err(|error| error.to_string())?;
     Ok(Ready {
         plan,
         stage,
-        identity,
-        source,
+        dependencies,
+        asset_sources,
         bytes: staged.len(),
         sha256: format!("{:x}", Sha256::digest(&staged)),
     })
+}
+
+fn verify_isolated_child(
+    plan: &Plan,
+    source: &SourceContext,
+    file: &str,
+    destination: &str,
+    control: &Control,
+) -> Result<DependencyGuard, String> {
+    let mut isolated = Document::empty().into_vmf();
+    isolated.world.properties = source_formats::vmf::Properties::default();
+    isolated.world.properties.set("classname", "worldspawn");
+    let mut helper = plan.helper.clone();
+    helper.id = isolated.world.id + 1;
+    helper.properties.set("file", file);
+    isolated.entities.push(helper);
+    let resolved = instances::resolve(
+        &isolated,
+        Some(source),
+        control,
+        &mut compiler::Report::default(),
+    )
+    .map_err(|error| error.message)?;
+    let generated = resolved.generated_brushes().collect::<Vec<_>>();
+    if generated.len() != plan.originals.len() {
+        return Err("Serialized child changed the extracted brush count".into());
+    }
+    for ((original, detail), generated) in plan.originals.iter().zip(generated) {
+        control.checkpoint()?;
+        if generated.original != original.id || generated.detail != *detail {
+            return Err("Serialized child changed brush order or ownership".into());
+        }
+        for (side, source) in generated.solid.sides.iter().zip(&original.sides) {
+            let (_, _, solid, original_side) = resolved
+                .face_origin(side.id)
+                .ok_or("Missing extracted face provenance")?;
+            if solid != original.id || original_side != source.id {
+                return Err("Extracted face changed order or owner".into());
+            }
+        }
+        instances::verify_extracted_solid(original, generated.solid.clone(), true)?;
+    }
+    resolved.extraction_dependencies(file, destination)
+}
+
+fn install_parent(
+    tx: &mut Transaction<'_>,
+    plan: &Plan,
+    file: &str,
+) -> Result<ObjectId, EditError> {
+    let mut helper = plan.helper.clone();
+    helper.id = tx.new_object_id()?;
+    helper.properties.set("file", file);
+    if plan.ordering.is_none() {
+        let mut allocator = Document::empty().into_vmf();
+        allocator.world.id = helper.id;
+        allocator.extra.clone_from(&plan.allocator_metadata);
+        let mut allocator = Document::new(allocator);
+        allocator.edit("check instance generated ID headroom", |probe| {
+            for _ in 0..plan.world_brushes + 2 * plan.detail_brushes {
+                probe.new_object_id()?;
+            }
+            Ok(())
+        })?;
+    }
+    for id in &plan.selected {
+        tx.remove(*id)?;
+    }
+    metadata::install(tx, &plan.child)?;
+    let retained_side_max = u64::from(tx.vmf().side_ids().max().unwrap_or(0));
+    if retained_side_max + plan.sides as u64 > u64::from(u32::MAX) {
+        return Err(EditError::Invalid(
+            "Instance generated side IDs are exhausted".into(),
+        ));
+    }
+    let ObjectId::Entity(id) = tx.add_entity(helper)? else {
+        return Err(EditError::Invalid(
+            "Extracted helper selection is unavailable".into(),
+        ));
+    };
+    if let Some(ordering) = &plan.ordering {
+        ordering.install(tx, id)?;
+    }
+    Ok(ObjectId::Entity(id))
 }
 
 impl Session {
@@ -412,6 +531,7 @@ impl Session {
             revision: self.document.revision(),
             definitions: self.definitions_serial,
             saved: self.history_save_serial,
+            brush_texture_shadows: self.compile_options().brush_texture_shadows,
             selection: self.selection.clone(),
             path: self.path.clone(),
         };
@@ -440,6 +560,7 @@ impl Session {
         Ok(Request {
             identity,
             worker,
+            game: self.game.clone(),
             cleanup: self.instance_extraction.cleanup.clone(),
             token,
             key,
@@ -468,21 +589,17 @@ impl Session {
             .or_else(|| self.extraction_form(form.owner, form.token).err())
             .or_else(|| form.error.clone())
             .or_else(|| {
-                form.ready.as_ref().and_then(|ready| {
-                    ready
-                        .identity
-                        .verify_metadata()
-                        .err()
-                        .map(|error| error.to_string())
-                })
+                form.ready
+                    .as_ref()
+                    .and_then(|ready| ready.verify_metadata().err())
             });
         let ready = form.ready.as_ref();
         json!({"cleanup_error":cleanup,"worker_active":self.instance_extraction.worker.busy(),"token":form.token,"owner":form.owner.label(),"status":if error.is_some(){"blocked"}else{form.status},"error":error,
             "selected":form.key.selection.iter().copied().map(crate::identity::id_string).collect::<Vec<_>>(),"file":form.destination.relative(),"source":form.key.path.as_ref().map(|path|path.display().to_string()),"pivot":form.pivot.to_array(),"pivot_mode":form.pivot_mode,
             "ready":form.status=="ready"&&error.is_none(),"world_brushes":ready.map(|ready|ready.plan.world_brushes),"detail_brushes":ready.map(|ready|ready.plan.detail_brushes),
-            "objects":ready.map(|ready|ready.plan.selected.len()),"sides":ready.map(|ready|ready.plan.sides),"bytes":ready.map(|ready|ready.bytes),"sha256":ready.map(|ready|ready.sha256.as_str()),
+            "objects":ready.map(|ready|ready.plan.selected.len()),"references":ready.map(|ready|ready.plan.references),"sides":ready.map(|ready|ready.plan.sides),"bytes":ready.map(|ready|ready.bytes),"sha256":ready.map(|ready|ready.sha256.as_str()),
             "contents_validation":if ready.is_some(){"passed"}else if form.status=="preparing"{"pending"}else{"unavailable"},
-            "validation":"Preparation checks serialized child parsing and compiler expansion with exact original world-space geometry/axes/scales/metadata and bit-identical native texture/lightmap projections. Unrelated parent content is not certified.",
+            "validation":"Preparation checks serialized child parsing and compiler expansion. For existing references it also checks that the parent retains compiler object order, names, bindings and poses.",
             "undo_policy":"Undo restores parent objects; the exported child remains on disk. Redo changes only the parent.",
             "limits":{"objects":MAX_OBJECTS,"brushes":MAX_BRUSHES,"sides":MAX_SIDES,"file_bytes":instances::MAX_FILE_BYTES,"retained_plan_bytes":MAX_PLAN_BYTES,"platform":"linux_dirfd","pivot":"world_origin_selection_centre_or_custom","pivot_changes":"cancel_and_prepare_again","roundtrip":"exact_geometry_and_native_uv_or_rejected"}})
     }
@@ -567,6 +684,7 @@ impl Session {
         form.status = "publishing";
         Ok(Request {
             worker,
+            game: self.game.clone(),
             cleanup: self.instance_extraction.cleanup.clone(),
             identity: form.identity.clone(),
             token,
@@ -599,7 +717,10 @@ impl Session {
                     Err("Instance extraction result is stale or cancelled".into())
                 }
             });
-        let result = admission.and(completed.result);
+        let result = admission.and(completed.result).and_then(|ready| {
+            ready.verify_metadata()?;
+            Ok(ready)
+        });
         let ready = match result {
             Ok(ready) => ready,
             Err(error) => {
@@ -616,16 +737,8 @@ impl Session {
             return Ok(self.get_instance_extraction());
         }
         let destination = form.destination.clone();
-        let Ready {
-            plan,
-            stage,
-            identity,
-            source,
-            bytes,
-            sha256,
-        } = ready;
         let path = destination.relative().to_owned();
-        let removed = plan.selected.clone();
+        let removed = ready.plan.selected.clone();
         let before = self.document.revision();
         let discarded = self
             .document
@@ -633,55 +746,33 @@ impl Session {
             .iter()
             .map(|step| step.id())
             .collect::<Vec<_>>();
+        let Ready {
+            plan,
+            stage,
+            dependencies,
+            asset_sources,
+            bytes,
+            sha256,
+        } = ready;
         let mut stage = Some(stage);
         let result = self.document.edit_with_finalizer(
             "extract selection to instance",
             |tx| {
-                let mut helper = plan.helper;
-                helper.id = tx.new_object_id()?;
-                let mut allocator = Document::empty().into_vmf();
-                allocator.world.id = helper.id;
-                allocator.extra = plan.allocator_metadata;
-                let mut allocator = Document::new(allocator);
-                allocator.edit("check instance generated ID headroom", |probe| {
-                    for _ in 0..plan.world_brushes + 2 * plan.detail_brushes {
-                        probe.new_object_id()?;
-                    }
-                    Ok(())
-                })?;
-                for id in &plan.selected {
-                    tx.remove(*id)?;
-                }
-                let retained_side_max = u64::from(tx.vmf().side_ids().max().unwrap_or(0));
-                if retained_side_max + plan.sides as u64 > u64::from(u32::MAX) {
-                    return Err(EditError::Invalid(
-                        "Instance generated side IDs are exhausted".into(),
-                    ));
-                }
-                let id = tx.add_entity(helper)?;
-                if !matches!(id, ObjectId::Entity(_))
-                    || !tx
-                        .vmf()
-                        .entities
-                        .iter()
-                        .any(|entity| ObjectId::Entity(entity.id) == id)
-                {
-                    return Err(EditError::Invalid(
-                        "Extracted helper selection is unavailable".into(),
-                    ));
-                }
+                let id = install_parent(tx, &plan, &path)?;
                 Ok((id, BTreeSet::from([id])))
             },
             |_| {
                 destination
                     .verify_metadata()
                     .map_err(|error| EditError::Invalid(error.to_string()))?;
-                source
+                dependencies
                     .verify_metadata()
                     .map_err(|error| EditError::Invalid(error.to_string()))?;
-                identity
-                    .verify_metadata()
-                    .map_err(|error| EditError::Invalid(error.to_string()))?;
+                for sources in &asset_sources {
+                    sources
+                        .verify_metadata()
+                        .map_err(|error| EditError::Invalid(error.to_string()))?;
+                }
                 stage.take().unwrap().publish(destination.path())?;
                 Ok(())
             },
@@ -708,7 +799,7 @@ impl Session {
         }
         self.instance_extraction.form = None;
         self.instance_extraction.completed = Some((completed.token, actor));
-        self.instance_extraction.last = json!({"id":crate::identity::id_string(id),"file":path,"bytes":bytes,"sha256":sha256,"removed":removed.into_iter().map(crate::identity::id_string).collect::<Vec<_>>(),"world_brushes":plan.world_brushes,"detail_brushes":plan.detail_brushes,"sides":plan.sides,"pivot":plan.pivot.to_array(),"pivot_mode":plan.pivot_mode,"published":true,"undo_retains_child":true});
+        self.instance_extraction.last = json!({"id":crate::identity::id_string(id),"file":path,"bytes":bytes,"sha256":sha256,"removed":removed.into_iter().map(crate::identity::id_string).collect::<Vec<_>>(),"world_brushes":plan.world_brushes,"detail_brushes":plan.detail_brushes,"references":plan.references,"sides":plan.sides,"pivot":plan.pivot.to_array(),"pivot_mode":plan.pivot_mode,"published":true,"undo_retains_child":true});
         Ok(self.get_instance_extraction())
     }
 }

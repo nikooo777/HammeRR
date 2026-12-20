@@ -117,7 +117,7 @@ asymmetric origin volumes. Compilation checks the retained volume and uses that
 saved pivot in the model's native coordinate frame. Editing the volume or
 `origin` property starts a new authored pivot; body and display edits retain it.
 
-Unsupported child entities, hidden child content, groups/layers, saved
+Unsupported child entities, hidden child content, groups, layers, design notes, saved
 atlas regions, nondefault child world settings and custom metadata require
 separate preservation rules and refuse the whole batch. Reference group/layer
 membership, attached notes and incoming bindings also refuse. The preview

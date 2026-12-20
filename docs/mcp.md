@@ -1595,6 +1595,31 @@ Repeated and nested props retain their selected skins and outer-reference select
 Use `reload_model_assets` or `reload_material_assets` after changing those files.
 See [instance contents](instance-contents.md) for limits.
 
+## Edit a shared child
+
+1. Call `set_instance_contents` with `action: "refresh"`. Use an exact
+   `path` from `stats.dependencies` as `file`.
+2. Call `edit_instance_source` with `action: "objects"`, the current `token`
+   and `file`. Use `offset` for the next page of 64 eligible objects.
+3. Use `action: "preview"` with the same `token`, `file`, 1–64 child `ids`
+   and a `change` from the table. For `background: true`, poll
+   `inspect_instance_contents` until `loading` is false.
+4. Check `child_preview` and `child_preview_current`. Render the parent with
+   `instance_contents: true` to view all placements.
+5. Use `action: "save"` or `"discard"` with the **new** preview token.
+   Refresh the references after either action.
+
+| Change | Child-local inputs |
+| --- | --- |
+| Move | `{"kind":"move","delta":[16,0,0]}` |
+| Rotate | `{"kind":"rotate","degrees":[0,0,90],"pivot":[0,0,0]}` |
+| Scale brushes | `{"kind":"scale","factors":[1,1,2],"pivot":[0,0,0]}` |
+| One nested reference | `{"kind":"prefix","name":"West"}`, `{"kind":"postfix","name":"West"}` or `{"kind":"no_fixup"}` |
+
+> [!WARNING]
+> Save replaces the shared child for all maps. Parent Undo cannot restore it.
+> Discard a stale preview before you refresh.
+
 ## Extract an assembly
 
 Call `set_instance_extraction` with `action:"prepare"`, a new relative VMF
@@ -1603,7 +1628,10 @@ Call `set_instance_extraction` with `action:"prepare"`, a new relative VMF
 `{"kind":"custom","position":[12.375,-6.625,2.125]}`.
 Read the frozen point with `get_instance_extraction`. Use the owned `token`
 with `action:"extract"`, or cancel and prepare again to change it.
-Geometry and native texture/lightmap projections must remain unchanged.
+Select visible world brushes, complete detail owners or references.
+Include entire group and layer trees. Their object notes move with them.
+The new reference uses no name fixup. Geometry, scoped names, compiler
+order and native texture and lightmap projections must match.
 See [Extract an assembly](instance-extraction.md) for bounds and file rules.
 
 ## Collapse references
@@ -3490,7 +3518,7 @@ These groups locate the available operations.
 | [Grid defaults](basics.md) | `get_grid_defaults`, `set_grid_defaults` |
 | [Groups and layers](groups.md) | `add_object_group_selection`, `apply_layer_edit`, `apply_object_group_edit`, `begin_layer_edit`, `begin_object_group_edit`, `cancel_layer_edit`, `cancel_object_group_edit`, `get_layers`, `get_object_groups`, `select_layer_members`, `select_object_group`, `select_object_group_member`, `set_group_selection_bypass`, `set_layer_visibility`, `update_layer_edit`, `update_object_group_edit` |
 | [History](history.md) | `get_history`, `navigate_history` |
-| [Instance contents](instance-contents.md) | `inspect_instance_contents`, `set_instance_contents` |
+| [Instance contents](instance-contents.md) | `inspect_instance_contents`, `set_instance_contents`, `edit_instance_source` |
 | [Instance extraction](instance-extraction.md) | `get_instance_extraction`, `set_instance_extraction` |
 | [Instance authoring](instance-authoring.md) | `get_instance_reference`, `set_instance_reference` |
 | [Collapse references](instances.md#collapse-references-into-editable-geometry) | `get_instance_collapse`, `set_instance_collapse` |

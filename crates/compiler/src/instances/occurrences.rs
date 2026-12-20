@@ -76,12 +76,15 @@ pub(crate) struct OccurrenceBudget {
 impl OccurrenceBudget {
     fn charge(&mut self, additional: usize, control: &Control) -> Result<(), String> {
         control.checkpoint()?;
-        self.bytes = self
-            .bytes
+        self.bytes = self.with_additional_bytes(additional)?;
+        Ok(())
+    }
+
+    pub(super) fn with_additional_bytes(&self, additional: usize) -> Result<usize, String> {
+        self.bytes
             .checked_add(additional)
             .filter(|&bytes| bytes <= MAX_OCCURRENCE_BYTES)
-            .ok_or("Instance occurrence metadata exceeds its shared storage budget")?;
-        Ok(())
+            .ok_or_else(|| "Instance occurrence metadata exceeds its shared storage budget".into())
     }
 
     pub(super) fn enter(

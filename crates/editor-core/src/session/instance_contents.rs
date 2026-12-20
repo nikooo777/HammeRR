@@ -18,7 +18,9 @@ use source_formats::vmf::{Vmf, parse_vec3};
 use super::worker::{Slot, Ticket};
 use super::{Actor, Session};
 
+mod edit;
 mod models;
+pub use edit::ChildChange;
 mod terrain;
 
 pub const BRUSH_MODEL_PREVIEW_REASON: &str = "Child brush models have no reference geometry or icons; model bounds, picking and framing are unavailable. Refresh checks source geometry and properties, not material or native compilation validity. Refresh leaves effective pivots, model-local bounds and consumed origin-volume counts unknown until material-aware Compile.";
@@ -67,6 +69,7 @@ impl Key {
 
 struct Pending {
     token: u64,
+    edit_owner: Option<Actor>,
     identity: Arc<()>,
     control: compiler::Control,
     key: Key,
@@ -79,6 +82,7 @@ pub(super) struct State {
     render_serial: u64,
     pending: Option<Pending>,
     ready: Option<Arc<Ready>>,
+    preview: Option<Arc<edit::Preview>>,
     status: &'static str,
     error: Option<String>,
     rendered_report: Value,
@@ -93,6 +97,7 @@ pub struct Request {
     key: Key,
     vmf: Option<Vmf>,
     location: Option<SourceLocation>,
+    edit: Option<edit::Proposal>,
     worker: Ticket,
 }
 
@@ -165,6 +170,7 @@ struct Ready {
     owners: Vec<Owner>,
     brushes: Vec<BrushRecord>,
     dependencies: Option<DependencyGuard>,
+    edit: Option<edit::Preview>,
     stats: InstanceStats,
     brush_model_preparation: BrushModelPreparation,
     diagnostics: Vec<Value>,
@@ -288,6 +294,7 @@ impl Request {
                 owners: Vec::new(),
                 brushes: Vec::new(),
                 dependencies: None,
+                edit: None,
                 stats: InstanceStats::default(),
                 brush_model_preparation: BrushModelPreparation::Absent,
                 diagnostics: Vec::new(),
@@ -298,15 +305,28 @@ impl Request {
                 control: self.control.clone(),
             });
         };
-        let source = self
-            .location
-            .clone()
-            .map(|location| location.hydrate(&self.control))
-            .transpose()
-            .map_err(|error| bounded(&error.to_string()))?;
         let mut report = compiler::Report::default();
-        let prepared = instances::resolve(vmf, source.as_ref(), &self.control, &mut report)
-            .map_err(|error| bounded(&error.message))?;
+        let (prepared, edit) = if let Some(proposal) = &self.edit {
+            let edit = proposal.prepare(&self.control)?;
+            let prepared = proposal.guard.preview_child(
+                vmf,
+                &edit.file,
+                &edit.text,
+                &self.control,
+                &mut report,
+            )?;
+            (prepared, Some(edit))
+        } else {
+            let source = self
+                .location
+                .clone()
+                .map(|location| location.hydrate(&self.control))
+                .transpose()
+                .map_err(|error| bounded(&error.to_string()))?;
+            let prepared = instances::resolve(vmf, source.as_ref(), &self.control, &mut report)
+                .map_err(|error| bounded(&error.message))?;
+            (prepared, None)
+        };
         let (props, prop_bytes) = models::sources(&prepared, &self.control)?;
         let mut owners = vmf
             .entities
@@ -682,6 +702,7 @@ impl Request {
             owners.capacity(),
         )
         .and_then(|bytes| bytes.checked_add(prop_bytes))
+        .and_then(|bytes| bytes.checked_add(edit.as_ref().map_or(0, |edit| edit.text.len())))
         .and_then(|bytes| bytes.checked_add(terrain_normals_bytes))
         .ok_or("Instance CPU size overflow")?;
         if cpu_bytes > references::MAX_CPU_BYTES {
@@ -697,6 +718,7 @@ impl Request {
             owners,
             brushes: records,
             dependencies,
+            edit,
             stats: prepared.stats().cloned().unwrap_or_default(),
             brush_model_preparation: prepared.brush_model_preparation(),
             diagnostics,
@@ -737,11 +759,22 @@ impl Session {
     }
 
     pub fn begin_instance_contents_refresh(&mut self, actor: Actor) -> Result<Request, String> {
+        self.begin_contents(actor, None)
+    }
+
+    fn begin_contents(
+        &mut self,
+        actor: Actor,
+        edit: Option<edit::Proposal>,
+    ) -> Result<Request, String> {
         if self.closing {
             return Err("The editor is closing".into());
         }
         if self.instance_contents.worker.busy() {
             return Err("Wait for the active instance contents worker to finish".into());
+        }
+        if self.instance_contents.preview.is_some() {
+            return Err("Save or discard the child preview before refreshing".into());
         }
         self.instance_contents.pending = None;
         self.instance_contents.serial = self.instance_contents.serial.wrapping_add(1);
@@ -816,6 +849,7 @@ impl Session {
         let identity = Arc::new(());
         self.instance_contents.pending = Some(Pending {
             token,
+            edit_owner: edit.as_ref().map(|proposal| proposal.actor),
             identity: identity.clone(),
             control: control.clone(),
             key: key.clone(),
@@ -829,6 +863,7 @@ impl Session {
             key,
             vmf: has_instances.then(|| self.document.vmf().clone()),
             location,
+            edit,
             worker,
         })
     }
@@ -848,7 +883,11 @@ impl Session {
         {
             return Err("Instance contents result belongs to an expired request".into());
         }
-        self.instance_contents.pending = None;
+        let editing = self
+            .instance_contents
+            .pending
+            .take()
+            .is_some_and(|pending| pending.edit_owner.is_some());
         if self.instance_contents.serial != result.token
             || !result.key.current(self)
             || self.closing
@@ -874,7 +913,8 @@ impl Session {
             })
         };
         match prepared {
-            Ok(ready) => {
+            Ok(mut ready) => {
+                self.instance_contents.preview = ready.edit.take().map(Arc::new);
                 self.instance_contents.status = if ready.owners.is_empty() {
                     "empty"
                 } else {
@@ -897,6 +937,9 @@ impl Session {
             actor,
             format!("instance contents {}", self.instance_contents.status),
         );
+        if editing && let Some(error) = &self.instance_contents.error {
+            return Err(error.clone());
+        }
         self.inspect_instance_contents(0, MAX_ROWS)
     }
 
@@ -970,6 +1013,9 @@ impl Session {
             .as_ref()
             .filter(|pending| pending.token == token)
             .ok_or("Instance contents request token is expired")?;
+        if let Some(owner) = pending.edit_owner {
+            edit::authorize(owner, actor)?;
+        }
         pending.control.cancel()?;
         self.instance_contents.status = "cancelled";
         self.invalidate_instance_contents_render();
@@ -1013,21 +1059,23 @@ impl Session {
         if self.instance_contents.worker.busy() {
             return Err("Cancel and wait for the instance contents worker before Clear".into());
         }
-        self.instance_contents.pending = None;
-        self.instance_contents.serial = self.instance_contents.serial.wrapping_add(1);
-        self.instance_contents.ready = None;
-        self.invalidate_instance_model_preview();
-        self.instance_contents.status = "not_loaded";
-        self.instance_contents.error = None;
-        self.invalidate_instance_contents_render();
+        if let Some(edit) = &self.instance_contents.preview {
+            edit::authorize(edit.actor, actor)?;
+        }
+        self.reset_instance_contents();
         self.log(actor, "cleared instance contents");
         self.inspect_instance_contents(0, MAX_ROWS)
     }
 
     pub(super) fn reset_instance_contents(&mut self) {
+        self.instance_contents.preview = None;
+        self.invalidate_instance_contents();
+    }
+
+    pub(super) fn invalidate_instance_contents(&mut self) {
         self.invalidate_instance_model_preview();
         self.invalidate_instance_contents_render();
-        if let Some(pending) = &self.instance_contents.pending {
+        if let Some(pending) = self.instance_contents.pending.take() {
             let _ = pending.control.cancel();
         }
         self.instance_contents.serial = self.instance_contents.serial.wrapping_add(1);
@@ -1232,6 +1280,8 @@ impl Session {
         });
         let mut report = json!({
             "token":self.instance_contents.serial,"status":status,"state":stored,"summary":summary,
+            "child_preview":self.instance_contents.preview.as_deref().map(edit::Preview::report),
+            "child_preview_current":self.instance_contents.preview.is_some() && ready.is_some(),
             "requested":enabled,"displayed":displayed,"available":available,
             "loading":self.instance_contents.pending.is_some(),
             "worker_active":self.instance_contents.worker.busy(),
@@ -1607,6 +1657,11 @@ impl Session {
 }
 
 impl State {
+    pub(super) fn close_draft(&self) -> Option<Value> {
+        let edit = self.preview.as_ref()?;
+        Some(json!({"token": self.serial, "preview":edit.report()}))
+    }
+
     pub(super) fn close_work(&self) -> serde_json::Value {
         serde_json::json!({
             "sequence": self.serial,

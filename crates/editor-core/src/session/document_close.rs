@@ -110,6 +110,7 @@ impl Session {
             ("cubemap_bindings", self.cubemap_bindings.close_draft()),
             ("model_choice", self.model_browser.close_draft()),
             ("instance_reference", self.instance_reference.close_draft()),
+            ("instance_source", self.instance_contents.close_draft()),
             (
                 "instance_collapse",
                 self.geometry.instance_collapse.close_draft(),

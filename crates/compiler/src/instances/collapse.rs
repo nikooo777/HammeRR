@@ -169,6 +169,15 @@ impl PreparedInstances<'_> {
         game: &source_formats::gamefs::GameFs,
         control: &Control,
     ) -> Result<Option<crate::asset_sources::AssetSourceGuard>, String> {
+        self.validate_instance_static_prop_poses(game, None, control)
+    }
+
+    pub fn validate_instance_static_prop_poses(
+        &self,
+        game: &source_formats::gamefs::GameFs,
+        root: Option<u32>,
+        control: &Control,
+    ) -> Result<Option<crate::asset_sources::AssetSourceGuard>, String> {
         control.checkpoint()?;
         if self.static_prop_poses.is_empty() {
             return Ok(None);
@@ -180,6 +189,9 @@ impl PreparedInstances<'_> {
             let Some(poses) = self.static_prop_poses(entity.id) else {
                 continue;
             };
+            if root.is_some_and(|root| self.root_entity(entity.id) != Some(root)) {
+                continue;
+            }
             let path = crate::static_props::model_path(entity)?;
             let result: Result<(), String> = (|| {
                 let header = if let Some(header) = models.get(&path) {
@@ -202,6 +214,9 @@ impl PreparedInstances<'_> {
             })();
             result.map_err(|error| format!("Static child prop {} ({path}): {error}", entity.id))?;
         }
+        if models.is_empty() {
+            return Ok(None);
+        }
         sources
             .source_guard(game, control)
             .map(Some)
@@ -210,6 +225,9 @@ impl PreparedInstances<'_> {
 }
 
 pub(super) fn child(child: &Vmf) -> Result<(), String> {
+    if map_core::context::has_storage(child) {
+        return Err("Collapse cannot preserve child design notes".into());
+    }
     if !child.world.groups.is_empty()
         || child
             .visgroups

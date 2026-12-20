@@ -37,7 +37,7 @@ fn invalid(message: impl Into<String>) -> EditError {
     EditError::Invalid(message.into())
 }
 
-pub(crate) fn parent(editor: Option<&Properties>) -> Result<Option<u32>, EditError> {
+pub fn parent(editor: Option<&Properties>) -> Result<Option<u32>, EditError> {
     let Some(editor) = editor else {
         return Ok(None);
     };
@@ -55,6 +55,20 @@ pub(crate) fn parent(editor: Option<&Properties>) -> Result<Option<u32>, EditErr
                 .map_err(|_| invalid("Invalid editor.groupid value"))
         })
         .transpose()
+}
+
+pub fn remove_detached(tx: &mut Transaction, ids: &BTreeSet<u32>) -> Result<(), EditError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    tx.groups_mut().retain(|group| !ids.contains(&group.id));
+    let graph = Graph::read(tx.document())?;
+    for solid in tx.vmf().entities.iter().flat_map(|entity| &entity.solids) {
+        if let Some(group) = parent(solid.editor.as_ref())? {
+            graph.require(group)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn name(group: &Group) -> &str {

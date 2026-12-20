@@ -34,7 +34,7 @@ impl Session {
         self.surface_sample = None;
         self.reload_sound_assets();
         self.reload_particle_assets();
-        self.reset_instance_contents();
+        self.invalidate_instance_contents();
         self.reset_compiled_details();
         self.reset_baked_surfaces();
         self.reset_sky3d_preview();

@@ -4,8 +4,8 @@ use source_formats::vmf::unique_property;
 
 use super::bake::{Allocation, Budget};
 use super::{
-    PointLight, ReceiverAngularMode, checked_intensity, hdr_color, hdr_scale, number,
-    unresolved_value,
+    PROPERTY_BATCH, ReceiverAngularMode, checked_intensity, hdr_color, hdr_scale, ldr_intensity,
+    light_intensity, number, unresolved_value,
 };
 use crate::map::MapEntity;
 
@@ -95,11 +95,12 @@ pub(super) fn ambient_directions(quality: crate::SkyQuality) -> Vec<DVec3> {
         .collect()
 }
 
-fn sun_source(
-    entity: &MapEntity,
-    kind: LightingKind,
-    defer_parameters: bool,
-) -> Result<(MapEntity, Option<PointLight>, Option<f64>), String> {
+fn sun_source(entity: &MapEntity, defer_parameters: bool) -> Result<(DVec3, Option<f64>), String> {
+    if entity.properties.len() > PROPERTY_BATCH {
+        return Err(format!(
+            "Sun and sky lighting supports up to {PROPERTY_BATCH} properties per light_environment"
+        ));
+    }
     if number(entity, "style")? != 0.0
         || unique_property(&entity.properties, "targetname")?.is_some_and(|name| !name.is_empty())
         || unique_property(&entity.properties, "pattern")?
@@ -128,25 +129,17 @@ fn sun_source(
     let authored_origin = unique_property(&entity.properties, "origin")?
         .map(|raw| {
             source_formats::vmf::parse_vec3(raw)
-                .filter(|origin| {
-                    origin.is_finite()
-                        && origin.abs().max_element() <= crate::map::MAX_COMPILE_COORD
-                })
+                .filter(|origin| crate::map::within_compile_bounds(*origin))
                 .ok_or(
                     "Sun origin must contain three finite coordinates inside Source compile bounds",
                 )
         })
         .transpose()?;
     let origin = entity.origin.or(authored_origin).unwrap_or(DVec3::ZERO);
-    let mut source = entity.clone();
-    source.origin = Some(origin);
-    source.properties.retain(|(key, _)| {
-        !["_constant_attn", "_linear_attn", "_quadratic_attn"]
-            .into_iter()
-            .any(|field| key.eq_ignore_ascii_case(field))
-    });
-    let point = PointLight::parse(&source, -1, kind, defer_parameters)?;
-    Ok((source, point, spread))
+    if !crate::map::within_compile_bounds(origin) {
+        return Err("Sun origin must be finite and inside Source compile bounds".into());
+    }
+    Ok((origin, spread))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -182,22 +175,16 @@ impl SkyLight {
         kind: LightingKind,
         defer_parameters: bool,
     ) -> Result<Option<Self>, String> {
-        let (source, point, spread) = sun_source(entity, kind, defer_parameters)?;
-        let origin = source.origin.ok_or("Sun needs an origin")?;
+        let (origin, spread) = sun_source(entity, defer_parameters)?;
+        let intensity = light_intensity(entity, kind, defer_parameters, Some(1.0))?;
         let ambient = match kind {
             LightingKind::Ldr => {
                 if let Some(ambient) = unique_property(&entity.properties, "_ambient")?
                     .filter(|value| !value.trim().is_empty())
                 {
-                    let mut source = source.clone();
-                    source
-                        .properties
-                        .retain(|(key, _)| !key.eq_ignore_ascii_case("_light"));
-                    source.properties.push(("_light".into(), ambient.into()));
-                    PointLight::parse(&source, -1, kind, defer_parameters)?
-                        .map(|point| point.intensity)
+                    ldr_intensity(Some(ambient), defer_parameters, Some(1.0))?
                 } else {
-                    point.as_ref().map(|point| point.intensity * 0.5)
+                    intensity.map(|value| value * 0.5)
                 }
             }
             LightingKind::Hdr => {
@@ -215,7 +202,7 @@ impl SkyLight {
                         };
                         color
                             .map(|color| color.intensity(1.0))
-                            .or_else(|| point.as_ref().map(|point| point.intensity * 0.5))
+                            .or_else(|| intensity.map(|value| value * 0.5))
                     }
                 };
                 ambient
@@ -226,13 +213,13 @@ impl SkyLight {
             }
         };
         let direction = map_core::light::aimed_direction(&entity.properties, targets, origin)?;
-        let (Some(point), Some(ambient), Some(spread)) = (point, ambient, spread) else {
+        let (Some(intensity), Some(ambient), Some(spread)) = (intensity, ambient, spread) else {
             return Ok(None);
         };
         Ok(Some(Self {
             source_id: entity.id,
             direction,
-            intensity: point.intensity,
+            intensity,
             ambient,
             origin,
             spread: spread.to_radians().sin(),
@@ -244,14 +231,14 @@ impl SkyLight {
         targets: &map_core::light::Targets<'_>,
         kind: LightingKind,
     ) -> Result<Self, String> {
-        let (_, point, spread) = sun_source(entity, kind, false)?;
-        let point = point.ok_or("Sun has an unresolved light-value parameter")?;
+        let (origin, spread) = sun_source(entity, false)?;
+        let intensity = light_intensity(entity, kind, false, Some(1.0))?
+            .ok_or("Sun has an unresolved light-value parameter")?;
         let spread = spread.ok_or("Sun has an unresolved light-value parameter")?;
-        let origin = point.origin;
         Ok(Self {
             source_id: entity.id,
             direction: map_core::light::aimed_direction(&entity.properties, targets, origin)?,
-            intensity: point.intensity,
+            intensity,
             ambient: DVec3::ZERO,
             origin,
             spread: spread.to_radians().sin(),

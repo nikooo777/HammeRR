@@ -148,10 +148,15 @@ pub struct Vmf {
 }
 
 impl Vmf {
-    pub fn parse(src: &str) -> Result<Self, Error> {
-        if src.len() > portable::MAX_VMF_BYTES {
+    pub fn check_size(bytes: u64) -> Result<(), Error> {
+        if bytes > portable::MAX_VMF_BYTES as u64 {
             return Err(invalid("(root)", "VMF exceeds 160 MiB"));
         }
+        Ok(())
+    }
+
+    pub fn parse(src: &str) -> Result<Self, Error> {
+        Self::check_size(src.len() as u64)?;
         Self::from_nodes(&keyvalues::parse(src)?)
     }
 
@@ -325,7 +330,7 @@ fn all_blocks_named(children: &[Node], key: &str) -> bool {
 fn id_label(children: &[Node]) -> &str {
     children
         .iter()
-        .find(|n| n.key == "id")
+        .find(|n| n.key.eq_ignore_ascii_case("id"))
         .and_then(Node::as_str)
         .unwrap_or("?")
 }
@@ -345,6 +350,27 @@ fn parse_from_str<T: std::str::FromStr>(value: &str, path: &str, key: &str) -> R
 
 fn required<T>(value: Option<T>, path: &str, key: &str) -> Result<T, Error> {
     value.ok_or_else(|| invalid(path, format!("missing '{key}'")))
+}
+
+fn parse_once<T>(
+    slot: &mut Option<T>,
+    path: &str,
+    node: &Node,
+    parse: impl FnOnce() -> Result<T, Error>,
+) -> Result<(), Error> {
+    if slot.is_some() {
+        return Err(invalid(path, format!("duplicate '{}'", node.key)));
+    }
+    *slot = Some(parse()?);
+    Ok(())
+}
+
+pub fn field_key(node: &Node) -> std::borrow::Cow<'_, str> {
+    if node.key.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        node.key.to_ascii_lowercase().into()
+    } else {
+        node.key.as_str().into()
+    }
 }
 
 /// Pushes `solid` blocks, wrapping hidden ones in `hidden { }` like Hammer.
@@ -633,14 +659,15 @@ impl Entity {
                     properties.0.push((node.key.clone(), v.clone()));
                     layout.push(Slot::Property);
                 }
-                (Value::Block(c), "connections") if connections.is_none() => {
-                    let list = Properties::parse(c, &format!("{path}/connections"))?;
-                    connections = Some(
-                        list.0
+                (Value::Block(c), key) if key.eq_ignore_ascii_case("connections") => {
+                    parse_once(&mut connections, &path, node, || {
+                        let list = Properties::parse(c, &format!("{path}/connections"))?;
+                        Ok(list
+                            .0
                             .into_iter()
                             .map(|(output, value)| Connection { output, value })
-                            .collect(),
-                    );
+                            .collect())
+                    })?;
                     layout.push(Slot::Connections);
                 }
                 (Value::Block(c), "solid") => {
@@ -818,35 +845,47 @@ impl Side {
         let mut material = None;
         let mut u_axis = None;
         let mut v_axis = None;
-        let mut rotation = 0.0;
-        let mut lightmap_scale = 16;
+        let mut rotation = None;
+        let mut lightmap_scale = None;
         let mut smoothing_groups = None;
         let mut displacement = None;
         let mut extra_properties = Properties::default();
         let mut extra = Vec::new();
         for node in children {
-            match (&node.value, node.key.as_str()) {
-                (Value::String(v), "id") => id = Some(parse_from_str(v, &path, "id")?),
-                (Value::String(v), "plane") => {
-                    plane = Some(parse_with(v, &path, "plane", Plane::parse)?)
+            match (&node.value, field_key(node).as_ref()) {
+                (Value::String(v), "id") => {
+                    parse_once(&mut id, &path, node, || parse_from_str(v, &path, "id"))?
                 }
-                (Value::String(v), "material") => material = Some(v.clone()),
-                (Value::String(v), "uaxis") => {
-                    u_axis = Some(parse_with(v, &path, "uaxis", UvAxis::parse)?)
+                (Value::String(v), "plane") => parse_once(&mut plane, &path, node, || {
+                    parse_with(v, &path, "plane", Plane::parse)
+                })?,
+                (Value::String(v), "material") => {
+                    parse_once(&mut material, &path, node, || Ok(v.clone()))?
                 }
-                (Value::String(v), "vaxis") => {
-                    v_axis = Some(parse_with(v, &path, "vaxis", UvAxis::parse)?)
-                }
-                (Value::String(v), "rotation") => rotation = parse_from_str(v, &path, "rotation")?,
+                (Value::String(v), "uaxis") => parse_once(&mut u_axis, &path, node, || {
+                    parse_with(v, &path, "uaxis", UvAxis::parse)
+                })?,
+                (Value::String(v), "vaxis") => parse_once(&mut v_axis, &path, node, || {
+                    parse_with(v, &path, "vaxis", UvAxis::parse)
+                })?,
+                (Value::String(v), "rotation") => parse_once(&mut rotation, &path, node, || {
+                    parse_from_str(v, &path, "rotation")
+                })?,
                 (Value::String(v), "lightmapscale") => {
-                    lightmap_scale = parse_from_str(v, &path, "lightmapscale")?;
+                    parse_once(&mut lightmap_scale, &path, node, || {
+                        parse_from_str(v, &path, "lightmapscale")
+                    })?
                 }
                 (Value::String(v), "smoothing_groups") => {
-                    smoothing_groups = Some(parse_from_str(v, &path, "smoothing_groups")?);
+                    parse_once(&mut smoothing_groups, &path, node, || {
+                        parse_from_str(v, &path, "smoothing_groups")
+                    })?
                 }
                 (Value::String(v), _) => extra_properties.0.push((node.key.clone(), v.clone())),
-                (Value::Block(c), "dispinfo") if displacement.is_none() => {
-                    displacement = Some(DispInfo::parse(c, &format!("{path}/dispinfo"))?);
+                (Value::Block(c), "dispinfo") => {
+                    parse_once(&mut displacement, &path, node, || {
+                        DispInfo::parse(c, &format!("{path}/dispinfo"))
+                    })?
                 }
                 (Value::Block(_), _) => extra.push(node.clone()),
             }
@@ -857,8 +896,8 @@ impl Side {
             material: required(material, &path, "material")?,
             u_axis: required(u_axis, &path, "uaxis")?,
             v_axis: required(v_axis, &path, "vaxis")?,
-            rotation,
-            lightmap_scale,
+            rotation: rotation.unwrap_or(0.0),
+            lightmap_scale: lightmap_scale.unwrap_or(16),
             smoothing_groups,
             displacement,
             extra_properties,
@@ -953,8 +992,8 @@ impl DispInfo {
         let mut power = None;
         let mut start_position = None;
         let mut flags = None;
-        let mut elevation = 0.0;
-        let mut subdivided = false;
+        let mut elevation = None;
+        let mut subdivided = None;
         let mut normals = None;
         let mut distances = None;
         let mut offsets = None;
@@ -967,52 +1006,66 @@ impl DispInfo {
         let floats = |s: &str| parse_numbers(s);
         for node in children {
             let block_path = || format!("{path}/{}", node.key);
-            match (&node.value, node.key.as_str()) {
-                (Value::String(v), "power") => power = Some(parse_from_str(v, path, "power")?),
+            match (&node.value, field_key(node).as_ref()) {
+                (Value::String(v), "power") => {
+                    parse_once(&mut power, path, node, || parse_from_str(v, path, "power"))?
+                }
                 (Value::String(v), "startposition") => {
-                    start_position = Some(parse_with(v, path, "startposition", parse_vec3)?);
+                    parse_once(&mut start_position, path, node, || {
+                        parse_with(v, path, "startposition", parse_vec3)
+                    })?
                 }
-                (Value::String(v), "flags") => flags = Some(parse_from_str(v, path, "flags")?),
-                (Value::String(v), "elevation") => {
-                    elevation = parse_from_str(v, path, "elevation")?
+                (Value::String(v), "flags") => {
+                    parse_once(&mut flags, path, node, || parse_from_str(v, path, "flags"))?
                 }
-                (Value::String(v), "subdiv") => {
-                    subdivided = parse_with(v, path, "subdiv", |s| match s {
+                (Value::String(v), "elevation") => parse_once(&mut elevation, path, node, || {
+                    parse_from_str(v, path, "elevation")
+                })?,
+                (Value::String(v), "subdiv") => parse_once(&mut subdivided, path, node, || {
+                    parse_with(v, path, "subdiv", |s| match s {
                         "0" => Some(false),
                         "1" => Some(true),
                         _ => None,
-                    })?;
-                }
+                    })
+                })?,
                 (Value::String(v), _) => extra_properties.0.push((node.key.clone(), v.clone())),
-                (Value::Block(c), "normals") => {
-                    normals = Some(parse_rows(c, &block_path(), parse_vec3_list)?)
-                }
-                (Value::Block(c), "distances") => {
-                    distances = Some(parse_rows(c, &block_path(), floats)?)
-                }
-                (Value::Block(c), "offsets") => {
-                    offsets = Some(parse_rows(c, &block_path(), parse_vec3_list)?)
-                }
+                (Value::Block(c), "normals") => parse_once(&mut normals, path, node, || {
+                    parse_rows(c, &block_path(), parse_vec3_list)
+                })?,
+                (Value::Block(c), "distances") => parse_once(&mut distances, path, node, || {
+                    parse_rows(c, &block_path(), floats)
+                })?,
+                (Value::Block(c), "offsets") => parse_once(&mut offsets, path, node, || {
+                    parse_rows(c, &block_path(), parse_vec3_list)
+                })?,
                 (Value::Block(c), "offset_normals") => {
-                    offset_normals = Some(parse_rows(c, &block_path(), parse_vec3_list)?);
+                    parse_once(&mut offset_normals, path, node, || {
+                        parse_rows(c, &block_path(), parse_vec3_list)
+                    })?
                 }
-                (Value::Block(c), "alphas") => alphas = Some(parse_rows(c, &block_path(), floats)?),
+                (Value::Block(c), "alphas") => parse_once(&mut alphas, path, node, || {
+                    parse_rows(c, &block_path(), floats)
+                })?,
                 (Value::Block(c), "triangle_tags") => {
-                    triangle_tags = Some(parse_rows(c, &block_path(), parse_int_list)?);
+                    parse_once(&mut triangle_tags, path, node, || {
+                        parse_rows(c, &block_path(), parse_int_list)
+                    })?
                 }
                 (Value::Block(c), "allowed_verts") => {
-                    let block_path = block_path();
-                    let [entry] = c.as_slice() else {
-                        return Err(invalid(&block_path, "expected exactly one entry"));
-                    };
-                    let values = entry
-                        .as_str()
-                        .and_then(parse_int_list)
-                        .filter(|v| entry.key.parse() == Ok(v.len()))
-                        .ok_or_else(|| {
-                            invalid(&block_path, format!("invalid entry '{}'", entry.key))
-                        })?;
-                    allowed_verts = Some(values);
+                    parse_once(&mut allowed_verts, path, node, || {
+                        let block_path = block_path();
+                        let [entry] = c.as_slice() else {
+                            return Err(invalid(&block_path, "expected exactly one entry"));
+                        };
+                        let values = entry
+                            .as_str()
+                            .and_then(parse_int_list)
+                            .filter(|v| entry.key.parse() == Ok(v.len()))
+                            .ok_or_else(|| {
+                                invalid(&block_path, format!("invalid entry '{}'", entry.key))
+                            })?;
+                        Ok(values)
+                    })?
                 }
                 (Value::Block(_), _) => extra.push(node.clone()),
             }
@@ -1021,8 +1074,8 @@ impl DispInfo {
             power: required(power, path, "power")?,
             start_position: required(start_position, path, "startposition")?,
             flags,
-            elevation,
-            subdivided,
+            elevation: elevation.unwrap_or(0.0),
+            subdivided: subdivided.unwrap_or(false),
             normals,
             distances,
             offsets,

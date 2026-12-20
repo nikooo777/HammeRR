@@ -6,9 +6,9 @@ use source_formats::vtf::{ImageFormat, Vtf};
 
 use super::raw::{self, Parameter};
 use super::{
-    MAX_ASSETS, MAX_DEPTH, MAX_EDGES, MAX_MATERIAL_BYTES, MAX_MATERIAL_READS,
-    MAX_MATERIAL_TOTAL_BYTES, MAX_SOURCE_BYTES, MAX_TEXTURE_AXIS, MAX_TEXTURE_BYTES,
-    is_water_shader, native_self_bottom,
+    DEFAULT_NORMAL_MAP, DependencyRole, MAX_ASSETS, MAX_DEPTH, MAX_EDGES, MAX_MATERIAL_BYTES,
+    MAX_MATERIAL_READS, MAX_MATERIAL_TOTAL_BYTES, MAX_SOURCE_BYTES, MAX_TEXTURE_AXIS,
+    MAX_TEXTURE_BYTES, is_water_shader, material_dependency, native_self_bottom,
 };
 use crate::Control;
 
@@ -343,7 +343,7 @@ where
         self.retain_declarations |= runtime;
         self.walking.insert(path.into());
         for (key, default) in [
-            ("$normalmap", Some("dev/water_normal")),
+            ("$normalmap", Some(DEFAULT_NORMAL_MAP)),
             ("$basetexture", None),
             ("$reflecttexture", Some("_rt_WaterReflection")),
             ("$refracttexture", Some("_rt_WaterRefraction")),
@@ -388,12 +388,6 @@ where
         runtime: bool,
     ) -> io::Result<()> {
         self.edge()?;
-        if key == "$reflecttexture" && reference.eq_ignore_ascii_case("_rt_WaterReflection")
-            || key == "$refracttexture" && reference.eq_ignore_ascii_case("_rt_WaterRefraction")
-            || key == "$underwateroverlay" && reference == "0"
-        {
-            return Ok(());
-        }
         if key == "$envmap" && reference.eq_ignore_ascii_case("env_cubemap") {
             if !runtime {
                 return Err(invalid(format!(
@@ -401,14 +395,17 @@ where
                 )));
             }
             self.runtime_materials.insert(path.into());
-        } else if matches!(key, "$bottommaterial" | "$underwateroverlay") {
-            let target = logical_path(reference, true)?;
-            self.walk(&target, depth + 1)?;
-        } else if key == "$envmap" {
-            self.cubemap_pair(reference)?;
-        } else {
-            let target = logical_path(reference, false)?;
-            self.texture(&target, TextureRole::image(key))?;
+            return Ok(());
+        }
+        match material_dependency(key, reference) {
+            Some(DependencyRole::CompilerMaterial | DependencyRole::RuntimeMaterial) => {
+                self.walk(&logical_path(reference, true)?, depth + 1)?;
+            }
+            Some(DependencyRole::CubemapTexture) => self.cubemap_pair(reference)?,
+            Some(_) => {
+                self.texture(&logical_path(reference, false)?, TextureRole::image(key))?;
+            }
+            None => {}
         }
         Ok(())
     }

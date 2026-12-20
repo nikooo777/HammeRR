@@ -1,3 +1,4 @@
+use super::components::ridge_bindings;
 use super::previews;
 use map_core::hollow::{self, Spec};
 use map_core::{Document, EditError, ObjectId, subobject};
@@ -15,6 +16,7 @@ pub struct OpeningFace {
 pub struct Preview {
     pub document: Document,
     pub result: hollow::Result,
+    cubemap_bindings: ridge_bindings::Plan,
     token: u64,
     ids: Vec<ObjectId>,
     spec: Spec,
@@ -29,7 +31,7 @@ pub struct State {
 }
 
 pub fn result_json(result: &hollow::Result) -> Value {
-    json!({"objects":result.objects.iter().map(|id|match id {ObjectId::Solid(id)=>format!("solid:{id}"),ObjectId::Entity(id)=>format!("entity:{id}")}).collect::<Vec<_>>(),"brushes":result.brushes,"sources":result.sources,
+    json!({"objects":result.objects.iter().map(|id|match id {ObjectId::Solid(id)=>format!("solid:{id}"),ObjectId::Entity(id)=>format!("entity:{id}")}).collect::<Vec<_>>(),"brushes":result.brushes,"sources":result.sources,"side_mapping":result.side_mapping,
         "cavities":result.cavities.iter().map(|cavity|json!({"source":cavity.source,"center":cavity.center.to_array(),"mins":cavity.mins.to_array(),"maxs":cavity.maxs.to_array()})).collect::<Vec<_>>()})
 }
 
@@ -112,7 +114,10 @@ impl Session {
         let result = document
             .edit("preview hollow", |tx| hollow::hollow(tx, ids, &spec))
             .map_err(|error| error.to_string())?;
+        let mut cubemap_bindings =
+            self.prepare_brush_cubemap_bindings(&mut document, &result.side_mapping)?;
         self.select(ids, SelectMode::Replace)?;
+        cubemap_bindings.retain_after_selection(self);
         self.cancel_block_preview();
         self.clear_geometry_previews_except(&[previews::Kind::Hollow]);
 
@@ -126,6 +131,7 @@ impl Session {
         self.geometry.hollowing.preview = Some(Preview {
             document,
             result,
+            cubemap_bindings,
             token: self.geometry.hollowing.serial,
             ids: ids.to_vec(),
             spec,
@@ -155,6 +161,10 @@ impl Session {
 
     pub fn commit_hollow(&mut self, actor: Actor, token: u64) -> Result<hollow::Result, String> {
         let preview = self.checked_hollow(token)?;
+        let cubemap_bindings = preview
+            .cubemap_bindings
+            .checked_mapping(self, &preview.result.side_mapping)?;
+        let game = self.game.clone();
         let (ids, spec, expected) = (
             preview.ids.clone(),
             preview.spec.clone(),
@@ -178,6 +188,7 @@ impl Session {
                     "Brush allocation changed; preview the hollow again".into(),
                 ));
             }
+            cubemap_bindings.apply_verified(tx, &game)?;
             Ok(result)
         })?;
         self.select(&result.objects, SelectMode::Replace)?;
@@ -206,7 +217,7 @@ impl Session {
     }
 
     pub fn hollow_state(&self) -> Value {
-        json!({"handle":self.hollow_handle(),"preview":self.geometry.hollowing.preview.as_ref().map(|preview|json!({"token":preview.token.to_string(),"generation":preview.generation,"revision":preview.revision,"thickness":preview.spec.thickness,"outward":preview.spec.outward,"open_faces":preview.spec.open_faces.iter().map(|face|json!({"solid":face.solid,"side":face.side})).collect::<Vec<_>>(),"result":result_json(&preview.result)})),"limits":{"brushes":hollow::MAX_BRUSHES,"walls":hollow::MAX_PARTS,"minimum_thickness":0.125,"maximum_thickness":4096},"stamp":self.hollow_stamp()})
+        json!({"handle":self.hollow_handle(),"preview":self.geometry.hollowing.preview.as_ref().map(|preview|json!({"token":preview.token.to_string(),"generation":preview.generation,"revision":preview.revision,"thickness":preview.spec.thickness,"outward":preview.spec.outward,"open_faces":preview.spec.open_faces.iter().map(|face|json!({"solid":face.solid,"side":face.side})).collect::<Vec<_>>(),"result":result_json(&preview.result),"cubemap_bindings":preview.cubemap_bindings.report()})),"limits":{"brushes":hollow::MAX_BRUSHES,"walls":hollow::MAX_PARTS,"minimum_thickness":0.125,"maximum_thickness":4096},"stamp":self.hollow_stamp()})
     }
 
     pub(super) fn hollow_handle(&self) -> Value {

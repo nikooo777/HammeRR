@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use native_runtime::{CaptureEnvironment, ContentMount};
 use serde_json::{Value, json};
+use source_formats::gamefs::GameFs;
 
 use super::{Actor, Session};
 
@@ -45,16 +46,15 @@ fn checked_engine(path: &Path) -> Result<PathBuf, String> {
 
 impl Session {
     fn resolve_native_capture(
-        &self,
+        game: &GameFs,
         engine: Option<&Path>,
         steam: Option<&Path>,
     ) -> Result<CaptureEnvironment, String> {
-        let engine_root = checked_engine(engine.unwrap_or(&self.game.base_dir))?;
+        let engine_root = checked_engine(engine.unwrap_or(&game.base_dir))?;
         let environment = CaptureEnvironment {
             engine_root,
             steam_root: steam.map(Path::to_owned).unwrap_or_default(),
-            mounts: self
-                .game
+            mounts: game
                 .mounts
                 .iter()
                 .map(|mount| ContentMount {
@@ -69,22 +69,27 @@ impl Session {
         Ok(environment)
     }
 
-    pub(super) fn capture_environment(&self) -> Result<CaptureEnvironment, String> {
-        if let Some((epoch, cached)) = self.native_capture.cache.borrow().as_ref()
+    pub(super) fn capture_environment(&self, game: &GameFs) -> Result<CaptureEnvironment, String> {
+        let current = std::ptr::eq(self.game(), game);
+        if current
+            && let Some((epoch, cached)) = self.native_capture.cache.borrow().as_ref()
             && *epoch == self.content_epoch
         {
             return cached.clone();
         }
-        let resolved = self.resolve_native_capture(
+        let resolved = Self::resolve_native_capture(
+            game,
             self.native_capture.engine_root.as_deref(),
             self.native_capture.steam_root.as_deref(),
         );
-        *self.native_capture.cache.borrow_mut() = Some((self.content_epoch, resolved.clone()));
+        if current {
+            *self.native_capture.cache.borrow_mut() = Some((self.content_epoch, resolved.clone()));
+        }
         resolved
     }
 
     pub fn native_capture_runtime(&self) -> Value {
-        let environment = self.capture_environment();
+        let environment = self.capture_environment(self.game());
         json!({
             "configured_engine_root":self.native_capture.engine_root,
             "configured_steam_root":self.native_capture.steam_root,
@@ -118,7 +123,11 @@ impl Session {
         if engine_root != self.native_capture.engine_root
             || steam_root != self.native_capture.steam_root
         {
-            self.resolve_native_capture(engine_root.as_deref(), steam_root.as_deref())?;
+            Self::resolve_native_capture(
+                self.game(),
+                engine_root.as_deref(),
+                steam_root.as_deref(),
+            )?;
             self.native_capture.engine_root = engine_root;
             self.native_capture.steam_root = steam_root;
             *self.native_capture.cache.borrow_mut() = None;

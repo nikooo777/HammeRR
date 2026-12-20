@@ -21,6 +21,8 @@ Select brushes to show **Brush tools** in the Inspector. The same commands are i
 
 Inside keeps the outer dimensions. Outside keeps the original interior dimensions.
 Each source needs at least one wall. Open shells need other geometry to seal a playable map.
+Check overlay and manual cubemap bindings before you remove a wall.
+If a binding has no valid receiver, change the binding or keep the wall.
 
 ## Carve
 

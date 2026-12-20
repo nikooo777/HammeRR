@@ -22,6 +22,10 @@ For surface marks, see [Place a decal](overlays.md#place-a-decal).
 3. Use sliders, color pickers and asset browsers where available.
 4. Use **Advanced properties** for additional raw keys.
 
+If a key occurs more than once, check its stored spelling and values.
+Resolve duplicates before editing that key. If the value changes while
+the color picker is open, reopen the picker before applying a color.
+
 If a choice list omits its declared default, select **(FGD default)** to
 restore that value. A different unlisted value appears as **(stored value)**.
 
@@ -48,6 +52,8 @@ Set color, brightness, falloff and direction through entity properties.
 Spot cones, resource icons and supported FGD guides show placement and orientation.
 For `light_spot`, a blank or zero inner angle means 10°. A blank or zero outer
 angle uses the inner angle. Set both to 180° for a point light.
+For `light_dynamic`, a positive first angle points down. If you also set
+a nonzero legacy `pitch`, use the opposite sign for the same angle.
 If the guide cannot resolve the color, target or cone, check the preview warning.
 For reusable child maps, see [light colors per reference](instances.md#light-colors-per-reference).
 
@@ -117,7 +123,9 @@ configuration together. Use **Load FGD…** to choose a different root.
 Earlier extensions can update those property values; later-added members and
 base helper lists are not inherited. Direct extension helpers apply to the
 target. Missing bases and replaced captured members report errors.
-Invalid numeric flag values stop FGD loading.
+Invalid flag numbers and non-integer flag selectors stop FGD loading.
+An omitted or zero selector leaves a flag off. A nonzero integer turns it on.
+Give each concrete class a unique name, including when you ignore case.
 **Loaded FGD catalog** reports the effective **FGD map size**; that metadata does not override compiler bounds.
 FGDs without `@version`, including ordinary CS:S definitions, remain valid.
 Declared versions are compared with the verified Hammer++ resource version 9
@@ -199,7 +207,8 @@ of the class name.
 5. Click **Apply rename**.
 
 Exact references, including **Bomb Mount Target**, change in the same undo step.
-Correct ambiguous or unsupported references manually.
+Rename also checks the recipients of existing outputs. Choose another name
+if it would redirect an output or add an unintended recipient.
 
 ## World settings
 

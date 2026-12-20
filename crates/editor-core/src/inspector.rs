@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::Serialize;
 use source_formats::fgd::{Class, Property, vector};
 use source_formats::vmf::Entity;
@@ -40,6 +42,8 @@ pub struct Field {
     pub control: Control,
     pub advanced: bool,
     pub read_only: bool,
+    #[serde(skip)]
+    pub(crate) stored: bool,
     pub choices: Vec<Choice>,
     pub flags: Vec<Flag>,
     pub components: Vec<String>,
@@ -117,7 +121,25 @@ fn dynamic_model(entity: &Entity, class: Option<&Class>) -> bool {
             .is_some_and(|name| name.eq_ignore_ascii_case("prop_static"))
 }
 
-fn field(entity: &Entity, class: Option<&Class>, key: String, stored_value: Option<&str>) -> Field {
+pub(crate) fn unique_property<'a>(
+    entity: &'a Entity,
+    key: &str,
+) -> Result<Option<&'a str>, String> {
+    entity.properties.unique(key).map_err(|_| {
+        format!(
+            "entity:{} has duplicate {key} keys. Resolve them before editing.",
+            entity.id
+        )
+    })
+}
+
+fn field(
+    entity: &Entity,
+    class: Option<&Class>,
+    key: String,
+    stored_value: Option<&str>,
+    duplicate: bool,
+) -> Field {
     let material_emission = compiler::is_material_emission_key(&key)
         && entity
             .classname()
@@ -175,12 +197,7 @@ fn field(entity: &Entity, class: Option<&Class>, key: String, stored_value: Opti
             |property| property.kind.as_str(),
         )
     };
-    let stored = if material_emission || emission_policy {
-        stored_value
-    } else {
-        entity.properties.get(&key)
-    };
-    let value = stored
+    let value = stored_value
         .map(str::to_owned)
         .or_else(|| emission_policy.then(|| "0".into()))
         .or_else(|| water_current.then(|| WATER_CURRENT_DEFAULT.into()))
@@ -209,6 +226,7 @@ fn field(entity: &Entity, class: Option<&Class>, key: String, stored_value: Opti
                 | "skin"
         ),
         read_only: property.is_some_and(|property| property.read_only),
+        stored: stored_value.is_some(),
         choices: Vec::new(),
         flags: Vec::new(),
         components: Vec::new(),
@@ -219,6 +237,12 @@ fn field(entity: &Entity, class: Option<&Class>, key: String, stored_value: Opti
         key,
         value,
     };
+    if duplicate {
+        result.read_only = true;
+        result.description =
+            "Multiple stored properties share this key when ignoring ASCII case. Resolve the duplicates before editing.".into();
+        return result;
+    }
     if matches!(lower.as_str(), "material" | "sides")
         && map_core::overlay::water::is_transition(entity)
         && map_core::overlay::water::has_transition_data(entity)
@@ -545,26 +569,19 @@ fn field(entity: &Entity, class: Option<&Class>, key: String, stored_value: Opti
                 .description
                 .push_str(&format!(" Stored damping is invalid: {error}")),
         }
-        if entity
-            .properties
-            .get_all(compiler::WATER_DAMPING_KEY)
-            .count()
-            > 1
-        {
-            result.control = Control::Text;
-            result
-                .description
-                .push_str(" World has duplicate damping keys; resolve them before editing.");
-        }
     }
     result
 }
 
 pub fn inspect(entity: &Entity, class: Option<&Class>) -> Inspector {
+    let mut counts = HashMap::new();
     let mut names: Vec<(String, Option<&str>)> = entity
         .properties
         .iter()
-        .map(|(key, value)| (key.into(), Some(value)))
+        .map(|(key, value)| {
+            *counts.entry(key.to_ascii_lowercase()).or_insert(0usize) += 1;
+            (key.into(), Some(value))
+        })
         .collect();
     if let Some(class) = class {
         for property in &class.properties {
@@ -630,7 +647,12 @@ pub fn inspect(entity: &Entity, class: Option<&Class>) -> Inspector {
     let mut properties: Vec<Field> = names
         .into_iter()
         .filter(|(key, _)| !map_core::editor_metadata::is_storage_key(key))
-        .map(|(key, value)| field(entity, class, key, value))
+        .map(|(key, value)| {
+            let duplicate = counts
+                .get(&key.to_ascii_lowercase())
+                .is_some_and(|&n| n > 1);
+            field(entity, class, key, value, duplicate)
+        })
         .collect();
     properties.sort_by_key(|field| {
         let priority = match field.key.to_ascii_lowercase().as_str() {

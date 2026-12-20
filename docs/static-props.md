@@ -159,6 +159,7 @@ Inspect **Instance contents…** before building. Child source files must remain
 ## Limits
 
 - Models must be built as static props, with supported companion files and body 0.
+- Static props cannot have a parent or fire outputs. Use a runtime prop for these features.
 - Keep one value per prop setting. Keys such as `modelscale` and `ModelScale`
   count as duplicates. Use **Check map…** to find them.
 - Static props retain unit scale, white tint and normal render-mode restrictions.

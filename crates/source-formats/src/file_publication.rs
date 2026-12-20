@@ -191,6 +191,19 @@ impl Directory {
         })
     }
 
+    #[cfg(target_os = "linux")]
+    fn create_new(&self, basename: &std::ffi::OsStr) -> io::Result<File> {
+        use rustix::fs::{Mode, OFlags};
+        rustix::fs::openat(
+            self.handle()?,
+            basename,
+            OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::RUSR | Mode::WUSR,
+        )
+        .map(File::from)
+        .map_err(io::Error::from)
+    }
+
     fn slot(&self, leaf: &std::ffi::OsStr) -> io::Result<FileSlot> {
         let (parent, suffix) = match &self.opened {
             Some(parent) => (parent, Path::new("")),
@@ -413,14 +426,19 @@ impl BoundDestination {
     }
 
     pub fn read_existing(&self) -> io::Result<Option<Vec<u8>>> {
-        self.read_existing_with(|| {})
+        self.read_existing_bounded(u64::MAX)
     }
 
-    fn read_existing_with(&self, mut before_read: impl FnMut()) -> io::Result<Option<Vec<u8>>> {
+    pub fn read_existing_bounded(&self, limit: u64) -> io::Result<Option<Vec<u8>>> {
         self.verify()?;
         let Some(existing) = &self.existing else {
             return Ok(None);
         };
+        if existing.stamp.length > limit {
+            return Err(io::Error::other(format!(
+                "Existing file exceeds {limit} bytes"
+            )));
+        }
         let mut bytes = Vec::new();
         #[cfg(any(unix, windows))]
         {
@@ -448,7 +466,6 @@ impl BoundDestination {
             let mut bounded = reader.file.as_ref().take(maximum);
             let mut buffer = [0u8; 64 * 1024];
             loop {
-                before_read();
                 let count = bounded.read(&mut buffer)?;
                 if count == 0 {
                     break;
@@ -474,6 +491,31 @@ impl BoundDestination {
         StagedFile::new(self.bind_parent()?)
     }
 
+    pub fn create_temporary(&self) -> io::Result<TemporaryFile> {
+        if self.policy != Policy::ReplaceEntry || self.existing.is_some() {
+            return Err(io::Error::other("Temporary output requires a vacant name"));
+        }
+        let destination = self.bind_parent()?;
+        let basename = destination.leaf.clone();
+        let mut builder = tempfile::Builder::new();
+        builder
+            .prefix(&basename)
+            .rand_bytes(0)
+            .disable_cleanup(true);
+        #[cfg(target_os = "linux")]
+        let temporary = builder.make_in(&destination.directory.requested, |_| {
+            destination.directory.create_new(&basename)
+        })?;
+        #[cfg(not(target_os = "linux"))]
+        let temporary = builder.tempfile_in(&destination.directory.physical)?;
+        Ok(TemporaryFile(StagedFile {
+            destination,
+            temporary,
+            basename,
+            cleanup_on_drop: true,
+        }))
+    }
+
     fn bind_parent(&self) -> io::Result<Self> {
         self.verify()?;
         let directory = self.directory.bind()?;
@@ -490,13 +532,35 @@ impl BoundDestination {
         Ok(destination)
     }
 
-    fn published(&self, observation: Observation) -> Self {
+    fn with_open_file(&self, file: &File) -> io::Result<Self> {
+        let file = Arc::new(file.try_clone()?);
+        let stamp = EntryStamp::from_file(&file)?;
+        let observation = Observation { file, stamp };
         let mut destination = self.clone();
         if !destination.followed {
             destination.reference = Some(observation.clone());
         }
         destination.existing = Some(observation);
-        destination
+        Ok(destination)
+    }
+}
+
+pub struct TemporaryFile(StagedFile);
+
+impl TemporaryFile {
+    pub fn file_mut(&mut self) -> &mut File {
+        self.0.file_mut()
+    }
+
+    pub fn verify(&self) -> io::Result<BoundDestination> {
+        let destination = self.0.destination.with_open_file(self.0.file())?;
+        destination.verify()?;
+        Ok(destination)
+    }
+
+    pub fn close(mut self) -> io::Result<()> {
+        self.0.cleanup_on_drop = false;
+        self.0.remove_owned()
     }
 }
 
@@ -505,13 +569,12 @@ pub struct StagedFile {
     temporary: tempfile::NamedTempFile,
     destination: BoundDestination,
     basename: OsString,
-    committed: bool,
+    cleanup_on_drop: bool,
 }
 
 impl StagedFile {
     #[cfg(target_os = "linux")]
     fn new(destination: BoundDestination) -> io::Result<Self> {
-        use rustix::fs::{Mode, OFlags};
         let permissions = if destination.policy == Policy::FollowSource {
             destination
                 .existing
@@ -537,18 +600,7 @@ impl StagedFile {
                         "Staging name matches the destination basename",
                     ));
                 }
-                rustix::fs::openat(
-                    destination.directory.handle()?,
-                    basename,
-                    OFlags::CREATE
-                        | OFlags::EXCL
-                        | OFlags::RDWR
-                        | OFlags::CLOEXEC
-                        | OFlags::NOFOLLOW,
-                    Mode::RUSR | Mode::WUSR,
-                )
-                .map(File::from)
-                .map_err(io::Error::from)
+                destination.directory.create_new(basename)
             })?;
         let basename = temporary
             .path()
@@ -559,7 +611,7 @@ impl StagedFile {
             temporary,
             destination,
             basename,
-            committed: false,
+            cleanup_on_drop: true,
         };
         if let Some(permissions) = permissions {
             stage.file().set_permissions(permissions)?;
@@ -602,11 +654,7 @@ impl StagedFile {
                 "Output staging destination must remain in its physical parent",
             ));
         }
-        if !self.owned()? {
-            return Err(io::Error::other(
-                "File staging name was replaced; unrelated entry preserved",
-            ));
-        }
+        self.verify_owned()?;
         self.destination = destination;
         Ok(())
     }
@@ -630,6 +678,37 @@ impl StagedFile {
         }
     }
 
+    #[cfg(any(target_os = "linux", windows))]
+    fn verify_owned(&self) -> io::Result<()> {
+        if !self.owned()? {
+            return Err(io::Error::other(
+                "File staging name was replaced; unrelated entry preserved",
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn remove_owned(&self) -> io::Result<()> {
+        self.verify_owned()?;
+        #[cfg(target_os = "linux")]
+        rustix::fs::unlinkat(
+            self.destination.directory.handle()?,
+            &self.basename,
+            rustix::fs::AtFlags::empty(),
+        )?;
+        #[cfg(windows)]
+        fs::remove_file(self.temporary.path())?;
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    fn remove_owned(&self) -> io::Result<()> {
+        Err(io::Error::other(
+            "Bound file cleanup requires Linux or Windows",
+        ))
+    }
+
     pub fn commit(self) -> io::Result<CommittedReceipt> {
         self.commit_with(|| {}, || {})
     }
@@ -642,15 +721,9 @@ impl StagedFile {
     ) -> io::Result<CommittedReceipt> {
         self.sync_all()?;
         self.destination.verify()?;
-        let file = Arc::new(self.file().try_clone()?);
-        let stamp = EntryStamp::from_file(&file)?;
-        let destination = self.destination.published(Observation { file, stamp });
+        let destination = self.destination.with_open_file(self.file())?;
         after_verify();
-        if !self.owned()? {
-            return Err(io::Error::other(
-                "File staging name was replaced; unrelated entry preserved",
-            ));
-        }
+        self.verify_owned()?;
         #[cfg(target_os = "linux")]
         rustix::fs::renameat(
             self.destination.directory.handle()?,
@@ -660,7 +733,7 @@ impl StagedFile {
         )?;
         #[cfg(windows)]
         fs::rename(self.temporary.path(), &self.destination.physical)?;
-        self.committed = true;
+        self.cleanup_on_drop = false;
         after_rename();
         let warning = destination.verify().err().map(|error| {
             format!(
@@ -694,16 +767,8 @@ impl Write for StagedFile {
 
 impl Drop for StagedFile {
     fn drop(&mut self) {
-        #[cfg(target_os = "linux")]
-        if !self.committed
-            && matches!(self.owned(), Ok(true))
-            && let Ok(parent) = self.destination.directory.handle()
-        {
-            let _ = rustix::fs::unlinkat(parent, &self.basename, rustix::fs::AtFlags::empty());
-        }
-        #[cfg(windows)]
-        if !self.committed && matches!(self.owned(), Ok(true)) {
-            let _ = fs::remove_file(self.temporary.path());
+        if self.cleanup_on_drop {
+            let _ = self.remove_owned();
         }
     }
 }

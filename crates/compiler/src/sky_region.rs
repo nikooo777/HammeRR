@@ -667,7 +667,7 @@ fn admit_original(
         .chain(
             vmf.entities
                 .iter()
-                .filter(|entity| !entity.hidden && entity.classname() == Some("func_detail"))
+                .filter(|entity| !entity.hidden && map_core::brush::is_detail(entity))
                 .flat_map(|entity| {
                     entity
                         .solids
@@ -723,7 +723,7 @@ fn admit_original(
         if crate::map::unresolved_instance_class(classname) {
             admission.source("instance", ObjectId::Entity(entity.id), None, None)?;
         }
-        if classname == "func_detail" {
+        if map_core::brush::is_detail(entity) {
             continue;
         }
         for solid in entity.solids.iter().filter(|solid| !solid.hidden) {

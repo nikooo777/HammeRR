@@ -299,32 +299,25 @@ pub struct SceneIssues {
 
 impl SceneIssues {
     pub fn prepend(&mut self, issue: SceneIssue) {
-        self.note_effect(&issue);
-        let retained = MAX_PREVIEW_ISSUES - 1;
-        if self.entries.len() > retained {
-            for dropped in self.entries.drain(retained..) {
-                self.omitted += 1;
-                self.omitted_effects += usize::from(dropped.is_effect());
-            }
-        }
-        self.entries.insert(0, issue);
+        self.insert(0, issue);
     }
 
     pub fn push(&mut self, issue: SceneIssue) {
+        self.insert(self.entries.len(), issue);
+    }
+
+    fn insert(&mut self, index: usize, issue: SceneIssue) {
         self.note_effect(&issue);
-        if self.entries.len() == MAX_PREVIEW_ISSUES
-            && !issue.is_effect()
-            && let Some(index) = self.entries.iter().rposition(SceneIssue::is_effect)
-        {
-            self.entries.remove(index);
+        self.entries.insert(index, issue);
+        if self.entries.len() > MAX_PREVIEW_ISSUES {
+            let index = self
+                .entries
+                .iter()
+                .rposition(SceneIssue::is_effect)
+                .unwrap_or(MAX_PREVIEW_ISSUES);
+            let dropped = self.entries.remove(index);
             self.omitted += 1;
-            self.omitted_effects += 1;
-        }
-        if self.entries.len() < MAX_PREVIEW_ISSUES {
-            self.entries.push(issue);
-        } else {
-            self.omitted += 1;
-            self.omitted_effects += usize::from(issue.is_effect());
+            self.omitted_effects += usize::from(dropped.is_effect());
         }
     }
 
@@ -1799,7 +1792,7 @@ impl Builder<'_> {
         let class = entity.classname().expect("specialized light");
         let properties = &entity.properties.0;
         let center = origin.as_vec3();
-        let dynamic = class.eq_ignore_ascii_case("light_dynamic");
+        let dynamic = map_core::light::is_dynamic(class);
         let color = if dynamic {
             source_formats::bsp::dynamic_light_color(properties).map_err(|e| e.to_string())?
         } else {
@@ -1813,11 +1806,13 @@ impl Builder<'_> {
                 LightColor::ldr(raw)?.components.map(|v| v.round() as u8)
             }
         };
-        let aim =
-            || light::aimed_direction(properties, &self.light_targets, origin).map(|v| v.as_vec3());
         let cone = if dynamic {
             match source_formats::bsp::dynamic_light_cone(properties).map_err(|e| e.to_string())? {
-                Some([inner, outer]) => Some((aim()?, inner, outer)),
+                Some([inner, outer]) => Some((
+                    light::dynamic_direction(entity, &self.light_targets, origin)?.as_vec3(),
+                    inner,
+                    outer,
+                )),
                 None => None,
             }
         } else if class.eq_ignore_ascii_case("light_spot") {
@@ -1868,7 +1863,9 @@ impl Builder<'_> {
             }
         } else {
             let sun = class.eq_ignore_ascii_case("light_environment");
-            let direction = sun.then(aim).transpose()?;
+            let direction = sun
+                .then(|| light::aimed_direction(properties, &self.light_targets, origin))
+                .transpose()?;
             self.lathe(
                 center,
                 Vec3::Z,
@@ -1879,6 +1876,7 @@ impl Builder<'_> {
             let Some(direction) = direction else {
                 return Ok(());
             };
+            let direction = direction.as_vec3();
             for ray in [
                 Vec3::X,
                 Vec3::NEG_X,
@@ -2489,7 +2487,7 @@ impl SceneMesh {
                 builder.add_solid(
                     solid,
                     is_selected || selected.contains(&ObjectId::Solid(solid.id)),
-                    if entity.classname() == Some("func_detail") {
+                    if map_core::brush::is_detail(entity) {
                         SolidOwner::Detail
                     } else {
                         SolidOwner::Entity

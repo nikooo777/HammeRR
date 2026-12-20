@@ -53,7 +53,7 @@ pub fn asset_relative(path: &str) -> io::Result<String> {
     Ok(normalize(path))
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Mount {
     Directory(PathBuf),
     Pak(Vpk),
@@ -470,7 +470,7 @@ impl SourceTrace {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct MountedPath {
     /// Search path IDs such as `game`, `mod`, `platform`, lowercase.
     pub ids: Vec<String>,
@@ -567,14 +567,10 @@ impl GameFs {
             {
                 continue;
             }
-            let mount = match &mounted.mount {
-                Mount::Directory(path) => Mount::Directory(path.clone()),
-                Mount::Pak(pak) => Mount::Pak(Vpk::open(pak.path())?),
-            };
-            result.mounts.push(MountedPath {
-                ids: mounted.ids.clone(),
-                mount,
-            });
+            if let Mount::Pak(pak) = &mounted.mount {
+                pak.verify_index()?;
+            }
+            result.mounts.push(mounted.clone());
         }
         Ok(result)
     }

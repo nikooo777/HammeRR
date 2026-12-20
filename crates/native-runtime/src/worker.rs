@@ -100,7 +100,7 @@ pub(crate) fn game_directory(directory: &Path, request: &WorkerRequest) -> io::R
         format!("\"gamebin\" \"{}\"", root.join("cstrike/bin").display()),
     ];
     for mount in &request.environment.mounts {
-        let path = mount.path.canonicalize()?;
+        let path = guard::content_mount_path(mount)?;
         let ids = ["game", "mod", "platform"]
             .into_iter()
             .filter(|id| mount.ids.iter().any(|mounted| mounted.as_str() == *id))

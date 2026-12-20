@@ -14,6 +14,8 @@ Successful tag builds publish Linux and Windows x86_64 packages, SHA-256 checksu
 the VMF. Save updates the package atomically. Export a plain VMF or a ZIP of
 assets. Checks and sharing follow physics break models and ragdolls. Older
 packages with complete DX9 base models can open without legacy mesh files.
+Portable maps include water links and the detail assets used by brush materials.
+An attached BSP is protected from build output across open documents.
 
 **Not yet:** portable external instances, arbitrary dynamic resource discovery,
 or automatic mounting by Hammer. See [Portable VMFs](portable-maps.md).

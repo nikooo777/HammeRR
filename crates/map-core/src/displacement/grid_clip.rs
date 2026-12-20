@@ -631,7 +631,7 @@ fn prepare<'a>(
     let (_, mesh) = native::checked_mesh(face, info).map_err(invalid)?;
     let (owner, _) = crate::subobject::solid(document, solid.id)?;
     if let ObjectId::Entity(id) = owner
-        && document.entity(id).and_then(|entity| entity.classname()) != Some("func_detail")
+        && !document.entity(id).is_some_and(crate::brush::is_detail)
     {
         return Err(invalid(
             "Terrain clipping requires world or func_detail brushes",

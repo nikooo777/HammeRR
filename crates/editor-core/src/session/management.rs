@@ -668,12 +668,7 @@ impl Session {
                     emission_changed = true;
                     continue;
                 }
-                if entity.properties.get_all(key).count() > 1 {
-                    return Err(format!(
-                        "entity:{} has duplicate {key} keys; resolve them before editing",
-                        entity.id
-                    ));
-                }
+                let stored = inspector::unique_property(entity, key)?;
                 let property = self
                     .definitions
                     .class(&classname)
@@ -683,9 +678,7 @@ impl Session {
                 let water_damping = classname.eq_ignore_ascii_case("worldspawn")
                     && key.eq_ignore_ascii_case(compiler::WATER_DAMPING_KEY);
                 let default = property.and_then(|property| property.default_value());
-                let current = entity
-                    .properties
-                    .get(key)
+                let current = stored
                     .map(str::to_owned)
                     .or_else(|| water_current.then(|| inspector::WATER_CURRENT_DEFAULT.into()))
                     .or_else(|| water_damping.then(|| compiler::DEFAULT_WATER_DAMPING.to_string()))
@@ -847,18 +840,27 @@ impl Session {
                 } else {
                     class.and_then(|class| class.property(&field.key))
                 };
-                if entity.properties.get(&field.key).is_none()
+                let (stored, duplicate) = match entity.properties.unique(&field.key) {
+                    Ok(value) => (value, false),
+                    Err(_) if entities.len() == 1 => (Some(field.value.as_str()), true),
+                    Err(_) => {
+                        compatible = false;
+                        break;
+                    }
+                };
+                if stored.is_none()
                     && property.is_none()
                     && !water_current
                     && !water_damping
                     && !material_emission
-                    || property.is_some_and(|property| {
-                        (!generated_detail_tint
-                            && !water_current
-                            && !water_damping
-                            && property.kind != field.kind)
-                            || property.read_only != field.read_only
-                    })
+                    || !duplicate
+                        && property.is_some_and(|property| {
+                            (!generated_detail_tint
+                                && !water_current
+                                && !water_damping
+                                && property.kind != field.kind)
+                                || property.read_only != field.read_only
+                        })
                 {
                     compatible = false;
                     break;
@@ -870,7 +872,7 @@ impl Session {
                         .find(|(name, _)| *name == field.key)
                         .map(|_| field.value.clone())
                 } else {
-                    entity.properties.get(&field.key).map(str::to_owned)
+                    stored.map(str::to_owned)
                 };
                 let default = if native_emission || exact_emission {
                     Some("0".into())

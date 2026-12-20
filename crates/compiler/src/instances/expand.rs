@@ -159,7 +159,7 @@ impl<'a> Expansion<'a> {
             self.control.checkpoint()?;
             self.nodes += 1;
             if let Some(children) = node.children() {
-                if !editor_only && node.key == "dispinfo" {
+                if !editor_only && node.key.eq_ignore_ascii_case("dispinfo") {
                     let result = if hidden {
                         terrain::hidden_source_grid(children, &mut self.terrain, self.control)
                     } else {
@@ -1319,7 +1319,9 @@ impl<'a> Expansion<'a> {
                 .set("origin", source_formats::vmf::format_vec3(origin));
         }
         entity.properties.remove("classname");
-        entity.properties.set("classname", "func_detail");
+        entity
+            .properties
+            .set("classname", map_core::brush::DETAIL_CLASS);
         entity.id = tx.new_object_id()?;
         entity.solids.clear();
         if !self.purpose.is_collapse() {

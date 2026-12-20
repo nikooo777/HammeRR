@@ -479,37 +479,50 @@ pub fn plan(
         .vmf()
         .entities
         .iter()
-        .filter(|entity| {
-            !old_name.is_empty()
-                && entity
-                    .properties
-                    .get("targetname")
-                    .is_some_and(|name| name.eq_ignore_ascii_case(&old_name))
+        .filter_map(|entity| {
+            entity
+                .properties
+                .get("targetname")
+                .filter(|name| !name.is_empty() && name.eq_ignore_ascii_case(&old_name))
+                .map(|name| (entity.id, name))
         })
-        .map(|entity| entity.id)
         .collect();
-    let entities = if group && !shared.is_empty() {
-        shared.clone()
+    let selected = [(entity, old_name.as_str())];
+    let members = if group && !shared.is_empty() {
+        shared.as_slice()
     } else {
-        vec![entity]
+        &selected
     };
-    let error = if let Some(error) = name_error(new_name) {
+    let entities = members.iter().map(|&(id, _)| id).collect::<Vec<_>>();
+    let after_names = entities
+        .iter()
+        .map(|&id| (id, new_name))
+        .collect::<BTreeMap<_, _>>();
+    let changing = members.iter().any(|&(_, name)| name != new_name);
+    let mut error = if let Some(error) = name_error(new_name) {
         Some(error)
     } else if shared.len() > 1 && !group && new_name != old_name {
         Some(format!(
             "{old_name} is used by {} entities. Choose to rename all of them to preserve their links.",
             shared.len()
         ))
-    } else if new_name != old_name
-        && document.vmf().entities.iter().any(|entity| {
-            !entities.contains(&entity.id)
-                && entity
+    } else if changing
+        && let Some((id, name)) = document
+            .vmf()
+            .entities
+            .iter()
+            .filter(|entity| !after_names.contains_key(&entity.id))
+            .find_map(|entity| {
+                entity
                     .properties
-                    .get("targetname")
-                    .is_some_and(|name| name.eq_ignore_ascii_case(new_name))
-        })
+                    .get_all("targetname")
+                    .find(|name| batch::names_collide(name, new_name))
+                    .map(|name| (entity.id, name))
+            })
     {
-        Some("Another entity already uses that name. Choose an unused name.".into())
+        Some(format!(
+            "The game also matches {new_name:?} with entity {id} named {name:?}. Choose an unused name."
+        ))
     } else if entities.iter().any(|id| {
         let entity = document.entity(*id).unwrap();
         entity.properties.get_all("targetname").count() > 1
@@ -524,14 +537,25 @@ pub fn plan(
         None
     };
     let mut references = Vec::new();
+    let mut work = batch::Work::new();
     for reference in scan(document, catalog) {
         let exact = !old_name.is_empty() && reference.target.eq_ignore_ascii_case(&old_name);
         let old_match = connections::name_matches(&old_name, &reference.target);
         let new_match = connections::name_matches(new_name, &reference.target);
         let self_match = reference.declared
             && reference.target == "!self"
-            && entities.contains(&reference.source);
-        if !(exact || (reference.declared && (old_match || new_match)) || self_match) {
+            && after_names.contains_key(&reference.source);
+        let listed = exact || (reference.declared && (old_match || new_match)) || self_match;
+        let check = changing
+            && error.is_none()
+            && reference.declared
+            && !reference.target.starts_with('!')
+            && batch::affected(
+                members.iter().map(|&(_, old)| (old, new_name)),
+                &reference.target,
+                &mut work,
+            )?;
+        if !listed && !check {
             continue;
         }
         let mut after = reference.value.clone();
@@ -563,13 +587,28 @@ pub fn plan(
             review = true;
             "Existing reference to the new name will start addressing the renamed group".into()
         };
-        references.push(Change {
-            changed: after != reference.value,
-            reference,
-            after,
-            review,
-            reason,
-        });
+        let changed = after != reference.value;
+        if check {
+            error = batch::check_recipients(
+                document,
+                catalog,
+                &after_names,
+                &reference,
+                if changed { new_name } else { &reference.target },
+                listed && review,
+                &mut work,
+            )
+            .err();
+        }
+        if listed {
+            references.push(Change {
+                changed,
+                reference,
+                after,
+                review,
+                reason,
+            });
+        }
     }
     let mut final_values = BTreeMap::new();
     for change in references.iter().rev().filter(|change| change.changed) {

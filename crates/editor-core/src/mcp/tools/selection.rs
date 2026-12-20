@@ -204,10 +204,12 @@ impl EditorServer {
         run(|| {
             let mut session = self.session();
             let ids = ids_or_selection(&session, args.ids.as_deref())?;
-            let lock = args.texture_lock.unwrap_or(true);
-            session.edit(Actor::Agent, &format!("move {} objects", ids.len()), |tx| {
-                edit::translate(tx, &ids, vec3(args.offset), lock)
-            })?;
+            let ids = session.move_objects(
+                Actor::Agent,
+                &ids,
+                vec3(args.offset),
+                args.texture_lock.unwrap_or(true),
+            )?;
             let doc = session.document();
             Ok(json!({ "objects": ids.iter().map(|&id| summary(doc, id)).collect::<Vec<_>>() }))
         })

@@ -7,8 +7,11 @@ static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Source,
+    Companion,
     Bsp,
+    PublishedBsp,
     Pointfile,
+    PlayMap,
 }
 
 struct Record {
@@ -44,6 +47,10 @@ impl Default for Binding {
 }
 
 impl Binding {
+    pub fn authority(&self) -> Authority {
+        self.authority.clone()
+    }
+
     pub fn attach(&mut self, authority: Authority) {
         assert!(self.source.is_none());
         self.authority = authority;
@@ -53,6 +60,16 @@ impl Binding {
         let mut claims = self
             .authority
             .reserve(self.owner, vec![(Kind::Source, destination)])?;
+        Ok(claims.remove(0))
+    }
+
+    pub fn companion(&self, path: &std::path::Path) -> Result<Claim, String> {
+        let destination =
+            BoundDestination::capture(path, source_formats::file_publication::Policy::FollowSource)
+                .map_err(|error| format!("Companion BSP {}: {error}", path.display()))?;
+        let mut claims = self
+            .authority
+            .reserve(self.owner, vec![(Kind::Companion, destination)])?;
         Ok(claims.remove(0))
     }
 
@@ -72,6 +89,12 @@ impl Binding {
 }
 
 impl Authority {
+    pub fn play_map(&self, destination: BoundDestination) -> Result<Claim, String> {
+        let owner = NEXT_OWNER.fetch_add(1, Ordering::Relaxed);
+        let mut claims = self.reserve(owner, vec![(Kind::PlayMap, destination)])?;
+        Ok(claims.remove(0))
+    }
+
     fn reserve(
         &self,
         owner: u64,
@@ -89,17 +112,23 @@ impl Authority {
                 ));
             }
             for record in &state.records {
-                if record.owner == owner && record.kind == *kind {
+                let same_output = record.owner == owner
+                    && (record.kind == *kind
+                        || (*kind == Kind::Bsp && record.kind == Kind::PublishedBsp));
+                let shared_input = *kind == Kind::Companion
+                    && matches!(record.kind, Kind::Companion | Kind::PublishedBsp);
+                if same_output || shared_input {
                     continue;
                 }
                 if overlaps(destination, &record.destination) {
                     return Err(format!(
                         "{} conflicts with an owned {}: {}",
                         destination.authored_path().display(),
-                        if record.kind == Kind::Source {
-                            "source map"
-                        } else {
-                            "build output"
+                        match record.kind {
+                            Kind::Source => "source map",
+                            Kind::Companion => "companion BSP",
+                            Kind::Bsp | Kind::PublishedBsp | Kind::Pointfile => "build output",
+                            Kind::PlayMap => "staged Play map",
                         },
                         record.destination.authored_path().display(),
                     ));
@@ -178,12 +207,15 @@ impl Claim {
             .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        state
+        let record = state
             .records
             .iter_mut()
             .find(|record| record.id == self.0.id)
-            .expect("live claim has a retained destination")
-            .destination = destination;
+            .expect("live claim has a retained destination");
+        if record.kind == Kind::Bsp {
+            record.kind = Kind::PublishedBsp;
+        }
+        record.destination = destination;
     }
 }
 

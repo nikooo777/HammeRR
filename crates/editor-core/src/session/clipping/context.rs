@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use compiler::instances::{self, DependencyGuard, InstanceStats, OccurrencePath, SourceContext};
+use compiler::instances::{self, DependencyGuard, InstanceStats, OccurrencePath};
 use map_core::clip::{self, TerrainMode};
 use map_core::{ObjectId, Plane};
 use serde_json::{Value, json};
@@ -70,10 +70,7 @@ impl Context {
             map_core::references::admit_snapshot_storage(vmf, MAX_CONTEXT_BYTES, &mut || {
                 control.checkpoint()
             })?;
-        let path = session.path.as_ref().ok_or(
-            "Save the parent VMF before clipping terrain with visible instance references",
-        )?;
-        let source = SourceContext::capture(path, &control).map_err(|error| error.to_string())?;
+        let source = session.instance_source(&control)?;
         let mut report = compiler::Report::default();
         let prepared =
             instances::resolve(vmf, Some(&source), &control, &mut report).map_err(|error| {
@@ -141,7 +138,7 @@ impl Context {
             dependencies,
             stats,
             origins,
-            path: path.clone(),
+            path: source.path().to_owned(),
             saved: session.history_save_serial,
             content: session.build_content_epoch(),
         };
@@ -149,7 +146,12 @@ impl Context {
     }
 
     pub(in crate::session) fn current(&self, session: &Session) -> Result<(), String> {
-        if session.path.as_ref() != Some(&self.path)
+        let current_path = session
+            .path()
+            .map(std::path::absolute)
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        if current_path.as_ref() != Some(&self.path)
             || self.saved != session.history_save_serial
             || self.content != session.build_content_epoch()
         {

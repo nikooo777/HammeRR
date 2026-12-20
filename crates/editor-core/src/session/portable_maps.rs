@@ -6,7 +6,6 @@ use source_formats::{
     bsp::PakArchive,
     file_publication::{BoundDestination, Policy},
     gamefs::{GameFs, Mount},
-    keyvalues::WriteOptions,
     vmf::{
         Vmf,
         portable::{MAX_VMF_BYTES, MapAssets},
@@ -18,6 +17,30 @@ use crate::bounded_file::Source;
 
 mod dependencies;
 pub(super) use dependencies::{Collection, Prepared, Sources};
+
+impl Sources {
+    fn companion_path(&self) -> Option<PathBuf> {
+        self.bsp
+            .as_ref()
+            .map(|claim| claim.destination().authored_path().to_owned())
+    }
+
+    fn refresh_companion(&self, claims: &crate::path_claims::Binding) -> Result<(), String> {
+        if let Some(claim) = &self.bsp {
+            let bound = claim.destination();
+            if bound.verify().is_err() {
+                let current = claims.companion(bound.authored_path())?;
+                if current.destination().claim_slots() != bound.claim_slots() {
+                    return Err(
+                        "Companion BSP path changed. Attach the intended file again.".into(),
+                    );
+                }
+                claim.published(current.destination());
+            }
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy, Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -46,7 +69,7 @@ fn cache_directory() -> Result<PathBuf, String> {
 impl Session {
     pub fn portable_map_state(&self) -> Value {
         let assets = self.document.vmf().assets.as_deref();
-        json!({"enabled":assets.is_some(),"files":assets.map_or(0,|p|p.entries().len()),"decoded_bytes":assets.map_or(0,MapAssets::decoded_bytes),"compressed_bytes":assets.map_or(0,MapAssets::compressed_bytes),"sha256":assets.map(MapAssets::digest),"base_dependencies":assets.map_or(0,|p|p.base_dependencies().len()),"source_bsp":self.portable_sources.bsp,"content_roots":self.portable_sources.roots,"version":1,"limits":{"files":4096,"file_bytes":16*1024*1024,"decoded_bytes":64*1024*1024,"archive_bytes":64*1024*1024}})
+        json!({"enabled":assets.is_some(),"files":assets.map_or(0,|p|p.entries().len()),"decoded_bytes":assets.map_or(0,MapAssets::decoded_bytes),"compressed_bytes":assets.map_or(0,MapAssets::compressed_bytes),"sha256":assets.map(MapAssets::digest),"base_dependencies":assets.map_or(0,|p|p.base_dependencies().len()),"source_bsp":self.portable_sources.companion_path(),"content_roots":self.portable_sources.roots,"version":1,"limits":{"files":4096,"file_bytes":16*1024*1024,"decoded_bytes":64*1024*1024,"archive_bytes":64*1024*1024}})
     }
 
     pub(super) fn prepare_map_asset_game(
@@ -149,6 +172,7 @@ impl Session {
         if vmf.assets.is_none() {
             return Ok(None);
         }
+        self.portable_sources.refresh_companion(&self.file_claims)?;
         let prepared = dependencies::collect(
             vmf,
             &self.game,
@@ -200,11 +224,16 @@ impl Session {
             None => self.document.snapshot_for_save(),
         };
         let mut sources = Sources {
-            bsp: options.companion_bsp,
+            bsp: options
+                .companion_bsp
+                .as_deref()
+                .map(|path| self.file_claims.companion(path))
+                .transpose()?,
             roots: options.content_roots,
         };
         if options.source_vmf.is_none() && sources.bsp.is_none() && sources.roots.is_empty() {
             sources = self.portable_sources.clone();
+            sources.refresh_companion(&self.file_claims)?;
         }
         let prepared = if matches!(options.action, Action::Attach | Action::Share) {
             let source_game = if options.source_vmf.is_some() {
@@ -276,11 +305,6 @@ impl Session {
         {
             return Err("Export to a different file; use Save to update the open VMF".into());
         }
-        if let Some(bsp) = &sources.bsp
-            && bsp.canonicalize().map_err(|e| e.to_string())? == bound.physical_path()
-        {
-            return Err("Export cannot overwrite the companion BSP".into());
-        }
         if let Some(source) = &options.source_vmf
             && source.canonicalize().map_err(|e| e.to_string())? == bound.physical_path()
         {
@@ -304,12 +328,10 @@ impl Session {
                 if matches!(options.action, Action::ExportPlain) {
                     vmf.assets = None;
                 }
-                vmf.try_write(&WriteOptions::default())
-                    .map_err(|e| e.to_string())?
-                    .into_bytes()
+                super::serialize_map(&vmf)?.into_bytes()
             }
         };
-        if bytes.len() > MAX_VMF_BYTES {
+        if matches!(options.action, Action::ExportAssets) && bytes.len() > MAX_VMF_BYTES {
             return Err("Portable output exceeds 160 MiB".into());
         }
         let mut stage = bound.stage().map_err(|e| e.to_string())?;

@@ -178,7 +178,7 @@ impl StagedFile {
             temporary,
             destination,
             basename,
-            committed: false,
+            cleanup_on_drop: true,
         })
     }
 

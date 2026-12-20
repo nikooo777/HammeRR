@@ -51,6 +51,20 @@ pub(crate) fn checked_geometry(solid: &Solid, report: &mut Report) -> Option<Bru
         report.diagnostics.push(bounds_error(object));
         return None;
     }
+    if geometry.faces.len() != solid.sides.len() {
+        for (index, side) in solid.sides.iter().enumerate() {
+            if side.displacement.is_some()
+                && let Err(error) = map_core::displacement::native::effective_face(&geometry, index)
+            {
+                report.diagnostics.push(Diagnostic::error(
+                    format!("side:{}: {error}", side.id),
+                    Some(object),
+                    Some(geometry.center()),
+                ));
+                return None;
+            }
+        }
+    }
     Some(geometry)
 }
 

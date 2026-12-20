@@ -44,6 +44,9 @@ Use **Reload material assets** after changing materials.
 - Malformed requested HDR fields exclude that light with its entity ID and reason; they do not select LDR. Literal ambient fields are ignored when **Include sky ambient** is off.
 - Unresolved light-value parameters exclude that light in either channel, including HDR and ambient tokens when **Include sky ambient** is off. Other valid lamps remain available.
 - At most 32 visible, unnamed, constant lights, including one sun.
+- A prepared `light_environment` can have up to 4,096 properties, including outputs.
+- If a spotlight cone collapses at BSP precision, widen it or increase the
+  difference between the inner and outer angles.
 - Parenting, switching, patterns and initially dark lights are unsupported.
 - Supported opaque brush faces, terrain and authored model meshes receive either channel.
 - Two-base terrain needs both exact declared static single-frame 2D color textures in RGB888, BGR888, RGBA8888, BGRA8888 or DXT1/3/5 format, with repeat sampling. `%tooltexture` cannot replace either base.

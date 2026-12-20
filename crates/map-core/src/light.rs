@@ -157,6 +157,10 @@ pub(crate) fn directional(entity: &Entity) -> bool {
     })
 }
 
+pub fn is_dynamic(classname: &str) -> bool {
+    classname.eq_ignore_ascii_case("light_dynamic")
+}
+
 fn source_angles(angles: DVec3, angle: f64, pitch: f64) -> DVec3 {
     let yaw = if angle == 0.0 { angles.y } else { angle };
     let elevation = if pitch == 0.0 { angles.x } else { pitch };
@@ -191,6 +195,25 @@ pub fn aimed_direction(
     aim(properties, targets, origin, false)?.ok_or_else(|| "Light pitch is unresolved".into())
 }
 
+pub fn dynamic_direction(
+    entity: &Entity,
+    targets: &Targets<'_>,
+    origin: DVec3,
+) -> Result<DVec3, String> {
+    if let Some(target) = target(entity.properties.unique("target")?, targets)? {
+        return target_direction(origin, target);
+    }
+    let angles = crate::query::checked_point_entity_angles(entity)?;
+    Ok(crate::query::source_angle_basis(angles).x_axis)
+}
+
+fn target_direction(origin: DVec3, target: DVec3) -> Result<DVec3, String> {
+    (target - origin)
+        .try_normalize()
+        .filter(|point| point.is_finite())
+        .ok_or_else(|| "Light target must be finite and distinct from its origin".into())
+}
+
 fn aim(
     properties: &[(String, String)],
     targets: &Targets<'_>,
@@ -217,11 +240,7 @@ fn read_direction(
     defer_pitch: bool,
 ) -> Result<Option<DVec3>, String> {
     if let Some(target) = target {
-        return (target - origin)
-            .try_normalize()
-            .filter(|point| point.is_finite())
-            .map(Some)
-            .ok_or_else(|| "Light target must be finite and distinct from its origin".into());
+        return target_direction(origin, target).map(Some);
     }
     let angles = angles.map_or(Ok(DVec3::ZERO), |raw| {
         parse_vec3(raw)
@@ -375,6 +394,18 @@ pub fn spotlight(
     }
     if inner.is_none_or(|inner| inner == 180.0) && outer.is_none_or(|outer| outer == 180.0) {
         return Ok(Spotlight::Unresolved);
+    }
+    if let Some(outer) = outer {
+        let outer_stop = outer.to_radians().cos() as f32;
+        if outer_stop >= 1.0 {
+            return Err("Spotlight outer cone is too narrow at native float precision".into());
+        }
+        if let Some(inner) = inner
+            && inner < outer
+            && inner.to_radians().cos() as f32 <= outer_stop
+        {
+            return Err("Spotlight cone interval collapses at native float precision".into());
+        }
     }
     let exponent = scalar("_exponent")?;
     if exponent.is_some_and(|exponent| exponent > f64::from(f32::MAX)) {

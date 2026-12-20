@@ -1,5 +1,6 @@
 use super::{Actor, Session};
 use crate::color::{Converted, Input, Space};
+use crate::inspector::Field;
 
 impl Session {
     pub fn convert_color(input: Input) -> Result<Converted, String> {
@@ -34,13 +35,38 @@ impl Session {
         input: Input,
         intensity: Option<f64>,
     ) -> Result<(), String> {
+        self.apply_entity_color(actor, id, key, input, intensity, None)
+    }
+
+    pub fn apply_entity_color(
+        &mut self,
+        actor: Actor,
+        id: u32,
+        key: &str,
+        input: Input,
+        intensity: Option<f64>,
+        expected: Option<&Field>,
+    ) -> Result<(), String> {
         let color = Self::convert_color(input)?;
         let inspector = self.entity_inspector(id)?;
         let field = inspector
             .properties
             .iter()
-            .find(|field| field.key.eq_ignore_ascii_case(key))
-            .ok_or_else(|| format!("unknown color property {key}"))?;
+            .find(|field| field.key.eq_ignore_ascii_case(key));
+        if let Some(expected) = expected
+            && field.is_none_or(|field| {
+                field.key != expected.key
+                    || field.kind != expected.kind
+                    || field.stored != expected.stored
+                    || field.value != expected.value
+                    || field.read_only
+            })
+        {
+            return Err(format!(
+                "{key} changed. Reopen the color picker before applying."
+            ));
+        }
+        let field = field.ok_or_else(|| format!("unknown color property {key}"))?;
         if !matches!(field.kind.as_str(), "color255" | "color1") {
             return Err(format!("{key} is not a color property"));
         }

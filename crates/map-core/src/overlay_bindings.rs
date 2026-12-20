@@ -1,7 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec3;
-use source_formats::{bsp, vmf::Vmf};
+use source_formats::{
+    bsp,
+    vmf::{Solid, Vmf},
+};
 
 use crate::{
     BrushGeometry, EditError, Transaction,
@@ -29,7 +32,20 @@ pub(crate) fn remap(
     tx: &mut Transaction<'_>,
     sides: &BTreeMap<u32, Vec<u32>>,
 ) -> Result<(), EditError> {
-    let writes = plan(tx.vmf(), sides).map_err(EditError::Invalid)?;
+    let writes = plan(tx.vmf(), sides, None).map_err(EditError::Invalid)?;
+    apply(tx, writes)
+}
+
+pub(crate) fn remap_merge(
+    tx: &mut Transaction<'_>,
+    sides: &BTreeMap<u32, Vec<u32>>,
+    merged: &Solid,
+) -> Result<(), EditError> {
+    let writes = plan(tx.vmf(), sides, Some(merged)).map_err(EditError::Invalid)?;
+    apply(tx, writes)
+}
+
+fn apply(tx: &mut Transaction<'_>, writes: Vec<Write>) -> Result<(), EditError> {
     for write in writes {
         let entity = tx.entity_mut(write.entity)?;
         if let Some(location) = write.location {
@@ -42,7 +58,11 @@ pub(crate) fn remap(
     Ok(())
 }
 
-fn plan(vmf: &Vmf, sides: &BTreeMap<u32, Vec<u32>>) -> Result<Vec<Write>, String> {
+fn plan(
+    vmf: &Vmf,
+    sides: &BTreeMap<u32, Vec<u32>>,
+    merged: Option<&Solid>,
+) -> Result<Vec<Write>, String> {
     if sides.is_empty() {
         return Ok(Vec::new());
     }
@@ -64,7 +84,7 @@ fn plan(vmf: &Vmf, sides: &BTreeMap<u32, Vec<u32>>) -> Result<Vec<Write>, String
                 .any(|key| entity.properties.get_all(key).any(mapped))
             {
                 return Err(error(
-                    "this cut touches legacy shoreline source references; edit the transition first",
+                    "this edit touches legacy shoreline source references; edit the transition first",
                 ));
             }
             if !water::side_lists(entity).any(mapped) {
@@ -93,7 +113,7 @@ fn plan(vmf: &Vmf, sides: &BTreeMap<u32, Vec<u32>>) -> Result<Vec<Write>, String
             }
             if location.is_some() && !water::topology_fields_known(entity) {
                 return Err(error(
-                    "this cut touches a water transition with unknown nested fields",
+                    "this edit touches a water transition with unknown nested fields",
                 ));
             }
             if candidates.len() >= bsp::MAX_OVERLAYS + bsp::MAX_WATER_OVERLAYS {
@@ -126,42 +146,37 @@ fn plan(vmf: &Vmf, sides: &BTreeMap<u32, Vec<u32>>) -> Result<Vec<Write>, String
         return Ok(Vec::new());
     }
 
+    if merged.is_some() {
+        required.extend(sides.keys());
+    }
     let mut surfaces = BTreeMap::new();
     let owners = vmf.world.solids.iter().chain(
         vmf.entities
             .iter()
-            .filter(|entity| {
-                entity
-                    .classname()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("func_detail"))
-            })
+            .filter(|entity| crate::brush::is_detail(entity))
             .flat_map(|entity| &entity.solids),
     );
     for solid in owners.filter(|solid| solid.sides.iter().any(|side| required.contains(&side.id))) {
-        let geometry = BrushGeometry::from_solid(solid).map_err(|error| {
-            format!(
-                "Brush {}: cannot retain overlay bindings: {error}",
-                solid.id
-            )
-        })?;
-        let terrain = solid.sides.iter().any(|side| side.displacement.is_some());
-        for face in geometry.faces {
-            let side = &solid.sides[face.side];
-            if required.contains(&side.id)
-                && (!terrain || side.displacement.is_some())
-                && surfaces
-                    .insert(
-                        side.id,
-                        face.vertices
-                            .into_iter()
-                            .map(crate::displacement::native::stored_vertex)
-                            .collect(),
-                    )
-                    .is_some()
-            {
-                return Err(format!("Duplicate overlay receiver side {}", side.id));
-            }
+        add_surfaces(solid, &required, &mut surfaces)?;
+    }
+    if let Some(merged) = merged {
+        if merged.hidden {
+            return Err(format!(
+                "Brush {}: merge would leave an overlay on a hidden brush",
+                merged.id
+            ));
         }
+        let materials = vmf
+            .solids()
+            .flat_map(|solid| &solid.sides)
+            .filter(|side| sides.contains_key(&side.id))
+            .map(|side| (side.id, side.material.as_str()))
+            .collect::<BTreeMap<_, _>>();
+        for candidate in &candidates {
+            candidate.check_merge(sides, &surfaces, &materials)?;
+        }
+        surfaces.retain(|id, _| !sides.contains_key(id));
+        add_surfaces(merged, &required, &mut surfaces)?;
     }
     candidates
         .into_iter()
@@ -169,7 +184,79 @@ fn plan(vmf: &Vmf, sides: &BTreeMap<u32, Vec<u32>>) -> Result<Vec<Write>, String
         .collect()
 }
 
+fn add_surfaces(
+    solid: &Solid,
+    required: &BTreeSet<u32>,
+    surfaces: &mut BTreeMap<u32, Vec<DVec3>>,
+) -> Result<(), String> {
+    let geometry = BrushGeometry::from_solid(solid).map_err(|error| {
+        format!(
+            "Brush {}: cannot retain overlay bindings: {error}",
+            solid.id
+        )
+    })?;
+    let terrain = solid.sides.iter().any(|side| side.displacement.is_some());
+    for face in geometry.faces {
+        let side = &solid.sides[face.side];
+        if required.contains(&side.id)
+            && (!terrain || side.displacement.is_some())
+            && surfaces
+                .insert(
+                    side.id,
+                    face.vertices
+                        .into_iter()
+                        .map(crate::displacement::native::stored_vertex)
+                        .collect(),
+                )
+                .is_some()
+        {
+            return Err(format!("Duplicate overlay receiver side {}", side.id));
+        }
+    }
+    Ok(())
+}
+
 impl Candidate {
+    fn check_merge(
+        &self,
+        sides: &BTreeMap<u32, Vec<u32>>,
+        surfaces: &BTreeMap<u32, Vec<DVec3>>,
+        materials: &BTreeMap<u32, &str>,
+    ) -> Result<(), String> {
+        let frame = Frame::new(&self.definition)?;
+        for (&source, replacements) in sides {
+            if self.definition.sides.contains(&source) {
+                if replacements.is_empty() || !surfaces.contains_key(&source) {
+                    return Err(format!(
+                        "entity:{}: merge cannot preserve overlay side {source}; rebind the overlay first",
+                        self.entity
+                    ));
+                }
+                let target = replacements[0];
+                if !self.definition.sides.contains(&target)
+                    && !materials[&source].eq_ignore_ascii_case(materials[&target])
+                {
+                    return Err(format!(
+                        "entity:{}: merge changes the receiver material on overlay side {source}; match the materials or rebind the overlay first",
+                        self.entity
+                    ));
+                }
+            } else if replacements.iter().any(|id| self.branches.contains(id))
+                && surfaces.get(&source).is_some_and(|face| frame.covers(face))
+                && !self.definition.sides.iter().any(|bound| {
+                    sides.get(bound) == Some(replacements)
+                        && surfaces.get(bound) == surfaces.get(&source)
+                })
+            {
+                return Err(format!(
+                    "entity:{}: merge combines the overlay receiver with unbound side {source} inside the projection; rebind the overlay first",
+                    self.entity
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn write(self, surfaces: &BTreeMap<u32, Vec<DVec3>>) -> Result<Option<Write>, String> {
         let frame = Frame::new(&self.definition)?;
         let intersects = |id: &u32| surfaces.get(id).is_some_and(|face| frame.covers(face));
@@ -184,13 +271,13 @@ impl Candidate {
         output.extend(descendants);
         if !output.iter().any(intersects) {
             return Err(format!(
-                "entity:{}: this cut removes the overlay's entire projection; rebind or remove the overlay first",
+                "entity:{}: this edit removes the overlay's entire projection; rebind or remove the overlay first",
                 self.entity
             ));
         }
         if output.len() > bsp::MAX_OVERLAY_FACES {
             return Err(format!(
-                "entity:{}: this cut exceeds the overlay's {}-side limit",
+                "entity:{}: this edit exceeds the overlay's {}-side limit",
                 self.entity,
                 bsp::MAX_OVERLAY_FACES
             ));

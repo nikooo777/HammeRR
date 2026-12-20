@@ -19,6 +19,9 @@ Join adjacent or overlapping brushes into one convex solid.
 - 2–16 brushes, with at most 64 faces per source and result.
 - Sources must share their world or brush-entity owner.
 - The complete filled volume must be convex. Gaps, cavities and concave unions reject.
+- If precision prevents a reliable volume check, merge fewer brushes at a time.
+- Merge keeps overlays and manual cubemap bindings on the surviving faces.
+  Rebind them first if a receiver would disappear or the bindings conflict.
 - Terrain is unsupported.
 - Outer faces retain their source settings. Coincident planes use the lowest brush ID, then face ID.
 - The lowest source brush ID survives. Internal faces disappear.

@@ -63,9 +63,6 @@ fn bounds_error(object: String) -> Diagnostic {
     )
 }
 
-/// Entities that the compiler consumes instead of passing to the game.
-const CONSUMED: &[&str] = &["func_detail"];
-
 pub fn unresolved_instance_class(classname: &str) -> bool {
     ["func_instance", "func_instance_parms"]
         .iter()
@@ -460,7 +457,7 @@ impl<'a> Map<'a> {
             .chain(
                 vmf.entities
                     .iter()
-                    .filter(|entity| !entity.hidden && entity.classname() == Some("func_detail"))
+                    .filter(|entity| !entity.hidden && map_core::brush::is_detail(entity))
                     .flat_map(|entity| {
                         entity.solids.iter().map(move |solid| {
                             (
@@ -632,7 +629,7 @@ impl<'a> Map<'a> {
             {
                 continue;
             }
-            if CONSUMED.contains(&classname.as_str()) {
+            if map_core::brush::is_detail(entity) {
                 for solid in entity.solids.iter().filter(|s| !s.hidden) {
                     control.checkpoint()?;
                     map.add_brush(solid, 0, contents::DETAIL, None, report, control)?;

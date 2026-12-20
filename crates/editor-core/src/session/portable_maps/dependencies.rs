@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use compiler::water_dependencies::{self, DependencyRole};
 use map_core::checks::{Location, Report, Severity};
 use source_formats::{
-    bsp::{Bsp, PakArchive, PakEntry, PakLimits},
+    bsp::{Bsp, DetailProps, PakArchive, PakEntry, PakLimits},
     fgd::Catalog,
     gamefs::{GameFs, Mount, MountedPath, asset_relative},
     keyvalues::{self, Node},
@@ -62,7 +63,7 @@ pub(super) fn required_base(paths: &BTreeSet<String>) -> impl Iterator<Item = &S
 
 #[derive(Default, Clone)]
 pub(in crate::session) struct Sources {
-    pub bsp: Option<PathBuf>,
+    pub bsp: Option<crate::path_claims::Claim>,
     pub roots: Vec<PathBuf>,
 }
 
@@ -205,6 +206,15 @@ enum Input<'a> {
 type Cues = BTreeMap<String, Option<Vec<String>>>;
 type Surfaces = BTreeMap<String, Vec<Node>>;
 
+#[derive(Default)]
+struct Details {
+    dictionary: String,
+    atlas: String,
+    brushes: BTreeSet<String>,
+    types: BTreeSet<String>,
+    pending: Option<(String, Location)>,
+}
+
 pub(in crate::session) struct Collection<'a> {
     input: Input<'a>,
     source: Option<&'a Path>,
@@ -213,6 +223,7 @@ pub(in crate::session) struct Collection<'a> {
     queued: BTreeSet<String>,
     pending: VecDeque<(String, String, Location)>,
     emission: Option<String>,
+    details: Details,
     surfaces: Option<Result<Surfaces, String>>,
     surface_uses: BTreeSet<String>,
     smoke_sequences: BTreeSet<String>,
@@ -234,6 +245,7 @@ impl<'a> Collection<'a> {
             queued: BTreeSet::new(),
             pending: VecDeque::new(),
             emission: None,
+            details: Details::default(),
             surfaces: None,
             surface_uses: BTreeSet::new(),
             smoke_sequences: BTreeSet::new(),
@@ -281,8 +293,8 @@ impl<'a> Collection<'a> {
 
     fn read(&mut self, path: &str, from: &str) -> Result<Vec<u8>, String> {
         let maximum = match self.input {
+            _ if path.ends_with(".vmt") => water_dependencies::MAX_MATERIAL_BYTES,
             Input::Package(_) => PakLimits::default().max_entry_bytes,
-            Input::Mounted { .. } if path.ends_with(".vmt") => 1024 * 1024,
             Input::Mounted { .. } => source_formats::mdl::MAX_MODEL_BYTES,
         };
         self.read_required(path, from, maximum)
@@ -380,6 +392,9 @@ impl<'a> Collection<'a> {
     }
 
     fn world(&mut self, vmf: &Vmf) -> Result<(), String> {
+        let material = vmf.world.properties.get("detailmaterial");
+        self.details.atlas = vmt::material_path(DetailProps::sprite_material_name(material));
+        self.details.dictionary = compiler::generated_detail_dictionary_path(vmf)?;
         let emission = compiler::material_emission_file_field(&vmf.world.properties)?
             .filter(|path| !path.trim().is_empty())
             .map(|path| {
@@ -404,21 +419,69 @@ impl<'a> Collection<'a> {
                 )?;
             }
         }
-        if let Some(detail) = vmf
+        if vmf
             .world
             .properties
             .get("detailvbsp")
-            .filter(|value| !value.is_empty())
+            .is_some_and(|value| !value.trim().is_empty())
         {
-            self.enqueue(detail.into(), "world detailvbsp")?;
+            self.enqueue(self.details.dictionary.clone(), "world detailvbsp")?;
         }
-        if let Some(detail) = vmf
-            .world
-            .properties
-            .get("detailmaterial")
-            .filter(|value| !value.is_empty())
-        {
-            self.enqueue(vmt::material_path(detail), "world detailmaterial")?;
+        if material.is_some_and(|name| !name.is_empty()) {
+            self.enqueue(self.details.atlas.clone(), "world detailmaterial")?;
+        }
+        Ok(())
+    }
+
+    fn brush_material(&mut self, path: String, from: impl Into<String>) -> Result<(), String> {
+        self.enqueue(path.clone(), from)?;
+        self.details.brushes.insert(path);
+        Ok(())
+    }
+
+    fn detail_assets(&mut self, from: &str) -> Result<(), String> {
+        let details = std::mem::take(&mut self.details);
+        let path = &details.dictionary;
+        let bytes =
+            self.read_required(path, from, compiler::MAX_GENERATED_DETAIL_DICTIONARY_BYTES)?;
+        let nodes = compiler::parse_generated_detail_dictionary(&bytes)
+            .map_err(|error| format!("{path}: {error}"))?;
+        let mut found = BTreeSet::new();
+        let mut sprites = false;
+        for node in nodes {
+            let name = node.key.to_ascii_lowercase();
+            if !details.types.contains(&name) {
+                continue;
+            }
+            if !found.insert(name) {
+                return Err(format!("{path}: duplicate detail type {}", node.key));
+            }
+            let groups = node
+                .children()
+                .ok_or_else(|| format!("{path}: detail type {} requires a block", node.key))?;
+            for fields in groups
+                .iter()
+                .filter_map(Node::children)
+                .flatten()
+                .filter_map(Node::children)
+            {
+                for field in fields {
+                    if field.key.eq_ignore_ascii_case("sprite") {
+                        sprites = true;
+                    } else if field.key.eq_ignore_ascii_case("model") {
+                        let model =
+                            source_formats::mdl::model_path(field.as_str().unwrap_or_default())
+                                .map_err(|error| format!("{path}: {error}"))?;
+                        self.enqueue(model, path)?;
+                    }
+                }
+            }
+        }
+        if let Some(missing) = details.types.difference(&found).next() {
+            return Err(format!("{path}: missing detail type {missing}"));
+        }
+        if sprites {
+            self.enqueue(details.atlas, path)?;
         }
         Ok(())
     }
@@ -466,6 +529,13 @@ impl<'a> Collection<'a> {
             .unwrap_or_default()
             .to_ascii_lowercase();
         let class = class.as_str();
+        let detail_sprite = class == "prop_detail_sprite";
+        if detail_sprite {
+            self.enqueue(
+                self.details.atlas.clone(),
+                format!("entity {} detail sprite", entity.id),
+            )?;
+        }
         if class == "prop_static"
             && let Some((_, message)) = compiler::instances::unresolved_parameter(entity)
         {
@@ -518,6 +588,7 @@ impl<'a> Collection<'a> {
         if matches!(self.input, Input::Package(_))
             && definition.is_none()
             && !compiler::decals::is_class(class)
+            && !detail_sprite
             && !water_transition
         {
             return Err(format!(
@@ -588,9 +659,17 @@ impl<'a> Collection<'a> {
     }
 
     fn next(&mut self) -> Option<Result<(), String>> {
-        let (path, from, location) = self.pending.pop_front()?;
+        while let Some((path, from, location)) = self.pending.pop_front() {
+            if path == self.details.dictionary {
+                self.details.pending = Some((from, location));
+                continue;
+            }
+            self.location = location;
+            return Some(self.process(&path, &from));
+        }
+        let (from, location) = self.details.pending.take()?;
         self.location = location;
-        Some(self.process(&path, &from))
+        Some(self.detail_assets(&from))
     }
 
     fn warn(&self, report: &mut Report, error: String) {
@@ -646,7 +725,7 @@ impl<'a> Collection<'a> {
         report: &mut Report,
     ) {
         self.location = location.clone();
-        if let Err(error) = self.enqueue(path.into(), "brush material") {
+        if let Err(error) = self.brush_material(path.into(), "brush material") {
             self.warn(report, error);
         }
     }
@@ -858,58 +937,32 @@ impl<'a> Collection<'a> {
         Ok(())
     }
 
-    fn material_nodes(&mut self, fields: &[Node], from: &str) -> Result<(), String> {
+    fn material_nodes(&mut self, fields: &[Node], from: &str, liquid: bool) -> Result<(), String> {
         for field in fields {
             if let Some(value) = field.as_str() {
                 let key = field.key.to_ascii_lowercase();
                 if key == "$surfaceprop" || key == "$surfaceprop2" {
                     self.surface_property(value, from)?;
-                } else if key == "include" {
-                    self.enqueue(vmt::material_path(value), from)?;
-                } else if [
-                    "$albedo",
-                    "$basetexture",
-                    "$basetexture2",
-                    "$bumpmap",
-                    "$bumpmap2",
-                    "$bumpmap3",
-                    "$normalmap",
-                    "$detail",
-                    "$envmap",
-                    "$envmapmask",
-                    "$envmapmask2",
-                    "$iris",
-                    "$selfillummask",
-                    "$phongexponenttexture",
-                    "$lightwarptexture",
-                    "$blendmodulatetexture",
-                    "$flowmap",
-                    "$reflecttexture",
-                    "$refracttexture",
-                    "$dudvmap",
-                    "$hdrbasetexture",
-                    "$hdrcompressedtexture",
-                    "$hdrcompressedtexture0",
-                    "$hdrcompressedtexture1",
-                    "$hdrcompressedtexture2",
-                    "$texture2",
-                    "%tooltexture",
-                ]
-                .contains(&key.as_str())
-                    || key.ends_with("texture")
-                    || ["texture1", "texture2", "texture3", "texture4"]
-                        .iter()
-                        .any(|suffix| key.ends_with(suffix))
-                {
-                    if value.eq_ignore_ascii_case("env_cubemap")
-                        || value.to_ascii_lowercase().starts_with("_rt_")
-                    {
-                        continue;
-                    }
-                    if value.is_empty() {
+                } else if let Some(role) = water_dependencies::material_dependency(&key, value) {
+                    if value.trim().is_empty() {
                         return Err(format!("Empty resource declaration: {from} → {key}"));
                     }
-                    self.enqueue(vmt::texture_path(value), from)?;
+                    match role {
+                        DependencyRole::PatchInclude
+                        | DependencyRole::CompilerMaterial
+                        | DependencyRole::RuntimeMaterial => {
+                            self.enqueue(vmt::material_path(value), from)?;
+                        }
+                        DependencyRole::CubemapTexture if liquid => {
+                            for hdr in [false, true] {
+                                let path = vmt::cubemap_path(value, hdr)
+                                    .map_err(|error| format!("{from} → {key}: {error}"))?;
+                                self.enqueue(path, from)?;
+                            }
+                        }
+                        _ if value.to_ascii_lowercase().starts_with("_rt_") => {}
+                        _ => self.enqueue(vmt::texture_path(value), from)?,
+                    }
                 }
             } else if let Some(children) = field.children() {
                 if field.key.eq_ignore_ascii_case("proxies") {
@@ -947,7 +1000,7 @@ impl<'a> Collection<'a> {
                         }
                     }
                 } else {
-                    self.material_nodes(children, from)?;
+                    self.material_nodes(children, from, liquid)?;
                 }
             }
         }
@@ -958,39 +1011,55 @@ impl<'a> Collection<'a> {
         if self.registry_sources.contains(path) || self.sound_sources.contains(path) {
             return Ok(());
         }
-        if matches!(self.input, Input::Mounted { .. }) {
-            if path.ends_with(".vmt") {
-                let mut material = self.resolve_material(path, from)?;
+        if path.ends_with(".vmt") {
+            let mut material = self.resolve_material(path, from)?;
+            if !self.details.dictionary.is_empty()
+                && self.details.brushes.contains(path)
+                && let Some(name) = material
+                    .get("%detailtype")
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+            {
+                self.details.types.insert(name.to_ascii_lowercase());
+                self.enqueue(self.details.dictionary.clone(), path)?;
+            }
+            let water = water_dependencies::is_water_shader(&material.shader);
+            let liquid = water || material.compile_flag("%compileslime");
+            if water && material.get("$normalmap").is_none() {
+                self.enqueue(
+                    vmt::texture_path(water_dependencies::DEFAULT_NORMAL_MAP),
+                    path,
+                )?;
+            }
+            if matches!(self.input, Input::Mounted { .. }) {
                 let mut fields = material
                     .params
                     .into_iter()
                     .map(|(key, value)| Node::string(key, value))
                     .collect::<Vec<_>>();
                 fields.append(&mut material.blocks);
-                return self.material_nodes(&fields, path);
+                return self.material_nodes(&fields, path, liquid);
             }
-            if matches!(
-                path.rsplit_once('.').map(|(_, ext)| ext),
-                Some("vtf" | "vvd" | "wav" | "mp3" | "raw" | "rad")
-            ) {
-                return if self.exists(path, from)? {
-                    Ok(())
-                } else {
-                    Err(format!("Missing dependency: {from} → {path}"))
-                };
-            }
-        }
-        let bytes = self.read(path, from)?;
-        if path.ends_with(".vmt") {
-            if bytes.len() > 1024 * 1024 {
-                return Err(format!("Material exceeds 1 MiB: {path}"));
-            }
+            let bytes = self.read(path, from)?;
             let text = std::str::from_utf8(&bytes).map_err(|error| format!("{path}: {error}"))?;
             let nodes = keyvalues::parse_lenient_bounded(text, 64, 4096)
                 .map_err(|error| format!("{path}: {error}"))?;
-            self.material_nodes(&nodes, path)?;
-            self.resolve_material(path, from)?;
-        } else if path.ends_with(".mdl") {
+            return self.material_nodes(&nodes, path, liquid);
+        }
+        if matches!(self.input, Input::Mounted { .. })
+            && matches!(
+                path.rsplit_once('.').map(|(_, ext)| ext),
+                Some("vtf" | "vvd" | "wav" | "mp3" | "raw" | "rad")
+            )
+        {
+            return if self.exists(path, from)? {
+                Ok(())
+            } else {
+                Err(format!("Missing dependency: {from} → {path}"))
+            };
+        }
+        let bytes = self.read(path, from)?;
+        if path.ends_with(".mdl") {
             let (materials, directories) =
                 model::material_resources(&bytes).map_err(|error| format!("{path}: {error}"))?;
             if let Some(surface) =
@@ -1137,9 +1206,14 @@ pub(super) fn collect(
         );
     }
     let mut bsp_source = None;
-    if let Some(path) = &sources.bsp {
+    if let Some(claim) = &sources.bsp {
+        let bound = claim.destination();
+        let path = bound.authored_path();
         let source = Source::capture(path, PakLimits::default().max_bsp_bytes as u64)
             .map_err(|e| e.to_string())?;
+        bound
+            .verify()
+            .map_err(|error| format!("Companion BSP {}: {error}", path.display()))?;
         let bytes = source
             .clone()
             .read()
@@ -1188,7 +1262,7 @@ pub(super) fn collect(
     }
     for solid in vmf.solids() {
         for side in &solid.sides {
-            c.enqueue(
+            c.brush_material(
                 vmt::material_path(&side.material),
                 format!("brush {} side {}", solid.id, side.id),
             )?;

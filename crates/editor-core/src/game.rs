@@ -5,9 +5,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use source_formats::bsp::{Bsp, PakLimits};
+use source_formats::file_publication::{BoundDestination, Policy, TemporaryFile};
 use source_formats::gamefs::GameFs;
 use tempfile::NamedTempFile;
 
+use crate::path_claims::{Authority, Claim};
 use crate::runtime::native_activity::{Permit, Phase, Target};
 
 const MAX_LOG_BYTES: u64 = 256 * 1024;
@@ -210,9 +212,46 @@ impl Drop for Process {
     }
 }
 
+struct StagedMap {
+    file: TemporaryFile,
+    claim: Claim,
+}
+
+impl StagedMap {
+    fn create(path: &Path, claims: &Authority) -> Result<Self, String> {
+        let destination = BoundDestination::capture(path, Policy::ReplaceEntry)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let claim = claims.play_map(destination.clone())?;
+        let file = destination
+            .create_temporary()
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(Self { file, claim })
+    }
+
+    fn verify(&self) -> Result<(), String> {
+        let staged = self.file.verify().map_err(|error| {
+            format!(
+                "Staged map changed at {}: {error}",
+                self.claim.destination().authored_path().display()
+            )
+        })?;
+        self.claim.published(staged);
+        Ok(())
+    }
+
+    fn cleanup(self) -> Result<(), String> {
+        self.file.close().map_err(|error| {
+            format!(
+                "Owned map cleanup at {}: {error}",
+                self.claim.destination().authored_path().display()
+            )
+        })
+    }
+}
+
 #[derive(Default)]
 struct Startup {
-    map: Option<NamedTempFile>,
+    map: Option<StagedMap>,
     download_list: Option<PathBuf>,
     permit: Option<Permit>,
     cleanup: Option<Result<(), String>>,
@@ -224,11 +263,10 @@ impl Startup {
             return result.clone();
         }
         let mut failures = Vec::new();
-        if let Some(map) = self.map.take() {
-            let path = map.path().to_owned();
-            if let Err(error) = map.close() {
-                failures.push(format!("Owned map cleanup at {}: {error}", path.display()));
-            }
+        if let Some(map) = self.map.take()
+            && let Err(error) = map.cleanup()
+        {
+            failures.push(error);
         }
         if let Some(path) = self.download_list.take() {
             match std::fs::remove_file(&path) {
@@ -260,12 +298,16 @@ impl Drop for Startup {
     }
 }
 
-fn temporary(directory: &Path, prefix: &str, suffix: &str) -> Result<NamedTempFile, String> {
+fn temporary_name(prefix: &str) -> Result<String, String> {
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_nanos();
-    let prefix = format!("{prefix}{}_{timestamp}", std::process::id());
+    Ok(format!("{prefix}{}_{timestamp}", std::process::id()))
+}
+
+fn temporary(directory: &Path, prefix: &str, suffix: &str) -> Result<NamedTempFile, String> {
+    let prefix = temporary_name(prefix)?;
     tempfile::Builder::new()
         .prefix(&prefix)
         .rand_bytes(0)
@@ -394,6 +436,7 @@ impl Run {
         install: &Install,
         bsp: &Path,
         expected: &compiler::FileIdentity,
+        claims: &Authority,
         permit: Option<Permit>,
         checkpoint: impl FnMut(LaunchCheckpoint) -> Result<(), String>,
     ) -> Result<Self, String> {
@@ -401,6 +444,7 @@ impl Run {
             install,
             bsp,
             Some(expected),
+            claims,
             permit,
             checkpoint,
             spawn_monitor,
@@ -417,13 +461,22 @@ impl Run {
             Arc<Mutex<Status>>,
         ) -> std::io::Result<std::thread::JoinHandle<()>>,
     ) -> Result<Self, String> {
-        Self::launch_expected_with_monitor(install, bsp, None, permit, |_| checkpoint(), monitor)
+        Self::launch_expected_with_monitor(
+            install,
+            bsp,
+            None,
+            &Authority::default(),
+            permit,
+            |_| checkpoint(),
+            monitor,
+        )
     }
 
     fn launch_expected_with_monitor(
         install: &Install,
         bsp: &Path,
         expected: Option<&compiler::FileIdentity>,
+        claims: &Authority,
         permit: Option<Permit>,
         mut checkpoint: impl FnMut(LaunchCheckpoint) -> Result<(), String>,
         monitor: impl FnOnce(
@@ -441,6 +494,7 @@ impl Run {
             install,
             bsp,
             expected,
+            claims,
             &mut startup,
             &mut checkpoint,
             monitor,
@@ -463,6 +517,7 @@ impl Run {
         install: &Install,
         bsp: &Path,
         expected: Option<&compiler::FileIdentity>,
+        claims: &Authority,
         startup: &mut Startup,
         checkpoint: &mut impl FnMut(LaunchCheckpoint) -> Result<(), String>,
         monitor: impl FnOnce(
@@ -492,16 +547,13 @@ impl Run {
         checkpoint(LaunchCheckpoint::Progress)?;
         let maps = install.game.join("maps");
         std::fs::create_dir_all(&maps).map_err(|e| e.to_string())?;
-        startup.map = Some(temporary(&maps, "hammerr_", ".bsp")?);
-        let map_file = startup.map.as_mut().expect("startup owns the staged map");
-        let map = map_file
-            .path()
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .ok_or("invalid temporary map filename")?
-            .to_owned();
+        let map = temporary_name("hammerr_")?;
+        let staged = startup
+            .map
+            .insert(StagedMap::create(&maps.join(format!("{map}.bsp")), claims)?);
         let bytes = stage_map_bytes(&bytes, &map)?;
         checkpoint(LaunchCheckpoint::Progress)?;
+        let map_file = staged.file.file_mut();
         map_file.write_all(&bytes).map_err(|e| e.to_string())?;
         map_file.flush().map_err(|e| e.to_string())?;
         let console = Arc::new(temporary(&install.game, "hammerr_console_", ".log")?);
@@ -517,6 +569,7 @@ impl Run {
         let libraries = std::env::join_paths(library_paths).map_err(|e| e.to_string())?;
         checkpoint(LaunchCheckpoint::Boundary)?;
         install.verify()?;
+        staged.verify()?;
         let child = Command::new(&install.executable)
             .current_dir(&install.root)
             .env("LD_LIBRARY_PATH", libraries)

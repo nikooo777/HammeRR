@@ -27,14 +27,18 @@ pub struct BulkRenamePlan {
     pub error: Option<String>,
 }
 
-struct Work(usize);
+pub(super) struct Work(usize);
 
 impl Work {
+    pub(super) fn new() -> Self {
+        Self(MAX_WORK)
+    }
+
     fn charge(&mut self, amount: usize) -> Result<(), String> {
         self.0 = self
             .0
             .checked_sub(amount)
-            .ok_or("Bulk rename exceeds its reference work limit")?;
+            .ok_or("Rename exceeds its reference work limit")?;
         Ok(())
     }
 }
@@ -102,6 +106,66 @@ fn classes_allowed(document: &Document, catalog: &Catalog, reference: &Reference
     }
 }
 
+pub(super) fn names_collide(left: &str, right: &str) -> bool {
+    native_match(left, right) || native_match(right, left)
+}
+
+pub(super) fn affected<'a>(
+    names: impl Iterator<Item = (&'a str, &'a str)>,
+    target: &str,
+    work: &mut Work,
+) -> Result<bool, String> {
+    let mut matched = false;
+    for (old, new) in names {
+        work.charge(
+            old.len()
+                .saturating_add(new.len())
+                .saturating_add(target.len())
+                .saturating_add(1),
+        )?;
+        matched |= !old.is_empty() && native_match(old, target) || native_match(new, target);
+    }
+    Ok(matched)
+}
+
+pub(super) fn check_recipients(
+    document: &Document,
+    catalog: &Catalog,
+    after_names: &BTreeMap<u32, &str>,
+    reference: &Reference,
+    replacement: &str,
+    review_membership: bool,
+    work: &mut Work,
+) -> Result<(), String> {
+    let classes = classes_allowed(document, catalog, reference);
+    for hidden in [false, true] {
+        let before = resolved(
+            document,
+            &BTreeMap::new(),
+            &reference.target,
+            classes,
+            hidden,
+            work,
+        )?;
+        let after = resolved(document, after_names, replacement, classes, hidden, work)?;
+        if before == after
+            || review_membership
+                && before
+                    .symmetric_difference(&after)
+                    .all(|id| after_names.contains_key(id))
+        {
+            continue;
+        }
+        return Err(format!(
+            "{} ({}) would change target identities {before:?} → {after:?}; {}",
+            source_label(reference),
+            reference.target,
+            reference.reason
+        ));
+    }
+    Ok(())
+}
+
 fn validate_names(
     document: &Document,
     catalog: &Catalog,
@@ -131,9 +195,7 @@ fn validate_names(
                     .saturating_add(name.new_name.len())
                     .saturating_add(1),
             )?;
-            if native_match(&other.new_name, &name.new_name)
-                || native_match(&name.new_name, &other.new_name)
-            {
+            if names_collide(&other.new_name, &name.new_name) {
                 return Err(format!(
                     "More than one captured entity would be named {}",
                     name.new_name
@@ -178,7 +240,7 @@ fn validate_names(
                 work.charge(super::properties_work(entity, "targetname"))?;
                 for value in entity.properties.get_all("targetname") {
                     work.charge(old.len().saturating_add(value.len()).saturating_add(1))?;
-                    if native_match(value, old) || native_match(old, value) {
+                    if names_collide(value, old) {
                         shared.push(entity.id);
                         break;
                     }
@@ -202,7 +264,7 @@ fn validate_names(
                         .saturating_add(value.len())
                         .saturating_add(1),
                 )?;
-                if native_match(value, &name.new_name) || native_match(&name.new_name, value) {
+                if names_collide(value, &name.new_name) {
                     return Err(format!(
                         "Entity {} already uses {}; it is outside the captured rename set",
                         other.id, name.new_name
@@ -310,19 +372,13 @@ fn planned_references(
         if reference.target.starts_with('!') {
             continue;
         }
-        let mut affected = false;
-        for name in names {
-            let old = name.old_name.as_deref().unwrap_or_default();
-            work.charge(
-                old.len()
-                    .saturating_add(name.new_name.len())
-                    .saturating_add(reference.target.len())
-                    .saturating_add(1),
-            )?;
-            affected |= !old.is_empty() && native_match(old, &reference.target)
-                || native_match(&name.new_name, &reference.target);
-        }
-        if !affected {
+        let pairs = names.iter().map(|name| {
+            (
+                name.old_name.as_deref().unwrap_or_default(),
+                name.new_name.as_str(),
+            )
+        });
+        if !affected(pairs, &reference.target, work)? {
             continue;
         }
         let replacement = (reference.certain && !reference.target.contains('*'))
@@ -336,26 +392,15 @@ fn planned_references(
             .flatten()
             .map(|name| name.new_name.as_str())
             .unwrap_or(&reference.target);
-        let classes = classes_allowed(document, catalog, &reference);
-        for hidden in [false, true] {
-            let before = resolved(
-                document,
-                &BTreeMap::new(),
-                &reference.target,
-                classes,
-                hidden,
-                work,
-            )?;
-            let after = resolved(document, &after_names, replacement, classes, hidden, work)?;
-            if before != after {
-                return Err(format!(
-                    "{} ({}) would change target identities {before:?} → {after:?}; {}",
-                    source_label(&reference),
-                    reference.target,
-                    reference.reason
-                ));
-            }
-        }
+        check_recipients(
+            document,
+            catalog,
+            &after_names,
+            &reference,
+            replacement,
+            false,
+            work,
+        )?;
         let mut after = reference.value.clone();
         after.replace_range(reference.span.clone(), replacement);
         let changed = after != reference.value;
@@ -438,7 +483,7 @@ pub fn plan_many(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let mut work = Work(MAX_WORK);
+    let mut work = Work::new();
     let validated = super::checked::scan_checked(document, catalog).and_then(|scan| {
         validate_names(document, catalog, &names, &mut work)?;
         planned_references(document, catalog, &names, scan, &mut work)

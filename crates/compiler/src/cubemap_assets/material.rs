@@ -767,7 +767,7 @@ impl<'a> Graph<'a> {
     }
 }
 
-fn texture_parameter(key: &str) -> bool {
+pub(crate) fn texture_parameter(key: &str) -> bool {
     let Some(key) = key.strip_prefix('$') else {
         return false;
     };

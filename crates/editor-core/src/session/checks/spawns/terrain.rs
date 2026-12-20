@@ -25,7 +25,7 @@ pub(super) fn check(scene: &Scene<'_>, game: &GameFs, spawns: &mut [Spawn]) -> R
     }
     if let Some(entity) = vmf.entities.iter().find(|entity| {
         !entity.hidden
-            && entity.classname() == Some("func_detail")
+            && map_core::brush::is_detail(entity)
             && entity.properties.get_all("classname").count() != 1
             && entity.solids.iter().any(|solid| {
                 !solid.hidden && solid.sides.iter().any(|side| side.displacement.is_some())

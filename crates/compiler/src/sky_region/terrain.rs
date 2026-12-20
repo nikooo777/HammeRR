@@ -53,7 +53,7 @@ fn source_sides<'a>(
     }
     for entity in &vmf.entities {
         admission.consume(1 + entity.solids.len())?;
-        if entity.hidden || entity.classname() != Some("func_detail") {
+        if entity.hidden || !map_core::brush::is_detail(entity) {
             continue;
         }
         for solid in entity.solids.iter().filter(|solid| !solid.hidden) {

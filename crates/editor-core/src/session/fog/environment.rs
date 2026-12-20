@@ -160,7 +160,7 @@ fn preflight(vmf: &Vmf) -> Result<(), String> {
     let solids = vmf.world.solids.iter().chain(
         vmf.entities
             .iter()
-            .filter(|entity| !entity.hidden && entity.classname() == Some("func_detail"))
+            .filter(|entity| !entity.hidden && map_core::brush::is_detail(entity))
             .flat_map(|entity| &entity.solids),
     );
     for solid in solids.filter(|solid| !solid.hidden) {

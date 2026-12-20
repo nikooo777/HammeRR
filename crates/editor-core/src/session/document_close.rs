@@ -153,11 +153,14 @@ impl Session {
                 self.geometry
                     .transform_preview
                     .as_ref()
-                    .map(|_| json!(true)),
+                    .map(|preview| json!(preview.review_serial)),
             ),
             (
                 "clip",
-                self.geometry.clip_preview.as_ref().map(|_| json!(true)),
+                self.geometry
+                    .clip_preview
+                    .as_ref()
+                    .map(|preview| json!(preview.review_serial)),
             ),
             (
                 "faces",

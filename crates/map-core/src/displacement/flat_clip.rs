@@ -784,7 +784,7 @@ fn check_source<'a>(
     let info = source.info;
     let (owner, _) = crate::subobject::solid(document, solid.id)?;
     if let ObjectId::Entity(id) = owner
-        && document.entity(id).and_then(|entity| entity.classname()) != Some("func_detail")
+        && !document.entity(id).is_some_and(crate::brush::is_detail)
     {
         return Err(invalid(
             "Terrain retiling requires world or func_detail brushes",

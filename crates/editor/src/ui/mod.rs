@@ -140,7 +140,7 @@ struct Ui {
     overlay: Option<overlay_ui::Controller>,
     cubemap: Option<cubemap_ui::Controller>,
     prefabs: Option<prefabs_ui::Controller>,
-    color_target: Option<(u32, String, u64)>,
+    color_target: Option<Rc<ColorTarget>>,
     material_window: Option<MaterialWindow>,
     material_source: Option<Rc<RefCell<Option<material_source_ui::Controller>>>>,
     material_target: Option<(u32, String, u64)>,
@@ -2341,8 +2341,7 @@ fn create_document_window(
         None
     ));
     root_callback!(app, ui, on_property_edited, |app; key, value| {
-        let key = key.trim().to_owned();
-        if key.is_empty() {
+        if key.trim().is_empty() {
             return;
         }
         if key.eq_ignore_ascii_case("targetname") {

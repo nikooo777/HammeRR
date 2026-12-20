@@ -181,6 +181,7 @@ impl Session {
             }
         }
         for (key, value) in changes {
+            inspector::unique_property(current, key)?;
             self.validate_property(classname, key, value.as_deref())?;
         }
         let canonical = self.definitions.class(classname).map(|class| &class.name);

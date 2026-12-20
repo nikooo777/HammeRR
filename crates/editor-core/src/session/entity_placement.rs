@@ -171,11 +171,10 @@ impl Session {
             return Err(unsupported.into());
         }
         if let ObjectId::Entity(id) = hit.hit.object
-            && self
+            && !self
                 .document
                 .entity(id)
-                .and_then(|entity| entity.classname())
-                != Some("func_detail")
+                .is_some_and(map_core::brush::is_detail)
         {
             return Err(unsupported.into());
         }

@@ -45,10 +45,7 @@ pub fn collapse_entity_kind(entity: &Entity) -> Result<CollapseEntityKind, Strin
     if cubemaps::is_helper(entity) {
         return Ok(CollapseEntityKind::Cubemap);
     }
-    if entity
-        .classname()
-        .is_some_and(|class| class.eq_ignore_ascii_case("func_detail"))
-    {
+    if map_core::brush::is_detail(entity) {
         return Ok(CollapseEntityKind::Detail);
     }
     Err(format!(

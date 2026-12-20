@@ -628,6 +628,8 @@ pub struct PickArgs {
     /// Match render_view.pane; does not activate the pane or publish its camera.
     pub pane: Option<usize>,
     pub instance_contents: Option<bool>,
+    /// Match render_view's temporary tool brush visibility. Defaults to the shared view.
+    pub tool_textures: Option<bool>,
     /// Match a temporary render_view particle scope for posed models.
     pub particle_preview: Option<String>,
     /// Match a temporary render_view particle seek for posed models.

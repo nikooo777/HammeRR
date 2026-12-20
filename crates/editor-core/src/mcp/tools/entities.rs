@@ -148,7 +148,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Inspect an entity using the same human-readable labels, common/advanced fields, typed controls, colors, brightness, choices and FGD helper bounds/status/errors as the property panel. helpers.sprite_resource reports static Sprite resource guides, exact resolved VMT/provenance, positive-scale dimensions and unevaluated runtime fields; Entity images controls admission and drawing.",
+        description = "Inspect an entity using the same human-readable labels, common/advanced fields, typed controls, colors, brightness, choices and FGD helper bounds/status/errors as the property panel. Keys repeated under ASCII case-insensitive matching appear as separate read-only rows with their stored values. helpers.sprite_resource reports static Sprite resource guides, exact resolved VMT/provenance, positive-scale dimensions and unevaluated runtime fields. Entity images controls admission and drawing.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn get_entity_inspector(
@@ -416,7 +416,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Delete one outgoing entity connection by index in one undo step. Supply generation/revision from the inspected list to reject stale indices.",
+        description = "Delete one outgoing entity connection by index in one undo step. Supply generation/revision from the inspected list to reject stale indices. Any open connection draft stays visible but becomes stale, even after Undo. Use cancel_connection_edit to discard it.",
         annotations(destructive_hint = true)
     )]
     pub(in crate::mcp) fn delete_entity_connection(
@@ -586,7 +586,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Set and/or remove entity properties (including classname, origin, angles, targetname and light brightness). Validates declared FGD types, choices and read-only fields atomically. Unknown keys are preserved and editable. Whole-value $identifier tokens are supported only in the class-specific fields reported by get_compile_settings.light_value_bindings, using canonical replace01–replace10 values on containing func_instance helpers. The shared catalog gives fields, ranges, precedence and binding rules; ordinary effective validation still checks known values without defaulting unknowns. Templates remain editable and savable. Standalone compilation rejects unresolved templates in every mode; authored illumination excludes them. Unresolved gains also exclude authored LDR preview and fail standalone Fullbright compilation."
+        description = "Set and/or remove entity properties (including classname, origin, angles, targetname and light brightness). Validates declared FGD types, choices and read-only fields atomically. Unknown keys are preserved and editable. Key matching ignores ASCII case and preserves whitespace. Multiple stored matches reject the whole edit. Whole-value $identifier tokens are supported only in the class-specific fields reported by get_compile_settings.light_value_bindings, using canonical replace01–replace10 values on containing func_instance helpers. The shared catalog gives fields, ranges, precedence and binding rules. Ordinary effective validation still checks known values without defaulting unknowns. Templates remain editable and savable. Standalone compilation rejects unresolved templates in every mode. Authored illumination excludes them. Unresolved gains also exclude authored LDR preview and fail standalone Fullbright compilation."
     )]
     pub(in crate::mcp) fn set_entity_properties(
         &self,

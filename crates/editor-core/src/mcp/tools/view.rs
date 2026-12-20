@@ -626,6 +626,9 @@ impl EditorServer {
                 Err(error) => return fail(error),
             };
             view.fog = fog.fog;
+            if let Err(error) = session.verify_reference_images_for_render(camera.projection) {
+                return fail(error);
+            }
             let guard = session.scene_display_render_guard(view, camera, display);
             (camera, view, fog.report, display, guard)
         };
@@ -643,7 +646,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Identify the object and face at a pixel of render_view using the same camera, size, surface and temporary fog overrides. Uses the shared camera-aware fog query and camera-forward far plane; fog color does not hide geometry. Optional pane selects its configured camera without activation. Match particle_preview and particle_time when picking a rigid animated model. Pause real-time rope motion when pairing an exact rendered pose with a pick.",
+        description = "Identify the object and face at a pixel of render_view using the same camera, size, surface, tool_textures and temporary fog overrides. Uses the shared camera-aware fog query and camera-forward far plane; fog color does not hide geometry. Optional pane selects its configured camera without activation. Match particle_preview and particle_time when picking a rigid animated model. Pause real-time rope motion when pairing an exact rendered pose with a pick.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn pick_at_pixel(
@@ -690,6 +693,7 @@ impl EditorServer {
             let view = session.resolve_view_update_for_render(
                 crate::session::ViewUpdate {
                     instance_contents: args.instance_contents,
+                    tool_textures: args.tool_textures,
                     rope_preview: args.rope_preview,
                     particle_preview: args.particle_preview.as_deref(),
                     particle_time: args.particle_time,

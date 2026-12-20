@@ -10,7 +10,6 @@ pub const SOURCE_COORDINATE_LIMIT: f64 = 16_384.0;
 pub const MAX_CHECKED_BRUSH_SIDES: usize = 256;
 const MAX_ISSUES: usize = 10_000;
 const ALPHA_ROUNDING_TOLERANCE: f64 = 0.01;
-const DISPLACEMENT_CORNER_TOLERANCE: f64 = 0.1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
@@ -330,15 +329,17 @@ fn check_brush(
                     }) {
                         report.add(Severity::Warning,"displacement_blend_range",&face_location,"Terrain blend weights are outside the usual 0–255 range. Inspect the material transition; imported values are preserved.",None);
                     }
-                    if let Some(face) = face {
-                        let distance = face
-                            .vertices
-                            .iter()
-                            .map(|point| point.distance(displacement.start_position))
-                            .fold(f64::INFINITY, f64::min);
-                        if distance > DISPLACEMENT_CORNER_TOLERANCE {
-                            report.add(Severity::Warning,"displacement_start",&face_location,format!("Displacement start position is {distance:.3} units from the nearest base-face corner."),None);
-                        }
+                    if let Some(face) = face
+                        && let Err(error) =
+                            crate::displacement::native::validate_start(face, displacement)
+                    {
+                        report.add(
+                            Severity::Error,
+                            "displacement_start",
+                            &face_location,
+                            error,
+                            None,
+                        );
                     }
                 }
                 Some(Err(error)) => report.add(

@@ -791,14 +791,7 @@ impl Session {
                 instances::helper_admission(entity)?;
             }
             let location = if instances::requires_source(vmf) {
-                Some(
-                    SourceLocation::capture(
-                        self.path
-                            .as_deref()
-                            .ok_or("Save the parent VMF before resolving instances")?,
-                    )
-                    .map_err(|error| bounded(&error.to_string()))?,
-                )
+                Some(self.instance_location().map_err(|error| bounded(&error))?)
             } else {
                 None
             };

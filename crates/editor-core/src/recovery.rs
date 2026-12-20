@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::bounded_file::Source;
 use serde::{Deserialize, Serialize};
+use source_formats::vmf::{Vmf, portable::MAX_VMF_BYTES};
 
 mod settings;
 pub(crate) use settings::ReloadError;
@@ -153,11 +155,15 @@ impl Store {
         if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES {
             return Err("Invalid recovery manifest".into());
         }
-        let entry: Entry = serde_json::from_slice(&fs::read(&path).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let manifest = Source::capture(&path, MAX_MANIFEST_BYTES)
+            .and_then(Source::read)
+            .map_err(|e| e.to_string())?;
+        let entry: Entry =
+            serde_json::from_slice(&manifest).map_err(|e| format!("{}: {e}", path.display()))?;
         if entry.format != FORMAT_VERSION || entry.id != id {
             return Err("Unsupported or mismatched recovery manifest".into());
         }
+        Vmf::check_size(entry.bytes).map_err(|error| format!("Recovery {id}: {error}"))?;
         let map_path = self.directory.join(format!("{id}.vmf"));
         let map_metadata =
             fs::symlink_metadata(&map_path).map_err(|e| format!("{}: {e}", map_path.display()))?;
@@ -209,6 +215,7 @@ impl Store {
         kind: Kind,
         data: &[u8],
     ) -> Result<Entry, String> {
+        Vmf::check_size(data.len() as u64).map_err(|error| error.to_string())?;
         fs::create_dir_all(&self.directory)
             .map_err(|e| format!("{}: {e}", self.directory.display()))?;
         let id = unique_id();
@@ -242,9 +249,14 @@ impl Store {
 
     pub fn read(&self, id: &str) -> Result<(Entry, String), String> {
         let entry = self.entry(id)?;
-        let data = fs::read_to_string(self.directory.join(format!("{id}.vmf")))
+        let path = self.directory.join(format!("{id}.vmf"));
+        let bytes = Source::capture(&path, MAX_VMF_BYTES as u64)
+            .and_then(Source::read)
             .map_err(|e| e.to_string())?;
-        Ok((entry, data))
+        if bytes.len() as u64 != entry.bytes {
+            return Err("Recovery snapshot changed while reading".into());
+        }
+        Ok((entry, String::from_utf8(bytes).map_err(|e| e.to_string())?))
     }
 
     pub fn delete(&self, id: &str) -> Result<(), String> {

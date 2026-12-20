@@ -287,16 +287,18 @@ impl Session {
     ) -> Result<Transform, String> {
         let (transform, mut report) = self.magnetic_translation_plan(ids, transform, ray)?;
         self.preview_transform(actor, ids, transform, Some(transform.pivot))?;
+        let preview = self
+            .geometry
+            .transform_preview
+            .as_mut()
+            .ok_or("Magnetic transform preview did not open")?;
+        preview.review_serial = self.scene_serial;
         self.scene_serial += 1;
         self.view_serial += 1;
         report.scene = self.scene_serial;
         report.view = self.view_serial;
         self.placement.magnetic.serial = report.token;
-        self.geometry
-            .transform_preview
-            .as_mut()
-            .ok_or("Magnetic transform preview did not open")?
-            .magnetic = Some(report);
+        preview.magnetic = Some(report);
         Ok(transform)
     }
 

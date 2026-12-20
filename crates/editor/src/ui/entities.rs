@@ -792,10 +792,16 @@ fn with_color<R>(
     }
 }
 
+pub(super) struct ColorTarget {
+    id: u32,
+    generation: u64,
+    field: inspector::Field,
+}
+
 fn bind_color_actions(
     window: &ColorWindow,
     access: &DocumentAccess,
-    target: impl Fn() -> Option<(u32, String, u64)> + 'static,
+    target: impl Fn() -> Option<Rc<ColorTarget>> + 'static,
 ) {
     crate::color_ui::bind(window);
     crate::color_ui::bind_palette(window, access);
@@ -811,7 +817,7 @@ fn bind_color_actions(
         let (window, access) = (window.as_weak(), access.downgrade());
         move || {
             with_color(&window, &access, |window, session| {
-                let Some((id, key, generation)) = target() else {
+                let Some(target) = target() else {
                     return;
                 };
                 let intensity = if window.get_has_intensity() {
@@ -825,20 +831,21 @@ fn bind_color_actions(
                 } else {
                     None
                 };
-                if session.document_generation() != generation {
+                if session.document_generation() != target.generation {
                     window.set_message("Map changed. Open this picker again.".into());
                     return;
                 }
                 let result = crate::color_ui::read(window).and_then(|color| {
-                    session.set_entity_color_space(
+                    session.apply_entity_color(
                         Actor::User,
-                        id,
-                        &key,
+                        target.id,
+                        &target.field.key,
                         editor_core::color::Input {
                             space: editor_core::color::Space::Rgb1,
                             channels: color.rgb1,
                         },
                         intensity,
+                        Some(&target.field),
                     )
                 });
                 match result {
@@ -882,23 +889,27 @@ pub(super) fn show_color_window(app: &AppWindow, ui: &SharedUi, key: &str) {
     else {
         return;
     };
-    if field.color.is_none() {
+    if field.color.is_none() || field.read_only {
         return;
     }
     let generation = session.document_generation();
     drop(session);
-    ui.borrow_mut().color_target = Some((id, key.into(), generation));
     let window = ui.borrow().color_window.as_ref().unwrap().clone_strong();
     if let Err(error) = crate::color_ui::load(&window, &field.kind, &field.value) {
         app.set_message(error.into());
         return;
     }
     crate::color_ui::refresh_palette(&window, &lock(&shared));
-    window.set_field_label(field.label.into());
+    window.set_field_label(field.label.clone().into());
     window.set_has_intensity(field.intensity.is_some());
     window.set_intensity(field.intensity.unwrap_or_default().to_string().into());
     window.set_brightness(widget_number(field.intensity.unwrap_or_default()));
     window.set_message("".into());
+    ui.borrow_mut().color_target = Some(Rc::new(ColorTarget {
+        id,
+        generation,
+        field,
+    }));
     if let Err(error) = window.show() {
         app.set_message(error.to_string().into());
     }

@@ -87,6 +87,7 @@ struct NativeCapturePlan {
 pub struct CompileResult {
     origin: CompileOrigin,
     token: u64,
+    game: Arc<GameFs>,
     pub output: compiler::Output,
     pub path: PathBuf,
     generation: u64,
@@ -534,6 +535,7 @@ impl CompileRequest {
         Ok(CompileResult {
             origin: self.origin,
             token: self.token,
+            game: self.game,
             output,
             path,
             generation: self.generation,
@@ -582,6 +584,7 @@ impl CompileRequest {
         Ok(CompileResult {
             origin: self.origin,
             token: self.token,
+            game: self.game,
             output,
             path,
             generation: self.generation,
@@ -1377,6 +1380,17 @@ impl Session {
                 format!("Map source binding changed; reopen or Save As before compiling: {error}")
             })?;
         }
+        let destination = source_formats::file_publication::BoundDestination::capture(
+            &path,
+            source_formats::file_publication::Policy::ReplaceEntry,
+        )
+        .map_err(|error| error.to_string())?;
+        let pointfile = source_formats::file_publication::BoundDestination::capture(
+            &path.with_extension("lin"),
+            source_formats::file_publication::Policy::ReplaceEntry,
+        )
+        .map_err(|error| error.to_string())?;
+        let output_claims = self.file_claims.outputs(destination, pointfile)?;
         let control = compiler::Control::default();
         let mut vmf = self.document.vmf().clone();
         let portable = self.refresh_portable_map(&mut vmf, &path)?;
@@ -1399,14 +1413,7 @@ impl Session {
                     .to_owned()
             });
         let instance_source = if instances {
-            let source = self
-                .path
-                .as_deref()
-                .ok_or("Save the parent VMF before compiling instances")?;
-            Some(
-                compiler::instances::SourceContext::capture(source, &control)
-                    .map_err(|error| error.to_string())?,
-            )
+            Some(self.instance_source(&control)?)
         } else {
             None
         };
@@ -1423,7 +1430,7 @@ impl Session {
             if self.game_running() {
                 return Err("Close CS:S before capturing reflections".into());
             }
-            Some(self.capture_environment()?)
+            Some(self.capture_environment(&game)?)
         } else {
             None
         };
@@ -1459,27 +1466,18 @@ impl Session {
             .map_err(|error| error.to_string())?;
             self.file_claims.source = Some(self.file_claims.source(destination)?);
         }
-        let destination = source_formats::file_publication::BoundDestination::capture(
-            &path,
-            source_formats::file_publication::Policy::ReplaceEntry,
-        )
-        .map_err(|error| error.to_string())?;
-        let pointfile = source_formats::file_publication::BoundDestination::capture(
-            &path.with_extension("lin"),
-            source_formats::file_publication::Policy::ReplaceEntry,
-        )
-        .map_err(|error| error.to_string())?;
-        let output_claims = self.file_claims.outputs(destination, pointfile)?;
         if let Some(claim) = &self.file_claims.source {
             claim.destination().verify().map_err(|error| {
                 format!("Map source binding changed; reopen or Save As before compiling: {error}")
             })?;
         }
-        self.document.set_map_assets(vmf.assets.clone());
-        if !Arc::ptr_eq(&self.game, &game) {
-            self.game = game;
-            self.reset_mounted_content_assets();
-            self.content_sources_changed(None);
+        if self.path().and_then(Path::file_stem) == path.file_stem() {
+            self.document.set_map_assets(vmf.assets.clone());
+            if !Arc::ptr_eq(&self.game, &game) {
+                self.game = game.clone();
+                self.reset_mounted_content_assets();
+                self.content_sources_changed(None);
+            }
         }
         self.compilation.serial += 1;
         let inspection_source = if let Some(source) = &instance_source {
@@ -1532,8 +1530,8 @@ impl Session {
             output_claims,
             token: self.compilation.serial,
             control,
-            vmf: self.document.vmf().clone(),
-            game: self.game.clone(),
+            vmf,
+            game,
             path,
             generation: self.document_generation,
             revision: self.document.revision(),
@@ -1644,7 +1642,9 @@ impl Session {
                         dependencies.verify_metadata()?;
                     }
                     if let Some(sources) = &result.static_prop_sources {
-                        sources.guard.verify_sources(&self.game, &result.control)?;
+                        sources
+                            .guard
+                            .verify_sources(&sources.game, &result.control)?;
                     }
                     publication
                         .sources
@@ -1779,7 +1779,7 @@ impl Session {
                     material_sources: result.output.material_sources.clone().map(|guard| {
                         super::MaterialSources {
                             guard,
-                            game: self.game.clone(),
+                            game: result.game.clone(),
                         }
                     }),
                     static_prop_sources: result.static_prop_sources.clone(),

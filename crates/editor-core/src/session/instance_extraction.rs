@@ -335,6 +335,8 @@ impl Session {
         if let Some(form) = self.instance_extraction.form.take() {
             let _ = form.control.cancel();
         }
+        self.instance_extraction.completed = None;
+        self.instance_extraction.last = Value::Null;
     }
 
     fn instance_extraction_context(&self) -> Result<(), String> {
@@ -393,12 +395,7 @@ impl Session {
         if self.instance_extraction.form.is_some() {
             return Err("Cancel the current extraction before preparing another".into());
         }
-        let location = SourceLocation::capture(
-            self.path
-                .as_deref()
-                .ok_or("Save the parent VMF before extracting an instance")?,
-        )
-        .map_err(|error| error.to_string())?;
+        let location = self.instance_location()?;
         let destination = location
             .new_reference(file)
             .map_err(|error| error.to_string())?;

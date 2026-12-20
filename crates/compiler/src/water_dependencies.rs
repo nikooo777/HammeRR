@@ -16,6 +16,26 @@ use source_formats::gamefs::{AssetOrigin, asset_relative};
 use source_formats::{vmt, vtf};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const DEFAULT_NORMAL_MAP: &str = "dev/water_normal";
+
+pub fn material_dependency(key: &str, reference: &str) -> Option<DependencyRole> {
+    match key {
+        "include" => Some(DependencyRole::PatchInclude),
+        "$bottommaterial" => Some(DependencyRole::CompilerMaterial),
+        "$underwateroverlay" if reference == "0" => None,
+        "$underwateroverlay" => Some(DependencyRole::RuntimeMaterial),
+        "$reflecttexture" if reference.eq_ignore_ascii_case("_rt_WaterReflection") => None,
+        "$refracttexture" if reference.eq_ignore_ascii_case("_rt_WaterRefraction") => None,
+        "$envmap" if reference.eq_ignore_ascii_case("env_cubemap") => None,
+        "$envmap" => Some(DependencyRole::CubemapTexture),
+        "$normalmap" => Some(DependencyRole::NormalTexture),
+        "%tooltexture" => Some(DependencyRole::EditorPreviewTexture),
+        "$envmapmask2" => Some(DependencyRole::ColorTexture),
+        _ if crate::cubemap_assets::texture_parameter(key) => Some(DependencyRole::ColorTexture),
+        _ => None,
+    }
+}
+
 #[derive(Debug)]
 struct Failure {
     state: WaterDependencyState,
@@ -436,7 +456,7 @@ impl<'a, 'b> Collector<'a, 'b> {
             (
                 "$normalmap",
                 DependencyRole::NormalTexture,
-                Some("dev/water_normal"),
+                Some(DEFAULT_NORMAL_MAP),
             ),
             ("$basetexture", DependencyRole::ColorTexture, None),
             (

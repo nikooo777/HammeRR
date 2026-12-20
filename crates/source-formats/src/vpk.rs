@@ -8,6 +8,7 @@ use std::ffi::CStr;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 #[cfg(unix)]
@@ -31,14 +32,14 @@ struct Entry {
     length: u32,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Vpk {
     dir_path: PathBuf,
     /// `<dir>/<name>`, to which `_NNN.vpk` is appended for data archives.
     archive_stem: PathBuf,
     /// Where `DIR_ARCHIVE` entry offsets start in the dir file.
     dir_data_start: u64,
-    entries: HashMap<String, Entry>,
+    entries: Arc<HashMap<String, Entry>>,
     directory_bytes: usize,
     index_identity: IndexIdentity,
 }
@@ -164,7 +165,7 @@ impl Vpk {
             dir_path,
             archive_stem,
             dir_data_start: header_len + tree_len as u64,
-            entries,
+            entries: Arc::new(entries),
             directory_bytes,
             index_identity: identity,
         })

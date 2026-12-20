@@ -1532,9 +1532,6 @@ pub fn clip_with_options(
     if ids.is_empty() {
         return Err(invalid("Select at least one brush or brush entity to clip"));
     }
-    if material.is_some_and(|name| name.trim().is_empty()) {
-        return Err(invalid("Cut-face material must not be empty"));
-    }
     let mut planned = Vec::new();
     let mut unchanged = Vec::new();
     let mut terrain_budget = TerrainBudget::default();
@@ -1553,6 +1550,11 @@ pub fn clip_with_options(
         } = *source;
         let shape = geometry(solid).map_err(|error| source_error(solid.id, error))?;
         let material = material.map(str::trim).unwrap_or(&solid.sides[0].material);
+        if material.trim().is_empty() {
+            return Err(invalid("Cut-face material must not be empty"));
+        }
+        source_formats::keyvalues::validate_string(material)
+            .map_err(|error| invalid(format!("Cut-face material: {error}")))?;
         if solid.sides.iter().any(|side| side.displacement.is_some()) {
             let plan = plan_terrain(
                 tx.document(),

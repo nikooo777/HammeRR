@@ -108,21 +108,7 @@ impl Budget<'_> {
 }
 
 fn solids(vmf: &Vmf) -> impl Iterator<Item = &source_formats::vmf::Solid> {
-    vmf.world
-        .solids
-        .iter()
-        .chain(
-            vmf.entities
-                .iter()
-                .filter(|entity| {
-                    !entity.hidden
-                        && entity
-                            .classname()
-                            .is_some_and(|class| class.eq_ignore_ascii_case("func_detail"))
-                })
-                .flat_map(|entity| &entity.solids),
-        )
-        .filter(|solid| !solid.hidden && solid.sides.iter().any(|side| side.displacement.is_some()))
+    native::visible_terrain_sources(vmf).filter_map(|(solid, sewn)| sewn.then_some(solid))
 }
 
 fn grid_views(grids: &[Grid]) -> Vec<neighbors::SurfaceGrid<'_>> {

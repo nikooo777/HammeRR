@@ -215,7 +215,16 @@ impl Catalog {
     ) -> Result<Self, String> {
         let extensions = prepare_extensions(&raw, budget)?;
         let mut classes = BTreeMap::new();
-        for name in raw.classes.keys() {
+        let mut concrete = BTreeMap::new();
+        for (name, class) in &raw.classes {
+            if class.kind != ClassKind::Base {
+                budget.metadata(name)?;
+                if let Some(other) = concrete.insert(name.to_ascii_lowercase(), name) {
+                    return Err(format!(
+                        "Ambiguous FGD entity classes {other:?} and {name:?} differ only by case"
+                    ));
+                }
+            }
             resolve(
                 name,
                 &raw,
@@ -1006,10 +1015,21 @@ impl<'a, 'b, 'c> Parser<'a, 'b, 'c> {
                     }
                     self.expect(":")?;
                     let label = self.text()?;
-                    let selected = if self.take(":") {
-                        self.text()? == "1"
-                    } else {
+                    let selected = if !self.take(":") {
                         false
+                    } else if kind == "flags" {
+                        let line = self.line(self.index);
+                        let selector = self.text().map_err(|error| {
+                            format!("{}.{name} flag selector: {error}", class.name)
+                        })?;
+                        selector.parse::<i32>().map_err(|_| {
+                            format!(
+                                "line {line}: {}.{name} flag selector must be a signed 32-bit integer, got {selector:?}",
+                                class.name
+                            )
+                        })? != 0
+                    } else {
+                        self.text()? == "1"
                     };
                     choices.push(Choice {
                         value,

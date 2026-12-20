@@ -24,6 +24,8 @@ The compiler remains experimental. Check diagnostics before using a build.
 **Run map** builds, then launches the successful result.
 Game launches use `-insecure` and LAN mode (`sv_lan 1`). Steam must be running.
 Game installation paths must resolve to UTF-8 paths. Unsupported paths return an explicit error.
+Play reserves its temporary BSP until cleanup. If another program replaces
+that file, cleanup reports the change and leaves the replacement in place.
 
 ## Controls
 

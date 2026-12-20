@@ -169,6 +169,16 @@ pub fn authored(entity: &Entity, header: ModelHeader) -> Result<StaticProp, Stri
     if entity.solids.iter().any(|solid| !solid.hidden) {
         return Err("prop_static is a point entity; remove its brush geometry".into());
     }
+    if entity.connections.iter().flatten().next().is_some() {
+        return Err("prop_static cannot carry entity I/O connections".into());
+    }
+    if entity
+        .properties
+        .unique("parentname")?
+        .is_some_and(|value| !value.trim().is_empty())
+    {
+        return Err("Clear parentname because prop_static cannot be parented".into());
+    }
     let origin = origin(entity)?;
     let angles = map_core::query::native_model_angles(entity)?;
     let solid = integer(entity, "solid", 6)?;

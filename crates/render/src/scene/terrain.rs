@@ -137,42 +137,9 @@ pub(super) fn prepare(vmf: &Vmf) -> Prepared {
     let mut prepared = Prepared::default();
     let mut surfaces = map_core::displacement::surface::prepare(vmf);
     let mut world = Vec::new();
-    let solids = vmf.world.solids.iter().map(|solid| (solid, true)).chain(
-        vmf.entities
-            .iter()
-            .filter(|entity| !entity.hidden)
-            .flat_map(|entity| {
-                entity
-                    .solids
-                    .iter()
-                    .map(move |solid| (solid, entity.classname() == Some("func_detail")))
-            }),
-    );
-    for (solid, sewn) in solids.filter(|(solid, _)| {
-        !solid.hidden && solid.sides.iter().any(|side| side.displacement.is_some())
-    }) {
-        let brush = match BrushGeometry::from_solid(solid) {
-            Ok(brush) => brush,
-            Err(error) => {
-                for side in solid
-                    .sides
-                    .iter()
-                    .filter(|side| side.displacement.is_some())
-                {
-                    prepared.issue(
-                        FaceId {
-                            solid: solid.id,
-                            side: side.id,
-                        },
-                        error.to_string(),
-                    );
-                }
-                prepared.geometries.insert(solid.id, Err(error.to_string()));
-                continue;
-            }
-        };
-        for face in &brush.faces {
-            let side = &solid.sides[face.side];
+    for (solid, sewn) in native::visible_terrain_sources(vmf) {
+        let brush = BrushGeometry::from_solid(solid).map_err(|error| error.to_string());
+        for (index, side) in solid.sides.iter().enumerate() {
             let Some(info) = &side.displacement else {
                 continue;
             };
@@ -180,22 +147,23 @@ pub(super) fn prepare(vmf: &Vmf) -> Prepared {
                 solid: solid.id,
                 side: side.id,
             };
-            let mesh = match DisplacementMesh::build(face, info) {
-                Ok(mesh) => mesh,
-                Err(error) => {
-                    prepared.issue(id, error.to_string());
+            let mesh = match (surfaces.issues.get(&id), surfaces.meshes.remove(&id)) {
+                (None, Some(mesh)) => mesh,
+                (error, _) => {
+                    prepared.issue(
+                        id,
+                        error
+                            .cloned()
+                            .unwrap_or_else(|| "Terrain has no prepared native surface".into()),
+                    );
+                    if let Ok(brush) = &brush
+                        && let Ok(face) = native::effective_face(brush, index)
+                        && let Ok(mesh) = DisplacementMesh::build(face, info)
+                    {
+                        prepared.unshaded.insert(id, mesh);
+                    }
                     continue;
                 }
-            };
-            if let Some(error) = surfaces.issues.get(&id) {
-                prepared.issue(id, error.clone());
-                prepared.unshaded.insert(id, mesh);
-                continue;
-            }
-            let Some(mesh) = surfaces.meshes.remove(&id) else {
-                prepared.issue(id, "Terrain has no prepared native surface".into());
-                prepared.unshaded.insert(id, mesh);
-                continue;
             };
             let angle = match smoothing::angle(info) {
                 Ok(angle) => angle,
@@ -230,7 +198,7 @@ pub(super) fn prepare(vmf: &Vmf) -> Prepared {
                 }
             }
         }
-        prepared.geometries.insert(solid.id, Ok(brush));
+        prepared.geometries.insert(solid.id, brush);
     }
     let grids = world
         .iter()

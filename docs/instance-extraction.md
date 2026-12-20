@@ -32,6 +32,8 @@ reviewed pivot or destination. Cleanup errors remain visible.
 - Selection order must preserve retained compiler brush and plane order.
 - Terrain, runtime entities, existing references and unsupported metadata or inbound face bindings reject.
 - Source, selection or path changes stale the preparation.
+- If the parent path points to a different file or folder, reopen the intended
+  parent or use **Save as** before you extract an instance.
 - Undo restores parent objects but does not delete the published child file.
 
 <!-- page-nav -->

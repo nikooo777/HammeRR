@@ -473,10 +473,7 @@ impl Session {
                 .document
                 .entity(entity)
                 .ok_or("Rope surface owner disappeared")?;
-            if !entity
-                .classname()
-                .is_some_and(|name| name.eq_ignore_ascii_case("func_detail"))
-            {
+            if !map_core::brush::is_detail(entity) {
                 return Err("Rope placement supports static world/detail/terrain surfaces; moving brush entities need explicit runtime attachment".into());
             }
         }

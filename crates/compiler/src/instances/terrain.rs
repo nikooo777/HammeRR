@@ -92,7 +92,7 @@ pub(super) fn source_grid(
 ) -> Result<(), String> {
     let power = nodes
         .iter()
-        .find(|node| node.key == "power")
+        .find(|node| node.key.eq_ignore_ascii_case("power"))
         .and_then(Node::as_str)
         .and_then(|value| value.parse().ok())
         .ok_or("Instance terrain requires a supported power")?;
@@ -102,10 +102,11 @@ pub(super) fn source_grid(
     let mut fields = BTreeSet::new();
     for node in nodes {
         control.checkpoint()?;
-        if !fields.insert(node.key.as_str()) {
+        let key = source_formats::vmf::field_key(node);
+        if !fields.insert(key.clone()) {
             return Err(format!("Instance terrain repeats field {}", node.key));
         }
-        match node.key.as_str() {
+        match key.as_ref() {
             "normals" | "offsets" | "offset_normals" => raw_rows(node, size, size * 3)?,
             "distances" | "alphas" => raw_rows(node, size, size)?,
             "triangle_tags" => raw_rows(node, size - 1, (size - 1) * 2)?,
@@ -129,7 +130,7 @@ pub(super) fn source_grid(
             }
             "startposition" => raw_position(node)?,
             "power" | "flags" | "elevation" | "subdiv" if node.as_str().is_some() => {}
-            _ if node.key.eq_ignore_ascii_case("smooth") && node.as_str().is_some() => {}
+            "smooth" if node.as_str().is_some() => {}
             _ => return Err(format!("Unsupported instance terrain field {}", node.key)),
         }
     }
@@ -147,11 +148,12 @@ pub(super) fn hidden_source_grid(
     };
     for node in nodes {
         control.checkpoint()?;
-        if node.key == "startposition" && node.as_str().is_some() {
+        let key = source_formats::vmf::field_key(node);
+        if key == "startposition" && node.as_str().is_some() {
             raw_position(node)?;
             continue;
         }
-        let stride = match node.key.as_str() {
+        let stride = match key.as_ref() {
             "normals" | "offsets" | "offset_normals" => 3,
             "distances" | "alphas" | "triangle_tags" | "allowed_verts" => 1,
             _ => continue,
@@ -164,7 +166,7 @@ pub(super) fn hidden_source_grid(
             control.checkpoint()?;
             let Some(value) = row.as_str() else { continue };
             let remaining = MAX_TERRAIN_GRID_WORK.saturating_sub(grid.work);
-            let words = if matches!(node.key.as_str(), "triangle_tags" | "allowed_verts") {
+            let words = if matches!(key.as_ref(), "triangle_tags" | "allowed_verts") {
                 integer_count(value, remaining)
             } else {
                 numeric_count(value, remaining)
@@ -216,7 +218,7 @@ fn raw_rows(node: &Node, rows: usize, words: usize) -> Result<(), String> {
             && entries.iter().enumerate().all(|(index, entry)| {
                 entry.key == format!("row{index}")
                     && entry.as_str().is_some_and(|value| {
-                        if node.key == "triangle_tags" {
+                        if node.key.eq_ignore_ascii_case("triangle_tags") {
                             integer_count(value, words) == words
                         } else {
                             numeric_count(value, words) == words
@@ -271,11 +273,8 @@ pub(super) fn check_solid(
         };
         control.checkpoint()?;
         checked_metadata(info)?;
-        let face = geometry
-            .faces
-            .iter()
-            .find(|face| face.side == index)
-            .ok_or("Instance terrain must have an effective quad cage face")?;
+        let face = map_core::displacement::native::effective_face(geometry, index)
+            .map_err(|error| format!("solid:{} side:{}: {error}", solid.id, side.id))?;
         let (_, mesh) = crate::map::terrain::checked_mesh(face, info)?;
         smoothing::angle(info)?;
         triangles::native_tags(info, &mesh).map_err(|error| error.to_string())?;

@@ -104,6 +104,7 @@ pub struct SelectReportArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct IdsArgs {
     /// Object ids; defaults to the selection.
     pub ids: Option<Vec<String>>,
@@ -268,6 +269,7 @@ pub(in crate::mcp) fn select_mode_name(mode: SelectMode) -> &'static str {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DuplicateArgs {
     pub ids: Option<Vec<String>>,
     /// Offset of the copies [dx, dy, dz].

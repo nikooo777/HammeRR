@@ -49,8 +49,8 @@ mod point_leaf;
 pub use point_leaf::{MAX_POINT_LEAF_RECORDS, POINT_LEAF_CLASSIFICATION, PointLeaf};
 mod point_lighting;
 pub use point_lighting::{
-    AuthoredLightStyles, PointLighting, SettledDetailLights, dynamic_light_color,
-    dynamic_light_cone,
+    AuthoredLightStyles, PointLighting, SettledDetailLights, dynamic_light_angles,
+    dynamic_light_color, dynamic_light_cone,
 };
 mod static_props;
 mod visibility;

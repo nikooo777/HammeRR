@@ -12,6 +12,9 @@ Create, sculpt and paint displacement surfaces. Compile them with lighting and c
 4. Click **Create terrain**.
 5. Use **Browse materials…** to change the surface material.
 
+The base face must form part of the brush surface. For imported terrain,
+keep the start position within 0.02 units of a base corner.
+
 Terrain is a sheet. Its parent volume does not seal the map or become a solid collision box.
 
 To make an opening, [remove selected triangles](#remove-selected-triangles)

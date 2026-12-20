@@ -44,6 +44,7 @@ pub(crate) use bake::{Settings, bake};
 const PROJECTION_EPSILON: f64 = 1e-10;
 const MIN_LIGHT_DISTANCE: f64 = 1.0;
 const REFERENCE_DISTANCE: f64 = 100.0;
+const PROPERTY_BATCH: usize = 4096;
 pub const IGNORE_NORMALS_FACTOR: f64 = 0.35;
 
 pub(crate) fn validate_environment_light(entity: &MapEntity) -> Result<(), String> {
@@ -264,35 +265,46 @@ fn unresolved_value(entity: &MapEntity, key: &str, defer_parameters: bool) -> bo
         })
 }
 
-fn point_light_color(
+fn light_intensity(
     entity: &MapEntity,
     kind: LightingKind,
     defer_parameters: bool,
-) -> Result<Option<LightColor>, String> {
-    let color = match kind {
-        LightingKind::Ldr => {
+    gain: Option<f64>,
+) -> Result<Option<DVec3>, String> {
+    if kind == LightingKind::Ldr {
+        let light = unique_property(&entity.properties, "_light")?;
+        return ldr_intensity(light, defer_parameters, gain);
+    }
+    let scale = hdr_scale(entity, "_lightscaleHDR", defer_parameters)?;
+    if unresolved_value(entity, "_lightHDR", defer_parameters) {
+        return Ok(None);
+    }
+    let color = match hdr_color(entity, "_lightHDR", true)? {
+        Some(color) => color,
+        None => {
             if unresolved_value(entity, "_light", defer_parameters) {
                 return Ok(None);
             }
-            LightColor::ldr(unique_property(&entity.properties, "_light")?)?
-        }
-        LightingKind::Hdr => {
-            if unresolved_value(entity, "_lightHDR", defer_parameters) {
-                return Ok(None);
-            }
-            match hdr_color(entity, "_lightHDR", true)? {
-                Some(color) => color,
-                None => {
-                    if unresolved_value(entity, "_light", defer_parameters) {
-                        return Ok(None);
-                    }
-                    hdr_color(entity, "_light", false)?
-                        .ok_or("HDR point light needs _lightHDR or _light brightness")?
-                }
-            }
+            hdr_color(entity, "_light", false)?
+                .ok_or("HDR point light needs _lightHDR or _light brightness")?
         }
     };
-    Ok(Some(color))
+    gain.zip(scale)
+        .map(|(gain, scale)| checked_intensity(color.intensity(gain) * scale))
+        .transpose()
+}
+
+fn ldr_intensity(
+    value: Option<&str>,
+    defer_parameters: bool,
+    gain: Option<f64>,
+) -> Result<Option<DVec3>, String> {
+    if defer_parameters && value.and_then(map_core::light::parameter_name).is_some() {
+        return Ok(None);
+    }
+    let color = LightColor::ldr(value)?;
+    gain.map(|gain| checked_intensity(color.intensity(gain)))
+        .transpose()
 }
 
 pub(crate) fn validate_point_light_template(
@@ -335,21 +347,11 @@ impl PointLight {
         defer_parameters: bool,
     ) -> Result<Option<Self>, String> {
         let (origin, style) = point_light_pose_style(entity)?;
-        let color = point_light_color(entity, kind, defer_parameters)?;
         let falloff = falloff::Falloff::read(entity, defer_parameters)?;
-        let scale = if kind == LightingKind::Hdr {
-            hdr_scale(entity, "_lightscaleHDR", defer_parameters)?
-        } else {
-            Some(1.0)
-        };
-        let (Some(color), Some(scale), Some(falloff)) = (color, scale, falloff) else {
+        let intensity = light_intensity(entity, kind, defer_parameters, falloff.map(|f| f.gain))?;
+        let (Some(intensity), Some(falloff)) = (intensity, falloff) else {
             return Ok(None);
         };
-        let mut intensity = color.intensity(falloff.gain);
-        if kind == LightingKind::Hdr {
-            intensity *= scale;
-        }
-        let intensity = checked_intensity(intensity)?;
         Ok(Some(Self {
             source_id: entity.id,
             origin,

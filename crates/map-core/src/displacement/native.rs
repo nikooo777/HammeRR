@@ -5,7 +5,7 @@ use source_formats::{
 };
 
 use super::{ALLOWED_VERTEX_MASK_WORDS, DisplacementMesh};
-use crate::{brush::Face, checks::SOURCE_COORDINATE_LIMIT};
+use crate::{BrushGeometry, brush::Face, checks::SOURCE_COORDINATE_LIMIT};
 
 const VERTEX_PRECISION: f64 = 10_000.0;
 pub const GEOMETRY_EPSILON: f64 = 0.02;
@@ -68,11 +68,12 @@ pub fn visible_terrain_sources(vmf: &Vmf) -> impl Iterator<Item = (&Solid, bool)
                 .iter()
                 .filter(|entity| !entity.hidden)
                 .flat_map(|entity| {
+                    let detail = crate::brush::is_detail(entity);
                     entity
                         .solids
                         .iter()
                         .filter(|solid| !solid.hidden)
-                        .map(move |solid| (solid, entity.classname() == Some("func_detail")))
+                        .map(move |solid| (solid, detail))
                 }),
         )
         .filter(|(solid, _)| solid.sides.iter().any(|side| side.displacement.is_some()))
@@ -80,6 +81,14 @@ pub fn visible_terrain_sources(vmf: &Vmf) -> impl Iterator<Item = (&Solid, bool)
 
 pub fn terrain_source_is_visible(vmf: &Vmf, id: u32) -> bool {
     visible_terrain_sources(vmf).any(|(solid, _)| solid.id == id)
+}
+
+pub fn effective_face(geometry: &BrushGeometry, side: usize) -> Result<&Face, &'static str> {
+    geometry
+        .faces
+        .iter()
+        .find(|face| face.side == side)
+        .ok_or("Displacement has no effective base face")
 }
 
 pub fn vertex_key(point: DVec3) -> [i64; 3] {
@@ -131,6 +140,23 @@ pub fn stored_mesh(face: &Face, disp: &DispInfo) -> Result<DisplacementMesh, Str
     Ok(mesh)
 }
 
+pub(crate) fn validate_start(face: &Face, disp: &DispInfo) -> Result<(), String> {
+    if !disp.start_position.is_finite() {
+        return Err("Displacement start position must be finite".into());
+    }
+    let distance = face
+        .vertices
+        .iter()
+        .map(|point| point.distance(disp.start_position))
+        .fold(f64::INFINITY, f64::min);
+    if distance > GEOMETRY_EPSILON {
+        return Err(format!(
+            "Displacement start position is {distance} units from the nearest base corner. Compilation requires a distance of at most {GEOMETRY_EPSILON} units."
+        ));
+    }
+    Ok(())
+}
+
 pub fn checked_mesh(
     face: &Face,
     disp: &DispInfo,
@@ -143,13 +169,7 @@ pub fn checked_mesh(
         .as_slice()
         .try_into()
         .map_err(|_| "Displacements need a convex quad base face")?;
-    if !disp.start_position.is_finite()
-        || base
-            .iter()
-            .all(|point| point.distance(disp.start_position) > GEOMETRY_EPSILON)
-    {
-        return Err("Displacement start position must match a base corner".into());
-    }
+    validate_start(face, disp)?;
     let mesh = DisplacementMesh::build(face, disp).map_err(|error| error.to_string())?;
     if mesh
         .positions

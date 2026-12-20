@@ -430,6 +430,7 @@ pub struct Session {
 
 pub struct LaunchRequest {
     native: Option<crate::runtime::native_activity::Permit>,
+    path_claims: crate::path_claims::Authority,
     artifact_claim: Option<crate::path_claims::Claim>,
     output_identity: compiler::FileIdentity,
     origin: LaunchOrigin,
@@ -564,10 +565,20 @@ impl LaunchRequest {
             &self.install,
             &self.bsp,
             &self.output_identity,
+            &self.path_claims,
             native,
             |phase| self.checkpoint(phase),
         )
     }
+}
+
+fn serialize_map(vmf: &Vmf) -> Result<String, String> {
+    map_core::editor_metadata::check_storage_limit(vmf)?;
+    let text = vmf
+        .try_write(&WriteOptions::default())
+        .map_err(|error| error.to_string())?;
+    Vmf::check_size(text.len() as u64).map_err(|error| error.to_string())?;
+    Ok(text)
 }
 
 impl Session {
@@ -587,7 +598,7 @@ impl Session {
         }
         sources
             .guard
-            .verify_resolved_sources(&self.game, &compiler::Control::default())
+            .verify_resolved_sources(&sources.game, &compiler::Control::default())
             .err()
             .map(|error| {
                 format!("Static-prop model/physics sources changed since compilation: {error}")
@@ -1355,6 +1366,14 @@ impl Session {
                 "Editor metadata storage is reserved; remove it from entity defaults".into(),
             );
         }
+        let dynamic = map_core::light::is_dynamic(classname);
+        if dynamic
+            && properties
+                .keys()
+                .any(|key| key.eq_ignore_ascii_case("pitch"))
+        {
+            values.retain(|key, _| !key.eq_ignore_ascii_case("angles"));
+        }
         for (key, value) in properties {
             if key.eq_ignore_ascii_case("classname") {
                 if !value.eq_ignore_ascii_case(classname) {
@@ -1385,7 +1404,12 @@ impl Session {
                 }
             }
         }
-        Ok((classname.into(), values.into_iter().collect()))
+        let values = values.into_iter().collect();
+        if dynamic {
+            source_formats::bsp::dynamic_light_angles(&values)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok((classname.into(), values))
     }
 
     fn template_field(classname: &str, key: &str, value: &str, kind_name: &str) -> bool {
@@ -1716,6 +1740,8 @@ impl Session {
         self.reset_transform_pivot_attachment();
         self.reference_images = reference_images::State::default();
         self.clear_external_comparison();
+        self.instance_reference.clear_document_draft();
+        self.shutdown_instance_extraction();
         self.reset_instance_contents();
         self.entity_graph = entity_graph::State::default();
         self.reset_compiled_details();
@@ -1856,12 +1882,7 @@ impl Session {
         let mut vmf = self.document.snapshot_for_save();
         let package = self.refresh_portable_map(&mut vmf, &path)?;
         let game = self.prepare_map_asset_game(&self.game, vmf.assets.as_deref())?;
-        let text = vmf
-            .try_write(&WriteOptions::default())
-            .map_err(|error| format!("Cannot save map: {error}"))?;
-        if text.len() > source_formats::vmf::portable::MAX_VMF_BYTES {
-            return Err("Cannot save map: VMF exceeds 160 MiB; previous file preserved".into());
-        }
+        let text = serialize_map(&vmf).map_err(|error| format!("Cannot save map: {error}"))?;
         let destination = match &self.file_claims.source {
             Some(claim) if !explicit_destination => claim.destination(),
             _ => source_formats::file_publication::BoundDestination::capture(
@@ -2477,6 +2498,28 @@ impl Session {
         Ok(center)
     }
 
+    fn transform_targets(ids: &[ObjectId]) -> Vec<ObjectId> {
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    pub fn move_objects(
+        &mut self,
+        actor: Actor,
+        ids: &[ObjectId],
+        offset: DVec3,
+        texture_lock: bool,
+    ) -> Result<Vec<ObjectId>, String> {
+        let ids = Self::transform_targets(ids);
+        let objects = crate::count::count(ids.len(), "object", "objects");
+        self.edit(actor, &format!("move {objects}"), |tx| {
+            map_core::edit::translate(tx, &ids, offset, texture_lock)
+        })?;
+        Ok(ids)
+    }
+
     pub fn transform_objects(
         &mut self,
         actor: Actor,
@@ -2484,14 +2527,9 @@ impl Session {
         mut transform: map_core::edit::Transform,
         pivot: Option<DVec3>,
     ) -> Result<DVec3, String> {
-        let center = self.selection_pivot(ids)?;
+        let ids = Self::transform_targets(ids);
+        let center = self.selection_pivot(&ids)?;
         transform.pivot = pivot.unwrap_or(center);
-        let ids: Vec<_> = ids
-            .iter()
-            .copied()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
         let mut operations = [
             ("move", transform.translation != DVec3::ZERO),
             ("rotate", transform.rotation != DVec3::ZERO),
@@ -2509,12 +2547,10 @@ impl Session {
             (None, None) => "move",
             _ => "transform",
         };
-        let objects = if ids.len() == 1 { "object" } else { "objects" };
-        self.edit(
-            actor,
-            &format!("{operation} {} {objects}", ids.len()),
-            |tx| map_core::edit::transform(tx, &ids, transform),
-        )?;
+        let objects = crate::count::count(ids.len(), "object", "objects");
+        self.edit(actor, &format!("{operation} {objects}"), |tx| {
+            map_core::edit::transform(tx, &ids, transform)
+        })?;
         Ok(transform.pivot)
     }
 
@@ -2678,6 +2714,7 @@ impl Session {
         origin.static_props = static_prop_sources.is_some();
         let request = LaunchRequest {
             native,
+            path_claims: self.file_claims.authority(),
             artifact_claim: self
                 .compiled
                 .as_ref()
@@ -2936,7 +2973,7 @@ impl Session {
     ) -> Option<Hit> {
         self.preflight_instance_contents();
         let references = self.instance_contents_hits(ray, Some(view.instance_contents));
-        let hidden = self.hidden_tool_brushes();
+        let hidden = self.hidden_brushes_for_view(true, view);
         let document = self.render_document();
         let filters = self.selection_filters();
         let solids = selection_only
@@ -3016,6 +3053,10 @@ impl Session {
     }
 
     fn hidden_brushes_for(&mut self, render: bool) -> HashSet<u32> {
+        self.hidden_brushes_for_view(render, self.view)
+    }
+
+    fn hidden_brushes_for_view(&mut self, render: bool, view: ViewOptions) -> HashSet<u32> {
         let document = if render {
             self.model_browser
                 .document(self)
@@ -3024,7 +3065,7 @@ impl Session {
             &self.document
         };
         let mut hidden = HashSet::new();
-        if !self.view.tool_textures {
+        if !view.tool_textures {
             let (materials, game) = (&mut self.materials, &self.game);
             for solid in document.vmf().solids() {
                 let all_tools = solid.sides.iter().all(|side| {

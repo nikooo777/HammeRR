@@ -699,12 +699,7 @@ impl Session {
             })
             .collect();
         measurements.validate_retained_references(&removed_ids, &BTreeSet::new())?;
-        let source = SourceLocation::capture(
-            self.path
-                .as_deref()
-                .ok_or("Save the parent VMF before collapsing instances")?,
-        )
-        .map_err(|error| error.to_string())?;
+        let source = self.instance_location()?;
         self.retire_clean_instance_reference(actor)?;
         let worker = self
             .geometry

@@ -368,22 +368,7 @@ impl Session {
         }
         let control = compiler::Control::default();
         let source = if compiler::instances::requires_source(vmf) {
-            if let Some(claim) = &self.file_claims.source {
-                claim.destination().verify().map_err(|error| {
-                    format!(
-                        "Map source binding changed; reopen or Save As before inspecting: {error}"
-                    )
-                })?;
-            }
-            Some(
-                compiler::instances::SourceContext::capture(
-                    self.path
-                        .as_deref()
-                        .ok_or("Save the parent VMF before inspecting instances")?,
-                    &control,
-                )
-                .map_err(|error| error.to_string())?,
-            )
+            Some(self.instance_source(&control)?)
         } else {
             None
         };

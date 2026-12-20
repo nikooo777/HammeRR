@@ -176,15 +176,10 @@ impl PointLight {
         let cone = self
             .cone
             .map(|cone| {
-                let inner = scalar(cone.inner)?;
-                let outer = scalar(cone.outer)?;
-                if cone.inner > cone.outer && inner <= outer {
-                    return Err("Spot cone interval collapses at editor preview precision".into());
-                }
                 Ok::<_, String>(Cone {
                     direction: vector(cone.direction.to_array())?,
-                    inner,
-                    outer,
+                    inner: scalar(cone.inner)?,
+                    outer: scalar(cone.outer)?,
                     exponent: scalar(cone.exponent)?,
                 })
             })

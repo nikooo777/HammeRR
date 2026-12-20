@@ -698,10 +698,7 @@ fn child_admission(
             field(key)?;
             field(value)?;
         }
-        if !entity
-            .classname()
-            .is_some_and(|class| class.eq_ignore_ascii_case("func_detail"))
-        {
+        if !map_core::brush::is_detail(entity) {
             return Err(format!(
                 "Child entity {} ({}) is unsupported; only world/func_detail brushes, bounded unnamed func_brush, func_wall and stationary water models, unnamed static point/spot/environment lights and static LDR fog controllers, bounded static props, scoped info_lighting and info_target helpers, neutral player spawns, consumed func_viscluster volumes, unnamed stationary func_occluder helpers, bounded unnamed info_overlay projections, bounded env_cubemap samples and bounded func_instance helpers are supported",
                 entity.id,

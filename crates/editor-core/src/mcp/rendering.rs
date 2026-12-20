@@ -221,8 +221,6 @@ impl EditorServer {
         }
         self.session().color_correction_for_render()?;
         self.session().verify_scene_display_render(display_guard)?;
-        self.session()
-            .verify_reference_images_for_render(camera.projection)?;
         let mut offscreen = self
             .offscreen
             .lock()

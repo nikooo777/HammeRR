@@ -124,26 +124,12 @@ impl Prepared {
 pub fn prepare(vmf: &Vmf) -> Prepared {
     let mut prepared = Prepared::default();
     let mut world = Vec::new();
-    let solids = vmf.world.solids.iter().map(|solid| (solid, true)).chain(
-        vmf.entities
-            .iter()
-            .filter(|entity| !entity.hidden)
-            .flat_map(|entity| {
-                entity
-                    .solids
-                    .iter()
-                    .map(move |solid| (solid, entity.classname() == Some("func_detail")))
-            }),
-    );
-    for (solid, sewn) in solids.filter(|(solid, _)| {
-        !solid.hidden && solid.sides.iter().any(|side| side.displacement.is_some())
-    }) {
+    for (solid, sewn) in native::visible_terrain_sources(vmf) {
         let geometry = BrushGeometry::from_solid(solid);
-        for side in solid
-            .sides
-            .iter()
-            .filter(|side| side.displacement.is_some())
-        {
+        for (index, side) in solid.sides.iter().enumerate() {
+            let Some(info) = &side.displacement else {
+                continue;
+            };
             let id = FaceId {
                 solid: solid.id,
                 side: side.id,
@@ -151,14 +137,8 @@ pub fn prepare(vmf: &Vmf) -> Prepared {
             let mesh = geometry
                 .as_ref()
                 .map_err(|error| error.to_string())
-                .and_then(|geometry| {
-                    geometry
-                        .faces
-                        .iter()
-                        .find(|face| solid.sides[face.side].id == side.id)
-                        .ok_or_else(|| "Terrain has no brush surface".to_owned())
-                })
-                .and_then(|face| native::stored_mesh(face, side.displacement.as_ref().unwrap()));
+                .and_then(|geometry| native::effective_face(geometry, index).map_err(str::to_owned))
+                .and_then(|face| native::stored_mesh(face, info));
             match mesh {
                 Ok(mesh) => {
                     prepared.meshes.insert(id, mesh);

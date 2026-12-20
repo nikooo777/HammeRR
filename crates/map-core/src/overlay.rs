@@ -309,7 +309,7 @@ fn source_face<'a>(
     if solid.hidden || owner.is_some_and(|entity| entity.hidden) {
         return Err("Overlay fitting requires a visible source face".into());
     }
-    if owner.is_some_and(|entity| entity.classname() != Some("func_detail")) {
+    if owner.is_some_and(|entity| !crate::brush::is_detail(entity)) {
         return Err("Overlay fitting supports world and func_detail faces only".into());
     }
     let index = solid

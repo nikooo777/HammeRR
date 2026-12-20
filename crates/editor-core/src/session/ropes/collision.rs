@@ -89,7 +89,7 @@ impl Admission {
         }
         for entity in vmf.entities.iter().filter(|entity| !entity.hidden) {
             control.checkpoint()?;
-            if entity.classname() == Some("func_detail") {
+            if map_core::brush::is_detail(entity) {
                 if entity.properties.get_all("classname").count() != 1 {
                     return Err(format!(
                         "Rope collision detail entity {} has ambiguous classnames",

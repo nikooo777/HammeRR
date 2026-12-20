@@ -29,6 +29,7 @@ pub struct ClipRequest<'a> {
 
 #[derive(Clone)]
 pub struct ClipPreview {
+    pub(super) review_serial: u64,
     pub document: Document,
     pub ids: Vec<ObjectId>,
     pub plane: Plane,
@@ -507,6 +508,7 @@ impl Session {
             materials.verify(&self.game)?;
         }
         Ok(ClipPreview {
+            review_serial: self.clip_epoch,
             document,
             ids: ids.to_vec(),
             plane,

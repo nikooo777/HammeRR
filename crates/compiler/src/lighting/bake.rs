@@ -13,7 +13,7 @@ use super::terrain_shadows::TerrainTriangle;
 use super::transport::Scene;
 use super::{
     LightingChannel, LightingContributor, LightingPhase, LightingProgress, LuxelFrame,
-    MAX_LIGHTING_CONTRIBUTORS, Occluder, PointLight,
+    MAX_LIGHTING_CONTRIBUTORS, Occluder, PROPERTY_BATCH, PointLight,
 };
 use crate::brush_model_pose::Pose;
 use crate::map::{MAX_COMPILE_COORD, Map};
@@ -543,14 +543,18 @@ fn lights(
     let mut sky_present = false;
     for entity in &map.entities {
         budget.consume(1)?;
-        if let (Some((_, name)), Some(origin)) = (
-            entity
-                .properties
+        let Some(origin) = entity.origin else {
+            continue;
+        };
+        for properties in entity.properties.chunks(PROPERTY_BATCH) {
+            budget.consume(properties.len())?;
+            if let Some((_, name)) = properties
                 .iter()
-                .find(|(key, value)| key.eq_ignore_ascii_case("targetname") && !value.is_empty()),
-            entity.origin,
-        ) {
-            targets.entry(name.as_str()).or_default().push(origin);
+                .find(|(key, name)| key.eq_ignore_ascii_case("targetname") && !name.is_empty())
+            {
+                targets.entry(name.as_str()).or_default().push(origin);
+                break;
+            }
         }
     }
     for entity in &map.entities {
@@ -562,6 +566,7 @@ fn lights(
             let light = if sky_present {
                 Err("Direct lighting accepts one visible light_environment; remove duplicate sky emitters".into())
             } else {
+                budget.consume(entity.properties.len())?;
                 match kind {
                     LightingKind::Ldr => SkyLight::from_entity(entity, &targets),
                     LightingKind::Hdr => SkyLight::from_entity_kind(entity, &targets, kind),

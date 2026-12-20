@@ -153,6 +153,27 @@ pub fn dynamic_light_cone(entity: &FlatBlock) -> io::Result<Option<[f32; 2]>> {
     Ok(Some([inner_cone, outer_cone]))
 }
 
+pub fn dynamic_light_angles(entity: &FlatBlock) -> io::Result<[f32; 3]> {
+    let authored = field(entity, "angles")?;
+    let mut angles = read_vector(
+        authored.unwrap_or("0 0 0"),
+        "Dynamic light angles need three finite numbers",
+    )?;
+    let pitch = native_float(field(entity, "pitch")?.unwrap_or("0"))
+        .ok()
+        .filter(|angle| angle.is_finite())
+        .ok_or_else(|| invalid("Dynamic light pitch must be a finite number"))?;
+    if pitch != 0.0 {
+        if authored.is_some() && angles[0] != -pitch {
+            return Err(invalid(
+                "Dynamic light has conflicting angles and legacy pitch",
+            ));
+        }
+        angles[0] = -pitch;
+    }
+    Ok(angles)
+}
+
 fn apply_detail_spotlight(
     entity: &FlatBlock,
     light: &mut WorldLight,
@@ -172,21 +193,7 @@ fn apply_detail_spotlight(
             "Settled detail spotlight origins must fit ±16384 units on the 1/32-unit grid",
         ));
     }
-    let authored_angles = field(entity, "angles")?;
-    let [mut pitch, yaw, roll] = read_vector(
-        authored_angles.unwrap_or("0 0 0"),
-        "Settled detail spotlight angles need three finite numbers",
-    )?;
-    let legacy_pitch = native_float(field(entity, "pitch")?.unwrap_or("0"))
-        .map_err(|_| invalid("Settled detail spotlight pitch must be a number"))?;
-    if legacy_pitch != 0.0 && authored_angles.is_some() && pitch != -legacy_pitch {
-        return Err(invalid(
-            "Settled detail spotlight has conflicting angles and legacy pitch",
-        ));
-    }
-    if legacy_pitch != 0.0 {
-        pitch = -legacy_pitch;
-    }
+    let [pitch, yaw, roll] = dynamic_light_angles(entity)?;
     if [pitch, yaw, roll]
         .into_iter()
         .any(|angle| !(-FULL_TURN..=FULL_TURN).contains(&angle))

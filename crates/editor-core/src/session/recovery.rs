@@ -5,8 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use source_formats::keyvalues::WriteOptions;
-use source_formats::vmf::Vmf;
+use source_formats::vmf::{Vmf, portable::MAX_VMF_BYTES};
 
 use super::{Actor, BufferReplacementReview, Document, Session, Snapshot};
 use crate::recovery::{
@@ -261,9 +260,7 @@ impl RecoveryRequest {
             outcome: None,
         };
         before_write();
-        let outcome = self
-            .vmf
-            .try_write(&WriteOptions::default())
+        let outcome = super::serialize_map(&self.vmf)
             .map_err(|error| format!("Cannot serialize recovery snapshot: {error}"))
             .and_then(|text| {
                 self.store.write(
@@ -759,7 +756,7 @@ impl Session {
             return Ok(None);
         };
         let keep = self.recovery_settings().keep_per_map;
-        let data = match destination.read_existing() {
+        let data = match destination.read_existing_bounded(MAX_VMF_BYTES as u64) {
             Ok(Some(data)) => data,
             Ok(None) => return Ok(None),
             Err(error) => return Err(format!("Could not read previous save: {error}")),

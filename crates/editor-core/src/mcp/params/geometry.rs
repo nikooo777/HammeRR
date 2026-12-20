@@ -126,7 +126,9 @@ pub struct DrawBlockArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct MoveArgs {
+    /// Object IDs. Omit for the shared selection. Repeated IDs move once.
     pub ids: Option<Vec<String>>,
     /// Translation [dx, dy, dz].
     pub offset: [f64; 3],

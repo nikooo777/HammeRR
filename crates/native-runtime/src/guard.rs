@@ -186,6 +186,33 @@ fn validate_steam_root(root: &Path, engine: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub(crate) fn content_mount_path(mount: &crate::ContentMount) -> io::Result<PathBuf> {
+    let path = if mount.path.metadata()?.is_dir() {
+        mount.path.canonicalize()?
+    } else {
+        let name = mount
+            .path
+            .file_name()
+            .ok_or_else(|| invalid("Native VPK mount has no filename"))?;
+        let index = mount.path.with_file_name(".").canonicalize()?.join(name);
+        if source_formats::vpk::Vpk::resolve_index(&index)?.as_ref() != Some(&index) {
+            return Err(invalid(format!(
+                "Native VPK index selection changed for {}; reload mounted content",
+                index.display()
+            )));
+        }
+        index
+    };
+    if path
+        .to_str()
+        .is_none_or(|p| p.contains(['"', '\n', '\r', '\0', '\\', '*']))
+        || mount.ids.len() > 16
+    {
+        return Err(invalid("Unsupported native content mount path or IDs"));
+    }
+    Ok(path)
+}
+
 pub fn validate_environment(environment: &CaptureEnvironment) -> io::Result<()> {
     crate::isolation::preflight()?;
     let root = environment.engine_root.canonicalize()?;
@@ -226,14 +253,7 @@ pub fn validate_environment(environment: &CaptureEnvironment) -> io::Result<()> 
         return Err(invalid("Native content mount budget exceeded"));
     }
     for mount in &environment.mounts {
-        let path = mount.path.canonicalize()?;
-        if path
-            .to_str()
-            .is_none_or(|p| p.contains(['"', '\n', '\r', '\0']))
-            || mount.ids.len() > 16
-        {
-            return Err(invalid("Unsupported native content mount path or IDs"));
-        }
+        content_mount_path(mount)?;
     }
     if !environment.steam_root.as_os_str().is_empty()
         && !environment

@@ -25,6 +25,7 @@ pub use sources::{ReflectionSourceGuard, capture_reflection_source_guard};
 
 pub(crate) use binding::prepare;
 pub(crate) use manifest::pack;
+pub(crate) use material::texture_parameter;
 
 pub(crate) use crate::asset_sources::hash;
 

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use glam::{DVec2, DVec3};
-use source_formats::vmf::{Side, Solid};
+use source_formats::vmf::{Entity, Side, Solid};
 
 use crate::plane::{ON_EPSILON, Plane};
 
@@ -10,6 +10,14 @@ pub use precise::{
     has_precise_vertices, prepare_precise_edit, refresh_precise, transform_precise,
     validate_precise, validate_precise_vmf,
 };
+
+pub const DETAIL_CLASS: &str = "func_detail";
+
+pub fn is_detail(entity: &Entity) -> bool {
+    entity
+        .classname()
+        .is_some_and(|name| name.eq_ignore_ascii_case(DETAIL_CLASS))
+}
 
 /// One visible polygon of a brush.
 #[derive(Debug, Clone, PartialEq)]

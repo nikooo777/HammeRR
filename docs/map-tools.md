@@ -162,7 +162,8 @@ Use **Reload settings** after another editor changes recovery storage settings.
 
 ## Limits
 
-- Recovery is separate from saving the source VMF.
+- Recovery is separate from saving the source VMF. Save and recovery both
+  limit the complete VMF to 160 MiB. A refused snapshot keeps prior copies.
 - Missing, malformed or unwritable storage reports an error.
 - A recovered copy does not silently overwrite the original map.
 - Saved visibility, temporary editor hiding and working regions are separate controls.

@@ -6,6 +6,15 @@ const ENVELOPE_VERSION: &str = "1";
 const CHUNK_BYTES: usize = 480;
 const MAX_WORLD_PROPERTIES: usize = 65_534;
 
+pub(crate) fn check_property_count(count: usize, label: &str) -> Result<(), String> {
+    if count > MAX_WORLD_PROPERTIES {
+        return Err(format!(
+            "{label} transport exceeds the {MAX_WORLD_PROPERTIES} world-property limit"
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn is_key(key: &str, prefix: &str) -> bool {
     key.trim()
         .get(..prefix.len())
@@ -78,11 +87,7 @@ pub(crate) fn read(
     let Some(first) = fields.next() else {
         return Ok(None);
     };
-    if vmf.world.properties.0.len() > MAX_WORLD_PROPERTIES {
-        return Err(format!(
-            "{label} transport exceeds the 65534 world-property limit"
-        ));
-    }
+    check_property_count(vmf.world.properties.0.len(), label)?;
     let fields = std::iter::once(first).chain(fields).collect::<Vec<_>>();
     let mut headers = fields
         .iter()
@@ -195,11 +200,7 @@ pub(crate) fn store(
         .iter()
         .filter(|(key, _)| !is_key(key, prefix))
         .count();
-    if ordinary.saturating_add(carrier.len()) > MAX_WORLD_PROPERTIES {
-        return Err(format!(
-            "{label} transport and ordinary world properties exceed the shared 65534-property limit"
-        ));
-    }
+    check_property_count(ordinary.saturating_add(carrier.len()), label)?;
     let mut properties = Vec::with_capacity(ordinary + carrier.len());
     let mut carrier = Some(carrier);
     for (key, value) in &vmf.world.properties.0 {

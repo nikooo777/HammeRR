@@ -138,7 +138,7 @@ pub(super) fn plan(session: &Session, file: &str, pivot_choice: Pivot) -> Result
             }
             continue;
         }
-        if entity.hidden || entity.classname() != Some("func_detail") || entity.solids.is_empty() {
+        if entity.hidden || !map_core::brush::is_detail(entity) || entity.solids.is_empty() {
             return Err(
                 "Only visible world brushes and whole ordinary func_detail owners can be extracted"
                     .into(),

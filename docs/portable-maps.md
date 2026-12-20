@@ -31,6 +31,9 @@ the new name. If a different script uses that name, choose another name.
 For [particles](particles.md#use-a-map-particle-manifest), it keeps active
 manifests, PCFs and the materials for referenced and preloaded effects.
 For smoke stacks, it includes each numbered material up to the first gap.
+For water, it follows the bottom material, underwater overlay and named reflections.
+For brush details, it includes the effective dictionary and all models for the
+referenced types. Sprite details also include the sprite material.
 
 Assets that match official installed game VPKs stay base-game dependencies.
 Explicitly imported BSP assets are retained, including unused files.
@@ -42,6 +45,11 @@ With this set, older VMFs can open without the game's `.dx80.vtx` and
 Source order on refresh is: chosen folders, chosen BSP, retained package,
 configured content. Save and Compile refresh these dependencies. Unchanged
 compressed data is reused. A failed refresh leaves the previous file intact.
+
+Use a different build path from the attached BSP. This applies to all open
+documents. To build with the original name, save the portable VMF and reopen
+it without the import paths. An alternate BSP name changes only the build's
+map scripts. The open map keeps its own scripts.
 
 Attach changes the content attachment. Geometry Undo retains attached assets.
 Selected import paths belong to the current session. The VMF carries asset bytes,
@@ -89,7 +97,7 @@ Hammer is not supported. Use the plain export for external editing or builds.
   and sound-script include/base directives, dynamic `$gender` sound paths,
   VTX LOD material replacements and unsupported dynamic material dependencies
   refuse sharing explicitly.
-- Collection requires loaded definitions for each entity class.
+- Load definitions for map entities. The built-in `prop_detail_sprite` needs no FGD entry.
 - Opening a portable VMF does not repair invalid map geometry or model data.
   Included bytes do not guarantee that the editor supports every rendering effect.
 - Assets use a private local cache. Installed game files are never changed.

@@ -278,7 +278,9 @@ preserve the source. An explicit source can be packaged without opening its
 geometry; this does not validate or repair that geometry. No BSP is inferred.
 Open mounts verified assets before configured content. A base-game model with
 its MDL, VVD and DX9 VTX can omit the DX8 and software VTX files.
-Save and Compile refresh dependencies. Failures preserve previous output.
+Save and Compile refresh dependencies. An attached BSP cannot be an output
+in any open document. Use a distinct `path` for `compile_map` or `start_compile`.
+An alternate BSP name leaves the open map's package unchanged.
 For a renamed map, the package uses the destination name for its
 `scripts/soundscapes_<map>.txt`. A different script at that path blocks export.
 See [limits and external-tool steps](portable-maps.md).
@@ -296,6 +298,11 @@ See [limits and external-tool steps](portable-maps.md).
 
 Object tools use the selection when `ids` is omitted. An explicit `ids: []`
 rejects. Use `select` with `ids: []` to clear the selection.
+`delete_objects`, `duplicate_objects`, `move_objects` and `get_objects` reject
+unknown argument names. `move_objects` moves each distinct ID once.
+
+Merge and Hollow previews include `result.side_mapping` and `cubemap_bindings`.
+Resolve ambiguous bindings before you apply the edit.
 
 Use `get_object_selection_mode` and `set_object_selection_mode` with
 `mode:"groups"`, `"objects"` or `"solids"` for the shared click, overlap, area,
@@ -681,7 +688,7 @@ succeeds. LDR content does not replace a missing HDR source.
 validation. `render_view` accepts these fields as temporary overrides and
 reports the resolved render camera's state without changing shared settings.
 For a matching `pick_at_pixel`, repeat the scene overrides with the same pane,
-camera, surface and image dimensions.
+camera, surface, `tool_textures` setting and image dimensions.
 Component exposure updates reject actual EV changes when their edit context
 is HDR-active; use `set_scene_display` instead. Unchanged EVs remain valid in
 complete baked-surface or detail lighting updates. Switching details from
@@ -868,7 +875,7 @@ Before New, Open, Recent maps or recovery, check `get_map_info.document_close.di
 Pending drafts can require confirmation even on a saved map.
 Pass the current `replacement_review` as `expected_review`.
 Set `discard_changes:true` only when you intend to discard that reviewed state.
-Changed state requires a new review.
+Changed state, including a changed transform or clip preview, requires a new review.
 
 ### Save all named maps
 

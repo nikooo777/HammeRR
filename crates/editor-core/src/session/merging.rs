@@ -2,11 +2,13 @@ use map_core::{Document, EditError, ObjectId, merge, subobject};
 use serde_json::{Value, json};
 
 use super::carving::Source;
+use super::components::ridge_bindings;
 use super::{Actor, SelectMode, Session};
 
 pub struct Preview {
     pub document: Document,
     pub result: merge::Result,
+    cubemap_bindings: ridge_bindings::Plan,
     token: u64,
     scope: Vec<u32>,
     generation: u64,
@@ -22,7 +24,7 @@ pub struct State {
 
 pub fn result_json(result: &merge::Result) -> Value {
     json!({"sources": result.sources, "solid": result.solid,
-        "object": object_id(result.object), "removed": result.removed,
+        "object": object_id(result.object), "removed": result.removed, "side_mapping": result.side_mapping,
         "faces": result.faces.iter().map(|face| json!({"side":face.side,"source_solid":face.source_solid,"source_side":face.source_side})).collect::<Vec<_>>()})
 }
 
@@ -66,7 +68,7 @@ impl Session {
     }
 
     pub fn merge_report(&self) -> Value {
-        let mut report = json!({"stamp":self.merge_stamp(),"preview":self.geometry.merging.preview.as_ref().map(|preview|json!({"token":preview.token.to_string(),"generation":preview.generation,"revision":preview.revision,"result":result_json(&preview.result)})),
+        let mut report = json!({"stamp":self.merge_stamp(),"preview":self.geometry.merging.preview.as_ref().map(|preview|json!({"token":preview.token.to_string(),"generation":preview.generation,"revision":preview.revision,"result":result_json(&preview.result),"cubemap_bindings":preview.cubemap_bindings.report()})),
             "limits":{"brushes":merge::MAX_BRUSHES,"proof_fragments":merge::MAX_PROOF_FRAGMENTS,"sides_per_brush":subobject::MAX_SIDES},
             "inheritance_policy":"Lowest brush ID supplies solid/editor metadata. Each coplanar outer face inherits the lowest brush ID, then lowest side ID, with unchanged world texture projection.",
             "owner_policy":"World brushes together, or children of one brush entity. Mixed owners and displacements reject."});
@@ -95,6 +97,8 @@ impl Session {
         let result = document
             .edit("preview merge", |tx| merge::merge(tx, sources))
             .map_err(|error| error.to_string())?;
+        let mut cubemap_bindings =
+            self.prepare_brush_cubemap_bindings(&mut document, &result.side_mapping)?;
         let selected = self.merge_source_ids();
         let scope = if selected.len() <= merge::MAX_BRUSHES
             && sources.iter().all(|id| selected.contains(id))
@@ -109,6 +113,7 @@ impl Session {
             .collect::<Result<std::collections::BTreeSet<_>, _>>()
             .map_err(|error| error.to_string())?;
         self.select(&owners.into_iter().collect::<Vec<_>>(), SelectMode::Replace)?;
+        cubemap_bindings.retain_after_selection(self);
         self.cancel_block_preview();
         self.clear_geometry_previews_except(&[]);
 
@@ -122,6 +127,7 @@ impl Session {
         self.geometry.merging.preview = Some(Preview {
             document,
             result,
+            cubemap_bindings,
             scope,
             token: self.geometry.merging.serial,
             generation: self.document_generation,
@@ -150,6 +156,10 @@ impl Session {
 
     pub fn commit_merge(&mut self, actor: Actor, token: u64) -> Result<merge::Result, String> {
         let preview = self.checked_merge(token)?;
+        let cubemap_bindings = preview
+            .cubemap_bindings
+            .checked_mapping(self, &preview.result.side_mapping)?;
+        let game = self.game.clone();
         let expected = preview.result.clone();
         let solid = subobject::solid(&preview.document, expected.solid)
             .map_err(|error| error.to_string())?
@@ -162,6 +172,7 @@ impl Session {
                     "Merged geometry or face inheritance changed; preview the merge again".into(),
                 ));
             }
+            cubemap_bindings.apply_verified(tx, &game)?;
             Ok(result)
         })?;
         self.select(&[result.object], SelectMode::Replace)?;

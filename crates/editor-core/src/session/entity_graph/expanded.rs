@@ -68,11 +68,7 @@ impl Source {
         let vmf = session.document.vmf();
         references::admit_snapshot_storage(vmf, MAX_SCRATCH_BYTES, &mut || control.checkpoint())?;
         let source = if instances::requires_source(vmf) {
-            let path = session
-                .path
-                .as_ref()
-                .ok_or("Save the parent VMF before preparing an expanded entity graph")?;
-            Some(SourceContext::capture(path, &control).map_err(|error| error.to_string())?)
+            Some(session.instance_source(&control)?)
         } else {
             None
         };

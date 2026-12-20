@@ -440,11 +440,16 @@ pub(crate) fn vertical_angle(angle: f64) -> Option<f64> {
 
 pub fn checked_point_entity_angles(entity: &Entity) -> Result<DVec3, String> {
     let raw = entity.properties.unique("angles")?;
-    let angles = match raw {
-        Some(value) => source_formats::vmf::parse_vec3(value)
+    let angles = if entity.classname().is_some_and(crate::light::is_dynamic) {
+        let angles = source_formats::bsp::dynamic_light_angles(&entity.properties.0)
+            .map_err(|error| error.to_string())?;
+        DVec3::from_array(angles.map(f64::from))
+    } else if let Some(value) = raw {
+        source_formats::vmf::parse_vec3(value)
             .filter(|v| v.is_finite())
-            .ok_or("angles must contain finite Pitch Yaw Roll")?,
-        None => DVec3::ZERO,
+            .ok_or("angles must contain finite Pitch Yaw Roll")?
+    } else {
+        DVec3::ZERO
     };
     if crate::light::directional(entity) {
         return crate::light::orientation(entity, angles);
@@ -460,7 +465,7 @@ pub fn checked_point_entity_angles(entity: &Entity) -> Result<DVec3, String> {
             .ok_or("angle must be a finite number")?;
         return Ok(match vertical_angle(angle) {
             Some(pitch) => DVec3::new(pitch, 0.0, 0.0),
-            None => DVec3::new(0.0, angle, 0.0),
+            None => DVec3::new(angles.x, angle, 0.0),
         });
     }
     Ok(angles)

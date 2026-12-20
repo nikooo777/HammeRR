@@ -483,9 +483,7 @@ impl Session {
     ) -> Result<(), String> {
         self.edit(actor, "delete entity connection", |tx| {
             connections::delete(tx, source, index)
-        })?;
-        self.cancel_connection_edit();
-        Ok(())
+        })
     }
 
     pub fn commit_connection_edit(&mut self, actor: Actor) -> Result<usize, String> {

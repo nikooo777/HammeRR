@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use glam::DVec3;
 use map_core::{
     BrushGeometry, Document, EditError, ObjectId,
+    brush::is_detail,
     clip::MAX_TERRAIN_SOURCES,
     compile_region::{self, Bounds, MAX_GENERATED_TERRAIN_PATCHES, Scope},
     edit, overlay,
@@ -340,12 +341,6 @@ fn check_side_bindings(
         }
     }
     Ok(())
-}
-
-fn is_detail(entity: &Entity) -> bool {
-    entity
-        .classname()
-        .is_some_and(|name| name.eq_ignore_ascii_case("func_detail"))
 }
 
 fn selected_geometry<'a>(

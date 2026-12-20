@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use compiler::instances::{self, DependencyGuard, PreparedInstances, SourceContext};
+use compiler::instances::{self, DependencyGuard, PreparedInstances};
 use map_core::ObjectId;
 use map_core::checks::{Location, Report, Severity};
 use source_formats::vmf::{Entity, Solid, Vmf};
@@ -26,10 +26,10 @@ fn prepare(session: &Session) -> Result<PreparedInstances<'_>, compiler::Diagnos
     .map_err(error)?;
     let source = session
         .path
-        .as_ref()
-        .map(|path| SourceContext::capture(path, &control))
+        .is_some()
+        .then(|| session.instance_source(&control))
         .transpose()
-        .map_err(|e| error(e.to_string()))?;
+        .map_err(error)?;
     let mut report = compiler::Report::default();
     let prepared = instances::resolve(vmf, source.as_ref(), &control, &mut report)?;
     if let Some(problem) = report

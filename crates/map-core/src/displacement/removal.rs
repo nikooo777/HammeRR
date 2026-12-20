@@ -114,7 +114,7 @@ fn sources<'a>(
         let (owner, solid) = subobject::solid(document, face.solid)?;
         subobject::topology(solid)?;
         if let ObjectId::Entity(id) = owner
-            && document.entity(id).and_then(|entity| entity.classname()) != Some("func_detail")
+            && !document.entity(id).is_some_and(crate::brush::is_detail)
         {
             return Err(invalid(
                 "Triangle removal requires world or func_detail terrain",

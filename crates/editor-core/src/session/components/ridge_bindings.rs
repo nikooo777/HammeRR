@@ -129,7 +129,7 @@ pub(in crate::session) fn writes_for_mapping(
         }
         if output.is_empty() {
             return Err(format!(
-                "entity:{}: the cut removes every manually bound cubemap face; rebind the helper first",
+                "entity:{}: this edit removes every manually bound cubemap face; rebind the helper first",
                 entity.id
             ));
         }
@@ -177,6 +177,34 @@ pub(in crate::session) fn apply(
 }
 
 impl Plan {
+    pub(in crate::session) fn checked_mapping(
+        &self,
+        session: &Session,
+        mapping: &BTreeMap<u32, Vec<u32>>,
+    ) -> Result<Self, String> {
+        if let Some(error) = self.stale_error(session) {
+            return Err(error);
+        }
+        if writes_for_mapping(session.document.vmf(), mapping)? != self.writes {
+            return Err("Cubemap bindings changed; preview the brush edit again".into());
+        }
+        Ok(self.clone())
+    }
+
+    pub(in crate::session) fn apply_verified(
+        &self,
+        tx: &mut map_core::Transaction,
+        game: &source_formats::gamefs::GameFs,
+    ) -> Result<(), EditError> {
+        apply(tx, &self.writes)?;
+        for source in &self.sources {
+            source
+                .verify(game, &compiler::Control::default())
+                .map_err(EditError::Invalid)?;
+        }
+        Ok(())
+    }
+
     pub(in crate::session) fn retain_after_selection(&mut self, session: &Session) {
         if self.context.is_some() {
             self.context = Some(session.cubemap_binding_source());
@@ -225,6 +253,38 @@ impl Session {
         mapping: &BTreeMap<u32, Vec<u32>>,
     ) -> Result<Plan, String> {
         let writes = writes_for_mapping(self.document.vmf(), mapping)?;
+        self.prepare_topology_cubemap_writes(document, writes)
+    }
+
+    pub(in crate::session) fn prepare_brush_cubemap_bindings(
+        &self,
+        document: &mut Document,
+        mapping: &BTreeMap<u32, Vec<u32>>,
+    ) -> Result<Plan, String> {
+        let writes = writes_for_mapping(self.document.vmf(), mapping)?;
+        for write in &writes {
+            let sources = write.source_sides.iter().copied().collect::<BTreeSet<_>>();
+            let exterior = write
+                .exterior_sides
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>();
+            for (source, targets) in mapping {
+                if sources.contains(source) {
+                    if targets.is_empty() {
+                        return Err(format!(
+                            "entity:{}: this edit removes manually bound cubemap side {source}; rebind it first",
+                            write.helper
+                        ));
+                    }
+                } else if targets.iter().any(|side| exterior.contains(side)) {
+                    return Err(format!(
+                        "entity:{}: merge would extend its manual cubemap binding to side {source}; rebind the faces together first",
+                        write.helper
+                    ));
+                }
+            }
+        }
         self.prepare_topology_cubemap_writes(document, writes)
     }
 

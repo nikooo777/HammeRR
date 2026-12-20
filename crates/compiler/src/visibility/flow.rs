@@ -207,7 +207,8 @@ fn separators(
                 dist: normal.dot(point),
             };
             let (low, high) = distances(source, plane);
-            if low < -VISIBILITY_EPSILON && high > VISIBILITY_EPSILON {
+            // A straddling aperture introduces angular error that grows beyond the clip allowance.
+            if low < 0.0 && high > 0.0 {
                 continue;
             }
             if low >= -VISIBILITY_EPSILON && high <= VISIBILITY_EPSILON {
@@ -220,7 +221,7 @@ fn separators(
                 };
             }
             let (low, high) = distances(pass, plane);
-            if low < -VISIBILITY_EPSILON || high <= VISIBILITY_EPSILON {
+            if low < 0.0 || high <= VISIBILITY_EPSILON {
                 continue;
             }
             if flip {

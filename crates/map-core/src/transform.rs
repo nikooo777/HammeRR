@@ -344,7 +344,10 @@ impl Mapping {
         let angles = DVec3::new(pitch_angle, yaw, roll).map(entity_degrees);
         entity.properties.set("angles", format_vec3(angles));
         entity.properties.remove("angle");
-        if crate::light::directional(entity) {
+        if crate::light::directional(entity)
+            || (entity.classname().is_some_and(crate::light::is_dynamic)
+                && entity.properties.get("pitch").is_some())
+        {
             entity.properties.set("pitch", format_number(-angles.x));
         }
         Ok(())

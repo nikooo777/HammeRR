@@ -62,6 +62,7 @@ impl Default for TransformTool {
 }
 
 pub struct TransformPreview {
+    pub(super) review_serial: u64,
     pub document: Document,
     pub ids: Vec<ObjectId>,
     pub transform: Transform,
@@ -630,10 +631,14 @@ impl Session {
             texture_scale_lock: self.transform_tool.texture_scale_lock,
             ..Transform::default()
         };
-        self.preview_transform(actor, ids, transform, Some(anchor))?;
-        self.geometry.transform_preview.as_mut().unwrap().grid_snap =
-            Some(GridSnapPreview::Selection(snap));
-        self.view_serial += 1;
+        self.preview_transform_plan(
+            actor,
+            ids,
+            transform,
+            Some(anchor),
+            None,
+            Some(GridSnapPreview::Selection(snap)),
+        )?;
         Ok(snap)
     }
 
@@ -695,12 +700,10 @@ impl Session {
         pivot: Option<DVec3>,
     ) -> Result<DVec3, String> {
         let pivot = self.preview_transform_owned(actor, ids, transform, pivot, None)?;
-        if self
-            .geometry
-            .transform_preview
-            .as_mut()
-            .is_some_and(|preview| preview.magnetic.take().is_some())
+        if let Some(preview) = &mut self.geometry.transform_preview
+            && preview.magnetic.take().is_some()
         {
+            preview.review_serial = self.scene_serial;
             self.scene_serial += 1;
             self.view_serial += 1;
         }
@@ -785,6 +788,7 @@ impl Session {
         self.cancel_block_preview();
         self.spatial.draw_block = false;
         self.geometry.transform_preview = Some(TransformPreview {
+            review_serial: self.scene_serial,
             document,
             ids: ids.to_vec(),
             transform,

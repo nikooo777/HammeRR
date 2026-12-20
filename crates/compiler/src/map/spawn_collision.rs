@@ -306,7 +306,7 @@ impl<'a> BrushCollisionScene<'a> {
             .ok_or("Missing classname")?
             .to_ascii_lowercase();
         let rotation = match class.as_str() {
-            "func_detail" => return Ok(Some(BrushCollisionPose::WORLD)),
+            map_core::brush::DETAIL_CLASS => return Ok(Some(BrushCollisionPose::WORLD)),
             "func_brush" => {
                 match field("Solidity")? {
                     0 if field("StartDisabled")? != 0 => return Ok(None),

@@ -382,7 +382,13 @@ impl Session {
                 ..Default::default()
             };
             if solid.sides.iter().any(|side| side.displacement.is_some()) && !hidden {
-                let detail_owner=owner.is_some_and(|owner| matches!(owner,ObjectId::Entity(id) if self.document.entity(id).is_some_and(|entity|entity.classname()==Some("func_detail") && entity.properties.get_all("classname").count()==1)));
+                let detail_owner = match owner {
+                    Some(ObjectId::Entity(id)) => self.document.entity(id).is_some_and(|entity| {
+                        map_core::brush::is_detail(entity)
+                            && entity.properties.get_all("classname").count() == 1
+                    }),
+                    _ => false,
+                };
                 if matches!(owner, Some(ObjectId::Entity(_))) && !detail_owner {
                     result.add(
                     Severity::Warning,

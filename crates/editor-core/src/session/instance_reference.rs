@@ -279,14 +279,7 @@ impl Session {
                     .into(),
             );
         }
-        let location = self
-            .path
-            .as_deref()
-            .ok_or_else(|| {
-                "Save the parent VMF before creating or editing instance references".into()
-            })
-            .and_then(|path| SourceLocation::capture(path).map_err(|error| error.to_string()));
-        let (location, source_error) = match location {
+        let (location, source_error) = match self.instance_location() {
             Ok(location) => (Some(location), None),
             Err(error) => (None, Some(error)),
         };
@@ -474,7 +467,7 @@ impl Session {
         {
             return Err("Instance reference form belongs to another owner or was replaced".into());
         }
-        self.instance_reference.form = None;
+        self.instance_reference.clear_document_draft();
         Ok(json!({"cancelled":true}))
     }
 
@@ -521,7 +514,7 @@ impl Session {
             self.select(&[id], SelectMode::Replace)?;
             id
         };
-        self.instance_reference.form = None;
+        self.instance_reference.clear_document_draft();
         Ok(
             json!({"id":crate::identity::id_string(id),"applied":true,"presence_checked":true,"contents_validation":"not_checked"}),
         )
@@ -529,6 +522,10 @@ impl Session {
 }
 
 impl State {
+    pub(super) fn clear_document_draft(&mut self) {
+        self.form = None;
+    }
+
     pub(super) fn close_draft(&self) -> Option<serde_json::Value> {
         self.form.as_ref().map(|form| {
             serde_json::json!([

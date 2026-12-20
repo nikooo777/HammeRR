@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec3;
 use source_formats::vmf::Solid;
@@ -22,6 +22,7 @@ pub struct Result {
     pub brushes: Vec<u32>,
     pub sources: usize,
     pub cavities: Vec<Cavity>,
+    pub side_mapping: BTreeMap<u32, Vec<u32>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -219,16 +220,31 @@ pub fn hollow(
         brushes: Vec::new(),
         sources: shells.len(),
         cavities: Vec::new(),
+        side_mapping: BTreeMap::new(),
     };
     for mut shell in shells {
+        let (_, source) = subobject::solid(tx.document(), shell.source)?;
+        for side in &source.sides {
+            if side.id == 0 || result.side_mapping.insert(side.id, Vec::new()).is_some() {
+                return Err(invalid("Hollow requires distinct, nonzero source face IDs"));
+            }
+        }
         result.cavities.push(shell.cavity);
         for (index, part) in shell.parts.iter_mut().enumerate() {
             if index > 0 {
                 part.id = tx.new_object_id()?;
             }
             for side in &mut part.sides {
-                if index > 0 || side.id == 0 {
+                let original = side.id;
+                if index > 0 || original == 0 {
                     side.id = tx.new_side_id()?;
+                }
+                if original != 0 {
+                    result
+                        .side_mapping
+                        .get_mut(&original)
+                        .unwrap()
+                        .push(side.id);
                 }
             }
             subobject::topology(part)?;
@@ -254,6 +270,7 @@ pub fn hollow(
             }
         }
     }
+    crate::overlay_bindings::remap(tx, &result.side_mapping)?;
     result.objects.sort();
     result.objects.dedup();
     Ok(result)

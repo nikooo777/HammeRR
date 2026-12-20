@@ -455,10 +455,7 @@ pub(crate) fn preflight<'a>(
                 .iter()
                 .filter(|entity| !entity.hidden)
                 .flat_map(|entity| {
-                    let owner = if entity
-                        .classname()
-                        .is_some_and(|name| name.eq_ignore_ascii_case("func_detail"))
-                    {
+                    let owner = if map_core::brush::is_detail(entity) {
                         Some(SourceOwner::World)
                     } else if casters.contains(&entity.id) {
                         Some(SourceOwner::Model(entity.id))

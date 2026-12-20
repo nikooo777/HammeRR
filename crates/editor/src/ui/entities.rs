@@ -1,18 +1,27 @@
 use super::*;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 
-pub(super) fn set_inspected_property(
+pub(super) fn inspected_entity(app: &AppWindow, session: &mut Session) -> Option<u32> {
+    if !inspector_current(app, session) {
+        return None;
+    }
+    if !app.get_entity_selected() {
+        app.set_message("Select one entity in the Inspector.".into());
+        return None;
+    }
+    single_selected_entity(session)
+}
+
+pub(super) fn edit_inspected_entity(
     app: &AppWindow,
     shared: &SharedSession,
-    key: &str,
-    value: &str,
+    edit: impl FnOnce(&mut Session, u32) -> Result<(), String>,
 ) {
     let mut session = lock(shared);
-    let Some(entity) = single_selected_entity(&session) else {
+    let Some(entity) = inspected_entity(app, &mut session) else {
         return;
     };
-    let changes = [(key.to_owned(), Some(value.to_owned()))];
-    if let Err(message) = session.set_entity_properties(Actor::User, entity, &changes) {
+    if let Err(message) = edit(&mut session, entity) {
         refresh_panel(app, &mut session);
         app.set_message(message.into());
     }
@@ -619,9 +628,8 @@ pub(super) fn show_entity_window(app: &AppWindow, ui: &SharedUi, brush_mode: boo
 
 pub(super) fn show_connection_window(app: &AppWindow, ui: &SharedUi) {
     let shared = session_of(ui);
-    let session = lock(&shared);
-    let Some(source) = single_selected_entity(&session) else {
-        app.set_message("Select an entity to inspect its connections.".into());
+    let mut session = lock(&shared);
+    let Some(source) = inspected_entity(app, &mut session) else {
         return;
     };
     if ui.borrow().connection_window.is_none() {
@@ -732,8 +740,7 @@ pub(super) fn show_report_window(app: &AppWindow, ui: &SharedUi) {
 pub(super) fn show_rename_window(app: &AppWindow, ui: &SharedUi, name: Option<String>) {
     let shared = session_of(ui);
     let mut session = lock(&shared);
-    let Some(entity) = single_selected_entity(&session) else {
-        app.set_message("Select an entity to inspect its references.".into());
+    let Some(entity) = inspected_entity(app, &mut session) else {
         return;
     };
     if ui.borrow().rename_window.is_none() {
@@ -875,8 +882,8 @@ pub(super) fn show_color_window(app: &AppWindow, ui: &SharedUi, key: &str) {
         ui.borrow_mut().color_window = Some(window);
     }
     let shared = session_of(ui);
-    let session = lock(&shared);
-    let Some(id) = single_selected_entity(&session) else {
+    let mut session = lock(&shared);
+    let Some(id) = inspected_entity(app, &mut session) else {
         return;
     };
     let Ok(inspector) = session.entity_inspector(id) else {
@@ -916,8 +923,8 @@ pub(super) fn show_color_window(app: &AppWindow, ui: &SharedUi, key: &str) {
 }
 
 pub(super) fn single_selected_entity(session: &Session) -> Option<u32> {
-    match session.selected_ids()[..] {
-        [ObjectId::Entity(n)] => Some(n),
+    match session.selection().first() {
+        Some(ObjectId::Entity(n)) if session.selection().len() == 1 => Some(*n),
         _ => None,
     }
 }
@@ -933,7 +940,9 @@ pub(super) fn show_bulk_entities_window(app: &AppWindow, ui: &SharedUi, move_to_
         }
     }
     let shared = session_of(ui);
-    let mut session = lock(&shared);
+    let Some(mut session) = inspector_session(app, &shared) else {
+        return;
+    };
     let ids = session.selected_ids();
     if let Err(error) =
         ui.borrow()

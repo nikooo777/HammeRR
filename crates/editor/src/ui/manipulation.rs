@@ -325,7 +325,7 @@ pub(super) fn bind_terrain_controls_with_access(app: &AppWindow, access: &runtim
     app.on_create_terrain({
         let callback = admission::SessionCallback::new(app, access);
         move |power, corner| {
-            callback.input(|app, session| {
+            callback.inspector(|app, session| {
                 let faces = session.selected_faces();
                 let result = u32::try_from(power)
                     .map_err(|_| "Invalid terrain power".to_owned())
@@ -351,7 +351,7 @@ pub(super) fn bind_terrain_controls_with_access(app: &AppWindow, access: &runtim
     app.on_remove_terrain({
         let callback = admission::SessionCallback::new(app, access);
         move || {
-            callback.input(|app, session| {
+            callback.inspector(|app, session| {
                 let faces = session.selected_faces();
                 let result = session.remove_terrain(Actor::User, &faces);
                 refresh_terrain_controls(&app, session);
@@ -378,7 +378,7 @@ pub(super) fn bind_manipulation_controls_with_access(
     app.on_preview_snap_to_grid({
         let callback = admission::SessionCallback::new(app, access);
         move || {
-            callback.input(|app, session| {
+            callback.inspector(|app, session| {
                 let ids = session.selected_ids();
                 let mode = match app.get_grid_snap_mode() {
                     0 => Ok(session::GridSnapMode::Selection),
@@ -581,8 +581,10 @@ pub(super) fn apply_selection_transform(
 }
 
 pub(super) fn apply_transform(app: &AppWindow, ui: &SharedUi) {
-    let result = apply_selection_transform(app, &mut lock(&session_of(ui)));
-    if let Err(message) = result {
+    let shared = session_of(ui);
+    if let Some(mut session) = inspector_session(app, &shared)
+        && let Err(message) = apply_selection_transform(app, &mut session)
+    {
         app.set_message(message.into());
     }
 }

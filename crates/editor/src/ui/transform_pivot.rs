@@ -108,7 +108,7 @@ pub(super) fn bind_pivot_pick_controls_with_access(
     app.on_attach_pivot_origin({
         let callback = admission::SessionCallback::new(app, access);
         move || {
-            callback.input(|app, session| {
+            callback.inspector(|app, session| {
                 let snapshot = session.transform_pivot_attachment_state().snapshot;
                 let result = attachment_target(&app).and_then(|target| {
                     session.attach_transform_pivot_origin(Actor::User, target, &snapshot)
@@ -125,7 +125,7 @@ pub(super) fn bind_pivot_pick_controls_with_access(
     app.on_attach_pivot_local({
         let callback = admission::SessionCallback::new(app, access);
         move || {
-            callback.input(|app, session| {
+            callback.inspector(|app, session| {
                 let snapshot = session.transform_pivot_attachment_state().snapshot;
                 let result = attachment_target(&app).and_then(|target| {
                     session.attach_transform_pivot_local(Actor::User, target, &snapshot)

@@ -700,6 +700,39 @@ fn selection_presentation_text(session: &Session) -> String {
     lines.join("\n")
 }
 
+fn inspector_current(app: &AppWindow, session: &mut Session) -> bool {
+    if app.get_inspector_target() == session.selection_stamp().as_str() {
+        return true;
+    }
+    refresh_panel(app, session);
+    app.set_message("The selection changed. Check the Inspector and try again.".into());
+    false
+}
+
+fn inspector_session<'a>(
+    app: &AppWindow,
+    shared: &'a SharedSession,
+) -> Option<std::sync::MutexGuard<'a, Session>> {
+    let mut session = lock(shared);
+    inspector_current(app, &mut session).then_some(session)
+}
+
+fn show_inspector_tool(
+    app: &AppWindow,
+    shared: &SharedSession,
+    initialize: impl FnOnce(&mut Session) -> Result<(), String>,
+    show: impl FnOnce() -> Result<(), slint::PlatformError>,
+) {
+    let Some(mut session) = inspector_session(app, shared) else {
+        return;
+    };
+    let result = initialize(&mut session);
+    drop(session);
+    if let Err(error) = result.and_then(|()| show().map_err(|error| error.to_string())) {
+        app.set_message(error.into());
+    }
+}
+
 fn refresh_panel(app: &AppWindow, session: &mut Session) {
     refresh_clip(app, session);
     refresh_view_controls(app, session);
@@ -742,8 +775,10 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
             .into(),
     );
     let (title, detail, properties) = selection_summary(session);
-    let selection_changed =
-        app.get_selection_title() != title || app.get_selection_detail() != detail;
+    let target = session.selection_stamp();
+    let selection_changed = app.get_inspector_target() != target.as_str()
+        || app.get_selection_title() != title
+        || app.get_selection_detail() != detail;
     if selection_changed {
         let faces = session.selected_faces();
         let material = if let Some(face) = faces.first() {
@@ -766,6 +801,7 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
     }
     app.set_selection_title(title.into());
     app.set_selection_detail(detail.into());
+    app.set_inspector_target(target.into());
     app.set_entity_selected(properties.is_some());
     app.set_can_edit_instance_reference(session.editable_instance_reference().is_ok());
     let helper_report =
@@ -1417,7 +1453,9 @@ fn create_document_window(
     });
     root_callback!(app, ui, on_delete_selection, |app| {
         let shared = session_of(&ui);
-        let mut session = lock(&shared);
+        let Some(mut session) = inspector_session(&app.unwrap(), &shared) else {
+            return;
+        };
         let ids = session.selected_ids();
         if ids.is_empty() {
             app.unwrap().set_message("Nothing selected".into());
@@ -1828,7 +1866,10 @@ fn create_document_window(
                 }
             }
         }
-        if let Err(error) = ui.borrow().cubemap.as_ref().unwrap().show(&lock(&shared)) {
+        let mut session = lock(&shared);
+        if inspector_current(&app.unwrap(), &mut session)
+            && let Err(error) = ui.borrow().cubemap.as_ref().unwrap().show(&session)
+        {
             app.unwrap().set_message(error.to_string().into());
         }
     });
@@ -1965,12 +2006,12 @@ fn create_document_window(
         }
         let ui = ui.borrow();
         let controller = ui.terrain.as_ref().unwrap();
-        match controller.initialize(&mut lock(&shared)) {
-            Ok(()) => {
-                let _ = controller.window.show();
-            }
-            Err(error) => app.unwrap().set_message(error.into()),
-        }
+        show_inspector_tool(
+            &app.unwrap(),
+            &shared,
+            |session| controller.initialize(session),
+            || controller.window.show(),
+        );
     });
     root_callback!(app, ui, on_cancel_terrain_triangle_pick, |app| {
         if let Some(controller) = &ui.borrow().terrain_triangles {
@@ -1995,12 +2036,12 @@ fn create_document_window(
         controller
             .window
             .set_aspect(app.get_viewport_width() / app.get_viewport_height().max(1.0));
-        match controller.initialize(&mut lock(&shared)) {
-            Ok(()) => {
-                let _ = controller.window.show();
-            }
-            Err(error) => app.set_message(error.into()),
-        }
+        show_inspector_tool(
+            &app,
+            &shared,
+            |session| controller.initialize(session),
+            || controller.window.show(),
+        );
     });
     root_callback!(app, ui, on_edit_face_lighting, |app| {
         let shared = session_of(&ui);
@@ -2015,18 +2056,19 @@ fn create_document_window(
         }
         let ui = ui.borrow();
         let controller = ui.lighting.as_ref().unwrap();
-        let result = controller.initialize(&mut lock(&shared));
-        match result {
-            Ok(()) => {
-                let _ = controller.window.show();
-            }
-            Err(error) => app.unwrap().set_message(error.into()),
-        }
+        show_inspector_tool(
+            &app.unwrap(),
+            &shared,
+            |session| controller.initialize(session),
+            || controller.window.show(),
+        );
     });
     root_callback!(app, ui, on_sample_face_texture, |app| {
         let app = app.unwrap();
         let shared = session_of(&ui);
-        let mut session = lock(&shared);
+        let Some(mut session) = inspector_session(&app, &shared) else {
+            return;
+        };
         let result = match session.selected_faces().as_slice() {
             [face] => session.sample_face_texture(*face),
             _ => Err("Select exactly one source face.".into()),
@@ -2039,7 +2081,9 @@ fn create_document_window(
     root_callback!(app, ui, on_apply_material, |app| {
         let app = app.unwrap();
         let shared = session_of(&ui);
-        let mut session = lock(&shared);
+        let Some(mut session) = inspector_session(&app, &shared) else {
+            return;
+        };
         let targets = session.material_targets();
         if let Err(error) = session.apply_material(Actor::User, &targets, app.get_material().trim())
         {
@@ -2092,12 +2136,12 @@ fn create_document_window(
         }
         let ui = ui.borrow();
         let controller = ui.repeat.as_ref().unwrap();
-        match controller.initialize(&lock(&shared)) {
-            Ok(()) => {
-                let _ = controller.window.show();
-            }
-            Err(error) => app.unwrap().set_message(error.into()),
-        }
+        show_inspector_tool(
+            &app.unwrap(),
+            &shared,
+            |session| controller.initialize(session),
+            || controller.window.show(),
+        );
     });
     root_callback!(app, ui, on_surface_scatter, |app| {
         let shared = session_of(&ui);
@@ -2222,13 +2266,12 @@ fn create_document_window(
         controller.window.set_aspect(
             app.unwrap().get_viewport_width() / app.unwrap().get_viewport_height().max(1.0),
         );
-        let result = controller.initialize(&mut lock(&shared));
-        match result {
-            Ok(()) => {
-                let _ = controller.window.show();
-            }
-            Err(error) => app.unwrap().set_message(error.into()),
-        }
+        show_inspector_tool(
+            &app.unwrap(),
+            &shared,
+            |session| controller.initialize(session),
+            || controller.window.show(),
+        );
     });
     root_callback!(app, ui, on_browse_particle, |app| {
         let shared = session_of(&ui);
@@ -2243,18 +2286,12 @@ fn create_document_window(
         }
         let ui = ui.borrow();
         let controller = ui.particles.as_ref().unwrap();
-        let result = {
-            let mut session = lock(&shared);
-            controller.initialize_selected(&mut session)
-        };
-        match result {
-            Ok(()) => {
-                if let Err(error) = controller.window.show() {
-                    app.unwrap().set_message(error.to_string().into());
-                }
-            }
-            Err(error) => app.unwrap().set_message(error.into()),
-        }
+        show_inspector_tool(
+            &app.unwrap(),
+            &shared,
+            |session| controller.initialize_selected(session),
+            || controller.window.show(),
+        );
     });
     root_callback!(app, ui, on_browse_sound, |app; key| {
         let shared = session_of(&ui);
@@ -2269,16 +2306,12 @@ fn create_document_window(
         }
         let ui = ui.borrow();
         let controller = ui.sounds.as_ref().unwrap();
-        let result = {
-            let mut session = lock(&shared);
-            controller.initialize_selected(&mut session, &key)
-        };
-        match result {
-            Ok(()) => {
-                let _ = controller.window.show();
-            }
-            Err(error) => app.unwrap().set_message(error.into()),
-        }
+        show_inspector_tool(
+            &app.unwrap(),
+            &shared,
+            |session| controller.initialize_selected(session, &key),
+            || controller.window.show(),
+        );
     });
     root_callback!(app, ui, on_browse_model, |app| {
         let shared = session_of(&ui);
@@ -2293,22 +2326,20 @@ fn create_document_window(
         }
         let ui = ui.borrow();
         let controller = ui.model_browser.as_ref().unwrap();
-        let result = {
-            let mut session = lock(&shared);
-            controller.initialize_selected(&mut session)
-        };
-        match result {
-            Ok(()) => {
+        show_inspector_tool(
+            &app.unwrap(),
+            &shared,
+            |session| controller.initialize_selected(session),
+            || {
                 if !controller.window.get_source_mixed()
                     && !controller.window.get_path().is_empty()
                     && !controller.window.get_can_apply()
                 {
                     controller.window.invoke_preview_model();
                 }
-                let _ = controller.window.show();
-            }
-            Err(error) => app.unwrap().set_message(error.into()),
-        }
+                controller.window.show()
+            },
+        );
     });
     root_callback!(
         app,
@@ -2318,18 +2349,9 @@ fn create_document_window(
     );
     root_callback!(app, ui, on_pick_color, |app; key| show_color_window(&app.unwrap(), &ui, &key));
     root_callback!(app, ui, on_property_component_edited, |app; key, index, value| {
-        let shared = session_of(&ui);
-        let mut session = lock(&shared);
-        let Some(id) = single_selected_entity(&session) else {
-            return;
-        };
-        if let Err(error) =
+        edit_inspected_entity(&app.unwrap(), &session_of(&ui), |session, id| {
             session.set_entity_component(Actor::User, id, &key, index as usize, &value)
-        {
-            let app = app.unwrap();
-            refresh_panel(&app, &mut session);
-            app.set_message(error.into());
-        }
+        });
     });
     root_callback!(app, ui, on_bulk_rename, |app| show_bulk_rename_window(
         &app.unwrap(),
@@ -2348,57 +2370,34 @@ fn create_document_window(
             show_rename_window(&app.unwrap(), &ui, Some(value.to_string()));
             return;
         }
-        set_inspected_property(&app.unwrap(), &session_of(&ui), &key, &value);
+        edit_inspected_entity(&app.unwrap(), &session_of(&ui), |session, id| {
+            session.set_entity_properties(Actor::User, id, &[(key.to_string(), Some(value.to_string()))])
+        });
     });
     root_callback!(app, ui, on_property_removed, |app; key| {
-        let shared = session_of(&ui);
-        let mut session = lock(&shared);
-        let Some(entity) = single_selected_entity(&session) else {
-            return;
-        };
-        let changes = [(key.to_string(), None)];
-        if let Err(message) = session.set_entity_properties(Actor::User, entity, &changes) {
-            let app = app.unwrap();
-            refresh_panel(&app, &mut session);
-            app.set_message(message.into());
-        }
+        edit_inspected_entity(&app.unwrap(), &session_of(&ui), |session, id| {
+            session.set_entity_properties(Actor::User, id, &[(key.to_string(), None)])
+        });
     });
     root_callback!(app, ui, on_flag_toggled, |app; key, flag, checked| {
-        let shared = session_of(&ui);
-        let mut session = lock(&shared);
-        let Some(id) = single_selected_entity(&session) else {
-            return;
-        };
-        let entity = session.document().entity(id).unwrap();
-        let default = entity
-            .classname()
-            .and_then(|name| session.definitions().class(name))
-            .and_then(|class| class.property(&key))
-            .and_then(|property| property.default_value());
-        let current = entity
-            .properties
-            .get(&key)
-            .or(default.as_deref())
-            .unwrap_or("0");
-        let result = current
-            .parse::<u64>()
-            .and_then(|mask| {
-                flag.parse::<u64>()
-                    .map(|flag| if checked { mask | flag } else { mask & !flag })
-            })
-            .map_err(|error| error.to_string())
-            .and_then(|mask| {
-                session.set_entity_properties(
-                    Actor::User,
-                    id,
-                    &[(key.to_string(), Some(mask.to_string()))],
-                )
-            });
-        if let Err(error) = result {
-            let app = app.unwrap();
-            refresh_panel(&app, &mut session);
-            app.set_message(error.into());
-        }
+        edit_inspected_entity(&app.unwrap(), &session_of(&ui), |session, id| {
+            let entity = session.document().entity(id).ok_or("The inspected entity no longer exists")?;
+            let default = entity
+                .classname()
+                .and_then(|name| session.definitions().class(name))
+                .and_then(|class| class.property(&key))
+                .and_then(|property| property.default_value());
+            let mask = entity
+                .properties
+                .get(&key)
+                .or(default.as_deref())
+                .unwrap_or("0")
+                .parse::<u64>()
+                .map_err(|error| error.to_string())?;
+            let flag = flag.parse::<u64>().map_err(|error| error.to_string())?;
+            let updated = if checked { mask | flag } else { mask & !flag };
+            session.set_entity_properties(Actor::User, id, &[(key.to_string(), Some(updated.to_string()))])
+        });
     });
     root_callback!(app, ui, on_surface_view_changed, |app| {
         let app = app.unwrap();
@@ -2422,7 +2421,7 @@ fn create_document_window(
         }
         let ui = ui.borrow();
         let mut session = lock(&shared);
-        if let Some(id) = single_selected_entity(&session) {
+        if let Some(id) = inspected_entity(&app.unwrap(), &mut session) {
             let controller = ui.model.as_ref().unwrap();
             controller.window.set_aspect(
                 app.unwrap().get_viewport_width() / app.unwrap().get_viewport_height().max(1.0),

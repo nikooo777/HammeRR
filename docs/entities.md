@@ -22,6 +22,9 @@ For surface marks, see [Place a decal](overlays.md#place-a-decal).
 3. Use sliders, color pickers and asset browsers where available.
 4. Use **Advanced properties** for additional raw keys.
 
+If the selection changes before you apply an edit, the Inspector
+refreshes and stops the edit. Check the selection and try again.
+
 If a key occurs more than once, check its stored spelling and values.
 Resolve duplicates before editing that key. If the value changes while
 the color picker is open, reopen the picker before applying a color.

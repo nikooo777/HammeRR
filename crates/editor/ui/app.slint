@@ -2566,6 +2566,7 @@ export component AppWindow inherits Window {
     in property <string> selection-detail;
     in property <string> selection-presentation;
     in property <bool> entity-selected;
+    in property <string> inspector-target;
     in property <string> entity-helper-status;
     in property <bool> has-fgd-model-guide;
     callback reload-model-guides();
@@ -4330,6 +4331,11 @@ export component AppWindow inherits Window {
                                     }
                                     if root.advanced-properties: HorizontalLayout {
                                         spacing: Theme.space-sm;
+                                        property <string> target: root.inspector-target;
+                                        changed target => {
+                                            new-key.text = "";
+                                            new-value.text = "";
+                                        }
                                         new-key := LineEdit { width: 110px; placeholder-text: "Property key"; }
                                         new-value := LineEdit {
                                             horizontal-stretch: 1;

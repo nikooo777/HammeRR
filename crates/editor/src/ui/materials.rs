@@ -845,7 +845,9 @@ pub(super) fn show_surface_window(app: &AppWindow, ui: &SharedUi) {
         ui.borrow_mut().surface_window = Some(window);
     }
     let shared = session_of(ui);
-    let mut session = lock(&shared);
+    let Some(mut session) = inspector_session(app, &shared) else {
+        return;
+    };
     let faces = session.selected_faces();
     if faces.is_empty() {
         app.set_message("Select faces in the viewport first.".into());
@@ -1398,6 +1400,28 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
     }
     let shared = session_of(ui);
     let mut session = lock(&shared);
+    let target = if key.is_empty()
+        || key == "@faces"
+        || key == "@overlay"
+        || key == "@carve"
+        || key == "@rope"
+        || key == "@clip"
+        || key == "@primitive"
+        || key == "@polygon"
+        || key == "@partition"
+        || key == "@extrusion"
+        || key.starts_with("@replace-")
+        || key == "@group"
+        || key == "@atlas"
+        || key == "@decal"
+    {
+        None
+    } else {
+        let Some(id) = inspected_entity(app, &mut session) else {
+            return;
+        };
+        Some((id, key.to_owned(), session.document_generation()))
+    };
     let overlay_target = if key == "@overlay" {
         ui.borrow()
             .overlay
@@ -1454,26 +1478,6 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
                 session.document_generation(),
             )
         });
-    let target = if key.is_empty()
-        || key == "@faces"
-        || key == "@overlay"
-        || key == "@carve"
-        || key == "@rope"
-        || key == "@clip"
-        || key == "@primitive"
-        || key == "@polygon"
-        || key == "@partition"
-        || key == "@extrusion"
-        || key.starts_with("@replace-")
-        || key == "@group"
-        || key == "@atlas"
-        || key == "@decal"
-    {
-        None
-    } else {
-        single_selected_entity(&session)
-            .map(|id| (id, key.to_owned(), session.document_generation()))
-    };
     let material = if let Some(replacement) = ui.borrow().material_for_replace {
         ui.borrow()
             .material_replace

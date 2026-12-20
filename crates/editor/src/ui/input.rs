@@ -610,7 +610,9 @@ pub(super) fn cancel_surface_pick(app: &AppWindow, ui: &SharedUi) -> bool {
 
 pub(super) fn copy_clipboard_selection(app: &AppWindow, ui: &SharedUi, cut: bool) {
     let shared = session_of(ui);
-    let mut session = lock(&shared);
+    let Some(mut session) = inspector_session(app, &shared) else {
+        return;
+    };
     if session.face_mode()
         || session.component_picking().is_some()
         || !session.component_selection().is_empty()

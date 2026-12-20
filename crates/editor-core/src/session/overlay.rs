@@ -120,10 +120,7 @@ fn bounds_json(definition: &Definition) -> Value {
 
 impl Session {
     fn overlay_selection_stamp(&self) -> String {
-        format!(
-            "{}:{}:{:?}:{:?}",
-            self.overlay.context_serial, self.face_mode, self.selection, self.face_selection
-        )
+        self.selection_stamp_in(self.overlay.context_serial)
     }
 
     pub fn overlay_stamp(&self) -> String {

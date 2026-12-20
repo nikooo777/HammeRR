@@ -71,7 +71,10 @@ pub(super) fn spatial_changed(app: &AppWindow, ui: &SharedUi) {
 
 pub(super) fn frame_selection(app: &AppWindow, ui: &SharedUi) {
     let aspect = app.get_viewport_width() / app.get_viewport_height().max(1.0);
-    if let Err(message) = lock(&session_of(ui)).frame_selection(Actor::User, aspect) {
+    let shared = session_of(ui);
+    if let Some(mut session) = inspector_session(app, &shared)
+        && let Err(message) = session.frame_selection(Actor::User, aspect)
+    {
         app.set_message(message.into());
     }
 }

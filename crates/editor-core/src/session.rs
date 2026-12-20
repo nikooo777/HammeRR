@@ -2008,6 +2008,17 @@ impl Session {
         &self.selection
     }
 
+    pub fn selection_stamp(&self) -> String {
+        self.selection_stamp_in(self.document_generation)
+    }
+
+    fn selection_stamp_in(&self, context: u64) -> String {
+        format!(
+            "{}:{}:{:?}:{:?}",
+            context, self.face_mode, self.selection, self.face_selection
+        )
+    }
+
     pub fn selected_ids(&self) -> Vec<ObjectId> {
         self.selection.iter().copied().collect()
     }

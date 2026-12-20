@@ -33,6 +33,14 @@ impl SessionCallback {
             window.set_message(error.into());
         }
     }
+
+    pub(super) fn inspector(&self, body: impl FnOnce(AppWindow, &mut Session)) {
+        self.input(|app, session| {
+            if super::inspector_current(&app, session) {
+                body(app, session);
+            }
+        });
+    }
 }
 
 pub(super) struct Callback<Owner> {

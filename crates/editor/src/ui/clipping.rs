@@ -380,7 +380,7 @@ pub(super) fn bind_clip_controls_with_access(app: &AppWindow, access: &runtime::
     app.on_start_clip({
         let callback = admission::SessionCallback::new(app, access);
         move || {
-            callback.input(|app, session| {
+            callback.inspector(|app, session| {
                 if let Err(error) = session.set_clip_tool(Actor::User, true) {
                     app.set_message(error.into());
                 }

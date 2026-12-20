@@ -11,7 +11,7 @@ pub(super) fn bind(app: &AppWindow, access: &DocumentAccess) {
     app.on_hide_editor_selection({
         let callback = super::admission::SessionCallback::new(app, access);
         move || {
-            callback.input(|app, session| {
+            callback.inspector(|app, session| {
                 let result = session.set_editor_visibility(
                     Actor::User,
                     Action::Hide(session.selected_ids()),

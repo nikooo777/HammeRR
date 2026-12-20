@@ -57,6 +57,7 @@ export {SoundBrowserWindow, SoundChoiceRow} from "sounds.slint";
 export {ParticleBrowserWindow, ParticleChoiceRow} from "particles.slint";
 export {RopePreviewWindow, RopePreviewRow} from "rope-preview.slint";
 export {ArrangementWindow} from "arrangement.slint";
+export {ModelAnimationWindow} from "model-animation.slint";
 export {RopePlacementWindow} from "rope-placement.slint";
 export {PlacementWindow} from "placement.slint";
 export {EntityPlacementWindow} from "entity-placement.slint";
@@ -2735,6 +2736,7 @@ export component AppWindow inherits Window {
     callback flag-toggled(key: string, flag: string, checked: bool);
     callback place-entity();
     callback arrange-physics();
+    callback model-animation();
     callback place-rope();
     callback entity-gallery();
     callback entity-graph();
@@ -2897,6 +2899,7 @@ export component AppWindow inherits Window {
         { id: "overlay", title: "Overlay…", group: "Brush › Materials", enabled: true },
         { id: "place-entity", title: "Place entity…", group: "Entity", enabled: true },
         { id: "arrange-physics", title: "Arrange with physics…", group: "Entity", enabled: true },
+        { id: "model-animation", title: "Model animation…", group: "Entity", enabled: true },
         { id: "place-rope", title: "Place rope…", group: "Entity", enabled: true },
         { id: "batch-properties", title: "Edit selected entity properties…", group: "Entity", enabled: root.whole-entity-selection },
         { id: "change-entity-class", title: "Change entity classes…", group: "Entity", enabled: root.whole-entity-selection },
@@ -3039,6 +3042,7 @@ export component AppWindow inherits Window {
         else if id == "fog" { root.fog-preview(); }
         else if id == "rope-preview" { root.inspect-rope-preview(); }
         else if id == "arrange-physics" { root.arrange-physics(); }
+        else if id == "model-animation" { root.model-animation(); }
         else if id == "place-rope" { root.place-rope(); }
         else if id == "color-correction" { root.color-correction-preview(); }
         else if id == "reference-images" { root.reference-images(); }
@@ -3267,6 +3271,7 @@ export component AppWindow inherits Window {
             title: "Entity";
             MenuItem { title: "Place entity…"; activated => { root.place-entity(); } }
             MenuItem { title: "Arrange with physics…"; activated => { root.arrange-physics(); } }
+            MenuItem { title: "Model animation…"; activated => { root.model-animation(); } }
             MenuItem { title: "Place rope…"; activated => { root.place-rope(); } }
             MenuItem { title: "Edit selected entity properties…"; enabled: root.whole-entity-selection; activated => { root.batch-properties(); } }
             MenuItem { title: "Change entity classes…"; enabled: root.whole-entity-selection; activated => { root.change-entity-class(); } }

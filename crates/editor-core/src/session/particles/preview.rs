@@ -522,24 +522,27 @@ impl Session {
         animated
     }
 
-    pub(in crate::session) fn posed_particle_models(
+    pub(in crate::session) fn posed_models_for_pick(
         &self,
         document: &Document,
         view: ViewOptions,
         evaluation: &Evaluation,
     ) -> HashMap<ObjectId, Instance> {
-        if !self.may_animate_particle_models(document, view) {
+        if self.model_animation_pose(document).is_none()
+            && !self.may_animate_particle_models(document, view)
+        {
             return HashMap::new();
         }
         let (selected, _) = self.displayed_selection();
-        match self.prepare_particle_preview(document, view, evaluation, |id| selected.contains(&id))
-        {
+        match self.prepare_model_and_particle_preview(document, view, evaluation, |id| {
+            selected.contains(&id)
+        }) {
             Ok(plan) => plan.models,
             Err(_) => HashMap::new(),
         }
     }
 
-    pub(in crate::session) fn prepare_particle_preview(
+    pub(in crate::session) fn prepare_model_and_particle_preview(
         &self,
         document: &Document,
         view: ViewOptions,
@@ -547,7 +550,11 @@ impl Session {
         selected: impl Fn(ObjectId) -> bool,
     ) -> Result<Plan, String> {
         if view.particle_preview == Scope::Off {
-            return Ok(Plan::default());
+            let mut plan = Plan::default();
+            if let Some(pose) = self.model_animation_pose(document) {
+                plan.models.insert(pose.id, pose.clone());
+            }
+            return Ok(plan);
         }
         if !view.particle_surfaces() {
             return Err("Particle preview requires a Textured view".into());

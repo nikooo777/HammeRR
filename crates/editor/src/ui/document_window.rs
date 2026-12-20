@@ -96,6 +96,18 @@ impl DocumentWindow {
             .ok_or("The document view has retired")?
             .try_borrow()
             .map_err(|_| "The document view is busy; retry switching tabs")?;
+        if !active {
+            if let Some(controller) = &ui.model_animation {
+                controller
+                    .window
+                    .hide()
+                    .map_err(|error| error.to_string())?;
+            }
+            ui.document_access.with_session(|session| {
+                session.pause_model_animation();
+                Ok(())
+            })?;
+        }
         ui.document_access.set_rope_presentation_active(active)?;
         ui.document_access.set_fog_presentation_active(active)?;
         if let Some(controller) = &ui.ropes {
@@ -304,6 +316,7 @@ impl Ui {
             linked_path,
             model,
             model_browser,
+            model_animation,
             sounds,
             particles,
             placement,

@@ -5,7 +5,7 @@
 Edit VMF maps with native game assets. Build playable BSPs with integrated visibility, lighting and engine physics.
 Humans and AI agents share the same editing operations, previews and Undo history.
 
-[![Estimated implementation: 95.82% across 107 equally weighted capability groups](docs/images/roadmap-progress.svg)](docs/status.md#group-completion)
+[![Estimated implementation: 95.96% across 107 equally weighted capability groups](docs/images/roadmap-progress.svg)](docs/status.md#group-completion)
 
 ![A HammeRR courtyard running in Counter-Strike: Source](docs/images/showcase-native-pool.png)
 
@@ -89,7 +89,7 @@ Menus, a tool rail, a selection-driven Inspector and a live Agent feed. See [Edi
 | [Models and bulk editing](docs/bulk-entities.md) | [Surface placement](docs/placement.md) |
 | --- | --- |
 | ![Six barrels replaced by flower barrels together](docs/images/bulk-entities.png) | ![Barrels and a crate aligned with a wooden ramp](docs/images/slope-placement.png) |
-| Choose model sets, skins, bodygroups, scale, tint and opacity. | Place objects on floors, ceilings or picked surfaces. |
+| Choose models, skins and bodygroups. [Play model sequences](docs/models.md#play-a-model-animation). | Place objects on floors, ceilings or picked surfaces. |
 
 | [Point-entity gallery](docs/entity-gallery.md) | [Selection modes](docs/selection.md#choose-the-object-selection-unit) |
 | --- | --- |

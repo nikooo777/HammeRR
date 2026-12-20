@@ -50,6 +50,7 @@ mod external_comparison;
 mod instance_contents;
 mod instance_extraction;
 mod instance_reference;
+mod model_animation;
 mod object_picking;
 mod outliner;
 mod palette;
@@ -123,6 +124,7 @@ struct Ui {
     color_window: Option<ColorWindow>,
     model: Option<model_ui::Controller>,
     model_browser: Option<model_browser_ui::Controller>,
+    model_animation: Option<model_animation::Controller>,
     sounds: Option<sounds_ui::Controller>,
     particles: Option<particles_ui::Controller>,
     placement: Option<placement_ui::Controller>,
@@ -280,6 +282,7 @@ impl Ui {
             color_window: None,
             model: None,
             model_browser: None,
+            model_animation: None,
             sounds: None,
             particles: None,
             placement: None,
@@ -1292,6 +1295,23 @@ fn create_document_window(
         }
         let state = ui.borrow();
         let controller = state.arrangement.as_ref().unwrap();
+        if let Err(error) = controller.show(&lock(&state.session)) {
+            app.set_message(error.to_string().into());
+        }
+    });
+    root_callback!(app, ui, on_model_animation, |app| {
+        let app = app.unwrap();
+        if ui.borrow().model_animation.is_none() {
+            match model_animation::Controller::new(&file_access(&ui)) {
+                Ok(controller) => ui.borrow_mut().model_animation = Some(controller),
+                Err(error) => {
+                    app.set_message(error.to_string().into());
+                    return;
+                }
+            }
+        }
+        let state = ui.borrow();
+        let controller = state.model_animation.as_ref().unwrap();
         if let Err(error) = controller.show(&lock(&state.session)) {
             app.set_message(error.to_string().into());
         }

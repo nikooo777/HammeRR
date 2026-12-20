@@ -205,6 +205,7 @@ impl Session {
             .instances
             .iter()
             .find(|instance| instance.id == ObjectId::Entity(entity))
+            .map(|instance| self.display_model(document, instance))
             .ok_or_else(|| {
                 models
                     .issues

@@ -23,6 +23,26 @@ For several entities, use **Entity → Choose models…**. See
 **Cancel** leaves the entity unchanged. **Reference pose** means animation is not playing.
 Use [surface placement](placement.md) to put the model on a floor or slope.
 
+## Play a model animation
+
+1. Select one unparented `prop_dynamic` or `prop_dynamic_override`.
+2. Enable **Authored models** and set **Particle preview** to **Off**.
+3. Open **Entity → Model animation…**. Click **Prepare selection**.
+4. Select a sequence. Click **Preview**, then **Play**.
+5. Click **Pause**, drag **Time (s)** or enter a time and click **Seek**.
+6. Click **Apply** to set **Default Animation**. Use **Cancel** to discard it.
+
+The mesh, selection bounds and attachment axes follow the pose.
+Pause before picking. Snapping and transforms use the authored geometry.
+Switching tabs pauses playback. To stop an MCP preview, click **Cancel agent preview**.
+**Apply** saves the sequence name. The playhead position stays in the editor.
+Use **Undo** to restore the previous value.
+
+Use an enabled, unit-scale model with random animation off. The list shows
+local sequences. **Preview** checks for an embedded MDL 44 clip with rigid
+bones and a single unblended track per bone. It reports unsupported clips.
+A looping clip repeats. Other clips stop on the last frame.
+
 ## Scale and tint
 
 1. Select a supported dynamic model entity.
@@ -83,7 +103,7 @@ their bytes and winning source origins before accepting a model choice.
 - MDL 44/48, VVD 4, DX90 VTX 7 and LOD 0 only.
 - Drawn vertices need finite, nonzero normals. Unused zero normals stay unchanged and do not block loading.
 - Missing or unsupported geometry retains a selectable helper with a diagnostic.
-- No animation, flexes, procedural/IK poses or runtime physics preview.
+- Animation preview does not run game events, flexes, procedural poses, IK or runtime physics.
 - Attachment parenting and attachment placement are unavailable.
 - Opacity uses batch sorting, not triangle sorting. Intersecting transparent geometry can sort incorrectly.
 - Authored lighting excludes blend, reflection, Phong, proxy and other unsupported model materials.

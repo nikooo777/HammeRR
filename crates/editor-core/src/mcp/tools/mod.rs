@@ -36,6 +36,7 @@ mod instance_reference;
 mod linked_path;
 mod materials;
 mod measurements;
+mod model_animation;
 mod navigation_preferences;
 mod overlay;
 mod particles;

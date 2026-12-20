@@ -126,6 +126,12 @@ impl Asset {
             .map_err(|error| format!("{}: {error}", self.path))
     }
 
+    pub fn rigid_animation_sequences(&self, fs: &GameFs) -> Result<Vec<String>, String> {
+        let [mdl, _, _] = self.verified_source_files(fs)?;
+        source_formats::model::RigidAnimation::sequence_names(&mdl.data)
+            .map_err(|error| format!("{}: {error}", self.path))
+    }
+
     fn verified_source_files(&self, fs: &GameFs) -> Result<[MountedAsset; 3], String> {
         let stem = self.path.strip_suffix(".mdl").unwrap();
         let mdl = read(fs, &self.path)?;

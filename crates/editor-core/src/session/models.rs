@@ -79,7 +79,7 @@ fn appearance_report(entity: &source_formats::vmf::Entity) -> Value {
             "renderfx": entity.properties.get("renderfx"),
         },
         "error": appearance.err(),
-        "limits": "Textured model preview only: Normal (0) ignores renderamt; Texture (2) multiplies material alpha by renderamt/255, depth-tests without depth writes and sorts material batches by camera depth. Render FX must be None (0). No animation, runtime fading, material proxies, intersecting-transparency or native game-parity claim. rendercolor's fourth component is preserved and does not set opacity. Static-prop output requires Normal (0).",
+        "limits": "Textured model preview only: Normal (0) ignores renderamt; Texture (2) multiplies material alpha by renderamt/255, depth-tests without depth writes and sorts material batches by camera depth. Render FX must be None (0). No runtime fading, material proxies, intersecting-transparency or native game-parity claim. rendercolor's fourth component is preserved and does not set opacity. Static-prop output requires Normal (0).",
     })
 }
 
@@ -92,7 +92,7 @@ fn scale_report(entity: &source_formats::vmf::Entity) -> Value {
         "range": [render::models::MIN_MODEL_SCALE, render::models::MAX_MODEL_SCALE],
         "token_bytes": render::models::MAX_MODEL_SCALE_TEXT_BYTES,
         "error": scale.err(),
-        "limits": "Authored MDL mesh preview: positive uniform native-float scale about the entity origin, with editor numeric range 1/64–64 and finite transformed mesh bounds within ±65536. Missing means 1; unsupported values retain a labeled helper. Mesh positions, picking, bounds and default-pose attachments share the transform. Static-prop and native detail writers require unit scale. Animation, runtime scale inputs, collision/physics, sequence culling bounds and native appearance parity are not evaluated. Asset-only browser previews remain unit scale; literal FGD guides retain their unit-scale admission.",
+        "limits": "Authored MDL mesh preview: positive uniform native-float scale about the entity origin, with editor numeric range 1/64–64 and finite transformed mesh bounds within ±65536. Missing means 1; unsupported values retain a labeled helper. Mesh positions, picking, bounds and default-pose attachments share the transform. Static-prop and native detail writers require unit scale. Rigid animation preview requires unit scale. Runtime scale inputs, collision, sequence culling bounds and native appearance parity are not evaluated. Asset-only browser previews remain unit scale; literal FGD guides retain their unit-scale admission.",
     })
 }
 
@@ -266,7 +266,8 @@ impl Session {
         let instance = models
             .instances
             .iter()
-            .find(|instance| instance.id == ObjectId::Entity(id));
+            .find(|instance| instance.id == ObjectId::Entity(id))
+            .map(|instance| self.display_model(document, instance));
         let error = models
             .issues
             .get(&id)

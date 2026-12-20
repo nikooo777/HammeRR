@@ -671,6 +671,7 @@ impl Session {
                             && self.working_object_visible(&self.document, instance.id)
                     })
                     .filter_map(|instance| {
+                        let instance = self.display_model(&self.document, instance);
                         let hit = instance.pick_mesh_surface(&ray)?;
                         Some(PickedSurface {
                             surface: hit.surface,
@@ -690,6 +691,14 @@ impl Session {
                 .is_none_or(|picked| compare_surface_hits(&hit, &picked.surface.hit).is_le())
         }) {
             return Err("The first visible brush hit has ambiguous or invalid geometry".into());
+        }
+        if let Some(picked) = &candidate
+            && self
+                .model_animation
+                .pose()
+                .is_some_and(|pose| pose.id == picked.surface.hit.object)
+        {
+            return Err("Finish the model animation preview before using it for placement".into());
         }
         Ok(candidate)
     }

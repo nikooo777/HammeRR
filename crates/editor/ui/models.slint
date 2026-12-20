@@ -52,15 +52,15 @@ export component ModelWindow inherits Window {
                     Button {text:"Frame attachment";clicked=>{root.frame-attachment();}}
                     Rectangle {horizontal-stretch:1;}
                 }
-                Text {text:"Reference pose · X red · Y green · Z blue";font-size: Theme.font;color:Theme.text-faint;}
+                Text {text:"Attachment axes · X red · Y green · Z blue";font-size: Theme.font;color:Theme.text-faint;}
             }
             if root.pose-info!="": Text {text:root.pose-info;wrap:word-wrap;font-size: Theme.font;color:Theme.text-muted;}
             if root.message!="": Text {text:root.message;wrap:word-wrap;color:Theme.text-faint;}
             HorizontalLayout {
                 spacing:8px;
-                Button {text:"Close";clicked=>{root.cancel();}}
                 Button {text:"Reload models";clicked=>{root.reload();}}
                 Rectangle {horizontal-stretch:1;}
+                Button {text:"Close";clicked=>{root.cancel();}}
             }
         }
     }

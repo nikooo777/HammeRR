@@ -1448,6 +1448,21 @@ neighbor discovery. Near half-edge relations must agree in both directions.
 Topology edits require the exact and native graphs to agree in their affected
 context; endpoint tolerances do not relax cut geometry or authorize neighbor edits.
 
+### Model animation
+
+1. Select one unparented dynamic prop. Enable `authored_models` and set
+   `particle_preview` to `off`.
+2. Call `set_model_animation` with `{"action":"prepare"}`. Choose a name
+   from `sequences`. Send the latest string `token` with each later action.
+3. Use `preview` with `sequence`, then `play`, `pause` or `seek`.
+   A seek takes `seconds` from zero through `duration` and pauses playback.
+4. Use `apply` to write `DefaultAnim` in one undo step or `cancel` to discard.
+
+`get_model_animation` returns the current owner, state and time.
+Playback ticks keep the token stable. The owner controls playback and Apply.
+The desktop user can also cancel an agent preview.
+See [model limits](models.md#play-a-model-animation).
+
 ### Asset source filters
 
 `browse_materials`, `search_materials` and `browse_models` accept `source`:
@@ -3514,7 +3529,7 @@ These groups locate the available operations.
 | Area | Tools |
 | --- | --- |
 | Documents and workspace | `list_documents`, `new_document`, `open_document`, `save_all_named_maps`, `show_document`, `get_saved_workspace`, `save_workspace`, `get_workspace_restore_review`, `restore_workspace`, `get_quit_review`, `quit_all` |
-| [Models, sounds and assets](models.md) | `apply_model_choice`, `apply_sound_choice`, `begin_model_choice`, `begin_sound_choice`, `browse_models`, `browse_sounds`, `cancel_model_choice`, `cancel_sound_choice`, `choose_model`, `choose_model_bodygroup`, `choose_sound`, `clear_model_attachment`, `frame_model_attachment`, `get_model_attachment_guide`, `get_model_choice`, `get_sound_choice`, `get_sound_preview`, `inspect_entity_model`, `inspect_model`, `inspect_sound`, `play_sound_preview`, `reload_model_assets`, `reload_sound_assets`, `render_model_preview`, `render_sound_preview`, `set_sound_choice_field`, `set_sound_preview_volume`, `show_model_attachment`, `stop_sound_preview` |
+| [Models, sounds and assets](models.md) | `apply_model_choice`, `apply_sound_choice`, `begin_model_choice`, `begin_sound_choice`, `browse_models`, `browse_sounds`, `cancel_model_choice`, `cancel_sound_choice`, `choose_model`, `choose_model_bodygroup`, `choose_sound`, `clear_model_attachment`, `frame_model_attachment`, `get_model_animation`, `get_model_attachment_guide`, `get_model_choice`, `get_sound_choice`, `get_sound_preview`, `inspect_entity_model`, `inspect_model`, `inspect_sound`, `play_sound_preview`, `reload_model_assets`, `reload_sound_assets`, `render_model_preview`, `render_sound_preview`, `set_model_animation`, `set_sound_choice_field`, `set_sound_preview_volume`, `show_model_attachment`, `stop_sound_preview` |
 | [Atlas texturing](atlas-texturing.md) | `inspect_material_atlas`, `preview_atlas_fit`, `list_atlas_regions`, `save_atlas_region`, `choose_atlas_region`, `rename_atlas_region`, `delete_atlas_region` |
 | [Build and play](compile-and-play.md) | `apply_build_recipe`, `apply_compile_region`, `cancel_compile`, `cancel_compile_region`, `compile_map`, `delete_build_recipe`, `frame_build_diagnostic`, `frame_compile_region`, `game_log`, `get_build_recipes`, `get_compile_region`, `get_compile_settings`, `get_compile_status`, `get_native_capture_runtime`, `launch_game`, `preview_compile_region`, `reload_build_recipes`, `rename_build_recipe`, `run_map`, `run_map_checks`, `save_build_recipe`, `set_compile_settings`, `set_native_capture_runtime`, `start_compile`, `stop_game` |
 | [Map checks and reports](map-tools.md) | `apply_map_fixes`, `cancel_map_fixes`, `get_map_checks`, `get_object_report`, `preview_map_fixes`, `select_map_issue`, `select_object_report`, `set_object_visibility` |

@@ -29,6 +29,9 @@ impl Session {
         rope_preview: Option<bool>,
     ) -> BTreeMap<ObjectId, (DVec3, DVec3)> {
         let mut bounds = self.display_bounds_in(document);
+        if let Some(pose) = self.model_animation_pose(document) {
+            bounds.insert(pose.id, pose.bounds());
+        }
         if !rope_preview.unwrap_or(self.view.rope_preview) {
             return bounds;
         }

@@ -42,6 +42,7 @@ impl Session {
         key.instance_contents_serial = self.instance_contents_serial();
         key.reference_images_serial = self.reference_images_serial();
         key.rope_preview_serial = self.rope_preview_serial();
+        key.model_animation = self.model_animation.frame_key();
         if view.particle_preview != render::particle_preview::Scope::Off {
             key.particle_preview_serial = self.particles.assets;
             if self.may_animate_particle_models(self.render_document(), view) {

@@ -114,6 +114,10 @@ fn pane_button_down(app: &AppWindow, ui: &SharedUi, pane: i32, button: i32) -> b
             return false;
         }
     };
+    if button == 0 && lock(&ui.borrow().session).model_animation_playing() {
+        app.set_message("Pause the model animation before picking".into());
+        return false;
+    }
     if button == 0 && !pane_image_current(app, ui, pane) {
         app.set_message("Wait for this view to refresh before picking".into());
         return false;

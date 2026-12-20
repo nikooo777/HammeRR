@@ -182,6 +182,7 @@ impl Session {
     }
 
     pub(super) fn clear_geometry_previews_except(&mut self, retained: &[Kind]) {
+        self.clear_model_animation();
         self.clear_arrangement();
         if !retained.contains(&Kind::InstanceCollapse) {
             self.clear_instance_collapse();

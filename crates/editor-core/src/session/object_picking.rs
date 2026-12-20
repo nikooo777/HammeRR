@@ -69,7 +69,7 @@ impl Session {
         let document = self.render_document();
         let evaluation = self.working_evaluation(document);
         let models = &evaluation.models;
-        let posed = self.posed_particle_models(document, self.view(), &evaluation);
+        let posed = self.posed_models_for_pick(document, self.view(), &evaluation);
         let model_ids = models
             .instances
             .iter()

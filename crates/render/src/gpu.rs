@@ -378,6 +378,7 @@ pub struct SceneKey {
     pub reference_images_serial: u64,
     pub instance_contents_serial: u64,
     pub rope_preview_serial: u64,
+    pub model_animation: (u64, u64),
     pub particle_preview_serial: u64,
     pub particle_model_time: Option<u32>,
     selection_tint: bool,
@@ -463,6 +464,7 @@ impl ViewOptions {
             reference_images_serial: 0,
             instance_contents_serial: 0,
             rope_preview_serial: 0,
+            model_animation: (0, 0),
             particle_preview_serial: 0,
             particle_model_time: None,
             particles: if self.particle_preview != crate::particle_preview::Scope::Off {

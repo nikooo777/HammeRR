@@ -17,6 +17,7 @@ pub use document::{
     DocumentLifecycle, DocumentOperation,
 };
 mod fog_preview;
+mod model_animation;
 mod preview_clock;
 mod recovery;
 mod rope_preview;

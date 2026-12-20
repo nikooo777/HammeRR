@@ -97,15 +97,30 @@ fn refresh(window: &ModelWindow, session: &Session, target: Option<(u32, u64)>) 
         Ok(report) => {
             refresh_attachment(window, &report);
             let asset = &report["asset"];
-            window.set_pose_info(if asset["pose"] == "reference" {
-                format!(
-                    "Reference pose · {} bones · body {} · LOD 0. Animation remains planned.",
-                    asset["reference_bones"], asset["body"]
-                )
-                .into()
-            } else {
-                format!("Static model · body {} · LOD 0.", asset["body"]).into()
-            });
+            let animation = session.model_animation();
+            window.set_pose_info(
+                if let (Some((id, _)), Some(sequence), Some(seconds)) = (
+                    target,
+                    animation["sequence"].as_str(),
+                    animation["seconds"].as_f64(),
+                ) && animation["entity"] == id
+                    && animation["state"] != "stale"
+                {
+                    format!(
+                        "Pose at {seconds:.3} s · {sequence} · body {} · LOD 0",
+                        asset["body"]
+                    )
+                    .into()
+                } else if asset["pose"] == "reference" {
+                    format!(
+                        "Reference pose · {} bones · body {} · LOD 0.",
+                        asset["reference_bones"], asset["body"]
+                    )
+                    .into()
+                } else {
+                    format!("Static model · body {} · LOD 0.", asset["body"]).into()
+                },
+            );
             window.set_bodygroups(slint::ModelRc::new(slint::VecModel::from(
                 asset["bodygroups"]
                     .as_array()

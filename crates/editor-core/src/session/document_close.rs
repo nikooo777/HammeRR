@@ -90,6 +90,7 @@ impl Session {
                 self.geometry.entity_placement.close_draft(),
             ),
             ("arrangement", self.geometry.arrangement.close_draft()),
+            ("model_animation", self.model_animation.close_draft()),
             ("rope_placement", self.geometry.rope_placement.close_draft()),
             ("primitive", self.geometry.primitives.close_draft()),
             ("repeat", self.geometry.repeat.close_draft()),

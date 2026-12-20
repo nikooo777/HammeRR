@@ -221,6 +221,14 @@ impl Session {
     }
 
     pub fn resolve_surface_vertex(&self, reference: &Reference) -> Result<DVec3, String> {
+        if let Target::Model(model) = &reference.target
+            && self
+                .model_animation
+                .pose()
+                .is_some_and(|pose| pose.id == model.entity)
+        {
+            return Err("Finish the model animation preview before using its mesh vertices".into());
+        }
         let key = self.surface_vertex_key();
         if let Some(cached) = self.surface_vertices.cached.borrow().as_ref()
             && cached.key == key

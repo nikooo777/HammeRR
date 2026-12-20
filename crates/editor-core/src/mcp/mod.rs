@@ -800,6 +800,7 @@ impl EditorServer {
             + Self::shortcut_tools()
             + Self::history_tools()
             + Self::arrangement_tools()
+            + Self::model_animation_tools()
             + Self::instance_contents_tools()
             + Self::instance_reference_tools()
             + Self::instance_extraction_tools()

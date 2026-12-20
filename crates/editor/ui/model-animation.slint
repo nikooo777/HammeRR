@@ -1,0 +1,161 @@
+import { FieldRow, SectionHeader, SelectableRow } from "kit.slint";
+import { Theme } from "theme.slint";
+import { Button, LineEdit, ScrollView, Slider } from "widgets.slint";
+
+export component ModelAnimationWindow inherits Window {
+    title: "Model animation - HammeRR";
+    default-font-size: Theme.font;
+    preferred-width: 622px;
+    preferred-height: 530px;
+    min-width: 464px;
+    min-height: 408px;
+    background: Theme.panel;
+
+    in property <bool> active;
+    in property <bool> owned;
+    in property <bool> editable;
+    in property <bool> playing;
+    in property <string> model-label;
+    in property <string> default-animation;
+    in property <string> previewed;
+    in property <string> time-label;
+    in property <string> playback-mode;
+    in property <string> status;
+    in property <string> message;
+    in property <[string]> sequences;
+    in property <float> duration;
+    in-out property <int> choice: -1;
+    in-out property <float> cursor;
+    in-out property <string> seek-text;
+    in-out property <bool> time-dirty;
+
+    private property <bool> chosen: root.choice >= 0 && root.choice < root.sequences.length;
+    private property <string> chosen-sequence: root.chosen ? root.sequences[root.choice] : "";
+    private property <bool> preview-matches: root.previewed != "" && root.chosen-sequence == root.previewed;
+    private property <bool> can-seek: root.editable && root.preview-matches && root.duration > 0;
+
+    callback prepare();
+    callback preview();
+    callback play-pause();
+    callback scrub(float);
+    callback seek();
+    callback apply();
+    callback discard();
+    callback cancel-agent();
+
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => { if event.text == Key.Escape { root.discard(); accept } else { reject } }
+        VerticalLayout {
+            padding: Theme.space-xl;
+            spacing: Theme.space;
+            Text { text: "Model animation"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
+            if !root.active: VerticalLayout {
+                spacing: Theme.space;
+                vertical-stretch: 1;
+                alignment: center;
+                Text { text: "Select one unparented dynamic prop"; color: Theme.text; font-weight: 600; }
+                Text { text: "Use a prop_dynamic or prop_dynamic_override. Turn on Authored models and set Particle preview to Off."; color: Theme.text-muted; wrap: word-wrap; }
+            }
+            if root.active: VerticalLayout {
+                spacing: Theme.space;
+                vertical-stretch: 1;
+                Text { text: root.model-label; color: Theme.text-muted; overflow: elide; }
+                FieldRow {
+                    inset: false;
+                    label: "Default Animation";
+                    label-width: 125px;
+                    Text { text: root.default-animation == "" ? "Not set" : root.default-animation; color: Theme.text; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                }
+                SectionHeader { text: "Sequences"; inset: false; collapsible: false; }
+                if root.sequences.length > 0: ScrollView {
+                    content-width: self.width;
+                    horizontal-scrollbar-policy: always-off;
+                    vertical-stretch: 1;
+                    min-height: 62px;
+                    VerticalLayout {
+                        alignment: start;
+                        padding-right: Theme.space-lg;
+                        spacing: Theme.space-xs;
+                        for sequence[index] in root.sequences: SelectableRow {
+                            height: Theme.control-height;
+                            label: sequence;
+                            selected: index == root.choice;
+                            enabled: root.editable;
+                            clicked => { root.choice = index; }
+                            Text { x: Theme.space; width: parent.width - 2 * Theme.space; height: parent.height; text: sequence; color: Theme.text; overflow: elide; vertical-alignment: center; }
+                        }
+                    }
+                }
+                if root.sequences.length == 0: Text {
+                    text: "No sequences available.";
+                    color: Theme.text-muted;
+                    vertical-stretch: 1;
+                }
+                if root.previewed != "": FieldRow {
+                    inset: false;
+                    label: "Preview";
+                    label-width: 125px;
+                    Text { text: root.previewed; color: Theme.text; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                    Text { text: root.playback-mode; color: Theme.text-muted; vertical-alignment: center; }
+                    Button {
+                        text: root.playing ? "Pause" : "Play";
+                        width: 78px;
+                        enabled: root.editable && (root.playing || (root.preview-matches && root.duration > 0));
+                        clicked => { root.play-pause(); }
+                    }
+                }
+                if root.previewed != "" && root.duration > 0: FieldRow {
+                    inset: false;
+                    label: "Time (s)";
+                    label-width: 125px;
+                    Slider {
+                        minimum: 0;
+                        maximum: root.duration;
+                        step: 0.01;
+                        value <=> root.cursor;
+                        enabled: root.can-seek;
+                        accessible-label: "Animation time in seconds";
+                        changed(value) => { root.scrub(value); }
+                    }
+                    LineEdit {
+                        width: 78px;
+                        text <=> root.seek-text;
+                        input-type: decimal;
+                        enabled: root.can-seek;
+                        accessible-label: "Seek time in seconds";
+                        edited => { root.time-dirty = true; }
+                        accepted => { root.seek(); }
+                    }
+                    Button { text: "Seek"; width: 62px; enabled: root.can-seek; clicked => { root.seek(); } }
+                }
+                if root.previewed != "" && root.duration > 0: Text {
+                    text: root.time-label;
+                    color: Theme.text-muted;
+                    horizontal-alignment: right;
+                }
+            }
+            if root.status != "": Text { text: root.status; color: Theme.warning; wrap: word-wrap; }
+            if root.message != "" && root.message != root.status: Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: Theme.space;
+                if root.owned || !root.active: Button { text: root.owned ? "Cancel" : "Close"; clicked => { root.discard(); } }
+                Rectangle { horizontal-stretch: 1; }
+                if !root.active: Button { text: "Prepare selection"; primary: true; clicked => { root.prepare(); } }
+                if root.active && root.owned: Button {
+                    text: "Preview";
+                    enabled: root.editable && root.chosen;
+                    clicked => { root.preview(); }
+                }
+                if root.active && root.owned: Button {
+                    text: "Apply";
+                    primary: true;
+                    enabled: root.editable && root.preview-matches && root.previewed != root.default-animation;
+                    clicked => { root.apply(); }
+                }
+                if root.active && !root.owned: Button { text: "Cancel agent preview"; clicked => { root.cancel-agent(); } }
+                if root.active && !root.owned: Button { text: "Close"; clicked => { root.discard(); } }
+            }
+        }
+    }
+}

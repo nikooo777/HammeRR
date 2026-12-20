@@ -212,7 +212,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Inspect the selected/explicit model entity's shared viewport asset, skin/body, transformed bounds, RGB tint, authored render mode/amount/FX, model_scale authored/effective/support/applied/error and limits, named world attachment positions/axes, displayed state and fallback reason. Positive uniform modelscale uses native float precision in editor range1/64–64, with at most64 UTF-8 bytes and complete mesh bounds within±65536. Missing means1. Mesh/picks/bounds/default-pose attachments share the origin-relative transform; native physics/collision, animation and runtime scale inputs are unevaluated. Static-prop/native detail writers and literal FGD guides retain unit-scale admission. Textured dynamic-model previews support Normal (0) and Texture (2) with renderamt0–255 and renderfx0; Normal ignores the amount. Edit through set_entity_properties, shared with the inspector's Model scale, Render mode and Opacity controls. Unsupported values/modes/FX retain a diagnostic helper. Reads the rendered draft, preserving source/history. Static meshes, checked reference poses and selected bodygroups at LOD0 are supported. UI: Model details….",
+        description = "Inspect the selected/explicit model entity's shared viewport asset, skin/body, transformed bounds, RGB tint, authored render mode/amount/FX, model_scale authored/effective/support/applied/error and limits, named world attachment positions/axes, displayed state and fallback reason. Positive uniform modelscale uses native float precision in editor range1/64–64, with at most64 UTF-8 bytes and complete mesh bounds within±65536. Missing means1. Mesh/picks/bounds/attachments share the origin-relative transform. A standalone rigid animation preview uses its displayed pose at unit scale. Runtime physics and scale inputs are unevaluated. Static-prop/native detail writers and literal FGD guides retain unit-scale admission. Textured dynamic-model previews support Normal (0) and Texture (2) with renderamt0–255 and renderfx0; Normal ignores the amount. Edit through set_entity_properties, shared with the inspector's Model scale, Render mode and Opacity controls. Unsupported values/modes/FX retain a diagnostic helper. Reads the rendered draft, preserving source/history. Static meshes, checked reference poses and selected bodygroups at LOD0 are supported. UI: Model details….",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn inspect_entity_model(
@@ -302,7 +302,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Show reference-pose axes at a named model attachment using its one-based index from inspect_entity_model.attachments. Returns an owned guide token. Requires a visible supported model and finished geometry previews; source, camera and history stay unchanged. UI: Model details… → Attachment → Show attachment axes."
+        description = "Show displayed axes at a named model attachment using its one-based index from inspect_entity_model.attachments. Returns an owned guide token. Requires a visible supported model and finished geometry previews; source, camera and history stay unchanged. UI: Model details… → Attachment → Show attachment axes."
     )]
     pub(in crate::mcp) fn show_model_attachment(
         &self,
@@ -337,7 +337,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Frame a visible model's reference-pose attachment by one-based native index. Optional positive viewport aspect defaults to 1. Returns world attachment data; changes camera only. UI: Model details… → Frame attachment."
+        description = "Frame a visible model's displayed attachment by one-based native index. Optional positive viewport aspect defaults to 1. Returns world attachment data; changes camera only. UI: Model details… → Frame attachment."
     )]
     pub(in crate::mcp) fn frame_model_attachment(
         &self,

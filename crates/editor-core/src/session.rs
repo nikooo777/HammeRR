@@ -92,8 +92,10 @@ pub mod material_search;
 pub mod material_source;
 pub mod measurements;
 pub mod merging;
+pub mod model_animation;
 mod model_attachments;
 pub mod model_browser;
+mod model_motion;
 pub mod models;
 mod native_capture;
 pub mod navigation_preferences;
@@ -315,6 +317,7 @@ pub struct Session {
     sounds: sounds::State,
     particles: particles::State,
     placement: placement::State,
+    model_animation: model_animation::State,
     model_attachments: model_attachments::State,
     models: std::cell::RefCell<render::models::Library>,
     game: Arc<GameFs>,
@@ -602,6 +605,7 @@ fn serialize_map(vmf: &Vmf) -> Result<String, String> {
 
 impl Session {
     fn advance_content_epoch(&mut self) {
+        self.clear_model_animation();
         self.content_epoch = self.content_epoch.wrapping_add(1);
         if let Some(origin) = &self.pending_launch
             && origin.static_props
@@ -708,6 +712,7 @@ impl Session {
             sounds: sounds::State::default(),
             particles: particles::State::default(),
             placement: placement::State::default(),
+            model_animation: model_animation::State::default(),
             model_attachments: model_attachments::State::default(),
             terrain_handles: terrain_handles::State::default(),
             surface_sample: None,
@@ -2925,6 +2930,7 @@ impl Session {
         self.shutdown_fog_preview();
         self.shutdown_instance_extraction();
         self.clear_external_comparison();
+        self.clear_model_animation();
         self.clear_arrangement();
         self.clear_instance_collapse();
         self.shutdown_sound_preview();
@@ -3033,7 +3039,7 @@ impl Session {
         } else {
             let evaluation = self.working_evaluation(document);
             let models = &evaluation.models;
-            let posed = self.posed_particle_models(document, view, &evaluation);
+            let posed = self.posed_models_for_pick(document, view, &evaluation);
             let ids = models
                 .instances
                 .iter()
@@ -3216,7 +3222,9 @@ impl Session {
             .unwrap_or(self.geometry.document(&self.document));
         let evaluation = self.working_evaluation(document);
         let particle_preview =
-            self.prepare_particle_preview(document, view, &evaluation, |id| selected.contains(&id));
+            self.prepare_model_and_particle_preview(document, view, &evaluation, |id| {
+                selected.contains(&id)
+            });
         let icons = self.fgd_icon_instances(
             document,
             &evaluation,

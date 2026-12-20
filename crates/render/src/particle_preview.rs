@@ -563,11 +563,20 @@ impl ModelMotion {
         Ok(self.sample_at(seconds))
     }
 
+    pub fn displacement_and_rotation_in_clip(&self, seconds: f32) -> Result<(Vec3, DQuat), String> {
+        self.validate_first_playback(seconds)?;
+        Ok(self.sample_at(seconds))
+    }
+
     fn validate_time(&self, seconds: f32) -> Result<(), String> {
         if self.looping {
             checked_time(f64::from(seconds))?;
             return Ok(());
         }
+        self.validate_first_playback(seconds)
+    }
+
+    fn validate_first_playback(&self, seconds: f32) -> Result<(), String> {
         if !(0.0..=self.duration).contains(&seconds) {
             return Err(format!(
                 "Particle model motion requires time within its first playback (0–{} seconds)",

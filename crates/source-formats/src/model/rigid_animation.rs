@@ -1,4 +1,4 @@
-use std::{ffi::CStr, io};
+use std::{collections::BTreeSet, ffi::CStr, io};
 
 use glam::{DAffine3, DMat3, DQuat, DVec3, Vec3};
 
@@ -14,6 +14,7 @@ const SEQUENCE_BYTES: usize = 212;
 const ANIMATION_BYTES: usize = 100;
 const EVENT_BYTES: usize = 80;
 const MAX_SEQUENCES: usize = 256;
+const MAX_SEQUENCE_NAME_BYTES: usize = 63;
 const MAX_ANIMATIONS: usize = 256;
 pub const MAX_RIGID_ANIMATION_FRAMES: usize = 4096;
 const MAX_RIGID_BONES: usize = 16;
@@ -50,12 +51,38 @@ struct BoneTrack {
 }
 
 impl RigidAnimation {
-    pub fn parse(mdl: &[u8], vvd: &[u8], sequence_name: &str) -> io::Result<Self> {
-        let header = ModelHeader::parse(mdl)?;
-        let reader = Reader::new(mdl, MDL_HEADER_BYTES)?;
-        if reader.int(4)? != 44 || header.is_static_prop() {
-            return Err(invalid("Rigid animation needs a non-static version 44 MDL"));
+    pub fn validate_sequence_name(name: &str) -> io::Result<()> {
+        if name.is_empty()
+            || name.len() > MAX_SEQUENCE_NAME_BYTES
+            || name != name.trim()
+            || name.chars().any(char::is_control)
+        {
+            return Err(invalid(&format!(
+                "Animation needs a literal sequence name of 1–{MAX_SEQUENCE_NAME_BYTES} bytes without surrounding whitespace or control characters",
+            )));
         }
+        Ok(())
+    }
+
+    pub fn sequence_names(mdl: &[u8]) -> io::Result<Vec<String>> {
+        let (_, reader) = animation_reader(mdl)?;
+        let table = local_sequences(&reader)?;
+        let mut seen = BTreeSet::new();
+        let mut names = Vec::with_capacity(table.len);
+        for index in 0..table.len {
+            let name = sequence_label(&reader, table.at(index)?)?;
+            Self::validate_sequence_name(&name)?;
+            if !seen.insert(name.to_ascii_lowercase()) {
+                return Err(invalid("Rigid animation sequence name is ambiguous"));
+            }
+            names.push(name);
+        }
+        Ok(names)
+    }
+
+    pub fn parse(mdl: &[u8], vvd: &[u8], sequence_name: &str) -> io::Result<Self> {
+        Self::validate_sequence_name(sequence_name)?;
+        let (header, reader) = animation_reader(mdl)?;
         for offset in [164, 260, 268, 276, 284, 300, 320, 336, 352, 384, 400] {
             if reader.int(offset)? != 0 {
                 return Err(invalid(
@@ -147,6 +174,15 @@ impl RigidAnimation {
     }
 }
 
+fn animation_reader(mdl: &[u8]) -> io::Result<(ModelHeader, Reader<'_>)> {
+    let header = ModelHeader::parse(mdl)?;
+    let reader = Reader::new(mdl, MDL_HEADER_BYTES)?;
+    if reader.int(4)? != 44 || header.is_static_prop() {
+        return Err(invalid("Rigid animation needs a non-static version 44 MDL"));
+    }
+    Ok((header, reader))
+}
+
 impl RigidBone {
     pub fn initial_delta(&self) -> DAffine3 {
         self.start * self.reference.inverse()
@@ -188,14 +224,14 @@ fn validate_bone(reader: &Reader<'_>, base: usize, index: usize) -> io::Result<O
 }
 
 fn sequence(reader: &Reader<'_>, name: &str, bones: usize) -> io::Result<usize> {
-    let sequences = reader.table(0, 188, 192, SEQUENCE_BYTES, MAX_SEQUENCES)?;
+    let sequences = local_sequences(reader)?;
     let mut selected = None;
     for index in 0..sequences.len {
         let base = sequences.at(index)?;
         if reader.int(base + 12)? & AUTOPLAY != 0 {
             return Err(invalid("Rigid animation does not support autoplay layers"));
         }
-        let label = reader.string(reader.relative(base, 4)?)?;
+        let label = sequence_label(reader, base)?;
         if label.eq_ignore_ascii_case(name) && selected.replace(base).is_some() {
             return Err(invalid("Rigid animation sequence name is ambiguous"));
         }
@@ -233,6 +269,20 @@ fn sequence(reader: &Reader<'_>, name: &str, bones: usize) -> io::Result<usize> 
     }
     validate_events(reader, base)?;
     Ok(base)
+}
+
+fn local_sequences(reader: &Reader<'_>) -> io::Result<Table> {
+    let table = reader.table(0, 188, 192, SEQUENCE_BYTES, MAX_SEQUENCES)?;
+    if table.len > 0 && table.start < MDL_HEADER_BYTES {
+        return Err(invalid(
+            "Local animation sequence table overlaps the MDL header",
+        ));
+    }
+    Ok(table)
+}
+
+fn sequence_label(reader: &Reader<'_>, base: usize) -> io::Result<String> {
+    reader.string(reader.relative(base, 4)?)
 }
 
 fn validate_events(reader: &Reader<'_>, sequence: usize) -> io::Result<()> {

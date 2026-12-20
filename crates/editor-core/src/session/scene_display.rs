@@ -132,6 +132,7 @@ impl Session {
         camera: &Camera,
     ) -> Result<(), String> {
         view.scene_display.validate()?;
+        self.model_animation.check_view(view)?;
         render::checked_material_animation_time(f64::from(view.material_animation_time))?;
         render::particle_preview::checked_time(f64::from(view.particle_time))?;
         for value in [view.lighting_exposure_ev, view.sky_exposure_ev] {
@@ -213,6 +214,7 @@ impl Session {
         self.ensure_not_closing()?;
         let mut key = self.render_scene_key(guard.view);
         key.rope_preview_serial = guard.key.rope_preview_serial;
+        key.model_animation.1 = guard.key.model_animation.1;
         if self.view != guard.shared_view
             || key != guard.key
             || self.resolve_scene_display_for_render(guard.view, &guard.camera)? != guard.resolved

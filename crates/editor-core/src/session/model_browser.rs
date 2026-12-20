@@ -260,6 +260,9 @@ impl Session {
     }
 
     pub fn begin_model_choices(&mut self, entities: &[u32]) -> Result<Value, String> {
+        if self.model_animation.active() {
+            return Err("Apply or cancel model animation first".into());
+        }
         if !std::ptr::eq(self.geometry.document(&self.document), &self.document) {
             return Err("Apply or cancel the active geometry preview first".into());
         }

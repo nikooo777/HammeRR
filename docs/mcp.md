@@ -1929,6 +1929,10 @@ entity IDs and body angles.
 | `bake` | `entities` array of changed prop IDs to keep in one Undo step |
 | `cancel` | None |
 
+For each prop with `fixed_only:true`, include its ID in `fixed` for
+`simulate`. Leave at least one other prop free. You can still use
+`pose` and `bake` on a fixed prop.
+
 Bake discards unchecked results. Cancel a stale preview before you prepare
 again. MCP cannot change an editor-owned preview.
 See [collision and pose limits](placement.md#arrange-with-physics).

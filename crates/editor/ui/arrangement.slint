@@ -17,8 +17,10 @@ export component ArrangementWindow inherits Window {
     in property <bool> active;
     in property <bool> ready;
     in property <bool> can-bake;
+    in property <bool> can-simulate;
     in property <[string]> names;
     in property <[bool]> fixed;
+    in property <[bool]> fixed-only;
     in property <[bool]> bake;
     in property <[bool]> changed-props;
     in property <int> current;
@@ -94,7 +96,7 @@ export component ArrangementWindow inherits Window {
                                 alignment: center;
                                 CheckBox {
                                     accessible-label: (kind ? "Bake " : "Keep fixed ") + item;
-                                    enabled: root.ready && (!kind || root.changed-props[i]);
+                                    enabled: root.ready && (kind ? root.changed-props[i] : !root.fixed-only[i]);
                                     property <bool> source: kind ? root.bake[i] : root.fixed[i];
                                     checked: self.source;
                                     changed source => { self.checked = self.source; }
@@ -129,8 +131,8 @@ export component ArrangementWindow inherits Window {
                     label: "Seconds";
                     label-width: 111px;
                     inset: false;
-                    LineEdit { text <=> root.seconds; enabled: root.ready; accessible-label: "Seconds"; horizontal-stretch: 1; }
-                    Button { text: "Simulate"; enabled: root.ready; clicked => { root.simulate(); } }
+                    LineEdit { text <=> root.seconds; enabled: root.ready && root.can-simulate; accessible-label: "Seconds"; horizontal-stretch: 1; }
+                    Button { text: "Simulate"; enabled: root.ready && root.can-simulate; clicked => { root.simulate(); } }
                 }
                 Text {
                     text: "Earth gravity. Limbs of the same ragdoll do not collide. Bake keeps only the checked results.";

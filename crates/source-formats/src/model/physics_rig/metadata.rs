@@ -23,7 +23,7 @@ struct Body<'a> {
     mass: f64,
 }
 
-pub(super) fn read(text: &CStr, count: usize) -> io::Result<Vec<Solid>> {
+pub(super) fn read(text: &CStr, count: usize) -> io::Result<(Vec<Solid>, bool)> {
     let text = text
         .to_str()
         .map_err(|_| invalid("Physics rig metadata must be UTF-8"))?;
@@ -31,6 +31,8 @@ pub(super) fn read(text: &CStr, count: usize) -> io::Result<Vec<Solid>> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     let mut bodies = Vec::with_capacity(count);
     let mut constraints = vec![None; count];
+    let mut animated_friction = None;
+    let mut joint_friction = false;
     let mut editparams = false;
     let mut collisionrules = false;
     for node in &nodes {
@@ -42,7 +44,8 @@ pub(super) fn read(text: &CStr, count: usize) -> io::Result<Vec<Solid>> {
                 bodies.push(parse_body(children, bodies.len())?);
             }
             "ragdollconstraint" if count > 1 => {
-                let (child, joint) = parse_joint(children, count)?;
+                let (child, joint, friction) = parse_joint(children, count)?;
+                joint_friction |= friction;
                 if constraints[child].replace(joint).is_some() {
                     return Err(invalid("A PHY ragdoll body has more than one constraint"));
                 }
@@ -55,10 +58,8 @@ pub(super) fn read(text: &CStr, count: usize) -> io::Result<Vec<Solid>> {
                 editparams = true;
             }
             "break" if count == 1 => {}
-            "animatedfriction" => {
-                return Err(invalid(
-                    "Physics arrangement does not support animated ragdoll friction",
-                ));
+            "animatedfriction" if count > 1 && animated_friction.is_none() => {
+                animated_friction = Some(uses_animated_friction(children)?);
             }
             _ => {
                 return Err(invalid(&format!(
@@ -100,7 +101,7 @@ pub(super) fn read(text: &CStr, count: usize) -> io::Result<Vec<Solid>> {
             joint,
         });
     }
-    Ok(solids)
+    Ok((solids, animated_friction == Some(true) || joint_friction))
 }
 
 type Fields<'a> = BTreeMap<String, &'a str>;
@@ -183,7 +184,24 @@ fn parse_body(nodes: &[Node], expected: usize) -> io::Result<Body<'_>> {
     Ok(Body { name, parent, mass })
 }
 
-fn parse_joint(nodes: &[Node], count: usize) -> io::Result<(usize, PhysicsJoint)> {
+fn uses_animated_friction(nodes: &[Node]) -> io::Result<bool> {
+    let fields = fields(nodes)?;
+    let read = |key| scalar(key, required(&fields, key)?);
+    let minimum = read("animfrictionmin")?;
+    let maximum = read("animfrictionmax")?;
+    if fields.len() != 5
+        || minimum < 0.0
+        || maximum < minimum
+        || read("animfrictiontimein")? < 0.0
+        || read("animfrictiontimeout")? < 0.0
+        || read("animfrictiontimehold")? < 0.0
+    {
+        return Err(invalid("Invalid PHY animated friction limits or timing"));
+    }
+    Ok(maximum > 0.0)
+}
+
+fn parse_joint(nodes: &[Node], count: usize) -> io::Result<(usize, PhysicsJoint, bool)> {
     let fields = fields(nodes)?;
     let parent = index(&fields, "parent")?;
     let child = index(&fields, "child")?;
@@ -209,10 +227,17 @@ fn parse_joint(nodes: &[Node], count: usize) -> io::Result<(usize, PhysicsJoint)
             "PHY joint limits must be ordered within ±180 degrees",
         ));
     }
+    let mut friction = false;
     for (key, value) in fields {
         match key.as_str() {
             "parent" | "child" | "xmin" | "xmax" | "ymin" | "ymax" | "zmin" | "zmax" => {}
-            "xfriction" | "yfriction" | "zfriction" if scalar(&key, value)? == 0.0 => {}
+            "xfriction" | "yfriction" | "zfriction" => {
+                let amount = scalar(&key, value)?;
+                if amount < 0.0 {
+                    return Err(invalid("PHY joint friction cannot be negative"));
+                }
+                friction |= amount > 0.0;
+            }
             _ => {
                 return Err(invalid(&format!(
                     "Unsupported or invalid PHY joint field {key}"
@@ -227,6 +252,7 @@ fn parse_joint(nodes: &[Node], count: usize) -> io::Result<(usize, PhysicsJoint)
             min_degrees,
             max_degrees,
         },
+        friction,
     ))
 }
 

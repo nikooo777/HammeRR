@@ -4,6 +4,9 @@ use glam::{DAffine3, DMat3, DQuat, DVec3};
 
 use super::{invalid, reader::Reader};
 
+mod corrective;
+use corrective::Corrective;
+
 pub(super) const MAX_BONES: usize = 256;
 const WEIGHT_EPSILON: f64 = 4.0 * f32::EPSILON as f64;
 const MAX_SKIN_INFLUENCES: usize = 3;
@@ -36,29 +39,59 @@ pub(super) fn bone_name(reader: &Reader<'_>, base: usize) -> io::Result<String> 
     Ok(name)
 }
 
+fn unit_quaternion(reader: &Reader<'_>, offset: usize) -> io::Result<DQuat> {
+    let q = DQuat::from_xyzw(
+        f64::from(reader.float(offset)?),
+        f64::from(reader.float(offset + 4)?),
+        f64::from(reader.float(offset + 8)?),
+        f64::from(reader.float(offset + 12)?),
+    );
+    if (q.length_squared() - 1.0).abs() > 0.01 {
+        return Err(invalid("MDL bone quaternion must be unit length"));
+    }
+    Ok(q)
+}
+
+struct Bone {
+    parent: Option<usize>,
+    transform: Transform,
+}
+
+enum Transform {
+    Local(DAffine3),
+    Physics(DAffine3),
+    Procedural(Corrective),
+}
+
 fn resolve(
     index: usize,
-    parents: &[Option<usize>],
-    local: &[DAffine3],
-    overrides: &[Option<DAffine3>],
+    bones: &[Bone],
     global: &mut [DAffine3],
     state: &mut [u8],
 ) -> io::Result<DAffine3> {
     match state[index] {
         2 => return Ok(global[index]),
-        1 => return Err(invalid("MDL bone parents contain a cycle")),
+        1 => return Err(invalid("MDL bone dependencies contain a cycle")),
         _ => {}
     }
     state[index] = 1;
-    let parent = match parents[index] {
-        Some(parent) => Some(resolve(parent, parents, local, overrides, global, state)?),
-        None => None,
+    let parent = bones[index]
+        .parent
+        .map(|id| resolve(id, bones, global, state))
+        .transpose()?;
+    global[index] = match &bones[index].transform {
+        Transform::Physics(pose) => *pose,
+        Transform::Local(local) => parent.map_or(*local, |pose| pose * *local),
+        Transform::Procedural(procedure) => {
+            let control = procedure.control;
+            let base = bones[control]
+                .parent
+                .ok_or_else(|| invalid("A corrective control needs a parent bone"))?;
+            let driven = resolve(control, bones, global, state)?;
+            let parent = parent.ok_or_else(|| invalid("A corrective bone needs a parent"))?;
+            parent * procedure.local(global[base], driven)?
+        }
     };
-    global[index] = overrides
-        .get(index)
-        .copied()
-        .flatten()
-        .unwrap_or_else(|| parent.map_or(local[index], |pose| pose * local[index]));
     state[index] = 2;
     Ok(global[index])
 }
@@ -82,46 +115,44 @@ pub(super) fn reference_with_overrides(
             "Reference-pose models need a bounded bone hierarchy",
         ));
     }
-    let mut parents = Vec::with_capacity(bones.len);
-    let mut local = Vec::with_capacity(bones.len);
+    if !overrides.is_empty() && overrides.len() != bones.len {
+        return Err(invalid("Physics pose does not match the MDL bone table"));
+    }
+    let mut hierarchy = Vec::with_capacity(bones.len);
     let mut inverse_bind = Vec::with_capacity(bones.len);
     for index in 0..bones.len {
         let base = bones.at(index)?;
-        parents.push(match reader.int(base + 4)? {
+        let parent = match reader.int(base + 4)? {
             -1 => None,
             parent if parent >= 0 && (parent as usize) < bones.len => Some(parent as usize),
             _ => return Err(invalid("MDL bone parent is outside its hierarchy")),
-        });
+        };
         let position = DVec3::from_array(reader.vector(base + 32)?.map(f64::from));
-        let rotation = DQuat::from_xyzw(
-            f64::from(reader.float(base + 44)?),
-            f64::from(reader.float(base + 48)?),
-            f64::from(reader.float(base + 52)?),
-            f64::from(reader.float(base + 56)?),
-        );
-        if (rotation.length_squared() - 1.0).abs() > 0.01 {
-            return Err(invalid("MDL reference bone quaternion must be unit length"));
-        }
-        local.push(DAffine3::from_rotation_translation(
+        let rotation = unit_quaternion(reader, base + 44)?;
+        let local = Transform::Local(DAffine3::from_rotation_translation(
             rotation.normalize(),
             position,
         ));
+        let transform = match overrides.get(index) {
+            None => local,
+            Some(Some(pose)) => Transform::Physics(*pose),
+            Some(None) if parent.is_none() => {
+                return Err(invalid(
+                    "Physics pose has an MDL bone tree without a posed root",
+                ));
+            }
+            Some(None) => match Corrective::read(reader, base, index)? {
+                Some(corrective) => Transform::Procedural(corrective),
+                None => local,
+            },
+        };
+        hierarchy.push(Bone { parent, transform });
         inverse_bind.push(reader.affine(base + 96)?);
-    }
-    if !overrides.is_empty()
-        && parents
-            .iter()
-            .zip(overrides)
-            .any(|(parent, pose)| parent.is_none() && pose.is_none())
-    {
-        return Err(invalid(
-            "Physics pose has an MDL bone tree without a posed root",
-        ));
     }
     let mut global = vec![DAffine3::IDENTITY; bones.len];
     let mut state = vec![0; bones.len];
     for index in 0..bones.len {
-        resolve(index, &parents, &local, overrides, &mut global, &mut state)?;
+        resolve(index, &hierarchy, &mut global, &mut state)?;
     }
     let skinning = global
         .iter()

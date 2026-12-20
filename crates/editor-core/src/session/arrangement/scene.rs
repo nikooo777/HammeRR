@@ -257,6 +257,10 @@ impl Prop {
         Ok(())
     }
 
+    pub fn fixed_only(&self) -> bool {
+        self.model.rig.has_joint_friction
+    }
+
     pub fn path(&self) -> &str {
         &self.model.path
     }
@@ -362,9 +366,6 @@ impl Scene {
                 .ok_or("Choose a prepared prop")?
                 .pose(*body, *angles),
             Change::Simulate { seconds, fixed } => {
-                if fixed.iter().any(|id| !self.props.contains_key(id)) {
-                    return Err("Only prepared props can be fixed".into());
-                }
                 let mut bodies = self.supports.to_vec();
                 let mut offsets = Vec::new();
                 for (&id, prop) in &self.props {
@@ -374,9 +375,6 @@ impl Scene {
                     }
                     prop.bodies(&mut bodies, fixed.contains(&id))
                         .map_err(|e| format!("entity:{id}: {e}"))?;
-                }
-                if offsets.is_empty() {
-                    return Err("Choose at least one moving prop".into());
                 }
                 let frames = arrangement::simulate(&bodies, *seconds, || control.cancelled())?;
                 for (id, offset) in offsets {

@@ -19,6 +19,12 @@ fn id(prop: &Value) -> u32 {
     prop["entity"].as_u64().expect("prop ID") as u32
 }
 
+fn fixed_only(prop: &Value) -> bool {
+    prop["fixed_only"]
+        .as_bool()
+        .expect("simulation eligibility")
+}
+
 fn rows<T: Clone + 'static>(items: impl Iterator<Item = T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items.collect::<Vec<_>>()))
 }
@@ -37,6 +43,7 @@ impl Form {
         window.set_fixed(rows(self.props.iter().map(|p| self.fixed.contains(&id(p)))));
         window.set_bake(rows(self.props.iter().map(|p| checked.contains(&id(p)))));
         window.set_can_bake(!checked.is_empty());
+        window.set_can_simulate(self.fixed.len() < self.props.len());
     }
 
     fn show_body(&self, window: &ArrangementWindow, index: i32) {
@@ -114,6 +121,9 @@ impl Form {
             self.fixed.clear();
             self.skip.clear();
         }
+        self.fixed
+            .extend(self.props.iter().filter(|p| fixed_only(p)).map(id));
+        window.set_fixed_only(rows(self.props.iter().map(fixed_only)));
         let supports = state["supports"].as_u64().expect("support count") as usize;
         window.set_selection(
             format!(
@@ -127,7 +137,12 @@ impl Form {
         window.set_names(rows(self.props.iter().map(|prop| {
             let path = prop["model"].as_str().expect("model path");
             let label = path.rsplit('/').next().expect("model file");
-            format!("entity:{}   ·   {label}", id(prop)).into()
+            let mode = if fixed_only(prop) {
+                "   ·   Manual pose"
+            } else {
+                ""
+            };
+            format!("entity:{}{mode}   ·   {label}", id(prop)).into()
         })));
         window.set_changed_props(rows(self.props.iter().map(|p| p["changed"] == true)));
         self.show_checks(window);

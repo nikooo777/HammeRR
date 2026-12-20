@@ -42,7 +42,9 @@ Use **Undo** to restore the previous value.
 Use an enabled, unit-scale model with random animation off. Choose a local
 sequence that can start directly. **Preview** checks the embedded MDL 44
 clip. A vertex can follow up to three bones. A rotating parent moves its
-children.
+children. A sequence can mask individual bones. Masked bones keep their
+local reference pose before automatic layers apply. The primary sequence
+must use bone weights of 0 or 1.
 
 The list omits automatic layers. **Preview** includes supported aim layers
 at their initial server settings. For example, choose `activate` on
@@ -136,7 +138,8 @@ their bytes and winning source origins before accepting a model choice.
 - MDL 44/48, VVD 4, DX90 VTX 7 and LOD 0 only.
 - Drawn vertices need finite, nonzero normals. Unused zero normals stay unchanged and do not block loading.
 - Missing or unsupported geometry retains a selectable helper with a diagnostic.
-- Animation preview does not run game events, flexes, procedural poses, IK or runtime physics.
+- Animation preview excludes game events, flexes, procedural bones, IK and runtime physics.
+  [Manual ragdoll poses](placement.md#arrange-with-physics) support quaternion corrective bones.
 - **Parent** supports attachment indices 1–63. **Place** can use higher indices.
 - Included models share attachment names. The first matching name wins across
   model files. An unreadable include leaves the local list visible with an

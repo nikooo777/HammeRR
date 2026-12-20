@@ -237,14 +237,25 @@ impl Session {
             }
             None
         } else {
-            Some(
-                self.arrangement_ready(
-                    actor,
-                    token.ok_or("Supply the current arrangement token")?,
-                )?
-                .scene
-                .clone(),
-            )
+            let scene = &self
+                .arrangement_ready(actor, token.ok_or("Supply the current arrangement token")?)?
+                .scene;
+            if let Change::Simulate { fixed, .. } = &change {
+                if fixed.iter().any(|id| !scene.props.contains_key(id)) {
+                    return Err("Only prepared props can be fixed".into());
+                }
+                for (&id, prop) in &scene.props {
+                    if prop.fixed_only() && !fixed.contains(&id) {
+                        return Err(format!(
+                            "entity:{id} uses joint friction. Pose it manually or keep it fixed during simulation"
+                        ));
+                    }
+                }
+                if fixed.len() == scene.props.len() {
+                    return Err("Choose at least one moving prop".into());
+                }
+            }
+            Some(scene.clone())
         };
         map_core::references::admit_snapshot_storage(
             self.document.vmf(),
@@ -341,7 +352,7 @@ impl Session {
                 let parts=prop.parts().zip(&prop.angles).enumerate().map(|(index,(name,angles))|{
                     json!({"body":index,"name":name,"angles":angles.to_array()})
                 }).collect::<Vec<_>>();
-                json!({"entity":id,"model":prop.path(),"origin":prop.origin.to_array(),"parts":parts,"changed":prop.changed})
+                json!({"entity":id,"model":prop.path(),"origin":prop.origin.to_array(),"parts":parts,"changed":prop.changed,"fixed_only":prop.fixed_only()})
             }).collect());
         }
         value

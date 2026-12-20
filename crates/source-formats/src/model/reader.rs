@@ -4,6 +4,7 @@ use std::io;
 use super::invalid;
 
 pub(super) const MAX_STRING_BYTES: usize = 1025;
+pub(super) const BONE_BYTES: usize = 216;
 
 pub struct Reader<'a> {
     data: &'a [u8],
@@ -83,7 +84,7 @@ impl<'a> Reader<'a> {
     }
 
     pub fn bones(&self, limit: usize) -> io::Result<Table> {
-        self.table(0, 156, 160, 216, limit)
+        self.table(0, 156, 160, BONE_BYTES, limit)
     }
 
     pub fn table(

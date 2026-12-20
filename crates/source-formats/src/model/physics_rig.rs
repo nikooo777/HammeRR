@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-use glam::{DAffine3, DMat3, DVec3};
+use glam::{DAffine3, DVec3};
 
 use super::{CollisionContents, ConvexHull, bones, invalid, reader::Reader};
 use crate::mdl::{self, ModelHeader};
@@ -14,11 +14,11 @@ const MAX_HULLS: usize = 128;
 const MAX_HULL_TRIANGLES: usize = 512;
 const MAX_TRIANGLES: usize = 16_384;
 const MAX_COORDINATE: f64 = 65_536.0;
-const RIGID_TOLERANCE: f64 = 0.001;
 
 #[derive(Debug)]
 pub struct PhysicsRig {
     pub parts: Vec<PhysicsPart>,
+    pub has_joint_friction: bool,
     checksum: i32,
     bone_indices: Vec<usize>,
 }
@@ -56,7 +56,7 @@ impl PhysicsRig {
         if count > 1 && header.is_static_prop() {
             return Err(invalid("Articulated collision requires a skinned MDL"));
         }
-        let solid_data = metadata::read(text, count)?;
+        let (solid_data, has_joint_friction) = metadata::read(text, count)?;
         let reader = Reader::new(mdl, 336)?;
         let table = reader.bones(bones::MAX_BONES)?;
         let mut bone_names = BTreeMap::new();
@@ -124,6 +124,7 @@ impl PhysicsRig {
         }
         Ok(Self {
             parts,
+            has_joint_friction,
             checksum: header.checksum,
             bone_indices,
         })
@@ -162,12 +163,7 @@ impl PhysicsRig {
 }
 
 fn check_rigid(pose: DAffine3) -> io::Result<()> {
-    let matrix = pose.matrix3;
-    if !pose.is_finite()
-        || pose.translation.abs().max_element() > MAX_COORDINATE
-        || !(matrix.transpose() * matrix).abs_diff_eq(DMat3::IDENTITY, RIGID_TOLERANCE)
-        || (matrix.determinant() - 1.0).abs() > RIGID_TOLERANCE
-    {
+    if !bones::rigid(&pose) || pose.translation.abs().max_element() > MAX_COORDINATE {
         return Err(invalid(
             "Physics bone transform must be finite, bounded and rigid",
         ));

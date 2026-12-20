@@ -113,7 +113,7 @@ impl RigidAnimation {
         let reference = bones::reference(&reader)?;
         bones::validate_animation_skinning(&reference.skinning)?;
 
-        let (sequence, layers) = sequence(&reader, sequence_name, bones.len)?;
+        let (sequence, layers) = sequence(&reader, sequence_name)?;
         let cycle_flags = reader.int(sequence + 12)?;
         let animations = reader.table(0, 180, 184, ANIMATION_BYTES, MAX_ANIMATIONS)?;
         let blend = usize::from(reader.short(reader.relative(sequence, 60)?)?);
@@ -124,11 +124,20 @@ impl RigidAnimation {
                 "Rigid animation exceeds its total bone frame limit",
             ));
         }
+        let mut tracks = track_ranges(&reader, start, bones.len)?;
+        let weights = reader.relative(sequence, 156)?;
+        for (index, track) in tracks.iter_mut().enumerate() {
+            match reader.float(weights + index * 4)? {
+                0.0 => *track = None,
+                1.0 => {}
+                _ => return Err(invalid("Primary animation needs zero or unit bone weights")),
+            }
+        }
         let overlays = autoplay::starting_pose(&reader, &bones, &animations, &layers)?;
         let bones = bone_tracks(
             &reader,
             &bones,
-            start,
+            tracks,
             frames,
             &reference.poses,
             &parents,
@@ -226,7 +235,7 @@ fn validate_bone(reader: &Reader<'_>, base: usize, index: usize) -> io::Result<O
     Ok(parent)
 }
 
-fn sequence(reader: &Reader<'_>, name: &str, bones: usize) -> io::Result<(usize, Vec<usize>)> {
+fn sequence(reader: &Reader<'_>, name: &str) -> io::Result<(usize, Vec<usize>)> {
     let sequences = local_sequences(reader)?;
     let mut selected = None;
     let mut layers = Vec::new();
@@ -256,14 +265,6 @@ fn sequence(reader: &Reader<'_>, name: &str, bones: usize) -> io::Result<(usize,
     }
     validate_sequence(reader, base)?;
     validate_start_node(reader, sequences.at(0)?, base)?;
-    let weights = reader.relative(base, 156)?;
-    for index in 0..bones {
-        if reader.float(weights + index * 4)? != 1.0 {
-            return Err(invalid(
-                "Primary animation needs a unit weight for every bone",
-            ));
-        }
-    }
     Ok((base, layers))
 }
 
@@ -409,13 +410,12 @@ fn track_ranges(
 fn bone_tracks(
     reader: &Reader<'_>,
     bones: &Table,
-    track: usize,
+    tracks: Vec<Option<Range<usize>>>,
     frames: usize,
     reference: &[DAffine3],
     parents: &[Option<usize>],
     overlays: &[DAffine3],
 ) -> io::Result<Box<[RigidBone]>> {
-    let tracks = track_ranges(reader, track, bones.len)?;
     let mut decoded = Vec::<RigidBone>::with_capacity(bones.len);
     for (index, ((&reference, &parent), track)) in
         reference.iter().zip(parents).zip(tracks).enumerate()

@@ -38,6 +38,13 @@ The editor uses the model's PHY hulls, masses and joint limits. Use flat
 convex brushes for supports. Select at most 32 props and 128 prop bodies.
 Each model needs an MDL, VVD, DX90 VTX and matching PHY.
 
+**Manual pose** means the ragdoll uses joint friction. You can pose and bake
+it. The editor locks **Fixed** during simulation. Include another moving
+prop to use **Simulate**.
+
+On supported ragdolls, corrective bones follow the joint rotation. They
+use up to 32 quaternion triggers per bone. Other procedures are unavailable.
+
 The solver uses Earth gravity and a friction coefficient of 0.7.
 It skips collisions between limbs of the same ragdoll. **Pose** can
 place bodies inside other objects. **Simulate** checks the final contacts.

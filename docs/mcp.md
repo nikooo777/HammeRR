@@ -1474,14 +1474,18 @@ context; endpoint tolerances do not relax cut geometry or authorize neighbor edi
 1. Select one unparented dynamic prop. Enable `authored_models` and set
    `particle_preview` to `off`.
 2. Call `set_model_animation` with `{"action":"prepare"}`. Choose a name
-   from `sequences`. Automatic layers use the initial server pose. Do not
-   pass a layer name. Send the latest string `token` with each later action.
-3. Use `preview` with `sequence`, then `play`, `pause` or `seek`.
-   A seek takes `seconds` from zero through `duration` and pauses playback.
-   If `duration` is zero, the sequence holds a single pose. Skip playback.
-4. Use `apply` to write `DefaultAnim` in one undo step or `cancel` to discard.
+   from `sequences`. Send the latest string `token` with each later action.
+3. Use `preview` with `sequence`. Check `pose_parameters` for names, limits,
+   initial and current values, and keys. A new preview clears overrides.
+4. To replace all preview values, send `pose` with `values`, for example
+   `{"action":"pose","token":"3","values":{"aim_yaw":20,"aim_pitch":5}}`.
+   Omitted parameters use their initial settings. Playback pauses at zero.
+5. If `duration` is positive, use `play`, `pause` or `seek`. A seek takes
+   `seconds` from zero through `duration` and pauses playback.
+6. If `pose_overrides` contains values, send `pose` with `"values":{}`.
+   Apply writes only `DefaultAnim` in one undo step. Use `cancel` to discard.
 
-`get_model_animation` returns the current owner, state and time.
+`get_model_animation` returns the owner, state, pose values and time.
 Playback ticks keep the token stable. The owner controls playback and Apply.
 The desktop user can also cancel an agent preview.
 See [model limits](models.md#play-a-model-animation).

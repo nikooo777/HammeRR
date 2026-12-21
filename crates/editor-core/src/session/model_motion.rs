@@ -1,7 +1,8 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::DAffine3;
-use map_core::ObjectId;
+use map_core::{ObjectId, checks::SOURCE_COORDINATE_LIMIT};
 use render::{
     models::Instance,
     particle_preview::{ModelMotion, ModelMotions, checked_time},
@@ -13,6 +14,10 @@ use super::model_attachments::unique_property;
 pub(super) struct Motion {
     initial: Instance,
     clip: Arc<RigidAnimation>,
+    tracks: Option<Tracks>,
+}
+
+struct Tracks {
     bone_deltas: Box<[DAffine3]>,
     motions: Arc<ModelMotions>,
 }
@@ -43,6 +48,7 @@ impl Motion {
         entity: &Entity,
         instance: &Instance,
         sequence: &str,
+        poses: &BTreeMap<String, f64>,
     ) -> Result<Self, String> {
         let model = unique_property(entity, "model")?.ok_or("Dynamic prop needs a model")?;
         if instance.id != ObjectId::Entity(entity.id)
@@ -52,7 +58,10 @@ impl Motion {
         }
         RigidAnimation::validate_sequence_name(sequence).map_err(|error| error.to_string())?;
         Self::load(entity, instance, || {
-            instance.asset.rigid_animation(game, sequence).map(Arc::new)
+            instance
+                .asset
+                .rigid_animation(game, sequence, poses)
+                .map(Arc::new)
         })
     }
 
@@ -76,22 +85,48 @@ impl Motion {
             .map(|bone| bone.initial_delta())
             .collect::<Box<_>>();
         let bounds = instance.rigid_preview_bone_bounds(clip.mesh(), &bone_deltas)?;
-        let motions = ModelMotions::new(&clip, instance.origin, instance.rotation)?;
-        for (index, bounds) in bounds.into_iter().enumerate() {
-            let motion = motions
-                .bone(index)
-                .ok_or("Animated model bone is unavailable")?;
-            if let Some((low, high)) = bounds {
-                motion.validate_bounds(low, high)?;
+        let tracks = if let Some(blend) = clip.timed_blend() {
+            if bounds.len() != blend.pivot_radii().len() || bounds.len() != clip.bones().len() {
+                return Err("Missing bone bounds for a timed pose blend".into());
             }
-        }
-        let initial = instance.with_rigid_preview_pose(clip.mesh(), bone_deltas.clone())?;
+            for ((bone, &radius), bounds) in
+                clip.bones().iter().zip(blend.pivot_radii()).zip(bounds)
+            {
+                let Some((low, high)) = bounds else { continue };
+                let pivot = instance.origin + instance.rotation * bone.initial_position();
+                let reach = radius + (low - pivot).abs().max((high - pivot).abs()).length();
+                if !reach.is_finite()
+                    || instance.origin.abs().max_element() + reach > SOURCE_COORDINATE_LIMIT
+                {
+                    return Err("Blended model motion exceeds Source coordinates".into());
+                }
+            }
+            None
+        } else {
+            let motions = ModelMotions::new(&clip, instance.origin, instance.rotation)?;
+            for (index, bounds) in bounds.into_iter().enumerate() {
+                let motion = motions
+                    .bone(index)
+                    .ok_or("Animated model bone is unavailable")?;
+                if let Some((low, high)) = bounds {
+                    motion.validate_bounds(low, high)?;
+                }
+            }
+            Some(Tracks {
+                bone_deltas: bone_deltas.clone(),
+                motions,
+            })
+        };
+        let initial = instance.with_rigid_preview_pose(clip.mesh(), bone_deltas)?;
         Ok(Self {
             initial,
             clip,
-            bone_deltas,
-            motions,
+            tracks,
         })
+    }
+
+    pub(super) fn pose_parameters(&self) -> &[source_formats::model::PoseParameter] {
+        self.clip.pose_parameters()
     }
 
     pub(super) fn duration(&self) -> f64 {
@@ -107,7 +142,7 @@ impl Motion {
     }
 
     pub(super) fn bone_motion(&self, bone: usize) -> Option<ModelMotion> {
-        self.motions.bone(bone)
+        self.tracks.as_ref()?.motions.bone(bone)
     }
 
     pub(super) fn at(&self, seconds: f64) -> Result<Instance, String> {
@@ -118,14 +153,22 @@ impl Motion {
             ));
         }
         let seconds = seconds as f32;
-        if self.looping() && f64::from(seconds) == duration {
+        if seconds == 0.0 || (self.looping() && f64::from(seconds) == duration) {
             return Ok(self.initial.clone());
+        }
+        if let Some(blend) = self.clip.timed_blend() {
+            let deltas = blend
+                .deltas_at(seconds / duration as f32)
+                .map_err(|e| e.to_string())?;
+            return self
+                .initial
+                .with_rigid_preview_pose(self.clip.mesh(), deltas);
         }
         self.sample(seconds, ModelMotions::deltas_in_clip)
     }
 
     pub(super) fn at_particle_time(&self, seconds: f32) -> Result<Instance, String> {
-        if self.duration() == 0.0 {
+        if self.duration() == 0.0 || seconds == 0.0 {
             checked_time(f64::from(seconds))?;
             return Ok(self.initial.clone());
         }
@@ -137,11 +180,12 @@ impl Motion {
         seconds: f32,
         sample_bones: impl FnOnce(&ModelMotions, f32) -> Result<Vec<DAffine3>, String>,
     ) -> Result<Instance, String> {
-        if seconds == 0.0 {
-            return Ok(self.initial.clone());
-        }
-        let mut deltas = sample_bones(&self.motions, seconds)?;
-        for (delta, &initial) in deltas.iter_mut().zip(self.bone_deltas.iter()) {
+        let tracks = self
+            .tracks
+            .as_ref()
+            .ok_or("Motion needs a single animation track set")?;
+        let mut deltas = sample_bones(&tracks.motions, seconds)?;
+        for (delta, &initial) in deltas.iter_mut().zip(tracks.bone_deltas.iter()) {
             *delta *= initial;
         }
         self.initial

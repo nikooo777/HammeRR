@@ -3,28 +3,18 @@ use std::io;
 use glam::{DQuat, Vec4};
 
 use super::{
-    Animation, DELTA, LOOPING, LocalPose, MDL_HEADER_BYTES, RAW_POSITION, RAW_ROTATION,
-    RAW_ROTATION_64, Reader, Table, animation_info, bones, invalid, packed_pose, track_ranges,
-    validate_events,
+    Animation, DELTA, LOOPING, LocalPose, Parameters, RAW_POSITION, RAW_ROTATION, RAW_ROTATION_64,
+    Reader, Table, animation_info, bones, invalid, packed_pose, track_ranges, validate_events,
 };
 
 const TRACK_DELTA: u8 = 0x10;
-const MAX_PARAMETERS: usize = 24;
-const PARAMETER_BYTES: usize = 20;
 const MAX_GRID_SAMPLES: usize = 256;
-const FIXED_ALIGNMENT: i32 = 0x100000;
-
-pub(super) fn parameters(reader: &Reader<'_>) -> io::Result<Table> {
-    let parameters = reader.table(0, 300, 304, PARAMETER_BYTES, MAX_PARAMETERS)?;
-    if parameters.len != 0 && parameters.start < MDL_HEADER_BYTES {
-        return Err(invalid("Pose parameter table overlaps the MDL header"));
-    }
-    Ok(parameters)
-}
+pub(super) const FIXED_ALIGNMENT: i32 = 0x100000;
 
 pub(super) struct PoseGrid {
     pub(super) samples: Vec<Animation>,
     pub(super) primary: usize,
+    pub(super) mixed_fraction: Option<f32>,
     pub(super) weights: Vec<f32>,
     width: usize,
     x: Axis,
@@ -37,7 +27,7 @@ impl PoseGrid {
         reader: &Reader<'_>,
         bones: &Table,
         animations: &Table,
-        parameters: &Table,
+        parameters: &mut Parameters,
         sequence: usize,
         flags: i32,
     ) -> io::Result<Self> {
@@ -50,8 +40,6 @@ impl PoseGrid {
         if grid.len == 1 && reader.int(sequence + 160)? != 0 {
             return Err(invalid("An unblended animation cannot have pose keys"));
         }
-        let x = axis(reader, sequence, parameters, 0, width)?;
-        let y = axis(reader, sequence, parameters, 1, height)?;
         let delta = flags == DELTA;
         let mut samples = Vec::with_capacity(grid.len);
         for index in 0..grid.len {
@@ -63,16 +51,28 @@ impl PoseGrid {
             samples.push(animation);
         }
         let timed_grid = grid.len > 1 && samples.iter().any(|sample| sample.frames > 1);
-        let primary = if timed_grid {
+        let x = axis(reader, sequence, parameters, 0, width)?;
+        let y = axis(reader, sequence, parameters, 1, height)?;
+        let (primary, mixed_fraction) = if timed_grid {
             if flags != LOOPING || samples.iter().any(|sample| sample.frames == 1) {
                 return Err(invalid(
                     "Timed pose grids require looping multi-frame samples",
                 ));
             }
-            // Duration uses unsnapped weights, even when the pose snaps to a corner.
-            y.exact_index()? * width + x.exact_index()?
+            match (x.exact_index(), y.exact_index()) {
+                (Some(x), Some(y)) => (y * width + x, None),
+                _ if width == 1 || height == 1 => {
+                    let axis = if width == 1 { &y } else { &x };
+                    (axis.index, Some(axis.fraction))
+                }
+                _ => {
+                    return Err(invalid(
+                        "Two-axis timed grids require exact keys on both axes",
+                    ));
+                }
+            }
         } else {
-            0
+            (0, None)
         };
         validate_events(reader, sequence, timed_grid)?;
         let start = reader.relative(sequence, 156)?;
@@ -91,6 +91,7 @@ impl PoseGrid {
         Ok(Self {
             samples,
             primary,
+            mixed_fraction,
             weights,
             width,
             x: x.snapped(),
@@ -182,21 +183,40 @@ impl PoseGrid {
     }
 }
 
-fn blend_bone(a: &mut LocalPose, b: LocalPose, weight: f32, flags: i32) -> io::Result<()> {
-    let incoming = Vec4::from(b.rotation.as_quat());
-    let mut current = Vec4::from(a.rotation.as_quat());
-    if flags & FIXED_ALIGNMENT == 0 {
-        current = bones::align_quaternion(incoming, current);
-    }
+pub(super) fn blend_bone(
+    a: &mut LocalPose,
+    b: LocalPose,
+    weight: f32,
+    flags: i32,
+) -> io::Result<()> {
     let previous = 1.0 - weight;
-    let rotation = (incoming * (1.0 - previous) + current * previous)
-        .as_dvec4()
-        .try_normalize()
-        .ok_or_else(|| invalid("Pose blend produces a degenerate bone rotation"))?;
-    a.rotation = DQuat::from_vec4(rotation);
+    a.rotation = blend_rotation(
+        b.rotation,
+        a.rotation,
+        previous,
+        flags & FIXED_ALIGNMENT != 0,
+    )?;
     a.translation =
         (a.translation.as_vec3() * previous + b.translation.as_vec3() * weight).as_dvec3();
     Ok(())
+}
+
+pub(super) fn blend_rotation(
+    first: DQuat,
+    second: DQuat,
+    weight: f32,
+    fixed: bool,
+) -> io::Result<DQuat> {
+    let first = Vec4::from(first.as_quat());
+    let mut second = Vec4::from(second.as_quat());
+    if !fixed {
+        second = bones::align_quaternion(first, second);
+    }
+    let rotation = (first * (1.0 - weight) + second * weight)
+        .as_dvec4()
+        .try_normalize()
+        .ok_or_else(|| invalid("Pose blend produces a degenerate bone rotation"))?;
+    Ok(DQuat::from_vec4(rotation))
 }
 
 struct Axis {
@@ -205,31 +225,38 @@ struct Axis {
 }
 
 impl Axis {
-    fn exact_index(&self) -> io::Result<usize> {
+    fn exact_index(&self) -> Option<usize> {
         match self.fraction {
-            0.0 => Ok(self.index),
-            1.0 => Ok(self.index + 1),
-            _ => Err(invalid(
-                "Timed pose grids require an exact corner at the starting pose",
-            )),
+            0.0 => Some(self.index),
+            1.0 => Some(self.index + 1),
+            _ => None,
         }
     }
 
     fn snapped(mut self) -> Self {
-        if f64::from(self.fraction) > 0.999 {
+        self.fraction = snap(self.fraction);
+        if self.fraction == 1.0 {
             self.index += 1;
-            self.fraction = 0.0;
-        } else if f64::from(self.fraction) < 0.001 {
             self.fraction = 0.0;
         }
         self
     }
 }
 
+pub(super) fn snap(weight: f32) -> f32 {
+    if f64::from(weight) > 0.999 {
+        1.0
+    } else if f64::from(weight) < 0.001 {
+        0.0
+    } else {
+        weight
+    }
+}
+
 fn axis(
     reader: &Reader<'_>,
     sequence: usize,
-    parameters: &Table,
+    parameters: &mut Parameters,
     axis: usize,
     count: usize,
 ) -> io::Result<Axis> {
@@ -245,49 +272,26 @@ fn axis(
             "Animation requires explicit pose keys for each blend axis",
         ));
     }
-    let pose = parameters.at(id as usize)?;
-    let low = reader.float(pose + 8)?;
-    let high = reader.float(pose + 12)?;
-    let period = reader.float(pose + 16)?;
-    let flags = reader.int(pose + 4)?;
-    if high <= low || !(high - low).is_finite() || !matches!((flags, period), (0, 0.0) | (1, 360.0))
-    {
-        return Err(invalid(
-            "Animation needs an increasing pose range with no wrap or a full turn",
-        ));
-    }
-    let wrap = |value: f32| {
-        if period == 0.0 {
-            value
-        } else {
-            let shift = period - ((low + high) * 0.5 + period * 0.5);
-            value - period * ((value + shift) / period).floor()
-        }
-    };
-    let normalized = ((wrap(0.0) - low) / (high - low)).clamp(0.0, 1.0);
-    let value = wrap(normalized) * (high - low) + low;
-    if !value.is_finite() {
-        return Err(invalid("Animation starting parameter is not finite"));
-    }
     let width = reader.count(sequence + 68, MAX_GRID_SAMPLES)?;
-    let keys = reader.relative(sequence, 160)? + 4 * axis * width;
-    let mut previous = reader.float(keys)?;
-    let increasing = reader.float(keys + 4)? > previous;
+    let start = reader.relative(sequence, 160)? + 4 * axis * width;
+    let keys = (0..count)
+        .map(|index| reader.float(start + 4 * index))
+        .collect::<io::Result<Vec<_>>>()?;
+    let value = parameters.sample(reader, id as usize, &keys)?;
+    let increasing = keys[1] > keys[0];
     let mut selected = None;
-    for index in 1..count {
-        let next = reader.float(keys + 4 * index)?;
-        let step = next - previous;
+    for (index, pair) in keys.windows(2).enumerate() {
+        let step = pair[1] - pair[0];
         if !step.is_finite() || step == 0.0 || (step > 0.0) != increasing {
             return Err(invalid("Animation pose keys must be strictly monotonic"));
         }
-        let fraction = (value - previous) / step;
-        if selected.is_none() && (fraction <= 1.0 || index == count - 1) {
+        let fraction = (value - pair[0]) / step;
+        if selected.is_none() && (fraction <= 1.0 || index == count - 2) {
             selected = Some(Axis {
-                index: index - 1,
+                index,
                 fraction: fraction.clamp(0.0, 1.0),
             });
         }
-        previous = next;
     }
     selected.ok_or_else(|| invalid("Animation blend axis has no interval"))
 }

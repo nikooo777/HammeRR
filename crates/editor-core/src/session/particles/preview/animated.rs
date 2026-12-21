@@ -54,8 +54,15 @@ impl Cache {
             );
         }
         let clip = crate::session::checks::verify_dynamic_prop_data(game, entity)
-            .and_then(|()| instance.asset.rigid_animation(game, sequence))
-            .map(Arc::new);
+            .and_then(|()| {
+                instance
+                    .asset
+                    .rigid_animation(game, sequence, &Default::default())
+            })
+            .and_then(|clip| {
+                clip.validate_particle_motion().map_err(|e| e.to_string())?;
+                Ok(Arc::new(clip))
+            });
         self.clips.insert(key, clip.clone());
         clip
     }

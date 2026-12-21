@@ -4,7 +4,7 @@ use crate::session::model_animation::Action;
 #[tool_router(router = model_animation_tools, vis = "pub(in crate::mcp)")]
 impl EditorServer {
     #[tool(
-        description = "Read the current model animation, sequence names, time in seconds, duration, owner and control token. Playback advances without changing the token.",
+        description = "Read the current model animation, sequence names, pose_parameters, pose_overrides, time in seconds, duration, owner and control token. Playback advances without changing the token.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn get_model_animation(&self) -> ToolResult {
@@ -12,7 +12,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Prepare one selected unparented prop_dynamic or prop_dynamic_override with Authored models on and Particle preview off. Preview a local sequence by name. Apply a single pose directly (duration zero). For motion, play, pause or seek in seconds. Seek pauses. Use each new token. Apply writes only DefaultAnim in one undo step. Cancel drops the preview."
+        description = "Prepare one selected unparented prop_dynamic or prop_dynamic_override with Authored models on and Particle preview off. Preview a local sequence by name. Pose replaces preview-only values by parameter name, pauses and returns to time zero. Use values:{} to reset before Apply. A single pose has duration zero. For motion, play, pause or seek in seconds. Seek pauses. Use each new token. Apply writes only DefaultAnim in one undo step. Cancel drops the preview."
     )]
     pub(in crate::mcp) fn set_model_animation(
         &self,

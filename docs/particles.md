@@ -219,6 +219,7 @@ unavailable.
 - Model animation needs a direct named attachment and one supported
   [model sequence](models.md#play-a-model-animation). Parent bones can
   rotate. A single pose stays fixed. A nonlooping clip stops at its end.
+  Parent loops need matching endpoints and a single timed clip.
   Keep **Particle time** within that clip.
 - The timeline plays from the start at each selected time. It applies the effect's draw distance. Runtime events and visibility do not pause it. Tinted particles use Source's standalone lighting state by default.
 - Preview supports compatible custom PCFs with authored sprite rates, fixed

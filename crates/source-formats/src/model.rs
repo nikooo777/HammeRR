@@ -24,7 +24,9 @@ pub use physics_rig::{MAX_PHY_BYTES, PhysicsJoint, PhysicsPart, PhysicsRig};
 pub use portable::{
     validate_fixed_static_geometry, validate_portable_physics, validate_portable_static,
 };
-pub use rigid_animation::{MAX_RIGID_ANIMATION_FRAMES, RigidAnimation, RigidBone};
+pub use rigid_animation::{
+    MAX_RIGID_ANIMATION_FRAMES, PoseParameter, RigidAnimation, RigidBone, TimedBlend,
+};
 pub use vvd::AnimationMesh;
 
 pub fn material_candidates<'a>(

@@ -28,10 +28,13 @@ Use [surface placement](placement.md) to put the model on a floor or slope.
 1. Select one unparented `prop_dynamic` or `prop_dynamic_override`.
 2. Enable **Authored models** and set **Particle preview** to **Off**.
 3. Open **Entity → Model animation…**. Click **Prepare selection**.
-4. Select a sequence. Click **Preview**. For a **Single pose**, go to step 6.
-   For an animation, click **Play**.
-5. Click **Pause**, drag **Time (s)** or enter a time and click **Seek**.
-6. Click **Apply** to set **Default Animation**. Use **Cancel** to discard it.
+4. Select a sequence. Click **Preview**.
+5. If **Pose parameters** appears, select a **Parameter**. Enter a **Value**
+   or choose a key. Click **Set pose**. The preview pauses at zero.
+6. For a timed sequence, click **Play**. To stop, click **Pause**.
+   Drag **Time (s)** or enter a time and click **Seek**.
+7. If you changed any values, click **Reset pose**. Click **Apply** to set
+   **Default Animation**. Use **Cancel** to discard the preview.
 
 The mesh, selection bounds and attachment axes follow the pose.
 Pause before picking. Snapping and transforms use the authored geometry.
@@ -46,21 +49,22 @@ children. A sequence can mask individual bones. Masked bones keep their
 local reference pose before automatic layers apply. The primary sequence
 must use bone weights of 0 or 1.
 
-A pose grid needs explicit keys and up to 256 samples. At the starting
-parameters, it can mix up to three fixed poses or play one exact loop.
-For example, `walk_all` on `models/humans/group01/male_cheaple.mdl`
-walks in place. A snap sequence starts without a transition.
+A pose grid needs explicit keys and up to 256 samples. You can mix three
+fixed poses or two adjacent loops on one axis. For example, preview
+`walk_all` on `models/humans/group01/male_cheaple.mdl`. Set `move_yaw`
+to 22.5. The model walks in place between two directions.
+A snap sequence starts without a transition.
 
 The list omits automatic layers. **Preview** includes supported aim layers
-at their initial server settings. For example, choose `activate` on
-`models/props_combine/bunker_gun01.mdl`. The muzzle follows the gun.
+at their initial server settings. On `models/props_combine/bunker_gun01.mdl`,
+preview `activate`. Change `aim_yaw` and `aim_pitch` to aim the muzzle.
 A timed idle can hold the same pose throughout.
 
 For a door that stays open, choose `models/props_combine/combine_door01.mdl`
-and `idle_open`. A loop needs matching end poses. Other clips stop on the
-last frame. The limits are 128 bones, 4,096 frames, 16,384 bone frames and
+and `idle_open`. Loops wrap to the first frame. Other clips stop on the last
+frame. The limits are 128 bones, 4,096 frames, 16,384 bone frames and
 16,384 vertices. Automatic layers need fixed additive poses. Preview does
-not run pose controllers, scripts, intermediate sequences or external clips.
+not run game logic, intermediate sequences or external clips.
 
 ## Scale and tint
 

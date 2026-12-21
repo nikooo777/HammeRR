@@ -2,7 +2,9 @@ use std::io;
 
 use glam::{DAffine3, DMat3, DQuat};
 
-use super::{AUTOPLAY, DELTA, LocalPose, PoseGrid, Reader, Table, invalid, validate_sequence};
+use super::{
+    AUTOPLAY, DELTA, LocalPose, Parameters, PoseGrid, Reader, Table, invalid, validate_sequence,
+};
 
 const POST: i32 = 0x10;
 const HIDDEN: i32 = 0x400;
@@ -11,7 +13,7 @@ pub(super) fn starting_pose(
     reader: &Reader<'_>,
     bones: &Table,
     animations: &Table,
-    parameters: &Table,
+    parameters: &mut Parameters,
     layers: &[usize],
 ) -> io::Result<Vec<DAffine3>> {
     let defaults = vec![LocalPose::IDENTITY; bones.len];

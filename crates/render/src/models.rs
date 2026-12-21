@@ -147,9 +147,10 @@ impl Asset {
         &self,
         fs: &GameFs,
         sequence: &str,
+        poses: &BTreeMap<String, f64>,
     ) -> Result<source_formats::model::RigidAnimation, String> {
         let [mdl, vvd, _] = self.verified_source_files(fs)?;
-        source_formats::model::RigidAnimation::parse(&mdl.data, &vvd.data, sequence)
+        source_formats::model::RigidAnimation::parse(&mdl.data, &vvd.data, sequence, poses)
             .map_err(|error| format!("{}: {error}", self.path))
     }
 

@@ -95,6 +95,9 @@ impl ModelMotions {
         if !origin.is_finite() || !basis.is_finite() || !basis.is_normalized() {
             return Err("Model motion needs a finite rigid entity transform".into());
         }
+        if clip.timed_blend().is_some() {
+            return Err("Timed pose blends use per-cycle sampling".into());
+        }
         let bones = clip.bones();
         let mut motions = Self {
             duration: clip.duration() as f32,

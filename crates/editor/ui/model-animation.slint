@@ -1,14 +1,14 @@
 import { FieldRow, SectionHeader, SelectableRow } from "kit.slint";
 import { Theme } from "theme.slint";
-import { Button, LineEdit, ScrollView, Slider } from "widgets.slint";
+import { Button, ComboBox, LineEdit, ScrollView, Slider } from "widgets.slint";
 
 export component ModelAnimationWindow inherits Window {
     title: "Model animation - HammeRR";
     default-font-size: Theme.font;
     preferred-width: 622px;
-    preferred-height: 530px;
+    preferred-height: 604px;
     min-width: 464px;
-    min-height: 408px;
+    min-height: root.pose-parameters.length > 0 ? 516px : 408px;
     background: Theme.panel;
 
     in property <bool> active;
@@ -28,17 +28,30 @@ export component ModelAnimationWindow inherits Window {
     in-out property <float> cursor;
     in-out property <string> seek-text;
     in-out property <bool> time-dirty;
+    in property <[string]> pose-parameters;
+    in property <[string]> pose-keys;
+    in property <string> pose-range;
+    in property <bool> pose-overridden;
+    in-out property <int> pose-index;
+    in-out property <int> pose-key-index;
+    in-out property <string> pose-text;
+    in-out property <bool> pose-dirty;
 
     private property <bool> chosen: root.choice >= 0 && root.choice < root.sequences.length;
     private property <string> chosen-sequence: root.chosen ? root.sequences[root.choice] : "";
     private property <bool> preview-matches: root.previewed != "" && root.chosen-sequence == root.previewed;
     private property <bool> can-seek: root.editable && root.preview-matches && root.duration > 0;
+    private property <bool> can-pose: root.editable && root.preview-matches;
+    private property <bool> pose-changed: root.pose-overridden || root.pose-dirty;
 
     callback prepare();
     callback preview();
     callback play-pause();
     callback scrub(float);
     callback seek();
+    callback choose-parameter();
+    callback set-pose();
+    callback reset-pose();
     callback apply();
     callback discard();
     callback cancel-agent();
@@ -134,6 +147,68 @@ export component ModelAnimationWindow inherits Window {
                     color: Theme.text-muted;
                     horizontal-alignment: right;
                 }
+                if root.previewed != "" && root.pose-parameters.length > 0: VerticalLayout {
+                    spacing: Theme.space-sm;
+                    SectionHeader { text: "Pose parameters"; detail: root.pose-range; inset: false; collapsible: false; }
+                    FieldRow {
+                        inset: false;
+                        label: "Parameter";
+                        label-width: 125px;
+                        ComboBox {
+                            model: root.pose-parameters;
+                            current-index <=> root.pose-index;
+                            enabled: root.preview-matches && !root.pose-dirty;
+                            accessible-label: "Pose parameter and preview value";
+                            selected => { root.choose-parameter(); }
+                        }
+                        Button {
+                            width: 94px;
+                            text: "Reset pose";
+                            enabled: root.can-pose && root.pose-changed;
+                            clicked => { root.reset-pose(); }
+                        }
+                    }
+                    FieldRow {
+                        inset: false;
+                        label: "Value";
+                        label-width: 125px;
+                        LineEdit {
+                            text <=> root.pose-text;
+                            enabled: root.can-pose;
+                            accessible-label: "Pose parameter value";
+                            edited => { root.pose-key-index = 0; root.pose-dirty = true; }
+                            accepted => { if root.pose-dirty { root.set-pose(); } }
+                        }
+                        ComboBox {
+                            model: root.pose-keys;
+                            current-index <=> root.pose-key-index;
+                            enabled: root.can-pose && root.pose-keys.length > 1;
+                            accessible-label: "Exact pose key";
+                            selected(value) => {
+                                if self.current-index > 0 {
+                                    root.pose-text = value;
+                                    root.pose-dirty = true;
+                                }
+                            }
+                        }
+                        Button {
+                            width: 94px;
+                            text: "Set pose";
+                            enabled: root.can-pose && root.pose-dirty;
+                            clicked => { root.set-pose(); }
+                        }
+                    }
+                    Text {
+                        text: root.duration > 0 ? "Set pose pauses playback at 0 s. Choose a key or enter a value." : "Choose a key or enter a value between keys to preview the blend.";
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                    }
+                    if root.pose-changed && root.owned: Text {
+                        text: "Reset the pose first. Apply saves only Default Animation.";
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                    }
+                }
             }
             if root.status != "": Text { text: root.status; color: Theme.warning; wrap: word-wrap; }
             if root.message != "" && root.message != root.status: Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
@@ -150,7 +225,7 @@ export component ModelAnimationWindow inherits Window {
                 if root.active && root.owned: Button {
                     text: "Apply";
                     primary: true;
-                    enabled: root.editable && root.preview-matches && root.previewed != root.default-animation;
+                    enabled: root.editable && root.preview-matches && !root.pose-changed && root.previewed != root.default-animation;
                     clicked => { root.apply(); }
                 }
                 if root.active && !root.owned: Button { text: "Cancel agent preview"; clicked => { root.cancel-agent(); } }

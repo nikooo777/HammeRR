@@ -211,7 +211,14 @@ impl Session {
         }
         let original = visible_model(&evaluation.models, parent)?;
         let initial = if let Some(sequence) = parent_model_sequence(parent_entity)? {
-            Motion::prepare(&self.game, parent_entity, original, sequence)?.at(0.0)?
+            Motion::prepare(
+                &self.game,
+                parent_entity,
+                original,
+                sequence,
+                &Default::default(),
+            )?
+            .at(0.0)?
         } else {
             original.clone()
         };

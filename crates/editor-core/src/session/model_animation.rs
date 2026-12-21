@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use map_core::{Document, ObjectId};
@@ -15,12 +16,30 @@ use super::{Actor, Session};
 #[schemars(extend("type" = "object"))]
 pub enum Action {
     Prepare {},
-    Preview { token: String, sequence: String },
-    Play { token: String },
-    Pause { token: String },
-    Seek { token: String, seconds: f64 },
-    Apply { token: String },
-    Cancel { token: String },
+    Preview {
+        token: String,
+        sequence: String,
+    },
+    Pose {
+        token: String,
+        values: BTreeMap<String, f64>,
+    },
+    Play {
+        token: String,
+    },
+    Pause {
+        token: String,
+    },
+    Seek {
+        token: String,
+        seconds: f64,
+    },
+    Apply {
+        token: String,
+    },
+    Cancel {
+        token: String,
+    },
 }
 
 #[derive(Default)]
@@ -51,6 +70,7 @@ struct Draft {
 struct Clip {
     name: String,
     motion: Motion,
+    pose_overrides: BTreeMap<String, f64>,
     pose: Instance,
     seconds: f64,
     started: Option<Instant>,
@@ -98,6 +118,34 @@ impl Draft {
             );
         }
         Ok(())
+    }
+
+    fn preview(
+        &self,
+        session: &Session,
+        name: String,
+        pose_overrides: BTreeMap<String, f64>,
+    ) -> Result<Clip, String> {
+        let entity = session
+            .document
+            .entity(self.entity)
+            .ok_or("Missing dynamic prop")?;
+        let motion = Motion::prepare(
+            &session.game,
+            entity,
+            &self.original,
+            &name,
+            &pose_overrides,
+        )?;
+        let pose = motion.at(0.)?;
+        Ok(Clip {
+            name,
+            motion,
+            pose_overrides,
+            pose,
+            seconds: 0.,
+            started: None,
+        })
     }
 
     fn clip_mut(&mut self) -> Result<&mut Clip, String> {
@@ -229,6 +277,16 @@ impl Session {
             return json!({"state":"idle"});
         };
         let clip = draft.clip.as_ref();
+        let pose_parameters: Vec<_> = clip
+            .into_iter()
+            .flat_map(|c| c.motion.pose_parameters())
+            .map(|p| {
+                json!({
+                    "name": p.name, "min": p.min, "max": p.max,
+                    "initial": p.initial, "value": p.value, "keys": p.keys,
+                })
+            })
+            .collect();
         let error = draft.check(self).err();
         let status = if error.is_some() {
             "stale"
@@ -244,7 +302,9 @@ impl Session {
             "entity":draft.entity, "model":draft.original.asset.path, "sequences":draft.sequences,
             "default_animation":draft.default_animation, "sequence":clip.map(|c| &c.name),
             "seconds":clip.map_or(0., |c| c.seconds), "duration":clip.map_or(0.,|c|c.motion.duration()),
-            "looping":clip.is_some_and(|c|c.motion.looping())
+            "looping":clip.is_some_and(|c|c.motion.looping()),
+            "pose_parameters":pose_parameters,
+            "pose_overrides":clip.map_or_else(|| json!({}), |c| json!(c.pose_overrides))
         })
     }
 
@@ -262,6 +322,7 @@ impl Session {
                 return Ok(self.model_animation());
             }
             Preview { token, .. }
+            | Pose { token, .. }
             | Seek { token, .. }
             | Play { token }
             | Pause { token }
@@ -293,16 +354,16 @@ impl Session {
                     .find(|s| s.eq_ignore_ascii_case(&sequence))
                     .ok_or("Choose a local model sequence")?
                     .clone();
-                let entity = self.document.entity(id).ok_or("Missing dynamic prop")?;
-                let motion = Motion::prepare(&self.game, entity, &draft.original, &name)?;
-                let pose = motion.at(0.)?;
-                self.model_animation.draft_mut()?.clip = Some(Clip {
-                    name,
-                    motion,
-                    pose,
-                    seconds: 0.,
-                    started: None,
-                });
+                let next = draft.preview(self, name, BTreeMap::new())?;
+                self.model_animation.draft_mut()?.clip = Some(next);
+            }
+            Pose { values, .. } => {
+                let clip = draft.clip.as_ref().ok_or("Preview a sequence first")?;
+                if clip.motion.pose_parameters().is_empty() {
+                    return Err("This sequence has no pose parameters".into());
+                }
+                let next = draft.preview(self, clip.name.clone(), values)?;
+                self.model_animation.draft_mut()?.clip = Some(next);
             }
             Apply { .. } => {
                 if self.compiling() || self.launching() || self.has_entity_edit_draft() {
@@ -315,6 +376,9 @@ impl Session {
                     .clip
                     .as_ref()
                     .ok_or("Preview a sequence to apply it")?;
+                if !clip.pose_overrides.is_empty() {
+                    return Err("Reset the preview pose before applying Default Animation. The map stores only the sequence name.".into());
+                }
                 if draft.default_animation.as_deref() == Some(clip.name.as_str()) {
                     return Err("This sequence is already the Default Animation".into());
                 }
@@ -329,7 +393,7 @@ impl Session {
             Play { .. } => {
                 let clip = self.model_animation.draft_mut()?.clip_mut()?;
                 if clip.motion.duration() == 0.0 {
-                    return Err("A single-frame pose cannot play. Apply the pose or choose another sequence".into());
+                    return Err("A single-frame pose cannot play. Choose a timed sequence".into());
                 }
                 if clip.started.is_some() {
                     return Err("Model animation is already playing".into());

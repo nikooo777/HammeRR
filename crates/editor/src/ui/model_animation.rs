@@ -40,6 +40,33 @@ impl Form {
             window.set_choice(index.map_or(-1, |index| index as i32));
             window.set_time_dirty(false);
         }
+        let poses_changed = changed_target
+            || changed_preview
+            || self.state["pose_parameters"] != state["pose_parameters"]
+            || self.state["pose_overrides"] != state["pose_overrides"];
+        if poses_changed {
+            let parameters = state["pose_parameters"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|parameter| {
+                    let name = parameter["name"].as_str().unwrap_or_default();
+                    let value = pose_number(&parameter["value"]);
+                    SharedString::from(format!("{name} · {value}"))
+                })
+                .collect::<Vec<_>>();
+            if changed_target
+                || changed_preview
+                || window.get_pose_index() as usize >= parameters.len()
+            {
+                window.set_pose_index(0);
+            }
+            window.set_pose_parameters(ModelRc::new(VecModel::from(parameters)));
+            window.set_pose_overridden(has_overrides(&state));
+        }
+        if poses_changed || (self.state["token"] != state["token"] && !window.get_pose_dirty()) {
+            show_parameter(window, &state);
+        }
 
         window.set_active(active);
         window.set_owned(owned);
@@ -91,6 +118,45 @@ impl Form {
     }
 }
 
+fn has_overrides(state: &Value) -> bool {
+    state["pose_overrides"]
+        .as_object()
+        .is_some_and(|values| !values.is_empty())
+}
+
+fn pose_number(value: &Value) -> String {
+    value
+        .as_f64()
+        .map_or_else(|| "—".into(), |number| (number as f32).to_string())
+}
+
+fn show_parameter(window: &ModelAnimationWindow, state: &Value) {
+    window.set_pose_dirty(false);
+    window.set_pose_key_index(0);
+    let Some(parameter) = state["pose_parameters"].get(window.get_pose_index() as usize) else {
+        return;
+    };
+    let mut keys = vec![SharedString::from("Choose key…")];
+    if let Some(values) = parameter["keys"].as_array() {
+        keys.extend(
+            values
+                .iter()
+                .map(|key| SharedString::from(pose_number(key))),
+        );
+    }
+    window.set_pose_keys(ModelRc::new(VecModel::from(keys)));
+    window.set_pose_text(pose_number(&parameter["value"]).into());
+    window.set_pose_range(
+        format!(
+            "{} to {} · Initial {}",
+            pose_number(&parameter["min"]),
+            pose_number(&parameter["max"]),
+            pose_number(&parameter["initial"]),
+        )
+        .into(),
+    );
+}
+
 #[derive(Clone, Copy)]
 enum Command {
     Prepare,
@@ -98,6 +164,8 @@ enum Command {
     PlayPause,
     SeekText,
     Scrub(f32),
+    Pose,
+    ResetPose,
     Apply,
     Discard,
     CancelAgent,
@@ -122,7 +190,13 @@ impl Controller {
                 let result = run(&target, &form.borrow().state, &window, command);
                 match result {
                     Ok((state, hide)) => {
-                        if matches!(command, Command::Scrub(_) | Command::SeekText) {
+                        if matches!(
+                            command,
+                            Command::Preview | Command::Pose | Command::ResetPose
+                        ) {
+                            window.set_pose_dirty(false);
+                            window.set_time_dirty(false);
+                        } else if matches!(command, Command::Scrub(_) | Command::SeekText) {
                             window.set_time_dirty(false);
                         }
                         form.borrow_mut().update(&window, state);
@@ -145,6 +219,17 @@ impl Controller {
         window.on_preview(handler(Command::Preview));
         window.on_play_pause(handler(Command::PlayPause));
         window.on_seek(handler(Command::SeekText));
+        window.on_choose_parameter({
+            let (weak, form) = (window.as_weak(), form.clone());
+            move || {
+                if let Some(window) = weak.upgrade() {
+                    window.set_message("".into());
+                    show_parameter(&window, &form.borrow().state);
+                }
+            }
+        });
+        window.on_set_pose(handler(Command::Pose));
+        window.on_reset_pose(handler(Command::ResetPose));
         window.on_apply(handler(Command::Apply));
         window.on_discard(handler(Command::Discard));
         window.on_cancel_agent(handler(Command::CancelAgent));
@@ -248,6 +333,37 @@ fn seek_seconds(
     Ok(seconds)
 }
 
+fn pose_values(
+    window: &ModelAnimationWindow,
+    state: &Value,
+) -> Result<BTreeMap<String, f64>, String> {
+    let parameter = state["pose_parameters"]
+        .get(window.get_pose_index() as usize)
+        .ok_or("Choose a pose parameter")?;
+    let name = parameter["name"]
+        .as_str()
+        .ok_or("The selected pose parameter has no name")?;
+    let key = window.get_pose_key_index();
+    let value = if key > 0 {
+        parameter["keys"]
+            .get((key - 1) as usize)
+            .and_then(Value::as_f64)
+            .ok_or("Choose an available pose key")?
+    } else {
+        window
+            .get_pose_text()
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| format!("Enter a finite number for {name}"))?
+    };
+    let mut values: BTreeMap<String, f64> = serde_json::from_value(state["pose_overrides"].clone())
+        .map_err(|error| format!("Cannot read the current pose overrides. {error}"))?;
+    values.insert(name.into(), value);
+    Ok(values)
+}
+
 fn run(
     target: &DocumentContinuation,
     shown: &Value,
@@ -313,8 +429,20 @@ fn run(
                     seconds: seek_seconds(window, &current, command)?,
                 }
             }
+            Command::Pose | Command::ResetPose => {
+                require_chosen_preview(window, &current)?;
+                let values = if matches!(command, Command::ResetPose) {
+                    BTreeMap::new()
+                } else {
+                    pose_values(window, &current)?
+                };
+                Action::Pose { token, values }
+            }
             Command::Apply => {
                 require_chosen_preview(window, &current)?;
+                if window.get_pose_dirty() || has_overrides(&current) {
+                    return Err("Reset pose before applying Default Animation".into());
+                }
                 Action::Apply { token }
             }
             Command::Discard | Command::CancelAgent => Action::Cancel { token },

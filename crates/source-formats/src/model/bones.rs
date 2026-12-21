@@ -39,7 +39,7 @@ pub(super) fn bone_name(reader: &Reader<'_>, base: usize) -> io::Result<String> 
     Ok(name)
 }
 
-fn unit_quaternion(reader: &Reader<'_>, offset: usize) -> io::Result<DQuat> {
+pub(super) fn unit_quaternion(reader: &Reader<'_>, offset: usize) -> io::Result<DQuat> {
     let q = DQuat::from_xyzw(
         f64::from(reader.float(offset)?),
         f64::from(reader.float(offset + 4)?),

@@ -65,7 +65,7 @@ impl Motion {
         {
             return Err("Enable the model at map start to preview its animation".into());
         }
-        if !instance.has_geometry() || instance.appearance.opacity() <= 0.0 {
+        if !instance.has_geometry() || !instance.appearance.can_be_visible() {
             return Err("Animation preview needs a visible model mesh".into());
         }
         instance.asset.materials()?;

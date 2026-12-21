@@ -173,7 +173,7 @@ fn oriented_quad(quad: &Quad, refract_amount: f32) -> [IconVertex; 6] {
         // Oriented particles use no screen offset. Refract reads this lane as its strength.
         offset: [refract_amount, 0.0],
         uv: QUAD_UVS[index],
-        opacity: quad.opacity,
+        factor: quad.opacity,
         color: [red, green, blue, 255],
     })
 }

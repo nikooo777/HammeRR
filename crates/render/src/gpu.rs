@@ -286,6 +286,8 @@ pub struct ViewOptions {
     pub lighting_quality: crate::lighting::Quality,
     pub lighting_exposure_ev: f32,
     pub material_animation_time: f32,
+    pub fx_entity_index: u16,
+    pub fx_updates: u8,
     pub particle_preview: crate::particle_preview::Scope,
     pub particle_time: f32,
     pub normal_maps: bool,
@@ -337,6 +339,8 @@ impl Default for ViewOptions {
             lighting_quality: crate::lighting::Quality::Detail,
             lighting_exposure_ev: 0.0,
             material_animation_time: 0.0,
+            fx_entity_index: 0,
+            fx_updates: 0,
             particle_preview: Default::default(),
             particle_time: 0.0,
             smoothing_group: 1,
@@ -404,6 +408,30 @@ pub struct SceneKey {
 }
 
 impl ViewOptions {
+    pub fn fx_sample(&self, id: u32) -> source_formats::render_color::FxSample {
+        source_formats::render_color::FxSample {
+            seconds: self.material_animation_time,
+            entity_index: if self.fx_entity_index == 0 {
+                id
+            } else {
+                u32::from(self.fx_entity_index)
+            },
+            updates: self.fx_updates,
+        }
+    }
+
+    pub fn model_blend(
+        &self,
+        id: u32,
+        appearance: source_formats::render_color::ModelAppearance,
+    ) -> u8 {
+        if self.surface == SurfaceView::Textured {
+            appearance.blend(self.fx_sample(id))
+        } else {
+            u8::MAX
+        }
+    }
+
     pub fn particle_surfaces(&self) -> bool {
         self.surface == SurfaceView::Textured
     }
@@ -531,14 +559,22 @@ fn sort_back_to_front<T>(draws: &mut [T], camera: &Camera, center: impl Fn(&T) -
     draws.sort_by(|a, b| depth(b).total_cmp(&depth(a)));
 }
 
-struct DetailFadeDraw {
+enum DrawOpacity {
+    Detail(
+        crate::compiled_details::DistanceFade,
+        crate::compiled_details::FadePlacement,
+    ),
+    Model(crate::scene::ModelBlend),
+}
+
+struct ModulatedDraw {
     draw: DrawBatch,
-    placement: crate::compiled_details::FadePlacement,
+    opacity: DrawOpacity,
     translucent: bool,
 }
 
 struct SurfaceBatches<'a> {
-    opaque_details: Vec<DrawBatch>,
+    opaque_modulated: Vec<DrawBatch>,
     translucent: std::borrow::Cow<'a, [DrawBatch]>,
 }
 
@@ -547,42 +583,49 @@ fn surface_batches<'a>(
     camera: &Camera,
     options: &ViewOptions,
 ) -> Result<SurfaceBatches<'a>, String> {
-    let Some((fade, draws)) = &scene.compiled_detail_fade else {
+    if scene.modulated.is_empty() {
         return Ok(SurfaceBatches {
-            opaque_details: Vec::new(),
+            opaque_modulated: Vec::new(),
             translucent: translucent_order(&scene.translucent, camera),
         });
-    };
-    let active = options.surface == SurfaceView::Textured
-        && camera.projection == crate::Projection::Perspective;
-    let allocation_error = "Compiled detail frame draw allocation failed";
-    let mut opaque_details = Vec::new();
+    }
+    let textured = options.surface == SurfaceView::Textured;
+    let allocation_error = "Frame draw allocation failed";
+    let mut opaque_modulated = Vec::new();
     let mut translucent = Vec::new();
     translucent
         .try_reserve_exact(scene.translucent.len())
         .map_err(|_| allocation_error)?;
     translucent.extend_from_slice(&scene.translucent);
     let forward = camera.forward();
-    for detail in draws {
-        let mut draw = detail.draw;
-        if active {
-            draw.opacity = fade.opacity(detail.placement, camera.position, forward);
-            draw.center = detail.placement.origin;
+    for item in &scene.modulated {
+        let mut draw = item.draw;
+        match item.opacity {
+            DrawOpacity::Detail(fade, placement)
+                if textured && camera.projection == crate::Projection::Perspective =>
+            {
+                draw.opacity = fade.opacity(placement, camera.position, forward);
+                draw.center = placement.origin;
+            }
+            DrawOpacity::Model(blend) => {
+                draw.opacity = options.model_blend(blend.entity, blend.appearance);
+            }
+            _ => {}
         }
         if draw.opacity == 0 {
             continue;
         }
-        let batches = if detail.translucent || draw.opacity != u8::MAX {
+        let batches = if item.translucent || draw.opacity != u8::MAX {
             &mut translucent
         } else {
-            &mut opaque_details
+            &mut opaque_modulated
         };
         batches.try_reserve(1).map_err(|_| allocation_error)?;
         batches.push(draw);
     }
     sort_back_to_front(&mut translucent, camera, |draw| draw.center);
     Ok(SurfaceBatches {
-        opaque_details,
+        opaque_modulated,
         translucent: std::borrow::Cow::Owned(translucent),
     })
 }
@@ -593,22 +636,29 @@ struct IconVertex {
     center: [f32; 3],
     offset: [f32; 2],
     uv: [f32; 2],
-    opacity: f32,
+    factor: f32,
     color: [u8; 4],
 }
 struct IconDraw {
     center: glam::Vec3,
     first_vertex: u32,
     binding: wgpu::BindGroup,
-    blend: crate::icons::Blend,
+    sprite: Option<crate::icons::SpriteAppearance>,
     views: [bool; 4],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImagePass {
+    Legacy,
+    HdrScene,
+    HdrOverlays,
 }
 
 /// Geometry uploaded by a [`Renderer`]; draw it with the same renderer.
 pub struct GpuScene {
     water: Option<(crate::scene::water::Pool, Result<WaterSurface, String>)>,
     globals_binding: wgpu::BindGroup,
-    compiled_detail_fade: Option<(crate::compiled_details::DistanceFade, Vec<DetailFadeDraw>)>,
+    modulated: Vec<ModulatedDraw>,
     compiled_detail_hdr: Option<std::sync::Arc<crate::compiled_details::HdrRadiance>>,
     compiled_detail_hdr_ordinals: Vec<u32>,
     _detail_radiance_reservation: Option<detail_radiance::Reservation>,
@@ -857,6 +907,8 @@ struct ScenePipelines {
     sky_pipeline: SurfacePipeline,
     translucent_particle_pipeline: wgpu::RenderPipeline,
     additive_particle_pipeline: wgpu::RenderPipeline,
+    translucent_sprite_pipeline: wgpu::RenderPipeline,
+    additive_sprite_pipeline: wgpu::RenderPipeline,
 }
 
 pub struct Renderer {
@@ -878,7 +930,6 @@ pub struct Renderer {
     icon_sampler: wgpu::Sampler,
     refract_normal_sampler: wgpu::Sampler,
     icon_pipeline: wgpu::RenderPipeline,
-    additive_icon_pipeline: wgpu::RenderPipeline,
     icon_bindings: std::collections::HashMap<u64, wgpu::BindGroup>,
     reference_image_bindings: std::collections::HashMap<String, wgpu::BindGroup>,
     line_pipeline: wgpu::RenderPipeline,
@@ -1331,6 +1382,22 @@ impl Renderer {
                 &particle_fog_constants,
                 format,
             );
+            let translucent_sprite_pipeline = icon_pipeline(
+                "Authored translucent Sprite guides",
+                wgpu::BlendState::ALPHA_BLENDING,
+                None,
+                "fs_sprite",
+                &[],
+                format,
+            );
+            let additive_sprite_pipeline = icon_pipeline(
+                "Authored additive Sprite guides",
+                ADDITIVE_BLEND,
+                None,
+                "fs_sprite",
+                &[],
+                format,
+            );
 
             ScenePipelines {
                 sky3d_pipeline,
@@ -1346,6 +1413,8 @@ impl Renderer {
                 sky_pipeline,
                 translucent_particle_pipeline,
                 additive_particle_pipeline,
+                translucent_sprite_pipeline,
+                additive_sprite_pipeline,
             }
         };
         let legacy_pipelines = scene_pipelines(COLOR_FORMAT);
@@ -1361,14 +1430,6 @@ impl Renderer {
             None => Ok(hdr_pipelines),
         };
 
-        let additive_icon_pipeline = icon_pipeline(
-            "Authored Additive Sprite guides",
-            ADDITIVE_BLEND,
-            None,
-            "fs_main",
-            &[],
-            COLOR_FORMAT,
-        );
         let icon_pipeline = icon_pipeline(
             "FGD editor icons",
             wgpu::BlendState::ALPHA_BLENDING,
@@ -1453,7 +1514,6 @@ impl Renderer {
             icon_sampler,
             refract_normal_sampler,
             icon_pipeline,
-            additive_icon_pipeline,
             icon_bindings: std::collections::HashMap::new(),
             reference_image_bindings: std::collections::HashMap::new(),
             line_pipeline,
@@ -1624,19 +1684,22 @@ impl Renderer {
 
         let (mut opaque, mut projected_overlays, mut translucent) =
             (Vec::new(), Vec::new(), Vec::new());
-        let mut detail_fade_draws = Vec::new();
-        if let Some(fade) = &mesh.compiled_detail_fade {
-            if fade
+        let mut modulated = Vec::new();
+        if let Some(fade) = &mesh.compiled_detail_fade
+            && fade
                 .first_batch
                 .checked_add(fade.placements.len())
                 .is_none_or(|end| end > mesh.batches.len())
-            {
-                return Err("Compiled detail fade placements exceed the draw range".into());
-            }
-            detail_fade_draws
-                .try_reserve_exact(fade.placements.len())
-                .map_err(|_| "Compiled detail GPU draw allocation failed")?;
+        {
+            return Err("Compiled detail fade placements exceed the draw range".into());
         }
+        let detail_count = mesh
+            .compiled_detail_fade
+            .as_ref()
+            .map_or(0, |fade| fade.placements.len());
+        modulated
+            .try_reserve_exact(detail_count + mesh.model_blends.len())
+            .map_err(|_| "Modulated GPU draw allocation failed")?;
         let wire_buffer = |label, lines: &[LineVertex], usage| {
             (!lines.is_empty()).then(|| {
                 (
@@ -1692,16 +1755,25 @@ impl Renderer {
             };
             let translucent_material =
                 info.is_some_and(|info| info.translucent) || batch.model_translucent;
-            let detail_placement = mesh.compiled_detail_fade.as_ref().and_then(|fade| {
-                let index = batch_index.checked_sub(fade.first_batch)?;
-                fade.placements.get(index).copied()
-            });
+            let opacity = mesh
+                .compiled_detail_fade
+                .as_ref()
+                .and_then(|fade| {
+                    let index = batch_index.checked_sub(fade.first_batch)?;
+                    Some(DrawOpacity::Detail(fade.fade, *fade.placements.get(index)?))
+                })
+                .or_else(|| {
+                    mesh.model_blends
+                        .get(&batch_index)
+                        .copied()
+                        .map(DrawOpacity::Model)
+                });
             if projected {
                 projected_overlays.push(draw);
-            } else if let Some(placement) = detail_placement {
-                detail_fade_draws.push(DetailFadeDraw {
+            } else if let Some(opacity) = opacity {
+                modulated.push(ModulatedDraw {
                     draw,
-                    placement,
+                    opacity,
                     translucent: translucent_material,
                 });
             } else if translucent_material {
@@ -1746,6 +1818,13 @@ impl Renderer {
                 self.icon_bindings.insert(id, binding);
             }
             let half = instance.world_size.map(|size| size * 0.5);
+            let factor = instance
+                .sprite
+                .and_then(|sprite| sprite.hdr_color_scale)
+                .unwrap_or(1.0);
+            let color = instance
+                .sprite
+                .map_or([255; 4], crate::icons::SpriteAppearance::modulation);
             let first_vertex = icon_vertices.len() as u32;
             for (offset, uv) in [
                 ([-half[0], half[1]], [0.0, 0.0]),
@@ -1759,15 +1838,15 @@ impl Renderer {
                     center: instance.center,
                     offset,
                     uv,
-                    opacity: 1.0,
-                    color: [255; 4],
+                    factor,
+                    color,
                 });
             }
             icon_draws.push(IconDraw {
                 center: instance.center.into(),
                 first_vertex,
                 binding: self.icon_bindings[&id].clone(),
-                blend: instance.blend,
+                sprite: instance.sprite,
                 views: [true; 4],
             });
         }
@@ -1826,7 +1905,7 @@ impl Renderer {
                     center: plane.corners[corner],
                     offset: [0.0; 2],
                     uv,
-                    opacity: plane.opacity,
+                    factor: plane.opacity,
                     color: [255; 4],
                 });
             }
@@ -1834,7 +1913,7 @@ impl Renderer {
                 center: plane.center.into(),
                 first_vertex,
                 binding: self.reference_image_bindings[identity].clone(),
-                blend: crate::icons::Blend::Alpha,
+                sprite: None,
                 views: plane.views,
             });
         }
@@ -1888,10 +1967,7 @@ impl Renderer {
         let scene = GpuScene {
             water,
             globals_binding,
-            compiled_detail_fade: mesh
-                .compiled_detail_fade
-                .as_ref()
-                .map(|fade| (fade.fade, detail_fade_draws)),
+            modulated,
             compiled_detail_hdr: mesh.compiled_detail_hdr.clone(),
             compiled_detail_hdr_ordinals,
             _detail_radiance_reservation: detail_radiance_reservation,
@@ -2738,6 +2814,11 @@ impl Renderer {
         } else {
             &self.legacy_pipelines
         };
+        let image_pass = if hdr {
+            ImagePass::HdrScene
+        } else {
+            ImagePass::Legacy
+        };
         let surface_batches = surface_batches(scene, camera, options)?;
         let deferred_start = if card_binding.is_some() {
             0
@@ -2823,8 +2904,11 @@ impl Renderer {
                 pipelines,
                 None,
             )?;
-            if !hdr && deferred.is_empty() {
-                self.draw_overlays(&mut pass, scene, camera, options, overlay.len(), grid_count);
+            if deferred.is_empty() {
+                self.draw_images(&mut pass, scene, camera, options, pipelines, image_pass);
+                if !hdr {
+                    self.draw_overlays(&mut pass, scene, options, overlay.len(), grid_count);
+                }
             }
         }
         if let Some(card) = &card {
@@ -2882,13 +2966,16 @@ impl Renderer {
                 frame.draw(&mut pass, vertices, draw);
             }
             self.draw_particles(&mut pass, ordinary, pipelines, card_binding)?;
-            if !hdr && deferred.is_empty() {
-                if first_refract.is_some() && grid_count > 0 {
+            if deferred.is_empty() {
+                if !hdr && first_refract.is_some() && grid_count > 0 {
                     pass.set_pipeline(&self.depth_grid_pipeline);
                     pass.set_vertex_buffer(0, self.overlay.slice(..));
                     pass.draw(0..grid_count as u32, 0..1);
                 }
-                self.draw_overlays(&mut pass, scene, camera, options, overlay.len(), grid_count);
+                self.draw_images(&mut pass, scene, camera, options, pipelines, image_pass);
+                if !hdr {
+                    self.draw_overlays(&mut pass, scene, options, overlay.len(), grid_count);
+                }
             }
         }
         if hdr && sky3d_error.is_none() {
@@ -2939,7 +3026,15 @@ impl Renderer {
                 None,
                 false,
             );
-            self.draw_overlays(&mut pass, scene, camera, options, overlay.len(), grid_count);
+            self.draw_images(
+                &mut pass,
+                scene,
+                camera,
+                options,
+                pipelines,
+                ImagePass::HdrOverlays,
+            );
+            self.draw_overlays(&mut pass, scene, options, overlay.len(), grid_count);
         }
         let submission = ctx.queue.submit([encoder.finish()]);
         let completion = if hdr {
@@ -3145,7 +3240,7 @@ impl Renderer {
             (&pipelines.opaque_pipeline, scene.opaque.as_slice()),
             (
                 &pipelines.opaque_pipeline,
-                surface_batches.opaque_details.as_slice(),
+                surface_batches.opaque_modulated.as_slice(),
             ),
             (&pipelines.translucent_pipeline, projected_overlays),
             (
@@ -3322,43 +3417,62 @@ impl Renderer {
         Ok(())
     }
 
-    fn draw_overlays<'pass>(
+    fn draw_images<'pass>(
         &'pass self,
         pass: &mut wgpu::RenderPass<'pass>,
         scene: &'pass GpuScene,
         camera: &Camera,
         options: &ViewOptions,
+        pipelines: &'pass ScenePipelines,
+        phase: ImagePass,
+    ) {
+        let Some(icons) = &scene.icons else {
+            return;
+        };
+        let view = match camera.projection {
+            crate::Projection::Top => 0,
+            crate::Projection::Front => 1,
+            crate::Projection::Side => 2,
+            crate::Projection::Perspective => 3,
+        };
+        let mut draws = Vec::new();
+        for draw in scene.icon_draws.iter().filter(|draw| draw.views[view]) {
+            let frame = draw
+                .sprite
+                .and_then(|sprite| sprite.frame(options, phase != ImagePass::Legacy));
+            if frame.is_some_and(|frame| frame.suppression_reason().is_some())
+                || phase == ImagePass::HdrScene && frame.is_none()
+                || phase == ImagePass::HdrOverlays && frame.is_some()
+            {
+                continue;
+            }
+            draws.push((draw, frame.map(|frame| frame.blend)));
+        }
+        sort_back_to_front(&mut draws, camera, |(draw, _)| draw.center);
+        pass.set_vertex_buffer(0, icons.slice(..));
+        let mut previous = None;
+        for (draw, blend) in draws {
+            if previous != Some(blend) {
+                pass.set_pipeline(match blend {
+                    None => &self.icon_pipeline,
+                    Some(crate::icons::Blend::Alpha) => &pipelines.translucent_sprite_pipeline,
+                    Some(crate::icons::Blend::Additive) => &pipelines.additive_sprite_pipeline,
+                });
+                previous = Some(blend);
+            }
+            pass.set_bind_group(1, &draw.binding, &[]);
+            pass.draw(draw.first_vertex..draw.first_vertex + 6, 0..1);
+        }
+    }
+
+    fn draw_overlays<'pass>(
+        &'pass self,
+        pass: &mut wgpu::RenderPass<'pass>,
+        scene: &'pass GpuScene,
+        options: &ViewOptions,
         overlay_count: usize,
         grid_count: usize,
     ) {
-        if let Some(icons) = &scene.icons {
-            pass.set_pipeline(&self.icon_pipeline);
-            pass.set_vertex_buffer(0, icons.slice(..));
-            let mut draws = scene.icon_draws.iter().collect::<Vec<_>>();
-            let depth = |draw: &&IconDraw| (draw.center - camera.position).dot(camera.forward());
-            draws.sort_by(|a, b| depth(b).total_cmp(&depth(a)));
-            let mut blend = crate::icons::Blend::Alpha;
-            let view = match camera.projection {
-                crate::Projection::Top => 0,
-                crate::Projection::Front => 1,
-                crate::Projection::Side => 2,
-                crate::Projection::Perspective => 3,
-            };
-            for draw in draws {
-                if !draw.views[view] {
-                    continue;
-                }
-                if draw.blend != blend {
-                    pass.set_pipeline(match draw.blend {
-                        crate::icons::Blend::Alpha => &self.icon_pipeline,
-                        crate::icons::Blend::Additive => &self.additive_icon_pipeline,
-                    });
-                    blend = draw.blend;
-                }
-                pass.set_bind_group(1, &draw.binding, &[]);
-                pass.draw(draw.first_vertex..draw.first_vertex + 6, 0..1);
-            }
-        }
         if options.surface == SurfaceView::Wireframe {
             if let Some(lines) = &scene.detail_billboard_lines {
                 pass.set_pipeline(&self.line_pipeline);

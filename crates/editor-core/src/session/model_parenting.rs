@@ -122,7 +122,7 @@ fn visible_model(models: &super::models::Models, id: u32) -> Result<&Instance, S
         .find(|instance| {
             instance.id == ObjectId::Entity(id)
                 && instance.has_geometry()
-                && instance.appearance.opacity() > 0.0
+                && instance.appearance.can_be_visible()
         })
         .ok_or_else(|| format!("entity:{id} needs a visible model mesh"))
 }

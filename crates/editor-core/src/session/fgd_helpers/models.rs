@@ -158,6 +158,10 @@ impl Session {
                     Some("outside_working_region")
                 } else if !self.view.authored_models {
                     Some("view_disabled")
+                } else if instance
+                    .is_some_and(|model| self.view.model_blend(id, model.appearance) == 0)
+                {
+                    Some("zero_model_blend")
                 } else {
                     None
                 };

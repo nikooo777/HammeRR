@@ -46,6 +46,10 @@ children. A sequence can mask individual bones. Masked bones keep their
 local reference pose before automatic layers apply. The primary sequence
 must use bone weights of 0 or 1.
 
+A pose grid samples its starting parameters. It can blend up to three
+poses in one cell. Use explicit pose keys and single-frame samples.
+The limit is 256 samples per grid.
+
 The list omits automatic layers. **Preview** includes supported aim layers
 at their initial server settings. For example, choose `activate` on
 `models/props_combine/bunker_gun01.mdl`. The muzzle follows the gun.
@@ -78,7 +82,23 @@ White tint preserves the original texture colors. Scale is uniform about the ent
 
 ![Model tint and static opacity on three crates](images/model-tint-opacity.png)
 
-**Normal** render mode ignores Opacity. Transparent meshes keep their selection bounds.
+**Normal** ignores **Opacity** without timed FX. **Texture · opacity**
+also uses the texture alpha. Other model modes keep the material shader.
+An additive mode alone does not make a model glow. **Do not render**
+hides the textured mesh. You can still select it.
+
+### Sample Render FX
+
+1. Select a dynamic model. Choose **Render FX**.
+2. In **Overlays → Surfaces**, set **Material time** in seconds for a
+   pulse, strobe or flicker. Press <kbd>Enter</kbd>.
+3. Set **FX index** to 0 for a separate phase per VMF entity. To see one
+   game phase, enter the runtime entity index from 1 to 2047.
+4. For a fade, set **Fade updates** from 0 to 255. Slow fades change
+   opacity by 1 per update. Fast fades change it by 4.
+
+**Model details…** shows the sampled blend. The VMF does not store the
+game index or the number of updates. These controls do not edit the map.
 
 ## Inspect attachments
 

@@ -226,7 +226,7 @@ fn vs_main(v: VertexIn, @builtin(instance_index) instance: u32) -> VertexOut {
     out.lightmap = lightmap;
     out.smoothing = v.smoothing;
     out.opacity = v.opacity;
-    // Faded detail draws pass their native alpha byte in the instance index.
+    // Faded detail and model draws pass their native alpha byte in the instance index.
     if instance != 0u {
         out.opacity *= f32(instance) / 255.0;
     }

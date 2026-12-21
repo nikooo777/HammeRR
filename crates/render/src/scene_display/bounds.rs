@@ -2,6 +2,7 @@ use crate::compiled_details::{
     BAKED_RADIANCE_RECEIVER, LIGHTING_RECEIVER_KIND_BITS, LIGHTING_RECEIVER_KIND_MASK,
 };
 use crate::compiled_faces::materials::{Kind, Material, MaterialLighting, NormalEncoding, Texture};
+use crate::icons::{Blend, SpriteAppearance};
 use crate::lighting::{Light, Preview};
 use crate::scene::{Batch, DETAIL_LAYER, ENVIRONMENT_LAYER, MODEL_PHONG_FRAME, Vertex};
 use crate::{Camera, MaterialLibrary, SceneMesh, ViewOptions};
@@ -9,6 +10,8 @@ use crate::{Camera, MaterialLibrary, SceneMesh, ViewOptions};
 use super::MAX_HDR_RADIANCE;
 
 const AUTHORED_RECEIVER: u32 = 1;
+// Adjacent finite binary16 values at the top of the scene range are 32 apart.
+const MAX_HALF_ROUNDING: f64 = 16.0;
 const BYTE_NORMALIZATION: f64 = 1.0 / 255.0;
 const FLOAT_UNCERTAINTY: f64 = 64.0 * f32::EPSILON as f64;
 const COMPOSITION_HEADROOM: f64 = 1.0 + FLOAT_UNCERTAINTY;
@@ -21,6 +24,7 @@ pub struct SourceRadianceBounds {
 #[derive(Debug)]
 struct Bounds {
     batches: Vec<BatchBounds>,
+    sprites: Vec<SpriteAppearance>,
     compiled_details: Result<(), String>,
     authored: Result<AuthoredBounds, String>,
     authored_active: bool,
@@ -85,9 +89,30 @@ impl SourceRadianceBounds {
         if !resolved.active {
             return Ok(());
         }
-        let radiance_limit = MAX_HDR_RADIANCE - additive_reserve;
-        let admit = |producer, bound| admit(producer, bound, radiance_limit);
         let bounds = self.source.as_ref().map_err(Clone::clone)?;
+        let mut sprite_reserve = 0.0_f64;
+        let mut sprite_max = 0.0_f64;
+        for sprite in &bounds.sprites {
+            if let Some(frame) = sprite.frame(options, true)
+                && frame.suppression_reason().is_none()
+                && let Some(scale) = frame.hdr_color_scale
+            {
+                let scale = f64::from(scale);
+                admit("Sprite HDRColorScale", [scale; 3], MAX_HDR_RADIANCE)?;
+                match frame.blend {
+                    Blend::Alpha => sprite_max = sprite_max.max(scale),
+                    Blend::Additive if scale > 0.0 => sprite_reserve += scale + MAX_HALF_ROUNDING,
+                    Blend::Additive => {}
+                }
+            }
+        }
+        admit(
+            "Authored Sprite guides and additive particles",
+            [sprite_max.max(additive_reserve) + sprite_reserve; 3],
+            MAX_HDR_RADIANCE,
+        )?;
+        let radiance_limit = MAX_HDR_RADIANCE - sprite_reserve - additive_reserve;
+        let admit = |producer, bound| admit(producer, bound, radiance_limit);
         bounds.compiled_details.as_ref().map_err(Clone::clone)?;
         let mut needs_authored = false;
         let mut phong_gain = 0.0_f64;
@@ -251,6 +276,12 @@ impl Bounds {
         }
         Ok(Self {
             batches,
+            sprites: mesh
+                .icons
+                .iter()
+                .take(crate::icons::MAX_INSTANCES)
+                .filter_map(|icon| icon.sprite)
+                .collect(),
             compiled_details: mesh.validate_compiled_detail_hdr(),
             authored: authored_bound(&mesh.lighting),
             authored_active: mesh.lighting.report.active,

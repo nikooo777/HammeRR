@@ -75,8 +75,8 @@ impl Admission {
 }
 
 pub(super) fn source_tangents(instance: &Instance) -> Result<&[[f32; 4]], String> {
-    if instance.appearance.mode != source_formats::render_color::NORMAL {
-        return Err("Model normal preview requires opaque Normal render mode".into());
+    if !instance.appearance.plain() {
+        return Err("Model normal preview requires Normal mode without FX".into());
     }
     let tangents = instance.tangents()?;
     if tangents.len() != instance.asset.model.vertices.len() {

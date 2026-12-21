@@ -15,8 +15,11 @@ impl Admission {
         Self {
             parts: 0,
             triangles: 0,
-            error: (instance.appearance.mode != source_formats::render_color::NORMAL).then(|| {
-                (None, "Model authored lighting requires opaque Normal render mode; Texture opacity keeps ordinary shading".into())
+            error: (!instance.appearance.plain()).then(|| {
+                (
+                    None,
+                    "Model authored lighting requires Normal mode without FX".into(),
+                )
             }),
         }
     }

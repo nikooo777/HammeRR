@@ -7,7 +7,7 @@ pub(in crate::mcp) struct Offscreen {
     pub(in crate::mcp) issues: render::scene::SceneIssues,
     pub(in crate::mcp) normal_maps: render::normal_maps::Report,
     pub(in crate::mcp) lighting: render::lighting::Report,
-    pub(in crate::mcp) sprite_guides: Value,
+    pub(in crate::mcp) sprite_guides: crate::session::fgd_helpers::SpriteGuides,
     pub(in crate::mcp) instance_contents: Value,
     pub(in crate::mcp) sky3d_preview: Value,
 }
@@ -21,7 +21,7 @@ impl Offscreen {
             issues: Default::default(),
             normal_maps: Default::default(),
             lighting: Default::default(),
-            sprite_guides: Value::Null,
+            sprite_guides: Default::default(),
             instance_contents: Value::Null,
             sky3d_preview: Value::Null,
         }
@@ -292,7 +292,7 @@ impl EditorServer {
                 *issues = mesh.issues.clone();
                 *normal_maps = mesh.normal_maps.clone();
                 *lighting = mesh.lighting.report.clone();
-                *sprite_guides = session.sprite_guide_preview_state(view);
+                *sprite_guides = session.sprite_guides(view);
                 *instance_contents = session.instance_contents_rendered_report();
                 *scene = Some((session.render_scene_key(view), uploaded));
             }
@@ -348,7 +348,7 @@ impl EditorServer {
             sky3d_preview: sky3d_preview.clone(),
             normal_maps: normal_maps.clone(),
             lighting: lighting.clone(),
-            sprite_guides: sprite_guides.clone(),
+            sprite_guides: sprite_guides.frame(view, display.active),
             png,
             issues: frame_issues,
         })

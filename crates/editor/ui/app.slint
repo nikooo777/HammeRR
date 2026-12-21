@@ -2515,6 +2515,8 @@ export component AppWindow inherits Window {
     in-out property <int> lighting-quality: 1;
     in-out property <string> lighting-exposure-ev: "0";
     in-out property <string> material-animation-time: "0";
+    in-out property <int> fx-entity-index: 0;
+    in-out property <int> fx-updates: 0;
     in-out property <int> particle-preview-scope: 0;
     in-out property <string> particle-time: "0";
     in-out property <float> particle-time-seconds: 0;
@@ -3827,7 +3829,7 @@ export component AppWindow inherits Window {
                                         OverlaySwitch { text: "Sprite resources"; checked <=> root.sprite-resources; toggled => { root.options-changed(); } }
                                         OverlaySwitch { text: "Entity helpers"; checked <=> root.entity-helpers; toggled => { root.options-changed(); } }
                                         OverlaySwitch { text: "Entity images"; checked <=> root.entity-images; toggled => { root.options-changed(); } }
-                                        OverlaySwitch { text: "Additive sprite guides"; enabled: root.sprite-resources; checked <=> root.additive-sprite-guides; toggled => { root.options-changed(); } }
+                                        OverlaySwitch { text: "Sprite appearance"; enabled: root.sprite-resources; checked <=> root.additive-sprite-guides; toggled => { root.options-changed(); } }
                                         OverlaySwitch { text: "Entity model guides"; checked <=> root.entity-model-guides; toggled => { root.options-changed(); } }
                                         OverlayNote { text: "Static editor resources · hidden guides keep picking and bounds"; }
                                         if root.helper-presentation-status != "": OverlayNote { text: root.helper-presentation-status; text-color: Theme.warning; }
@@ -3883,6 +3885,15 @@ export component AppWindow inherits Window {
                                                 accepted => { root.material-animation-time-changed(); }
                                             }
                                             Text { text: "s"; color: Theme.text-faint; vertical-alignment: center; }
+                                        }
+                                        if root.surface-view == 0: FieldRow {
+                                            label: "FX index";
+                                            SpinBox { minimum: 0; maximum: 2047; value <=> root.fx-entity-index; edited => { root.material-animation-time-changed(); } }
+                                        }
+                                        if root.surface-view == 0: OverlayNote { text: "0 uses each VMF ID. Other values set one phase for all entities."; }
+                                        if root.surface-view == 0: FieldRow {
+                                            label: "Fade updates";
+                                            SpinBox { minimum: 0; maximum: 255; value <=> root.fx-updates; edited => { root.material-animation-time-changed(); } }
                                         }
                                         if root.surface-view >= 3: OverlayNote { text: "Authored settings · baked lighting is pending"; }
                                         if root.material-effect-status != "": OverlayNote { text: root.material-effect-status; }

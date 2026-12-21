@@ -10,6 +10,8 @@ pub struct ViewUpdate<'a> {
     pub lighting_quality: Option<&'a str>,
     pub lighting_exposure_ev: Option<f64>,
     pub material_animation_time: Option<f64>,
+    pub fx_entity_index: Option<u16>,
+    pub fx_updates: Option<u8>,
     pub particle_preview: Option<&'a str>,
     pub particle_time: Option<f64>,
     pub scene_display: Option<&'a str>,
@@ -149,6 +151,12 @@ impl Session {
         }
         if let Some(value) = update.material_animation_time {
             view.material_animation_time = render::checked_material_animation_time(value)?;
+        }
+        if let Some(value) = update.fx_entity_index {
+            view.fx_entity_index = value;
+        }
+        if let Some(value) = update.fx_updates {
+            view.fx_updates = value;
         }
         if let Some(value) = update.particle_preview {
             view.particle_preview = render::particle_preview::Scope::parse(value)?;

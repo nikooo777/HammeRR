@@ -709,6 +709,18 @@ See [HDR scene display](fog.md#use-hdr-scene-display) for UI steps and limits.
 `material_animation_time` accepts 0–3600 seconds. It selects available frames
 without changing geometry or history. See [Materials](textures.md#preview-animated-base-textures).
 
+### Sample model and sprite appearance
+
+1. Set `rendermode`, `renderamt`, `rendercolor` and `renderfx` with
+   `set_entity_properties`. Use the choices in `get_entity_inspector`.
+2. In `set_view` or `render_view`, set `material_animation_time` for timed
+   FX and `fx_updates` (0–255) for fades. `fx_entity_index` defaults to 0
+   for VMF IDs. Set 1–2047 for one runtime phase.
+3. Read `inspect_entity_model.appearance` for the shared view.
+   For [sprites](sprite-guides.md), set `sprite_resources` and
+   `additive_sprite_guides` to true. Read `render_view.sprite_guides` for
+   the sampled blend, HDR scale and any suppression reason.
+
 ### Preview water reflections and refraction
 
 Render a supported pool above the water with `surface:"textured"`, a

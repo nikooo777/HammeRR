@@ -121,6 +121,52 @@ fn dynamic_model(entity: &Entity, class: Option<&Class>) -> bool {
             .is_some_and(|name| name.eq_ignore_ascii_case("prop_static"))
 }
 
+fn preview_choices(
+    field: &mut Field,
+    property: Option<&Property>,
+    options: impl IntoIterator<Item = (u8, &'static str)>,
+) {
+    field.kind = "choices".into();
+    field.control = Control::Choices;
+    field.advanced = false;
+    let stored = std::mem::take(&mut field.choices);
+    field.choices = options
+        .into_iter()
+        .map(|(value, label)| Choice {
+            value: value.to_string(),
+            label: label.into(),
+        })
+        .collect();
+    if let Some(property) = property {
+        field.choices.retain(|choice| {
+            choice.value == field.value || property.validate(&choice.value).is_ok()
+        });
+    }
+    for mut choice in stored {
+        if !field
+            .choices
+            .iter()
+            .any(|option| option.value == choice.value)
+        {
+            choice.label.push_str(" (no preview)");
+            field.choices.push(choice);
+        }
+    }
+    if !field
+        .choices
+        .iter()
+        .any(|choice| choice.value == field.value)
+    {
+        field.choices.insert(
+            0,
+            Choice {
+                value: field.value.clone(),
+                label: format!("{} (stored)", field.value),
+            },
+        );
+    }
+}
+
 pub(crate) fn unique_property<'a>(
     entity: &'a Entity,
     key: &str,
@@ -199,6 +245,11 @@ fn field(
     };
     let value = stored_value
         .map(str::to_owned)
+        .or_else(|| match lower.as_str() {
+            "renderfx" | "rendermode" if dynamic_model => Some("0".into()),
+            "renderamt" if dynamic_model => Some("255".into()),
+            _ => None,
+        })
         .or_else(|| emission_policy.then(|| "0".into()))
         .or_else(|| water_current.then(|| WATER_CURRENT_DEFAULT.into()))
         .or_else(|| water_damping.then(|| compiler::DEFAULT_WATER_DAMPING.to_string()))
@@ -490,43 +541,25 @@ fn field(
     }
     if dynamic_model && lower == "rendermode" {
         result.label = "Render mode".into();
-        result.description = "Textured model preview supports Normal (0) and Texture (2). Normal ignores Opacity; Texture alpha-blends the model with depth testing and no depth writes. Other stored modes and render FX remain unsupported and retain a helper; no native game-parity claim.".into();
-        result.kind = "choices".into();
-        result.control = Control::Choices;
-        result.advanced = false;
-        result.choices = [("0", "Normal"), ("2", "Texture · opacity")]
-            .map(|(value, label)| Choice {
-                value: value.into(),
-                label: label.into(),
-            })
-            .into();
-        if !result
-            .choices
-            .iter()
-            .any(|choice| choice.value == result.value)
-        {
-            result.choices.insert(
-                0,
-                Choice {
-                    label: if result.value.parse::<u8>().is_ok_and(|mode| {
-                        matches!(
-                            mode,
-                            source_formats::render_color::NORMAL
-                                | source_formats::render_color::TEXTURE
-                        )
-                    }) {
-                        format!("{} (stored mode)", result.value)
-                    } else {
-                        format!("{} (unsupported stored mode)", result.value)
-                    },
-                    value: result.value.clone(),
-                },
-            );
-        }
+        result.description = "Textured models use the material shader. The mode controls visibility and opacity. Additive modes do not change the model material.".into();
+        preview_choices(
+            &mut result,
+            property,
+            source_formats::render_color::MODEL_MODES.map(|(id, _, label)| (id, label)),
+        );
+    }
+    if (dynamic_model || crate::sprite_resource::is_source(class)) && lower == "renderfx" {
+        result.label = "Render FX".into();
+        result.description = "Use Material time and FX index for pulses, strobes and flicker. Use Fade updates for fades. Sprite FX control visibility.".into();
+        preview_choices(
+            &mut result,
+            property,
+            source_formats::render_color::RenderFx::CHOICES.map(|(fx, label)| (fx as u8, label)),
+        );
     }
     if dynamic_model && lower == "renderamt" {
         result.label = "Opacity".into();
-        result.description = "Texture render mode multiplies material alpha by this integer divided by 255: 0 is invisible, 255 keeps the material alpha. Normal render mode ignores this value. Bounds, picking and selection outlines remain available at every opacity.".into();
+        result.description = "0 hides the model. 255 keeps the material opacity. Normal ignores this value without Render FX. Selection and picking stay available.".into();
         result.advanced = false;
         if result.value.parse::<u8>().is_ok() {
             result.kind = "integer".into();
@@ -602,13 +635,15 @@ pub fn inspect(entity: &Entity, class: Option<&Class>) -> Inspector {
             }
         }
     }
-    if dynamic_model(entity, class)
-        && render::models::scale_editable(entity)
-        && !names
-            .iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case("modelscale"))
-    {
-        names.push(("modelscale".into(), None));
+    if dynamic_model(entity, class) {
+        for key in ["rendermode", "renderamt", "renderfx"]
+            .into_iter()
+            .chain(render::models::scale_editable(entity).then_some("modelscale"))
+        {
+            if !names.iter().any(|(name, _)| name.eq_ignore_ascii_case(key)) {
+                names.push((key.into(), None));
+            }
+        }
     }
     if entity
         .classname()

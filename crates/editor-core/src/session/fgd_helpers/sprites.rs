@@ -1,14 +1,22 @@
 use map_core::entity_helpers::{HelperValue, MAX_HELPER_EXTENT};
-use render::icons::Instance;
+use render::{
+    ViewOptions,
+    icons::{Blend, Instance, SpriteAppearance},
+    scene_display::MAX_HDR_RADIANCE,
+};
 use serde::Serialize;
-use source_formats::{fgd::Class, vmf::Entity};
+use source_formats::{
+    fgd::Class,
+    render_color::{self, RenderFx},
+    vmf::Entity,
+};
 use std::sync::Arc;
 
 use crate::sprite_resource::{self, MAX_REFERENCE_BYTES, preview};
 
 use super::{super::Session, classification::Facts};
 
-pub(super) const LIMITS: &str = "Sprite resource guide: one zero-argument sprite() on a generic point class with model(sprite). Authored model/scale precede individually labeled FGD defaults. Explicit .vmt or sprites/<basename>.spr only; no dotted filename stems. Full virtual Browse choices retain nested materials/ directories. Direct centered vp_parallel Sprite material and static single-frame LDR texture use the shared strict Entity images cache: 64 success/failure entries, 32 MiB encoded bytes, 64 KiB VMT, 4 MiB VTF, 512 pixels per axis, 256 visible image instances in entity-ID order. Positive finite explicit/FGD scale multiplies texture pixel dimensions; blank/absent/nonpositive/nonfinite scale is unavailable. Native scale, dimensions and vertices must stay finite, with relative corner extents within ±65536. Raw independent live-camera unlit RGBA alpha and no fog remain default. Optional Additive Sprite guides evaluate only explicitly authored Render Mode 5 for an LDR editor guide, constrained by unique authored or labeled FGD-default FX Color 255 255 255, FX Amount 255 and Render FX 0; other requested appearances retain labeled raw RGBA with diagnostics. Additive RGB uses SRC_ALPHA/ONE and preserves destination alpha as an editor policy, with existing scene-depth testing, no depth writes and stable center-depth order across mixed guides. The sRGB editor pipeline, guide depth ordering and no-fog behavior do not establish native Sprite pixel parity. Runtime color/amount/FX, HDRColorScale, glow visibility, animation, enable state and I/O remain unevaluated; HDRColorScale imposes no LDR constraint. Oriented sprites, nonzero angles/legacy angle, parents, loaded models, studio/model helpers, specialized lights, ropes and brushes are excluded. Ordinary FGD bounds, selection outlines, picks, placement, framing and working regions remain unchanged. Entity images disables admission and drawing; material reload clears successes and failures.";
+pub(super) const LIMITS: &str = "One sprite() on a generic point class with model(sprite). Explicit .vmt or sprites/<basename>.spr only, no dotted filename stems. Centered vp_parallel Sprite and single-frame LDR texture. Shared limits of 64 successes/failures, 32 MiB encoded data, 64 KiB VMT, 4 MiB VTF, 512 pixels per axis and 256 admitted images in entity-ID order. Positive finite Scale multiplies texture dimensions, with relative corners within ±65536. Raw unlit RGBA by default. With authored guides enabled, set Render Mode explicitly. Modes 1, 2 and 4 multiply sampled RGBA by FX Color (editor gamma 2.2) and FX Amount once. Mode 5 uses material white and sampled alpha, ignoring vertex RGBA. Render FX controls whether the sprite draws, independently of vertex brightness. Mode 10 hides the image. Other inputs use unique authored values before labeled FGD defaults. Unsupported appearance retains raw RGBA with a reason. HDRColorScale applies to RGB only in active HDR before shared exposure and tone mapping. Raw images stay in display space. Stable center-depth order within each pass, no depth writes or fog. No oriented or parented sprites, animation, glow visibility, enable state, I/O, runtime fades or native pixel parity. Sprite resources controls admission and drawing, independent of Entity images. Ordinary FGD bounds, picking and selection remain unchanged.";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Input {
@@ -20,7 +28,7 @@ pub struct Input {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct BlendPreview {
     pub requested: bool,
     pub appearance_supported: bool,
@@ -30,11 +38,17 @@ pub struct BlendPreview {
     pub rendercolor: Input,
     pub renderamt: Input,
     pub renderfx: Input,
+    pub hdrcolorscale: Input,
     pub evaluated_guide_mode: Option<u8>,
+    pub fx_blend: Option<u8>,
+    pub modulation_rgba: Option<[u8; 4]>,
+    pub effective_hdr_color_scale: Option<f32>,
     pub error: Option<String>,
     pub alpha_policy: &'static str,
     pub color_policy: &'static str,
     pub depth_policy: &'static str,
+    #[serde(skip)]
+    appearance: Option<SpriteAppearance>,
 }
 
 fn byte(input: &Input) -> Result<u8, String> {
@@ -74,32 +88,42 @@ impl BlendPreview {
             rendercolor: Input::resolve(class, entity, "rendercolor"),
             renderamt: Input::resolve(class, entity, "renderamt"),
             renderfx: Input::resolve(class, entity, "renderfx"),
+            hdrcolorscale: Input::resolve(class, entity, "HDRColorScale"),
             evaluated_guide_mode: None,
+            fx_blend: None,
+            modulation_rgba: None,
+            effective_hdr_color_scale: None,
             error: None,
-            alpha_policy: "preserve_destination_alpha_for_additive",
-            color_policy: "ldr_srgb_editor_image_no_fog_hdrcolorscale_unevaluated",
+            alpha_policy: "texture_alpha",
+            color_policy: "raw_display_space_no_fog",
             depth_policy: "tested_against_existing_scene_depth_no_depth_writes_sorted_guide_centers",
+            appearance: None,
         };
         if !requested {
             return report;
         }
-        let result = report.admit();
+        let result = report.admit(entity.id);
         report.appearance_supported = result.is_ok();
         report.error = result.err();
         report
     }
 
-    fn admit(&mut self) -> Result<(), String> {
+    fn admit(&mut self, entity: u32) -> Result<(), String> {
         let mode = byte(&self.rendermode)?;
         if self.rendermode.value_source != "authored" {
-            return Err("Additive guide requires explicitly authored Render Mode 5; an FGD default does not select it".into());
+            return Err("Set Render Mode explicitly to preview the sprite appearance".into());
         }
         self.evaluated_guide_mode = Some(mode);
-        if mode != 5 {
-            return Err(format!(
-                "Render Mode {mode} is outside the authored Additive guide; raw RGBA retained"
-            ));
-        }
+        let blend = match mode {
+            render_color::COLOR | render_color::TEXTURE | render_color::SOLID => Blend::Alpha,
+            render_color::ADDITIVE => Blend::Additive,
+            render_color::NONE => return Ok(()),
+            _ => {
+                return Err(format!(
+                    "Sprite Render Mode {mode} has no appearance preview"
+                ));
+            }
+        };
         if let Some(error) = &self.rendercolor.error {
             return Err(error.clone());
         }
@@ -111,22 +135,53 @@ impl BlendPreview {
         {
             return Err("rendercolor requires a color255 or string property".into());
         }
-        let color = self.rendercolor.raw.as_deref().and_then(|raw| {
-            raw.split_whitespace()
-                .map(str::parse::<u8>)
-                .collect::<Result<Vec<_>, _>>()
-                .ok()
+        let color = self
+            .rendercolor
+            .raw
+            .as_deref()
+            .filter(|raw| raw.split_whitespace().count() == 3)
+            .and_then(|raw| render_color::rgb(Some(raw)).ok())
+            .ok_or("FX Color requires three integer RGB channels from 0 to 255")?;
+        let hdr_color_scale = match self.hdr_scale() {
+            Ok(scale) => Some(scale),
+            Err(error) => {
+                self.hdrcolorscale.error = Some(error);
+                None
+            }
+        };
+        self.appearance = Some(SpriteAppearance {
+            entity,
+            blend,
+            color,
+            amount: byte(&self.renderamt)?,
+            fx: RenderFx::parse(byte(&self.renderfx)?)?,
+            hdr_color_scale,
         });
-        if color.as_deref() != Some(&[255, 255, 255]) {
-            return Err("Additive guide requires FX Color 255 255 255 from authored values or a labeled FGD default; raw RGBA retained".into());
-        }
-        if byte(&self.renderamt)? != 255 {
-            return Err("Additive guide requires FX Amount 255; raw RGBA retained".into());
-        }
-        if byte(&self.renderfx)? != 0 {
-            return Err("Additive guide requires Render FX 0; raw RGBA retained".into());
-        }
         Ok(())
+    }
+
+    fn hdr_scale(&self) -> Result<f32, String> {
+        let input = &self.hdrcolorscale;
+        if let Some(error) = &input.error {
+            return Err(error.clone());
+        }
+        if input
+            .property_type
+            .as_deref()
+            .is_some_and(|kind| !["string", "float", "integer"].contains(&kind))
+        {
+            return Err("HDRColorScale requires a scalar string, float or integer property".into());
+        }
+        let value = input
+            .raw
+            .as_deref()
+            .and_then(|raw| raw.trim().parse::<f64>().ok())
+            .filter(|value| (0.0..=MAX_HDR_RADIANCE).contains(value))
+            .filter(|value| *value == 0.0 || (*value as f32) > 0.0)
+            .ok_or_else(|| {
+                format!("HDRColorScale requires a finite value from 0 to {MAX_HDR_RADIANCE}")
+            })?;
+        Ok(value as f32)
     }
 }
 
@@ -153,7 +208,7 @@ impl Input {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Report {
     pub source_kind: &'static str,
     pub declaration_supported: bool,
@@ -173,6 +228,59 @@ pub struct Report {
     pub size_policy: &'static str,
     pub runtime_fields_evaluated: bool,
     pub unevaluated_runtime_fields: Vec<&'static str>,
+}
+
+impl Report {
+    pub(super) fn frame(mut self, view: &ViewOptions, hdr: bool) -> Self {
+        let preview = &mut self.blend_preview;
+        let Some(sprite) = preview.appearance else {
+            return self;
+        };
+        let Some(frame) = sprite.frame(view, hdr) else {
+            preview.appearance_supported = false;
+            preview.error.clone_from(&preview.hdrcolorscale.error);
+            return self;
+        };
+        if !self.displayed {
+            return self;
+        }
+        preview.applied = true;
+        preview.fx_blend = Some(frame.fx_blend);
+        preview.modulation_rgba = Some(frame.modulation);
+        preview.effective_hdr_color_scale = frame.hdr_color_scale;
+        self.runtime_fields_evaluated = true;
+        self.unevaluated_runtime_fields.retain(|key| match *key {
+            "renderamt" | "renderfx" => false,
+            "rendercolor" => frame.blend == Blend::Additive,
+            "HDRColorScale" => !hdr,
+            _ => true,
+        });
+        match frame.blend {
+            Blend::Alpha => {
+                preview.effective_policy = "authored_translucent";
+                preview.alpha_policy = "texture_alpha_times_fx_amount";
+                preview.color_policy = "texture_rgb_times_fx_color_gamma_2_2";
+                self.rendering_policy = "authored_sprite_src_alpha_one_minus_src_alpha_no_fog";
+            }
+            Blend::Additive => {
+                preview.effective_policy = "authored_additive";
+                preview.alpha_policy = "texture_alpha_preserve_destination_alpha";
+                preview.color_policy = "material_white_ignores_vertex_rgba";
+                self.rendering_policy = "authored_additive_rgb_src_alpha_one_editor_image_no_fog";
+            }
+        }
+        if let Some(reason) = frame.suppression_reason() {
+            self.state = "suppressed";
+            self.displayed = false;
+            self.suppression_reason = Some(reason);
+        }
+        if let Some(image) = &mut self.image {
+            image.rendering_policy = self.rendering_policy;
+            image.displayed = self.displayed;
+            image.suppression_reason = self.suppression_reason;
+        }
+        self
+    }
 }
 
 fn orientation(class: &Class, entity: &Entity) -> Result<(), String> {
@@ -267,7 +375,7 @@ pub(super) fn row(
                 report: image,
                 material: None,
             }),
-            blend: render::icons::Blend::Alpha,
+            sprite: None,
         });
     }
     (report, instance)
@@ -390,6 +498,15 @@ fn resolve(
         Some("invalid_origin")
     } else if !enabled {
         Some("view_disabled")
+    } else if report.blend_preview.evaluated_guide_mode == Some(render_color::NONE) {
+        report.blend_preview.applied = true;
+        report.blend_preview.effective_policy = "authored_no_render";
+        report.blend_preview.alpha_policy = "no_draw";
+        report.blend_preview.color_policy = "no_draw";
+        report.blend_preview.depth_policy = "no_draw";
+        report.rendering_policy = "authored_no_render";
+        report.runtime_fields_evaluated = true;
+        Some("render_mode_none")
     } else if displayed >= render::icons::MAX_INSTANCES {
         Some("scene_image_limit")
     } else {
@@ -455,15 +572,7 @@ fn resolve(
     }
     report.world_size = Some(size);
     report.displayed = true;
-    let blend = if report.blend_preview.appearance_supported {
-        report.blend_preview.applied = true;
-        report.blend_preview.effective_policy = "authored_additive";
-        report.rendering_policy = "authored_additive_rgb_src_alpha_one_editor_image_no_fog";
-        image.rendering_policy = report.rendering_policy;
-        render::icons::Blend::Additive
-    } else {
-        render::icons::Blend::Alpha
-    };
+    let sprite = report.blend_preview.appearance;
     image.world_size = size;
     image.displayed = true;
     report.image = Some(image);
@@ -473,7 +582,7 @@ fn resolve(
             center: center.to_array(),
             world_size: size,
             asset,
-            blend,
+            sprite,
         }),
     )
 }

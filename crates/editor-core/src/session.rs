@@ -2276,6 +2276,8 @@ impl Session {
         without_resource_changes.lighting_quality = previous.lighting_quality;
         without_resource_changes.lighting_exposure_ev = previous.lighting_exposure_ev;
         without_resource_changes.material_animation_time = previous.material_animation_time;
+        without_resource_changes.fx_entity_index = previous.fx_entity_index;
+        without_resource_changes.fx_updates = previous.fx_updates;
         without_resource_changes.particle_preview = previous.particle_preview;
         without_resource_changes.particle_time = previous.particle_time;
         without_resource_changes.scene_display = previous.scene_display;

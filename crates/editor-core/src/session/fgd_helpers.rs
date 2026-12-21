@@ -17,6 +17,9 @@ mod spheres;
 mod sprites;
 mod static_guides;
 
+#[cfg(feature = "mcp")]
+pub(crate) use icons::SpriteGuides;
+
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub status: String,
@@ -165,13 +168,15 @@ impl Session {
         };
         let base_displayed = if bounds_source == "brush" {
             true
-        } else if model.is_some() {
-            self.view.authored_models
+        } else if let Some(model) = model {
+            self.view.authored_models && self.view.model_blend(id, model.appearance) != 0
         } else {
             self.view.entity_helpers || !appearance.errors.is_empty()
         };
         if model.is_some() && !self.view.authored_models {
             status = "Authored model hidden; exact model bounds retained as a wire marker".into();
+        } else if model.is_some() && !base_displayed {
+            status = "Model blend is zero. Picking and selection bounds remain active.".into();
         } else if !base_displayed {
             status += ". Entity helpers hidden; selection outlines and picking bounds retained";
         }
@@ -245,26 +250,46 @@ impl Session {
             }
         }
         if let Some(sprite) = &sprite_resource {
+            let preview = &sprite.blend_preview;
+            let state = match sprite.suppression_reason {
+                Some("zero_fx_blend") => "hidden by Render FX or zero FX Amount",
+                Some("zero_vertex_alpha") => "hidden by zero FX Amount",
+                Some("render_mode_none") => "hidden by Render Mode 10",
+                Some(reason) => reason,
+                None if sprite.displayed => "displayed",
+                None => sprite.state,
+            };
             status += &format!(
-                ". Sprite resource guide: {}; {}; {}; runtime color/FX/HDR unevaluated, box bounds retained",
-                if sprite.displayed {
-                    "displayed"
-                } else {
-                    sprite.suppression_reason.unwrap_or(sprite.state)
-                },
+                ". Sprite resource guide {state}, {}, box bounds retained",
                 sprite.resolved_vmt.as_deref().unwrap_or("unresolved VMT"),
-                if sprite.blend_preview.applied {
-                    "authored Additive LDR editor image, SRC_ALPHA/ONE RGB"
-                } else {
-                    "raw independent live-camera unlit RGBA image"
-                }
             );
-            if sprite.blend_preview.requested {
+            if let Some(blend) = preview.fx_blend {
+                let policy = if preview.evaluated_guide_mode
+                    == Some(source_formats::render_color::ADDITIVE)
+                {
+                    "Additive uses material white and texture alpha. FX Color and vertex brightness are ignored"
+                } else {
+                    "Translucent uses FX Color and FX Amount"
+                };
+                status += &format!(". {policy}. Render FX blend {blend} (zero hides the sprite)");
+                if let Some(scale) = preview.effective_hdr_color_scale {
+                    status += &format!(". HDR RGB × {scale} before scene exposure");
+                } else {
+                    status += ". HDR color scale inactive";
+                }
+            } else if sprite.displayed {
+                status += ". Raw unlit RGBA image";
+            }
+            if preview.requested {
+                if let Some(error) = &preview.error {
+                    status += &format!(". Sprite appearance unavailable ({error})");
+                }
                 for input in [
-                    &sprite.blend_preview.rendermode,
-                    &sprite.blend_preview.rendercolor,
-                    &sprite.blend_preview.renderamt,
-                    &sprite.blend_preview.renderfx,
+                    &preview.rendermode,
+                    &preview.rendercolor,
+                    &preview.renderamt,
+                    &preview.renderfx,
+                    &preview.hdrcolorscale,
                 ] {
                     status += &format!(
                         ". {} {}={}",
@@ -272,9 +297,6 @@ impl Session {
                         input.property,
                         input.raw.as_deref().unwrap_or("missing")
                     );
-                }
-                if let Some(error) = &sprite.blend_preview.error {
-                    status += &format!(". Additive guide unavailable: {error}");
                 }
             }
             for input in [&sprite.model, &sprite.scale] {

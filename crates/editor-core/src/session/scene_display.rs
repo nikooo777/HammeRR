@@ -134,6 +134,9 @@ impl Session {
         view.scene_display.validate()?;
         self.model_animation.check_view(view)?;
         render::checked_material_animation_time(f64::from(view.material_animation_time))?;
+        if view.fx_entity_index > 2047 {
+            return Err("FX index must be 0 for VMF IDs or a runtime index from 1 to 2047".into());
+        }
         render::particle_preview::checked_time(f64::from(view.particle_time))?;
         for value in [view.lighting_exposure_ev, view.sky_exposure_ev] {
             if !value.is_finite() || !(-8.0..=8.0).contains(&value) {

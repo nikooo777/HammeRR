@@ -348,10 +348,12 @@ fn refresh(window: &ModelWindow, session: &Session, target: Option<(u32, u64)>) 
             if let Some(scale) = report["model_scale"]["effective"].as_f64() {
                 skin_info.push_str(&format!("\nModel scale {scale} · about entity origin"));
             }
-            if report["appearance"]["state"] == "texture" {
+            if report["opacity_preview"] == true
+                && let Some(label) = report["appearance"]["mode_label"].as_str()
+            {
                 skin_info.push_str(&format!(
-                    "\nTexture · Opacity {}/255 · source texture alpha",
-                    report["appearance"]["render_amount"]
+                    "\n{label} · Preview blend {}/255",
+                    report["appearance"]["fx_blend"]
                 ));
             }
             window.set_skin_info(skin_info.into());

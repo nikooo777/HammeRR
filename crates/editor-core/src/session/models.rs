@@ -61,25 +61,38 @@ fn bodygroups(model: &source_formats::model::Model, body: u32) -> Vec<Value> {
     }).collect()
 }
 
-fn appearance_report(entity: &source_formats::vmf::Entity) -> Value {
+fn appearance_report(entity: &source_formats::vmf::Entity, view: render::ViewOptions) -> Value {
     let appearance = render::models::appearance(entity);
+    let sample = view.fx_sample(entity.id);
+    let blend = appearance
+        .as_ref()
+        .ok()
+        .map(|appearance| appearance.blend(sample));
+    let mode = appearance.as_ref().ok().and_then(|appearance| {
+        source_formats::render_color::MODEL_MODES
+            .into_iter()
+            .find(|entry| entry.0 == appearance.mode)
+    });
     json!({
         "supported": appearance.is_ok(),
-        "state": match &appearance {
-            Ok(appearance) if appearance.mode == source_formats::render_color::TEXTURE => "texture",
-            Ok(_) => "normal",
-            Err(_) => "unsupported",
-        },
+        "state": mode.map_or("unsupported", |(_, name, _)| name),
+        "mode_label": mode.map(|(_, _, label)| label),
+        "render_fx": appearance.as_ref().ok().map(|appearance| appearance.fx as u8),
+        "fx_blend": blend,
+        "fx_entity_index": sample.entity_index,
+        "fx_index_source": if view.fx_entity_index == 0 { "vmf_id" } else { "override" },
+        "fx_updates": sample.updates,
+        "material_animation_time": sample.seconds,
         "render_mode": appearance.as_ref().ok().map(|appearance| appearance.mode),
         "render_amount": appearance.as_ref().ok().map(|appearance| appearance.amount),
-        "opacity": appearance.as_ref().ok().map(|appearance| appearance.opacity()),
+        "opacity": blend.map(|value| f32::from(value) / 255.0),
         "authored": {
             "rendermode": entity.properties.get("rendermode"),
             "renderamt": entity.properties.get("renderamt"),
             "renderfx": entity.properties.get("renderfx"),
         },
         "error": appearance.err(),
-        "limits": "Textured model preview only: Normal (0) ignores renderamt; Texture (2) multiplies material alpha by renderamt/255, depth-tests without depth writes and sorts material batches by camera depth. Render FX must be None (0). No runtime fading, material proxies, intersecting-transparency or native game-parity claim. rendercolor's fourth component is preserved and does not set opacity. Static-prop output requires Normal (0).",
+        "limits": "Textured preview. Normal without FX ignores renderamt. Texture also uses texture alpha. Other modes keep the material blend. FX sample the view time, phase and fade updates. No game I/O, distance fade or per-triangle sorting. Static props require Normal without FX.",
     })
 }
 
@@ -260,7 +273,7 @@ impl Session {
         let skin = render::models::skin(entity)?;
         let body = render::models::body(entity)?;
         let asset = self.inspect_model_body(path, skin, body)?;
-        let appearance = appearance_report(entity);
+        let appearance = appearance_report(entity, self.view);
         let mut scale = scale_report(entity);
         let models = self.model_instances(document);
         let instance = models
@@ -274,10 +287,15 @@ impl Session {
             .map(String::as_str)
             .or_else(|| asset["material_error"].as_str());
         let visible = self.working_object_visible(document, ObjectId::Entity(id));
-        scale["applied"] = json!(instance.is_some_and(Instance::has_geometry));
+        let mesh = instance.is_some_and(Instance::has_geometry);
+        let displayed = self.view.authored_models
+            && visible
+            && mesh
+            && instance.is_some_and(|model| self.view.model_blend(id, model.appearance) != 0);
+        scale["applied"] = json!(mesh);
         scale["instance_error"] = json!(error);
         Ok(
-            json!({"entity":format!("entity:{id}"),"asset":asset,"displayed":self.view.authored_models && visible && instance.is_some_and(Instance::has_geometry),"wire_bounds":!self.view.authored_models && visible && instance.is_some_and(Instance::has_geometry),"authored_models":self.view.authored_models,"helper":visible && !entity.hidden && instance.is_none_or(|instance|!instance.has_geometry()),"editor_hidden":self.editor_object_hidden(ObjectId::Entity(id)),"error":error,"hidden":entity.hidden,"tint":instance.map(|instance|instance.tint),"opacity_preview":instance.is_some_and(|instance|instance.appearance.mode==source_formats::render_color::TEXTURE),"appearance":appearance,"model_scale":scale,"attachment_error":instance.and_then(|instance|instance.asset.model.attachment_error.as_deref()),"attachments":instance.map(|instance|instance.asset.model.attachments.iter().enumerate().map(|(index,attachment)|super::model_attachments::report(attachment,index+1,instance.attachment(index+1).unwrap())).collect::<Vec<_>>()).unwrap_or_default(),"world_bounds":instance.map(|instance|{let(a,b)=instance.bounds();[a.to_array(),b.to_array()]})}),
+            json!({"entity":format!("entity:{id}"),"asset":asset,"displayed":displayed,"wire_bounds":!self.view.authored_models && visible && mesh,"authored_models":self.view.authored_models,"helper":visible && !entity.hidden && instance.is_none_or(|instance|!instance.has_geometry()),"editor_hidden":self.editor_object_hidden(ObjectId::Entity(id)),"error":error,"hidden":entity.hidden,"tint":instance.map(|instance|instance.tint),"opacity_preview":instance.is_some_and(|instance|!instance.appearance.plain()),"appearance":appearance,"model_scale":scale,"attachment_error":instance.and_then(|instance|instance.asset.model.attachment_error.as_deref()),"attachments":instance.map(|instance|instance.asset.model.attachments.iter().enumerate().map(|(index,attachment)|super::model_attachments::report(attachment,index+1,instance.attachment(index+1).unwrap())).collect::<Vec<_>>()).unwrap_or_default(),"world_bounds":instance.map(|instance|{let(a,b)=instance.bounds();[a.to_array(),b.to_array()]})}),
         )
     }
 

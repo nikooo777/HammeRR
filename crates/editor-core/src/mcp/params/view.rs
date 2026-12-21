@@ -327,7 +327,7 @@ pub(in crate::mcp) fn view_state(view: ViewOptions) -> Value {
         render::SceneDisplay::Legacy => ("legacy", None),
         render::SceneDisplay::Hdr { exposure_ev } => ("hdr", Some(exposure_ev)),
     };
-    json!({"scene_display":scene_display,"scene_exposure_ev":scene_exposure_ev,"instance_contents": view.instance_contents,"lighting_preview":view.lighting_preview,"lighting_channel":view.lighting_channel.name(),"lighting_sky_ambient":view.lighting_sky_ambient,"lighting_quality":view.lighting_quality.name(),"lighting_exposure_ev":view.lighting_exposure_ev,"material_animation_time":view.material_animation_time,"particle_preview":view.particle_preview.name(),"particle_time":view.particle_time,"normal_maps":view.normal_maps,"surface_shading":view.surface_shading,"tool_textures":view.tool_textures,"sky_preview":view.sky_preview,"sky3d_preview":view.sky3d_preview,"sky_fog_initial_radial_context":view.sky_fog_initial_radial_context.name(),"sky_channel":view.sky_channel.name(),"sky_exposure_ev":view.sky_exposure_ev,"rope_preview":view.rope_preview,"selection_outlines":view.selection_outlines,"selection_tint":view.selection_tint,"entity_images":view.entity_images,"additive_sprite_guides":view.additive_sprite_guides,"entity_model_guides":view.entity_model_guides,"authored_models":view.authored_models,"sprite_resources":view.sprite_resources,"entity_helpers":view.entity_helpers,"selection_bounds":view.selection_bounds,"fog":fog_parameters(view),"leak_path":view.leak_path,"surface":view.surface.name(),"smoothing_group":view.smoothing_group})
+    json!({"scene_display":scene_display,"scene_exposure_ev":scene_exposure_ev,"instance_contents": view.instance_contents,"lighting_preview":view.lighting_preview,"lighting_channel":view.lighting_channel.name(),"lighting_sky_ambient":view.lighting_sky_ambient,"lighting_quality":view.lighting_quality.name(),"lighting_exposure_ev":view.lighting_exposure_ev,"material_animation_time":view.material_animation_time,"fx_entity_index":view.fx_entity_index,"fx_updates":view.fx_updates,"particle_preview":view.particle_preview.name(),"particle_time":view.particle_time,"normal_maps":view.normal_maps,"surface_shading":view.surface_shading,"tool_textures":view.tool_textures,"sky_preview":view.sky_preview,"sky3d_preview":view.sky3d_preview,"sky_fog_initial_radial_context":view.sky_fog_initial_radial_context.name(),"sky_channel":view.sky_channel.name(),"sky_exposure_ev":view.sky_exposure_ev,"rope_preview":view.rope_preview,"selection_outlines":view.selection_outlines,"selection_tint":view.selection_tint,"entity_images":view.entity_images,"additive_sprite_guides":view.additive_sprite_guides,"entity_model_guides":view.entity_model_guides,"authored_models":view.authored_models,"sprite_resources":view.sprite_resources,"entity_helpers":view.entity_helpers,"selection_bounds":view.selection_bounds,"fog":fog_parameters(view),"leak_path":view.leak_path,"surface":view.surface.name(),"smoothing_group":view.smoothing_group})
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -488,14 +488,18 @@ pub struct SetViewArgs {
     pub lighting_quality: Option<String>,
     /// Editor exposure -8..8 EV (default 0), followed by per-channel Reinhard; no native tone-map claim.
     pub lighting_exposure_ev: Option<f64>,
-    /// Material animation time in seconds from 0 to 3600. No automatic playback.
+    /// Material and render FX time in seconds from 0 to 3600. No automatic playback.
     pub material_animation_time: Option<f64>,
+    /// Phase for timed render FX. 0 uses each VMF ID. 1..2047 sets one runtime index for all.
+    pub fx_entity_index: Option<u16>,
+    /// Fade in/out updates since the authored amount, from 0 to 255.
+    pub fx_updates: Option<u8>,
     /// Particle preview scope: off, selected or all visible authored entities.
     pub particle_preview: Option<String>,
     /// Particle preview time in seconds, from 0 through 20.
     pub particle_time: Option<f64>,
 
-    /// Opt-in authored mode5 Sprite resource guides with SRC_ALPHA/ONE RGB; raw guides remain the default. Requires Entity images.
+    /// Preview authored Sprite guides in modes 1, 2, 4, 5 and 10. Requires sprite_resources.
     pub additive_sprite_guides: Option<bool>,
     /// Opt-in flat-brush and world/func_detail terrain normals under fixed editor light or Detail authored-light preview. Defaults off.
     pub normal_maps: Option<bool>,
@@ -511,7 +515,7 @@ pub struct SetViewArgs {
     pub entity_model_guides: Option<bool>,
     /// Display authored MDL meshes; false retains exact model bounds as wire markers. Picking and diagnostics stay unchanged.
     pub authored_models: Option<bool>,
-    /// Display supported static Sprite resource images independently of literal FGD icons. No runtime animation or FX simulation.
+    /// Display Sprite resources independently of literal FGD icons. Use additive_sprite_guides for authored appearance.
     pub sprite_resources: Option<bool>,
     /// Display ordinary point/light helpers and FGD sphere/line/projector/frustum guides. Selected outlines and error markers remain.
     pub entity_helpers: Option<bool>,
@@ -556,14 +560,18 @@ pub struct RenderArgs {
     pub lighting_quality: Option<String>,
     /// Editor exposure -8..8 EV (default 0), followed by per-channel Reinhard; no native tone-map claim.
     pub lighting_exposure_ev: Option<f64>,
-    /// Temporary Material animation time in seconds from 0 to 3600. Shared view time is unchanged.
+    /// Temporary Material and render FX time in seconds from 0 to 3600. Shared view time is unchanged.
     pub material_animation_time: Option<f64>,
+    /// Phase for timed render FX. 0 uses each VMF ID. 1..2047 sets one runtime index for all.
+    pub fx_entity_index: Option<u16>,
+    /// Fade in/out updates since the authored amount, from 0 to 255.
+    pub fx_updates: Option<u8>,
     /// Temporary particle preview scope: off, selected or all.
     pub particle_preview: Option<String>,
     /// Temporary particle time in seconds from 0 through 20.
     pub particle_time: Option<f64>,
 
-    /// Temporary authored Additive Sprite guide override; no shared settings or literal-icon changes.
+    /// Temporary authored Sprite guide override. Leaves literal icons unchanged.
     pub additive_sprite_guides: Option<bool>,
     /// Temporary flat-brush and world/func_detail terrain normal-map preview; never changes shared settings. Textured only; models excluded.
     pub normal_maps: Option<bool>,
@@ -579,7 +587,7 @@ pub struct RenderArgs {
     pub entity_model_guides: Option<bool>,
     /// Display authored MDL meshes; false retains exact model bounds as wire markers. Picking and diagnostics stay unchanged.
     pub authored_models: Option<bool>,
-    /// Display supported static Sprite resource images independently of literal FGD icons. No runtime animation or FX simulation.
+    /// Display Sprite resources independently of literal FGD icons. Use additive_sprite_guides for authored appearance.
     pub sprite_resources: Option<bool>,
     /// Display ordinary point/light helpers and FGD sphere/line/projector/frustum guides. Selected outlines and error markers remain.
     pub entity_helpers: Option<bool>,
@@ -718,6 +726,8 @@ macro_rules! view_update {
                     lighting_quality: self.lighting_quality.as_deref(),
                     lighting_exposure_ev: self.lighting_exposure_ev,
                     material_animation_time: self.material_animation_time,
+                    fx_entity_index: self.fx_entity_index,
+                    fx_updates: self.fx_updates,
                     particle_preview: self.particle_preview.as_deref(),
                     particle_time: self.particle_time,
                     additive_sprite_guides: self.additive_sprite_guides,

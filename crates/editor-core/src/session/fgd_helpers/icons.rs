@@ -12,6 +12,30 @@ struct Row {
     instance: Option<Instance>,
 }
 
+#[derive(Default)]
+pub(crate) struct SpriteGuides {
+    total: usize,
+    guides: Vec<(u32, super::sprites::Report)>,
+}
+
+impl SpriteGuides {
+    pub(crate) fn frame(&self, view: render::ViewOptions, hdr: bool) -> serde_json::Value {
+        let guides = self.guides.iter()
+            .map(|(id, report)| serde_json::json!({"id":id, "guide":report.clone().frame(&view, hdr)}))
+            .collect::<Vec<_>>();
+        serde_json::json!({
+            "requested": view.additive_sprite_guides,
+            "entity_images": view.entity_images,
+            "sprite_resources": view.sprite_resources,
+            "hdr_active": hdr,
+            "total": self.total,
+            "truncated": self.total > guides.len(),
+            "guides": guides,
+            "limits": super::sprites::LIMITS
+        })
+    }
+}
+
 impl Session {
     fn image_rows(
         &self,
@@ -178,7 +202,7 @@ impl Session {
                     center: entity.origin().unwrap().as_vec3().to_array(),
                     world_size: report.world_size,
                     asset,
-                    blend: render::icons::Blend::Alpha,
+                    sprite: None,
                 })
             } else {
                 None
@@ -206,9 +230,12 @@ impl Session {
         let document = self.render_document();
         let evaluation = self.working_evaluation(document);
         let view = self.view();
+        let hdr = view.scene_display.active(&self.camera(), view.surface);
         self.image_rows(document, &evaluation, Some(id), view, true)
             .remove(&id)
-            .map_or((None, None), |row| (row.icon, row.sprite))
+            .map_or((None, None), |row| {
+                (row.icon, row.sprite.map(|report| report.frame(&view, hdr)))
+            })
     }
     pub(in crate::session) fn fgd_icon_instances(
         &self,
@@ -264,19 +291,23 @@ impl Session {
     }
 
     pub fn sprite_guide_preview_state(&self, view: render::ViewOptions) -> serde_json::Value {
+        let hdr = view.scene_display.active(&self.camera(), view.surface);
+        self.sprite_guides(view).frame(view, hdr)
+    }
+
+    pub(crate) fn sprite_guides(&self, view: render::ViewOptions) -> SpriteGuides {
         let document = self.render_document();
         let evaluation = self.working_evaluation(document);
         let rows = self.image_rows(document, &evaluation, None, view, true);
-        let mut total = 0;
-        let mut reports = Vec::new();
+        let mut result = SpriteGuides::default();
         for (id, row) in rows {
             if let Some(report) = row.sprite {
-                total += 1;
-                if reports.len() < render::icons::MAX_INSTANCES {
-                    reports.push(serde_json::json!({"id":id,"guide":report}));
+                result.total += 1;
+                if result.guides.len() < render::icons::MAX_INSTANCES {
+                    result.guides.push((id, report));
                 }
             }
         }
-        serde_json::json!({"requested":view.additive_sprite_guides,"entity_images":view.entity_images,"sprite_resources":view.sprite_resources,"total":total,"truncated":total>reports.len(),"guides":reports,"limits":super::sprites::LIMITS})
+        result
     }
 }

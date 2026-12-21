@@ -123,6 +123,12 @@ pub struct SceneStats {
     pub missing_materials: usize,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ModelBlend {
+    pub entity: u32,
+    pub appearance: source_formats::render_color::ModelAppearance,
+}
+
 #[derive(Debug)]
 pub struct SceneMesh {
     pub(crate) water: Option<water::Captures>,
@@ -135,6 +141,7 @@ pub struct SceneMesh {
     pub detail_billboards: Vec<crate::compiled_details::Billboard>,
     pub detail_parts: Vec<crate::compiled_details::Part>,
     pub(crate) detail_model_wire_ranges: Vec<crate::compiled_details::ModelWireRange>,
+    pub(crate) model_blends: BTreeMap<usize, ModelBlend>,
     pub(crate) compiled_detail_fade: Option<crate::compiled_details::FadeDraws>,
     pub compiled_detail_hdr: Option<std::sync::Arc<crate::compiled_details::HdrRadiance>>,
     pub compiled_detail_hdr_ordinals: Vec<u32>,
@@ -406,7 +413,7 @@ struct Builder<'a> {
     vertices: Vec<Vertex>,
     /// Indices per material id, concatenated into batches at the end.
     indices: Vec<Vec<u32>>,
-    model_batches: Vec<(MaterialId, Vec<u32>)>,
+    model_batches: Vec<(MaterialId, ModelBlend, Vec<u32>)>,
     lines: Vec<LineVertex>,
     selection_outline_ranges: Vec<std::ops::Range<u32>>,
     wire_lines: Vec<LineVertex>,
@@ -1545,7 +1552,7 @@ impl Builder<'_> {
                 }),
                 lightmap: [0.0, 0.0, -1.0],
                 smoothing: 0,
-                opacity: instance.appearance.opacity(),
+                opacity: 1.0,
                 texture_flags: u32::from(
                     instance.appearance.mode == source_formats::render_color::TEXTURE,
                 ),
@@ -1659,9 +1666,7 @@ impl Builder<'_> {
                 }
                 match self.material_emission(material, true) {
                     Ok(0) => {}
-                    Ok(flags)
-                        if instance.appearance.mode == source_formats::render_color::NORMAL =>
-                    {
+                    Ok(flags) if instance.appearance.plain() => {
                         for &index in &part.indices {
                             self.vertices[first as usize + index as usize].texture_flags |=
                                 flags | MODEL_SURFACE;
@@ -1670,7 +1675,7 @@ impl Builder<'_> {
                     result => {
                         let message = result.err().unwrap_or_else(|| {
                             format!(
-                                "{}: Material emission requires opaque Normal model render mode",
+                                "{}: Material emission requires Normal model mode without FX",
                                 self.library.get(material).name
                             )
                         });
@@ -1701,10 +1706,18 @@ impl Builder<'_> {
                 );
             }
             let indices = part.indices.iter().map(|&index| first + index);
-            if material_override.is_none()
-                && instance.appearance.mode == source_formats::render_color::TEXTURE
-            {
-                self.model_batches.push((material, indices.collect()));
+            if material_override.is_none() && !instance.appearance.plain() {
+                let entity = match instance.id {
+                    ObjectId::Entity(id) | ObjectId::Solid(id) => id,
+                };
+                self.model_batches.push((
+                    material,
+                    ModelBlend {
+                        entity,
+                        appearance: instance.appearance,
+                    },
+                    indices.collect(),
+                ));
             } else {
                 self.indices[material].extend(indices);
             }
@@ -2537,19 +2550,21 @@ impl SceneMesh {
             });
             indices.extend(list);
         }
-        for (material, list) in builder.model_batches {
+        let mut model_blends = BTreeMap::new();
+        for (material, blend, list) in builder.model_batches {
             if list.is_empty() {
                 continue;
             }
             if builder.library.get(material).missing {
                 missing_materials.insert(material);
             }
+            model_blends.insert(batches.len(), blend);
             batches.push(Batch {
                 material,
                 first_index: indices.len() as u32,
                 index_count: list.len() as u32,
                 rope: false,
-                model_translucent: true,
+                model_translucent: blend.appearance.mode != source_formats::render_color::NORMAL,
             });
             indices.extend(list);
         }
@@ -2571,6 +2586,7 @@ impl SceneMesh {
             detail_billboards: Vec::new(),
             detail_parts: Vec::new(),
             detail_model_wire_ranges: Vec::new(),
+            model_blends,
             compiled_detail_fade: None,
             compiled_detail_hdr: None,
             compiled_detail_hdr_ordinals: Vec::new(),

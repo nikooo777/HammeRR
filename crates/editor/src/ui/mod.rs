@@ -74,6 +74,11 @@ struct Ui {
     seen_scene: render::SceneKey,
     seen_camera: u64,
     seen_view: u64,
+    seen_appearance: Option<(
+        source_formats::render_color::FxSample,
+        render::SurfaceView,
+        bool,
+    )>,
     seen_workspace_layout: u64,
     seen_selection_filters: u64,
     seen_favorites: u64,
@@ -232,6 +237,7 @@ impl Ui {
             seen_scene: render::ViewOptions::default().scene_key(0),
             seen_camera: 0,
             seen_view: 0,
+            seen_appearance: None,
             seen_workspace_layout: u64::MAX,
             seen_selection_filters: u64::MAX,
             seen_favorites: 0,
@@ -429,6 +435,8 @@ fn refresh_view_controls(app: &AppWindow, session: &Session) {
     );
     app.set_lighting_exposure_ev(session.view().lighting_exposure_ev.to_string().into());
     app.set_material_animation_time(session.view().material_animation_time.to_string().into());
+    app.set_fx_entity_index(i32::from(session.view().fx_entity_index));
+    app.set_fx_updates(i32::from(session.view().fx_updates));
     app.set_particle_preview_scope(match session.view().particle_preview {
         render::particle_preview::Scope::Off => 0,
         render::particle_preview::Scope::Selected => 1,
@@ -531,6 +539,8 @@ fn apply_material_animation_time(app: AppWindow, shared: &SharedSession) {
         .parse::<f64>()
         .map(|value| editor_core::session::ViewUpdate {
             material_animation_time: Some(value),
+            fx_entity_index: Some(app.get_fx_entity_index() as u16),
+            fx_updates: Some(app.get_fx_updates() as u8),
             ..Default::default()
         })
         .map_err(|_| "Material time requires a number of seconds".to_owned());
@@ -739,6 +749,32 @@ fn show_inspector_tool(
     }
 }
 
+fn refresh_entity_helper(app: &AppWindow, session: &Session) {
+    let helper_report =
+        single_selected_entity(session).and_then(|id| session.entity_helper_report(id).ok());
+    app.set_has_fgd_model_guide(
+        helper_report
+            .as_ref()
+            .and_then(|report| report.model_guide.as_ref())
+            .is_some_and(|guide| {
+                !matches!(
+                    guide.suppression_reason,
+                    Some(
+                        "brush_or_nonpoint"
+                            | "specialized_light"
+                            | "specialized_rope"
+                            | "specialized_helper"
+                    )
+                )
+            }),
+    );
+    app.set_entity_helper_status(
+        helper_report
+            .map_or_else(String::new, |report| report.status)
+            .into(),
+    );
+}
+
 fn refresh_panel(app: &AppWindow, session: &mut Session) {
     refresh_clip(app, session);
     refresh_view_controls(app, session);
@@ -810,29 +846,7 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
     app.set_inspector_target(target.into());
     app.set_entity_selected(properties.is_some());
     app.set_can_edit_instance_reference(session.editable_instance_reference().is_ok());
-    let helper_report =
-        single_selected_entity(session).and_then(|id| session.entity_helper_report(id).ok());
-    app.set_has_fgd_model_guide(
-        helper_report
-            .as_ref()
-            .and_then(|report| report.model_guide.as_ref())
-            .is_some_and(|guide| {
-                !matches!(
-                    guide.suppression_reason,
-                    Some(
-                        "brush_or_nonpoint"
-                            | "specialized_light"
-                            | "specialized_rope"
-                            | "specialized_helper"
-                    )
-                )
-            }),
-    );
-    app.set_entity_helper_status(
-        helper_report
-            .map_or_else(String::new, |report| report.status)
-            .into(),
-    );
+    refresh_entity_helper(app, session);
     app.set_can_cubemap_faces(session.selected_cubemap_helper().is_some());
     app.set_can_inspect_model(
         single_selected_entity(session)
@@ -3677,11 +3691,6 @@ fn create_document_window(
                         {
                             controller.refresh(&session);
                         }
-                        if let Some(controller) = &ui.model
-                            && controller.window.window().is_visible()
-                        {
-                            controller.refresh(&session);
-                        }
                         if let Some(controller) = &ui.model_browser
                             && controller.window.window().is_visible()
                         {
@@ -3998,8 +4007,24 @@ fn create_document_window(
                             controller.refresh(&session);
                         }
                     }
+                    let view = session.view();
+                    let appearance = (
+                        view.fx_sample(0),
+                        view.surface,
+                        view.scene_display.active(&session.camera(), view.surface),
+                    );
+                    let appearance_changed =
+                        ui.seen_appearance.replace(appearance) != Some(appearance);
+                    if (appearance_changed || ui.seen_scene != previous_scene)
+                        && let Some(controller) = &ui.model
+                        && controller.window.window().is_visible()
+                    {
+                        controller.refresh(&session);
+                    }
                     if panel_dirty {
                         refresh_panel(&app, &mut session);
+                    } else if appearance_changed {
+                        refresh_entity_helper(&app, &session);
                     }
                 }
 

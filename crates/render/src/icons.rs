@@ -7,6 +7,7 @@ use serde::Serialize;
 use source_formats::{
     gamefs::{AssetOrigin, GameFs, asset_relative},
     keyvalues,
+    render_color::RenderFx,
     vmt::{material_path, texture_path},
     vtf::Vtf,
 };
@@ -109,12 +110,66 @@ pub enum Blend {
     Additive,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct SpriteAppearance {
+    pub entity: u32,
+    pub blend: Blend,
+    pub color: [u8; 3],
+    pub amount: u8,
+    pub fx: RenderFx,
+    pub hdr_color_scale: Option<f32>,
+}
+
+#[derive(Clone, Copy)]
+pub struct SpriteFrame {
+    pub blend: Blend,
+    pub modulation: [u8; 4],
+    pub fx_blend: u8,
+    pub hdr_color_scale: Option<f32>,
+}
+
+impl SpriteAppearance {
+    pub fn modulation(self) -> [u8; 4] {
+        let [r, g, b] = self.color;
+        match self.blend {
+            Blend::Alpha => [r, g, b, self.amount],
+            Blend::Additive => [u8::MAX; 4],
+        }
+    }
+
+    pub fn frame(self, view: &crate::ViewOptions, hdr: bool) -> Option<SpriteFrame> {
+        let hdr_color_scale = if hdr {
+            Some(self.hdr_color_scale?)
+        } else {
+            None
+        };
+        Some(SpriteFrame {
+            blend: self.blend,
+            modulation: self.modulation(),
+            fx_blend: self.fx.blend(self.amount, view.fx_sample(self.entity)),
+            hdr_color_scale,
+        })
+    }
+}
+
+impl SpriteFrame {
+    pub fn suppression_reason(self) -> Option<&'static str> {
+        if self.fx_blend == 0 {
+            Some("zero_fx_blend")
+        } else if self.modulation[3] == 0 {
+            Some("zero_vertex_alpha")
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Instance {
     pub center: [f32; 3],
     pub world_size: [f32; 2],
     pub asset: Arc<Asset>,
-    pub blend: Blend,
+    pub sprite: Option<SpriteAppearance>,
 }
 #[derive(Debug, Default)]
 struct Cache {

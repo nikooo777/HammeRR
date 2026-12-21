@@ -61,13 +61,21 @@ fn bodygroups(model: &source_formats::model::Model, body: u32) -> Vec<Value> {
     }).collect()
 }
 
-fn appearance_report(entity: &source_formats::vmf::Entity, view: render::ViewOptions) -> Value {
+fn appearance_report(
+    entity: &source_formats::vmf::Entity,
+    view: render::ViewOptions,
+    camera: &render::Camera,
+) -> Value {
     let appearance = render::models::appearance(entity);
-    let sample = view.fx_sample(entity.id);
+    let sample = entity
+        .origin()
+        .filter(|origin| origin.is_finite() && origin.abs().max_element() <= 65536.0)
+        .map(|origin| view.fx_sample(entity.id, camera, origin.as_vec3()));
     let blend = appearance
         .as_ref()
         .ok()
-        .map(|appearance| appearance.blend(sample));
+        .zip(sample)
+        .map(|(appearance, sample)| appearance.blend(sample));
     let mode = appearance.as_ref().ok().and_then(|appearance| {
         source_formats::render_color::MODEL_MODES
             .into_iter()
@@ -80,10 +88,11 @@ fn appearance_report(entity: &source_formats::vmf::Entity, view: render::ViewOpt
         "render_fx": appearance.as_ref().ok().map(|appearance| appearance.fx as u8),
         "render_fx_label": appearance.as_ref().ok().and_then(|appearance| appearance.fx.label()),
         "fx_blend": blend,
-        "fx_entity_index": sample.entity_index,
+        "fx_entity_index": sample.map(|sample| sample.entity_index),
         "fx_index_source": if view.fx_entity_index == 0 { "vmf_id" } else { "override" },
-        "fx_updates": sample.updates,
-        "material_animation_time": sample.seconds,
+        "fx_updates": view.fx_updates,
+        "fx_jitter": view.fx_jitter,
+        "material_animation_time": view.material_animation_time,
         "render_mode": appearance.as_ref().ok().map(|appearance| appearance.mode),
         "render_amount": appearance.as_ref().ok().map(|appearance| appearance.amount),
         "opacity": blend.map(|value| f32::from(value) / 255.0),
@@ -93,7 +102,7 @@ fn appearance_report(entity: &source_formats::vmf::Entity, view: render::ViewOpt
             "renderfx": entity.properties.get("renderfx"),
         },
         "error": appearance.err(),
-        "limits": "Textured preview. Normal without timed FX ignores renderamt. Texture also uses texture alpha. Other modes keep the material blend. Timed FX sample the view time, phase and fade updates. No game I/O, distance fade or per-triangle sorting. Static props require Normal without FX.",
+        "limits": "Textured preview. Normal ignores renderamt with no FX, Constant glow, Explode or ordinary prop effects. Texture also uses texture alpha. Other modes keep the material blend. Timed FX sample the view time, phase and fade updates. Distort and Hologram use sampled jitter instead of renderamt. Hologram fades with forward camera depth. Shape effects leave picking and bounds unchanged. No game I/O, automatic distance fades or per-triangle sorting. Static props require Normal without FX.",
     })
 }
 
@@ -111,6 +120,34 @@ fn scale_report(entity: &source_formats::vmf::Entity) -> Value {
 }
 
 impl Session {
+    pub(super) fn model_display_blend(
+        &self,
+        id: u32,
+        instance: Option<&Instance>,
+    ) -> Result<Option<u8>, String> {
+        let Some(model) =
+            instance.filter(|model| self.view.authored_models && model.has_geometry())
+        else {
+            return Ok(None);
+        };
+        if self.view.surface == render::SurfaceView::Textured && self.view.fx_shape.active(model) {
+            let document = self.render_document();
+            let evaluation = self.working_evaluation(document);
+            let poses = self.posed_preview_models(document, self.view, &evaluation);
+            poses
+                .get(&model.id)
+                .unwrap_or(model)
+                .clone()
+                .apply_fx_shape(self.view.fx_shape)?;
+        }
+        Ok(Some(self.view.model_blend(
+            id,
+            model.appearance,
+            &self.camera(),
+            model.origin.as_vec3(),
+        )))
+    }
+
     pub(super) fn model_instances(&self, document: &Document) -> Models {
         self.model_instances_with_choice(document, self.model_choice_override(document))
     }
@@ -274,9 +311,10 @@ impl Session {
         let skin = render::models::skin(entity)?;
         let body = render::models::body(entity)?;
         let asset = self.inspect_model_body(path, skin, body)?;
-        let appearance = appearance_report(entity, self.view);
+        let appearance = appearance_report(entity, self.view, &self.camera());
         let mut scale = scale_report(entity);
-        let models = self.model_instances(document);
+        let evaluation = self.working_evaluation(document);
+        let models = &evaluation.models;
         let instance = models
             .instances
             .iter()
@@ -289,12 +327,11 @@ impl Session {
             .or_else(|| asset["material_error"].as_str());
         let visible = self.working_object_visible(document, ObjectId::Entity(id));
         let mesh = instance.is_some_and(Instance::has_geometry);
-        let displayed = self.view.authored_models
-            && visible
-            && mesh
-            && instance.is_some_and(|model| self.view.model_blend(id, model.appearance) != 0);
+        let blend = self.model_display_blend(id, instance);
+        let displayed = visible && matches!(blend, Ok(Some(1..)));
         scale["applied"] = json!(mesh);
         scale["instance_error"] = json!(error);
+        let error = blend.as_ref().err().map(String::as_str).or(error);
         Ok(
             json!({"entity":format!("entity:{id}"),"asset":asset,"displayed":displayed,"wire_bounds":!self.view.authored_models && visible && mesh,"authored_models":self.view.authored_models,"helper":visible && !entity.hidden && instance.is_none_or(|instance|!instance.has_geometry()),"editor_hidden":self.editor_object_hidden(ObjectId::Entity(id)),"error":error,"hidden":entity.hidden,"tint":instance.map(|instance|instance.tint),"opacity_preview":instance.is_some_and(|instance|!instance.appearance.plain()),"appearance":appearance,"model_scale":scale,"attachment_error":instance.and_then(|instance|instance.asset.model.attachment_error.as_deref()),"attachments":instance.map(|instance|instance.asset.model.attachments.iter().enumerate().map(|(index,attachment)|super::model_attachments::report(attachment,index+1,instance.attachment(index+1).unwrap())).collect::<Vec<_>>()).unwrap_or_default(),"world_bounds":instance.map(|instance|{let(a,b)=instance.bounds();[a.to_array(),b.to_array()]})}),
         )

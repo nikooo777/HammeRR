@@ -719,6 +719,13 @@ without changing geometry or history. See [Materials](textures.md#preview-animat
 2. In `set_view` or `render_view`, set `material_animation_time` for timed
    FX and `fx_updates` (0–255) for fades. `fx_entity_index` defaults to 0
    for VMF IDs. Set 1–2047 for one runtime phase.
+   Use `fx_jitter` (−32 to 31) for Distort and Hologram. Hologram uses
+   the render camera. For dynamic props, set
+   `fx_warp:{"kind":"stretch_z","value":1.25}` or
+   `fx_warp:{"kind":"shift_x","value":-5}`. Stretch X/Z by 1–1.484
+   or shift X/Y/Z by −10 to 10 units. Reset with
+   `fx_warp:{"kind":"none","value":0}`. For Explode, set `fx_age_ms`
+   (0–100). These samples stay fixed during playback.
 3. Read `inspect_entity_model.appearance` for the shared view.
    For [sprites](sprite-guides.md), set `sprite_resources` and
    `additive_sprite_guides` to true. Read `render_view.sprite_guides` for

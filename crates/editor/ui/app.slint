@@ -2518,6 +2518,12 @@ export component AppWindow inherits Window {
     in-out property <string> material-animation-time: "0";
     in-out property <int> fx-entity-index: 0;
     in-out property <int> fx-updates: 0;
+    in-out property <int> fx-jitter;
+    in-out property <int> fx-age-ms;
+    in property <[string]> fx-warps;
+    in-out property <int> fx-warp-index;
+    in property <string> fx-warp-label;
+    in-out property <string> fx-warp-value;
     in-out property <int> particle-preview-scope: 0;
     in-out property <string> particle-time: "0";
     in-out property <float> particle-time-seconds: 0;
@@ -2733,6 +2739,7 @@ export component AppWindow inherits Window {
     callback property-component-edited(key: string, index: int, value: string);
     callback options-changed();
     callback material-animation-time-changed();
+    callback fx-sample-changed(bool);
     callback material-playback-changed(bool);
     callback particle-preview-changed();
     callback property-edited(key: string, value: string);
@@ -3894,14 +3901,39 @@ export component AppWindow inherits Window {
                                                 clicked => { root.material-playback-changed(!root.material-playing); }
                                             }
                                         }
+                                        if root.surface-view == 0: SectionHeader { text: "MODEL AND SPRITE FX"; collapsible: false; }
                                         if root.surface-view == 0: FieldRow {
                                             label: "FX index";
-                                            SpinBox { minimum: 0; maximum: 2047; value <=> root.fx-entity-index; edited => { root.material-animation-time-changed(); } }
+                                            SpinBox { minimum: 0; maximum: 2047; value <=> root.fx-entity-index; edited => { root.fx-sample-changed(false); } }
                                         }
                                         if root.surface-view == 0: OverlayNote { text: "0 uses each VMF ID. Other values set one phase for all entities."; }
                                         if root.surface-view == 0: FieldRow {
                                             label: "Fade updates";
-                                            SpinBox { minimum: 0; maximum: 255; value <=> root.fx-updates; edited => { root.material-animation-time-changed(); } }
+                                            SpinBox { minimum: 0; maximum: 255; value <=> root.fx-updates; edited => { root.fx-sample-changed(false); } }
+                                        }
+                                        if root.surface-view == 0: FieldRow {
+                                            label: "FX jitter";
+                                            SpinBox { minimum: -32; maximum: 31; value <=> root.fx-jitter; edited => { root.fx-sample-changed(false); } }
+                                        }
+                                        if root.surface-view == 0: FieldRow {
+                                            label: "Model warp";
+                                            ComboBox { model: root.fx-warps; current-index <=> root.fx-warp-index; selected => { root.fx-sample-changed(true); } }
+                                        }
+                                        if root.surface-view == 0 && root.fx-warp-label != "": FieldRow {
+                                            label: root.fx-warp-label;
+                                            LineEdit {
+                                                text <=> root.fx-warp-value;
+                                                input-type: decimal;
+                                                accessible-label: root.fx-warp-label;
+                                                accepted => { root.fx-sample-changed(false); }
+                                            }
+                                            Button { width: 62px; text: "Set"; clicked => { root.fx-sample-changed(false); } }
+                                        }
+                                        if root.surface-view == 0: OverlayNote { text: "Distort and Hologram use one sample for all entities. Only skeletal props warp."; }
+                                        if root.surface-view == 0: FieldRow {
+                                            label: "Explode age";
+                                            SpinBox { minimum: 0; maximum: 100; value <=> root.fx-age-ms; edited => { root.fx-sample-changed(false); } }
+                                            Text { text: "ms"; color: Theme.text-faint; vertical-alignment: center; }
                                         }
                                         if root.surface-view >= 3: OverlayNote { text: "Authored settings · baked lighting is pending"; }
                                         if root.material-effect-status != "": OverlayNote { text: root.material-effect-status; }

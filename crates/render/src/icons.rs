@@ -182,7 +182,13 @@ impl SpriteAppearance {
         }
     }
 
-    pub fn frame(self, view: &crate::ViewOptions, hdr: bool) -> Option<SpriteFrame> {
+    pub fn frame(
+        self,
+        view: &crate::ViewOptions,
+        camera: &crate::Camera,
+        origin: glam::Vec3,
+        hdr: bool,
+    ) -> Option<SpriteFrame> {
         let hdr_color_scale = if hdr {
             Some(self.hdr_color_scale?)
         } else {
@@ -196,7 +202,9 @@ impl SpriteAppearance {
             finished,
             blend: self.blend,
             modulation: self.modulation(),
-            fx_blend: self.fx.blend(self.amount, view.fx_sample(self.entity)),
+            fx_blend: self
+                .fx
+                .blend(self.amount, view.fx_sample(self.entity, camera, origin)),
             hdr_color_scale,
         })
     }

@@ -114,6 +114,7 @@ fn resolve(
 pub struct Reference {
     pub skinning: Vec<DAffine3>,
     pub poses: Vec<DAffine3>,
+    pub(super) root: Option<(usize, DAffine3)>,
 }
 
 pub fn reference(reader: &Reader<'_>) -> io::Result<Reference> {
@@ -170,9 +171,18 @@ pub(super) fn reference_with_overrides(
         .zip(inverse_bind)
         .map(|(pose, bind)| *pose * bind)
         .collect();
+    let mut roots = hierarchy
+        .iter()
+        .enumerate()
+        .filter(|(_, bone)| bone.parent.is_none());
+    let root = match (roots.next(), roots.next()) {
+        (Some((index, _)), None) if rigid(&global[index]) => Some((index, global[index])),
+        _ => None,
+    };
     Ok(Reference {
         skinning,
         poses: global,
+        root,
     })
 }
 

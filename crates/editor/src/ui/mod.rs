@@ -6,6 +6,7 @@ use map_core::{
     query::{self, Ray},
 };
 use render::Projection;
+use render::models::FxWarp;
 use session::{Pointer, SelectMode, TransformTool};
 use slint::{ComponentHandle, Model as _, ModelRc, SharedString, VecModel, platform::Key};
 use source_formats::fgd::ClassKind;
@@ -74,11 +75,7 @@ struct Ui {
     seen_scene: render::SceneKey,
     seen_camera: u64,
     seen_view: u64,
-    seen_appearance: Option<(
-        source_formats::render_color::FxSample,
-        render::SurfaceView,
-        bool,
-    )>,
+    seen_appearance: Option<(u64, render::Camera, f32)>,
     seen_workspace_layout: u64,
     seen_selection_filters: u64,
     seen_favorites: u64,
@@ -438,6 +435,19 @@ fn refresh_view_controls(app: &AppWindow, session: &Session) {
     app.set_material_animation_time(session.view().material_animation_time.to_string().into());
     app.set_fx_entity_index(i32::from(session.view().fx_entity_index));
     app.set_fx_updates(i32::from(session.view().fx_updates));
+    let shape = session.view().fx_shape;
+    app.set_fx_jitter(i32::from(session.view().fx_jitter));
+    app.set_fx_age_ms(i32::from(shape.age_ms));
+    app.set_fx_warp_index(shape.warp as i32);
+    app.set_fx_warp_value(shape.value.to_string().into());
+    app.set_fx_warp_label(
+        match shape.warp {
+            FxWarp::None => "",
+            FxWarp::StretchX | FxWarp::StretchZ => "Factor",
+            FxWarp::ShiftX | FxWarp::ShiftY | FxWarp::ShiftZ => "Offset",
+        }
+        .into(),
+    );
     app.set_particle_preview_scope(match session.view().particle_preview {
         render::particle_preview::Scope::Off => 0,
         render::particle_preview::Scope::Selected => 1,
@@ -540,12 +550,34 @@ fn apply_material_animation_time(app: AppWindow, shared: &SharedSession, play: O
         .transpose()
         .map(|value| editor_core::session::ViewUpdate {
             material_animation_time: value,
-            fx_entity_index: Some(app.get_fx_entity_index() as u16),
-            fx_updates: Some(app.get_fx_updates() as u8),
             ..Default::default()
         })
         .map_err(|_| "Material time requires a number of seconds".to_owned());
     apply_preview_view_update(app, shared, update, play);
+}
+
+fn apply_fx_sample(app: AppWindow, shared: &SharedSession, new_warp: bool) {
+    let update = (|| {
+        let &(warp, _) = FxWarp::ALL
+            .get(app.get_fx_warp_index() as usize)
+            .ok_or("Select an FX warp")?;
+        let value = if new_warp {
+            *warp.range().end()
+        } else {
+            app.get_fx_warp_value()
+                .parse()
+                .map_err(|_| "FX warp requires a number")?
+        };
+        Ok(editor_core::session::ViewUpdate {
+            fx_entity_index: Some(app.get_fx_entity_index() as u16),
+            fx_updates: Some(app.get_fx_updates() as u8),
+            fx_jitter: Some(app.get_fx_jitter() as i8),
+            fx_warp: Some((warp.name(), value)),
+            fx_age_ms: Some(app.get_fx_age_ms() as u8),
+            ..Default::default()
+        })
+    })();
+    apply_preview_view_update(app, shared, update, None);
 }
 
 fn apply_particle_preview(app: AppWindow, shared: &SharedSession) {
@@ -2493,6 +2525,12 @@ fn create_document_window(
     root_callback!(app, ui, on_material_animation_time_changed, |app| {
         apply_material_animation_time(app.unwrap(), &session_of(&ui), None);
     });
+    app.set_fx_warps(ModelRc::new(VecModel::from(Vec::from(
+        FxWarp::ALL.map(|(_, label)| SharedString::from(label)),
+    ))));
+    root_callback!(app, ui, on_fx_sample_changed, |app; new_warp| {
+        apply_fx_sample(app.unwrap(), &session_of(&ui), new_warp);
+    });
     root_callback!(app, ui, on_material_playback_changed, |app; play| {
         apply_material_animation_time(app.unwrap(), &session_of(&ui), Some(play));
     });
@@ -4019,11 +4057,10 @@ fn create_document_window(
                             controller.refresh(&session);
                         }
                     }
-                    let view = session.view();
                     let appearance = (
-                        view.fx_sample(0),
-                        view.surface,
-                        view.scene_display.active(&session.camera(), view.surface),
+                        session.view_serial(),
+                        session.camera(),
+                        session.view().material_animation_time,
                     );
                     let appearance_changed = (!session.material_playing()
                         || now.duration_since(ui.last_log_refresh) >= Duration::from_millis(500))

@@ -46,7 +46,7 @@ impl Frame {
             if !matches!(sprite.blend, Blend::Glow { .. }) {
                 continue;
             }
-            let Some(frame) = sprite.frame(options, hdr) else {
+            let Some(frame) = sprite.frame(options, camera, draw.center, hdr) else {
                 continue;
             };
             if frame.suppression_reason().is_some() {

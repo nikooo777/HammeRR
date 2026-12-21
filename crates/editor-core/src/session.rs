@@ -2283,6 +2283,8 @@ impl Session {
         without_resource_changes.material_animation_time = previous.material_animation_time;
         without_resource_changes.fx_entity_index = previous.fx_entity_index;
         without_resource_changes.fx_updates = previous.fx_updates;
+        without_resource_changes.fx_jitter = previous.fx_jitter;
+        without_resource_changes.fx_shape = previous.fx_shape;
         without_resource_changes.particle_preview = previous.particle_preview;
         without_resource_changes.particle_time = previous.particle_time;
         without_resource_changes.scene_display = previous.scene_display;
@@ -3047,7 +3049,7 @@ impl Session {
         } else {
             let evaluation = self.working_evaluation(document);
             let models = &evaluation.models;
-            let posed = self.posed_models_for_pick(document, view, &evaluation);
+            let posed = self.posed_preview_models(document, view, &evaluation);
             let ids = models
                 .instances
                 .iter()
@@ -3294,7 +3296,7 @@ impl Session {
             view.selection_tint,
             view.normal_maps && textured,
             view.lighting_preview && textured,
-            textured,
+            textured.then_some(view.fx_shape),
             &references.models,
             !baked_surfaces,
             view.entity_helpers,

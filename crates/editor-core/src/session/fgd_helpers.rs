@@ -168,21 +168,26 @@ impl Session {
             "brush" => "Brush geometry".into(),
             _ => "Default editor helper box".into(),
         };
+        let blend = self.model_display_blend(id, model);
         let base_displayed = if bounds_source == "brush" {
             true
-        } else if let Some(model) = model {
-            self.view.authored_models && self.view.model_blend(id, model.appearance) != 0
+        } else if model.is_some() {
+            matches!(blend, Ok(Some(1..)))
         } else {
             self.view.entity_helpers || !appearance.errors.is_empty()
         };
         if model.is_some() && !self.view.authored_models {
             status = "Authored model hidden; exact model bounds retained as a wire marker".into();
+        } else if blend.is_err() {
+            status = "Model FX unavailable. Picking and selection bounds remain active".into();
         } else if model.is_some() && !base_displayed {
             status = "Model blend is zero. Picking and selection bounds remain active.".into();
         } else if !base_displayed {
             status += ". Entity helpers hidden; selection outlines and picking bounds retained";
         }
-        let authored_model_error = evaluation.models.issues.get(&id).cloned();
+        let authored_model_error = blend
+            .err()
+            .or_else(|| evaluation.models.issues.get(&id).cloned());
         if let Some(error) = &authored_model_error {
             status += &format!(". Authored model error: {error}");
         }

@@ -22,14 +22,14 @@ impl SpriteGuides {
     pub(crate) fn frame(
         &self,
         view: render::ViewOptions,
-        projection: render::Projection,
+        camera: &render::Camera,
         hdr: bool,
     ) -> serde_json::Value {
         let guides = self
             .guides
             .iter()
             .map(|(id, report)| {
-                let guide = report.clone().frame(&view, projection, hdr);
+                let guide = report.clone().frame(&view, camera, hdr);
                 serde_json::json!({"id": id, "guide": guide})
             })
             .collect::<Vec<_>>();
@@ -38,6 +38,7 @@ impl SpriteGuides {
             "entity_images": view.entity_images,
             "sprite_resources": view.sprite_resources,
             "hdr_active": hdr,
+            "fx_jitter": view.fx_jitter,
             "total": self.total,
             "truncated": self.total > guides.len(),
             "guides": guides,
@@ -245,9 +246,7 @@ impl Session {
         self.image_rows(document, &evaluation, Some(id), view, true)
             .remove(&id)
             .map_or((None, None), |row| {
-                let sprite = row
-                    .sprite
-                    .map(|report| report.frame(&view, camera.projection, hdr));
+                let sprite = row.sprite.map(|report| report.frame(&view, &camera, hdr));
                 (row.icon, sprite)
             })
     }
@@ -307,7 +306,7 @@ impl Session {
     pub fn sprite_guide_preview_state(&self, view: render::ViewOptions) -> serde_json::Value {
         let camera = self.camera();
         let hdr = view.scene_display.active(&camera, view.surface);
-        self.sprite_guides(view).frame(view, camera.projection, hdr)
+        self.sprite_guides(view).frame(view, &camera, hdr)
     }
 
     pub(crate) fn sprite_guides(&self, view: render::ViewOptions) -> SpriteGuides {

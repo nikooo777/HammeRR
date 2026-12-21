@@ -18,6 +18,8 @@ pub struct FxSample {
     pub seconds: f32,
     pub entity_index: u32,
     pub updates: u8,
+    pub jitter: i8,
+    pub view_depth: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +40,10 @@ pub enum RenderFx {
     FlickerSlow,
     FlickerFast,
     ConstantGlow,
-    GlowShell = 18,
+    Distort,
+    Hologram,
+    Explode,
+    GlowShell,
     ClampMinScale,
     EnvRain,
     EnvSnow,
@@ -67,6 +72,14 @@ impl RenderFx {
         (Self::PulseFastWider, "Fast full pulse"),
     ];
 
+    pub(crate) const EXPLODE_CHOICE: (Self, &'static str) = (Self::Explode, "Explode");
+
+    const PROP_SPRITE_FX: [(Self, &'static str); 3] = [
+        (Self::Distort, "Distort"),
+        (Self::Hologram, "Hologram"),
+        Self::EXPLODE_CHOICE,
+    ];
+
     const ORDINARY_PROP_FX: [(Self, &'static str); 6] = [
         (Self::GlowShell, "Glow shell · no model effect"),
         (Self::ClampMinScale, "Clamp scale · no model effect"),
@@ -76,27 +89,34 @@ impl RenderFx {
         (Self::FadeNear, "Fade near · no model effect"),
     ];
 
-    pub fn choices(dynamic_prop: bool) -> impl Iterator<Item = (Self, &'static str)> {
-        Self::CHOICES.into_iter().chain(
-            Self::ORDINARY_PROP_FX
-                .into_iter()
-                .filter(move |_| dynamic_prop),
-        )
+    pub fn choices(dynamic_prop: bool, sprite: bool) -> impl Iterator<Item = (Self, &'static str)> {
+        Self::CHOICES
+            .into_iter()
+            .chain(
+                Self::PROP_SPRITE_FX
+                    .into_iter()
+                    .filter(move |_| dynamic_prop || sprite),
+            )
+            .chain(
+                Self::ORDINARY_PROP_FX
+                    .into_iter()
+                    .filter(move |_| dynamic_prop),
+            )
     }
 
     pub fn label(self) -> Option<&'static str> {
-        Self::choices(true).find_map(|(fx, label)| (fx == self).then_some(label))
+        Self::choices(true, false).find_map(|(fx, label)| (fx == self).then_some(label))
     }
 
     pub fn parse(value: u8) -> Result<Self, String> {
-        Self::parse_for(value, false)
+        Self::parse_for(value, false, true)
     }
 
-    fn parse_for(value: u8, dynamic_prop: bool) -> Result<Self, String> {
+    fn parse_for(value: u8, dynamic_prop: bool, sprite: bool) -> Result<Self, String> {
         if dynamic_prop && value == RAGDOLL_FX {
             return Err("Render FX 23 requests a runtime ragdoll in CS:S. Model preview cannot simulate it.".into());
         }
-        Self::choices(dynamic_prop)
+        Self::choices(dynamic_prop, sprite)
             .find_map(|(fx, _)| (fx as u8 == value).then_some(fx))
             .ok_or_else(|| format!("Render FX {value} has no editor preview"))
     }
@@ -116,6 +136,7 @@ impl RenderFx {
         match self {
             Self::None
             | Self::ConstantGlow
+            | Self::Explode
             | Self::GlowShell
             | Self::ClampMinScale
             | Self::EnvRain
@@ -136,6 +157,22 @@ impl RenderFx {
             Self::StrobeFaster => gate(wave(36.0)),
             Self::FlickerSlow => flicker(2.0, 17.0),
             Self::FlickerFast => flicker(16.0, 23.0),
+            Self::Distort | Self::Hologram => {
+                let depth = if self == Self::Distort {
+                    1.0
+                } else {
+                    sample.view_depth
+                };
+                if depth <= 0.0 {
+                    return 0;
+                }
+                let base = if depth <= 100.0 {
+                    180
+                } else {
+                    ((1.0 - f64::from(depth - 100.0) * (1.0 / 400.0)) * 180.0) as i32
+                };
+                base.saturating_add(i32::from(sample.jitter)).clamp(0, 255) as u8
+            }
         }
     }
 }
@@ -165,10 +202,12 @@ pub struct ModelAppearance {
 impl ModelAppearance {
     pub fn plain(self) -> bool {
         self.mode == NORMAL
-            && (matches!(self.fx, RenderFx::None | RenderFx::ConstantGlow)
-                || RenderFx::ORDINARY_PROP_FX
-                    .iter()
-                    .any(|&(fx, _)| self.fx == fx))
+            && (matches!(
+                self.fx,
+                RenderFx::None | RenderFx::ConstantGlow | RenderFx::Explode
+            ) || RenderFx::ORDINARY_PROP_FX
+                .iter()
+                .any(|&(fx, _)| self.fx == fx))
     }
 
     pub fn blend(self, sample: FxSample) -> u8 {
@@ -194,6 +233,8 @@ impl ModelAppearance {
                         | RenderFx::PulseFastWider
                         | RenderFx::SolidSlow
                         | RenderFx::SolidFast
+                        | RenderFx::Distort
+                        | RenderFx::Hologram
                 ))
     }
 }
@@ -212,9 +253,11 @@ pub fn appearance(entity: &Entity) -> Result<ModelAppearance, String> {
 }
 
 pub fn is_dynamic_prop(entity: &Entity) -> bool {
-    entity
-        .classname()
-        .is_some_and(|class| ModelUse::prop(&class.to_ascii_lowercase()) == Some(ModelUse::Dynamic))
+    entity.classname().is_some_and(is_dynamic_prop_class)
+}
+
+pub(crate) fn is_dynamic_prop_class(name: &str) -> bool {
+    ModelUse::prop(&name.to_ascii_lowercase()) == Some(ModelUse::Dynamic)
 }
 
 fn is_static(entity: &Entity) -> bool {
@@ -259,6 +302,7 @@ fn parse_model_appearance(
             .map_or(Ok(0), str::parse::<u8>)
             .map_err(|_| "Model render FX must be an integer from 0 to 255")?,
         dynamic_prop,
+        false,
     )?;
     Ok(ModelAppearance { mode, amount, fx })
 }

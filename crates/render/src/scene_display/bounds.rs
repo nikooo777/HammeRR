@@ -24,7 +24,7 @@ pub struct SourceRadianceBounds {
 #[derive(Debug)]
 struct Bounds {
     batches: Vec<BatchBounds>,
-    sprites: Vec<SpriteAppearance>,
+    sprites: Vec<(SpriteAppearance, glam::Vec3)>,
     compiled_details: Result<(), String>,
     authored: Result<AuthoredBounds, String>,
     authored_active: bool,
@@ -92,8 +92,8 @@ impl SourceRadianceBounds {
         let bounds = self.source.as_ref().map_err(Clone::clone)?;
         let mut sprite_reserve = 0.0_f64;
         let mut sprite_max = 0.0_f64;
-        for sprite in &bounds.sprites {
-            if let Some(frame) = sprite.frame(options, true)
+        for &(sprite, origin) in &bounds.sprites {
+            if let Some(frame) = sprite.frame(options, camera, origin, true)
                 && frame.suppression_reason().is_none()
                 && let Some(scale) = frame.hdr_color_scale
             {
@@ -283,7 +283,7 @@ impl Bounds {
                 .icons
                 .iter()
                 .take(crate::icons::MAX_INSTANCES)
-                .filter_map(|icon| icon.sprite)
+                .filter_map(|icon| icon.sprite.map(|sprite| (sprite, icon.center.into())))
                 .collect(),
             compiled_details: mesh.validate_compiled_detail_hdr(),
             authored: authored_bound(&mesh.lighting),

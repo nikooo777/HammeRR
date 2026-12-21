@@ -114,13 +114,31 @@ hides the textured mesh. You can still select it.
 1. Select a dynamic model. Choose **Render FX**.
 2. In **Overlays → Surfaces**, set **Material time** in seconds for a
    pulse, strobe or flicker. Press <kbd>Enter</kbd> or click **Play**.
-3. Set **FX index** to 0 for a separate phase per VMF entity. To see one
-   game phase, enter the runtime entity index from 1 to 2047.
+3. Under **Model and sprite FX**, leave **FX index** at 0 for VMF IDs.
+   To see one game phase, set a runtime entity index from 1 to 2047.
 4. For a fade, set **Fade updates** from 0 to 255. Slow fades change
    opacity by 1 per update. Fast fades change it by 4.
 
 **Model details…** shows the sampled blend. The VMF does not store the
 game index or the number of updates. These controls do not edit the map.
+
+For `prop_dynamic` and `prop_dynamic_override`, use these controls in
+**Textured** view. HammeRR adds **Explode** to the stock CS:S choices
+for these two classes. The FGD file stays unchanged.
+
+- **Distort** uses a base blend of 180. **Hologram** fades that blend
+  with forward camera depth from 100 to 500 units. Both ignore **Opacity**.
+  Set **FX jitter** from −32 to 31 to add one sample to the blend.
+- Select **Model warp**. Set **Factor** from 1 to 1.484 for a stretch,
+  or **Offset** from −10 to 10 for a shift. Click **Set**.
+  Select **None** to remove the warp.
+- For **Explode**, set **Explode age** from 0 to 100 ms since the last
+  animation update. At 100 ms the mesh doubles along the root bone's Y axis.
+
+These samples stay fixed during playback. One sample applies to all
+matching props. Picking, bounds and attachment guides keep the unwarped
+pose. Models with a static-prop header do not warp. Deformation requires
+one rigid root. Scaled props need multiple bones and the reference pose.
 
 On CS:S dynamic props, FX 18–22 and 26 keep the usual model blend.
 FX 23 requests a runtime ragdoll. The editor cannot preview that change.

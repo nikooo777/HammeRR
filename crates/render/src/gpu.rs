@@ -289,6 +289,8 @@ pub struct ViewOptions {
     pub material_animation_time: f32,
     pub fx_entity_index: u16,
     pub fx_updates: u8,
+    pub fx_jitter: i8,
+    pub fx_shape: crate::models::FxShape,
     pub particle_preview: crate::particle_preview::Scope,
     pub particle_time: f32,
     pub normal_maps: bool,
@@ -342,6 +344,8 @@ impl Default for ViewOptions {
             material_animation_time: 0.0,
             fx_entity_index: 0,
             fx_updates: 0,
+            fx_jitter: 0,
+            fx_shape: Default::default(),
             particle_preview: Default::default(),
             particle_time: 0.0,
             smoothing_group: 1,
@@ -384,6 +388,7 @@ pub struct SceneKey {
     pub instance_contents_serial: u64,
     pub rope_preview_serial: u64,
     pub model_animation: (u64, u64),
+    fx_shape: (u8, u32, u8),
     pub particle_preview_serial: u64,
     pub particle_model_time: Option<u32>,
     selection_tint: bool,
@@ -409,7 +414,12 @@ pub struct SceneKey {
 }
 
 impl ViewOptions {
-    pub fn fx_sample(&self, id: u32) -> source_formats::render_color::FxSample {
+    pub fn fx_sample(
+        &self,
+        id: u32,
+        camera: &Camera,
+        origin: glam::Vec3,
+    ) -> source_formats::render_color::FxSample {
         source_formats::render_color::FxSample {
             seconds: self.material_animation_time,
             entity_index: if self.fx_entity_index == 0 {
@@ -418,6 +428,8 @@ impl ViewOptions {
                 u32::from(self.fx_entity_index)
             },
             updates: self.fx_updates,
+            jitter: self.fx_jitter,
+            view_depth: (origin - camera.position).dot(camera.forward()),
         }
     }
 
@@ -425,9 +437,11 @@ impl ViewOptions {
         &self,
         id: u32,
         appearance: source_formats::render_color::ModelAppearance,
+        camera: &Camera,
+        origin: glam::Vec3,
     ) -> u8 {
         if self.surface == SurfaceView::Textured {
-            appearance.blend(self.fx_sample(id))
+            appearance.blend(self.fx_sample(id, camera, origin))
         } else {
             u8::MAX
         }
@@ -494,6 +508,11 @@ impl ViewOptions {
             instance_contents_serial: 0,
             rope_preview_serial: 0,
             model_animation: (0, 0),
+            fx_shape: if self.surface == SurfaceView::Textured {
+                self.fx_shape.key()
+            } else {
+                Default::default()
+            },
             particle_preview_serial: 0,
             particle_model_time: None,
             particles: if self.particle_preview != crate::particle_preview::Scope::Off {
@@ -609,7 +628,8 @@ fn surface_batches<'a>(
                 draw.center = placement.origin;
             }
             DrawOpacity::Model(blend) => {
-                draw.opacity = options.model_blend(blend.entity, blend.appearance);
+                draw.opacity =
+                    options.model_blend(blend.entity, blend.appearance, camera, blend.origin);
             }
             _ => {}
         }
@@ -3503,7 +3523,9 @@ impl Renderer {
                     camera.projection == crate::Projection::Perspective
                         || !matches!(sprite.blend, crate::icons::Blend::Glow { .. })
                 })
-                .and_then(|sprite| sprite.frame(options, phase != ImagePass::Legacy));
+                .and_then(|sprite| {
+                    sprite.frame(options, camera, draw.center, phase != ImagePass::Legacy)
+                });
             if frame.is_some_and(|frame| frame.suppression_reason().is_some())
                 || phase == ImagePass::HdrScene && frame.is_none()
                 || phase == ImagePass::HdrOverlays && frame.is_some()

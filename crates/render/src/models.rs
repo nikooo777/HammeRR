@@ -17,7 +17,10 @@ use source_formats::{
     vmf::Entity,
 };
 
+mod fx;
 mod pose;
+
+pub use fx::{FxShape, FxWarp};
 
 const MAX_CACHE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_TANGENT_CACHE_BYTES: usize = 32 * 1024 * 1024;
@@ -714,6 +717,7 @@ pub struct Instance {
     pub appearance: source_formats::render_color::ModelAppearance,
     helper_bounds: (DVec3, DVec3),
     preview_pose: Option<Arc<pose::PreviewPose>>,
+    surface_fx: Option<fx::SurfaceFx>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -760,6 +764,7 @@ impl Instance {
             appearance: source_formats::render_color::model_appearance(None, None, None)?,
             helper_bounds: map_core::query::point_entity_bounds(origin),
             preview_pose: None,
+            surface_fx: None,
         }
         .checked_bounds()
     }
@@ -829,6 +834,7 @@ impl Instance {
             helper_bounds: map_core::query::entity_bounds(entity)
                 .unwrap_or_else(|| map_core::query::point_entity_bounds(origin)),
             preview_pose: None,
+            surface_fx: None,
         };
         instance.checked_bounds()
     }
@@ -845,14 +851,11 @@ impl Instance {
     }
 
     pub fn point(&self, point: [f32; 3]) -> DVec3 {
-        let point = DVec3::from_array(point.map(f64::from));
-        self.origin
-            + self.rotation
-                * if self.scale == 1.0 {
-                    point
-                } else {
-                    point * f64::from(self.scale)
-                }
+        self.scaled_point(point, f64::from(self.scale))
+    }
+
+    fn scaled_point(&self, point: [f32; 3], scale: f64) -> DVec3 {
+        self.origin + self.rotation * (DVec3::from_array(point.map(f64::from)) * scale)
     }
 
     pub fn bounds(&self) -> (DVec3, DVec3) {

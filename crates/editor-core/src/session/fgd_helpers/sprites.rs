@@ -1,6 +1,6 @@
 use map_core::entity_helpers::{HelperValue, MAX_HELPER_EXTENT};
 use render::{
-    Projection, ViewOptions,
+    Camera, Projection, ViewOptions,
     icons::{Blend, Instance, SpriteAppearance, SpritePlayback},
     scene_display::MAX_HDR_RADIANCE,
 };
@@ -19,6 +19,7 @@ use super::{super::Session, classification::Facts};
 pub(super) const LIMITS: &str = concat!(
     "One sprite() on a generic point class with model(sprite). Explicit .vmt or sprites/<basename>.spr only, no dotted filename stems. Centered vp_parallel Sprite and 1–64 LDR frames. Shared limits of 64 successes/failures, 32 MiB encoded data, 64 KiB VMT, 4 MiB VTF, 512 pixels per axis and 256 admitted images in entity-ID order. ",
     "Raw guides use unlit RGBA frame zero and positive finite Scale, with relative corners within ±65536. With authored guides enabled, set Render Mode explicitly. Modes 1, 2 and 4 multiply sampled RGBA by FX Color (editor gamma 2.2) and FX Amount once. Modes 5 and 7 use material white and sampled alpha, ignoring vertex RGBA. Render FX gates visibility. Mode 10 hides the image. ",
+    "Distort and Hologram use sampled jitter for the FX blend. Hologram fades with forward camera depth. Sprite brightness still uses FX Amount. Explode has no extra sprite effect. ",
     "Modes 3 and 9 require env_sprite and Perspective. Displayed means eligible to draw. Settled visibility uses the proxy's coverage against preview depth and screen edges, without query latency, temporal fades or player zoom. Missing GlowProxySize defaults to 2. Multiplayer delivery clamps and rounds to whole units from 1 to 64. Modulation RGBA and world size precede glow adjustments. RGB uses FX blend, visibility and distance falloff. Mode 3 scales size by distance/200. Mode 9 keeps world size. Constant glow uses FX Amount in place of falloff and keeps world size in both modes. ",
     "Only env_sprite samples spawn state and animation. Missing Scale and Framerate start at zero. Server scale clamps to 0–64 and multiplayer snapshots use 0.25–64 in quarter steps. Named sprites require Start on. Play Once hides after the last frame. Material time samples one elapsed update from frame zero at 0–60 fps, with 20-bit frame delivery. Ordinary loops require at least three frames and wrap past the final frame index using that index as the period. No tick history, interpolation, I/O or orientation variants. ",
     "Unsupported appearance retains a diagnosed raw image when sizing permits. HDRColorScale applies to RGB only in active HDR before exposure and tone mapping. Raw images stay in display space. Center-depth order within each pass, no depth writes or fog. Sprite resources is independent of Entity images. FGD bounds, picking and selection stay unchanged."
@@ -354,10 +355,12 @@ pub struct Report {
     pub size_policy: &'static str,
     pub runtime_fields_evaluated: bool,
     pub unevaluated_runtime_fields: Vec<&'static str>,
+    #[serde(skip)]
+    origin: Option<glam::Vec3>,
 }
 
 impl Report {
-    pub(super) fn frame(mut self, view: &ViewOptions, projection: Projection, hdr: bool) -> Self {
+    pub(super) fn frame(mut self, view: &ViewOptions, camera: &Camera, hdr: bool) -> Self {
         if !self.displayed {
             return self;
         }
@@ -366,12 +369,15 @@ impl Report {
         let Some(sprite) = preview.appearance else {
             return self;
         };
-        if matches!(sprite.blend, Blend::Glow { .. }) && projection != Projection::Perspective {
+        if matches!(sprite.blend, Blend::Glow { .. })
+            && camera.projection != Projection::Perspective
+        {
             preview.appearance_supported = false;
             preview.error = Some("Glow preview requires Perspective".into());
             return self;
         }
-        let Some(frame) = sprite.frame(view, hdr) else {
+        let origin = self.origin.expect("displayed Sprite origin was admitted");
+        let Some(frame) = sprite.frame(view, camera, origin, hdr) else {
             preview.appearance_supported = false;
             preview.error.clone_from(&preview.hdrcolorscale.error);
             return self;
@@ -573,6 +579,7 @@ fn resolve(
         scale: Input::resolve(class, entity, "scale"),
         resolved_vmt: None,
         scale_value: None,
+        origin: None,
         spawn: None,
         world_size: None,
         image: None,
@@ -748,6 +755,7 @@ fn resolve(
         return (report, None);
     }
     report.world_size = Some(size);
+    report.origin = Some(center);
     report.displayed = true;
     if let (Some(spawn), Some(sprite)) = (report.spawn, &mut report.blend_preview.appearance) {
         sprite.playback = Some(SpritePlayback {

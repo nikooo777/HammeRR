@@ -512,7 +512,7 @@ impl Session {
         animated
     }
 
-    pub(in crate::session) fn posed_models_for_pick(
+    pub(in crate::session) fn posed_preview_models(
         &self,
         document: &Document,
         view: ViewOptions,

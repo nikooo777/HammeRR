@@ -554,16 +554,16 @@ fn field(
         result.label = "Render FX".into();
         result.description = "Use Material time and FX index for pulses, strobes and flicker. Use Fade updates for fades.".into();
         if dynamic_prop {
-            result.description.push_str(" In CS:S, FX 18–22 and 26 keep the model's usual opacity. FX 23 requests a runtime ragdoll.");
+            result.description.push_str(" Sample Distort, Hologram and Explode under Overlays. In CS:S, FX 18–22 and 26 keep the model's usual opacity. FX 23 requests a runtime ragdoll.");
         } else if !dynamic_model {
             result
                 .description
-                .push_str(" Sprite FX control visibility.");
+                .push_str(" Sprite FX control visibility. Hologram also uses camera depth.");
         }
         preview_choices(
             &mut result,
             property,
-            RenderFx::choices(dynamic_prop).map(|(fx, label)| (fx as u8, label)),
+            RenderFx::choices(dynamic_prop, !dynamic_model).map(|(fx, label)| (fx as u8, label)),
         );
         if dynamic_prop {
             for choice in &mut result.choices {
@@ -575,7 +575,7 @@ fn field(
     }
     if dynamic_model && lower == "renderamt" {
         result.label = "Opacity".into();
-        result.description = "0 hides the model. 255 keeps the material opacity. Normal ignores this value without timed FX. Selection and picking stay available.".into();
+        result.description = "Base opacity for translucent modes and timed FX. Normal ignores it without timed FX and with Explode. Distort and Hologram use FX jitter instead.".into();
         result.advanced = false;
         if result.value.parse::<u8>().is_ok() {
             result.kind = "integer".into();

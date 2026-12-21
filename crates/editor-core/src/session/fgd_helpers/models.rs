@@ -130,6 +130,10 @@ impl Session {
                     .instances
                     .iter()
                     .find(|instance| instance.id == map_core::ObjectId::Entity(id));
+                let blend = self.model_display_blend(id, instance);
+                if let Err(error) = &blend {
+                    report.error = Some(preview(error, 512));
+                }
                 report.state = if authored.is_none() {
                     "model_not_set"
                 } else if let Some(instance) = instance {
@@ -158,15 +162,15 @@ impl Session {
                     Some("outside_working_region")
                 } else if !self.view.authored_models {
                     Some("view_disabled")
-                } else if instance
-                    .is_some_and(|model| self.view.model_blend(id, model.appearance) == 0)
-                {
+                } else if blend.is_err() {
+                    Some("unavailable_model_fx")
+                } else if matches!(blend, Ok(Some(0))) {
                     Some("zero_model_blend")
                 } else {
                     None
                 };
-                report.displayed = report.suppression_reason.is_none()
-                    && instance.is_some_and(Instance::has_geometry);
+                report.displayed =
+                    report.suppression_reason.is_none() && matches!(blend, Ok(Some(1..)));
                 rows.insert(id, (report, None));
                 continue;
             }

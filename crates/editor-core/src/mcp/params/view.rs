@@ -333,7 +333,7 @@ pub(in crate::mcp) fn view_state(view: ViewOptions) -> Value {
         render::SceneDisplay::Legacy => ("legacy", None),
         render::SceneDisplay::Hdr { exposure_ev } => ("hdr", Some(exposure_ev)),
     };
-    json!({"scene_display":scene_display,"scene_exposure_ev":scene_exposure_ev,"instance_contents": view.instance_contents,"lighting_preview":view.lighting_preview,"lighting_channel":view.lighting_channel.name(),"lighting_sky_ambient":view.lighting_sky_ambient,"lighting_quality":view.lighting_quality.name(),"lighting_exposure_ev":view.lighting_exposure_ev,"material_animation_time":view.material_animation_time,"fx_entity_index":view.fx_entity_index,"fx_updates":view.fx_updates,"particle_preview":view.particle_preview.name(),"particle_time":view.particle_time,"normal_maps":view.normal_maps,"surface_shading":view.surface_shading,"tool_textures":view.tool_textures,"sky_preview":view.sky_preview,"sky3d_preview":view.sky3d_preview,"sky_fog_initial_radial_context":view.sky_fog_initial_radial_context.name(),"sky_channel":view.sky_channel.name(),"sky_exposure_ev":view.sky_exposure_ev,"rope_preview":view.rope_preview,"selection_outlines":view.selection_outlines,"selection_tint":view.selection_tint,"entity_images":view.entity_images,"additive_sprite_guides":view.additive_sprite_guides,"entity_model_guides":view.entity_model_guides,"authored_models":view.authored_models,"sprite_resources":view.sprite_resources,"entity_helpers":view.entity_helpers,"selection_bounds":view.selection_bounds,"fog":fog_parameters(view),"leak_path":view.leak_path,"surface":view.surface.name(),"smoothing_group":view.smoothing_group})
+    json!({"scene_display":scene_display,"scene_exposure_ev":scene_exposure_ev,"instance_contents": view.instance_contents,"lighting_preview":view.lighting_preview,"lighting_channel":view.lighting_channel.name(),"lighting_sky_ambient":view.lighting_sky_ambient,"lighting_quality":view.lighting_quality.name(),"lighting_exposure_ev":view.lighting_exposure_ev,"material_animation_time":view.material_animation_time,"fx_entity_index":view.fx_entity_index,"fx_updates":view.fx_updates,"fx_jitter":view.fx_jitter,"fx_warp":{"kind":view.fx_shape.warp.name(),"value":view.fx_shape.value},"fx_age_ms":view.fx_shape.age_ms,"particle_preview":view.particle_preview.name(),"particle_time":view.particle_time,"normal_maps":view.normal_maps,"surface_shading":view.surface_shading,"tool_textures":view.tool_textures,"sky_preview":view.sky_preview,"sky3d_preview":view.sky3d_preview,"sky_fog_initial_radial_context":view.sky_fog_initial_radial_context.name(),"sky_channel":view.sky_channel.name(),"sky_exposure_ev":view.sky_exposure_ev,"rope_preview":view.rope_preview,"selection_outlines":view.selection_outlines,"selection_tint":view.selection_tint,"entity_images":view.entity_images,"additive_sprite_guides":view.additive_sprite_guides,"entity_model_guides":view.entity_model_guides,"authored_models":view.authored_models,"sprite_resources":view.sprite_resources,"entity_helpers":view.entity_helpers,"selection_bounds":view.selection_bounds,"fog":fog_parameters(view),"leak_path":view.leak_path,"surface":view.surface.name(),"smoothing_group":view.smoothing_group})
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -478,6 +478,15 @@ pub struct BeginSurfacePlacementPickArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FxWarpArgs {
+    /// none, stretch_x, stretch_z, shift_x, shift_y or shift_z.
+    pub kind: String,
+    /// Zero for none. Stretch factor 1–1.484, or shift by −10 to 10 units.
+    pub value: f64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SetViewArgs {
     /// Play or pause Material time in Textured view. Seeking without true pauses at the requested time.
     pub material_playback: Option<bool>,
@@ -502,6 +511,12 @@ pub struct SetViewArgs {
     pub fx_entity_index: Option<u16>,
     /// Fade in/out updates since the authored amount, from 0 to 255.
     pub fx_updates: Option<u8>,
+    /// Distort and Hologram opacity sample, −32 through 31.
+    pub fx_jitter: Option<i8>,
+    /// One Distort or Hologram deformation for skeletal props.
+    pub fx_warp: Option<FxWarpArgs>,
+    /// Explode time since the animation update, 0 through 100 ms.
+    pub fx_age_ms: Option<u8>,
     /// Particle preview scope: off, selected or all visible authored entities.
     pub particle_preview: Option<String>,
     /// Particle preview time in seconds, from 0 through 20.
@@ -574,6 +589,12 @@ pub struct RenderArgs {
     pub fx_entity_index: Option<u16>,
     /// Fade in/out updates since the authored amount, from 0 to 255.
     pub fx_updates: Option<u8>,
+    /// Distort and Hologram opacity sample, −32 through 31.
+    pub fx_jitter: Option<i8>,
+    /// One Distort or Hologram deformation for skeletal props.
+    pub fx_warp: Option<FxWarpArgs>,
+    /// Explode time since the animation update, 0 through 100 ms.
+    pub fx_age_ms: Option<u8>,
     /// Temporary particle preview scope: off, selected or all.
     pub particle_preview: Option<String>,
     /// Temporary particle time in seconds from 0 through 20.
@@ -736,6 +757,9 @@ macro_rules! view_update {
                     material_animation_time: self.material_animation_time,
                     fx_entity_index: self.fx_entity_index,
                     fx_updates: self.fx_updates,
+                    fx_jitter: self.fx_jitter,
+                    fx_warp: self.fx_warp.as_ref().map(|w| (w.kind.as_str(), w.value)),
+                    fx_age_ms: self.fx_age_ms,
                     particle_preview: self.particle_preview.as_deref(),
                     particle_time: self.particle_time,
                     additive_sprite_guides: self.additive_sprite_guides,

@@ -107,11 +107,11 @@ pub(super) fn prepare_part(
         let vertex = &mut vertices[index];
         if vertex.tangent[3] == 0.0 {
             let [x, y, z, handedness] = tangents[index];
-            let rotated = (instance.rotation
-                * DVec3::new(f64::from(x), f64::from(y), f64::from(z)))
-            .try_normalize()
-            .ok_or("Model normal preview needs finite nonzero drawn tangent directions")?
-            .as_vec3();
+            let rotated = instance
+                .surface_direction(DVec3::new(f64::from(x), f64::from(y), f64::from(z)))
+                .try_normalize()
+                .ok_or("Model normal preview needs finite nonzero drawn tangent directions")?
+                .as_vec3();
             vertex.tangent = [rotated.x, rotated.y, rotated.z, handedness];
             vertex.texture_flags |= MODEL_NORMAL_FRAME;
         }

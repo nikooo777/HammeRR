@@ -234,7 +234,36 @@ impl Catalog {
                 budget,
             )?;
         }
+        let stock_fx = raw
+            .classes
+            .get("RenderFxChoices")
+            .filter(|base| base.kind == ClassKind::Base)
+            .and_then(|base| base.property("renderfx"))
+            .filter(|field| {
+                !field.read_only
+                    && field.kind == "choices"
+                    && field
+                        .choices
+                        .iter()
+                        .map(|choice| choice.value.as_str())
+                        .eq([
+                            "0", "1", "2", "3", "4", "9", "10", "11", "12", "13", "5", "6", "7",
+                            "8", "14", "15", "16", "23", "24", "26",
+                        ])
+            });
         for class in classes.values_mut() {
+            if let Some(stock) = stock_fx
+                && class.kind == ClassKind::Point
+                && crate::render_color::is_dynamic_prop_class(&class.name)
+                && let Some(field) = class.properties.iter_mut().find(|field| **field == *stock)
+            {
+                let (fx, label) = crate::render_color::RenderFx::EXPLODE_CHOICE;
+                field.choices.push(Choice {
+                    value: (fx as u8).to_string(),
+                    label: label.into(),
+                    selected: false,
+                });
+            }
             if crate::sound::uses_soundscape(&class.name)
                 && let Some(field) = class.properties.iter_mut().find(|field| {
                     field.name.eq_ignore_ascii_case("soundscape") && field.kind == "choices"

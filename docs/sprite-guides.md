@@ -20,6 +20,8 @@ Show a sprite image at its authored size while editing.
    and texture alpha.
 4. Choose **Render FX**. [Sample a time or fade](models.md#sample-render-fx).
    A zero blend hides the sprite. A positive blend keeps its brightness.
+   **Distort** and **Hologram** use **FX jitter**. Move the camera to
+   check Hologram visibility. Model warps do not change sprites.
 5. In HDR Perspective view, set **HDR color scale.** to change the
    brightness before scene exposure.
 

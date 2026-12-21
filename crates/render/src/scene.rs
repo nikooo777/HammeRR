@@ -126,6 +126,7 @@ pub struct SceneStats {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ModelBlend {
     pub entity: u32,
+    pub origin: Vec3,
     pub appearance: source_formats::render_color::ModelAppearance,
 }
 
@@ -400,6 +401,7 @@ struct Builder<'a> {
     lighting: crate::lighting::Preview,
     normal_maps: crate::normal_maps::Report,
     textured: bool,
+    fx_shape: crate::models::FxShape,
     icons: &'a BTreeMap<u32, crate::icons::Instance>,
     displayed_icons: Vec<crate::icons::Instance>,
     helper_bounds: Vec<Vec3>,
@@ -1510,7 +1512,22 @@ impl Builder<'_> {
     }
 
     fn add_model(&mut self, instance: &crate::models::Instance, selected: bool) {
-        self.add_model_with_material(instance, selected, None);
+        let mut sampled;
+        let surface = if instance.draw_surface && self.fx_shape.active(instance) {
+            sampled = instance.clone();
+            if let Err(message) = sampled.apply_fx_shape(self.fx_shape) {
+                let entity = match instance.id {
+                    ObjectId::Entity(id) => Some(id),
+                    ObjectId::Solid(_) => None,
+                };
+                self.issues.push(SceneIssue::Model { entity, message });
+                sampled.draw_surface = false;
+            }
+            &sampled
+        } else {
+            instance
+        };
+        self.add_model_with_material(surface, selected, None);
     }
 
     fn add_model_with_material(
@@ -1530,10 +1547,12 @@ impl Builder<'_> {
         }
         let first = self.vertices.len() as u32;
         let model = &instance.asset.model;
-        for vertex in instance.vertices() {
+        let vertices = instance.vertices();
+        for vertex in vertices {
             self.push_vertex(Vertex {
-                position: instance.point(vertex.position).as_vec3().to_array(),
-                normal: (instance.rotation * DVec3::from_array(vertex.normal.map(f64::from)))
+                position: instance.surface_point(vertex.position).as_vec3().to_array(),
+                normal: instance
+                    .surface_direction(DVec3::from_array(vertex.normal.map(f64::from)))
                     .normalize_or_zero()
                     .as_vec3()
                     .to_array(),
@@ -1714,6 +1733,7 @@ impl Builder<'_> {
                     material,
                     ModelBlend {
                         entity,
+                        origin: instance.origin.as_vec3(),
                         appearance: instance.appearance,
                     },
                     indices.collect(),
@@ -1727,7 +1747,7 @@ impl Builder<'_> {
                         .extend([triangle[a], triangle[b]].map(|index| {
                             LineVertex {
                                 position: instance
-                                    .point(model.vertices[index as usize].position)
+                                    .point(vertices[index as usize].position)
                                     .as_vec3()
                                     .to_array(),
                                 color: [90, 125, 150, 255],
@@ -2311,7 +2331,7 @@ impl SceneMesh {
             selection_tint,
             normal_maps,
             lighting,
-            false,
+            None,
             reference_models,
             authored_surfaces,
             entity_helpers,
@@ -2341,7 +2361,7 @@ impl SceneMesh {
         selection_tint: bool,
         normal_maps: bool,
         lighting: bool,
-        textured: bool,
+        textured_fx: Option<crate::models::FxShape>,
         reference_models: &[crate::models::Instance],
         authored_surfaces: bool,
         entity_helpers: bool,
@@ -2367,7 +2387,7 @@ impl SceneMesh {
             selection_tint,
             normal_maps,
             lighting,
-            textured,
+            textured_fx,
             reference_models,
             authored_surfaces,
             entity_helpers,
@@ -2397,7 +2417,7 @@ impl SceneMesh {
         selection_tint: bool,
         normal_maps: bool,
         lighting: bool,
-        textured: bool,
+        textured_fx: Option<crate::models::FxShape>,
         reference_models: &[crate::models::Instance],
         authored_surfaces: bool,
         entity_helpers: bool,
@@ -2442,7 +2462,8 @@ impl SceneMesh {
                 active: normal_maps,
                 ..Default::default()
             },
-            textured,
+            textured: textured_fx.is_some(),
+            fx_shape: textured_fx.unwrap_or_default(),
             icons,
             displayed_icons: Vec::new(),
             helper_bounds: Vec::new(),

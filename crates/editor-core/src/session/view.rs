@@ -12,6 +12,9 @@ pub struct ViewUpdate<'a> {
     pub material_animation_time: Option<f64>,
     pub fx_entity_index: Option<u16>,
     pub fx_updates: Option<u8>,
+    pub fx_jitter: Option<i8>,
+    pub fx_warp: Option<(&'a str, f64)>,
+    pub fx_age_ms: Option<u8>,
     pub particle_preview: Option<&'a str>,
     pub particle_time: Option<f64>,
     pub scene_display: Option<&'a str>,
@@ -212,6 +215,19 @@ impl Session {
         }
         if let Some(value) = update.fx_updates {
             view.fx_updates = value;
+        }
+        if let Some(value) = update.fx_jitter {
+            view.fx_jitter = value;
+        }
+        if let Some((kind, value)) = update.fx_warp {
+            view.fx_shape.warp = render::models::FxWarp::ALL
+                .into_iter()
+                .find_map(|(warp, _)| (warp.name() == kind).then_some(warp))
+                .ok_or_else(|| format!("Unknown FX warp {kind:?}"))?;
+            view.fx_shape.value = value;
+        }
+        if let Some(value) = update.fx_age_ms {
+            view.fx_shape.age_ms = value;
         }
         if let Some(value) = update.particle_preview {
             view.particle_preview = render::particle_preview::Scope::parse(value)?;

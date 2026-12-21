@@ -1,6 +1,6 @@
 use std::io;
 
-use glam::{DAffine3, DMat3, DQuat, DVec3};
+use glam::{DAffine3, DMat3, DQuat, DVec3, Vec4};
 
 use super::{invalid, reader::Reader};
 
@@ -50,6 +50,21 @@ fn unit_quaternion(reader: &Reader<'_>, offset: usize) -> io::Result<DQuat> {
         return Err(invalid("MDL bone quaternion must be unit length"));
     }
     Ok(q)
+}
+
+pub(super) fn local_pose(reader: &Reader<'_>, base: usize) -> io::Result<(DQuat, DVec3)> {
+    let position = DVec3::from_array(reader.vector(base + 32)?.map(f64::from));
+    let rotation = unit_quaternion(reader, base + 44)?;
+    Ok((rotation.normalize(), position))
+}
+
+pub(super) fn align_quaternion(reference: Vec4, rotation: Vec4) -> Vec4 {
+    let squared_length = |q: Vec4| (q * q).to_array().into_iter().sum::<f32>();
+    if squared_length(reference - rotation) > squared_length(reference + rotation) {
+        -rotation
+    } else {
+        rotation
+    }
 }
 
 struct Bone {
@@ -127,12 +142,8 @@ pub(super) fn reference_with_overrides(
             parent if parent >= 0 && (parent as usize) < bones.len => Some(parent as usize),
             _ => return Err(invalid("MDL bone parent is outside its hierarchy")),
         };
-        let position = DVec3::from_array(reader.vector(base + 32)?.map(f64::from));
-        let rotation = unit_quaternion(reader, base + 44)?;
-        let local = Transform::Local(DAffine3::from_rotation_translation(
-            rotation.normalize(),
-            position,
-        ));
+        let (rotation, position) = local_pose(reader, base)?;
+        let local = Transform::Local(DAffine3::from_rotation_translation(rotation, position));
         let transform = match overrides.get(index) {
             None => local,
             Some(Some(pose)) => Transform::Physics(*pose),

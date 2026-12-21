@@ -2,7 +2,7 @@ use std::io;
 
 use glam::{DAffine3, DQuat, EulerRot, Mat3, Vec3, Vec4};
 
-use super::{Reader, invalid, rigid, unit_quaternion};
+use super::{Reader, align_quaternion, invalid, rigid, unit_quaternion};
 
 const ALWAYS_PROCEDURAL: i32 = 0x04;
 const QUAT_INTERP: i32 = 2;
@@ -42,10 +42,6 @@ fn trigger_zero(q: Vec4) -> Mat3 {
         ((-left.x).atan2(left.y), 0.0)
     };
     Mat3::from_euler(EulerRot::ZYX, yaw, (-forward.z).atan2(xy), roll)
-}
-
-fn squared_length(q: Vec4) -> f32 {
-    (q * q).to_array().into_iter().sum()
 }
 
 impl Corrective {
@@ -118,11 +114,7 @@ impl Corrective {
             if weight == 0.0 {
                 continue;
             }
-            if squared_length(trigger.rotation - rotation)
-                > squared_length(trigger.rotation + rotation)
-            {
-                rotation = -rotation;
-            }
+            rotation = align_quaternion(trigger.rotation, rotation);
             let fraction = weight * total.recip();
             rotation += fraction * trigger.rotation;
             position += fraction * trigger.position;

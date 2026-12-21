@@ -27,6 +27,19 @@ The parent and child share materials, light limits and surface shading.
 Each placement uses its own resolved values and spotlight targets.
 Click a child brush, terrain patch, marker or model to select its outer reference.
 
+## Show child sprites
+
+1. In the child, create an `env_sprite`. Set **Sprite Name** and **Scale**.
+2. To change the image per placement, use [a parameter](instances.md#entity-values-per-reference) such as `$Image`.
+   Set a parent slot to `$Image sprites/glow01.spr`.
+3. Save the child. Refresh the parent. Enable **Instance contents**,
+   **Sprite resources** and **Sprite appearance** in **Overlays**.
+4. Use [Material time](sprite-guides.md#play-an-animated-sprite) to sample a frame.
+
+Use zero final angles and a centered sprite. The parent shares the
+[image limits](sprite-guides.md#limits) with its children. Click the marker
+to select the outer reference.
+
 ## Show markers
 
 1. In **Overlays**, enable **Entity helpers**. Enable **Entity images** for icons.

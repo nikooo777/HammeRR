@@ -3117,6 +3117,12 @@ Refresh, Collapse and Compile check the resolved materials.
 In Textured view, `instance_contents: true` also projects supported child
 overlays. Edit the projection in the child.
 
+For [child sprites](instance-contents.md#show-child-sprites), enable
+`instance_contents`, `sprite_resources` and `additive_sprite_guides`.
+`instance_contents.displayed` describes the submitted layer.
+Read `render_view.sprite_guides` for each frame. Child rows identify
+`owner`, `child_entity` and `occurrence`. Root rows keep `id`.
+
 For [other entity fields](instances.md#entity-values-per-reference), read
 `light_value_bindings.entity_fields` for class, key and FGD type.
 Use `set_entity_properties` to set a token in the child and a literal

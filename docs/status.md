@@ -22,7 +22,7 @@ or automatic mounting by Hammer. See [Portable VMFs](portable-maps.md).
 
 ## Group completion
 
-![Estimated implementation: 96.81% across 107 equally weighted capability groups](images/roadmap-progress.svg)
+![Estimated implementation: 96.84% across 107 equally weighted capability groups](images/roadmap-progress.svg)
 
 The bar averages the [per-group implementation estimates](progress.csv).
 Each group has equal weight: a 10% implemented group contributes 0.1 of a complete group.
@@ -142,7 +142,7 @@ Completed workflows retain the limits in [Materials](textures.md) and
 | [Repeated placement](repeated-placement.md) | World/source-local arrays, brush/point/model-aware scale, configurable names and internal/external links, and seeded area-weighted scatter on authored brush/terrain faces. Shared preview, Apply/Cancel and one-step Undo. | Uniform factors for MDL models; static/detail model resizing is unsupported. No overlap avoidance, physics settling, model/instance targets or live surface attachment. |
 | [Transform pivots](brushes.md#attach-the-pivot-to-a-vertex) | Fixed, picked and grid-snapped pivots; live point-origin/local-frame and brush, terrain or model vertex anchors; explicit array pivot sources and reusable applied settings. | Session-local bindings; topology, grid, model-body or asset-context changes can require rebinding. Arbitrary surface-point interpolation, parenting and animated/deformed mesh anchors are unavailable. |
 | [Spatial guides](measurements.md) | Saved rulers with brush/terrain and origin/local entity attachments; configurable 3D reference planes and plane-coordinate snapping. | Surface topology changes can require rebinding. Model surface anchors, parenting and animated bones. |
-| [Instances](instance-authoring.md) | Extract nested references with groups, layers, notes and local pivots. [Edit shared objects](instance-contents.md#edit-a-child-in-the-parent) and name scopes from the parent. Bind materials, prop values and lights per placement. Preview textured brushes, terrain joins, overlays, props, lights, [point markers](instance-contents.md#show-markers) and visibility helpers. Set [entity values](instances.md#entity-values-per-reference) per placement. | Whole fields only. Type hints supply no defaults. |
+| [Instances](instance-authoring.md) | Extract nested references with groups, layers, notes and local pivots. [Edit shared objects](instance-contents.md#edit-a-child-in-the-parent) and name scopes from the parent. Bind materials, prop values and lights per placement. Preview textured brushes, terrain joins, overlays, props, lights, [sprites](instance-contents.md#show-child-sprites), [point markers](instance-contents.md#show-markers) and visibility helpers. Set [entity values](instances.md#entity-values-per-reference) per placement. | Whole fields only. Type hints supply no defaults. |
 
 ## Compiler
 

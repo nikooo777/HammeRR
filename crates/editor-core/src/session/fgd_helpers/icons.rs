@@ -29,13 +29,46 @@ fn literal_icon(class: &Class) -> Option<Result<&str, &'static str>> {
     })
 }
 
+enum GuideSource {
+    Root(u32),
+    Reference {
+        owner: u32,
+        child: u32,
+        occurrence: Arc<compiler::instances::OccurrencePath>,
+    },
+}
+
 #[derive(Default)]
 pub(crate) struct SpriteGuides {
     total: usize,
-    guides: Vec<(u32, super::sprites::Report)>,
+    guides: Vec<(GuideSource, super::sprites::Report)>,
 }
 
 impl SpriteGuides {
+    fn push(&mut self, source: GuideSource, report: super::sprites::Report) {
+        self.total += 1;
+        if self.guides.len() < render::icons::MAX_INSTANCES {
+            self.guides.push((source, report));
+        }
+    }
+
+    pub(in crate::session) fn push_reference(
+        &mut self,
+        owner: u32,
+        child: u32,
+        occurrence: Arc<compiler::instances::OccurrencePath>,
+        report: super::sprites::Report,
+    ) {
+        self.push(
+            GuideSource::Reference {
+                owner,
+                child,
+                occurrence,
+            },
+            report,
+        );
+    }
+
     pub(crate) fn frame(
         &self,
         view: render::ViewOptions,
@@ -45,9 +78,19 @@ impl SpriteGuides {
         let guides = self
             .guides
             .iter()
-            .map(|(id, report)| {
+            .map(|(source, report)| {
                 let guide = report.clone().frame(&view, camera, hdr);
-                serde_json::json!({"id": id, "guide": guide})
+                match source {
+                    GuideSource::Root(id) => serde_json::json!({"id": id, "guide": guide}),
+                    GuideSource::Reference {
+                        owner,
+                        child,
+                        occurrence,
+                    } => serde_json::json!({
+                        "owner":format!("entity:{owner}"),"child_entity":child,
+                        "occurrence":occurrence.as_ref(),"guide":guide
+                    }),
+                }
             })
             .collect::<Vec<_>>();
         serde_json::json!({
@@ -327,14 +370,19 @@ impl Session {
         let evaluation = self.working_evaluation(document);
         let rows = self.image_rows(document, &evaluation, None, view, true);
         let mut result = SpriteGuides::default();
+        let mut displayed = 0;
         for (id, row) in rows {
+            if row
+                .instance
+                .is_some_and(|image| image.asset.material.is_some())
+            {
+                displayed += 1;
+            }
             if let Some(report) = row.sprite {
-                result.total += 1;
-                if result.guides.len() < render::icons::MAX_INSTANCES {
-                    result.guides.push((id, report));
-                }
+                result.push(GuideSource::Root(id), report);
             }
         }
+        self.instance_sprite_guides(view, displayed, &mut result);
         result
     }
 }

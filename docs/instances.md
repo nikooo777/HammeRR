@@ -21,6 +21,7 @@ assets and blocked team spawns before compilation.
 | World and ordinary `func_detail` brushes | Checked transformed geometry and textures. |
 | Terrain | Supported explicit grids, borders and transformed geometry. Parent [compile regions](compile-regions.md) can cut the expanded terrain. |
 | Point, spot and sun lights | Checked static or supported built-in appearance settings. |
+| [Sprites](instance-contents.md#show-child-sprites) | Unnamed, unparented `env_sprite` points without connections. Use **Start on** or **Play Once**. |
 | Spotlight targets | Named static `info_target` endpoints in the same child. See [name rules](#names-and-parameters). |
 | Static props | Supported models, skins, transforms, [per-reference values](#static-props-per-reference) and scoped lighting origins. |
 | Player spawns | Supported CS:S spawn classes. |
@@ -237,6 +238,7 @@ for a nested child.
 | Child | Bind these values |
 | --- | --- |
 | `info_overlay` | Material, render order, UV limits and fade distances |
+| `env_sprite` | Sprite name, scale, frame rate, flags, glow proxy size, HDR scale, render mode, FX, amount and color |
 | `env_cubemap` | `cubemapsize` |
 | `env_fog_controller` | Static fog settings within the [child limits](fog.md#fog-controllers-in-a-child-map) |
 | `light`, `light_spot` | Built-in `style` from 0 to 11 |

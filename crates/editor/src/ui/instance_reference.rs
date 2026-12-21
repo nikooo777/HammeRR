@@ -42,19 +42,17 @@ fn collapse_summary(report: &serde_json::Value) -> String {
         ("terrain_patches", "Terrain patches"),
         ("brush_models", "Stationary brush models"),
         ("static_props", "Static props"),
-        ("lighting_origins", "Lighting origins"),
         ("point_lights", "Point lights"),
         ("spot_lights", "Spot lights"),
         ("environment_lights", "Sun lights"),
-        ("spotlight_targets", "Spotlight targets"),
         ("fog_controllers", "Fog controllers"),
-        ("player_spawns", "Player spawns"),
-        ("occluders", "Occluders"),
-        ("visclusters", "Visibility clusters"),
-        ("overlays", "Overlays"),
-        ("cubemaps", "Cubemap samples"),
     ]
     .into_iter()
+    .chain(
+        editor_core::session::instance_contents::HELPER_PREVIEWS
+            .into_iter()
+            .map(|(key, label, _, _)| (key, label)),
+    )
     .filter_map(|(field, label)| {
         let count = stats[field].as_u64().unwrap_or_default();
         (count != 0).then(|| format!("{label}: {count}"))

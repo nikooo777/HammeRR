@@ -2,6 +2,7 @@ use std::io;
 
 use crate::{entity_resources::ModelUse, vmf::Entity};
 
+pub const MAX_HDR_RADIANCE: f64 = 65_504.0;
 pub const NORMAL: u8 = 0;
 pub const COLOR: u8 = 1;
 pub const TEXTURE: u8 = 2;
@@ -305,6 +306,15 @@ fn parse_model_appearance(
         false,
     )?;
     Ok(ModelAppearance { mode, amount, fx })
+}
+
+pub fn sprite_rgb(value: &str) -> Result<[u8; 3], String> {
+    if value.split_whitespace().count() == 3
+        && let Ok(color) = rgb(Some(value))
+    {
+        return Ok(color);
+    }
+    Err("FX Color requires three integer RGB channels from 0 to 255".into())
 }
 
 pub fn rgb(value: Option<&str>) -> io::Result<[u8; 3]> {

@@ -16,10 +16,9 @@ mod lines;
 mod models;
 mod projectors;
 mod spheres;
-mod sprites;
+pub(super) mod sprites;
 mod static_guides;
 
-#[cfg(feature = "mcp")]
 pub(crate) use icons::SpriteGuides;
 
 #[derive(Debug, Serialize)]

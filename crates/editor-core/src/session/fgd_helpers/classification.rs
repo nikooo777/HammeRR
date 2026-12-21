@@ -81,6 +81,23 @@ impl<'a> Context<'a> {
 
     pub(super) fn facts(&self, entity: &Entity, class: &Class) -> Facts {
         let object = ObjectId::Entity(entity.id);
+        let invalid_size = self
+            .evaluation
+            .helpers
+            .get(&object)
+            .is_some_and(|appearance| appearance.invalid_size);
+        Facts {
+            loaded: self.loaded.contains(&object),
+            outside: !self.evaluation.objects.contains(&object),
+            editor_hidden: self.evaluation.editor_hidden.contains(&object),
+            selected: self.selected.contains(&object),
+            ..Facts::for_entity(entity, class, invalid_size)
+        }
+    }
+}
+
+impl Facts {
+    pub(super) fn for_entity(entity: &Entity, class: &Class, invalid_size: bool) -> Self {
         let named = |names: &[&str]| {
             entity.classname().is_some_and(|name| {
                 names
@@ -100,7 +117,7 @@ impl<'a> Context<'a> {
             light: specialized_light(entity),
             rope: named(&["move_rope", "keyframe_rope"]),
             sprite: named(&["env_sprite", "env_sprite_oriented"]),
-            loaded: self.loaded.contains(&object),
+            loaded: false,
             model_helper: helper(&["studio", "studioprop", "model"])
                 || class
                     .property("model")
@@ -116,15 +133,11 @@ impl<'a> Context<'a> {
                     "env_sprite",
                     "env_sprite_oriented",
                 ]),
-            invalid_size: self
-                .evaluation
-                .helpers
-                .get(&object)
-                .is_some_and(|appearance| appearance.invalid_size),
+            invalid_size,
             hidden: entity.hidden,
-            outside: !self.evaluation.objects.contains(&object),
-            editor_hidden: self.evaluation.editor_hidden.contains(&object),
-            selected: self.selected.contains(&object),
+            outside: false,
+            editor_hidden: false,
+            selected: false,
             valid_origin: entity.origin().is_some_and(|origin| {
                 origin.is_finite() && origin.abs().max_element() <= MAX_HELPER_EXTENT
             }),

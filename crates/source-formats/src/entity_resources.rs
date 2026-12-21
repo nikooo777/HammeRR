@@ -72,6 +72,27 @@ fn filename(stem: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn sprite_scalar(key: &str, raw: &str) -> Result<f64, String> {
+    let value = raw
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|&value| (value as f32).is_finite() && (value == 0.0 || value as f32 != 0.0))
+        .ok_or_else(|| format!("{key} must be finite in native precision"))?;
+    if key.eq_ignore_ascii_case("framerate") && !(0.0..=60.0).contains(&value) {
+        return Err("Sprite Framerate must be between 0 and 60 frames per second".into());
+    }
+    if key.eq_ignore_ascii_case("HDRColorScale")
+        && !(0.0..=crate::render_color::MAX_HDR_RADIANCE).contains(&value)
+    {
+        return Err(format!(
+            "HDRColorScale must be between 0 and {}",
+            crate::render_color::MAX_HDR_RADIANCE
+        ));
+    }
+    Ok(value)
+}
+
 pub fn material_path(raw: &str) -> Result<String, String> {
     let path = relative(raw)?;
     let (stem, extension) = path.rsplit_once('.').ok_or(

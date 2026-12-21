@@ -37,6 +37,59 @@ pub const OVERLAY_PREVIEW_REASON: &str = "Enable Instance contents in Textured v
 pub const CUBEMAP_PREVIEW_REASON: &str =
     "Cubemap sample markers select and frame with their outer reference.";
 
+const SPRITE_PREVIEW_REASON: &str = "Enable Sprite resources. Use a centered sprite with zero final angles and an env_sprite FGD. Select the image to pick the reference.";
+
+pub const HELPER_PREVIEWS: [(&str, &str, &str, &str); 8] = [
+    (
+        "lighting_origins",
+        "Lighting origins",
+        "lighting_origin_preview",
+        LIGHTING_ORIGIN_PREVIEW_REASON,
+    ),
+    (
+        "spotlight_targets",
+        "Spotlight targets",
+        "spotlight_target_preview",
+        SPOTLIGHT_TARGET_PREVIEW_REASON,
+    ),
+    (
+        "player_spawns",
+        "Player spawns",
+        "player_spawn_preview",
+        PLAYER_SPAWN_PREVIEW_REASON,
+    ),
+    (
+        "sprites",
+        "Sprites",
+        "sprite_preview",
+        SPRITE_PREVIEW_REASON,
+    ),
+    (
+        "visclusters",
+        "Visibility clusters",
+        "viscluster_preview",
+        VISCLUSTER_PREVIEW_REASON,
+    ),
+    (
+        "occluders",
+        "Occluders",
+        "occluder_preview",
+        OCCLUDER_PREVIEW_REASON,
+    ),
+    (
+        "overlays",
+        "Overlays",
+        "overlay_preview",
+        OVERLAY_PREVIEW_REASON,
+    ),
+    (
+        "cubemaps",
+        "Cubemap samples",
+        "cubemap_preview",
+        CUBEMAP_PREVIEW_REASON,
+    ),
+];
+
 const MAX_DIAGNOSTICS: usize = 64;
 const MAX_ROWS: usize = 64;
 // Includes bounded dependency paths, source stamps and retained reports.
@@ -1259,6 +1312,15 @@ impl Session {
             && self.working_region_filter_matches(&self.document, ObjectId::Entity(owner.id))
     }
 
+    fn visible_instance_owners(&self, ready: &Ready) -> BTreeSet<u32> {
+        ready
+            .owners
+            .iter()
+            .filter(|owner| self.instance_owner_visible(owner))
+            .map(|owner| owner.id)
+            .collect()
+    }
+
     fn instance_report(
         &mut self,
         view: render::ViewOptions,
@@ -1288,12 +1350,7 @@ impl Session {
             });
         let (visible, displayed) = ready
             .map(|ready| {
-                let owners = ready
-                    .owners
-                    .iter()
-                    .filter(|owner| self.instance_owner_visible(owner))
-                    .map(|owner| owner.id)
-                    .collect::<BTreeSet<_>>();
+                let owners = self.visible_instance_owners(ready);
                 let outlined =
                     |owner| view.selection_outlines && selected.contains(&ObjectId::Entity(owner));
                 let baked = self.baked_surfaces_visible();
@@ -1526,47 +1583,10 @@ impl Session {
         if let Some(ready) = ready.filter(|ready| ready.stats.static_props > 0) {
             report["static_prop_preview"] = self.instance_models_json(ready);
         }
-        if ready.is_some_and(|ready| ready.stats.lighting_origins > 0) {
-            report["lighting_origin_preview"] = json!({
-                "available":complete,
-                "reason":LIGHTING_ORIGIN_PREVIEW_REASON
-            });
-        }
-        if ready.is_some_and(|ready| ready.stats.spotlight_targets > 0) {
-            report["spotlight_target_preview"] = json!({
-                "available":complete,
-                "reason":SPOTLIGHT_TARGET_PREVIEW_REASON
-            });
-        }
-        if ready.is_some_and(|ready| ready.stats.player_spawns > 0) {
-            report["player_spawn_preview"] = json!({
-                "available":complete,
-                "reason":PLAYER_SPAWN_PREVIEW_REASON
-            });
-        }
-        if ready.is_some_and(|ready| ready.stats.visclusters > 0) {
-            report["viscluster_preview"] = json!({
-                "available":complete,
-                "reason":VISCLUSTER_PREVIEW_REASON
-            });
-        }
-        if ready.is_some_and(|ready| ready.stats.occluders > 0) {
-            report["occluder_preview"] = json!({
-                "available":complete,
-                "reason":OCCLUDER_PREVIEW_REASON
-            });
-        }
-        if ready.is_some_and(|ready| ready.stats.overlays > 0) {
-            report["overlay_preview"] = json!({
-                "available":complete,
-                "reason":OVERLAY_PREVIEW_REASON
-            });
-        }
-        if ready.is_some_and(|ready| ready.stats.cubemaps > 0) {
-            report["cubemap_preview"] = json!({
-                "available":complete,
-                "reason":CUBEMAP_PREVIEW_REASON
-            });
+        for (key, _, field, reason) in HELPER_PREVIEWS {
+            if report["stats"][key].as_u64().is_some_and(|count| count > 0) {
+                report[field] = json!({"available":complete, "reason":reason});
+            }
         }
         report
     }
@@ -1604,15 +1624,8 @@ impl Session {
             && self.instance_contents_suppression().is_none())
         .then(|| self.current_instance_contents())
         .flatten();
-        let owners: BTreeSet<u32> = ready
-            .map(|ready| {
-                ready
-                    .owners
-                    .iter()
-                    .filter(|owner| self.instance_owner_visible(owner))
-                    .map(|owner| owner.id)
-                    .collect()
-            })
+        let owners = ready
+            .map(|ready| self.visible_instance_owners(ready))
             .unwrap_or_default();
         let geometry = cached
             .as_ref()

@@ -10,6 +10,7 @@ pub(super) enum Kind {
     Spot,
     Environment,
     Fog,
+    Sprite,
     StaticProp,
     LightingOrigin,
     SpotlightTarget,
@@ -22,6 +23,7 @@ impl Kind {
             Self::Point | Self::Spot => "light",
             Self::Environment => "environment light",
             Self::Fog => "fog controller",
+            Self::Sprite => "sprite",
             Self::StaticProp => "prop",
             Self::LightingOrigin => "lighting origin",
             Self::SpotlightTarget => "spotlight target",
@@ -36,6 +38,7 @@ pub(super) fn kind(entity: &Entity) -> Option<Kind> {
         "light_spot" => Some(Kind::Spot),
         "light_environment" => Some(Kind::Environment),
         "env_fog_controller" => Some(Kind::Fog),
+        "env_sprite" => Some(Kind::Sprite),
         "prop_static" => Some(Kind::StaticProp),
         "info_lighting" => Some(Kind::LightingOrigin),
         "info_target" => Some(Kind::SpotlightTarget),
@@ -49,7 +52,7 @@ pub(super) fn admit_with_targets(
     kind: Kind,
     targets: &map_core::light::Targets<'_>,
 ) -> Result<(), String> {
-    admit_light(entity, kind, false, targets)
+    admit(entity, kind, false, targets)
 }
 
 pub(super) fn admit_template_with_targets(
@@ -57,7 +60,7 @@ pub(super) fn admit_template_with_targets(
     kind: Kind,
     targets: &map_core::light::Targets<'_>,
 ) -> Result<(), String> {
-    admit_light(entity, kind, true, targets)
+    admit(entity, kind, true, targets)
 }
 
 fn has_target(entity: &Entity, kind: Kind) -> bool {
@@ -68,26 +71,20 @@ fn has_target(entity: &Entity, kind: Kind) -> bool {
             .is_some_and(|value| !value.is_empty())
 }
 
-fn admit_light(
+fn admit(
     entity: &Entity,
     kind: Kind,
     template: bool,
     targets: &map_core::light::Targets<'_>,
 ) -> Result<(), String> {
-    if matches!(kind, Kind::Fog) {
-        return fog::admit(entity);
-    }
-    if matches!(kind, Kind::PlayerSpawn) {
-        return spawns::admit(entity);
-    }
-    if matches!(kind, Kind::LightingOrigin) {
-        return names::admit(entity);
-    }
-    if matches!(kind, Kind::SpotlightTarget) {
-        return super::targets::admit(entity);
-    }
-    if matches!(kind, Kind::StaticProp) {
-        return props::admit(entity, template);
+    match kind {
+        Kind::Fog => return fog::admit(entity),
+        Kind::Sprite => return sprites::admit(entity),
+        Kind::PlayerSpawn => return spawns::admit(entity),
+        Kind::LightingOrigin => return names::admit(entity),
+        Kind::SpotlightTarget => return super::targets::admit(entity),
+        Kind::StaticProp => return props::admit(entity, template),
+        Kind::Point | Kind::Spot | Kind::Environment => {}
     }
     if !entity.solids.is_empty()
         || !entity.extra.is_empty()
@@ -212,13 +209,13 @@ fn admit_light(
     Ok(())
 }
 
-fn scalar(entity: &Entity, key: &str) -> Result<f64, String> {
+fn scalar(entity: &Entity, key: &str, label: &str) -> Result<f64, String> {
     entity
         .properties
         .get(key)
         .and_then(|value| value.parse::<f64>().ok())
         .filter(|value| value.is_finite())
-        .ok_or_else(|| format!("Static child light {key} must be finite"))
+        .ok_or_else(|| format!("{label} {key} must be finite"))
 }
 
 pub(super) fn check_pose(entity: &Entity, kind: Kind) -> Result<(), String> {
@@ -226,31 +223,27 @@ pub(super) fn check_pose(entity: &Entity, kind: Kind) -> Result<(), String> {
 }
 
 fn check_pose_parameters(entity: &Entity, kind: Kind, template: bool) -> Result<(), String> {
-    if matches!(kind, Kind::Fog) {
-        return fog::check_pose(entity);
-    }
-    if matches!(kind, Kind::PlayerSpawn) {
-        return spawns::check_pose(entity);
-    }
-    if matches!(kind, Kind::LightingOrigin) {
-        return names::check_point(entity);
-    }
-    if matches!(kind, Kind::SpotlightTarget) {
-        return targets::check_pose(entity);
-    }
-    if matches!(kind, Kind::StaticProp) {
-        return props::check_pose(entity).map(|_| ());
-    }
+    let label = match kind {
+        Kind::Fog => return fog::check_pose(entity),
+        Kind::LightingOrigin => return names::check_point(entity),
+        Kind::SpotlightTarget => return targets::check_pose(entity),
+        Kind::StaticProp => return props::check_pose(entity).map(|_| ()),
+        Kind::PlayerSpawn => "Child player spawn",
+        Kind::Sprite => "Child sprite",
+        Kind::Point | Kind::Spot | Kind::Environment => "Static child light",
+    };
     if entity.properties.get("origin").is_none() {
-        return Err("Static child light requires canonical property origin".into());
+        return Err(format!("{label} requires canonical property origin"));
     }
     let origin = vector(entity, "origin")?;
     if origin.abs().max_element() > crate::map::MAX_COMPILE_COORD {
-        return Err("Static child light origin exceeds finite Source compile bounds".into());
+        return Err(format!(
+            "{label} origin exceeds finite Source compile bounds"
+        ));
     }
     let angles = vector(entity, "angles")?;
-    if entity.properties.get("angle").is_some() && scalar(entity, "angle")? != 0.0 {
-        return Err("Static child light legacy angle must be absent or zero".into());
+    if entity.properties.get("angle").is_some() && scalar(entity, "angle", label)? != 0.0 {
+        return Err(format!("{label} legacy angle must be absent or zero"));
     }
     if matches!(kind, Kind::Spot | Kind::Environment) {
         if template
@@ -261,12 +254,12 @@ fn check_pose_parameters(entity: &Entity, kind: Kind, template: bool) -> Result<
         {
             return Ok(());
         }
+        let pitch = scalar(entity, "pitch", label)?;
         let label = if matches!(kind, Kind::Environment) {
             "environment light"
         } else {
             "spotlight"
         };
-        let pitch = scalar(entity, "pitch")?;
         if !(-90.0..=90.0).contains(&pitch) {
             return Err(format!(
                 "Static child {label} pitch must be between -90 and 90"

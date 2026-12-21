@@ -1508,7 +1508,7 @@ impl Builder<'_> {
             ),
         };
         let diagnostic = light_helper
-            || reference.is_some_and(|point| point.icon_limited)
+            || reference.is_some_and(|point| point.image_error.is_some() && icon.is_none())
             || helper.is_some_and(|helper| !helper.errors.is_empty())
             || icon.is_some_and(|icon| icon.asset.material.is_none());
         if let Some(point) = reference
@@ -1518,11 +1518,16 @@ impl Builder<'_> {
                 .first()
                 .or_else(|| icon.and_then(|icon| icon.asset.report.error.as_ref()))
                 .map(String::as_str)
-                .or_else(|| point.icon_limited.then_some("Scene icon limit reached"))
+                .or(point.image_error.as_deref())
         {
-            self.issues.push(SceneIssue::Instance {
+            let issue = SceneIssue::Instance {
                 owner: point.owner,
                 message: format!("{}: {error}", point.source),
+            };
+            self.issues.push(if diagnostic {
+                issue
+            } else {
+                SceneIssue::effect(issue)
             });
         }
         let [r, g, b] = if diagnostic {

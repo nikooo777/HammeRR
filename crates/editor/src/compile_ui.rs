@@ -77,6 +77,16 @@ fn admitted(
     }
 }
 
+pub(crate) fn append_instance_helpers(summary: &mut String, stats: &serde_json::Value) {
+    for (key, label, _, reason) in editor_core::session::instance_contents::HELPER_PREVIEWS {
+        if let Some(n) = stats[key].as_u64().filter(|&count| count > 0) {
+            summary.push_str(&format!(
+                "\n{label}: {n} · before compile-region filtering\n{reason}"
+            ));
+        }
+    }
+}
+
 fn hdr_lighting_details(stats: &serde_json::Value) -> String {
     let hdr = &stats["hdr"];
     if !hdr.is_object() {
@@ -1283,48 +1293,7 @@ impl Controller {
                         editor_core::session::instance_contents::STATIC_PROP_PREVIEW_REASON
                     ));
                 }
-                if let Some(origins) = stats["lighting_origins"].as_u64().filter(|&count| count > 0) {
-                    summary.push_str(&format!(
-                        "\nExpanded lighting origins: {origins} · before compile-region filtering\n{}",
-                        editor_core::session::instance_contents::LIGHTING_ORIGIN_PREVIEW_REASON
-                    ));
-                }
-                if let Some(targets) = stats["spotlight_targets"].as_u64().filter(|&count| count > 0) {
-                    summary.push_str(&format!(
-                        "\nExpanded spotlight targets: {targets} · before compile-region filtering\n{}",
-                        editor_core::session::instance_contents::SPOTLIGHT_TARGET_PREVIEW_REASON
-                    ));
-                }
-                if let Some(spawns) = stats["player_spawns"].as_u64().filter(|&count| count > 0) {
-                    summary.push_str(&format!(
-                        "\nExpanded player spawns: {spawns} · before compile-region filtering\n{}",
-                        editor_core::session::instance_contents::PLAYER_SPAWN_PREVIEW_REASON
-                    ));
-                }
-                if let Some(helpers) = stats["visclusters"].as_u64().filter(|&count| count > 0) {
-                    summary.push_str(&format!(
-                        "\nVisibility helpers: {helpers} · expanded before compile-region filtering\n{}",
-                        editor_core::session::instance_contents::VISCLUSTER_PREVIEW_REASON
-                    ));
-                }
-                if let Some(helpers) = stats["occluders"].as_u64().filter(|&count| count > 0) {
-                    summary.push_str(&format!(
-                        "\nOccluder helpers: {helpers} · expanded before compile-region filtering\n{}",
-                        editor_core::session::instance_contents::OCCLUDER_PREVIEW_REASON
-                    ));
-                }
-                if let Some(helpers) = stats["overlays"].as_u64().filter(|&count| count > 0) {
-                    summary.push_str(&format!(
-                        "\nOverlay helpers: {helpers} · expanded before compile-region filtering\n{}",
-                        editor_core::session::instance_contents::OVERLAY_PREVIEW_REASON
-                    ));
-                }
-                if let Some(samples) = stats["cubemaps"].as_u64().filter(|&count| count > 0) {
-                    summary.push_str(&format!(
-                        "\nCubemap samples: {samples} · expanded before compile-region filtering\n{}",
-                        editor_core::session::instance_contents::CUBEMAP_PREVIEW_REASON
-                    ));
-                }
+                append_instance_helpers(&mut summary, stats);
                 for dependency in stats["dependencies"]
                     .as_array()
                     .into_iter()

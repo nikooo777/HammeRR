@@ -27,6 +27,7 @@ mod ordering;
 mod overlays;
 mod props;
 mod spawns;
+mod sprites;
 mod targets;
 mod terrain;
 mod visclusters;
@@ -457,6 +458,8 @@ pub struct InstanceStats {
     #[serde(skip_serializing_if = "is_zero")]
     pub fog_controllers: usize,
     #[serde(skip_serializing_if = "is_zero")]
+    pub sprites: usize,
+    #[serde(skip_serializing_if = "is_zero")]
     pub static_props: usize,
     #[serde(skip_serializing_if = "is_zero")]
     pub lighting_origins: usize,
@@ -779,7 +782,7 @@ fn child_admission(
         }
         if !map_core::brush::is_detail(entity) {
             return Err(format!(
-                "Child entity {} ({}) is unsupported; only world/func_detail brushes, bounded unnamed func_brush, func_wall and stationary water models, unnamed static point/spot/environment lights and static LDR fog controllers, bounded static props, scoped info_lighting and info_target helpers, neutral player spawns, consumed func_viscluster volumes, unnamed stationary func_occluder helpers, bounded unnamed info_overlay projections, bounded env_cubemap samples and bounded func_instance helpers are supported",
+                "Child entity {} ({}) is unsupported; only world/func_detail brushes, bounded unnamed func_brush, func_wall and stationary water models, unnamed static point/spot/environment lights and static LDR fog controllers, unnamed env_sprite, bounded static props, scoped info_lighting and info_target helpers, neutral player spawns, consumed func_viscluster volumes, unnamed stationary func_occluder helpers, bounded unnamed info_overlay projections, bounded env_cubemap samples and bounded func_instance helpers are supported",
                 entity.id,
                 entity.classname().unwrap_or("missing class")
             ));

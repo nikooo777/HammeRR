@@ -3249,14 +3249,11 @@ impl Session {
             view.additive_sprite_guides,
         );
         if let Some(layer) = &mut layer {
-            let slots = view.entity_images.then(|| {
-                let used = icons
-                    .values()
-                    .filter(|icon| icon.asset.material.is_some())
-                    .count();
-                render::icons::MAX_INSTANCES.saturating_sub(used)
-            });
-            layer.points = references.point_helpers(self, slots);
+            let displayed = icons
+                .values()
+                .filter(|icon| icon.asset.material.is_some())
+                .count();
+            layer.points = references.point_helpers(self, view, displayed);
         }
         let model_guides = self.fgd_model_guides(document, &evaluation, view.entity_model_guides);
         let mut lighting =

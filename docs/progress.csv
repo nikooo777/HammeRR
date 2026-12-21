@@ -54,7 +54,7 @@ E10,Advanced color workflows (++),100
 E11,AI-first entity graph operations,100
 E12,Point-entity gallery,100
 R01,Prefab library,100
-R02,Referenced map instances,94
+R02,Referenced map instances,95
 R03,Create and edit instances in context (++),100
 R04,Instance collapse with shared preparation rules,100
 D01,Create and remove displacements,100
@@ -96,7 +96,7 @@ C08,Cubemaps and lighting origins,80
 C09,Visibility controls and areas,100
 C10,Brush entity origins and behavior,60
 C11,Detail prop generation,100
-C12,Instance expansion,72
+C12,Instance expansion,74
 C13,Build recipes and quality settings,100
 C14,Build progress and cancellation,100
 W01,"Autosave, backup and recovery",100

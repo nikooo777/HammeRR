@@ -44,22 +44,5 @@ pub(super) fn admit(entity: &Entity) -> Result<(), String> {
                 .into(),
         );
     }
-    check_pose(entity)
-}
-
-pub(super) fn check_pose(entity: &Entity) -> Result<(), String> {
-    if entity.properties.get("origin").is_none() {
-        return Err("Child player spawn requires canonical property origin".into());
-    }
-    let origin = vector(entity, "origin")?;
-    if origin.abs().max_element() > crate::map::MAX_COMPILE_COORD {
-        return Err("Child player spawn origin exceeds finite Source compile bounds".into());
-    }
-    vector(entity, "angles")?;
-    if let Some(angle) = entity.properties.get("angle")
-        && angle.parse::<f64>().ok() != Some(0.0)
-    {
-        return Err("Child player spawn legacy angle must be absent or zero".into());
-    }
-    Ok(())
+    entities::check_pose(entity, entities::Kind::PlayerSpawn)
 }

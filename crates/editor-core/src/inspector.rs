@@ -330,6 +330,9 @@ fn field(
             result.description.push(' ');
         }
         result.description.push_str("Instance parameter. Bind this entire value with replace01–replace10 on the containing reference. Compile the parent map.");
+        if matches!(kind, "choices" | "flags" | "integer" | "float") {
+            return result;
+        }
     }
     if detail_tint {
         result.description = "Three integer linear RGB channels from 0 to 255 attenuate compiled detail lighting. White keeps its original intensity; 128 approximately halves a linear channel. Compiler Fullbright starts from tinted white. Dynamic lights and the client's mat_fullbright override keep their engine behavior.".into();

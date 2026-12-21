@@ -8,12 +8,15 @@ use source_formats::vmf::Entity;
 
 use super::{AUXILIARY_BYTES, Owner, Presentation, Session, count_bytes};
 
+mod images;
+
 const SOURCE_BUDGET: usize = render::references::MAX_CPU_BYTES - AUXILIARY_BYTES;
 const BUDGET_ERROR: &str = "Instance point helpers exceed the shared 64 MiB CPU budget";
 
 pub(super) struct Style {
     helper: Appearance,
     icon: Option<String>,
+    sprite: bool,
 }
 
 impl Style {
@@ -44,6 +47,7 @@ pub(super) fn styles(session: &Session) -> Styles {
         "env_fog_controller",
         "info_player_terrorist",
         "info_player_counterterrorist",
+        "env_sprite",
     ]
     .into_iter()
     .map(|name| {
@@ -53,8 +57,9 @@ pub(super) fn styles(session: &Session) -> Styles {
             .filter(|_| !matches!(name, "light_spot" | "light_environment"));
         let mut helper = class.map(Appearance::resolve).unwrap_or_default();
         helper.unsupported = Vec::new();
+        let sprite = name == "env_sprite";
         let icon = match class
-            .filter(|_| !helper.invalid_size)
+            .filter(|_| !helper.invalid_size && !sprite)
             .and_then(Session::reference_icon)
         {
             Some(Ok(path)) if path.len() <= 256 => Some(path.to_owned()),
@@ -68,7 +73,14 @@ pub(super) fn styles(session: &Session) -> Styles {
             }
             None => None,
         };
-        (name, Arc::new(Style { helper, icon }))
+        (
+            name,
+            Arc::new(Style {
+                helper,
+                icon,
+                sprite,
+            }),
+        )
     })
     .collect()
 }
@@ -100,9 +112,10 @@ pub(in crate::session) struct Source {
 
 impl std::fmt::Display for Source {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let kind = if self.style.sprite { "sprite" } else { "point" };
         write!(
             f,
-            "Child point {} · {}",
+            "Child {kind} {} · {}",
             self.child,
             self.occurrence.label()
         )
@@ -120,6 +133,7 @@ impl Source {
     pub(super) fn has_marker(&self, session: &Session, view: render::ViewOptions) -> bool {
         view.entity_helpers
             || !self.style.helper.errors.is_empty()
+            || self.style.sprite && self.sprite_marker(session, view)
             || self.icon_path().is_some_and(|path| {
                 view.entity_images
                     || session
@@ -149,16 +163,18 @@ pub(super) fn sources(
     styles: &Styles,
     owners: &mut [Owner],
 ) -> Result<(Arc<[Source]>, Budget, usize), String> {
-    let count = prepared.stats().map_or(0, |stats| {
-        stats.point_lights
-            + stats.spot_lights
-            + stats.environment_lights
-            + stats.spotlight_targets
-            + stats.lighting_origins
-            + stats.cubemaps
-            + stats.fog_controllers
-            + stats.player_spawns
-    });
+    let Some(stats) = prepared.stats() else {
+        return Ok((Arc::default(), Budget::default(), prop_bytes));
+    };
+    let count = stats.point_lights
+        + stats.spot_lights
+        + stats.environment_lights
+        + stats.spotlight_targets
+        + stats.lighting_origins
+        + stats.cubemaps
+        + stats.fog_controllers
+        + stats.player_spawns
+        + stats.sprites;
     if count == 0 {
         return Ok((Arc::default(), Budget::default(), prop_bytes));
     }
@@ -170,6 +186,7 @@ pub(super) fn sources(
     let mut bytes = prop_bytes
         .max(prepared.occurrence_bytes())
         .checked_add(count * (size_of::<Source>() + size_of::<Point<'_>>()))
+        .and_then(|bytes| bytes.checked_add(stats.sprites * images::MAX_ERROR_BYTES))
         .and_then(|bytes| bytes.checked_add(styles.values().map(|style| style.bytes()).sum()))
         .filter(|bytes| *bytes <= SOURCE_BUDGET)
         .ok_or(BUDGET_ERROR)?;
@@ -251,44 +268,5 @@ impl Presentation {
         self.points
             .iter()
             .filter(|source| self.owners.contains(&source.owner))
-    }
-
-    pub(in crate::session) fn point_helpers<'a>(
-        &'a self,
-        session: &Session,
-        mut slots: Option<usize>,
-    ) -> Vec<Point<'a>> {
-        let mut points = Vec::with_capacity(self.points.len());
-        let mut assets = BTreeMap::new();
-        for source in self.visible_points() {
-            let path = source.icon_path();
-            let icon_limited = path.is_some() && slots == Some(0);
-            let icon = path.and_then(|path| {
-                let library = &session.materials.icons;
-                let asset = if let Some(remaining) = slots.as_mut().filter(|slots| **slots > 0) {
-                    let asset = assets
-                        .entry(path)
-                        .or_insert_with(|| library.load(&session.game, path));
-                    if asset.material.is_some() {
-                        *remaining -= 1;
-                    }
-                    asset.clone()
-                } else {
-                    library
-                        .cached(path)
-                        .filter(|asset| asset.report.error.is_some())?
-                };
-                Some(Session::fgd_icon_instance(&source.entity, asset))
-            });
-            points.push(Point {
-                owner: source.owner,
-                source,
-                icon_limited,
-                entity: &source.entity,
-                helper: &source.style.helper,
-                icon,
-            });
-        }
-        points
     }
 }

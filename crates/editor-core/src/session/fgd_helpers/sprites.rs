@@ -17,7 +17,7 @@ use crate::sprite_resource::{self, MAX_REFERENCE_BYTES, preview};
 use super::{super::Session, classification::Facts};
 
 pub(super) const LIMITS: &str = concat!(
-    "One sprite() on a generic point class with model(sprite). Explicit .vmt or sprites/<basename>.spr only, no dotted filename stems. Centered vp_parallel Sprite and 1–64 LDR frames. Shared limits of 64 successes/failures, 32 MiB encoded data, 64 KiB VMT, 4 MiB VTF, 512 pixels per axis and 256 admitted images in entity-ID order. ",
+    "One sprite() on a generic point class with model(sprite). Explicit .vmt or sprites/<basename>.spr only, no dotted filename stems. Centered vp_parallel Sprite and 1–64 LDR frames. Shared limits of 64 successes/failures, 32 MiB encoded data, 64 KiB VMT, 4 MiB VTF, 512 pixels per axis and 256 admitted images. Root entities in ID order precede visible child points in expansion order. ",
     "Raw guides use unlit RGBA frame zero and positive finite Scale, with relative corners within ±65536. With authored guides enabled, set Render Mode explicitly. Modes 1, 2 and 4 multiply sampled RGBA by FX Color (editor gamma 2.2) and FX Amount once. Modes 5 and 7 use material white and sampled alpha, ignoring vertex RGBA. Render FX gates visibility. Mode 10 hides the image. ",
     "Distort and Hologram use sampled jitter for the FX blend. Hologram fades with forward camera depth. Sprite brightness still uses FX Amount. Explode has no extra sprite effect. ",
     "Modes 3 and 9 require env_sprite and Perspective. Displayed means eligible to draw. Settled visibility uses the proxy's coverage against preview depth and screen edges, without query latency, temporal fades or player zoom. Missing GlowProxySize defaults to 2. Multiplayer delivery clamps and rounds to whole units from 1 to 64. Modulation RGBA and world size precede glow adjustments. RGB uses FX blend, visibility and distance falloff. Mode 3 scales size by distance/200. Mode 9 keeps world size. Constant glow uses FX Amount in place of falloff and keeps world size in both modes. ",
@@ -168,13 +168,12 @@ impl BlendPreview {
         {
             return Err("rendercolor requires a color255 or string property".into());
         }
-        let color = self
-            .rendercolor
-            .raw
-            .as_deref()
-            .filter(|raw| raw.split_whitespace().count() == 3)
-            .and_then(|raw| render_color::rgb(Some(raw)).ok())
-            .ok_or("FX Color requires three integer RGB channels from 0 to 255")?;
+        let color = render_color::sprite_rgb(
+            self.rendercolor
+                .raw
+                .as_deref()
+                .ok_or("Missing sprite FX Color")?,
+        )?;
         let hdr_color_scale = match self.hdr_scale() {
             Ok(scale) => Some(scale),
             Err(error) => {
@@ -195,13 +194,9 @@ impl BlendPreview {
     }
 
     fn hdr_scale(&self) -> Result<f32, String> {
-        let value = self
-            .hdrcolorscale
-            .scalar()?
-            .filter(|value| (0.0..=MAX_HDR_RADIANCE).contains(value))
-            .ok_or_else(|| {
-                format!("HDRColorScale requires a finite value from 0 to {MAX_HDR_RADIANCE}")
-            })?;
+        let value = self.hdrcolorscale.scalar()?.ok_or_else(|| {
+            format!("HDRColorScale requires a finite value from 0 to {MAX_HDR_RADIANCE}")
+        })?;
         Ok(value as f32)
     }
 }
@@ -249,12 +244,7 @@ impl Input {
                 self.property
             ));
         }
-        raw.trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|&value| (value as f32).is_finite() && (value == 0.0 || value as f32 != 0.0))
-            .map(Some)
-            .ok_or_else(|| format!("{} must be finite in native precision", self.property))
+        source_formats::entity_resources::sprite_scalar(self.property, raw).map(Some)
     }
 
     fn proxy_radius(&mut self) -> Result<u8, String> {
@@ -288,9 +278,6 @@ impl Spawn {
         const TEMPORARY: u32 = 0x8000;
         let rate = Input::lookup(class, entity, "framerate", false);
         let framerate = rate.scalar()?.unwrap_or(0.0);
-        if !(0.0..=60.0).contains(&framerate) {
-            return Err("Sprite Framerate preview requires 0–60 frames per second".into());
-        }
         let flags = Input::lookup(class, entity, "spawnflags", false);
         if let Some(error) = flags.error {
             return Err(error);
@@ -554,6 +541,29 @@ pub(super) fn row(
     (report, instance)
 }
 
+pub(in crate::session) fn reference_row(
+    session: &Session,
+    entity: &Entity,
+    invalid_size: bool,
+    view: ViewOptions,
+    displayed: usize,
+    admit: bool,
+) -> Result<(Report, Option<Instance>), &'static str> {
+    let class = session
+        .definitions()
+        .class("env_sprite")
+        .ok_or("Load an FGD with an env_sprite definition to preview Sprite resources")?;
+    let facts = Facts::for_entity(entity, class, invalid_size);
+    Ok(resolve(
+        session,
+        class,
+        entity,
+        &facts,
+        (view.sprite_resources, view.additive_sprite_guides, admit),
+        displayed,
+    ))
+}
+
 fn resolve(
     session: &Session,
     class: &Class,
@@ -611,6 +621,11 @@ fn resolve(
     }
     if !supported {
         report.error = Some("Exactly one zero-argument sprite() declaration and model(sprite) property are required".into());
+        return (report, None);
+    }
+    if let Some((_, error)) = compiler::instances::unresolved_parameter(entity) {
+        report.state = "unavailable";
+        report.error = Some(preview(&error, 512));
         return (report, None);
     }
     let path = report.model.error.clone().map_or_else(

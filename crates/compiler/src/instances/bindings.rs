@@ -20,6 +20,16 @@ pub const ENTITY_BINDING_FIELDS: &[(&str, &str, &str)] = &[
     ("env_fog_controller", "foglerptime", "float"),
     ("env_fog_controller", "use_angles", "choices"),
     ("env_cubemap", "cubemapsize", "choices"),
+    ("env_sprite", "model", "sprite"),
+    ("env_sprite", "framerate", "string"),
+    ("env_sprite", "scale", "string"),
+    ("env_sprite", "spawnflags", "flags"),
+    ("env_sprite", "GlowProxySize", "float"),
+    ("env_sprite", "HDRColorScale", "float"),
+    ("env_sprite", "rendermode", "choices"),
+    ("env_sprite", "renderfx", "choices"),
+    ("env_sprite", "renderamt", "integer"),
+    ("env_sprite", "rendercolor", "color255"),
     ("info_overlay", "material", "material"),
     ("info_overlay", "RenderOrder", "integer"),
     ("info_overlay", "StartU", "float"),
@@ -156,26 +166,35 @@ fn hidden_brush(entity: &Entity) -> bool {
         && entity.solids.iter().all(|solid| solid.hidden)
 }
 
-fn malformed_overlay_material(entity: &Entity) -> Option<(&str, String)> {
-    if !overlays::is_helper(entity) {
+fn malformed_parameter(entity: &Entity) -> Option<(&str, String)> {
+    let class = entity.classname()?;
+    let sprite = class.eq_ignore_ascii_case("env_sprite");
+    if !sprite && !overlays::is_helper(entity) {
         return None;
     }
     let (key, _) = entity.properties.iter().find(|(key, value)| {
-        key.eq_ignore_ascii_case("material")
-            && value.contains('$')
-            && (*key != "material" || map_core::light::parameter_name(value).is_none())
+        if !value.contains('$') {
+            return false;
+        }
+        let field = key.split_once('#').map_or(*key, |(base, _)| base);
+        let supported = if sprite {
+            entity_field("env_sprite", field).is_some()
+        } else {
+            field.eq_ignore_ascii_case("material")
+        };
+        supported && entity_parameter(class, key, value).is_none()
     })?;
     Some((
         key,
         format!(
-            "Overlay {} requires a whole $name in material. Embedded or malformed replacements are unsupported.",
+            "{class} {} requires a whole $name in {key}. Embedded or malformed replacements are unsupported.",
             entity.id
         ),
     ))
 }
 
 pub(super) fn defer_admission(entity: &Entity) -> Result<bool, String> {
-    if let Some((_, error)) = malformed_overlay_material(entity) {
+    if let Some((_, error)) = malformed_parameter(entity) {
         return Err(error);
     }
     let class = entity.classname().unwrap_or_default();
@@ -215,7 +234,7 @@ fn parameter(entity: &Entity) -> Option<(&str, &str)> {
 }
 
 pub fn unresolved_parameter(entity: &Entity) -> Option<(&str, String)> {
-    if let Some(error) = malformed_overlay_material(entity) {
+    if let Some(error) = malformed_parameter(entity) {
         return Some(error);
     }
     let (key, name) = parameter(entity)?;

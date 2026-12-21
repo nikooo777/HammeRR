@@ -5,7 +5,7 @@ pub use bounds::SourceRadianceBounds;
 
 pub const MIN_EXPOSURE_EV: f32 = -8.0;
 pub const MAX_EXPOSURE_EV: f32 = 8.0;
-pub const MAX_HDR_RADIANCE: f64 = 65_504.0;
+pub use source_formats::render_color::MAX_HDR_RADIANCE;
 pub const HDR_DISPLAY_CURVE: &str = "reinhard_per_channel";
 pub const HDR_DISPLAY_POLICY: &str = "Manual editor HDR scene: unexposed linear RGB, linear fog and translucent composition, one scene exposure 2^EV and per-channel Reinhard x/(1+x), then one sRGB encoding; editor overlays follow display conversion. No native adaptation or framebuffer parity.";
 

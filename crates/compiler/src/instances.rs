@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use glam::DVec3;
 use map_core::{BrushGeometry, Document, ObjectId};
+use source_formats::gamefs::GameFs;
 use source_formats::vmf::{Entity, Solid, Vmf, parse_vec3};
 
 use crate::{Control, Diagnostic, FileIdentity, FileStamp, Report};
@@ -64,6 +65,10 @@ pub const MAX_TERRAIN_SOURCE_VERTICES: usize = 65_536;
 pub const MAX_TERRAIN_EXPANDED_VERTICES: usize = 262_144;
 pub const MAX_TERRAIN_GRID_WORK: usize = 2_097_152;
 pub const MAX_LIGHTING_ORIGIN_NAME_BYTES: usize = 127;
+pub const MAX_PREVIEW_MATERIAL_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_PREVIEW_MATERIAL_METADATA: usize = 4 * 1024 * 1024;
+pub const MAX_PREVIEW_MATERIAL_PATHS: usize = 512;
+pub const MAX_PREVIEW_MATERIAL_LOOKUPS: usize = 4096;
 
 #[derive(Clone, Debug)]
 pub struct SourceLocation {
@@ -334,6 +339,7 @@ impl SourceContext {
 pub struct DependencyGuard {
     source: SourceContext,
     files: Vec<(String, FileIdentity)>,
+    materials: Option<std::sync::Arc<crate::asset_sources::AssetSourceGuard>>,
 }
 
 impl DependencyGuard {
@@ -366,6 +372,7 @@ impl DependencyGuard {
         vmf: &'a Vmf,
         file: &str,
         text: &str,
+        materials: PreviewMaterials<'_>,
         control: &Control,
         report: &mut Report,
     ) -> Result<PreparedInstances<'a>, String> {
@@ -376,7 +383,7 @@ impl DependencyGuard {
             Some(&self.source),
             control,
             report,
-            PreparationPurpose::Edit(file, text),
+            PreparationPurpose::Preview(materials, Some((file, text))),
         )
         .map_err(|error| error.message)?;
         prepared
@@ -394,6 +401,9 @@ impl DependencyGuard {
                 return Err(io::Error::other("Instance dependency resolution changed"));
             }
             identity.verify_metadata()?;
+        }
+        if let Some(materials) = &self.materials {
+            materials.verify_metadata()?;
         }
         Ok(())
     }
@@ -841,7 +851,7 @@ pub(crate) struct StaticPropMetadata<'a> {
     pub lighting_origins: Option<&'a StaticPropBindings>,
 }
 
-pub const BRUSH_MODEL_PREPARATION_DEFERRED: &str = "Child brush-model effective pivots, initial poses and local bounds require material-aware Compile; reference preparation is deferred";
+pub const BRUSH_MODEL_PREPARATION_DEFERRED: &str = "Source-only resolution defers child brush-model pivots, initial poses and local bounds. Refresh instance contents or compile with mounted materials to resolve them.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrushModelPreparation {
@@ -851,23 +861,48 @@ pub enum BrushModelPreparation {
 }
 
 #[derive(Clone, Copy)]
+pub struct PreviewMaterials<'a> {
+    pub game: &'a GameFs,
+    pub brush_texture_shadows: bool,
+}
+
+#[derive(Clone, Copy)]
 enum PreparationPurpose<'a> {
     Reference,
-    Edit(&'a str, &'a str),
-    Collapse(Option<(&'a source_formats::gamefs::GameFs, bool)>),
-    Compile(&'a source_formats::gamefs::GameFs, bool),
+    Preview(PreviewMaterials<'a>, Option<(&'a str, &'a str)>),
+    Collapse(Option<(&'a GameFs, bool)>),
+    Compile(&'a GameFs, bool),
 }
 
 impl<'a> PreparationPurpose<'a> {
     fn is_collapse(self) -> bool {
         matches!(self, Self::Collapse(_))
     }
-    fn materials(self) -> Option<(&'a source_formats::gamefs::GameFs, bool)> {
+
+    fn materials(self) -> Option<(&'a GameFs, bool)> {
         match self {
             Self::Compile(fs, shadows) => Some((fs, shadows)),
             Self::Collapse(materials) => materials,
-            Self::Reference | Self::Edit(..) => None,
+            Self::Preview(materials, _) => Some((materials.game, materials.brush_texture_shadows)),
+            Self::Reference => None,
         }
+    }
+
+    fn material_sources(self) -> crate::asset_sources::BuildMaterialSources {
+        if !matches!(self, Self::Preview(..)) {
+            return crate::asset_sources::BuildMaterialSources::default();
+        }
+        crate::asset_sources::BuildMaterialSources::bounded_with_trace(
+            MAX_PREVIEW_MATERIAL_BYTES,
+            MAX_PREVIEW_MATERIAL_PATHS,
+            MAX_PREVIEW_MATERIAL_PATHS,
+            MAX_PREVIEW_MATERIAL_LOOKUPS,
+            Some(source_formats::gamefs::SourceTraceLimits {
+                rows: MAX_PREVIEW_MATERIAL_LOOKUPS,
+                bytes: MAX_PREVIEW_MATERIAL_METADATA,
+                path_bytes: 4096,
+            }),
+        )
     }
 }
 
@@ -890,6 +925,7 @@ pub struct InstanceBrush<'a> {
     pub file: &'a str,
     pub original: u32,
     pub detail: bool,
+    pub model: Option<&'a Entity>,
     pub solid: &'a Solid,
 }
 
@@ -919,7 +955,12 @@ impl PreparedInstances<'_> {
     pub fn brush_model_preparation(&self) -> BrushModelPreparation {
         if !self.has_brush_models() {
             BrushModelPreparation::Absent
-        } else if self.material_sources.is_some() {
+        } else if self.material_sources.is_some()
+            || self
+                .dependencies
+                .as_ref()
+                .is_some_and(|guard| guard.materials.is_some())
+        {
             BrushModelPreparation::Resolved
         } else {
             BrushModelPreparation::Deferred
@@ -993,23 +1034,48 @@ impl PreparedInstances<'_> {
     }
 
     pub fn generated_brushes(&self) -> impl Iterator<Item = InstanceBrush<'_>> {
+        self.brushes(false)
+    }
+
+    pub fn reference_brushes(
+        &self,
+    ) -> Result<impl Iterator<Item = InstanceBrush<'_>>, &'static str> {
+        self.compilation_vmf()?;
+        if self.collapse_order.is_some() {
+            return Err("Editable collapse geometry may still contain origin volumes");
+        }
+        Ok(self.brushes(true))
+    }
+
+    fn brushes(&self, models: bool) -> impl Iterator<Item = InstanceBrush<'_>> {
         self.vmf
             .world
             .solids
             .iter()
-            .map(|solid| (solid, false))
+            .map(|solid| (solid, false, None))
             .chain(
                 self.vmf
                     .entities
                     .iter()
-                    .filter(|entity| {
-                        !visclusters::is_helper(entity)
-                            && !occluders::is_helper(entity)
-                            && !brush_models::is_model(entity)
+                    .filter_map(move |entity| {
+                        if visclusters::is_helper(entity) || occluders::is_helper(entity) {
+                            return None;
+                        }
+                        let model = match brush_models::classname(entity) {
+                            Some("func_brush" | "func_wall") if models => Some(entity),
+                            Some(_) => return None,
+                            None => None,
+                        };
+                        Some((entity, model))
                     })
-                    .flat_map(|entity| entity.solids.iter().map(|solid| (solid, true))),
+                    .flat_map(|(entity, model)| {
+                        entity
+                            .solids
+                            .iter()
+                            .map(move |solid| (solid, model.is_none(), model))
+                    }),
             )
-            .filter_map(move |(solid, detail)| {
+            .filter_map(move |(solid, detail, model)| {
                 let (owner, file, original, _) =
                     &self.provenance.get(&format!("solid:{}", solid.id))?.legacy;
                 Some(InstanceBrush {
@@ -1017,6 +1083,7 @@ impl PreparedInstances<'_> {
                     file,
                     original: *original,
                     detail,
+                    model,
                     solid,
                 })
             })
@@ -1053,6 +1120,22 @@ pub fn resolve<'a>(
     report: &mut Report,
 ) -> Result<PreparedInstances<'a>, Diagnostic> {
     resolve_purpose(vmf, source, control, report, PreparationPurpose::Reference)
+}
+
+pub fn resolve_for_preview<'a>(
+    vmf: &'a Vmf,
+    source: Option<&SourceContext>,
+    materials: PreviewMaterials<'_>,
+    control: &Control,
+    report: &mut Report,
+) -> Result<PreparedInstances<'a>, Diagnostic> {
+    resolve_purpose(
+        vmf,
+        source,
+        control,
+        report,
+        PreparationPurpose::Preview(materials, None),
+    )
 }
 
 pub fn selected_collapse_roots(vmf: &Vmf, selected: &[ObjectId]) -> Result<Vec<ObjectId>, String> {
@@ -1446,9 +1529,21 @@ fn prepare_purpose_roots<'a>(
         None,
         None,
     ));
+    let materials = if matches!(purpose, PreparationPurpose::Preview(..)) {
+        prepared
+            .material_sources
+            .take()
+            .map(|sources| sources.original_source_guard(control, MAX_PREVIEW_MATERIAL_METADATA))
+            .transpose()
+            .map_err(|error| failure(first, error.to_string()))?
+            .map(std::sync::Arc::new)
+    } else {
+        None
+    };
     prepared.dependencies = Some(DependencyGuard {
         source: source.clone(),
         files: expanded_sources.files,
+        materials,
     });
     prepared.stats = Some(stats);
     prepared.vmf = Cow::Owned(expanded);

@@ -93,7 +93,8 @@ pub(super) fn light_value_binding_scope() -> Value {
         "spotlight_pitch_properties":properties_for_kind(ValueKind::SpotlightPitch),
         "spotlight_pitch_classes":classes_for_kind(ValueKind::SpotlightPitch),"spotlight_pitch_degrees":[-90,90],
         "scalar_literal":"one finite number; nonnegative except spotlight pitch; hard falloff zero or one","other_scalar_parameters":false,"func_instance_parms":false,
-        "standalone_unresolved_compilation":false,"authored_lighting_preview_resolution":false
+        "standalone_unresolved_compilation":false,"authored_lighting_preview_resolution":true,
+        "authored_lighting_preview_scope":"Visible placements in refreshed, enabled Instance contents. Unresolved standalone lights remain excluded."
     })
 }
 

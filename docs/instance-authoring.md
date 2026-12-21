@@ -77,7 +77,7 @@ Hard falloff accepts only `0` or `1`. An absent or empty maximum distance or har
 Both fields keep integer authoring controls for ordinary literals. Replacement strings may supply a fractional maximum distance accepted by the compiler.
 
 Unresolved tokens stay as text. They exclude the lamp from authored-lighting preview and prevent standalone compilation, including **Fullbright**.
-Reference inspection resolves values and reports counts. It does not preview child lighting.
+Refresh **Instance contents** in the parent to [preview the resolved lights](instance-contents.md#show-surfaces-and-lights).
 Only immediate child point/spot distances consume these bindings. Use [explicit forwarding](#forward-light-values-through-nested-references) to pass values through more helpers. Environment distances and embedded tokens remain unsupported.
 
 ## Bind legacy light attenuation

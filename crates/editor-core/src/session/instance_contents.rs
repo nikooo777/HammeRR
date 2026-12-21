@@ -3,14 +3,12 @@ use std::mem::size_of;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use compiler::instances::{
-    self, BrushModelPreparation, DependencyGuard, InstanceStats, SourceLocation,
-};
+use compiler::instances::{self, DependencyGuard, InstanceStats, SourceLocation};
 use glam::DVec3;
 use map_core::query::{Hit, Ray};
 use map_core::surface::FaceId;
 use map_core::{BrushGeometry, Document, ObjectId};
-use render::references::{self, Brush, Mesh};
+use render::references::{self, Brush, Face, Mesh, Surface};
 use render::scene::{LineVertex, TerrainNormalOverride, Vertex};
 use serde_json::{Value, json};
 use source_formats::vmf::{Vmf, parse_vec3};
@@ -19,16 +17,17 @@ use super::worker::{Slot, Ticket};
 use super::{Actor, Session};
 
 mod edit;
+mod lights;
 mod models;
 pub use edit::ChildChange;
 mod terrain;
 
-pub const BRUSH_MODEL_PREVIEW_REASON: &str = "Child brush models have no reference geometry or icons; model bounds, picking and framing are unavailable. Refresh checks source geometry and properties, not material or native compilation validity. Refresh leaves effective pivots, model-local bounds and consumed origin-volume counts unknown until material-aware Compile.";
+pub const BRUSH_MODEL_PREVIEW_REASON: &str = "Refresh resolves child func_brush and func_wall pivots and initial poses from the saved solids and mounted materials. Picking and framing use the posed bodies. Origin brushes and invisible water volumes have no reference geometry.";
 pub const STATIC_PROP_PREVIEW_REASON: &str = "Refresh checks static-prop sources without reading models. Enable Instance contents to load supported models for display, root-reference picking and framing. Models use the shared model cache; Reload models refreshes assets.";
-pub const ENVIRONMENT_LIGHT_PREVIEW_REASON: &str = "Child lights, sun/sky illumination and icons are not shown in the reference or authored-lighting preview; child light bounds, picking and framing are unavailable.";
+pub const ENVIRONMENT_LIGHT_PREVIEW_REASON: &str = "Refresh Instance contents and enable it with Unshadowed authored lighting in Textured view. Visible references share the constant light and sun limits with the parent. Child lights add no icons, picking or framing bounds.";
 pub const FOG_PREVIEW_REASON: &str = "Child fog controllers are compiled but are not selectable in the parent's Fog preview. Child fog, controller icons, bounds, picking and framing are unavailable in the reference preview.";
 pub const LIGHTING_ORIGIN_PREVIEW_REASON: &str = "Child lighting-origin helpers have no reference geometry or icons; helper bounds, picking and framing are unavailable.";
-pub const SPOTLIGHT_TARGET_PREVIEW_REASON: &str = "Child spotlight targets have no reference geometry or icons; target bounds, picking and framing are unavailable. Child spotlight targeting is compiled but is not shown in the reference or authored-lighting preview.";
+pub const SPOTLIGHT_TARGET_PREVIEW_REASON: &str = "Authored lighting uses transformed spotlight targets with resolved names. They add no icons, picking or framing bounds.";
 pub const PLAYER_SPAWN_PREVIEW_REASON: &str = "Child player-spawn models and icons are not shown in the reference preview; spawn bounds, picking and framing are unavailable.";
 pub const VISCLUSTER_PREVIEW_REASON: &str = "Child visibility helpers have no reference geometry or icons; helper bounds, picking and framing are unavailable.";
 pub const OCCLUDER_PREVIEW_REASON: &str = "Child occluder helpers have no reference geometry or icons; helper bounds, picking and framing are unavailable.";
@@ -45,6 +44,7 @@ struct Key {
     generation: u64,
     revision: u64,
     path: Option<PathBuf>,
+    brush_texture_shadows: bool,
 }
 
 impl Key {
@@ -53,6 +53,7 @@ impl Key {
             generation: session.document_generation,
             revision: session.document.revision(),
             path: session.path.clone(),
+            brush_texture_shadows: session.compile_options().brush_texture_shadows,
         }
     }
 
@@ -97,6 +98,7 @@ pub struct Request {
     key: Key,
     vmf: Option<Vmf>,
     location: Option<SourceLocation>,
+    game: Arc<source_formats::gamefs::GameFs>,
     edit: Option<edit::Proposal>,
     worker: Ticket,
 }
@@ -124,11 +126,13 @@ struct Owner {
     bounds: Option<[DVec3; 2]>,
     world_brushes: usize,
     detail_brushes: usize,
+    brush_models: usize,
+    model_brushes: usize,
 }
 
 impl Owner {
     fn json(&self) -> Value {
-        json!({"owner":format!("entity:{}",self.id),"file":self.file,"origin":self.origin.to_array(),"angles":self.angles.to_array(),"bounds":self.bounds.map(|bounds|bounds.map(|point|point.to_array())),"world_brushes":self.world_brushes,"detail_brushes":self.detail_brushes})
+        json!({"owner":format!("entity:{}",self.id),"file":self.file,"origin":self.origin.to_array(),"angles":self.angles.to_array(),"bounds":self.bounds.map(|bounds|bounds.map(|point|point.to_array())),"world_brushes":self.world_brushes,"detail_brushes":self.detail_brushes,"brush_models":self.brush_models,"model_brushes":self.model_brushes})
     }
 }
 
@@ -136,31 +140,31 @@ struct BrushRecord {
     bounds: [DVec3; 2],
     file: String,
     child: u32,
+    child_entity: Option<u32>,
     detail: bool,
-    faces: Vec<FaceRecord>,
 }
 
-struct FaceRecord {
-    side: u32,
-    indices: std::ops::Range<u32>,
-    terrain: Option<TerrainRecord>,
-}
-
-struct TerrainRecord {
-    power: u32,
-    vertices: usize,
-}
-
-impl FaceRecord {
-    fn json(&self, owner: u32, brush: &BrushRecord) -> Value {
-        let mut row = json!({"owner":format!("entity:{owner}"),"file":brush.file,"child_brush":brush.child,"child_side":self.side,"triangles":(self.indices.end-self.indices.start)/3});
-        if let Some(terrain) = &self.terrain {
-            row["terrain"] = true.into();
-            row["power"] = terrain.power.into();
-            row["vertices"] = terrain.vertices.into();
+impl BrushRecord {
+    fn provenance(&self, owner: u32) -> Value {
+        let mut row =
+            json!({"owner":format!("entity:{owner}"),"file":self.file,"child_brush":self.child});
+        if let Some(entity) = self.child_entity {
+            row["child_entity"] = entity.into();
         }
         row
     }
+}
+
+fn face_json(face: &Face, owner: u32, brush: &BrushRecord) -> Value {
+    let mut row = brush.provenance(owner);
+    row["child_side"] = face.original_side.into();
+    row["triangles"] = (face.indices.len() / 3).into();
+    if let Surface::Terrain(patch) = &face.surface {
+        row["terrain"] = true.into();
+        row["power"] = (patch.mesh.size - 1).ilog2().into();
+        row["vertices"] = patch.mesh.positions.len().into();
+    }
+    row
 }
 
 struct Ready {
@@ -172,22 +176,43 @@ struct Ready {
     dependencies: Option<DependencyGuard>,
     edit: Option<edit::Preview>,
     stats: InstanceStats,
-    brush_model_preparation: BrushModelPreparation,
     diagnostics: Vec<Value>,
     diagnostics_truncated: bool,
     cpu_bytes: usize,
     gpu_bytes: usize,
     props: Vec<models::Prop>,
+    lights: Arc<[lights::Source]>,
     control: compiler::Control,
 }
 
+impl Ready {
+    fn verify(&self, session: &Session) -> Result<(), String> {
+        if !self.key.current(session) {
+            return Err("Map or referring path changed. Refresh instance contents".into());
+        }
+        if self.stats.brush_models > 0
+            && self.key.brush_texture_shadows != session.compile_options().brush_texture_shadows
+        {
+            return Err("Brush texture shadows changed. Refresh instance contents".into());
+        }
+        if let Some(guard) = &self.dependencies {
+            guard
+                .verify_metadata()
+                .map_err(|error| bounded(&error.to_string()))?;
+        }
+        Ok(())
+    }
+}
+
 pub struct Presentation {
+    pub(crate) extra_vertices: usize,
     pub mesh: Option<Arc<Mesh>>,
     pub terrain_normals: Arc<BTreeMap<FaceId, TerrainNormalOverride>>,
     pub owners: BTreeSet<u32>,
     pub report: Value,
     pub models: Vec<render::models::Instance>,
     pub(in crate::session) model_sources: Vec<models::ModelSource>,
+    lights: Arc<[lights::Source]>,
 }
 
 fn bounded(value: &str) -> String {
@@ -243,14 +268,7 @@ fn allocation(
     .checked_add(mesh.brushes.capacity().checked_mul(size_of::<Brush>())?)?
     .checked_add(records_capacity.checked_mul(size_of::<BrushRecord>())?)?
     .checked_add(records.iter().try_fold(0usize, |bytes, record| {
-        bytes
-            .checked_add(
-                record
-                    .faces
-                    .capacity()
-                    .checked_mul(size_of::<FaceRecord>())?,
-            )?
-            .checked_add(record.file.capacity())
+        bytes.checked_add(record.file.capacity())
     })?)?
     .checked_add(owners_capacity.checked_mul(size_of::<Owner>())?)?
     .checked_add(
@@ -296,22 +314,27 @@ impl Request {
                 dependencies: None,
                 edit: None,
                 stats: InstanceStats::default(),
-                brush_model_preparation: BrushModelPreparation::Absent,
                 diagnostics: Vec::new(),
                 diagnostics_truncated: false,
                 cpu_bytes: 0,
                 gpu_bytes: 0,
                 props: Vec::new(),
+                lights: Arc::default(),
                 control: self.control.clone(),
             });
         };
         let mut report = compiler::Report::default();
+        let materials = instances::PreviewMaterials {
+            game: &self.game,
+            brush_texture_shadows: self.key.brush_texture_shadows,
+        };
         let (prepared, edit) = if let Some(proposal) = &self.edit {
             let edit = proposal.prepare(&self.control)?;
             let prepared = proposal.guard.preview_child(
                 vmf,
                 &edit.file,
                 &edit.text,
+                materials,
                 &self.control,
                 &mut report,
             )?;
@@ -323,11 +346,25 @@ impl Request {
                 .map(|location| location.hydrate(&self.control))
                 .transpose()
                 .map_err(|error| bounded(&error.to_string()))?;
-            let prepared = instances::resolve(vmf, source.as_ref(), &self.control, &mut report)
-                .map_err(|error| bounded(&error.message))?;
+            let prepared = instances::resolve_for_preview(
+                vmf,
+                source.as_ref(),
+                materials,
+                &self.control,
+                &mut report,
+            )
+            .map_err(|error| bounded(&error.message))?;
             (prepared, None)
         };
         let (props, prop_bytes) = models::sources(&prepared, &self.control)?;
+        let (lights, source_bytes) = lights::sources(&prepared, &self.control, prop_bytes)?;
+        let source_bytes = if prepared.stats().is_some_and(|stats| stats.brush_models > 0) {
+            source_bytes
+                .checked_add(instances::MAX_PREVIEW_MATERIAL_METADATA)
+                .ok_or("Instance material source size overflow")?
+        } else {
+            source_bytes
+        };
         let mut owners = vmf
             .entities
             .iter()
@@ -350,6 +387,8 @@ impl Request {
                     bounds: None,
                     world_brushes: 0,
                     detail_brushes: 0,
+                    brush_models: 0,
+                    model_brushes: 0,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -361,7 +400,7 @@ impl Request {
                     bytes.checked_add(owner.file.capacity())
                 })
             })
-            .and_then(|bytes| bytes.checked_add(prop_bytes))
+            .and_then(|bytes| bytes.checked_add(source_bytes))
             .ok_or("Instance owner CPU size overflow")?;
         let terrain::Prepared {
             mut surfaces,
@@ -383,7 +422,8 @@ impl Request {
         }
         let mut mesh = Mesh::default();
         let mut records = Vec::<BrushRecord>::new();
-        for brush in prepared.generated_brushes() {
+        let mut face_bytes = 0usize;
+        for brush in prepared.reference_brushes()? {
             self.control.checkpoint()?;
             if brush.file.len() > instances::MAX_FIELD_BYTES {
                 return Err("Instance leaf filename exceeds its field limit".into());
@@ -396,6 +436,7 @@ impl Request {
                 .iter()
                 .any(|side| side.displacement.is_some());
             let mut counts = [0usize; 3];
+            let mut additional_bytes = geometry.faces.len() * size_of::<Face>();
             for face in &geometry.faces {
                 self.control.checkpoint()?;
                 let side = &brush.solid.sides[face.side];
@@ -407,8 +448,8 @@ impl Request {
                         })
                         .ok_or("Instance terrain surface is missing")?;
                     [
-                        surface.mesh.positions.len(),
-                        surface.triangles.len() * 3,
+                        surface.draw.mesh.positions.len(),
+                        surface.draw.triangles.len() * 3,
                         surface.edges.len() * 2,
                     ]
                 } else if has_terrain {
@@ -420,6 +461,10 @@ impl Request {
                         face.vertices.len() * 2,
                     ]
                 };
+                additional_bytes += side.material.len();
+                if side.displacement.is_none() {
+                    additional_bytes += face.vertices.capacity() * size_of::<DVec3>();
+                }
                 for (count, additional) in counts.iter_mut().zip(additional) {
                     *count = count
                         .checked_add(additional)
@@ -467,15 +512,7 @@ impl Request {
                         )?
                         .checked_add(terrain_normals_bytes)
                 })
-                .and_then(|bytes| {
-                    bytes.checked_add(
-                        records
-                            .iter()
-                            .map(|record| record.faces.capacity() * size_of::<FaceRecord>())
-                            .sum::<usize>()
-                            + geometry.faces.len() * size_of::<FaceRecord>(),
-                    )
-                })
+                .and_then(|bytes| bytes.checked_add(face_bytes)?.checked_add(additional_bytes))
                 .and_then(|bytes| {
                     records
                         .iter()
@@ -500,7 +537,7 @@ impl Request {
             faces
                 .try_reserve_exact(geometry.faces.len())
                 .map_err(|error| error.to_string())?;
-            for face in &geometry.faces {
+            for face in geometry.faces {
                 self.control.checkpoint()?;
                 let side = &brush.solid.sides[face.side];
                 if has_terrain && side.displacement.is_none() {
@@ -508,8 +545,39 @@ impl Request {
                 }
                 let first = mesh.vertices.len() as u32;
                 let face_first = mesh.indices.len() as u32;
-                if let Some(info) = &side.displacement {
-                    let surface = surfaces
+                let (_, _, _, original_side) = prepared
+                    .face_origin(side.id)
+                    .ok_or("Instance child face provenance missing")?;
+                let record = |surface, end| Face {
+                    original_side,
+                    indices: face_first..end,
+                    side: source_formats::vmf::Side {
+                        id: side.id,
+                        plane: side.plane,
+                        material: side.material.clone(),
+                        u_axis: side.u_axis,
+                        v_axis: side.v_axis,
+                        rotation: side.rotation,
+                        lightmap_scale: side.lightmap_scale,
+                        smoothing_groups: side.smoothing_groups,
+                        displacement: None,
+                        extra_properties: Default::default(),
+                        extra: Vec::new(),
+                    },
+                    surface,
+                };
+                if side.displacement.is_some() {
+                    map_core::surface::validate_projection(side, face.plane.normal, &face.vertices)
+                        .and_then(|()| {
+                            map_core::surface::validate_lightmap_scale(side.lightmap_scale)
+                        })
+                        .map_err(|error| {
+                            format!("Instance terrain side {original_side}: {error}")
+                        })?;
+                    let terrain::Surface {
+                        draw: surface,
+                        edges,
+                    } = surfaces
                         .remove(&FaceId {
                             solid: brush.solid.id,
                             side: side.id,
@@ -555,7 +623,7 @@ impl Request {
                         mesh.indices
                             .extend(triangle.map(|index| first + index as u32));
                     }
-                    for edge in &surface.edges {
+                    for edge in &edges {
                         self.control.checkpoint()?;
                         for &index in edge {
                             mesh.edges.push(LineVertex {
@@ -564,17 +632,10 @@ impl Request {
                             });
                         }
                     }
-                    let (_, _, _, original_side) = prepared
-                        .face_origin(side.id)
-                        .ok_or("Instance child face provenance missing")?;
-                    faces.push(FaceRecord {
-                        side: original_side,
-                        indices: face_first..mesh.indices.len() as u32,
-                        terrain: Some(TerrainRecord {
-                            power: info.power,
-                            vertices: mesh.vertices.len() - first as usize,
-                        }),
-                    });
+                    faces.push(record(
+                        Surface::Terrain(Box::new(surface)),
+                        mesh.indices.len() as u32,
+                    ));
                     continue;
                 }
                 for &position in &face.vertices {
@@ -605,14 +666,6 @@ impl Request {
                     mesh.indices
                         .extend([first, first + index as u32, first + index as u32 + 1]);
                 }
-                let (_, _, _, original_side) = prepared
-                    .face_origin(side.id)
-                    .ok_or("Instance child face provenance missing")?;
-                faces.push(FaceRecord {
-                    side: original_side,
-                    indices: face_first..mesh.indices.len() as u32,
-                    terrain: None,
-                });
                 for index in 0..face.vertices.len() {
                     for position in [
                         face.vertices[index],
@@ -624,6 +677,13 @@ impl Request {
                         });
                     }
                 }
+                faces.push(record(
+                    Surface::Polygon {
+                        points: face.vertices,
+                        normal: face.plane.normal,
+                    },
+                    mesh.indices.len() as u32,
+                ));
             }
             let bounds = mesh.vertices[first_vertex as usize..]
                 .iter()
@@ -632,18 +692,33 @@ impl Request {
                     [DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)],
                     |bounds, point| [bounds[0].min(point), bounds[1].max(point)],
                 );
-            mesh.brushes.push(Brush {
+            let entry = Brush {
                 owner: brush.owner,
+                solid: brush.solid.id,
+                faces,
                 vertices: first_vertex..mesh.vertices.len() as u32,
                 indices: first_index..mesh.indices.len() as u32,
                 edges: first_edge..mesh.edges.len() as u32,
-            });
+            };
+            face_bytes = face_bytes
+                .checked_add(entry.face_bytes())
+                .ok_or("Instance face storage overflow")?;
+            mesh.brushes.push(entry);
+            let child_entity = brush
+                .model
+                .map(|entity| {
+                    prepared
+                        .entity_origin(entity.id)
+                        .map(|(_, _, child)| child)
+                        .ok_or("Instance brush-model entity provenance missing")
+                })
+                .transpose()?;
             records.push(BrushRecord {
                 bounds,
                 file: brush.file.to_owned(),
                 child: brush.original,
+                child_entity,
                 detail: brush.detail,
-                faces,
             });
             let owner = owners
                 .iter_mut()
@@ -654,7 +729,12 @@ impl Request {
                     .bounds
                     .map_or(bounds, |old| [old[0].min(bounds[0]), old[1].max(bounds[1])]),
             );
-            if brush.detail {
+            if let Some(entity) = brush.model {
+                if entity.solids[0].id == brush.solid.id {
+                    owner.brush_models += 1;
+                }
+                owner.model_brushes += 1;
+            } else if brush.detail {
                 owner.detail_brushes += 1;
             } else {
                 owner.world_brushes += 1;
@@ -666,7 +746,7 @@ impl Request {
                 &owners,
                 owners.capacity(),
             )
-            .and_then(|bytes| bytes.checked_add(prop_bytes))
+            .and_then(|bytes| bytes.checked_add(source_bytes)?.checked_add(face_bytes))
             .and_then(|bytes| {
                 bytes
                     .checked_add(
@@ -701,7 +781,7 @@ impl Request {
             &owners,
             owners.capacity(),
         )
-        .and_then(|bytes| bytes.checked_add(prop_bytes))
+        .and_then(|bytes| bytes.checked_add(source_bytes)?.checked_add(face_bytes))
         .and_then(|bytes| bytes.checked_add(edit.as_ref().map_or(0, |edit| edit.text.len())))
         .and_then(|bytes| bytes.checked_add(terrain_normals_bytes))
         .ok_or("Instance CPU size overflow")?;
@@ -720,12 +800,12 @@ impl Request {
             dependencies,
             edit,
             stats: prepared.stats().cloned().unwrap_or_default(),
-            brush_model_preparation: prepared.brush_model_preparation(),
             diagnostics,
             diagnostics_truncated: report.diagnostics.len() > MAX_DIAGNOSTICS,
             cpu_bytes,
             gpu_bytes,
             props,
+            lights,
             control: self.control.clone(),
         })
     }
@@ -863,6 +943,7 @@ impl Session {
             key,
             vmf: has_instances.then(|| self.document.vmf().clone()),
             location,
+            game: self.game.clone(),
             edit,
             worker,
         })
@@ -904,11 +985,7 @@ impl Session {
             Err("Instance contents refresh cancelled".into())
         } else {
             result.result.and_then(|ready| {
-                if let Some(guard) = &ready.dependencies {
-                    guard
-                        .verify_metadata()
-                        .map_err(|error| bounded(&error.to_string()))?;
-                }
+                ready.verify(self)?;
                 Ok(ready)
             })
         };
@@ -949,17 +1026,11 @@ impl Session {
         {
             let _ = pending.control.cancel();
         }
-        let error = self.instance_contents.ready.as_ref().and_then(|ready| {
-            if !ready.key.current(self) {
-                Some("Map or referring path changed; Refresh instance contents".into())
-            } else {
-                ready
-                    .dependencies
-                    .as_ref()
-                    .and_then(|guard| guard.verify_metadata().err())
-                    .map(|error| bounded(&error.to_string()))
-            }
-        });
+        let error = self
+            .instance_contents
+            .ready
+            .as_ref()
+            .and_then(|ready| ready.verify(self).err());
         if let Some(error) = error {
             self.instance_contents.ready = None;
             self.invalidate_instance_model_preview();
@@ -969,7 +1040,7 @@ impl Session {
             self.instance_contents.presentation_key = None;
             return true;
         }
-        let model_owners = self.current_instance_contents().map(|ready| {
+        let model_owners = self.instance_contents.ready.as_ref().map(|ready| {
             ready
                 .owners
                 .iter()
@@ -983,7 +1054,7 @@ impl Session {
         {
             self.invalidate_instance_model_preview();
         }
-        let key = self.current_instance_contents().map(|ready| {
+        let key = self.instance_contents.ready.as_ref().map(|ready| {
             (
                 self.instance_contents_suppression(),
                 ready
@@ -1105,13 +1176,10 @@ impl Session {
     }
 
     fn current_instance_contents(&self) -> Option<&Ready> {
-        self.instance_contents.ready.as_deref().filter(|ready| {
-            ready.key.current(self)
-                && ready
-                    .dependencies
-                    .as_ref()
-                    .is_none_or(|guard| guard.verify_metadata().is_ok())
-        })
+        self.instance_contents
+            .ready
+            .as_deref()
+            .filter(|ready| ready.verify(self).is_ok())
     }
 
     fn instance_owner_enabled(&self, owner: &Owner) -> bool {
@@ -1161,16 +1229,21 @@ impl Session {
                 !ready.mesh.indices.is_empty()
                     || model_geometry.is_some_and(|geometry| !geometry.instances.is_empty())
             });
-        let visible = ready
+        let (visible, visible_geometry) = ready
             .map(|ready| {
                 ready
                     .owners
                     .iter()
                     .filter(|owner| self.instance_owner_visible(owner))
-                    .count()
+                    .fold((0_usize, false), |(owners, geometry), owner| {
+                        (
+                            owners + 1,
+                            geometry || self.instance_owner_bounds(owner).is_some(),
+                        )
+                    })
             })
             .unwrap_or_default();
-        let displayed = enabled && available && suppression.is_none() && visible > 0;
+        let displayed = enabled && available && suppression.is_none() && visible_geometry;
         let stored = if self.instance_contents.status.is_empty() {
             "not_loaded"
         } else {
@@ -1206,6 +1279,13 @@ impl Session {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        let model_brushes = ready.map_or(0, |ready| {
+            ready
+                .owners
+                .iter()
+                .map(|owner| owner.model_brushes)
+                .sum::<usize>()
+        });
         let summary = ready.map_or_else(
             || match stored {
                 "loading" => "Refreshing instance contents…",
@@ -1234,8 +1314,13 @@ impl Session {
                 } else {
                     "excluded by editor visibility filters"
                 };
+                let bodies = if model_brushes == 0 {
+                    String::new()
+                } else {
+                    format!(" · {model_brushes} model brush{}", if model_brushes == 1 { "" } else { "es" })
+                };
                 format!(
-                    "{} instance{} from {} file{} · {} world brush{} and {} detail brush{} · {display}",
+                    "{} instance{} from {} file{} · {} world brush{} and {} detail brush{}{bodies} · {display}",
                     ready.stats.instances,
                     if ready.stats.instances == 1 { "" } else { "s" },
                     ready.stats.files,
@@ -1247,7 +1332,23 @@ impl Session {
                 )
             },
         );
-        let brushes=ready.map(|ready|ready.mesh.brushes.iter().zip(&ready.brushes).take(MAX_ROWS).map(|(brush,record)|json!({"owner":format!("entity:{}",brush.owner),"file":record.file,"child_brush":record.child,"detail":record.detail,"bounds":record.bounds.map(|point|point.to_array())})).collect::<Vec<_>>()).unwrap_or_default();
+        let brushes = ready
+            .map(|ready| {
+                ready
+                    .mesh
+                    .brushes
+                    .iter()
+                    .zip(&ready.brushes)
+                    .take(MAX_ROWS)
+                    .map(|(brush, record)| {
+                        let mut row = record.provenance(brush.owner);
+                        row["detail"] = record.detail.into();
+                        row["bounds"] = json!(record.bounds.map(|point| point.to_array()));
+                        row
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         let faces = ready
             .map(|ready| {
                 ready
@@ -1256,23 +1357,18 @@ impl Session {
                     .iter()
                     .zip(&ready.brushes)
                     .flat_map(|(brush, record)| {
-                        record
+                        brush
                             .faces
                             .iter()
-                            .map(move |face| face.json(brush.owner, record))
+                            .map(move |face| face_json(face, brush.owner, record))
                     })
                     .take(MAX_ROWS)
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let has_terrain = ready.is_some_and(|ready| {
-            ready
-                .brushes
-                .iter()
-                .any(|brush| brush.faces.iter().any(|face| face.terrain.is_some()))
-        });
         let face_count = ready.map_or(0, |ready| {
             ready
+                .mesh
                 .brushes
                 .iter()
                 .map(|record| record.faces.len())
@@ -1295,36 +1391,46 @@ impl Session {
             "face_provenance":faces,"face_provenance_total":face_count,"face_provenance_truncated":face_count>MAX_ROWS,
             "diagnostics":ready.map(|ready|&ready.diagnostics),"diagnostics_truncated":ready.is_some_and(|ready|ready.diagnostics_truncated),
             "geometry":ready.map(|ready|json!({"vertices":ready.mesh.vertices.len(),"indices":ready.mesh.indices.len(),"line_vertices":ready.mesh.edges.len(),"triangles":ready.mesh.indices.len()/3,"cpu_bytes":ready.cpu_bytes,"gpu_bytes":ready.gpu_bytes,"parent_normal_faces":ready.terrain_normals.len(),"parent_normal_vertices":ready.terrain_normals.values().map(|value|value.normals.len()).sum::<usize>()})),
-            "policy":if ready.is_some_and(|ready|!ready.props.is_empty()) {"read_only_brush_terrain_static_prop_root_owner_picking"} else if has_terrain {"read_only_world_detail_terrain_root_owner_picking_no_material_loading"} else {"flat_read_only_world_detail_root_owner_picking_no_material_loading"},
+            "policy":"read_only_brush_terrain_static_prop_root_owner_picking",
             "authoring_bounds":"ordinary_root_objects_unchanged","limits":limits(),
             "light_value_bindings":super::instance_reference::light_value_binding_scope()
         });
-        let environment_lights = ready.map_or(0, |ready| ready.stats.environment_lights);
         if ready.is_some_and(|ready| ready.stats.fog_controllers > 0) {
             report["fog_preview"] = json!({"available":false,"reason":FOG_PREVIEW_REASON});
         }
-        if environment_lights > 0
-            || ready
-                .is_some_and(|ready| ready.stats.point_lights > 0 || ready.stats.spot_lights > 0)
-        {
+        if ready.is_some_and(|ready| {
+            ready.stats.environment_lights > 0
+                || ready.stats.point_lights > 0
+                || ready.stats.spot_lights > 0
+        }) {
             report["static_light_preview"] = json!({
-                "available":false,
-                "reason":if environment_lights > 0 { ENVIRONMENT_LIGHT_PREVIEW_REASON } else { "Child lights, illumination and icons are not shown in the reference or authored-lighting preview." }
+                "available":complete,
+                "reason":ENVIRONMENT_LIGHT_PREVIEW_REASON
             });
         }
         if let Some(ready) = ready.filter(|ready| ready.stats.brush_models > 0) {
+            let stationary = ready
+                .owners
+                .iter()
+                .map(|owner| owner.brush_models)
+                .sum::<usize>();
             report["brush_model_preview"] = json!({
-                "available":false,
+                "available":stationary > 0,
                 "reason":BRUSH_MODEL_PREVIEW_REASON,
-                "consumed_origin_brushes":if ready.brush_model_preparation == BrushModelPreparation::Deferred { None } else { Some(ready.stats.consumed_origin_brushes) },
-                "preparation":match ready.brush_model_preparation {
-                    BrushModelPreparation::Absent => "absent",
-                    BrushModelPreparation::Deferred => "deferred",
-                    BrushModelPreparation::Resolved => "resolved",
-                },
-                "deferred_checks":if ready.brush_model_preparation == BrushModelPreparation::Deferred {
-                    vec!["effective_pivot", "initial_pose", "model_local_bounds", "materials", "native_compilation"]
-                } else { Vec::new() }
+                "stationary_models":stationary,
+                "body_brushes":model_brushes,
+                "invisible_volumes":ready.stats.brush_models - stationary,
+                "consumed_origin_brushes":ready.stats.consumed_origin_brushes,
+                "preparation":"resolved",
+                "brush_texture_shadows":ready.key.brush_texture_shadows,
+                "deferred_checks":["native_compilation"],
+            });
+            report["limits"]["brush_model_materials"] = json!({
+                "bytes":instances::MAX_PREVIEW_MATERIAL_BYTES,
+                "metadata_bytes":instances::MAX_PREVIEW_MATERIAL_METADATA,
+                "logical_paths":instances::MAX_PREVIEW_MATERIAL_PATHS,
+                "physical_paths":instances::MAX_PREVIEW_MATERIAL_PATHS,
+                "lookup_rows":instances::MAX_PREVIEW_MATERIAL_LOOKUPS,
             });
         }
         if let Some(ready) = ready.filter(|ready| ready.stats.static_props > 0) {
@@ -1338,7 +1444,7 @@ impl Session {
         }
         if ready.is_some_and(|ready| ready.stats.spotlight_targets > 0) {
             report["spotlight_target_preview"] = json!({
-                "available":false,
+                "available":complete,
                 "reason":SPOTLIGHT_TARGET_PREVIEW_REASON
             });
         }
@@ -1397,10 +1503,9 @@ impl Session {
             self.prepare_instance_models(ready);
         }
         let report = self.instance_report(enabled, 0, MAX_ROWS);
+        let cached = self.cached_instance_models();
         let ready = (enabled
-            && self
-                .cached_instance_models()
-                .is_none_or(|cached| cached.result.is_ok())
+            && cached.as_ref().is_none_or(|cached| cached.result.is_ok())
             && self.instance_contents_suppression().is_none())
         .then(|| self.current_instance_contents())
         .flatten();
@@ -1414,16 +1519,24 @@ impl Session {
                     .collect()
             })
             .unwrap_or_default();
+        let geometry = cached
+            .as_ref()
+            .and_then(|cached| cached.result.as_ref().ok())
+            .filter(|_| ready.is_some());
+        let extra_vertices = ready.map_or(0, |ready| {
+            let used = ready.mesh.vertices.len() + geometry.map_or(0, |g| g.vertices);
+            let gpu = geometry.map_or(ready.gpu_bytes, |g| g.gpu_bytes);
+            (references::MAX_VERTICES - used)
+                .min((references::MAX_GPU_BYTES - gpu) / size_of::<Vertex>())
+        });
         Presentation {
+            extra_vertices,
             mesh: ready.map(|ready| ready.mesh.clone()),
+            lights: ready.map(|ready| ready.lights.clone()).unwrap_or_default(),
             terrain_normals: ready
                 .map(|ready| ready.terrain_normals.clone())
                 .unwrap_or_default(),
-            model_sources: self
-                .cached_instance_models()
-                .as_ref()
-                .and_then(|cached| cached.result.as_ref().ok())
-                .filter(|_| ready.is_some())
+            model_sources: geometry
                 .map(|geometry| {
                     geometry
                         .sources
@@ -1433,11 +1546,7 @@ impl Session {
                         .collect()
                 })
                 .unwrap_or_default(),
-            models: self
-                .cached_instance_models()
-                .as_ref()
-                .and_then(|cached| cached.result.as_ref().ok())
-                .filter(|_| ready.is_some())
+            models: geometry
                 .map(|geometry| {
                     geometry
                         .instances
@@ -1455,9 +1564,16 @@ impl Session {
         }
     }
 
-    pub fn instance_contents_hits(&mut self, ray: &Ray, enabled: Option<bool>) -> Vec<Hit> {
+    pub(super) fn show_instance_brush(&mut self, brush: &Brush, view: render::ViewOptions) -> bool {
+        view.tool_textures
+            || !self
+                .materials
+                .all_tools(&self.game, brush.faces.iter().map(|face| &face.side))
+    }
+
+    pub fn instance_contents_hits(&mut self, ray: &Ray, view: render::ViewOptions) -> Vec<Hit> {
         self.preflight_instance_contents();
-        if !enabled.unwrap_or(self.view.instance_contents)
+        if !view.instance_contents
             || self.instance_contents_suppression().is_some()
             || !ray.origin.is_finite()
         {
@@ -1470,10 +1586,10 @@ impl Session {
             origin: ray.origin,
             direction,
         };
-        let Some(ready) = self.current_instance_contents() else {
+        let Some(ready) = self.instance_contents.ready.clone() else {
             return Vec::new();
         };
-        let models = (!ready.props.is_empty()).then(|| self.prepare_instance_models(ready));
+        let models = (!ready.props.is_empty()).then(|| self.prepare_instance_models(&ready));
         let geometry = models
             .as_ref()
             .and_then(|cached| cached.result.as_ref().ok());
@@ -1481,11 +1597,10 @@ impl Session {
             return Vec::new();
         }
         let mut hits = Vec::new();
-        for owner in ready
-            .owners
-            .iter()
-            .filter(|owner| self.instance_owner_visible(owner))
-        {
+        for owner in &ready.owners {
+            if !self.instance_owner_visible(owner) {
+                continue;
+            }
             let Some(bounds) = self.instance_owner_bounds(owner) else {
                 continue;
             };
@@ -1509,6 +1624,7 @@ impl Session {
                 .filter(|(brush, _)| brush.owner == owner.id)
             {
                 if !map_core::query::ray_intersects_bounds(&ray, record.bounds[0], record.bounds[1])
+                    || !self.show_instance_brush(brush, view)
                 {
                     continue;
                 }

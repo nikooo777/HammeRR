@@ -366,7 +366,7 @@ impl Session {
             "models":rows,"total":geometry.map_or(0,|geometry|geometry.instances.len()),
             "truncated":geometry.is_some_and(|geometry|geometry.instances.len()>MAX_ROWS),
             "geometry":geometry.map(|geometry|json!({"vertices":geometry.vertices,"indices":geometry.indices,"line_vertices_bound":geometry.lines,"cpu_bytes_bound":geometry.cpu_bytes,"gpu_bytes_bound":geometry.gpu_bytes})),
-            "material_policy":"authored_root_model_path","lighting_preview":false,
+            "material_policy":"authored_root_model_path","lighting_preview":true,
             "asset_currentness":"shared_model_cache_reload_models"
         })
     }

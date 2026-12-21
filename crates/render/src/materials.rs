@@ -903,6 +903,17 @@ impl MaterialLibrary {
         id
     }
 
+    pub fn all_tools<'a>(
+        &mut self,
+        fs: &GameFs,
+        mut sides: impl Iterator<Item = &'a source_formats::vmf::Side>,
+    ) -> bool {
+        sides.all(|side| {
+            let material = self.load(fs, &side.material);
+            self.get(material).tool
+        })
+    }
+
     pub fn load(&mut self, fs: &GameFs, name: &str) -> MaterialId {
         let key = name.to_ascii_lowercase();
         if let Some(&id) = self.by_name.get(&key) {

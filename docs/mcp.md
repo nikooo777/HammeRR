@@ -1650,11 +1650,13 @@ Use `pick_entity_placement` on a solid world or detail brush face, then
 ## Preview instance props
 
 1. Call `set_instance_contents` with `action: "refresh"` to check saved child VMFs.
-2. Call `set_view` or `render_view` with `instance_contents: true` to display supported child static props.
+2. Call `set_view` or `render_view` with `instance_contents: true` in Textured view to display child materials, terrain, stationary brush models and static props.
 3. Read `static_prop_preview` in `inspect_instance_contents` or the render's `instance_contents` report.
 4. Use `set_instance_contents` with `action: "frame"` and the current token to frame content bounds.
 
-Refresh does not read models. Display, picking and framing use the shared model cache.
+Set `lighting_preview: true` to light the assembly. Child lights use the same
+limits as parent lights. Each child light reports its outer reference ID.
+Refresh resolves brush poses and material rules. Display, picking and framing load static props through the shared model cache.
 Terrain joins share parent/child normals without changing parent geometry.
 `geometry.parent_normal_faces` and `parent_normal_vertices` count prepared parent
 updates. Joins that require parent LOD replacement return `available:false`;
@@ -3096,11 +3098,11 @@ Set `pack_water_assets:true` for **Pack liquid assets**, including supported sta
 For supported static Water surfaces or opaque slime with an explicit `$envmap env_cubemap`, combine `pack_water_assets:true`, `generate_reflections:true` and `lighting:"direct_ldr_hdr"`. The existing sample bindings select generated LDR/HDR pairs; incomplete captures or changed original inputs stop publication. Water bottom and underwater-overlay graphs still require explicit named static LDR/HDR envmaps. Omitted Water envmaps, runtime dependencies below the surface root and material cycles refuse. Water runtime envmap frames must be absent or zero; scalar Patch chains cannot edit the same key in multiple materials. All original declared resources remain packed, including overridden references.
 Liquid dependency reports use `incomplete_mip_chain` when a sampled texture lacks required mip levels. Correct the VTF before packing; see [native texture files](textures.md#native-texture-files).
 
-For [stationary child walls](instances.md#include-a-stationary-wall), use `tie_to_entity` with `classname:"func_wall"`, then set canonical `origin` through `set_entity_properties` or property-edit tools, or include one resolved origin brush. Keep source `angles` absent or zero, neutral render defaults and empty names; save the child and compile its parent through the ordinary compile tools. References can translate and rotate the whole wall. Body materials must be ordinary opaque SOLID; cutouts, `_minlight`, brush-only controls and `vrad_brush_cast_shadows:"1"` reject. Reference inspection counts these models but provides no model mesh or fabricated bounds.
+For [stationary child walls](instances.md#include-a-stationary-wall), use `tie_to_entity` with `classname:"func_wall"`, then set canonical `origin` through `set_entity_properties` or property-edit tools, or include one resolved origin brush. Keep source `angles` absent or zero, neutral render defaults and empty names; save the child and compile its parent through the ordinary compile tools. References can translate and rotate the whole wall. Body materials must be ordinary opaque SOLID; cutouts, `_minlight`, brush-only controls and `vrad_brush_cast_shadows:"1"` reject. Refresh **Instance contents** to see the assembled body.
 
 For [stationary child `func_brush` rotation](instances.md#rotate-a-stationary-child-brush), set canonical `angles` through `set_entity_properties` or property-edit tools.
 Save the child, then compile its parent. Compilation lowers the initial pose into body geometry and emits zero angles.
-`brush_model_preview.deferred_checks` includes `initial_pose`; reference inspection still provides no child model mesh.
+`brush_model_preview` reports stationary models, body brushes, consumed origin brushes and invisible volumes.
 
 For [prop variants](instances.md#static-props-per-reference), read
 `get_compile_settings` → `light_value_bindings.static_prop_fields`.

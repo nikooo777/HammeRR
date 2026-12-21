@@ -3037,7 +3037,7 @@ impl Session {
         selection_only: bool,
     ) -> Option<Hit> {
         self.preflight_instance_contents();
-        let references = self.instance_contents_hits(ray, Some(view.instance_contents));
+        let references = self.instance_contents_hits(ray, view);
         let hidden = self.hidden_brushes_for_view(true, view);
         let document = self.render_document();
         let filters = self.selection_filters();
@@ -3133,10 +3133,7 @@ impl Session {
         if !view.tool_textures {
             let (materials, game) = (&mut self.materials, &self.game);
             for solid in document.vmf().solids() {
-                let all_tools = solid.sides.iter().all(|side| {
-                    let id = materials.load(game, &side.material);
-                    materials.get(id).tool
-                });
+                let all_tools = materials.all_tools(game, solid.sides.iter());
                 if all_tools {
                     hidden.insert(solid.id);
                 }
@@ -3226,6 +3223,29 @@ impl Session {
         let (selected, selected_faces) = self.displayed_selection();
         let overlays = self.partition_face_overlays();
         let mut references = self.instance_contents_preview(view.instance_contents);
+        for (instance, source) in references.models.iter_mut().zip(&references.model_sources) {
+            instance.draw_surface = view.authored_models
+                && !self.baked_static_prop_replaces(|origin| source.matches(origin));
+        }
+        let layer = references
+            .mesh
+            .as_deref()
+            .map(|mesh| render::references::Layer {
+                mesh,
+                brushes: mesh
+                    .brushes
+                    .iter()
+                    .filter(|brush| {
+                        references.owners.contains(&brush.owner)
+                            && self.show_instance_brush(brush, view)
+                    })
+                    .collect(),
+                extra_vertices: references.extra_vertices,
+                light_sources: references
+                    .light_sources()
+                    .map(|source| &source.entity)
+                    .collect(),
+            });
         let document = self
             .model_browser
             .document(self)
@@ -3243,7 +3263,8 @@ impl Session {
             view.additive_sprite_guides,
         );
         let model_guides = self.fgd_model_guides(document, &evaluation, view.entity_model_guides);
-        let mut lighting = lighting_preview::prepare(document.vmf(), &evaluation.objects, view);
+        let mut lighting =
+            lighting_preview::prepare(document.vmf(), &evaluation.objects, view, &references);
         let baked_surfaces = allow_baked_surfaces && self.baked_surfaces_visible();
         let posed_models = particle_preview.as_ref().ok().map(|plan| &plan.models);
         let root_models = (baked_surfaces
@@ -3263,10 +3284,6 @@ impl Session {
             }
             models
         });
-        for (instance, source) in references.models.iter_mut().zip(&references.model_sources) {
-            instance.draw_surface = view.authored_models
-                && !self.baked_static_prop_replaces(|origin| source.matches(origin));
-        }
         let empty_terrain_normals = BTreeMap::new();
         let parent_terrain_normals = if baked_surfaces {
             &empty_terrain_normals
@@ -3298,6 +3315,7 @@ impl Session {
             view.lighting_preview && textured,
             textured.then_some(view.fx_shape),
             &references.models,
+            layer.as_ref(),
             !baked_surfaces,
             view.entity_helpers,
             parent_terrain_normals,
@@ -3354,24 +3372,17 @@ impl Session {
             material_generation: self.materials.generation(),
         });
         mesh.lighting = lighting;
-        let report = references.report;
-        if let Some(reference_mesh) = references.mesh
-            && let Err(error) = if baked_surfaces {
-                mesh.append_reference_outlines(&reference_mesh, &references.owners, &selected)
+        if let Some(layer) = layer
+            && let Err(error) = if baked_surfaces || textured {
+                mesh.append_reference_outlines(&layer, &selected)
             } else {
-                mesh.append_references(
-                    &reference_mesh,
-                    &mut self.materials,
-                    &references.owners,
-                    &selected,
-                    view.selection_tint,
-                )
+                mesh.append_references(&layer, &mut self.materials, &selected, view.selection_tint)
             }
         {
             drop(mesh);
-            return self.instance_contents_scene_failure(view, report, error);
+            return self.instance_contents_scene_failure(view, references.report, error);
         }
-        self.retain_instance_contents_render_report(report);
+        self.retain_instance_contents_render_report(references.report);
         if let Some(points) = self.pointfile_points() {
             mesh.set_leak_path(points);
         }

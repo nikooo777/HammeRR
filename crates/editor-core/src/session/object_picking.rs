@@ -64,7 +64,7 @@ impl Session {
         let camera = self.camera;
         let far_z = self.view_far_z(&camera)?;
         self.preflight_instance_contents();
-        let references = self.instance_contents_hits(ray, None);
+        let references = self.instance_contents_hits(ray, self.view());
         let hidden = self.hidden_tool_brushes();
         let document = self.render_document();
         let evaluation = self.working_evaluation(document);

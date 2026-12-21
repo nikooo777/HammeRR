@@ -628,12 +628,13 @@ pub(crate) fn validate_uvs(
 pub(crate) fn terrain_frames(
     mesh: &map_core::DisplacementMesh,
     normals: &[[f64; 3]],
+    triangles: &[[usize; 3]],
     coordinates: &[[f32; 2]],
     side: &Side,
     dimensions: [u32; 2],
     transform: [f32; 4],
 ) -> Result<Vec<[f32; 4]>, String> {
-    if let Some(error) = crate::scene::terrain::receiver_error(mesh, normals) {
+    if let Some(error) = crate::scene::terrain::receiver_error(mesh, normals, triangles) {
         return Err(error.into());
     }
     if coordinates.len() != mesh.positions.len() {
@@ -656,7 +657,7 @@ pub(crate) fn terrain_frames(
         transform,
     )?;
     let mut frames = Vec::new();
-    for triangle in mesh.triangles() {
+    for &triangle in triangles {
         let [a, b, c] = triangle.map(|index| mesh.positions[index].as_vec3().as_dvec3());
         let [ua, ub, uc] =
             triangle.map(|index| glam::DVec2::from_array(coordinates[index].map(f64::from)));
@@ -725,17 +726,14 @@ impl Report {
 
     pub(crate) fn reject_terrain(
         &mut self,
-        face: map_core::surface::FaceId,
+        label: &str,
         material: &str,
         triangles: usize,
         reason: &str,
     ) {
         self.terrain.excluded_surfaces += 1;
         self.terrain.excluded_triangles += triangles;
-        self.error(format!(
-            "Terrain side {} on brush {} · {}: {reason}",
-            face.side, face.solid, material
-        ));
+        self.error(format!("Terrain {label} · {material}: {reason}"));
     }
 
     pub(crate) fn error(&mut self, error: String) {

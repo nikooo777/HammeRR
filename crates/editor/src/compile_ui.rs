@@ -1249,16 +1249,22 @@ impl Controller {
                 }
                 let points = stats["point_lights"].as_u64().unwrap_or_default();
                 let spots = stats["spot_lights"].as_u64().unwrap_or_default();
+                let suns = stats["environment_lights"].as_u64().unwrap_or_default();
                 if points > 0 || spots > 0 {
                     summary.push_str(&format!(
-                        "\nExpanded static lights: {points} point · {spots} spot · before compile-region filtering\nChild lights, illumination and icons are not shown in the reference or authored-lighting preview."
+                        "\nExpanded static lights: {points} point · {spots} spot · before compile-region filtering"
                     ));
                 }
-                if let Some(lights) = stats["environment_lights"].as_u64().filter(|&count| count > 0) {
+                if suns > 0 {
                     summary.push_str(&format!(
-                        "\nSun and sky lights: {lights} · expanded before compile-region filtering\n{}",
-                        editor_core::session::instance_contents::ENVIRONMENT_LIGHT_PREVIEW_REASON
+                        "\nSun and sky lights: {suns} · expanded before compile-region filtering"
                     ));
+                }
+                if points > 0 || spots > 0 || suns > 0 {
+                    summary.push('\n');
+                    summary.push_str(
+                        editor_core::session::instance_contents::ENVIRONMENT_LIGHT_PREVIEW_REASON,
+                    );
                 }
                 if let Some(models) = stats["brush_models"].as_u64().filter(|&count| count > 0) {
                     summary.push_str(&format!(

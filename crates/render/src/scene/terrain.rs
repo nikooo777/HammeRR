@@ -247,6 +247,7 @@ pub(super) fn prepare(vmf: &Vmf) -> Prepared {
 pub(crate) fn receiver_error(
     mesh: &DisplacementMesh,
     normals: &[[f64; 3]],
+    triangles: &[[usize; 3]],
 ) -> Option<&'static str> {
     if mesh.positions.iter().any(|point| {
         !point.is_finite() || point.abs().max_element() > map_core::checks::SOURCE_COORDINATE_LIMIT
@@ -263,7 +264,7 @@ pub(crate) fn receiver_error(
     if normals.iter().any(|normal| !valid_normal(*normal)) {
         return Some("Terrain authored lighting needs finite nonzero packed normals");
     }
-    for triangle in mesh.triangles() {
+    for &triangle in triangles {
         if let Some(reason) = crate::lighting::triangle_error(
             triangle.map(|index| mesh.positions[index].as_vec3()),
             triangle.map(|index| normals[index]),

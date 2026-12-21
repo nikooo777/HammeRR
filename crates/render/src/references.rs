@@ -1,5 +1,9 @@
 use std::ops::Range;
 
+use glam::DVec3;
+use map_core::DisplacementMesh;
+use source_formats::vmf::Side;
+
 use crate::scene::{LineVertex, Vertex};
 
 pub const MAX_VERTICES: usize = 262_144;
@@ -8,6 +12,13 @@ pub const MAX_LINES: usize = 524_288;
 pub const MAX_TRIANGLES: usize = 262_144;
 pub const MAX_CPU_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_GPU_BYTES: usize = 32 * 1024 * 1024;
+
+pub struct Layer<'a> {
+    pub mesh: &'a Mesh,
+    pub brushes: Vec<&'a Brush>,
+    pub extra_vertices: usize,
+    pub light_sources: Vec<&'a source_formats::vmf::Entity>,
+}
 
 #[derive(Debug, Default)]
 pub struct Mesh {
@@ -20,9 +31,59 @@ pub struct Mesh {
 #[derive(Debug)]
 pub struct Brush {
     pub owner: u32,
+    pub solid: u32,
+    pub faces: Vec<Face>,
     pub vertices: Range<u32>,
     pub indices: Range<u32>,
     pub edges: Range<u32>,
+}
+
+#[derive(Debug)]
+pub struct Face {
+    pub original_side: u32,
+    pub indices: Range<u32>,
+    pub side: Side,
+    pub surface: Surface,
+}
+
+#[derive(Debug)]
+pub enum Surface {
+    Polygon { points: Vec<DVec3>, normal: DVec3 },
+    Terrain(Box<Terrain>),
+}
+
+#[derive(Debug)]
+pub struct Terrain {
+    pub mesh: DisplacementMesh,
+    pub normals: Vec<[f64; 3]>,
+    pub triangles: Vec<[usize; 3]>,
+}
+
+impl Terrain {
+    pub fn heap_bytes(&self) -> usize {
+        self.mesh.positions.capacity() * size_of::<DVec3>()
+            + self.mesh.base_positions.capacity() * size_of::<DVec3>()
+            + self.mesh.alphas.capacity() * size_of::<f64>()
+            + self.normals.capacity() * size_of::<[f64; 3]>()
+            + self.triangles.capacity() * size_of::<[usize; 3]>()
+    }
+}
+
+impl Brush {
+    pub fn face_bytes(&self) -> usize {
+        self.faces.capacity() * size_of::<Face>()
+            + self
+                .faces
+                .iter()
+                .map(|face| {
+                    let geometry = match &face.surface {
+                        Surface::Polygon { points, .. } => points.capacity() * size_of::<DVec3>(),
+                        Surface::Terrain(patch) => size_of::<Terrain>() + patch.heap_bytes(),
+                    };
+                    face.side.material.capacity() + geometry
+                })
+                .sum::<usize>()
+    }
 }
 
 const COLOR: [u8; 3] = [94, 177, 209];
@@ -31,18 +92,14 @@ const SELECTED: [u8; 3] = [255, 167, 94];
 impl crate::scene::SceneMesh {
     pub fn append_references(
         &mut self,
-        mesh: &Mesh,
+        layer: &Layer<'_>,
         library: &mut crate::MaterialLibrary,
-        owners: &std::collections::BTreeSet<u32>,
         selected: &std::collections::HashSet<map_core::ObjectId>,
         selection_tint: bool,
     ) -> Result<(), String> {
+        let mesh = layer.mesh;
         let mut counts = [0usize; 3];
-        for brush in mesh
-            .brushes
-            .iter()
-            .filter(|brush| owners.contains(&brush.owner))
-        {
+        for brush in &layer.brushes {
             for (range, maximum) in [
                 (&brush.vertices, mesh.vertices.len()),
                 (&brush.indices, mesh.indices.len()),
@@ -131,11 +188,7 @@ impl crate::scene::SceneMesh {
             .try_reserve_exact(1)
             .map_err(|error| format!("Reference batch unavailable: {error}"))?;
         let first_index = self.indices.len() as u32;
-        for brush in mesh
-            .brushes
-            .iter()
-            .filter(|brush| owners.contains(&brush.owner))
-        {
+        for brush in &layer.brushes {
             let selected = selected.contains(&map_core::ObjectId::Entity(brush.owner));
             let color = if selected { SELECTED } else { COLOR };
             let surface_color = if selection_tint { color } else { COLOR };

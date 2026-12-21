@@ -413,13 +413,14 @@ impl Controller {
         if let Some(rows) = state["owners"].as_array() {
             for row in rows {
                 owners.push_str(&format!(
-                    "{} · {}\nOrigin ({}) · Angles ({})\nWorld brushes: {} · Detail brushes: {}\n",
+                    "{} · {}\nOrigin ({}) · Angles ({})\nWorld brushes: {} · Detail brushes: {} · Model brushes: {}\n",
                     row["owner"].as_str().unwrap_or("Instance"),
                     row["file"].as_str().unwrap_or("unavailable"),
                     coordinates(&row["origin"]),
                     coordinates(&row["angles"]),
                     row["world_brushes"],
-                    row["detail_brushes"]
+                    row["detail_brushes"],
+                    row["model_brushes"]
                 ));
                 if let Some(bounds) = row["bounds"].as_array()
                     && bounds.len() == 2

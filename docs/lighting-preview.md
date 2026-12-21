@@ -3,6 +3,8 @@
 # Authored lighting preview
 
 Compare LDR and HDR point, spot and sun lighting before a build.
+For child lights, [refresh and enable Instance contents](instance-contents.md#show-surfaces-and-lights).
+Visible placements share the parent light limits.
 
 1. Use **Place entity** to add `light`, `light_spot` or `light_environment`.
 2. Set the light color, brightness and direction.

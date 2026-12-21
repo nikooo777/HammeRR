@@ -8,7 +8,7 @@ use render::{Camera, ResolvedSceneDisplay, SurfaceView, ViewOptions};
 use source_formats::bsp::LightingKind;
 use source_formats::vmf::{Entity, Vmf};
 
-use super::Session;
+use super::{Session, instance_contents::Presentation};
 
 fn constant(entity: &Entity) -> Result<(), String> {
     for key in ["targetname", "pattern", "parentname"] {
@@ -115,7 +115,12 @@ fn pack_sun(parameters: SunParameters) -> Light {
     }
 }
 
-pub(super) fn prepare(vmf: &Vmf, visible: &HashSet<ObjectId>, view: ViewOptions) -> Preview {
+pub(super) fn prepare(
+    vmf: &Vmf,
+    visible: &HashSet<ObjectId>,
+    view: ViewOptions,
+    references: &Presentation,
+) -> Preview {
     let mut preview = Preview {
         report: Report {
             requested: view.lighting_preview,
@@ -141,31 +146,37 @@ pub(super) fn prepare(vmf: &Vmf, visible: &HashSet<ObjectId>, view: ViewOptions)
         preview.report.unavailable = Some("Fast authored lighting does not support normal maps; choose Detail or disable Normal map preview".into());
         return preview;
     }
-    let entities = vmf
+    let root = vmf
         .entities
         .iter()
-        .filter(|entity| !entity.hidden && visible.contains(&ObjectId::Entity(entity.id)));
+        .filter(|entity| !entity.hidden && visible.contains(&ObjectId::Entity(entity.id)))
+        .map(|entity| (entity, None));
+    let children = references
+        .light_sources()
+        .map(|source| (&source.entity, Some(source)));
+    let entities = root.chain(children);
     let suns = entities
         .clone()
-        .filter(|entity| {
+        .filter(|(entity, _)| {
             entity
                 .classname()
                 .is_some_and(|class| class.eq_ignore_ascii_case("light_environment"))
         })
         .count();
-    let targets = map_core::light::scene_targets(entities.clone());
+    let targets = map_core::light::scene_targets(entities.clone().map(|(entity, _)| entity));
     let mut valid = 0;
     let mut headroom = 0.0;
     let kind = match view.lighting_channel {
         render::LightingChannel::Ldr => LightingKind::Ldr,
         render::LightingChannel::Hdr => LightingKind::Hdr,
     };
-    for entity in entities {
+    for (entity, child) in entities {
         let class = entity.classname().unwrap_or_default().to_ascii_lowercase();
         if class != "light" && !class.starts_with("light_") {
             continue;
         }
         let is_sun = class == "light_environment";
+        let owner = child.map_or(entity.id, |source| source.owner);
         let result = if !["light", "light_spot", "light_environment"].contains(&class.as_str()) {
             Err(format!(
                 "Unshadowed preview does not support {class}; ambient and dynamic lights are excluded"
@@ -175,7 +186,7 @@ pub(super) fn prepare(vmf: &Vmf, visible: &HashSet<ObjectId>, view: ViewOptions)
                 .is_some()
         }) {
             Err(format!(
-                "Unresolved template light value {key}={value}; bind it through replace01–replace10 on the immediately containing func_instance. Authored-lighting preview cannot resolve instance bindings"
+                "Unresolved template light value {key}={value}. Bind it through replace01–replace10 on the immediately containing func_instance and refresh Instance contents in the parent."
             ))
         } else if is_sun && suns > MAX_SUNS {
             Err("Conflicting visible light_environment sources; every sun is excluded until only one remains visible".into())
@@ -215,17 +226,17 @@ pub(super) fn prepare(vmf: &Vmf, visible: &HashSet<ObjectId>, view: ViewOptions)
                 headroom += contribution_bound;
                 if preview.lights.len() < MAX_LIGHTS {
                     preview.lights.push(light);
-                    preview.report.admitted_entities.push(entity.id);
+                    preview.report.admitted_entities.push(owner);
                 }
             }
             Err(error) => {
                 preview.report.excluded_lights += 1;
                 preview.report.excluded_suns += usize::from(is_sun);
-                preview.report.diagnostic(
-                    Some(entity.id),
-                    None,
-                    &format!("Entity {}: {error}", entity.id),
+                let reason = child.map_or_else(
+                    || format!("Entity {owner}: {error}"),
+                    |source| source.diagnostic(&error),
                 );
+                preview.report.diagnostic(Some(owner), None, &reason);
             }
         }
     }
@@ -289,7 +300,7 @@ impl Session {
             "display_curve":display.as_ref().ok().map(|_|"reinhard_per_channel"),"exposure_error":display.as_ref().err(),"projection":camera.projection.name(),"surface_view":view.surface.name(),
             "display_policy":if display.as_ref().is_ok_and(|display|display.active) {"Authored compiler contributions retain source /255 normalization and compose in linear scene space before shared scene exposure and one Reinhard display pass"}else{"Authored compiler contributions use component exposure and per-channel Reinhard before the legacy scene composition"},
             "summary":report.summary(), "report":report,
-            "source":report.source,"source_scope":"current render document and visible working region; includes pending geometry previews",
+            "source":report.source,"source_scope":"Current render document and visible working region, including pending geometry previews. Enabled, current Instance contents contribute visible child lights and targets. Each child light reports its outer reference ID.",
             "limits":{"lights":MAX_LIGHTS,"suns":MAX_SUNS,"diagnostics":render::lighting::MAX_DIAGNOSTICS,"summed_linear_headroom":MAX_CONTRIBUTION,"exposure_ev":[-8,8],"receiver_counts":render::lighting::RECEIVER_COUNTS,"policy":render::lighting::POLICY}
         })
     }

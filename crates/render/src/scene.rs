@@ -182,6 +182,10 @@ pub struct TerrainIssue {
 
 #[derive(Debug, Clone)]
 pub enum SceneIssue {
+    Instance {
+        owner: u32,
+        message: String,
+    },
     Brush {
         solid: u32,
         message: String,
@@ -226,7 +230,8 @@ impl SceneIssue {
             Self::Brush { solid, .. } => Some(*solid),
             Self::Surface { face, .. } => Some(face.solid),
             Self::Terrain(issue) => Some(issue.face.solid),
-            Self::Light { .. }
+            Self::Instance { .. }
+            | Self::Light { .. }
             | Self::Model { .. }
             | Self::Overlay { .. }
             | Self::Particle { .. } => None,
@@ -235,6 +240,7 @@ impl SceneIssue {
 
     pub fn entity(&self) -> Option<u32> {
         match self {
+            Self::Instance { owner, .. } => Some(*owner),
             Self::Light { entity, .. } => Some(*entity),
             Self::Model { entity, .. }
             | Self::Overlay { entity, .. }
@@ -247,6 +253,7 @@ impl SceneIssue {
     pub fn face(&self) -> Option<FaceId> {
         match self {
             Self::Brush { .. }
+            | Self::Instance { .. }
             | Self::Light { .. }
             | Self::Model { .. }
             | Self::Overlay { .. }
@@ -263,7 +270,9 @@ impl SceneIssue {
             Self::Brush { message, .. } => message,
             Self::Surface { message, .. } => message,
             Self::Terrain(issue) => &issue.message,
-            Self::Light { message, .. } | Self::Model { message, .. } => message,
+            Self::Instance { message, .. }
+            | Self::Light { message, .. }
+            | Self::Model { message, .. } => message,
             Self::Overlay { message, .. } => message,
             Self::Particle { message, .. } => message,
         }
@@ -280,6 +289,7 @@ impl SceneIssue {
                 "Terrain face {} on brush {}: {}",
                 issue.face.side, issue.face.solid, issue.message
             ),
+            Self::Instance { owner, message } => format!("Instance {owner}: {message}"),
             Self::Light { entity, message } => format!("Light {entity} guide: {message}"),
             Self::Particle { entity, message } => match entity {
                 Some(id) => format!("Particle entity {id}: {message}"),
@@ -401,6 +411,8 @@ struct Builder<'a> {
     lighting: crate::lighting::Preview,
     normal_maps: crate::normal_maps::Report,
     textured: bool,
+    reference_extra_vertices: Option<usize>,
+    reference_side: Option<(u32, u32)>,
     fx_shape: crate::models::FxShape,
     icons: &'a BTreeMap<u32, crate::icons::Instance>,
     displayed_icons: Vec<crate::icons::Instance>,
@@ -493,13 +505,13 @@ impl Builder<'_> {
             return 0;
         }
         if !supported {
-            self.issues.push(SceneIssue::effect(SceneIssue::Surface {
+            self.issues.push(SceneIssue::effect(self.surface_issue(
                 face,
-                message: format!(
+                format!(
                     "{}: Terrain base frame preview requires world or func_detail terrain",
                     info.name
                 ),
-            }));
+            )));
             return 0;
         }
         self.library.prepare_animation(material);
@@ -509,7 +521,7 @@ impl Builder<'_> {
             Layer::Unavailable(reason) => {
                 let message = format!("{}: {reason}", info.name);
                 self.issues
-                    .push(SceneIssue::effect(SceneIssue::Surface { face, message }));
+                    .push(SceneIssue::effect(self.surface_issue(face, message)));
                 0
             }
             _ => 0,
@@ -526,7 +538,7 @@ impl Builder<'_> {
             Ok(flags) => flags,
             Err(message) => {
                 self.issues
-                    .push(SceneIssue::effect(SceneIssue::Surface { face, message }));
+                    .push(SceneIssue::effect(self.surface_issue(face, message)));
                 0
             }
         }
@@ -544,7 +556,7 @@ impl Builder<'_> {
             Ok(flags) => flags,
             Err(message) => {
                 self.issues
-                    .push(SceneIssue::effect(SceneIssue::Surface { face, message }));
+                    .push(SceneIssue::effect(self.surface_issue(face, message)));
                 0
             }
         }
@@ -593,7 +605,7 @@ impl Builder<'_> {
             }
         };
         self.issues
-            .push(SceneIssue::effect(SceneIssue::Surface { face, message }));
+            .push(SceneIssue::effect(self.surface_issue(face, message)));
         0
     }
 
@@ -616,10 +628,9 @@ impl Builder<'_> {
             Layer::Unavailable(reason) => reason,
             _ => "Environment preview requires a flat authored brush face",
         };
-        self.issues.push(SceneIssue::effect(SceneIssue::Surface {
-            face,
-            message: format!("{}: {reason}", info.name),
-        }));
+        self.issues.push(SceneIssue::effect(
+            self.surface_issue(face, format!("{}: {reason}", info.name)),
+        ));
         0
     }
 
@@ -746,15 +757,8 @@ impl Builder<'_> {
                 }
                 continue;
             }
-            let tint = if selected && self.selection_tint {
-                SELECTED_TINT
-            } else {
-                [255; 3]
-            };
-            let info = self.library.get(material);
-            let tool = info.tool;
-            let size = DVec3::new(f64::from(info.width), f64::from(info.height), 1.0);
-            let uv = |p: DVec3| (texel_uv(side, p) / size.truncate()).as_vec2().to_array();
+            let tint = self.surface_tint(selected);
+            let tool = self.library.get(material).tool;
 
             match (&side.displacement, has_displacement) {
                 (Some(_), _) => {
@@ -777,7 +781,7 @@ impl Builder<'_> {
                         material,
                         &mesh,
                         &normals,
-                        uv,
+                        &mesh.triangles().collect::<Vec<_>>(),
                         tint,
                         (id, side, terrain_owner_supported),
                     );
@@ -850,6 +854,92 @@ impl Builder<'_> {
                 }
             }
         }
+    }
+
+    fn surface_issue(&self, face: FaceId, message: String) -> SceneIssue {
+        match self.reference_side {
+            Some((owner, side)) => SceneIssue::Instance {
+                owner,
+                message: format!("Child side {side}: {message}"),
+            },
+            None => SceneIssue::Surface { face, message },
+        }
+    }
+
+    fn surface_label(&self, face: FaceId) -> String {
+        match self.reference_side {
+            Some((owner, side)) => format!("Instance {owner} child side {side}"),
+            None => format!("Side {} on brush {}", face.side, face.solid),
+        }
+    }
+
+    fn surface_tint(&self, selected: bool) -> [u8; 3] {
+        if selected && self.selection_tint {
+            SELECTED_TINT
+        } else {
+            [255; 3]
+        }
+    }
+
+    fn add_reference_surfaces(
+        &mut self,
+        layer: &crate::references::Layer<'_>,
+        selected: &HashSet<ObjectId>,
+    ) {
+        use crate::references::Surface;
+        self.reference_extra_vertices = Some(layer.extra_vertices);
+        for brush in &layer.brushes {
+            let tint = self.surface_tint(selected.contains(&ObjectId::Entity(brush.owner)));
+            for face in &brush.faces {
+                let side = &face.side;
+                self.reference_side = Some((brush.owner, face.original_side));
+                let id = FaceId {
+                    solid: brush.solid,
+                    side: side.id,
+                };
+                let material = self.material(&side.material);
+                let info = self.library.get(material);
+                if info.missing {
+                    self.issues.push(
+                        self.surface_issue(id, format!("{}: Material unavailable", side.material)),
+                    );
+                }
+                if !matches!(info.water, crate::materials::water::Layer::Absent) {
+                    self.issues.push(SceneIssue::effect(self.surface_issue(
+                        id,
+                        format!(
+                            "{}: Water refraction requires a root world brush",
+                            side.material
+                        ),
+                    )));
+                }
+                match &face.surface {
+                    Surface::Polygon { points, normal } => {
+                        self.add_polygon(
+                            (id, side, false),
+                            points,
+                            *normal,
+                            &side.material,
+                            tint,
+                            false,
+                        );
+                    }
+                    Surface::Terrain(patch) => {
+                        self.stats.displacements += 1;
+                        self.add_displacement(
+                            material,
+                            &patch.mesh,
+                            &patch.normals,
+                            &patch.triangles,
+                            tint,
+                            (id, side, true),
+                        );
+                    }
+                }
+            }
+        }
+        self.reference_extra_vertices = None;
+        self.reference_side = None;
     }
 
     fn record_water(
@@ -936,10 +1026,8 @@ impl Builder<'_> {
             if side.displacement.is_some() {
                 self.exclude_terrain_geometry(face, &side.material, 0, &error.to_string());
             }
-            self.issues.push(SceneIssue::Surface {
-                face,
-                message: error.to_string(),
-            });
+            self.issues
+                .push(self.surface_issue(face, error.to_string()));
             self.surface_outline(face, points);
             return false;
         }
@@ -988,7 +1076,11 @@ impl Builder<'_> {
             };
             if let Some(reason) = reason {
                 self.lighting.report.excluded_receivers += 1;
-                self.lighting.report.diagnostic(None, Some(name), reason);
+                self.lighting.report.diagnostic(
+                    self.reference_side.map(|(owner, _)| owner),
+                    Some(name),
+                    reason,
+                );
             } else {
                 lighting_receiver = 1;
                 self.lighting.report.admitted_receivers += 1;
@@ -1023,12 +1115,17 @@ impl Builder<'_> {
                 Ok(None) => {}
                 Err(error) => {
                     self.normal_maps.rejected_faces += 1;
-                    self.normal_maps
-                        .error(format!("Face {} · {}: {error}", side.id, name));
+                    self.normal_maps.error(format!(
+                        "{} · {}: {error}",
+                        self.surface_label(face),
+                        name
+                    ));
                 }
             }
         }
-        self.push_wire_loop(points.iter().map(|point| point.as_vec3()), tool);
+        if self.reference_extra_vertices.is_none() {
+            self.push_wire_loop(points.iter().map(|point| point.as_vec3()), tool);
+        }
         let first = self.vertices.len() as u32;
         for &point in points {
             self.push_vertex(Vertex {
@@ -1094,7 +1191,7 @@ impl Builder<'_> {
         self.exclude_terrain(face, material, triangles, reason);
         if self.normal_maps.active {
             self.normal_maps
-                .reject_terrain(face, material, triangles, reason);
+                .reject_terrain(&self.surface_label(face), material, triangles, reason);
         }
     }
 
@@ -1105,12 +1202,9 @@ impl Builder<'_> {
         self.lighting.report.terrain.excluded_surfaces += 1;
         self.lighting.report.terrain.excluded_triangles += triangles;
         self.lighting.report.diagnostic(
-            None,
+            self.reference_side.map(|(owner, _)| owner),
             Some(material),
-            &format!(
-                "Terrain face {} on brush {}: {reason}",
-                face.side, face.solid
-            ),
+            &format!("Terrain {}: {reason}", self.surface_label(face)),
         );
     }
 
@@ -1151,18 +1245,19 @@ impl Builder<'_> {
         material: MaterialId,
         mesh: &DisplacementMesh,
         normals: &[[f64; 3]],
-        uv: impl Fn(DVec3) -> [f32; 2],
+        triangles: &[[usize; 3]],
         tint: [u8; 3],
         source: (FaceId, &source_formats::vmf::Side, bool),
     ) {
         let (face, side, owner_supported) = source;
         let emission = self.surface_emission(material, face, owner_supported);
-        let triangles: Vec<[usize; 3]> = mesh.triangles().collect();
+        let info = self.library.get(material);
+        let size = glam::DVec2::new(f64::from(info.width), f64::from(info.height));
         let coordinates = mesh
             .base_positions
             .iter()
             .copied()
-            .map(uv)
+            .map(|point| (texel_uv(side, point) / size).as_vec2().to_array())
             .collect::<Vec<_>>();
         let base_transform =
             self.surface_base_transform(material, face, coordinates.iter().copied());
@@ -1201,9 +1296,13 @@ impl Builder<'_> {
                                     .into(),
                             );
                             }
+                            if self.reference_extra_vertices.is_some_and(|remaining| expanded.saturating_sub(mesh.positions.len())>remaining) {
+                                return Err("Terrain normal preview exceeds the shared instance vertex or GPU limit".into());
+                            }
                             crate::normal_maps::terrain_frames(
                                 mesh,
                                 normals,
+                                triangles,
                                 &coordinates,
                                 side,
                                 dimensions,
@@ -1214,6 +1313,9 @@ impl Builder<'_> {
                 });
             match result {
                 Ok(Some(value)) => {
+                    if let Some(remaining) = &mut self.reference_extra_vertices {
+                        *remaining -= (triangles.len() * 3).saturating_sub(mesh.positions.len());
+                    }
                     normal_frames = Some(value);
                     self.normal_maps.terrain_vertices += triangles.len() * 3;
                     self.normal_maps.terrain.admitted_surfaces += 1;
@@ -1221,8 +1323,12 @@ impl Builder<'_> {
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    self.normal_maps
-                        .reject_terrain(face, &side.material, drawn_triangles, &error);
+                    self.normal_maps.reject_terrain(
+                        &self.surface_label(face),
+                        &side.material,
+                        drawn_triangles,
+                        &error,
+                    );
                     normal_error = Some(error);
                 }
             }
@@ -1249,7 +1355,7 @@ impl Builder<'_> {
                             normal_error.as_deref().unwrap_or("Bumped WorldVertexTransition authored lighting requires Normal maps in Detail quality")
                         })
                     })
-                    .or_else(|| terrain::receiver_error(mesh, normals))
+                    .or_else(|| terrain::receiver_error(mesh, normals, triangles))
             };
             if let Some(reason) = reason.map(str::to_owned) {
                 self.exclude_terrain(face, &side.material, drawn_triangles, &reason);
@@ -1944,16 +2050,15 @@ impl Builder<'_> {
 impl SceneMesh {
     pub fn append_reference_outlines(
         &mut self,
-        mesh: &crate::references::Mesh,
-        owners: &BTreeSet<u32>,
+        layer: &crate::references::Layer<'_>,
         selected: &HashSet<ObjectId>,
     ) -> Result<(), String> {
-        let selected_brushes = mesh
+        let mesh = layer.mesh;
+        let selected_brushes = layer
             .brushes
             .iter()
-            .filter(|brush| {
-                owners.contains(&brush.owner) && selected.contains(&ObjectId::Entity(brush.owner))
-            })
+            .copied()
+            .filter(|brush| selected.contains(&ObjectId::Entity(brush.owner)))
             .collect::<Vec<_>>();
         let mut count = 0usize;
         for brush in &selected_brushes {
@@ -2333,6 +2438,7 @@ impl SceneMesh {
             lighting,
             None,
             reference_models,
+            None,
             authored_surfaces,
             entity_helpers,
             terrain::prepare(vmf),
@@ -2363,6 +2469,7 @@ impl SceneMesh {
         lighting: bool,
         textured_fx: Option<crate::models::FxShape>,
         reference_models: &[crate::models::Instance],
+        reference_surfaces: Option<&crate::references::Layer<'_>>,
         authored_surfaces: bool,
         entity_helpers: bool,
         terrain_normals: &BTreeMap<FaceId, TerrainNormalOverride>,
@@ -2389,6 +2496,7 @@ impl SceneMesh {
             lighting,
             textured_fx,
             reference_models,
+            reference_surfaces,
             authored_surfaces,
             entity_helpers,
             terrain,
@@ -2419,6 +2527,7 @@ impl SceneMesh {
         lighting: bool,
         textured_fx: Option<crate::models::FxShape>,
         reference_models: &[crate::models::Instance],
+        reference_surfaces: Option<&crate::references::Layer<'_>>,
         authored_surfaces: bool,
         entity_helpers: bool,
         terrain: terrain::Prepared,
@@ -2463,6 +2572,8 @@ impl SceneMesh {
                 ..Default::default()
             },
             textured: textured_fx.is_some(),
+            reference_extra_vertices: None,
+            reference_side: None,
             fx_shape: textured_fx.unwrap_or_default(),
             icons,
             displayed_icons: Vec::new(),
@@ -2488,7 +2599,12 @@ impl SceneMesh {
             light_targets: light::scene_targets(
                 vmf.entities
                     .iter()
-                    .filter(|entity| !entity.hidden && include(ObjectId::Entity(entity.id))),
+                    .filter(|entity| !entity.hidden && include(ObjectId::Entity(entity.id)))
+                    .chain(
+                        reference_surfaces
+                            .into_iter()
+                            .flat_map(|layer| layer.light_sources.iter().copied()),
+                    ),
             ),
         };
         for solid in &vmf.world.solids {
@@ -2530,16 +2646,16 @@ impl SceneMesh {
             }
         }
 
-        let lighting_active = builder.lighting.report.active;
-        builder.lighting.report.active = false;
-        let normal_maps_active = builder.normal_maps.active;
-        builder.normal_maps.active = false;
-        builder.textured = false;
+        if let Some(layer) = reference_surfaces
+            && builder.textured
+            && builder.authored_surfaces
+        {
+            builder.add_reference_surfaces(layer, selected);
+        }
         for instance in reference_models {
             builder.add_model(instance, selected.contains(&instance.id));
         }
-        builder.lighting.report.active = lighting_active;
-        builder.normal_maps.active = normal_maps_active;
+        builder.textured = false;
         let (mins, maxs) = builder
             .vertices
             .iter()

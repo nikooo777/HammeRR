@@ -132,7 +132,7 @@ impl<'a> Expansion<'a> {
             .map_err(|error| format!("Instance {relative}: {error}"))?;
         let limit = MAX_FILE_BYTES.min(MAX_TOTAL_BYTES.saturating_sub(self.bytes));
         let (identity, input) = match self.purpose {
-            PreparationPurpose::Edit(file, text) if file == relative => {
+            PreparationPurpose::Preview(_, Some((file, text))) if file == relative => {
                 if text.len() > limit {
                     return Err(format!(
                         "Edited child {relative} exceeds the remaining {limit} source bytes"
@@ -869,7 +869,7 @@ impl<'a> Expansion<'a> {
         brush_models::check_source(original, self.control).map_err(EditError::Invalid)?;
         let origins = if let Some((fs, brush_texture_shadows)) = self.purpose.materials() {
             if self.materials.is_none() {
-                let sources = crate::asset_sources::BuildMaterialSources::default();
+                let sources = self.purpose.material_sources();
                 self.materials = Some(crate::materials::Materials::with_build_sources(
                     fs,
                     crate::materials::Requirements::GeometrySemantics,
@@ -1478,7 +1478,7 @@ impl<'a> Expansion<'a> {
                 path: path.clone(),
                 bytes: child.bytes,
                 sha256: match self.purpose {
-                    PreparationPurpose::Edit(file, text) if file == path => {
+                    PreparationPurpose::Preview(_, Some((file, text))) if file == path => {
                         use sha2::{Digest, Sha256};
                         format!("{:x}", Sha256::digest(text.as_bytes()))
                     }

@@ -12,21 +12,13 @@ use source_formats::{bsp::DisplacementCorner, vmf::Vmf};
 use super::{AUXILIARY_BYTES, DVec3, bounded, instances, references};
 
 pub(super) struct Surface {
-    pub mesh: DisplacementMesh,
-    pub normals: Vec<[f64; 3]>,
-    pub triangles: Vec<[usize; 3]>,
+    pub draw: references::Terrain,
     pub edges: Vec<[usize; 2]>,
 }
 
 impl Surface {
     pub fn bytes(&self) -> usize {
-        self.mesh.positions.capacity() * size_of::<DVec3>()
-            + self.mesh.base_positions.capacity() * size_of::<DVec3>()
-            + self.mesh.alphas.capacity() * size_of::<f64>()
-            + self.normals.capacity() * size_of::<[f64; 3]>()
-            + self.triangles.capacity() * size_of::<[usize; 3]>()
-            + self.edges.capacity() * size_of::<[usize; 2]>()
-            + size_of::<Self>()
+        self.draw.heap_bytes() + self.edges.capacity() * size_of::<[usize; 2]>() + size_of::<Self>()
     }
 }
 
@@ -390,9 +382,11 @@ pub(super) fn prepare(
         surfaces.insert(
             grid.face,
             Surface {
-                mesh: grid.mesh,
-                normals,
-                triangles,
+                draw: references::Terrain {
+                    mesh: grid.mesh,
+                    normals,
+                    triangles,
+                },
                 edges: edges.into_iter().collect(),
             },
         );

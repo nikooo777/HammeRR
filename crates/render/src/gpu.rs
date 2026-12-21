@@ -536,7 +536,9 @@ impl ViewOptions {
             lighting_channel: self.lighting_channel,
             lighting_sky_ambient: self.lighting_sky_ambient,
             lighting_textured: self.lighting_preview && self.surface == SurfaceView::Textured,
-            preview_tool_textures: self.surface == SurfaceView::Textured && self.tool_textures,
+            preview_tool_textures: (self.surface == SurfaceView::Textured
+                || self.instance_contents)
+                && self.tool_textures,
             additive_sprite_guides: self.additive_sprite_guides,
             instance_contents: self.instance_contents,
         }

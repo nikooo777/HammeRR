@@ -1692,7 +1692,7 @@ See [instance contents](instance-contents.md) for limits.
 | Move | `{"kind":"move","delta":[16,0,0]}` |
 | Rotate | `{"kind":"rotate","degrees":[0,0,90],"pivot":[0,0,0]}` |
 | Scale brushes | `{"kind":"scale","factors":[1,1,2],"pivot":[0,0,0]}` |
-| One nested reference | `{"kind":"prefix","name":"West"}`, `{"kind":"postfix","name":"West"}` or `{"kind":"no_fixup"}` |
+| One nested reference | `{"kind":"prefix","name":"West"}`, `{"kind":"postfix","name":"$Wing"}` or `{"kind":"no_fixup"}`. Bind `$Wing` on each parent reference. |
 
 > [!WARNING]
 > Save replaces the shared child for all maps. Parent Undo cannot restore it.

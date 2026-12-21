@@ -243,9 +243,10 @@ for a nested child.
 | `env_fog_controller` | Static fog settings within the [child limits](fog.md#fog-controllers-in-a-child-map) |
 | `light`, `light_spot` | Built-in `style` from 0 to 11 |
 | `func_brush` | `vrad_brush_cast_shadows` and supported `spawnflags` |
+| `func_instance` | [Nested `targetname` and `fixup_style`](#names-and-parameters) |
 
 The value must pass the same checks as a literal. Set spatial values,
-names, connections and target sides in the child.
+local target names, connections and target sides in the child.
 
 To keep type hints, add one `func_instance_parms` to the child. Set
 `parm1` to `$Arrow material`. Use `parm2` through `parm10` for other hints.

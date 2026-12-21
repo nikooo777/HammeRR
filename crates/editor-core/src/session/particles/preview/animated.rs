@@ -55,9 +55,11 @@ impl Cache {
         }
         let clip = crate::session::checks::verify_dynamic_prop_data(game, entity)
             .and_then(|()| {
-                instance
-                    .asset
-                    .rigid_animation(game, sequence, &Default::default())
+                instance.asset.rigid_animation(
+                    game,
+                    sequence,
+                    &render::models::AnimationStart::Initial(Default::default()),
+                )
             })
             .and_then(|clip| {
                 clip.validate_particle_motion().map_err(|e| e.to_string())?;

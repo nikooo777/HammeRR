@@ -1485,6 +1485,14 @@ context; endpoint tolerances do not relax cut geometry or authorize neighbor edi
 6. If `pose_overrides` contains values, send `pose` with `"values":{}`.
    Apply writes only `DefaultAnim` in one undo step. Use `cancel` to discard.
 
+To preview a change, pause and clear pose overrides. Send `transition`
+with a different `sequence` and the current `token`. The result includes
+the source name and time in `transition.from` and `transition.seconds`.
+Each entry in `transition.steps` gives the name, start, duration, fade
+and reverse flag. Times are in seconds. Seek across the full route.
+After the target fades in, pause. Check `transition_ready` before you start another change.
+Use `preview` before `apply`. A transition is temporary.
+
 `get_model_animation` returns the owner, state, pose values and time.
 Playback ticks keep the token stable. The owner controls playback and Apply.
 The desktop user can also cancel an agent preview.

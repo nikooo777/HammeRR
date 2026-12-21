@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use map_core::{Document, ObjectId};
-use render::models::Instance;
+use render::models::{AnimationStart, Instance};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -17,6 +17,10 @@ use super::{Actor, Session};
 pub enum Action {
     Prepare {},
     Preview {
+        token: String,
+        sequence: String,
+    },
+    Transition {
         token: String,
         sequence: String,
     },
@@ -70,13 +74,36 @@ struct Draft {
 struct Clip {
     name: String,
     motion: Motion,
-    pose_overrides: BTreeMap<String, f64>,
+    start: AnimationStart,
     pose: Instance,
     seconds: f64,
     started: Option<Instant>,
 }
 
 impl Clip {
+    fn transition_time(&self) -> Result<f64, String> {
+        if self.started.is_some() {
+            return Err("Pause before previewing a transition".into());
+        }
+        match &self.start {
+            AnimationStart::Initial(values) if !values.is_empty() => {
+                Err("Reset pose before previewing a transition".into())
+            }
+            AnimationStart::Initial(_) => Ok(self.seconds),
+            AnimationStart::Transition { .. } => self.motion.transition_goal_time(self.seconds),
+        }
+    }
+
+    fn handoff(&self, target: &str) -> Result<AnimationStart, String> {
+        if target == self.name {
+            return Err("Choose a different target sequence".into());
+        }
+        Ok(AnimationStart::Transition {
+            from: self.name.clone(),
+            seconds: self.transition_time()?,
+        })
+    }
+
     fn seek(&mut self, seconds: f64) -> Result<(), String> {
         self.pose = self.motion.at(seconds)?;
         self.seconds = seconds;
@@ -124,24 +151,18 @@ impl Draft {
         &self,
         session: &Session,
         name: String,
-        pose_overrides: BTreeMap<String, f64>,
+        start: AnimationStart,
     ) -> Result<Clip, String> {
         let entity = session
             .document
             .entity(self.entity)
             .ok_or("Missing dynamic prop")?;
-        let motion = Motion::prepare(
-            &session.game,
-            entity,
-            &self.original,
-            &name,
-            &pose_overrides,
-        )?;
+        let motion = Motion::prepare(&session.game, entity, &self.original, &name, &start)?;
         let pose = motion.at(0.)?;
         Ok(Clip {
             name,
             motion,
-            pose_overrides,
+            start,
             pose,
             seconds: 0.,
             started: None,
@@ -287,6 +308,34 @@ impl Session {
                 })
             })
             .collect();
+        let (pose_overrides, transition) = match clip {
+            Some(Clip {
+                start: AnimationStart::Initial(values),
+                ..
+            }) => (json!(values), Value::Null),
+            Some(Clip {
+                start: AnimationStart::Transition { from, seconds },
+                motion,
+                ..
+            }) => {
+                let steps: Vec<_> = motion
+                    .transition_steps()
+                    .into_iter()
+                    .flatten()
+                    .map(|step| {
+                        json!({
+                            "name":step.name, "start":step.start, "duration":step.duration,
+                            "fade":step.fade, "reverse":step.reverse,
+                        })
+                    })
+                    .collect();
+                (
+                    json!({}),
+                    json!({"from":from, "seconds":seconds, "steps":steps}),
+                )
+            }
+            None => (json!({}), Value::Null),
+        };
         let error = draft.check(self).err();
         let status = if error.is_some() {
             "stale"
@@ -304,7 +353,8 @@ impl Session {
             "seconds":clip.map_or(0., |c| c.seconds), "duration":clip.map_or(0.,|c|c.motion.duration()),
             "looping":clip.is_some_and(|c|c.motion.looping()),
             "pose_parameters":pose_parameters,
-            "pose_overrides":clip.map_or_else(|| json!({}), |c| json!(c.pose_overrides))
+            "pose_overrides":pose_overrides, "transition":transition,
+            "transition_ready":error.is_none() && clip.is_some_and(|c| c.transition_time().is_ok())
         })
     }
 
@@ -322,6 +372,7 @@ impl Session {
                 return Ok(self.model_animation());
             }
             Preview { token, .. }
+            | Transition { token, .. }
             | Pose { token, .. }
             | Seek { token, .. }
             | Play { token }
@@ -346,15 +397,25 @@ impl Session {
         }
         draft.check(self)?;
         let id = draft.entity;
+        let transition = matches!(action, Transition { .. });
         match action {
-            Preview { sequence, .. } => {
+            Preview { sequence, .. } | Transition { sequence, .. } => {
                 let name = draft
                     .sequences
                     .iter()
                     .find(|s| s.eq_ignore_ascii_case(&sequence))
                     .ok_or("Choose a local model sequence")?
                     .clone();
-                let next = draft.preview(self, name, BTreeMap::new())?;
+                let start = if transition {
+                    draft
+                        .clip
+                        .as_ref()
+                        .ok_or("Preview a source sequence first")?
+                        .handoff(&name)?
+                } else {
+                    AnimationStart::Initial(BTreeMap::new())
+                };
+                let next = draft.preview(self, name, start)?;
                 self.model_animation.draft_mut()?.clip = Some(next);
             }
             Pose { values, .. } => {
@@ -362,7 +423,8 @@ impl Session {
                 if clip.motion.pose_parameters().is_empty() {
                     return Err("This sequence has no pose parameters".into());
                 }
-                let next = draft.preview(self, clip.name.clone(), values)?;
+                let next =
+                    draft.preview(self, clip.name.clone(), AnimationStart::Initial(values))?;
                 self.model_animation.draft_mut()?.clip = Some(next);
             }
             Apply { .. } => {
@@ -376,7 +438,12 @@ impl Session {
                     .clip
                     .as_ref()
                     .ok_or("Preview a sequence to apply it")?;
-                if !clip.pose_overrides.is_empty() {
+                let AnimationStart::Initial(values) = &clip.start else {
+                    return Err(
+                        "A transition is preview only. Use Preview to set Default Animation".into(),
+                    );
+                };
+                if !values.is_empty() {
                     return Err("Reset the preview pose before applying Default Animation. The map stores only the sequence name.".into());
                 }
                 if draft.default_animation.as_deref() == Some(clip.name.as_str()) {

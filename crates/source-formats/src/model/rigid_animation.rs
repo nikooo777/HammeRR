@@ -9,12 +9,15 @@ mod autoplay;
 mod parameters;
 mod pose_grid;
 mod timed;
+mod transition;
 
 use glam::{DAffine3, DQuat, DVec3, Vec3};
 use parameters::Parameters;
 pub use parameters::PoseParameter;
 use pose_grid::PoseGrid;
-pub use timed::TimedBlend;
+pub use timed::AnimationSampler;
+use timed::{LocalClip, Playback};
+pub use transition::TransitionStep;
 
 use super::{
     bones, invalid,
@@ -57,7 +60,7 @@ pub struct RigidAnimation {
     mesh: super::AnimationMesh,
     pose_parameters: Vec<PoseParameter>,
     duration: f64,
-    timed_blend: Option<TimedBlend>,
+    sampler: Option<AnimationSampler>,
     looping: bool,
 }
 
@@ -136,6 +139,27 @@ impl RigidAnimation {
         sequence_name: &str,
         values: &BTreeMap<String, f64>,
     ) -> io::Result<Self> {
+        Self::decode(mdl, vvd, sequence_name, values, None)
+    }
+
+    pub fn transition(
+        mdl: &[u8],
+        vvd: &[u8],
+        from: &str,
+        source_seconds: f64,
+        to: &str,
+    ) -> io::Result<Self> {
+        Self::validate_sequence_name(to)?;
+        Self::decode(mdl, vvd, from, &BTreeMap::new(), Some((to, source_seconds)))
+    }
+
+    fn decode(
+        mdl: &[u8],
+        vvd: &[u8],
+        sequence_name: &str,
+        values: &BTreeMap<String, f64>,
+        change: Option<(&str, f64)>,
+    ) -> io::Result<Self> {
         Self::validate_sequence_name(sequence_name)?;
         let (header, reader) = animation_reader(mdl)?;
         for offset in [164, 260, 268, 276, 284, 320, 336, 352, 384, 400] {
@@ -159,52 +183,83 @@ impl RigidAnimation {
         let reference = bones::reference(&reader)?;
         bones::validate_animation_skinning(&reference.skinning)?;
 
-        let (sequence, cycle_flags, layers) = sequence(&reader, sequence_name)?;
+        let (source, layers) = sequence(&reader, sequence_name)?;
+        let path = if let Some((goal, _)) = change {
+            let (goal, _) = sequence(&reader, goal)?;
+            transition::route(&reader, source, goal)?
+        } else {
+            transition::validate_start(&reader, source)?;
+            vec![transition::Link::forward(source)]
+        };
         let animations = reader.table(0, 180, 184, ANIMATION_BYTES, MAX_ANIMATIONS)?;
         let mut parameters = Parameters::new(&reader, values)?;
-        let grid = PoseGrid::read(
-            &reader,
-            &bones,
-            &animations,
-            &mut parameters,
-            sequence,
-            cycle_flags,
-        )?;
-        let sample = &grid.samples[grid.primary];
-        let pair = grid
-            .mixed_fraction
-            .map(|weight| (&grid.samples[grid.primary + 1], weight));
-        let frames = sample.frames + pair.map_or(0, |(next, _)| next.frames);
-        if frames * bones.len > MAX_RIGID_BONE_FRAMES {
-            return Err(invalid(
-                "Rigid animation exceeds its total bone frame limit",
-            ));
+        let mut available = MAX_RIGID_BONE_FRAMES;
+        let mut clips = Vec::with_capacity(path.len());
+        let mut playback = None;
+        for (index, link) in path.iter().enumerate() {
+            let base = link.base;
+            let intermediate = index > 0 && index + 1 < path.len();
+            let flags = primary_flags(&reader, base, intermediate)?;
+            let grid = PoseGrid::read(&reader, &bones, &animations, &mut parameters, base, flags)?;
+            let mut append = |sample: &Animation| -> io::Result<()> {
+                available = available
+                    .checked_sub(sample.frames * bones.len)
+                    .ok_or_else(|| invalid("Rigid animation exceeds its total bone frame limit"))?;
+                clips.push(LocalClip {
+                    tracks: primary_tracks(&reader, &bones, &grid, sample)?,
+                    weights: grid.weights.clone(),
+                    looping: flags == LOOPING,
+                    duration: (sample.frames - 1) as f64 / sample.fps,
+                });
+                Ok(())
+            };
+            let first = &grid.samples[grid.primary];
+            append(first)?;
+            if let Some(weight) = grid.mixed_fraction {
+                if change.is_some() {
+                    return Err(invalid(
+                        "Sequence transitions require exact timed grid keys",
+                    ));
+                }
+                let next = &grid.samples[grid.primary + 1];
+                append(next)?;
+                // Playback rate uses both unsnapped weights, even when the pose snaps to a key.
+                let rate = |clip: &Animation| clip.fps as f32 / (clip.frames - 1) as f32;
+                let rate = (1.0 - weight) * rate(first) + weight * rate(next);
+                playback = Some(Playback::Grid {
+                    weight: pose_grid::snap(weight),
+                    duration: rate.recip(),
+                });
+            }
         }
-        let tracks = primary_tracks(&reader, &bones, &grid, sample)?;
+        if let Some((_, seconds)) = change {
+            playback = Some(Playback::Transition(transition::Transition::new(
+                &reader, &path, &clips, seconds,
+            )?));
+        }
         let overlays =
             autoplay::starting_pose(&reader, &bones, &animations, &mut parameters, &layers)?;
-        let pose_parameters = parameters.finish()?;
-        let (tracks, timed_blend, duration) = if let Some((next, weight)) = pair {
-            let other = primary_tracks(&reader, &bones, &grid, next)?;
-            let blend = TimedBlend::new(
+        let pose_parameters = if change.is_some() {
+            Vec::new()
+        } else {
+            parameters.finish()?
+        };
+        let looping = change.is_none() && clips[0].looping;
+        let (tracks, sampler, duration) = if let Some(playback) = playback {
+            let duration = f64::from(playback.duration());
+            let sampler = AnimationSampler::new(
                 &reader,
                 &bones,
-                [tracks, other],
-                weight,
+                clips,
+                playback,
                 &parents,
                 &reference.poses,
                 &overlays,
             )?;
-            // Playback rate uses both unsnapped weights, even when the pose snaps to a key.
-            let rate = |clip: &Animation| clip.fps as f32 / (clip.frames - 1) as f32;
-            let rate = (1.0 - weight) * rate(sample) + weight * rate(next);
-            (
-                blend.initial_tracks()?,
-                Some(blend),
-                f64::from(rate.recip()),
-            )
+            (sampler.initial_tracks()?, Some(sampler), duration)
         } else {
-            (tracks, None, (sample.frames - 1) as f64 / sample.fps)
+            let clip = clips.remove(0);
+            (clip.tracks, None, clip.duration)
         };
         let bones = bone_tracks(tracks, &reference.poses, &parents, &overlays)?;
         let mesh = vvd::animation_mesh(vvd, header.checksum, MAX_VERTICES, reference.skinning)?;
@@ -213,15 +268,15 @@ impl RigidAnimation {
             mesh,
             pose_parameters,
             duration,
-            timed_blend,
-            looping: cycle_flags == LOOPING,
+            sampler,
+            looping,
         })
     }
 
     pub fn validate_particle_motion(&self) -> io::Result<()> {
-        if self.timed_blend.is_some() {
+        if self.sampler.is_some() {
             return Err(invalid(
-                "Particle motion does not support timed pose blends",
+                "Particle motion does not support timed pose blends or sequence transitions",
             ));
         }
         if self.looping
@@ -249,13 +304,24 @@ impl RigidAnimation {
         self.looping
     }
 
-    /// For a timed blend these bones contain only the starting pose.
+    /// When a sampler is present these bones contain only the starting pose.
     pub fn bones(&self) -> &[RigidBone] {
         &self.bones
     }
 
-    pub fn timed_blend(&self) -> Option<&TimedBlend> {
-        self.timed_blend.as_ref()
+    pub fn sampler(&self) -> Option<&AnimationSampler> {
+        self.sampler.as_ref()
+    }
+
+    pub fn transition_steps(&self) -> Option<&[TransitionStep]> {
+        Some(&self.sampler()?.transition()?.steps)
+    }
+
+    pub fn transition_goal_time(&self, seconds: f32) -> io::Result<f32> {
+        self.sampler()
+            .and_then(AnimationSampler::transition)
+            .ok_or_else(|| invalid("This animation has no sequence transition"))?
+            .goal_time(seconds)
     }
 
     pub fn pose_parameters(&self) -> &[PoseParameter] {
@@ -320,7 +386,7 @@ fn validate_bone(reader: &Reader<'_>, base: usize, index: usize) -> io::Result<O
     Ok(parent)
 }
 
-fn sequence(reader: &Reader<'_>, name: &str) -> io::Result<(usize, i32, Vec<usize>)> {
+fn sequence(reader: &Reader<'_>, name: &str) -> io::Result<(usize, Vec<usize>)> {
     let sequences = local_sequences(reader)?;
     let mut selected = None;
     let mut layers = Vec::new();
@@ -331,12 +397,16 @@ fn sequence(reader: &Reader<'_>, name: &str) -> io::Result<(usize, i32, Vec<usiz
             layers.push(base);
         }
         let label = sequence_label(reader, base)?;
-        if label.eq_ignore_ascii_case(name) && selected.replace((base, flags)).is_some() {
+        if label.eq_ignore_ascii_case(name) && selected.replace(base).is_some() {
             return Err(invalid("Rigid animation sequence name is ambiguous"));
         }
     }
-    let (base, flags) =
-        selected.ok_or_else(|| invalid("Rigid animation sequence is unavailable"))?;
+    let base = selected.ok_or_else(|| invalid("Rigid animation sequence is unavailable"))?;
+    Ok((base, layers))
+}
+
+fn primary_flags(reader: &Reader<'_>, base: usize, intermediate: bool) -> io::Result<i32> {
+    let flags = reader.int(base + 12)?;
     if flags & AUTOPLAY != 0 {
         return Err(invalid("An autoplay layer cannot be the primary sequence"));
     }
@@ -347,32 +417,11 @@ fn sequence(reader: &Reader<'_>, name: &str) -> io::Result<(usize, i32, Vec<usiz
             "Primary animation supports only looping and snap sequence flags",
         ));
     }
-    validate_sequence(reader, base)?;
-    validate_start_node(reader, sequences.at(0)?, base)?;
-    Ok((base, cycle_flags, layers))
+    validate_sequence(reader, base, intermediate)?;
+    Ok(cycle_flags)
 }
 
-fn validate_start_node(reader: &Reader<'_>, initial: usize, target: usize) -> io::Result<()> {
-    let nodes = reader.count(248, u8::MAX.into())?;
-    let start = reader.count(initial + 112, nodes)?;
-    let end = reader.count(initial + 116, nodes)?;
-    let goal = reader.count(target + 112, nodes)?;
-    reader.count(target + 116, nodes)?;
-    if start == 0 || goal == 0 || (start == end && end == goal) {
-        return Ok(());
-    }
-    if start == end && reader.int(252)? >= MDL_HEADER_BYTES as i32 {
-        let graph = reader.bytes(reader.relative(0, 252)?, nodes * nodes)?;
-        if graph[(end - 1) * nodes + goal - 1] == 0 {
-            return Ok(());
-        }
-    }
-    Err(invalid(
-        "Animation preview needs a direct start from the initial model sequence",
-    ))
-}
-
-fn validate_sequence(reader: &Reader<'_>, base: usize) -> io::Result<()> {
+fn validate_sequence(reader: &Reader<'_>, base: usize, intermediate: bool) -> io::Result<()> {
     if base < MDL_HEADER_BYTES
         || reader.relative(base, 0)? != 0
         || reader.int(base + 60)? < SEQUENCE_BYTES as i32
@@ -382,10 +431,20 @@ fn validate_sequence(reader: &Reader<'_>, base: usize) -> io::Result<()> {
             "Invalid sequence header, animation grid or bone weights",
         ));
     }
-    for offset in [64, 100, 120, 136, 140, 144, 148, 164, 180, 184] {
+    match reader.int(base + 120)? {
+        0 => {}
+        1 if intermediate => {}
+        1 => {
+            return Err(invalid(
+                "Bidirectional sequences are supported only as intermediate links",
+            ));
+        }
+        _ => return Err(invalid("Unsupported animation transition node flags")),
+    }
+    for offset in [64, 100, 136, 140, 144, 148, 164, 180, 184] {
         if reader.int(base + offset)? != 0 {
             return Err(invalid(
-                "Rigid animation does not support sequence movement, reverse transitions, IK or nested layers",
+                "Rigid animation does not support sequence movement, IK or nested layers",
             ));
         }
     }

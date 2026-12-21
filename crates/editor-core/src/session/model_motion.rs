@@ -1,10 +1,9 @@
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::DAffine3;
 use map_core::{ObjectId, checks::SOURCE_COORDINATE_LIMIT};
 use render::{
-    models::Instance,
+    models::{AnimationStart, Instance},
     particle_preview::{ModelMotion, ModelMotions, checked_time},
 };
 use source_formats::{gamefs::GameFs, model::RigidAnimation, vmf::Entity};
@@ -48,7 +47,7 @@ impl Motion {
         entity: &Entity,
         instance: &Instance,
         sequence: &str,
-        poses: &BTreeMap<String, f64>,
+        start: &AnimationStart,
     ) -> Result<Self, String> {
         let model = unique_property(entity, "model")?.ok_or("Dynamic prop needs a model")?;
         if instance.id != ObjectId::Entity(entity.id)
@@ -60,7 +59,7 @@ impl Motion {
         Self::load(entity, instance, || {
             instance
                 .asset
-                .rigid_animation(game, sequence, poses)
+                .rigid_animation(game, sequence, start)
                 .map(Arc::new)
         })
     }
@@ -85,9 +84,9 @@ impl Motion {
             .map(|bone| bone.initial_delta())
             .collect::<Box<_>>();
         let bounds = instance.rigid_preview_bone_bounds(clip.mesh(), &bone_deltas)?;
-        let tracks = if let Some(blend) = clip.timed_blend() {
+        let tracks = if let Some(blend) = clip.sampler() {
             if bounds.len() != blend.pivot_radii().len() || bounds.len() != clip.bones().len() {
-                return Err("Missing bone bounds for a timed pose blend".into());
+                return Err("Missing bone bounds for the animation timeline".into());
             }
             for ((bone, &radius), bounds) in
                 clip.bones().iter().zip(blend.pivot_radii()).zip(bounds)
@@ -125,6 +124,17 @@ impl Motion {
         })
     }
 
+    pub(super) fn transition_steps(&self) -> Option<&[source_formats::model::TransitionStep]> {
+        self.clip.transition_steps()
+    }
+
+    pub(super) fn transition_goal_time(&self, seconds: f64) -> Result<f64, String> {
+        self.clip
+            .transition_goal_time(seconds as f32)
+            .map(f64::from)
+            .map_err(|error| error.to_string())
+    }
+
     pub(super) fn pose_parameters(&self) -> &[source_formats::model::PoseParameter] {
         self.clip.pose_parameters()
     }
@@ -156,10 +166,8 @@ impl Motion {
         if seconds == 0.0 || (self.looping() && f64::from(seconds) == duration) {
             return Ok(self.initial.clone());
         }
-        if let Some(blend) = self.clip.timed_blend() {
-            let deltas = blend
-                .deltas_at(seconds / duration as f32)
-                .map_err(|e| e.to_string())?;
+        if let Some(blend) = self.clip.sampler() {
+            let deltas = blend.deltas_at(seconds).map_err(|e| e.to_string())?;
             return self
                 .initial
                 .with_rigid_preview_pose(self.clip.mesh(), deltas);

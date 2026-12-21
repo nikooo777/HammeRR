@@ -13,7 +13,7 @@ use map_core::{
 use sha2::{Digest, Sha256};
 use source_formats::{
     gamefs::{AssetOrigin, GameFs, MountedAsset},
-    model::Model,
+    model::{Model, RigidAnimation},
     vmf::Entity,
 };
 
@@ -50,6 +50,11 @@ fn read_limited(fs: &GameFs, path: &str, remaining: usize) -> std::io::Result<Mo
                 format!("Model asset {path} was not found"),
             )
         })
+}
+
+pub enum AnimationStart {
+    Initial(BTreeMap<String, f64>),
+    Transition { from: String, seconds: f64 },
 }
 
 #[derive(Debug)]
@@ -147,17 +152,23 @@ impl Asset {
         &self,
         fs: &GameFs,
         sequence: &str,
-        poses: &BTreeMap<String, f64>,
-    ) -> Result<source_formats::model::RigidAnimation, String> {
+        start: &AnimationStart,
+    ) -> Result<RigidAnimation, String> {
         let [mdl, vvd, _] = self.verified_source_files(fs)?;
-        source_formats::model::RigidAnimation::parse(&mdl.data, &vvd.data, sequence, poses)
-            .map_err(|error| format!("{}: {error}", self.path))
+        match start {
+            AnimationStart::Initial(poses) => {
+                RigidAnimation::parse(&mdl.data, &vvd.data, sequence, poses)
+            }
+            AnimationStart::Transition { from, seconds } => {
+                RigidAnimation::transition(&mdl.data, &vvd.data, from, *seconds, sequence)
+            }
+        }
+        .map_err(|error| format!("{}: {error}", self.path))
     }
 
     pub fn rigid_animation_sequences(&self, fs: &GameFs) -> Result<Vec<String>, String> {
         let [mdl, _, _] = self.verified_source_files(fs)?;
-        source_formats::model::RigidAnimation::sequence_names(&mdl.data)
-            .map_err(|error| format!("{}: {error}", self.path))
+        RigidAnimation::sequence_names(&mdl.data).map_err(|error| format!("{}: {error}", self.path))
     }
 
     fn verified_source_files(&self, fs: &GameFs) -> Result<[MountedAsset; 3], String> {

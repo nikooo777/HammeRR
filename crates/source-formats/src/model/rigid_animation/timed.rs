@@ -5,18 +5,50 @@ use glam::{DAffine3, DQuat, Vec4};
 use super::{
     BoneTrack, LocalPose, MAX_MODEL_COORDINATE, Reader, RotationTrack, Table, bones, invalid,
     pose_grid::{self, FIXED_ALIGNMENT},
+    transition::{self, Transition},
 };
 
 #[derive(Debug)]
-pub struct TimedBlend {
+pub struct AnimationSampler {
     joints: Box<[Joint]>,
-    weight: f32,
+    clips: Vec<LocalClip>,
+    playback: Playback,
     pivot_radii: Box<[f64]>,
 }
 
 #[derive(Debug)]
+pub(super) struct LocalClip {
+    pub(super) tracks: Vec<BoneTrack>,
+    pub(super) weights: Vec<f32>,
+    pub(super) duration: f64,
+    pub(super) looping: bool,
+}
+
+#[derive(Debug)]
+pub(super) enum Playback {
+    Grid { weight: f32, duration: f32 },
+    Transition(Transition),
+}
+
+pub(super) struct Frame {
+    pub(super) primary: usize,
+    pub(super) cycle: f32,
+    pub(super) secondary: usize,
+    pub(super) other_cycle: f32,
+    pub(super) weight: f32,
+}
+
+impl Playback {
+    pub(super) fn duration(&self) -> f32 {
+        match self {
+            Self::Grid { duration, .. } => *duration,
+            Self::Transition(change) => change.duration,
+        }
+    }
+}
+
+#[derive(Debug)]
 struct Joint {
-    tracks: [BoneTrack; 2],
     parent: Option<usize>,
     inverse_reference: DAffine3,
     post: DAffine3,
@@ -24,25 +56,25 @@ struct Joint {
     alignment: Option<Vec4>,
 }
 
-impl TimedBlend {
+impl AnimationSampler {
     pub(super) fn new(
         reader: &Reader<'_>,
         bones: &Table,
-        [first, second]: [Vec<BoneTrack>; 2],
-        weight: f32,
+        clips: Vec<LocalClip>,
+        playback: Playback,
         parents: &[Option<usize>],
         reference: &[DAffine3],
         overlays: &[DAffine3],
     ) -> io::Result<Self> {
         let mut joints = Vec::with_capacity(bones.len);
         let mut pivot_radii = Vec::with_capacity(bones.len);
-        for (index, (a, b)) in first.into_iter().zip(second).enumerate() {
+        for index in 0..bones.len {
             let base = bones.at(index)?;
             let flags = reader.int(base + 160)?;
-            let tracks = [a, b];
+            let tracks = clips.iter().map(|clip| &clip.tracks[index]);
             let alignment = if flags & FIXED_ALIGNMENT != 0
                 && tracks
-                    .iter()
+                    .clone()
                     .any(|t| matches!(t.rotations, RotationTrack::Animated(_)))
             {
                 Some(Vec4::from(
@@ -54,16 +86,15 @@ impl TimedBlend {
             let parent = parents[index];
             let post = overlays[index];
             let radius = parent.map_or(0.0, |p| pivot_radii[p])
-                + tracks[0].radius().max(tracks[1].radius())
+                + tracks.map(BoneTrack::radius).fold(0.0, f64::max)
                 + post.translation.length();
             if !radius.is_finite() || radius > f64::from(MAX_MODEL_COORDINATE) {
                 return Err(invalid(
-                    "Timed pose blend exceeds the model bone pivot bound",
+                    "Sampled animation exceeds the model bone pivot bound",
                 ));
             }
             pivot_radii.push(radius);
             joints.push(Joint {
-                tracks,
                 parent,
                 inverse_reference: reference[index].inverse(),
                 post,
@@ -73,15 +104,23 @@ impl TimedBlend {
         }
         Ok(Self {
             joints: joints.into_boxed_slice(),
-            weight: pose_grid::snap(weight),
+            clips,
+            playback,
             pivot_radii: pivot_radii.into_boxed_slice(),
         })
     }
 
+    pub(super) fn transition(&self) -> Option<&Transition> {
+        match &self.playback {
+            Playback::Transition(change) => Some(change),
+            _ => None,
+        }
+    }
+
     pub(super) fn initial_tracks(&self) -> io::Result<Vec<BoneTrack>> {
-        self.joints
-            .iter()
-            .map(|joint| Ok(BoneTrack::fixed(joint.pose(0.0, self.weight)?, 1)))
+        let frame = self.frame(0.0)?;
+        (0..self.joints.len())
+            .map(|index| Ok(BoneTrack::fixed(self.pose(&frame, index)?, 1)))
             .collect()
     }
 
@@ -89,19 +128,35 @@ impl TimedBlend {
         &self.pivot_radii
     }
 
-    pub fn deltas_at(&self, cycle: f32) -> io::Result<Box<[DAffine3]>> {
-        if !(0.0..=1.0).contains(&cycle) {
-            return Err(invalid("Timed pose blend needs a finite cycle in 0–1"));
+    fn frame(&self, seconds: f32) -> io::Result<Frame> {
+        if !(0.0..=self.playback.duration()).contains(&seconds) {
+            return Err(invalid("Animation time must be finite and inside the clip"));
         }
-        let cycle = if cycle == 1.0 { 0.0 } else { cycle };
+        Ok(match &self.playback {
+            Playback::Grid { weight, duration } => {
+                let cycle = (seconds / *duration).fract();
+                Frame {
+                    primary: 0,
+                    cycle,
+                    secondary: 1,
+                    other_cycle: cycle,
+                    weight: *weight,
+                }
+            }
+            Playback::Transition(change) => change.frame(&self.clips, seconds),
+        })
+    }
+
+    pub fn deltas_at(&self, seconds: f32) -> io::Result<Box<[DAffine3]>> {
+        let frame = self.frame(seconds)?;
         let mut poses = Vec::<DAffine3>::with_capacity(self.joints.len());
-        for joint in &self.joints {
-            let local = joint.pose(cycle, self.weight)?.with_post(joint.post);
+        for (index, joint) in self.joints.iter().enumerate() {
+            let local = self.pose(&frame, index)?.with_post(joint.post);
             let pose = joint.parent.map_or(local, |parent| poses[parent] * local);
             if !pose.is_finite()
                 || pose.translation.abs().max_element() > f64::from(MAX_MODEL_COORDINATE)
             {
-                return Err(invalid("Timed pose blend exceeds model coordinates"));
+                return Err(invalid("Sampled animation exceeds model coordinates"));
             }
             poses.push(pose);
         }
@@ -110,18 +165,27 @@ impl TimedBlend {
         }
         Ok(poses.into_boxed_slice())
     }
-}
 
-impl Joint {
-    fn pose(&self, cycle: f32, weight: f32) -> io::Result<LocalPose> {
-        let [first, second] = &self.tracks;
+    fn pose(&self, frame: &Frame, index: usize) -> io::Result<LocalPose> {
+        let joint = &self.joints[index];
+        let first = &self.clips[frame.primary].tracks[index];
+        let secondary = &self.clips[frame.secondary];
+        let second = &secondary.tracks[index];
+        let weight = frame.weight * secondary.weights[index];
         if weight == 1.0 {
-            return second.sample(cycle, self.alignment);
+            return second.sample(frame.other_cycle, joint.alignment);
         }
-        let mut pose = first.sample(cycle, self.alignment)?;
+        let mut pose = first.sample(frame.cycle, joint.alignment)?;
         if weight > 0.0 {
-            let other = second.sample(cycle, self.alignment)?;
-            pose_grid::blend_bone(&mut pose, other, weight, self.flags)?;
+            let other = second.sample(frame.other_cycle, joint.alignment)?;
+            match &self.playback {
+                Playback::Grid { .. } => {
+                    pose_grid::blend_bone(&mut pose, other, weight, joint.flags)?
+                }
+                Playback::Transition(_) => {
+                    transition::fade_bone(&mut pose, other, weight, joint.flags)?
+                }
+            }
         }
         Ok(pose)
     }

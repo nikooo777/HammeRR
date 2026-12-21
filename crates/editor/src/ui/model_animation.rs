@@ -20,7 +20,8 @@ impl Form {
             || self.state["owner"] != state["owner"]
             || self.state["entity"] != state["entity"]
             || self.state["model"] != state["model"];
-        let changed_preview = self.state["sequence"] != state["sequence"];
+        let changed_preview = self.state["sequence"] != state["sequence"]
+            || self.state["transition"] != state["transition"];
         if sequences_changed {
             let names = state["sequences"]
                 .as_array()
@@ -94,6 +95,8 @@ impl Form {
 
         let seconds = state["seconds"].as_f64().unwrap_or_default();
         let duration = state["duration"].as_f64().unwrap_or_default();
+        window.set_transition_ready(state["transition_ready"] == true);
+        show_transition(window, &state["transition"], seconds);
         window.set_duration(duration as f32);
         window.set_time_label(format!("{seconds:.3} / {duration:.3} s").into());
         window.set_cursor(seconds as f32);
@@ -116,6 +119,43 @@ impl Form {
         );
         self.state = state;
     }
+}
+
+fn show_transition(window: &ModelAnimationWindow, transition: &Value, seconds: f64) {
+    let Some(steps) = transition["steps"].as_array() else {
+        window.set_transition_route("".into());
+        window.set_transition_step("".into());
+        return;
+    };
+    let from = transition["from"].as_str().unwrap_or_default();
+    let start = transition["seconds"].as_f64().unwrap_or_default();
+    let mut route = format!("{from} at {start:.3} s");
+    let mut current = from;
+    let mut fade = 0.0;
+    for step in steps {
+        let name = step["name"].as_str().unwrap_or_default();
+        route.push_str(" → ");
+        route.push_str(name);
+        if step["reverse"] == true {
+            route.push_str(" (reverse)");
+        }
+        if step["start"]
+            .as_f64()
+            .is_some_and(|start| seconds as f32 >= start as f32)
+        {
+            current = name;
+            fade = step["fade"].as_f64().unwrap_or_default();
+        }
+    }
+    window.set_transition_route(route.into());
+    window.set_transition_step(
+        if fade > 0.0 {
+            format!("Current · {current} · {fade:.3} s fade")
+        } else {
+            format!("Current · {current} · No fade")
+        }
+        .into(),
+    );
 }
 
 fn has_overrides(state: &Value) -> bool {
@@ -161,6 +201,7 @@ fn show_parameter(window: &ModelAnimationWindow, state: &Value) {
 enum Command {
     Prepare,
     Preview,
+    Transition,
     PlayPause,
     SeekText,
     Scrub(f32),
@@ -192,7 +233,10 @@ impl Controller {
                     Ok((state, hide)) => {
                         if matches!(
                             command,
-                            Command::Preview | Command::Pose | Command::ResetPose
+                            Command::Preview
+                                | Command::Transition
+                                | Command::Pose
+                                | Command::ResetPose
                         ) {
                             window.set_pose_dirty(false);
                             window.set_time_dirty(false);
@@ -217,6 +261,7 @@ impl Controller {
         };
         window.on_prepare(handler(Command::Prepare));
         window.on_preview(handler(Command::Preview));
+        window.on_start_transition(handler(Command::Transition));
         window.on_play_pause(handler(Command::PlayPause));
         window.on_seek(handler(Command::SeekText));
         window.on_choose_parameter({
@@ -409,6 +454,18 @@ fn run(
                 token,
                 sequence: chosen(window)?,
             },
+            Command::Transition => {
+                if window.get_pose_dirty() || has_overrides(&current) {
+                    return Err("Reset pose before previewing a transition".into());
+                }
+                if window.get_time_dirty() {
+                    return Err("Seek to the entered time before previewing a transition".into());
+                }
+                Action::Transition {
+                    token,
+                    sequence: chosen(window)?,
+                }
+            }
             Command::PlayPause if shown["state"] == "playing" => {
                 if current["state"] != "playing" {
                     return Ok((current, false));
@@ -418,28 +475,25 @@ fn run(
             Command::PlayPause if current["state"] == "playing" => {
                 return Ok((current, false));
             }
-            Command::PlayPause => {
-                require_chosen_preview(window, &current)?;
-                Action::Play { token }
-            }
-            Command::SeekText | Command::Scrub(_) => {
-                require_chosen_preview(window, &current)?;
-                Action::Seek {
-                    token,
-                    seconds: seek_seconds(window, &current, command)?,
-                }
-            }
+            Command::PlayPause => Action::Play { token },
+            Command::SeekText | Command::Scrub(_) => Action::Seek {
+                token,
+                seconds: seek_seconds(window, &current, command)?,
+            },
             Command::Pose | Command::ResetPose => {
-                require_chosen_preview(window, &current)?;
                 let values = if matches!(command, Command::ResetPose) {
                     BTreeMap::new()
                 } else {
+                    require_chosen_preview(window, &current)?;
                     pose_values(window, &current)?
                 };
                 Action::Pose { token, values }
             }
             Command::Apply => {
                 require_chosen_preview(window, &current)?;
+                if current["transition"].is_object() {
+                    return Err("Use Preview before applying Default Animation".into());
+                }
                 if window.get_pose_dirty() || has_overrides(&current) {
                     return Err("Reset pose before applying Default Animation".into());
                 }

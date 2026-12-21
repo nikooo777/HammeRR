@@ -216,7 +216,7 @@ impl Session {
                 parent_entity,
                 original,
                 sequence,
-                &Default::default(),
+                &render::models::AnimationStart::Initial(Default::default()),
             )?
             .at(0.0)?
         } else {

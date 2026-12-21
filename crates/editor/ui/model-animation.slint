@@ -8,7 +8,7 @@ export component ModelAnimationWindow inherits Window {
     preferred-width: 622px;
     preferred-height: 604px;
     min-width: 464px;
-    min-height: root.pose-parameters.length > 0 ? 516px : 408px;
+    min-height: root.pose-parameters.length > 0 ? 516px : root.in-transition ? 464px : 408px;
     background: Theme.panel;
 
     in property <bool> active;
@@ -20,6 +20,9 @@ export component ModelAnimationWindow inherits Window {
     in property <string> previewed;
     in property <string> time-label;
     in property <string> playback-mode;
+    in property <bool> transition-ready;
+    in property <string> transition-route;
+    in property <string> transition-step;
     in property <string> status;
     in property <string> message;
     in property <[string]> sequences;
@@ -40,12 +43,22 @@ export component ModelAnimationWindow inherits Window {
     private property <bool> chosen: root.choice >= 0 && root.choice < root.sequences.length;
     private property <string> chosen-sequence: root.chosen ? root.sequences[root.choice] : "";
     private property <bool> preview-matches: root.previewed != "" && root.chosen-sequence == root.previewed;
-    private property <bool> can-seek: root.editable && root.preview-matches && root.duration > 0;
+    private property <bool> in-transition: root.transition-route != "";
+    private property <bool> can-seek: root.editable && root.previewed != "" && root.duration > 0;
     private property <bool> can-pose: root.editable && root.preview-matches;
     private property <bool> pose-changed: root.pose-overridden || root.pose-dirty;
+    private property <bool> can-transition: root.editable && root.previewed != "" && root.chosen
+        && !root.preview-matches && root.transition-ready && !root.pose-dirty && !root.time-dirty;
+    private property <string> transition-hint: root.time-dirty ? "Seek before using Transition."
+        : root.in-transition ? root.transition-step
+        : !root.editable || root.sequences.length < 2 || root.pose-changed ? ""
+        : root.playing ? "Pause to preview a transition."
+        : root.preview-matches ? "Choose another sequence for Transition."
+        : "Transition starts from this pose.";
 
     callback prepare();
     callback preview();
+    callback start-transition();
     callback play-pause();
     callback scrub(float);
     callback seek();
@@ -107,16 +120,22 @@ export component ModelAnimationWindow inherits Window {
                 }
                 if root.previewed != "": FieldRow {
                     inset: false;
-                    label: "Preview";
+                    label: root.in-transition ? "Target" : "Preview";
                     label-width: 125px;
                     Text { text: root.previewed; color: Theme.text; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
                     Text { text: root.playback-mode; color: Theme.text-muted; vertical-alignment: center; }
                     Button {
                         text: root.playing ? "Pause" : "Play";
                         width: 78px;
-                        enabled: root.editable && (root.playing || (root.preview-matches && root.duration > 0));
+                        enabled: root.can-seek;
                         clicked => { root.play-pause(); }
                     }
+                }
+                if root.in-transition: FieldRow {
+                    inset: false;
+                    label: "Route";
+                    label-width: 125px;
+                    Text { text: root.transition-route; color: Theme.text; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
                 }
                 if root.previewed != "" && root.duration > 0: FieldRow {
                     inset: false;
@@ -142,10 +161,15 @@ export component ModelAnimationWindow inherits Window {
                     }
                     Button { text: "Seek"; width: 62px; enabled: root.can-seek; clicked => { root.seek(); } }
                 }
-                if root.previewed != "" && root.duration > 0: Text {
-                    text: root.time-label;
+                if root.previewed != "" && (root.duration > 0 || root.transition-hint != ""): HorizontalLayout {
+                    spacing: Theme.space;
+                    Text { text: root.transition-hint; color: Theme.text-muted; overflow: elide; horizontal-stretch: 1; }
+                    if root.duration > 0: Text { text: root.time-label; color: Theme.text-muted; horizontal-alignment: right; }
+                }
+                if root.in-transition: Text {
+                    text: "Transitions are preview only. Use Preview before Apply.";
                     color: Theme.text-muted;
-                    horizontal-alignment: right;
+                    wrap: word-wrap;
                 }
                 if root.previewed != "" && root.pose-parameters.length > 0: VerticalLayout {
                     spacing: Theme.space-sm;
@@ -164,7 +188,7 @@ export component ModelAnimationWindow inherits Window {
                         Button {
                             width: 94px;
                             text: "Reset pose";
-                            enabled: root.can-pose && root.pose-changed;
+                            enabled: root.editable && root.pose-changed;
                             clicked => { root.reset-pose(); }
                         }
                     }
@@ -204,7 +228,7 @@ export component ModelAnimationWindow inherits Window {
                         wrap: word-wrap;
                     }
                     if root.pose-changed && root.owned: Text {
-                        text: "Reset the pose first. Apply saves only Default Animation.";
+                        text: "Reset pose before Transition or Apply. Apply saves only Default Animation.";
                         color: Theme.text-muted;
                         wrap: word-wrap;
                     }
@@ -223,9 +247,14 @@ export component ModelAnimationWindow inherits Window {
                     clicked => { root.preview(); }
                 }
                 if root.active && root.owned: Button {
+                    text: "Transition";
+                    enabled: root.can-transition;
+                    clicked => { root.start-transition(); }
+                }
+                if root.active && root.owned: Button {
                     text: "Apply";
                     primary: true;
-                    enabled: root.editable && root.preview-matches && !root.pose-changed && root.previewed != root.default-animation;
+                    enabled: root.editable && root.preview-matches && !root.in-transition && !root.pose-changed && root.previewed != root.default-animation;
                     clicked => { root.apply(); }
                 }
                 if root.active && !root.owned: Button { text: "Cancel agent preview"; clicked => { root.cancel-agent(); } }

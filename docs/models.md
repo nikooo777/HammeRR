@@ -64,7 +64,24 @@ For a door that stays open, choose `models/props_combine/combine_door01.mdl`
 and `idle_open`. Loops wrap to the first frame. Other clips stop on the last
 frame. The limits are 128 bones, 4,096 frames, 16,384 bone frames and
 16,384 vertices. Automatic layers need fixed additive poses. Preview does
-not run game logic, intermediate sequences or external clips.
+not run game logic or external clips.
+
+### Preview a sequence change
+
+1. Preview the first sequence. Pause where you want the change to start.
+2. Click **Reset pose** if you changed any pose values.
+3. Select a different sequence. Click **Transition**, then **Play**.
+4. Check **Route**. Use **Time (s)** to see each fade. To start another
+   transition, pause after the target fades in.
+
+On `models/combine_camera/combine_camera.mdl`, change `idle` to
+`idlealert`. The camera plays `deploy` first. Change back to see `retract`.
+
+A transition previews one change. It does not set **Default Animation**.
+It follows local links and plays the target once. It uses clip time.
+Game ticks, event actions and automatic return are outside the preview.
+The bone frame limit covers the full route. Overlapping fades and timed
+blends between keys are unavailable during a transition.
 
 ## Scale and tint
 

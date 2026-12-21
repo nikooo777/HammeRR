@@ -25,7 +25,7 @@ pub(super) fn starting_pose(
         {
             return Err(invalid("Model preview needs additive POST autoplay layers"));
         }
-        validate_sequence(reader, layer)?;
+        validate_sequence(reader, layer, false)?;
         let grid = PoseGrid::read(reader, bones, animations, parameters, layer, DELTA)?;
         let pose = grid.fixed_pose(reader, bones, &defaults)?;
         for ((bone, delta), weight) in combined.iter_mut().zip(pose).zip(grid.weights) {

@@ -1657,13 +1657,16 @@ Use `pick_entity_placement` on a solid world or detail brush face, then
 Set `lighting_preview: true` to light the assembly. Child lights use the same
 limits as parent lights. Each child light reports its outer reference ID.
 Refresh resolves brush poses and material rules. Display, picking and framing load static props through the shared model cache.
-Terrain joins share parent/child normals without changing parent geometry.
-`geometry.parent_normal_faces` and `parent_normal_vertices` count prepared parent
-updates. Joins that require parent LOD replacement return `available:false`;
-assembled compilation remains available. Display filters hide geometry after
-shared shading. Disable instance contents to restore root-only shading. Stale
-child sources retire geometry and parent normals together; frame publication
-checks the captured reference snapshot before and after rendering.
+Compatible terrain joins update edge samples, triangles and normals.
+Object picks use the joined terrain. Authoring tools keep the source grid.
+`geometry.parent_normal_faces` and `parent_normal_vertices` count parent updates.
+Filters apply after the join. Set `instance_contents: false` to restore the parent surface.
+A stale child invalidates the join and the reference display.
+
+Use `entity_helpers` for markers and `entity_images` for supported icons.
+Each owner reports `point_helpers`. Pick or frame the outer reference even if
+the child has only lights, targets, lighting origins, spawns, fog or cubemap
+samples. Child fog markers cannot set the parent fog. Player starts use markers.
 Repeated and nested props retain their selected skins and outer-reference selection.
 `model_unavailable` reports model read, pose or budget failures and hides the reference layer.
 Use `reload_model_assets` or `reload_material_assets` after changing those files.
@@ -3139,7 +3142,7 @@ For spotlight targets and prop lighting origins, set `fixup_style` on
 `func_instance` to `0` (Prefix), `1` (Postfix) or `2` (None).
 Set `targetname` for Prefix and Postfix. A leading `@` keeps a local name.
 See [nested name rules](instances.md#names-and-parameters).
-Reference refresh reports `spotlight_targets` and an unavailable `spotlight_target_preview`. Keep lamp and endpoint inside a lit compile region.
+Reference refresh reports `spotlight_targets` and marker availability in `spotlight_target_preview`. Keep lamp and endpoint inside a lit compile region.
 Environment falloff and other unsupported scalar fields remain literal.
 Use `create_entity`, `set_entity_properties` or the property-edit tools.
 Set a root helper's `replace01` through `replace10` to `$name literal`.

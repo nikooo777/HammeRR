@@ -25,7 +25,16 @@ Display, picking and framing load supported static-prop assets through the norma
 
 The parent and child share materials, light limits and surface shading.
 Each placement uses its own resolved values and spotlight targets.
-Click a child brush, terrain patch or model to select its outer reference.
+Click a child brush, terrain patch, marker or model to select its outer reference.
+
+## Show markers
+
+1. In **Overlays**, enable **Entity helpers**. Enable **Entity images** for icons.
+2. Select the reference to see its spotlight cones and sun direction.
+3. Click **Frame instance contents**. This also works for a child that has only markers.
+
+Markers include lights, spotlight targets, lighting origins, player starts,
+fog controllers and cubemap samples. Player starts show markers only.
 
 ## Show static props
 
@@ -72,14 +81,14 @@ and refresh. Close any other document that owns the child before you save it.
 
 - **Textured** shows saved materials. Other surface views retain brush guides.
 - Stationary `func_brush` and `func_wall` show their posed bodies. Origin brushes and invisible water volumes add no geometry.
-- Parent and child terrain share border shading. Parent positions and triangles stay fixed; a join that needs different parent LOD refuses. Assembled compilation remains available.
-- Display filters hide reference geometry after shared shading is prepared. Disable **Instance contents** to restore root-only shading.
-- Source changes retire reference geometry and parent shading together. Frames are checked before display, including cached frames.
+- Compatible terrain joins share edge samples, triangles and normals. Object picks use the joined surface. Face and terrain edits use the source grid.
+- Display filters hide references after the join. Disable **Instance contents** to see the parent surface alone.
+- Source changes retire reference geometry and terrain joins together. Frames are checked before display, including cached frames.
 - Props require unit scale, body 0, white tint and Normal render mode. Model support matches the root model preview.
 - Props use their initial pose. Physics, runtime fade and DX-level behavior are not simulated.
 - A model read, pose or shared geometry-budget failure hides the reference layer and reports an error. Root reference markers can remain visible.
 - Hidden child content is omitted. Editor visibility filters apply to the outer reference; the working region tests its full content bounds.
-- Child lights, spawns, samples and visibility helpers can compile without a corresponding reference mesh or icon.
+- Child visibility helpers can compile without a reference mesh or icon.
 - **Textured** shows supported [overlays](overlays.md) on the visible child faces.
   Open the child to edit the projection. Click its receiver in the parent to select the reference.
 - Source edits or changed dependencies require another refresh.

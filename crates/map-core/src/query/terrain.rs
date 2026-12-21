@@ -1,7 +1,11 @@
+use std::collections::BTreeMap;
+
 use glam::DVec3;
 use source_formats::vmf::{Side, Solid};
 
 use super::Ray;
+use crate::displacement::surface::{Prepared, TerrainOverride};
+use crate::surface::FaceId;
 use crate::{BrushGeometry, DisplacementMesh};
 
 fn meshes(solid: &Solid) -> Vec<(usize, DisplacementMesh)> {
@@ -87,36 +91,45 @@ pub(super) fn pick(
     ray: &Ray,
     solid: &Solid,
     include_face: &impl Fn(&Solid, &Side, DVec3) -> bool,
-    surfaces: &crate::displacement::surface::Prepared,
+    surfaces: &Prepared,
+    overrides: Option<&BTreeMap<FaceId, TerrainOverride>>,
 ) -> Option<(f64, usize)> {
     let mut nearest = None::<(f64, usize)>;
     for (side, source) in solid.sides.iter().enumerate() {
-        let Some(mesh) = surfaces.get(&crate::surface::FaceId {
+        let face = FaceId {
             solid: solid.id,
             side: source.id,
-        }) else {
+        };
+        let Some(mesh) = surfaces.get(&face) else {
             continue;
         };
-        let (mins, maxs) = mesh.positions.iter().fold(
+        let replacement = overrides.and_then(|terrain| terrain.get(&face));
+        let joined = replacement.and_then(|entry| entry.joined.as_ref());
+        let positions = joined.map_or(&mesh.positions, |surface| &surface.positions);
+        let (mins, maxs) = positions.iter().fold(
             (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
             |(lo, hi), point| (lo.min(*point), hi.max(*point)),
         );
         if !intersects_box(ray, mins, maxs) {
             continue;
         }
-        for [a, b, c] in mesh.triangles() {
-            let Some(distance) =
-                triangle(ray, mesh.positions[a], mesh.positions[b], mesh.positions[c])
-            else {
-                continue;
+        let consider = |[a, b, c]: [usize; 3]| {
+            let Some(distance) = triangle(ray, positions[a], positions[b], positions[c]) else {
+                return;
             };
             if nearest.is_some_and(|hit| hit.0 <= distance) {
-                continue;
+                return;
             }
             let point = ray.origin + ray.direction * distance;
-            if point.is_finite() && include_face(solid, &solid.sides[side], point) {
+            if point.is_finite() && include_face(solid, source, point) {
                 nearest = Some((distance, side));
             }
+        };
+        if let Some(surface) = joined {
+            replacement?.validate(mesh).ok()?;
+            surface.triangles.iter().copied().for_each(consider);
+        } else {
+            mesh.triangles().for_each(consider);
         }
     }
     nearest

@@ -18,7 +18,16 @@ pub struct Layer<'a> {
     pub brushes: Vec<&'a Brush>,
     pub remaining: MeshBudget,
     pub overlays: Vec<&'a Overlay>,
-    pub light_sources: Vec<&'a source_formats::vmf::Entity>,
+    pub points: Vec<Point<'a>>,
+}
+
+pub struct Point<'a> {
+    pub owner: u32,
+    pub source: &'a dyn std::fmt::Display,
+    pub icon_limited: bool,
+    pub entity: &'a source_formats::vmf::Entity,
+    pub helper: &'a map_core::entity_helpers::Appearance,
+    pub icon: Option<crate::icons::Instance>,
 }
 
 #[derive(Clone, Copy, Default)]

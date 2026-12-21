@@ -1,12 +1,11 @@
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
 use compiler::instances::PreparedInstances;
+use map_core::displacement::surface::{JoinedSurface, TerrainOverride};
 use map_core::displacement::{lod, native, neighbors, smoothing};
 use map_core::surface::FaceId;
 use map_core::{BrushGeometry, DisplacementMesh};
-use render::scene::TerrainNormalOverride;
 use source_formats::{bsp::DisplacementCorner, vmf::Vmf};
 
 use super::{AUXILIARY_BYTES, DVec3, bounded, instances, references};
@@ -25,31 +24,26 @@ impl Surface {
 #[derive(Default)]
 pub(super) struct Prepared {
     pub(super) surfaces: BTreeMap<FaceId, Surface>,
-    pub(super) parent_normals: BTreeMap<FaceId, TerrainNormalOverride>,
+    pub(super) parent_normals: BTreeMap<FaceId, TerrainOverride>,
 }
 
-pub(super) fn normal_bytes(overrides: &BTreeMap<FaceId, TerrainNormalOverride>) -> Option<usize> {
+pub(super) fn normal_bytes(overrides: &BTreeMap<FaceId, TerrainOverride>) -> Option<usize> {
+    fn allocation<T>(capacity: usize) -> Option<usize> {
+        capacity.checked_mul(size_of::<T>())
+    }
+
     overrides.values().try_fold(0usize, |bytes, value| {
+        let bytes = bytes
+            .checked_add(size_of::<TerrainOverride>())?
+            .checked_add(allocation::<[f32; 3]>(value.positions.capacity())?)?
+            .checked_add(allocation::<[usize; 3]>(value.triangles.capacity())?)?
+            .checked_add(allocation::<[f64; 3]>(value.normals.capacity())?)?;
+        let Some(joined) = &value.joined else {
+            return Some(bytes);
+        };
         bytes
-            .checked_add(size_of::<TerrainNormalOverride>())?
-            .checked_add(
-                value
-                    .positions
-                    .capacity()
-                    .checked_mul(size_of::<[f32; 3]>())?,
-            )?
-            .checked_add(
-                value
-                    .triangles
-                    .capacity()
-                    .checked_mul(size_of::<[usize; 3]>())?,
-            )?
-            .checked_add(
-                value
-                    .normals
-                    .capacity()
-                    .checked_mul(size_of::<[f64; 3]>())?,
-            )
+            .checked_add(allocation::<DVec3>(joined.positions.capacity())?)?
+            .checked_add(allocation::<[usize; 3]>(joined.triangles.capacity())?)
     })
 }
 
@@ -61,11 +55,11 @@ struct Grid {
 }
 
 impl Grid {
-    fn indices(&self) -> Cow<'_, [[usize; 3]]> {
-        match &self.triangles {
-            Some(triangles) => Cow::Borrowed(triangles),
-            None => Cow::Owned(self.mesh.triangles().collect()),
-        }
+    fn into_surface(self) -> (DisplacementMesh, Vec<[usize; 3]>) {
+        let triangles = self
+            .triangles
+            .unwrap_or_else(|| self.mesh.triangles().collect());
+        (self.mesh, triangles)
     }
 
     fn same_surface(&self, other: &Self) -> bool {
@@ -76,7 +70,7 @@ impl Grid {
                 .iter()
                 .zip(&other.mesh.positions)
                 .all(|(a, b)| a.as_vec3() == b.as_vec3())
-            && self.indices() == other.indices()
+            && self.triangles == other.triangles
     }
 }
 
@@ -158,9 +152,10 @@ fn preflight(vmf: &Vmf, budget: &mut Budget<'_>) -> Result<Context, String> {
                 .checked_add(neighbors::vertex_normal_scratch_bytes(info.power)?)
                 .ok_or("Instance terrain normal scratch size overflow")?;
             witness_bytes = witness_bytes
-                .checked_add(((cells + 1).pow(2)) * size_of::<[f32; 3]>())
+                .checked_add(size_of::<TerrainOverride>())
+                .and_then(|bytes| bytes.checked_add(((cells + 1).pow(2)) * size_of::<[f32; 3]>()))
                 .and_then(|bytes| bytes.checked_add(2 * cells.pow(2) * size_of::<[usize; 3]>()))
-                .ok_or("Instance terrain normal witness size overflow")?;
+                .ok_or("Instance terrain witness size overflow")?;
             faces += 1;
             if vertices > references::MAX_VERTICES || faces > source_formats::bsp::MAX_DISPLACEMENTS
             {
@@ -304,7 +299,7 @@ pub(super) fn prepare(
         corners,
     } = prepare_context(vmf, &expanded, &mut budget)?;
     let normals = prepare_normals(&grids, &links, &corners, &mut budget)?;
-    let mut changed_parents = BTreeSet::new();
+    let mut parents = BTreeMap::new();
     if ordinary.faces > 0 {
         let baseline = prepare_context(original, &ordinary, &mut budget)?;
         let baseline_normals = prepare_normals(
@@ -313,34 +308,14 @@ pub(super) fn prepare(
             &baseline.corners,
             &mut budget,
         )?;
-        let baseline = baseline
+        parents = baseline
             .grids
             .into_iter()
             .zip(baseline_normals)
             .map(|(grid, normals)| (grid.face, (grid, normals)))
             .collect::<BTreeMap<_, _>>();
-        for (grid, normals) in grids
-            .iter()
-            .zip(&normals)
-            .filter(|(grid, _)| !generated.contains(&grid.face))
-        {
-            budget.consume(2 * grid.mesh.positions.len())?;
-            let (baseline, baseline_normals) = baseline
-                .get(&grid.face)
-                .ok_or("Instance terrain ordinary parent surface is missing")?;
-            if !grid.same_surface(baseline) {
-                return Err("Instance contents would require replacing ordinary parent terrain LOD; compilation remains available".into());
-            }
-            if normals.len() != baseline_normals.len() {
-                return Err("Instance terrain parent normals have an incomplete baseline".into());
-            }
-            if normals
-                .iter()
-                .zip(baseline_normals)
-                .any(|(a, b)| DVec3::from_array(*a).as_vec3() != DVec3::from_array(*b).as_vec3())
-            {
-                changed_parents.insert(grid.face);
-            }
+        if parents.len() != ordinary.faces {
+            return Err("Instance terrain requires a complete, unique parent baseline".into());
         }
     }
     if links.ambiguous + links.mismatched != 0 {
@@ -350,28 +325,50 @@ pub(super) fn prepare(
     let mut parent_normals = BTreeMap::new();
     for (grid, normals) in grids.into_iter().zip(normals) {
         budget.consume(grid.mesh.positions.len())?;
-        if !generated.contains(&grid.face) {
-            if changed_parents.contains(&grid.face) {
-                budget.consume(2 * (grid.mesh.size - 1).pow(2))?;
-                parent_normals.insert(
-                    grid.face,
-                    TerrainNormalOverride {
-                        positions: grid
-                            .mesh
-                            .positions
-                            .iter()
-                            .map(|point| point.as_vec3().to_array())
-                            .collect(),
-                        triangles: grid.mesh.triangles().collect(),
-                        normals,
-                    },
-                );
+        let face = grid.face;
+        if !generated.contains(&face) {
+            let (baseline, baseline_normals) = parents
+                .remove(&face)
+                .ok_or("Instance terrain ordinary parent surface is missing")?;
+            if grid.mesh.size != baseline.mesh.size || normals.len() != baseline_normals.len() {
+                return Err("Instance terrain parent grid has an incomplete baseline".into());
             }
+            budget.consume(4 * grid.mesh.positions.len())?;
+            let geometry_changed = !grid.same_surface(&baseline);
+            if !geometry_changed
+                && normals
+                    .iter()
+                    .zip(baseline_normals)
+                    .all(|(a, b)| DVec3::from_array(*a).as_vec3() == DVec3::from_array(b).as_vec3())
+            {
+                continue;
+            }
+            budget.consume(8 * grid.mesh.positions.len())?;
+            let joined = geometry_changed.then(|| {
+                let (mesh, triangles) = grid.into_surface();
+                JoinedSurface {
+                    positions: mesh.positions,
+                    triangles,
+                }
+            });
+            let replacement = TerrainOverride {
+                positions: baseline
+                    .mesh
+                    .positions
+                    .iter()
+                    .map(|point| point.as_vec3().to_array())
+                    .collect(),
+                triangles: baseline.mesh.triangles().collect(),
+                normals,
+                joined,
+            };
+            replacement
+                .validate(&baseline.mesh)
+                .map_err(|error| format!("Parent terrain side {} {error}", face.side))?;
+            parent_normals.insert(face, replacement);
             continue;
         }
-        let triangles = grid
-            .triangles
-            .unwrap_or_else(|| grid.mesh.triangles().collect());
+        let (mesh, triangles) = grid.into_surface();
         let mut edges = BTreeSet::new();
         for &[a, b, c] in &triangles {
             budget.consume(1)?;
@@ -380,10 +377,10 @@ pub(super) fn prepare(
             }
         }
         surfaces.insert(
-            grid.face,
+            face,
             Surface {
                 draw: references::Terrain {
-                    mesh: grid.mesh,
+                    mesh,
                     normals,
                     triangles,
                 },
@@ -391,7 +388,7 @@ pub(super) fn prepare(
             },
         );
     }
-    if surfaces.len() != generated.len() {
+    if !parents.is_empty() || surfaces.len() != generated.len() {
         return Err("Instance terrain has no complete prepared surface".into());
     }
     let bytes = surfaces.values().map(Surface::bytes).sum::<usize>();

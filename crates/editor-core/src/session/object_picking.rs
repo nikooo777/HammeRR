@@ -63,7 +63,6 @@ impl Session {
         }
         let camera = self.camera;
         let far_z = self.view_far_z(&camera)?;
-        self.preflight_instance_contents();
         let references = self.instance_contents_hits(ray, self.view());
         let hidden = self.hidden_tool_brushes();
         let document = self.render_document();
@@ -92,6 +91,7 @@ impl Session {
         query::visit_object_hits(
             document,
             ray,
+            references.terrain.as_deref(),
             |solid| !hidden.contains(&solid.id),
             |entity| {
                 !model_ids.contains(&ObjectId::Entity(entity.id))
@@ -122,7 +122,7 @@ impl Session {
                 }
             }
         }
-        for hit in references {
+        for hit in references.hits {
             retain(hit);
         }
         let index = self.group_selection_index();

@@ -244,16 +244,15 @@ impl Library {
         *self.0.get_mut() = Cache::default();
     }
     pub fn cached_report(&self, name: &str) -> Option<Report> {
+        self.cached(name).map(|asset| asset.report.clone())
+    }
+    pub fn cached(&self, name: &str) -> Option<Arc<Asset>> {
         if name.len() > 256 {
             return None;
         }
         let key = canonical(name, false)
             .unwrap_or_else(|_| format!("invalid:{}", name.to_ascii_lowercase()));
-        self.0
-            .borrow()
-            .entries
-            .get(&key)
-            .map(|asset| asset.report.clone())
+        self.0.borrow().entries.get(&key).cloned()
     }
 
     pub fn cached_material_report(&self, path: &str) -> Option<Report> {

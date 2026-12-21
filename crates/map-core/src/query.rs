@@ -3,10 +3,14 @@
 mod terrain;
 pub use terrain::intersects_box as ray_intersects_bounds;
 
+use std::collections::BTreeMap;
+
 use glam::{DMat3, DQuat, DVec3, EulerRot};
 use source_formats::vmf::{Entity, Solid};
 
+use crate::displacement::surface::TerrainOverride;
 use crate::document::{Document, ObjectId};
+use crate::surface::FaceId;
 use crate::{BrushGeometry, Plane};
 
 /// Half the edge length of the box that represents a point entity.
@@ -212,15 +216,24 @@ pub fn point_entity_bounds(origin: DVec3) -> (DVec3, DVec3) {
     (origin - h, origin + h)
 }
 
+pub fn ray_point_entity(ray: &Ray, entity: &Entity) -> Option<f64> {
+    if entity.hidden || !entity.solids.is_empty() {
+        return None;
+    }
+    let (mins, maxs) = entity_bounds(entity)?;
+    ray_box(ray, mins, maxs)
+}
+
 /// The nearest visible object along the ray. `include_solid` filters brushes,
 /// e.g. to skip tool brushes while they're hidden.
 pub fn pick(doc: &Document, ray: &Ray, include_solid: impl Fn(&Solid) -> bool) -> Option<Hit> {
-    pick_with_entity_filter(doc, ray, include_solid, |_| true)
+    pick_with_entity_filter(doc, ray, None, include_solid, |_| true)
 }
 
 pub fn pick_with_entity_filter(
     doc: &Document,
     ray: &Ray,
+    terrain: Option<&BTreeMap<FaceId, TerrainOverride>>,
     include_solid: impl Fn(&Solid) -> bool,
     include_entity: impl Fn(&Entity) -> bool,
 ) -> Option<Hit> {
@@ -229,13 +242,13 @@ pub fn pick_with_entity_filter(
         ray,
         include_solid,
         |_, _, _| true,
-        true,
+        terrain,
         include_entity,
     )
 }
 
 pub fn pick_face(doc: &Document, ray: &Ray, include_solid: impl Fn(&Solid) -> bool) -> Option<Hit> {
-    pick_with_points(doc, ray, include_solid, |_, _, _| true, false, |_| true)
+    pick_face_filtered(doc, ray, include_solid, |_, _, _| true)
 }
 
 pub fn pick_face_filtered(
@@ -244,7 +257,7 @@ pub fn pick_face_filtered(
     include_solid: impl Fn(&Solid) -> bool,
     include_face: impl Fn(&Solid, &source_formats::vmf::Side, DVec3) -> bool,
 ) -> Option<Hit> {
-    pick_with_points(doc, ray, include_solid, include_face, false, |_| true)
+    pick_with_points(doc, ray, include_solid, include_face, None, |_| false)
 }
 
 fn pick_with_points(
@@ -252,7 +265,7 @@ fn pick_with_points(
     ray: &Ray,
     include_solid: impl Fn(&Solid) -> bool,
     include_face: impl Fn(&Solid, &source_formats::vmf::Side, DVec3) -> bool,
-    include_points: bool,
+    terrain: Option<&BTreeMap<FaceId, TerrainOverride>>,
     include_entity: impl Fn(&Entity) -> bool,
 ) -> Option<Hit> {
     let mut nearest: Option<Hit> = None;
@@ -261,7 +274,7 @@ fn pick_with_points(
         ray,
         include_solid,
         include_face,
-        include_points,
+        terrain,
         include_entity,
         |hit| {
             if nearest.is_none_or(|old| hit.distance.total_cmp(&old.distance).is_lt()) {
@@ -275,6 +288,7 @@ fn pick_with_points(
 pub fn visit_object_hits(
     doc: &Document,
     ray: &Ray,
+    terrain: Option<&BTreeMap<FaceId, TerrainOverride>>,
     include_solid: impl Fn(&Solid) -> bool,
     include_point: impl Fn(&Entity) -> bool,
     visit: impl FnMut(Hit),
@@ -284,7 +298,7 @@ pub fn visit_object_hits(
         ray,
         include_solid,
         |_, _, _| true,
-        true,
+        terrain,
         include_point,
         visit,
     );
@@ -295,7 +309,7 @@ fn visit_hits(
     ray: &Ray,
     include_solid: impl Fn(&Solid) -> bool,
     include_face: impl Fn(&Solid, &source_formats::vmf::Side, DVec3) -> bool,
-    include_points: bool,
+    terrain: Option<&BTreeMap<FaceId, TerrainOverride>>,
     include_entity: impl Fn(&Entity) -> bool,
     visit: impl FnMut(Hit),
 ) {
@@ -316,7 +330,7 @@ fn visit_hits(
         }
         let displaced = solid.sides.iter().any(|side| side.displacement.is_some());
         let (t, side) = if displaced {
-            terrain::pick(&ray, solid, &include_face, &surfaces)?
+            terrain::pick(&ray, solid, &include_face, &surfaces, terrain)?
         } else {
             ray_solid(&ray, solid)?
         };
@@ -332,11 +346,10 @@ fn visit_hits(
         })
     };
     let test_point_entity = |entity: &Entity| {
-        if !include_points || !entity.solids.is_empty() || !include_entity(entity) {
+        if !include_entity(entity) {
             return None;
         }
-        let (mins, maxs) = entity_bounds(entity)?;
-        let t = ray_box(&ray, mins, maxs)?;
+        let t = ray_point_entity(&ray, entity)?;
         Some(Hit {
             object: ObjectId::Entity(entity.id),
             solid: None,

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use glam::{DVec3, Vec3};
 use source_formats::{bsp::DisplacementCorner, vmf::Vmf};
 
 use super::{
@@ -7,6 +8,99 @@ use super::{
     neighbors::{NeighborPair, SurfaceGrid},
 };
 use crate::{BrushGeometry, surface::FaceId};
+
+/// Positions and triangles identify the ordinary parent mesh. Normals apply to the joined surface when present.
+#[derive(Debug, Clone)]
+pub struct TerrainOverride {
+    pub positions: Vec<[f32; 3]>,
+    pub triangles: Vec<[usize; 3]>,
+    pub normals: Vec<[f64; 3]>,
+    pub joined: Option<JoinedSurface>,
+}
+
+#[derive(Debug, Clone)]
+pub struct JoinedSurface {
+    pub positions: Vec<DVec3>,
+    pub triangles: Vec<[usize; 3]>,
+}
+
+impl TerrainOverride {
+    pub fn validate(&self, mesh: &DisplacementMesh) -> Result<(), &'static str> {
+        if !matches!(mesh.size, 5 | 9 | 17)
+            || mesh.positions.len() != mesh.size * mesh.size
+            || self.positions.len() != mesh.positions.len()
+            || self.normals.len() != mesh.positions.len()
+        {
+            return Err("does not match the prepared vertex grid");
+        }
+        if mesh
+            .positions
+            .iter()
+            .zip(&self.positions)
+            .any(|(actual, expected)| {
+                !expected.iter().all(|value| value.is_finite())
+                    || actual.as_vec3().to_array().map(f32::to_bits) != expected.map(f32::to_bits)
+            })
+            || !self.triangles.iter().copied().eq(mesh.triangles())
+        {
+            return Err("does not match the prepared positions and triangles");
+        }
+        if self.normals.iter().any(|normal| {
+            let squared = Vec3::from_array(normal.map(|v| v as f32)).length_squared();
+            !squared.is_finite() || squared < 1e-12
+        }) {
+            return Err("requires finite nonzero packed normals");
+        }
+        if let Some(joined) = &self.joined {
+            joined.validate(mesh, &self.triangles)?;
+        }
+        Ok(())
+    }
+}
+
+impl JoinedSurface {
+    fn validate(
+        &self,
+        mesh: &DisplacementMesh,
+        regular: &[[usize; 3]],
+    ) -> Result<(), &'static str> {
+        if self.positions.len() != mesh.positions.len()
+            || self.positions.iter().any(|point| {
+                !point.is_finite()
+                    || point.abs().max_element() > crate::checks::SOURCE_COORDINATE_LIMIT
+            })
+            || self.triangles.is_empty()
+            || self.triangles.len() > regular.len()
+        {
+            return Err("requires a complete joined surface within Source bounds");
+        }
+        let mut info = source_formats::bsp::DisplacementInfo {
+            power: (mesh.size - 1).ilog2() as i32,
+            allowed_vertices: [0; super::ALLOWED_VERTEX_MASK_WORDS],
+            ..Default::default()
+        };
+        for &triangle in &self.triangles {
+            for index in triangle {
+                if index >= self.positions.len() {
+                    return Err("has a joined triangle outside the vertex grid");
+                }
+                info.allowed_vertices[index / 32] |= 1 << (index % 32);
+            }
+            let [a, b, c] = triangle.map(|index| self.positions[index].as_vec3());
+            if (b - a).cross(c - a).try_normalize().is_none() {
+                return Err("has a collapsed packed triangle");
+            }
+        }
+        if self.triangles.as_slice() != regular
+            && !info
+                .allowed_triangle_indices()
+                .is_ok_and(|triangles| triangles == self.triangles)
+        {
+            return Err("does not match the native joined triangulation");
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct NeighborGraph {

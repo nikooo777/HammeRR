@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::mem::size_of;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,15 +25,17 @@ mod terrain;
 
 pub const BRUSH_MODEL_PREVIEW_REASON: &str = "Refresh resolves child func_brush and func_wall pivots and initial poses from the saved solids and mounted materials. Picking and framing use the posed bodies. Origin brushes and invisible water volumes have no reference geometry.";
 pub const STATIC_PROP_PREVIEW_REASON: &str = "Refresh checks static-prop sources without reading models. Enable Instance contents to load supported models for display, root-reference picking and framing. Models use the shared model cache; Reload models refreshes assets.";
-pub const ENVIRONMENT_LIGHT_PREVIEW_REASON: &str = "Refresh Instance contents and enable it with Unshadowed authored lighting in Textured view. Visible references share the constant light and sun limits with the parent. Child lights add no icons, picking or framing bounds.";
-pub const FOG_PREVIEW_REASON: &str = "Child fog controllers are compiled but are not selectable in the parent's Fog preview. Child fog, controller icons, bounds, picking and framing are unavailable in the reference preview.";
-pub const LIGHTING_ORIGIN_PREVIEW_REASON: &str = "Child lighting-origin helpers have no reference geometry or icons; helper bounds, picking and framing are unavailable.";
-pub const SPOTLIGHT_TARGET_PREVIEW_REASON: &str = "Authored lighting uses transformed spotlight targets with resolved names. They add no icons, picking or framing bounds.";
-pub const PLAYER_SPAWN_PREVIEW_REASON: &str = "Child player-spawn models and icons are not shown in the reference preview; spawn bounds, picking and framing are unavailable.";
+pub const ENVIRONMENT_LIGHT_PREVIEW_REASON: &str = "Enable Instance contents to see light markers. Select the reference to show spotlight cones and sun direction. Unshadowed authored lighting in Textured view shares the parent's light and sun limits.";
+pub const FOG_PREVIEW_REASON: &str = "Child fog markers select and frame with their outer reference. Child controllers cannot drive the parent's Fog preview.";
+pub const LIGHTING_ORIGIN_PREVIEW_REASON: &str =
+    "Lighting-origin markers select and frame with their outer reference.";
+pub const SPOTLIGHT_TARGET_PREVIEW_REASON: &str = "Spotlights aim at their transformed targets. Target markers select and frame with their outer reference.";
+pub const PLAYER_SPAWN_PREVIEW_REASON: &str = "Spawn markers select and frame with their outer reference. Child player models are unavailable.";
 pub const VISCLUSTER_PREVIEW_REASON: &str = "Child visibility helpers have no reference geometry or icons; helper bounds, picking and framing are unavailable.";
 pub const OCCLUDER_PREVIEW_REASON: &str = "Child occluder helpers have no reference geometry or icons; helper bounds, picking and framing are unavailable.";
 pub const OVERLAY_PREVIEW_REASON: &str = "Enable Instance contents in Textured view to project supported child overlays onto their bound world, detail and terrain faces. Overlay helpers add no icons, picking or framing bounds. Edit projections in the child.";
-pub const CUBEMAP_PREVIEW_REASON: &str = "Child cubemap samples have no reference geometry or icons; sample bounds, picking and framing are unavailable.";
+pub const CUBEMAP_PREVIEW_REASON: &str =
+    "Cubemap sample markers select and frame with their outer reference.";
 
 const MAX_DIAGNOSTICS: usize = 64;
 const MAX_ROWS: usize = 64;
@@ -46,6 +48,7 @@ struct Key {
     revision: u64,
     path: Option<PathBuf>,
     brush_texture_shadows: bool,
+    definitions_serial: u64,
 }
 
 impl Key {
@@ -55,6 +58,7 @@ impl Key {
             revision: session.document.revision(),
             path: session.path.clone(),
             brush_texture_shadows: session.compile_options().brush_texture_shadows,
+            definitions_serial: session.definitions_serial(),
         }
     }
 
@@ -100,6 +104,7 @@ pub struct Request {
     vmf: Option<Vmf>,
     location: Option<SourceLocation>,
     game: Arc<source_formats::gamefs::GameFs>,
+    point_styles: lights::Styles,
     edit: Option<edit::Proposal>,
     worker: Ticket,
 }
@@ -129,9 +134,17 @@ struct Owner {
     detail_brushes: usize,
     brush_models: usize,
     model_brushes: usize,
+    point_helpers: usize,
 }
 
 impl Owner {
+    fn include(&mut self, bounds: [DVec3; 2]) {
+        self.bounds = Some(
+            self.bounds
+                .map_or(bounds, |old| [old[0].min(bounds[0]), old[1].max(bounds[1])]),
+        );
+    }
+
     fn json(&self) -> Value {
         json!({"owner":format!("entity:{}",self.id),"file":self.file,"origin":self.origin.to_array(),"angles":self.angles.to_array(),"bounds":self.bounds.map(|bounds|bounds.map(|point|point.to_array())),"world_brushes":self.world_brushes,"detail_brushes":self.detail_brushes,"brush_models":self.brush_models,"model_brushes":self.model_brushes})
     }
@@ -182,7 +195,8 @@ struct Ready {
     cpu_bytes: usize,
     gpu_bytes: usize,
     props: Vec<models::Prop>,
-    lights: Arc<[lights::Source]>,
+    points: Arc<[lights::Source]>,
+    point_budget: lights::Budget,
     control: compiler::Control,
 }
 
@@ -190,6 +204,9 @@ impl Ready {
     fn verify(&self, session: &Session) -> Result<(), String> {
         if !self.key.current(session) {
             return Err("Map or referring path changed. Refresh instance contents".into());
+        }
+        if !self.points.is_empty() && self.key.definitions_serial != session.definitions_serial() {
+            return Err("Entity helper definitions changed. Refresh instance contents".into());
         }
         if self
             .dependencies
@@ -208,6 +225,12 @@ impl Ready {
     }
 }
 
+#[derive(Default)]
+pub(super) struct InstanceHits {
+    pub hits: Vec<Hit>,
+    pub terrain: Option<Arc<BTreeMap<FaceId, TerrainNormalOverride>>>,
+}
+
 pub struct Presentation {
     pub(crate) remaining: references::MeshBudget,
     pub mesh: Option<Arc<Mesh>>,
@@ -216,7 +239,7 @@ pub struct Presentation {
     pub report: Value,
     pub models: Vec<render::models::Instance>,
     pub(in crate::session) model_sources: Vec<models::ModelSource>,
-    lights: Arc<[lights::Source]>,
+    points: Arc<[lights::Source]>,
 }
 
 fn bounded(value: &str) -> String {
@@ -323,7 +346,8 @@ impl Request {
                 cpu_bytes: 0,
                 gpu_bytes: 0,
                 props: Vec::new(),
-                lights: Arc::default(),
+                points: Arc::default(),
+                point_budget: lights::Budget::default(),
                 control: self.control.clone(),
             });
         };
@@ -360,19 +384,6 @@ impl Request {
             .map_err(|error| bounded(&error.message))?;
             (prepared, None)
         };
-        let (props, prop_bytes) = models::sources(&prepared, &self.control)?;
-        let (lights, source_bytes) = lights::sources(&prepared, &self.control, prop_bytes)?;
-        let (overlays, source_bytes) = overlays::sources(&prepared, &self.control, source_bytes)?;
-        let source_bytes = if prepared
-            .dependencies()
-            .is_some_and(DependencyGuard::tracks_materials)
-        {
-            source_bytes
-                .checked_add(instances::MAX_PREVIEW_MATERIAL_METADATA)
-                .ok_or("Instance material source size overflow")?
-        } else {
-            source_bytes
-        };
         let mut owners = vmf
             .entities
             .iter()
@@ -397,9 +408,29 @@ impl Request {
                     detail_brushes: 0,
                     brush_models: 0,
                     model_brushes: 0,
+                    point_helpers: 0,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let (props, prop_bytes) = models::sources(&prepared, &self.control)?;
+        let (points, point_budget, source_bytes) = lights::sources(
+            &prepared,
+            &self.control,
+            prop_bytes,
+            &self.point_styles,
+            &mut owners,
+        )?;
+        let (overlays, source_bytes) = overlays::sources(&prepared, &self.control, source_bytes)?;
+        let source_bytes = if prepared
+            .dependencies()
+            .is_some_and(DependencyGuard::tracks_materials)
+        {
+            source_bytes
+                .checked_add(instances::MAX_PREVIEW_MATERIAL_METADATA)
+                .ok_or("Instance material source size overflow")?
+        } else {
+            source_bytes
+        };
         let owner_bytes = owners
             .capacity()
             .checked_mul(size_of::<Owner>())
@@ -415,8 +446,8 @@ impl Request {
             parent_normals,
         } = terrain::prepare(&prepared, vmf, &self.control, &mut report)?;
         let terrain_normals = Arc::new(parent_normals);
-        let terrain_normals_bytes = terrain::normal_bytes(&terrain_normals)
-            .ok_or("Instance terrain normal CPU size overflow")?;
+        let terrain_normals_bytes =
+            terrain::normal_bytes(&terrain_normals).ok_or("Instance terrain CPU size overflow")?;
         if surfaces
             .values()
             .map(terrain::Surface::bytes)
@@ -500,11 +531,8 @@ impl Request {
                 .ok_or("Instance edge count overflow")?;
             let gpu_bytes =
                 count_bytes(vertices, indices, edges).ok_or("Instance GPU size overflow")?;
-            if vertices > references::MAX_VERTICES
-                || indices > references::MAX_INDICES
-                || edges > references::MAX_LINES
-                || indices / 3 > references::MAX_TRIANGLES
-                || gpu_bytes > references::MAX_GPU_BYTES
+            if !point_budget.fits(vertices, indices, edges)
+                || gpu_bytes + point_budget.gpu_bytes > references::MAX_GPU_BYTES
             {
                 return Err("Instance contents exceed the geometry vertex/index/edge/triangle/GPU budget; compilation remains available".into());
             }
@@ -733,11 +761,7 @@ impl Request {
                 .iter_mut()
                 .find(|owner| owner.id == brush.owner)
                 .ok_or("Instance owner missing")?;
-            owner.bounds = Some(
-                owner
-                    .bounds
-                    .map_or(bounds, |old| [old[0].min(bounds[0]), old[1].max(bounds[1])]),
-            );
+            owner.include(bounds);
             if let Some(entity) = brush.model {
                 if entity.solids[0].id == brush.solid.id {
                     owner.brush_models += 1;
@@ -798,6 +822,7 @@ impl Request {
             return Err("Instance contents exceed the 64 MiB retained CPU capacity budget".into());
         }
         let gpu_bytes = count_bytes(mesh.vertices.len(), mesh.indices.len(), mesh.edges.len())
+            .and_then(|bytes| bytes.checked_add(point_budget.gpu_bytes))
             .ok_or("Instance GPU size overflow")?;
         let diagnostics=report.diagnostics.iter().take(MAX_DIAGNOSTICS).map(|diagnostic|json!({"level":format!("{:?}",diagnostic.level).to_ascii_lowercase(),"object":diagnostic.object,"message":bounded(&diagnostic.message),"message_truncated":diagnostic.message.len()>instances::MAX_FIELD_BYTES})).collect();
         Ok(Ready {
@@ -814,7 +839,8 @@ impl Request {
             cpu_bytes,
             gpu_bytes,
             props,
-            lights,
+            points,
+            point_budget,
             control: self.control.clone(),
         })
     }
@@ -953,6 +979,7 @@ impl Session {
             vmf: has_instances.then(|| self.document.vmf().clone()),
             location,
             game: self.game.clone(),
+            point_styles: lights::styles(self),
             edit,
             worker,
         })
@@ -1220,7 +1247,14 @@ impl Session {
             && self.working_region_filter_matches(&self.document, ObjectId::Entity(owner.id))
     }
 
-    fn instance_report(&self, enabled: bool, offset: usize, limit: usize) -> Value {
+    fn instance_report(
+        &self,
+        view: render::ViewOptions,
+        selected: &HashSet<ObjectId>,
+        offset: usize,
+        limit: usize,
+    ) -> Value {
+        let enabled = view.instance_contents;
         let ready = self.current_instance_contents();
         let suppression = self.instance_contents_suppression();
         let models = self.cached_instance_models();
@@ -1236,10 +1270,21 @@ impl Session {
         let available = complete
             && ready.is_some_and(|ready| {
                 !ready.mesh.indices.is_empty()
+                    || !ready.points.is_empty()
                     || model_geometry.is_some_and(|geometry| !geometry.instances.is_empty())
             });
         let (visible, visible_geometry) = ready
             .map(|ready| {
+                let shown = ready
+                    .points
+                    .iter()
+                    .filter(|point| {
+                        point.has_marker(self, view)
+                            || view.selection_outlines
+                                && selected.contains(&ObjectId::Entity(point.owner))
+                    })
+                    .map(|point| point.owner)
+                    .collect::<BTreeSet<_>>();
                 ready
                     .owners
                     .iter()
@@ -1247,7 +1292,13 @@ impl Session {
                     .fold((0_usize, false), |(owners, geometry), owner| {
                         (
                             owners + 1,
-                            geometry || self.instance_owner_bounds(owner).is_some(),
+                            geometry
+                                || owner.world_brushes + owner.detail_brushes + owner.model_brushes
+                                    != 0
+                                || shown.contains(&owner.id)
+                                || model_geometry.is_some_and(|geometry| {
+                                    geometry.bounds.contains_key(&owner.id)
+                                }),
                         )
                     })
             })
@@ -1276,6 +1327,7 @@ impl Session {
                     .take(limit)
                     .map(|owner| {
                         let mut row = owner.json();
+                        row["point_helpers"] = owner.point_helpers.into();
                         row["bounds"] = json!(
                             self.instance_owner_bounds(owner)
                                 .map(|bounds| bounds.map(|point| point.to_array()))
@@ -1321,15 +1373,20 @@ impl Session {
                 } else if suppression.is_some() {
                     "temporarily hidden"
                 } else {
-                    "excluded by editor visibility filters"
+                    "hidden by view or editor visibility settings"
                 };
                 let bodies = if model_brushes == 0 {
                     String::new()
                 } else {
                     format!(" · {model_brushes} model brush{}", if model_brushes == 1 { "" } else { "es" })
                 };
+                let points = if ready.points.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", crate::count::count(ready.points.len(), "point helper", "point helpers"))
+                };
                 format!(
-                    "{} instance{} from {} file{} · {} world brush{} and {} detail brush{}{bodies} · {display}",
+                    "{} instance{} from {} file{} · {} world brush{} and {} detail brush{}{bodies}{points} · {display}",
                     ready.stats.instances,
                     if ready.stats.instances == 1 { "" } else { "s" },
                     ready.stats.files,
@@ -1400,12 +1457,13 @@ impl Session {
             "face_provenance":faces,"face_provenance_total":face_count,"face_provenance_truncated":face_count>MAX_ROWS,
             "diagnostics":ready.map(|ready|&ready.diagnostics),"diagnostics_truncated":ready.is_some_and(|ready|ready.diagnostics_truncated),
             "geometry":ready.map(|ready|json!({"vertices":ready.mesh.vertices.len(),"indices":ready.mesh.indices.len(),"line_vertices":ready.mesh.edges.len(),"triangles":ready.mesh.indices.len()/3,"cpu_bytes":ready.cpu_bytes,"gpu_bytes":ready.gpu_bytes,"parent_normal_faces":ready.terrain_normals.len(),"parent_normal_vertices":ready.terrain_normals.values().map(|value|value.normals.len()).sum::<usize>()})),
-            "policy":"read_only_brush_terrain_static_prop_root_owner_picking",
+            "policy":"read_only_brush_terrain_static_prop_point_helper_root_owner_picking",
             "authoring_bounds":"ordinary_root_objects_unchanged","limits":limits(),
             "light_value_bindings":super::instance_reference::light_value_binding_scope()
         });
         if ready.is_some_and(|ready| ready.stats.fog_controllers > 0) {
-            report["fog_preview"] = json!({"available":false,"reason":FOG_PREVIEW_REASON});
+            report["fog_preview"] =
+                json!({"available":false,"helper_available":complete,"reason":FOG_PREVIEW_REASON});
         }
         if ready.is_some_and(|ready| {
             ready.stats.environment_lights > 0
@@ -1454,7 +1512,7 @@ impl Session {
         }
         if ready.is_some_and(|ready| ready.stats.lighting_origins > 0) {
             report["lighting_origin_preview"] = json!({
-                "available":false,
+                "available":complete,
                 "reason":LIGHTING_ORIGIN_PREVIEW_REASON
             });
         }
@@ -1466,7 +1524,7 @@ impl Session {
         }
         if ready.is_some_and(|ready| ready.stats.player_spawns > 0) {
             report["player_spawn_preview"] = json!({
-                "available":false,
+                "available":complete,
                 "reason":PLAYER_SPAWN_PREVIEW_REASON
             });
         }
@@ -1490,7 +1548,7 @@ impl Session {
         }
         if ready.is_some_and(|ready| ready.stats.cubemaps > 0) {
             report["cubemap_preview"] = json!({
-                "available":false,
+                "available":complete,
                 "reason":CUBEMAP_PREVIEW_REASON
             });
         }
@@ -1506,10 +1564,15 @@ impl Session {
             return Err(format!("Instance contents limit must be 1..{MAX_ROWS}"));
         }
         self.preflight_instance_contents();
-        Ok(self.instance_report(self.view.instance_contents, offset, limit))
+        Ok(self.instance_report(self.view(), &self.displayed_selection().0, offset, limit))
     }
 
-    pub fn instance_contents_preview(&mut self, enabled: bool) -> Presentation {
+    pub(super) fn instance_contents_preview(
+        &mut self,
+        view: render::ViewOptions,
+        selected: &HashSet<ObjectId>,
+    ) -> Presentation {
+        let enabled = view.instance_contents;
         self.preflight_instance_contents();
         if enabled
             && self.instance_contents_suppression().is_none()
@@ -1518,7 +1581,7 @@ impl Session {
         {
             self.prepare_instance_models(ready);
         }
-        let report = self.instance_report(enabled, 0, MAX_ROWS);
+        let report = self.instance_report(view, selected, 0, MAX_ROWS);
         let cached = self.cached_instance_models();
         let ready = (enabled
             && cached.as_ref().is_none_or(|cached| cached.result.is_ok())
@@ -1542,9 +1605,11 @@ impl Session {
         let remaining = ready.map_or_else(Default::default, |ready| references::MeshBudget {
             vertices: references::MAX_VERTICES
                 - ready.mesh.vertices.len()
+                - ready.point_budget.vertices
                 - geometry.map_or(0, |g| g.vertices),
             indices: references::MAX_INDICES
                 - ready.mesh.indices.len()
+                - ready.point_budget.indices
                 - geometry.map_or(0, |g| g.indices),
             gpu_bytes: references::MAX_GPU_BYTES
                 - geometry.map_or(ready.gpu_bytes, |g| g.gpu_bytes),
@@ -1552,7 +1617,7 @@ impl Session {
         Presentation {
             remaining,
             mesh: ready.map(|ready| ready.mesh.clone()),
-            lights: ready.map(|ready| ready.lights.clone()).unwrap_or_default(),
+            points: ready.map(|ready| ready.points.clone()).unwrap_or_default(),
             terrain_normals: ready
                 .map(|ready| ready.terrain_normals.clone())
                 .unwrap_or_default(),
@@ -1591,30 +1656,34 @@ impl Session {
                 .all_tools(&self.game, brush.faces.iter().map(|face| &face.side))
     }
 
-    pub fn instance_contents_hits(&mut self, ray: &Ray, view: render::ViewOptions) -> Vec<Hit> {
+    pub(super) fn instance_contents_hits(
+        &mut self,
+        ray: &Ray,
+        view: render::ViewOptions,
+    ) -> InstanceHits {
         self.preflight_instance_contents();
         if !view.instance_contents
             || self.instance_contents_suppression().is_some()
             || !ray.origin.is_finite()
         {
-            return Vec::new();
+            return InstanceHits::default();
         }
         let Some(direction) = ray.direction.try_normalize() else {
-            return Vec::new();
+            return InstanceHits::default();
         };
         let ray = Ray {
             origin: ray.origin,
             direction,
         };
         let Some(ready) = self.instance_contents.ready.clone() else {
-            return Vec::new();
+            return InstanceHits::default();
         };
         let models = (!ready.props.is_empty()).then(|| self.prepare_instance_models(&ready));
         let geometry = models
             .as_ref()
             .and_then(|cached| cached.result.as_ref().ok());
         if models.as_ref().is_some_and(|cached| cached.result.is_err()) {
-            return Vec::new();
+            return InstanceHits::default();
         }
         let mut hits = Vec::new();
         for owner in &ready.owners {
@@ -1627,15 +1696,19 @@ impl Session {
             if !map_core::query::ray_intersects_bounds(&ray, bounds[0], bounds[1]) {
                 continue;
             }
-            let mut nearest: Option<f64> = None;
-            if let Some(geometry) = geometry {
-                nearest = geometry
-                    .instances
-                    .iter()
-                    .filter(|instance| instance.id == ObjectId::Entity(owner.id))
-                    .filter_map(|instance| instance.pick(&ray).map(|hit| hit.distance))
-                    .min_by(f64::total_cmp);
-            }
+            let mut nearest = geometry
+                .into_iter()
+                .flat_map(|geometry| &geometry.instances)
+                .filter(|instance| instance.id == ObjectId::Entity(owner.id))
+                .filter_map(|instance| instance.pick(&ray).map(|hit| hit.distance))
+                .chain(
+                    ready
+                        .points
+                        .iter()
+                        .filter(|point| point.owner == owner.id)
+                        .filter_map(|point| point.pick(&ray)),
+                )
+                .min_by(f64::total_cmp);
             for (brush, record) in ready
                 .mesh
                 .brushes
@@ -1678,7 +1751,11 @@ impl Session {
                 });
             }
         }
-        hits
+        InstanceHits {
+            hits,
+            terrain: (!ready.terrain_normals.is_empty() && !self.baked_surfaces_visible())
+                .then(|| ready.terrain_normals.clone()),
+        }
     }
 
     pub fn framing_bounds_in(

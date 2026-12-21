@@ -293,11 +293,11 @@ impl Session {
                 .and_then(|bytes| bytes.checked_add(asset_bytes))
                 .and_then(|bytes| bytes.checked_add(size_of::<(u32, [DVec3; 2])>() + 128))
                 .ok_or_else(|| prop.error("Model CPU size overflow"))?;
-            if geometry.vertices + ready.mesh.vertices.len() > references::MAX_VERTICES
-                || geometry.indices + ready.mesh.indices.len() > references::MAX_INDICES
-                || geometry.lines + ready.mesh.edges.len() > references::MAX_LINES
-                || (geometry.indices + ready.mesh.indices.len()) / 3 > references::MAX_TRIANGLES
-                || geometry.vertices + root_vertices > MAX_SCENE_VERTICES
+            if !ready.point_budget.fits(
+                geometry.vertices + ready.mesh.vertices.len(),
+                geometry.indices + ready.mesh.indices.len(),
+                geometry.lines + ready.mesh.edges.len(),
+            ) || geometry.vertices + root_vertices > MAX_SCENE_VERTICES
                 || geometry.indices + root_indices > MAX_SCENE_INDICES
                 || geometry.gpu_bytes > references::MAX_GPU_BYTES
                 || geometry.cpu_bytes > references::MAX_CPU_BYTES

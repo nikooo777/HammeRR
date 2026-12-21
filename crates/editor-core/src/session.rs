@@ -3036,7 +3036,6 @@ impl Session {
         view: ViewOptions,
         selection_only: bool,
     ) -> Option<Hit> {
-        self.preflight_instance_contents();
         let references = self.instance_contents_hits(ray, view);
         let hidden = self.hidden_brushes_for_view(true, view);
         let document = self.render_document();
@@ -3059,6 +3058,7 @@ impl Session {
             let ordinary = query::pick_with_entity_filter(
                 document,
                 ray,
+                references.terrain.as_deref(),
                 |solid| {
                     !hidden.contains(&solid.id)
                         && solids.as_ref().is_none_or(|ids| ids.contains(&solid.id))
@@ -3097,7 +3097,7 @@ impl Session {
                                 .collect::<Vec<_>>()
                         }),
                 )
-                .chain(references)
+                .chain(references.hits)
                 .filter(|hit| !selection_only || filters.allows(document, hit.object))
                 .min_by(|a, b| {
                     a.distance
@@ -3222,12 +3222,12 @@ impl Session {
         let skybox = self.skybox_preview_for(view);
         let (selected, selected_faces) = self.displayed_selection();
         let overlays = self.partition_face_overlays();
-        let mut references = self.instance_contents_preview(view.instance_contents);
+        let mut references = self.instance_contents_preview(view, &selected);
         for (instance, source) in references.models.iter_mut().zip(&references.model_sources) {
             instance.draw_surface = view.authored_models
                 && !self.baked_static_prop_replaces(|origin| source.matches(origin));
         }
-        let layer = references
+        let mut layer = references
             .mesh
             .as_deref()
             .map(|mesh| render::references::Layer {
@@ -3246,10 +3246,7 @@ impl Session {
                     .iter()
                     .filter(|overlay| references.owners.contains(&overlay.owner))
                     .collect(),
-                light_sources: references
-                    .light_sources()
-                    .map(|source| &source.entity)
-                    .collect(),
+                points: Vec::new(),
             });
         let document = self
             .model_browser
@@ -3267,6 +3264,16 @@ impl Session {
             view.sprite_resources,
             view.additive_sprite_guides,
         );
+        if let Some(layer) = &mut layer {
+            let slots = view.entity_images.then(|| {
+                let used = icons
+                    .values()
+                    .filter(|icon| icon.asset.material.is_some())
+                    .count();
+                render::icons::MAX_INSTANCES.saturating_sub(used)
+            });
+            layer.points = references.point_helpers(self, slots);
+        }
         let model_guides = self.fgd_model_guides(document, &evaluation, view.entity_model_guides);
         let mut lighting =
             lighting_preview::prepare(document.vmf(), &evaluation.objects, view, &references);

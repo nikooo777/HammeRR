@@ -1,5 +1,6 @@
 //! Converts a VMF into GPU-ready triangle batches, one per material.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use glam::{DVec3, Vec3};
@@ -25,9 +26,21 @@ mod rope_mesh;
 pub(crate) mod water;
 
 pub(crate) mod terrain;
+pub use map_core::displacement::surface::TerrainOverride as TerrainNormalOverride;
 pub use projected_overlays::{Draft as OverlayDraft, Preview as OverlayPreview};
 
 const HELPER_SEGMENTS: usize = 16;
+
+pub fn point_helper_budget(entity: &Entity) -> [usize; 3] {
+    if !map_core::entity_helpers::specialized_light(entity) {
+        return [24, 36, 48];
+    }
+    // The largest light uses five profile spans, five rings and two selected cones.
+    let vertices = 5 * HELPER_SEGMENTS * 6;
+    let ring = 2 * HELPER_SEGMENTS;
+    let spokes = ring / 4;
+    [vertices, vertices, 7 * (ring + spokes)]
+}
 const MAX_PREVIEW_ISSUES: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,12 +73,13 @@ fn lightmap_vertex(side: &source_formats::vmf::Side, point: DVec3) -> [f32; 3] {
         .unwrap_or([0.0, 0.0, -1.0])
 }
 
-fn displacement_lines(
-    mesh: &DisplacementMesh,
+fn displacement_lines<'a>(
+    mesh: &'a DisplacementMesh,
+    triangles: impl Iterator<Item = [usize; 3]> + 'a,
     color: [u8; 4],
-) -> impl Iterator<Item = LineVertex> + '_ {
+) -> impl Iterator<Item = LineVertex> + 'a {
     let mut edges = BTreeSet::new();
-    for [a, b, c] in mesh.triangles() {
+    for [a, b, c] in triangles {
         for (a, b) in [(a, b), (b, c), (c, a)] {
             edges.insert((a.min(b), a.max(b)));
         }
@@ -394,12 +408,6 @@ pub struct FaceOverlay {
     pub projection: Option<map_core::surface::Projection>,
 }
 
-pub struct TerrainNormalOverride {
-    pub positions: Vec<[f32; 3]>,
-    pub triangles: Vec<[usize; 3]>,
-    pub normals: Vec<[f64; 3]>,
-}
-
 struct Builder<'a> {
     authored_surfaces: bool,
     water: Option<water::Pool>,
@@ -434,15 +442,47 @@ struct Builder<'a> {
     tool_wire_lines: Vec<LineVertex>,
     stats: SceneStats,
     light_targets: map_core::light::Targets<'a>,
-    displacements: HashMap<FaceId, Displacement>,
+    displacements: HashMap<FaceId, Displacement<'a>>,
     terrain_geometry: HashMap<u32, Result<BrushGeometry, String>>,
     unshaded_terrain: HashMap<FaceId, DisplacementMesh>,
     terrain_issues: HashMap<u32, Vec<TerrainIssue>>,
 }
 
-struct Displacement {
+struct Displacement<'a> {
     mesh: DisplacementMesh,
     normals: Vec<[f64; 3]>,
+    joined_triangles: Option<&'a [[usize; 3]]>,
+}
+
+impl Displacement<'_> {
+    fn new(mesh: DisplacementMesh, normals: Vec<[f64; 3]>) -> Self {
+        Self {
+            mesh,
+            normals,
+            joined_triangles: None,
+        }
+    }
+
+    fn triangles(&self) -> Cow<'_, [[usize; 3]]> {
+        match self.joined_triangles {
+            Some(indices) => Cow::Borrowed(indices),
+            None => Cow::Owned(self.mesh.triangles().collect()),
+        }
+    }
+
+    fn outline(&self) -> impl Iterator<Item = Vec3> + '_ {
+        let mut border = self.mesh.outline();
+        if let Some(triangles) = self.joined_triangles {
+            let mut used = [false; map_core::displacement::MAX_GRID_VERTICES];
+            for &index in triangles.iter().flatten() {
+                used[index] = true;
+            }
+            border.retain(|&i| used[i]);
+        }
+        border
+            .into_iter()
+            .map(move |i| self.mesh.positions[i].as_vec3())
+    }
 }
 
 impl Builder<'_> {
@@ -744,12 +784,7 @@ impl Builder<'_> {
                         side: side.id,
                     };
                     if let Some(displacement) = self.displacements.get(&id) {
-                        let outline = displacement
-                            .mesh
-                            .outline()
-                            .into_iter()
-                            .map(|index| displacement.mesh.positions[index].as_vec3())
-                            .collect::<Vec<_>>();
+                        let outline = displacement.outline().collect::<Vec<_>>();
                         self.selection_loop(outline);
                     } else {
                         self.selection_loop(face.vertices.iter().map(|point| point.as_vec3()));
@@ -766,7 +801,7 @@ impl Builder<'_> {
                         continue;
                     }
                     let displacement = self.displacements.remove(&id);
-                    let Some(Displacement { mesh, normals }) = displacement else {
+                    let Some(displacement) = displacement else {
                         self.exclude_terrain_geometry(
                             id,
                             &side.material,
@@ -777,21 +812,18 @@ impl Builder<'_> {
                         continue;
                     };
                     self.stats.displacements += 1;
+                    let triangles = displacement.triangles();
                     self.add_displacement(
                         material,
-                        &mesh,
-                        &normals,
-                        &mesh.triangles().collect::<Vec<_>>(),
+                        &displacement.mesh,
+                        &displacement.normals,
+                        &triangles,
                         tint,
                         (id, side, face.plane.normal, terrain_owner_supported),
                     );
-                    self.push_displacement_wire(&mesh, tool);
+                    self.push_displacement_wire(&displacement.mesh, &triangles, tool);
                     if selected {
-                        self.selection_loop(
-                            mesh.outline()
-                                .into_iter()
-                                .map(|i| mesh.positions[i].as_vec3()),
-                        );
+                        self.selection_loop(displacement.outline());
                     }
                 }
                 (None, true) => {}
@@ -993,13 +1025,15 @@ impl Builder<'_> {
     }
 
     fn surface_outline(&mut self, face: FaceId, points: &[DVec3]) {
-        let mesh = self
-            .displacements
-            .get(&face)
-            .map(|displacement| &displacement.mesh)
-            .or_else(|| self.unshaded_terrain.get(&face));
-        if let Some(mesh) = mesh {
-            self.lines.extend(displacement_lines(mesh, SELECTED_EDGE));
+        if let Some(displacement) = self.displacements.get(&face) {
+            self.lines.extend(displacement_lines(
+                &displacement.mesh,
+                displacement.triangles().iter().copied(),
+                SELECTED_EDGE,
+            ));
+        } else if let Some(mesh) = self.unshaded_terrain.get(&face) {
+            self.lines
+                .extend(displacement_lines(mesh, mesh.triangles(), SELECTED_EDGE));
         } else {
             self.push_loop(points.iter().map(|point| point.as_vec3()));
         }
@@ -1169,13 +1203,22 @@ impl Builder<'_> {
         }
     }
 
-    fn push_displacement_wire(&mut self, mesh: &DisplacementMesh, tool: bool) {
+    fn push_displacement_wire(
+        &mut self,
+        mesh: &DisplacementMesh,
+        triangles: &[[usize; 3]],
+        tool: bool,
+    ) {
         let lines = if tool {
             &mut self.tool_wire_lines
         } else {
             &mut self.wire_lines
         };
-        lines.extend(displacement_lines(mesh, WIRE_EDGE));
+        lines.extend(displacement_lines(
+            mesh,
+            triangles.iter().copied(),
+            WIRE_EDGE,
+        ));
     }
 
     fn exclude_terrain_geometry(
@@ -1410,15 +1453,21 @@ impl Builder<'_> {
         }
     }
 
-    fn add_point_entity(&mut self, entity: &Entity, selected: bool, model_guide: bool) {
+    fn add_point_entity(
+        &mut self,
+        entity: &Entity,
+        selected: bool,
+        model_guide: bool,
+        reference: Option<&crate::references::Point<'_>>,
+    ) {
         let Some(origin) = entity.origin() else {
             return;
         };
         self.stats.point_entities += 1;
-        if let Some(instance) = self
-            .models
-            .iter()
-            .find(|instance| instance.id == ObjectId::Entity(entity.id) && instance.has_geometry())
+        if reference.is_none()
+            && let Some(instance) = self.models.iter().find(|instance| {
+                instance.id == ObjectId::Entity(entity.id) && instance.has_geometry()
+            })
         {
             self.add_model(instance, selected);
             return;
@@ -1428,19 +1477,43 @@ impl Builder<'_> {
         if light_helper {
             match self.add_light(entity, origin, selected) {
                 Ok(()) => return,
-                Err(message) => self.issues.push(SceneIssue::Light {
-                    entity: entity.id,
-                    message,
+                Err(message) => self.issues.push(match reference {
+                    Some(point) => SceneIssue::Instance {
+                        owner: point.owner,
+                        message: format!("{}: {message}", point.source),
+                    },
+                    None => SceneIssue::Light {
+                        entity: entity.id,
+                        message,
+                    },
                 }),
             }
         }
-        let helper = self.helpers.get(&ObjectId::Entity(entity.id));
+        let (helper, icon) = match reference {
+            Some(point) => (Some(point.helper), point.icon.as_ref()),
+            None => (
+                self.helpers.get(&ObjectId::Entity(entity.id)),
+                self.icons.get(&entity.id),
+            ),
+        };
         let diagnostic = light_helper
+            || reference.is_some_and(|point| point.icon_limited)
             || helper.is_some_and(|helper| !helper.errors.is_empty())
-            || self
-                .icons
-                .get(&entity.id)
-                .is_some_and(|icon| icon.asset.material.is_none());
+            || icon.is_some_and(|icon| icon.asset.material.is_none());
+        if let Some(point) = reference
+            && let Some(error) = point
+                .helper
+                .errors
+                .first()
+                .or_else(|| icon.and_then(|icon| icon.asset.report.error.as_ref()))
+                .map(String::as_str)
+                .or_else(|| point.icon_limited.then_some("Scene icon limit reached"))
+        {
+            self.issues.push(SceneIssue::Instance {
+                owner: point.owner,
+                message: format!("{}: {error}", point.source),
+            });
+        }
         let [r, g, b] = if diagnostic {
             INVALID_HELPER_COLOR
         } else if selected && self.selection_tint {
@@ -1464,11 +1537,7 @@ impl Builder<'_> {
             .unwrap_or_else(|| map_core::query::point_entity_bounds(origin));
         let center = ((mins + maxs) * 0.5).as_vec3();
         let half = ((maxs - mins) * 0.5).as_vec3();
-        let icon = self
-            .icons
-            .get(&entity.id)
-            .filter(|icon| icon.asset.material.is_some())
-            .cloned();
+        let icon = icon.filter(|icon| icon.asset.material.is_some()).cloned();
         if let Some(icon) = &icon {
             self.displayed_icons.push(icon.clone());
         }
@@ -2485,10 +2554,10 @@ impl SceneMesh {
         include: impl Fn(ObjectId) -> bool,
     ) -> Result<Self, String> {
         if !authored_surfaces && !terrain_normals.is_empty() {
-            return Err("Terrain normal overrides require authored root surfaces".into());
+            return Err("Terrain overrides require authored root surfaces".into());
         }
         let mut terrain = terrain::prepare(vmf);
-        terrain.apply_normal_overrides(vmf, terrain_normals)?;
+        terrain.apply_overrides(vmf, terrain_normals)?;
         Ok(Self::build_with_terrain_filtered(
             vmf,
             fs,
@@ -2538,7 +2607,7 @@ impl SceneMesh {
         reference_surfaces: Option<&crate::references::Layer<'_>>,
         authored_surfaces: bool,
         entity_helpers: bool,
-        terrain: terrain::Prepared,
+        terrain: terrain::Prepared<'_>,
         projected_overlays: Option<OverlayPreview>,
         include: impl Fn(ObjectId) -> bool,
     ) -> Self {
@@ -2617,7 +2686,7 @@ impl SceneMesh {
                     .chain(
                         reference_surfaces
                             .into_iter()
-                            .flat_map(|layer| layer.light_sources.iter().copied()),
+                            .flat_map(|layer| layer.points.iter().map(|point| point.entity)),
                     ),
             ),
         };
@@ -2641,7 +2710,7 @@ impl SceneMesh {
                 let model_guide = model_guides
                     .iter()
                     .any(|guide| guide.id == ObjectId::Entity(entity.id));
-                builder.add_point_entity(entity, is_selected, model_guide);
+                builder.add_point_entity(entity, is_selected, model_guide, None);
             }
             for solid in &entity.solids {
                 if solid.hidden {
@@ -2660,6 +2729,12 @@ impl SceneMesh {
             }
         }
 
+        if let Some(layer) = reference_surfaces {
+            for point in &layer.points {
+                let selected = selected.contains(&ObjectId::Entity(point.owner));
+                builder.add_point_entity(point.entity, selected, false, Some(point));
+            }
+        }
         if let Some(layer) = reference_surfaces
             && builder.textured
             && builder.authored_surfaces

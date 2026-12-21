@@ -304,7 +304,7 @@ Each controller's marker origin follows every containing reference transform.
 A compile region retains it only when that transformed origin is inside or on the region boundary.
 Multiple controllers retain their ordinary entity order; no controller is made global or selected automatically.
 Refresh counts child controllers before region filtering and reports their fog preview as unavailable.
-The parent's **Fog preview…** lists only parent controllers; child icons, bounds, picking and framing are unavailable.
+The parent's **Fog preview…** lists only parent controllers. Use [Instance contents](instance-contents.md#show-markers) to see child markers and frame their references.
 
 ## Limits
 

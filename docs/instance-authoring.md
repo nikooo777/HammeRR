@@ -44,7 +44,7 @@ The ordinary property controls and **Edit instance reference…** retain forward
 
 The supported static LDR subset and field limits are described in [Fog preview](fog.md#fog-controllers-in-a-child-map).
 Controller origins follow the reference transforms and ordinary compile-region inclusion.
-Multiple controllers remain ordered entities. Child fog and controller helpers are unavailable in the parent's preview.
+Multiple controllers remain ordered entities. Use **Instance contents** to see controller markers. The parent uses its own fog settings.
 
 ## Bind light falloff distances
 

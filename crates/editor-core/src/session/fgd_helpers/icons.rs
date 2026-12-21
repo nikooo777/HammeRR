@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use map_core::Document;
 
-use render::icons::{Instance, Report};
+use render::icons::{Asset, Instance, Report};
+use source_formats::fgd::{Class, ClassKind};
+use source_formats::vmf::Entity;
 
 use super::super::{Session, working_region::Evaluation};
 
@@ -10,6 +13,20 @@ struct Row {
     icon: Option<Report>,
     sprite: Option<super::sprites::Report>,
     instance: Option<Instance>,
+}
+
+fn literal_icon(class: &Class) -> Option<Result<&str, &'static str>> {
+    let mut declarations = class
+        .helpers
+        .iter()
+        .filter(|helper| helper.name == "iconsprite");
+    let first = declarations.next()?;
+    Some(match first.arguments.as_slice() {
+        [name] if !name.is_empty() && declarations.next().is_none() => Ok(name.as_str()),
+        _ => {
+            Err("Exactly one iconsprite declaration with one literal material argument is required")
+        }
+    })
 }
 
 #[derive(Default)]
@@ -48,6 +65,34 @@ impl SpriteGuides {
 }
 
 impl Session {
+    pub(in crate::session) fn reference_icon(class: &Class) -> Option<Result<&str, &'static str>> {
+        if class.kind != ClassKind::Point
+            || class.property("model").is_some()
+            || class.helpers.iter().any(|helper| {
+                matches!(
+                    helper.name.as_str(),
+                    "model" | "studio" | "studioprop" | "sprite"
+                )
+            })
+        {
+            return None;
+        }
+        literal_icon(class)
+    }
+
+    pub(in crate::session) fn fgd_icon_instance(entity: &Entity, asset: Arc<Asset>) -> Instance {
+        Instance {
+            center: entity
+                .origin()
+                .expect("validated icon origin")
+                .as_vec3()
+                .to_array(),
+            world_size: asset.report.world_size,
+            asset,
+            sprite: None,
+        }
+    }
+
     fn image_rows(
         &self,
         document: &Document,
@@ -89,13 +134,7 @@ impl Session {
             } else {
                 (None, None)
             };
-            let declarations = class
-                .helpers
-                .iter()
-                .filter(|helper| helper.name == "iconsprite")
-                .take(2)
-                .collect::<Vec<_>>();
-            if declarations.is_empty() {
+            let Some(declaration) = literal_icon(class) else {
                 if sprite.is_some() && (inspected == Some(id) || inspected.is_none()) {
                     rows.insert(
                         id,
@@ -107,7 +146,7 @@ impl Session {
                     );
                 }
                 continue;
-            }
+            };
             let facts = context.facts(entity, class);
             let reason = if !facts.point {
                 Some("brush_or_nonpoint")
@@ -153,54 +192,38 @@ impl Session {
                 }
                 continue;
             }
-            let (mut report, asset) = if declarations.len() != 1
-                || declarations[0].arguments.len() != 1
-                || declarations[0].arguments[0].is_empty()
-            {
-                (
-                    Report::failure(
-                        "",
-                        "unsupported",
-                        "Exactly one iconsprite declaration with one literal material argument is required",
-                    ),
-                    None,
-                )
-            } else if reason.is_some() {
-                let cached = self
-                    .materials
-                    .icons
-                    .cached_report(&declarations[0].arguments[0])
-                    .filter(|report| report.error.is_some());
-                (
-                    cached.unwrap_or_else(|| {
-                        Report::failure(
-                            &declarations[0].arguments[0],
-                            "suppressed",
-                            "Asset admission is deferred while this icon is suppressed",
-                        )
-                    }),
-                    None,
-                )
-            } else if admit {
-                let asset = self
-                    .materials
-                    .icons
-                    .load(&self.game, &declarations[0].arguments[0]);
-                (asset.report.clone(), Some(asset))
-            } else {
-                (
-                    self.materials
+            let (mut report, instance) = match declaration {
+                Err(error) => (Report::failure("", "unsupported", error), None),
+                Ok(name) if reason.is_some() => {
+                    let cached = self
+                        .materials
                         .icons
-                        .cached_report(&declarations[0].arguments[0])
-                        .unwrap_or_else(|| {
+                        .cached_report(name)
+                        .filter(|report| report.error.is_some());
+                    (
+                        cached.unwrap_or_else(|| {
                             Report::failure(
-                                &declarations[0].arguments[0],
+                                name,
                                 "suppressed",
-                                "Resource has not been admitted",
+                                "Asset admission is deferred while this icon is suppressed",
                             )
                         }),
+                        None,
+                    )
+                }
+                Ok(name) if admit => {
+                    let icon = Self::fgd_icon_instance(
+                        entity,
+                        self.materials.icons.load(&self.game, name),
+                    );
+                    (icon.asset.report.clone(), Some(icon))
+                }
+                Ok(name) => (
+                    self.materials.icons.cached_report(name).unwrap_or_else(|| {
+                        Report::failure(name, "suppressed", "Resource has not been admitted")
+                    }),
                     None,
-                )
+                ),
             };
             report.suppression_reason =
                 reason.or_else(|| (report.status != "ready").then_some("unavailable_icon"));
@@ -208,16 +231,6 @@ impl Session {
             if report.displayed {
                 displayed += 1;
             }
-            let instance = if reason.is_none() {
-                asset.map(|asset| Instance {
-                    center: entity.origin().unwrap().as_vec3().to_array(),
-                    world_size: report.world_size,
-                    asset,
-                    sprite: None,
-                })
-            } else {
-                None
-            };
             if inspected == Some(id) || inspected.is_none() {
                 rows.insert(
                     id,

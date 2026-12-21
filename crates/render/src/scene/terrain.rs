@@ -7,54 +7,46 @@ use map_core::displacement::{
 use super::*;
 
 #[derive(Default)]
-pub(super) struct Prepared {
-    pub meshes: HashMap<FaceId, Displacement>,
+pub(super) struct Prepared<'a> {
+    pub meshes: HashMap<FaceId, Displacement<'a>>,
     pub issues: Vec<TerrainIssue>,
     pub geometries: HashMap<u32, Result<BrushGeometry, String>>,
     pub unshaded: HashMap<FaceId, DisplacementMesh>,
 }
 
-impl Prepared {
+impl<'a> Prepared<'a> {
     fn issue(&mut self, face: FaceId, message: String) {
         self.issues.push(TerrainIssue { face, message });
     }
 
-    pub(super) fn apply_normal_overrides(
+    pub(super) fn apply_overrides(
         &mut self,
         vmf: &Vmf,
-        overrides: &BTreeMap<FaceId, TerrainNormalOverride>,
+        overrides: &'a BTreeMap<FaceId, TerrainNormalOverride>,
     ) -> Result<(), String> {
         if overrides.len() > source_formats::bsp::MAX_DISPLACEMENTS {
-            return Err("Terrain normal overrides exceed the native face limit".into());
+            return Err("Terrain overrides exceed the native face limit".into());
         }
         let mut vertices = 0usize;
         let mut triangles = 0usize;
         for replacement in overrides.values() {
-            if replacement.positions.len() != replacement.normals.len() {
-                return Err(
-                    "Terrain normal overrides require complete position and normal arrays".into(),
-                );
-            }
             vertices = vertices
                 .checked_add(replacement.positions.len())
-                .ok_or("Terrain normal override vertex count overflow")?;
+                .ok_or("Terrain override vertex count overflow")?;
             triangles = triangles
                 .checked_add(replacement.triangles.len())
-                .ok_or("Terrain normal override triangle count overflow")?;
+                .ok_or("Terrain override triangle count overflow")?;
             if vertices > crate::references::MAX_VERTICES
                 || triangles > 2 * crate::references::MAX_VERTICES
             {
-                return Err(
-                    "Terrain normal overrides exceed their vertex or triangle limit".into(),
-                );
+                return Err("Terrain overrides exceed their vertex or triangle limit".into());
             }
         }
         if overrides.is_empty() {
             return Ok(());
         }
-        vmf.validate_ids().map_err(|error| {
-            format!("Terrain normal overrides require unique source IDs: {error}")
-        })?;
+        vmf.validate_ids()
+            .map_err(|error| format!("Terrain overrides require unique source IDs: {error}"))?;
         let eligible = native::visible_terrain_sources(vmf)
             .filter(|(_, sewn)| *sewn)
             .flat_map(|(solid, _)| {
@@ -71,7 +63,7 @@ impl Prepared {
         for (face, replacement) in overrides {
             let invalid = |reason: &str| {
                 format!(
-                    "solid:{} side:{}: terrain normal override {reason}",
+                    "solid:{} side:{}: terrain override {reason}",
                     face.solid, face.side
                 )
             };
@@ -84,45 +76,21 @@ impl Prepared {
                 .meshes
                 .get(face)
                 .ok_or_else(|| invalid("has no complete prepared shaded surface"))?;
-            if prepared.normals.len() != prepared.mesh.positions.len()
-                || replacement.positions.len() != prepared.mesh.positions.len()
-            {
+            if prepared.normals.len() != prepared.mesh.positions.len() {
                 return Err(invalid("does not match the prepared vertex count"));
             }
-            if prepared
-                .mesh
-                .positions
-                .iter()
-                .zip(&replacement.positions)
-                .any(|(actual, expected)| {
-                    !expected.iter().all(|value| value.is_finite())
-                        || actual.as_vec3().to_array().map(f32::to_bits)
-                            != expected.map(f32::to_bits)
-                })
-                || !replacement
-                    .triangles
-                    .iter()
-                    .copied()
-                    .eq(prepared.mesh.triangles())
-            {
-                return Err(invalid(
-                    "does not match the prepared positions and triangles",
-                ));
-            }
-            if replacement
-                .normals
-                .iter()
-                .any(|normal| !valid_normal(Vec3::from_array(normal.map(|value| value as f32))))
-            {
-                return Err(invalid("requires finite nonzero packed normals"));
-            }
+            replacement.validate(&prepared.mesh).map_err(invalid)?;
         }
         for (face, replacement) in overrides {
-            self.meshes
+            let prepared = self
+                .meshes
                 .get_mut(face)
-                .ok_or("Validated terrain normal override lost its prepared surface")?
-                .normals
-                .clone_from(&replacement.normals);
+                .ok_or("Validated terrain override lost its prepared surface")?;
+            if let Some(joined) = &replacement.joined {
+                prepared.mesh.positions.clone_from(&joined.positions);
+                prepared.joined_triangles = Some(&joined.triangles);
+            }
+            prepared.normals.clone_from(&replacement.normals);
         }
         Ok(())
     }
@@ -133,7 +101,7 @@ fn valid_normal(normal: Vec3) -> bool {
     normal.is_finite() && squared.is_finite() && squared >= 1e-12
 }
 
-pub(super) fn prepare(vmf: &Vmf) -> Prepared {
+pub(super) fn prepare(vmf: &Vmf) -> Prepared<'_> {
     let mut prepared = Prepared::default();
     let mut surfaces = map_core::displacement::surface::prepare(vmf);
     let mut world = Vec::new();
@@ -189,7 +157,7 @@ pub(super) fn prepare(vmf: &Vmf) -> Prepared {
                 );
                 match normals {
                     Ok(normals) => {
-                        prepared.meshes.insert(id, Displacement { mesh, normals });
+                        prepared.meshes.insert(id, Displacement::new(mesh, normals));
                     }
                     Err(error) => {
                         prepared.issue(id, error.to_string());
@@ -231,7 +199,7 @@ pub(super) fn prepare(vmf: &Vmf) -> Prepared {
     match normals {
         Ok(normals) => {
             for ((id, mesh, _), normals) in world.into_iter().zip(normals) {
-                prepared.meshes.insert(id, Displacement { mesh, normals });
+                prepared.meshes.insert(id, Displacement::new(mesh, normals));
             }
         }
         Err(error) => {

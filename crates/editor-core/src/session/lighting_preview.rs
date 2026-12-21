@@ -152,7 +152,7 @@ pub(super) fn prepare(
         .filter(|entity| !entity.hidden && visible.contains(&ObjectId::Entity(entity.id)))
         .map(|entity| (entity, None));
     let children = references
-        .light_sources()
+        .visible_points()
         .map(|source| (&source.entity, Some(source)));
     let entities = root.chain(children);
     let suns = entities
@@ -234,7 +234,7 @@ pub(super) fn prepare(
                 preview.report.excluded_suns += usize::from(is_sun);
                 let reason = child.map_or_else(
                     || format!("Entity {owner}: {error}"),
-                    |source| source.diagnostic(&error),
+                    |source| format!("{source}: {error}"),
                 );
                 preview.report.diagnostic(Some(owner), None, &reason);
             }

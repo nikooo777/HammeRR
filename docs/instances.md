@@ -356,6 +356,19 @@ Every hop must declare its binding. Implicit ancestor search, same-helper slot l
 | **Postfix** | `lamp-west` |
 | **None** | `lamp` |
 
+To set a nested name and style from the outer map:
+
+1. Open the middle map. Select the nested reference.
+2. In **Advanced properties**, set `targetname` to `$Wing` and
+   `fixup_style` to `$Order`. Save the map.
+3. In the outer map, select the middle reference. Set **Fix Up Name**
+   to `west` and **Entity Name Fix Up** to **Prefix**.
+4. Set `replace01` to `$Wing deck` and `replace02` to `$Order 1`.
+   The inner **Postfix** changes `lamp` to `lamp-west-deck`.
+
+Use `0` for **Prefix**, `1` for **Postfix** or `2` for **None**.
+Bind the complete field. Keep the file path and local target names literal.
+
 Leave **Fix Up Name** empty to use the legacy `name` value, if present.
 With both fields empty, the compiler uses `InstanceAuto1`, `InstanceAuto2`
 and so on. It counts visible placements, including named ones, one level

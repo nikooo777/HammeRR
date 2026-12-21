@@ -418,7 +418,7 @@ impl<'a> Expansion<'a> {
                     .is_some_and(|class| class.eq_ignore_ascii_case("func_instance"))
                 {
                     let effective = bindings
-                        .resolve_helper(entity, &mut self.work, self.control)
+                        .resolve(entity, helper_admission, &mut self.work, self.control)
                         .map_err(|error| {
                             EditError::Invalid(format!("Child instance {}: {error}", entity.id))
                         })?;

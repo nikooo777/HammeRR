@@ -605,6 +605,7 @@ fn admit_helper(entity: &Entity, template: bool) -> Result<(), String> {
         return Err("Brush instances cannot have brushes, connections or opaque blocks".into());
     }
     let mut keys = BTreeSet::new();
+    let mut bound_style = false;
     for (key, value) in entity.properties.iter() {
         field(key)?;
         field(value)?;
@@ -615,6 +616,18 @@ fn admit_helper(entity: &Entity, template: bool) -> Result<(), String> {
         if lower.starts_with("replace") {
             bindings::replacement(key, value, template)
                 .map_err(|error| format!("Instance {key}: {error}"))?;
+        } else if matches!(lower.as_str(), "targetname" | "fixup_style") && value.contains('$') {
+            if entity_parameter(entity.classname().unwrap_or_default(), key, value).is_none() {
+                return Err(format!(
+                    "Instance {key} requires one whole $name and a canonical field name"
+                ));
+            }
+            if !template {
+                return Err(format!(
+                    "Instance {key} needs an immediate parent binding for {value}"
+                ));
+            }
+            bound_style |= key == "fixup_style";
         } else if !matches!(
             lower.as_str(),
             "classname" | "origin" | "angles" | "file" | "fixup_style" | "targetname" | "name"
@@ -638,7 +651,9 @@ fn admit_helper(entity: &Entity, template: bool) -> Result<(), String> {
         return Err("Instance origin exceeds Source compile bounds".into());
     }
     vector(entity, "angles")?;
-    names::fixup(entity)?;
+    if !bound_style {
+        names::fixup(entity)?;
+    }
     Ok(())
 }
 

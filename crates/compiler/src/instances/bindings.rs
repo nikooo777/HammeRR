@@ -42,6 +42,8 @@ pub const ENTITY_BINDING_FIELDS: &[(&str, &str, &str)] = &[
     ("light_spot", "style", "choices"),
     ("func_brush", "vrad_brush_cast_shadows", "choices"),
     ("func_brush", "spawnflags", "flags"),
+    ("func_instance", "targetname", "target_source"),
+    ("func_instance", "fixup_style", "choices"),
 ];
 
 #[derive(Clone, Copy)]
@@ -126,7 +128,7 @@ fn entity_field(classname: &str, key: &str) -> Option<&'static str> {
                 "info_overlay" | "env_cubemap" => {
                     class.eq_ignore_ascii_case(classname) && field == key
                 }
-                "func_brush" => class == classname && field == key,
+                "func_brush" | "func_instance" => class == classname && field == key,
                 _ => class == classname && field.eq_ignore_ascii_case(key),
             };
             matches.then_some(kind)
@@ -419,6 +421,15 @@ impl<'a> Bindings<'a> {
                             entity.id
                         )
                     })?;
+                    if nested && key == "targetname" {
+                        charge(work, binding.value.len(), control)?;
+                        validate_fixup_name(binding.value).map_err(|error| {
+                            format!(
+                                "Child instance {} has an invalid ${name}. {error}",
+                                entity.id
+                            )
+                        })?;
+                    }
                     if kind == "material" {
                         validate_material(binding.value, work, control).map_err(|error| {
                             format!(
@@ -546,47 +557,6 @@ impl<'a> Bindings<'a> {
         Ok(Some((token, binding.value)))
     }
 
-    pub fn resolve_helper<'e>(
-        &self,
-        original: &'e Entity,
-        work: &mut usize,
-        control: &Control,
-    ) -> Result<Cow<'e, Entity>, String> {
-        if !has_forwarding(original) {
-            return Ok(Cow::Borrowed(original));
-        }
-        helper_template_admission(original)?;
-        let mut bytes = 0_usize;
-        for (key, value) in original.properties.iter() {
-            control.checkpoint()?;
-            let length = match self.forwarded(key, value)? {
-                Some((token, literal)) => token.len() + 1 + literal.len(),
-                None => value.len(),
-            };
-            bytes = bytes
-                .checked_add(key.len())
-                .and_then(|bytes| bytes.checked_add(length))
-                .ok_or("Instance forwarded helper property-work overflow")?;
-        }
-        let amount = bytes
-            .checked_mul(2)
-            .ok_or("Instance forwarded helper copy-work overflow")?;
-        charge(work, amount, control)?;
-        let mut entity = Entity::new(original.id, "");
-        entity.properties.0.clear();
-        entity.properties.0.reserve(original.properties.0.len());
-        for (key, value) in original.properties.iter() {
-            control.checkpoint()?;
-            let value = match self.forwarded(key, value)? {
-                Some((token, literal)) => format!("{token} {literal}"),
-                None => value.to_owned(),
-            };
-            entity.properties.0.push((key.to_owned(), value));
-        }
-        helper_admission(&entity)?;
-        Ok(Cow::Owned(entity))
-    }
-
     pub fn resolve<'e>(
         &self,
         original: &'e Entity,
@@ -626,29 +596,26 @@ impl<'a> Bindings<'a> {
         work: &mut usize,
         control: &Control,
     ) -> Result<Option<Properties>, String> {
-        if !has_parameters(original) {
+        let forward = has_forwarding(original);
+        if !forward && !has_parameters(original) {
             return Ok(None);
         }
         let classname = original.classname().unwrap_or("");
-        let bytes = original
-            .properties
-            .iter()
-            .try_fold(0_usize, |bytes, (key, value)| {
-                let value = self.resolve_value(classname, key, value)?;
-                bytes
-                    .checked_add(key.len())
-                    .and_then(|bytes| bytes.checked_add(value.len()))
-                    .ok_or_else(|| "Instance effective property-work overflow".to_owned())
-            })?;
-        let amount = bytes
-            .checked_mul(2)
-            .ok_or("Instance effective copy-work overflow")?;
-        charge(work, amount, control)?;
         let mut properties = Vec::with_capacity(original.properties.0.len());
         for (key, value) in original.properties.iter() {
             control.checkpoint()?;
-            let value = self.resolve_value(classname, key, value)?;
-            properties.push((key.to_owned(), value.to_owned()));
+            let value = if forward && let Some((token, literal)) = self.forwarded(key, value)? {
+                Cow::Owned(format!("{token} {literal}"))
+            } else {
+                Cow::Borrowed(self.resolve_value(classname, key, value)?)
+            };
+            let amount = key
+                .len()
+                .checked_add(value.len())
+                .and_then(|bytes| bytes.checked_mul(2))
+                .ok_or("Instance effective copy-work overflow")?;
+            charge(work, amount, control)?;
+            properties.push((key.to_owned(), value.into_owned()));
         }
         Ok(Some(Properties(properties)))
     }

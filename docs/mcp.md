@@ -3154,6 +3154,10 @@ Child spotlights can reference one visible local `info_target`.
 For spotlight targets and prop lighting origins, set `fixup_style` on
 `func_instance` to `0` (Prefix), `1` (Postfix) or `2` (None).
 Prefix and Postfix use `targetname`, then legacy `name`, then `InstanceAutoN`.
+For a nested reference, use `set_entity_properties` to set `targetname`
+to `$Wing` or `fixup_style` to `$Order`. Bind each token on its immediate
+parent, for example `replace01: "$Wing deck"` and `replace02: "$Order 1"`.
+The same reference can forward other slots to the next level.
 Automatic numbers count visible references one level at a time. A leading
 `@` keeps a local name. To clear a nested override, use `name: ""` with
 the prefix or postfix child edit. Clear any legacy name in the child first.

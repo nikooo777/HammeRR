@@ -85,6 +85,8 @@ For other objects, open the child separately.
 To change a nested reference's name scope, select it alone. Choose
 **Prefix names** or **Postfix names**. Enter a **Fix Up Name** or leave it
 empty for [automatic names](instances.md#names-and-parameters).
+A nested name can also use a whole token such as `$Wing`. Supply its
+value on each containing reference.
 Clear a legacy `name` in the child before switching to automatic names.
 **No name fixup** keeps local names. Names that start with `@` stay global.
 

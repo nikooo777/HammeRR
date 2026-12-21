@@ -32,7 +32,7 @@ Missing, duplicate or unused declarations fail. Passing a value into an unused d
 Use the same steps for [static props](instances.md#static-props-per-reference).
 For example, pass `$Finish $RoomFinish` to the child and `$RoomFinish 1` to its parent.
 You can also [bind brush materials](instances.md#brush-materials-per-reference).
-Reference paths and names stay literal.
+Keep file paths literal. You can [bind a nested name and style](instances.md#names-and-parameters).
 
 The ordinary property controls and **Edit instance reference…** retain forwarding text. A map whose own references need parent values cannot refresh or compile alone, including **Fullbright**. **Check file** still confirms presence only.
 

@@ -164,8 +164,10 @@ impl ChildChange {
                     }
                     entity.properties.remove("targetname");
                 } else {
-                    instances::validate_fixup_name(name)
-                        .map_err(|error| map_core::EditError::Invalid(error.into()))?;
+                    if instances::entity_parameter("func_instance", "targetname", name).is_none() {
+                        instances::validate_fixup_name(name)
+                            .map_err(|error| map_core::EditError::Invalid(error.into()))?;
+                    }
                     entity.properties.set("targetname", name);
                 }
             }

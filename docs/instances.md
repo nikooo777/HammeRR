@@ -206,6 +206,25 @@ Eligible requested stationary children also [reflect their assembled baked maps]
 The compiled entity does not retain the child's original angle value.
 Use **Refresh instance contents** to see the posed body in the parent.
 
+## Brush materials per reference
+
+1. Open the child. Click **Faces** and select the sides.
+2. In **FACE MATERIAL**, type `$Finish` in **Material path**. Click **Apply** and save.
+3. Open the parent. Select the reference.
+4. Set **Property key** to an unused slot, for example `replace01`.
+5. Set **Value** to `$Finish brick/brickwall001a`. Press <kbd>Enter</kbd>.
+6. Repeat for each placement. Use **Refresh instance contents** and enable
+   **Instance contents** in **Textured** view.
+
+Use a complete material name without `materials/`, a file extension or wildcards.
+A token replaces the entire field. The target can be a world, detail, terrain
+or supported stationary brush-model face. Its normal compile rules still apply.
+
+The child alone cannot resolve the texture. Set up texture-dependent operations
+such as overlay fitting before you replace the material with a token.
+Use [explicit forwarding](instance-authoring.md#forward-light-values-through-nested-references)
+for a nested child.
+
 ## Static props per reference
 
 Use one assembly with different models, skins or collision settings.
@@ -293,7 +312,7 @@ Spotlights also support `_inner_cone`, `_cone`, `_exponent` and signed `pitch`; 
 Sun lights support `_light`, `_lightHDR`, `_ambient`, `_ambientHDR`, `_lightscaleHDR`, `_AmbientScaleHDR` and `SunSpreadAngle`.
 See [light falloff bindings](instance-authoring.md#bind-light-falloff-distances) for the distance rules.
 See [legacy attenuation bindings](instance-authoring.md#bind-legacy-light-attenuation) for coefficient rules and percentage-distance precedence.
-Bindings apply to supported fields on direct child lights and static props.
+Bindings apply to direct child brush materials and supported light and static prop fields.
 Nested references bind their own direct children. Explicit forwarding can pass a literal through each of the supported four helper levels, including same-name passthrough.
 Every hop must declare its binding. Implicit ancestor search, same-helper slot lookup, recursive or partial text replacement and parameter declarations remain unsupported.
 

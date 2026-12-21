@@ -3104,6 +3104,15 @@ For [stationary child `func_brush` rotation](instances.md#rotate-a-stationary-ch
 Save the child, then compile its parent. Compilation lowers the initial pose into body geometry and emits zero angles.
 `brush_model_preview` reports stationary models, body brushes, consumed origin brushes and invisible volumes.
 
+For [brush materials per reference](instances.md#brush-materials-per-reference),
+use `set_material` on the child faces with `material: "$Finish"`. Save the child.
+On each parent reference, set a slot such as `replace01` to
+`$Finish brick/brickwall001a` with `set_entity_properties`.
+See `get_compile_settings` → `light_value_bindings.brush_side_material`.
+Refresh, Collapse and Compile check the resolved materials.
+In Textured view, `instance_contents: true` also projects supported child
+overlays. Edit the projection in the child.
+
 For [prop variants](instances.md#static-props-per-reference), read
 `get_compile_settings` → `light_value_bindings.static_prop_fields`.
 Use `set_entity_properties` to set a child `prop_static` field such as

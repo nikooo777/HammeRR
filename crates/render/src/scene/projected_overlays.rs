@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec3;
 use map_core::{
@@ -14,6 +14,7 @@ use source_formats::{
 };
 
 use crate::materials::{MaterialId, MaterialInfo, MaterialLibrary, resolved_material_limited};
+use crate::references;
 
 use super::{SceneIssue, SceneIssues, Vertex};
 
@@ -39,14 +40,52 @@ type SurfaceTriangle = ([DVec3; 3], [DVec3; 3], [DVec3; 3]);
 
 #[derive(Default)]
 pub(super) struct Projections {
-    by_side: BTreeMap<u32, Vec<usize>>,
+    by_side: BTreeMap<(Option<u32>, u32), Vec<usize>>,
     layers: Vec<Layer>,
     triangle_visits: usize,
     vertices: usize,
 }
 
+pub(super) struct Target {
+    key: (Option<u32>, u32),
+    original: u32,
+}
+
+impl Target {
+    pub(super) fn new(side: u32, reference: Option<(u32, u32)>) -> Self {
+        Self {
+            key: (reference.map(|(owner, _)| owner), side),
+            original: reference.map_or(side, |(_, original)| original),
+        }
+    }
+}
+
+enum Source {
+    Root(Option<u32>),
+    Child { owner: u32, label: String },
+}
+
+impl Source {
+    fn owner(&self) -> Option<u32> {
+        match self {
+            Self::Root(_) => None,
+            Self::Child { owner, .. } => Some(*owner),
+        }
+    }
+
+    fn issue(self, message: String) -> SceneIssue {
+        match self {
+            Self::Root(entity) => SceneIssue::Overlay { entity, message },
+            Self::Child { owner, label } => SceneIssue::Instance {
+                owner,
+                message: format!("{label}: {message}"),
+            },
+        }
+    }
+}
+
 struct Layer {
-    entity: Option<u32>,
+    source: Source,
     sides_remaining: usize,
     order: u16,
     material: String,
@@ -170,6 +209,7 @@ impl Projections {
     pub(super) fn prepare(
         vmf: &Vmf,
         draft: Option<Draft>,
+        references: Option<&references::Layer<'_>>,
         include: &impl Fn(ObjectId) -> bool,
         issues: &mut SceneIssues,
     ) -> Self {
@@ -207,7 +247,7 @@ impl Projections {
                 Ok(definitions) if counts[family] + definitions.len() <= limits[family] => {
                     counts[family] += definitions.len();
                     for definition in definitions {
-                        projections.add(Some(entity.id), definition, issues);
+                        projections.add(Source::Root(Some(entity.id)), definition, issues);
                     }
                 }
                 Ok(_) => {
@@ -228,32 +268,71 @@ impl Projections {
             }
         }
         if let Some(draft) = draft.filter(|draft| draft.entity.is_none()) {
-            projections.add(None, draft.definition, issues);
+            projections.add(Source::Root(None), draft.definition, issues);
+        }
+        if let Some(layer) = references.filter(|layer| !layer.overlays.is_empty()) {
+            projections.add_references(layer, limits[0] - counts[0], issues);
         }
         projections
     }
 
-    fn add(
+    fn add_references(
         &mut self,
-        entity: Option<u32>,
-        definition: overlay::Definition,
+        layer: &references::Layer<'_>,
+        mut slots: usize,
         issues: &mut SceneIssues,
     ) {
+        let mut hidden = BTreeSet::new();
+        if layer.brushes.len() != layer.mesh.brushes.len() {
+            let visible = layer
+                .brushes
+                .iter()
+                .map(|brush| brush.solid)
+                .collect::<BTreeSet<_>>();
+            for brush in &layer.mesh.brushes {
+                if !visible.contains(&brush.solid) {
+                    hidden.extend(brush.faces.iter().map(|face| face.side.id));
+                }
+            }
+        }
+        for overlay in &layer.overlays {
+            let mut definition = overlay.definition.clone();
+            definition.sides.retain(|side| !hidden.contains(side));
+            if definition.sides.is_empty() {
+                continue;
+            }
+            let source = Source::Child {
+                owner: overlay.owner,
+                label: overlay.label.clone(),
+            };
+            if slots == 0 {
+                issues.push(source.issue(format!(
+                    "Overlay preview exceeds its shared {}-projection limit",
+                    bsp::MAX_OVERLAYS
+                )));
+                break;
+            }
+            slots -= 1;
+            self.add(source, definition, issues);
+        }
+    }
+
+    fn add(&mut self, source: Source, definition: overlay::Definition, issues: &mut SceneIssues) {
         let frame = match Frame::new(&definition) {
             Ok(frame) => frame,
             Err(message) => {
-                issues.push(SceneIssue::Overlay { entity, message });
+                issues.push(source.issue(message));
                 return;
             }
         };
         for side in &definition.sides {
             self.by_side
-                .entry(*side)
+                .entry((source.owner(), *side))
                 .or_default()
                 .push(self.layers.len());
         }
         self.layers.push(Layer {
-            entity,
+            source,
             sides_remaining: definition.sides.len(),
             order: definition.options.render_order,
             material: definition.options.material,
@@ -268,18 +347,22 @@ impl Projections {
 
     pub(super) fn hide_sides(&mut self, solid: &source_formats::vmf::Solid) {
         for side in &solid.sides {
-            if let Some(layers) = self.by_side.get(&side.id) {
-                for &index in layers {
-                    self.layers[index].sides_remaining =
-                        self.layers[index].sides_remaining.saturating_sub(1);
-                }
+            self.hide(Target::new(side.id, None));
+        }
+    }
+
+    pub(super) fn hide(&mut self, side: Target) {
+        if let Some(layers) = self.by_side.remove(&side.key) {
+            for index in layers {
+                self.layers[index].sides_remaining =
+                    self.layers[index].sides_remaining.saturating_sub(1);
             }
         }
     }
 
     pub(super) fn flat(
         &mut self,
-        side: u32,
+        side: Target,
         base: &[DVec3],
         normal: DVec3,
         receiver: &MaterialInfo,
@@ -294,13 +377,14 @@ impl Projections {
 
     pub(super) fn terrain(
         &mut self,
-        side: u32,
+        side: Target,
         mesh: &DisplacementMesh,
         normals: &[[f64; 3]],
+        triangles: &[[usize; 3]],
         normal: DVec3,
         receiver: &MaterialInfo,
     ) {
-        if !self.by_side.contains_key(&side) {
+        if !self.by_side.contains_key(&side.key) {
             return;
         }
         let [start, left, opposite, right] =
@@ -309,12 +393,13 @@ impl Projections {
         let [a, b, c, d] = [0, last * mesh.size, mesh.size * mesh.size - 1, last]
             .map(|index| mesh.base_positions[index]);
         if !(b + d - a).abs_diff_eq(c, CLIP_EPSILON) {
-            let Some(layers) = self.by_side.remove(&side) else {
+            let Some(layers) = self.by_side.remove(&side.key) else {
                 return;
             };
             for index in layers {
                 self.layers[index].issue = Some(format!(
-                    "Side {side}: projected preview requires a parallelogram terrain base"
+                    "Side {}: projected preview requires a parallelogram terrain base",
+                    side.original
                 ));
             }
             return;
@@ -326,7 +411,7 @@ impl Projections {
             start.lerp(right, u).lerp(left.lerp(opposite, u), v)
         };
         self.surface(side, normal, receiver, || {
-            mesh.triangles().map(|indices| {
+            triangles.iter().copied().map(|indices| {
                 (
                     indices.map(base),
                     indices.map(|index| mesh.positions[index]),
@@ -338,12 +423,12 @@ impl Projections {
 
     fn surface<I: Iterator<Item = SurfaceTriangle>>(
         &mut self,
-        side: u32,
+        side: Target,
         normal: DVec3,
         receiver: &MaterialInfo,
         triangles: impl Fn() -> I,
     ) {
-        let Some(layers) = self.by_side.remove(&side) else {
+        let Some(layers) = self.by_side.remove(&side.key) else {
             return;
         };
         for index in layers {
@@ -371,7 +456,7 @@ impl Projections {
                     })
                 };
             if let Err(error) = result {
-                layer.issue = Some(format!("Side {side}: {error}"));
+                layer.issue = Some(format!("Side {}: {error}", side.original));
             }
         }
     }
@@ -381,13 +466,13 @@ impl Projections {
         fs: &GameFs,
         library: &mut MaterialLibrary,
         (vertices, indices, batches): (&mut Vec<Vertex>, &mut Vec<u32>, &mut Vec<super::Batch>),
+        mut remaining: references::MeshBudget,
         issues: &mut SceneIssues,
     ) {
         let mut materials = BTreeMap::new();
         let mut remaining_image_bytes = MAX_IMAGE_BYTES;
         self.layers.sort_by_key(|layer| layer.order);
         for mut layer in self.layers {
-            let entity = layer.entity;
             let result = (|| {
                 if let Some(issue) = layer.issue.take() {
                     return Err(issue);
@@ -403,6 +488,10 @@ impl Projections {
                 }
                 if layer.fade {
                     return Err("distance fades are unavailable in the editor preview".into());
+                }
+                let mut budget = remaining;
+                if layer.source.owner().is_some() {
+                    budget.consume(layer.vertices.len(), layer.indices.len())?;
                 }
                 let name = &layer.material;
                 if !materials.contains_key(name) && materials.len() == MAX_MATERIALS {
@@ -423,6 +512,7 @@ impl Projections {
                 if u32::try_from(indices.len().saturating_add(layer.indices.len())).is_err() {
                     return Err("overlay preview exceeds the scene index limit".into());
                 }
+                remaining = budget;
                 batches.push(super::Batch {
                     material: material.id,
                     first_index,
@@ -430,12 +520,12 @@ impl Projections {
                     rope: false,
                     model_translucent: false,
                 });
-                vertices.extend(layer.vertices);
-                indices.extend(layer.indices.into_iter().map(|index| base + index));
+                vertices.append(&mut layer.vertices);
+                indices.extend(layer.indices.iter().map(|&index| base + index));
                 Ok(())
             })();
             if let Err(message) = result {
-                issues.push(SceneIssue::Overlay { entity, message });
+                issues.push(layer.source.issue(message));
             }
         }
     }

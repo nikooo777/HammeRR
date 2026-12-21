@@ -1,3 +1,5 @@
+use source_formats::vmf::Side;
+
 use super::*;
 
 const MAX_BINDINGS: usize = 10;
@@ -68,7 +70,7 @@ fn forwarding_name(value: &str) -> Option<&str> {
     map_core::light::parameter_name(operand)
 }
 
-pub(super) fn has_forwarding(entity: &Entity) -> bool {
+fn has_forwarding(entity: &Entity) -> bool {
     is_instance(entity)
         && entity
             .properties
@@ -107,6 +109,53 @@ pub fn unresolved_parameter(entity: &Entity) -> Option<(&str, String)> {
 
 pub(super) fn has_parameters(entity: &Entity) -> bool {
     parameter(entity).is_some()
+}
+
+pub(super) fn visible_solids(vmf: &Vmf) -> impl Iterator<Item = &Solid> {
+    vmf.world
+        .solids
+        .iter()
+        .chain(
+            vmf.entities
+                .iter()
+                .filter(|entity| !entity.hidden)
+                .flat_map(|entity| &entity.solids),
+        )
+        .filter(|solid| !solid.hidden)
+}
+
+pub(super) fn needs_bindings(vmf: &Vmf) -> bool {
+    vmf.entities
+        .iter()
+        .any(|entity| !entity.hidden && (has_parameters(entity) || has_forwarding(entity)))
+        || visible_solids(vmf)
+            .flat_map(|solid| &solid.sides)
+            .any(|side| map_core::light::parameter_name(&side.material).is_some())
+}
+
+pub fn unresolved_material(solid: u32, side: &Side) -> Option<String> {
+    let name = map_core::light::parameter_name(&side.material)?;
+    Some(format!(
+        "Brush {solid} side {} needs an instance binding for material ${name}. Compile the containing map.",
+        side.id
+    ))
+}
+
+fn validate_material(value: &str) -> Result<(), String> {
+    let path = source_formats::gamefs::asset_relative(value).map_err(|error| error.to_string())?;
+    if value.trim() != value
+        || value.chars().any(char::is_control)
+        || value.contains(['*', '?'])
+        || value
+            .split(['/', '\\'])
+            .any(|part| part.is_empty() || part == ".")
+        || path.starts_with("materials/")
+        || path.ends_with(".vmt")
+        || path.ends_with(".vtf")
+    {
+        return Err("Use a relative brush material name without wildcards, empty components, surrounding whitespace, materials/ or a .vmt or .vtf extension".into());
+    }
+    source_formats::keyvalues::validate_string(value).map_err(|error| error.to_string())
 }
 
 fn charge(work: &mut usize, amount: usize, control: &Control) -> Result<(), String> {
@@ -211,7 +260,7 @@ impl<'a> Bindings<'a> {
             self.unsupported(value)?;
         }
         for solid in child.world.solids.iter().filter(|solid| !solid.hidden) {
-            self.check_materials(solid, control)?;
+            self.check_materials(solid, true, &mut used, work, control)?;
         }
         for entity in child.entities.iter().filter(|entity| !entity.hidden) {
             control.checkpoint()?;
@@ -240,14 +289,15 @@ impl<'a> Bindings<'a> {
                     self.unsupported(value)?;
                 }
             }
+            let supported = map_core::brush::is_detail(entity) || brush_models::is_model(entity);
             for solid in entity.solids.iter().filter(|solid| !solid.hidden) {
-                self.check_materials(solid, control)?;
+                self.check_materials(solid, supported, &mut used, work, control)?;
             }
         }
         for (index, binding) in self.values[..self.len].iter().enumerate() {
             if !used[index] {
                 return Err(format!(
-                    "Instance binding ${} is unused by direct visible child lights, static props or forwarding helpers",
+                    "Instance binding ${} is unused by direct visible child brush materials, lights, static props or forwarding helpers",
                     binding.unwrap().name
                 ));
             }
@@ -255,12 +305,58 @@ impl<'a> Bindings<'a> {
         Ok(())
     }
 
-    fn check_materials(&self, solid: &Solid, control: &Control) -> Result<(), String> {
+    fn material(&self, solid: u32, side: &Side) -> Result<Option<(usize, Binding<'a>)>, String> {
+        let Some(name) = map_core::light::parameter_name(&side.material) else {
+            return Ok(None);
+        };
+        self.get(name).map(Some).ok_or_else(|| {
+            format!(
+                "Child brush {solid} side {} material is missing immediate binding ${name}",
+                side.id
+            )
+        })
+    }
+
+    fn check_materials(
+        &self,
+        solid: &Solid,
+        supported: bool,
+        used: &mut [bool; MAX_BINDINGS],
+        work: &mut usize,
+        control: &Control,
+    ) -> Result<(), String> {
         for side in &solid.sides {
             control.checkpoint()?;
-            self.unsupported(&side.material)?;
+            let Some((index, binding)) = self.material(solid.id, side)? else {
+                self.unsupported(&side.material)?;
+                continue;
+            };
+            if !supported {
+                return Err(format!(
+                    "Child brush {} side {} cannot bind materials outside world, detail or supported stationary model geometry",
+                    solid.id, side.id
+                ));
+            }
+            charge(work, binding.value.len() * 2, control)?;
+            validate_material(binding.value).map_err(|error| {
+                format!(
+                    "Child brush {} side {} has an invalid material binding ${}. {error}",
+                    solid.id, side.id, binding.name
+                )
+            })?;
+            used[index] = true;
         }
         Ok(())
+    }
+
+    pub fn resolve_solid(&self, original: &Solid) -> Result<Solid, String> {
+        let mut solid = original.clone();
+        for side in &mut solid.sides {
+            if let Some((_, binding)) = self.material(solid.id, side)? {
+                binding.value.clone_into(&mut side.material);
+            }
+        }
+        Ok(solid)
     }
 
     fn forwarded<'v>(

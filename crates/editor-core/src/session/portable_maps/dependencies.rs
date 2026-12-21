@@ -1262,6 +1262,9 @@ pub(super) fn collect(
     }
     for solid in vmf.solids() {
         for side in &solid.sides {
+            if let Some(message) = compiler::instances::unresolved_material(solid.id, side) {
+                return Err(message);
+            }
             c.brush_material(
                 vmt::material_path(&side.material),
                 format!("brush {} side {}", solid.id, side.id),

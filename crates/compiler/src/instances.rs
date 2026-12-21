@@ -34,7 +34,7 @@ pub(crate) fn admit_static_prop(entity: &Entity) -> Result<(), String> {
     props::admit_root(entity)
 }
 
-pub use bindings::unresolved_parameter;
+pub use bindings::{unresolved_material, unresolved_parameter};
 pub use brush_models::is_model as is_brush_model;
 pub(crate) use collapse::custodied_origin as validate_origin_custody;
 pub use collapse::{CollapseEntityKind, collapse_entity_kind, remap_collapsed_entity_sides};
@@ -343,6 +343,10 @@ pub struct DependencyGuard {
 }
 
 impl DependencyGuard {
+    pub fn tracks_materials(&self) -> bool {
+        self.materials.is_some()
+    }
+
     pub fn child_source(&self, file: &str) -> Result<&FileIdentity, String> {
         let (_, selected) = self
             .files
@@ -959,7 +963,7 @@ impl PreparedInstances<'_> {
             || self
                 .dependencies
                 .as_ref()
-                .is_some_and(|guard| guard.materials.is_some())
+                .is_some_and(DependencyGuard::tracks_materials)
         {
             BrushModelPreparation::Resolved
         } else {
@@ -1384,6 +1388,20 @@ fn prepare_purpose_roots<'a>(
     validate_precise(vmf, control).map_err(|message| Diagnostic::error(message, None, None))?;
     let vmf = prepared.vmf.as_ref();
     if matches!(purpose, PreparationPurpose::Compile(..)) {
+        for solid in bindings::visible_solids(vmf) {
+            control
+                .checkpoint()
+                .map_err(|message| Diagnostic::error(message, None, None))?;
+            for side in &solid.sides {
+                if let Some(message) = unresolved_material(solid.id, side) {
+                    return Err(Diagnostic::error(
+                        message,
+                        Some(format!("solid:{}", solid.id)),
+                        None,
+                    ));
+                }
+            }
+        }
         for entity in vmf.entities.iter().filter(|entity| !entity.hidden) {
             if let Some((_, message)) = unresolved_parameter(entity) {
                 return Err(Diagnostic::error(

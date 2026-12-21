@@ -411,7 +411,7 @@ struct Builder<'a> {
     lighting: crate::lighting::Preview,
     normal_maps: crate::normal_maps::Report,
     textured: bool,
-    reference_extra_vertices: Option<usize>,
+    reference_budget: crate::references::MeshBudget,
     reference_side: Option<(u32, u32)>,
     fx_shape: crate::models::FxShape,
     icons: &'a BTreeMap<u32, crate::icons::Instance>,
@@ -783,17 +783,8 @@ impl Builder<'_> {
                         &normals,
                         &mesh.triangles().collect::<Vec<_>>(),
                         tint,
-                        (id, side, terrain_owner_supported),
+                        (id, side, face.plane.normal, terrain_owner_supported),
                     );
-                    if terrain_owner_supported {
-                        self.projections.terrain(
-                            side.id,
-                            &mesh,
-                            &normals,
-                            face.plane.normal,
-                            self.library.get(material),
-                        );
-                    }
                     self.push_displacement_wire(&mesh, tool);
                     if selected {
                         self.selection_loop(
@@ -817,7 +808,7 @@ impl Builder<'_> {
                         })
                         .collect::<Vec<_>>();
                     if overlays.is_empty() {
-                        let drawn = self.add_polygon(
+                        self.add_polygon(
                             (id, side, terrain_owner_supported),
                             &face.vertices,
                             face.plane.normal,
@@ -825,14 +816,6 @@ impl Builder<'_> {
                             tint,
                             selected,
                         );
-                        if terrain_owner_supported && drawn {
-                            self.projections.flat(
-                                side.id,
-                                &face.vertices,
-                                face.plane.normal,
-                                self.library.get(material),
-                            );
-                        }
                     } else {
                         for overlay in overlays {
                             let mut projected = side.clone();
@@ -873,6 +856,16 @@ impl Builder<'_> {
         }
     }
 
+    fn projection_target(&mut self, side: u32, tool: bool) -> Option<projected_overlays::Target> {
+        let target = projected_overlays::Target::new(side, self.reference_side);
+        if tool && !self.tool_textures {
+            self.projections.hide(target);
+            None
+        } else {
+            Some(target)
+        }
+    }
+
     fn surface_tint(&self, selected: bool) -> [u8; 3] {
         if selected && self.selection_tint {
             SELECTED_TINT
@@ -887,7 +880,7 @@ impl Builder<'_> {
         selected: &HashSet<ObjectId>,
     ) {
         use crate::references::Surface;
-        self.reference_extra_vertices = Some(layer.extra_vertices);
+        self.reference_budget = layer.remaining;
         for brush in &layer.brushes {
             let tint = self.surface_tint(selected.contains(&ObjectId::Entity(brush.owner)));
             for face in &brush.faces {
@@ -914,11 +907,11 @@ impl Builder<'_> {
                     )));
                 }
                 match &face.surface {
-                    Surface::Polygon { points, normal } => {
+                    Surface::Polygon(points) => {
                         self.add_polygon(
                             (id, side, false),
                             points,
-                            *normal,
+                            face.normal,
                             &side.material,
                             tint,
                             false,
@@ -932,13 +925,12 @@ impl Builder<'_> {
                             &patch.normals,
                             &patch.triangles,
                             tint,
-                            (id, side, true),
+                            (id, side, face.normal, true),
                         );
                     }
                 }
             }
         }
-        self.reference_extra_vertices = None;
         self.reference_side = None;
     }
 
@@ -1042,9 +1034,9 @@ impl Builder<'_> {
         name: &str,
         tint: [u8; 3],
         selected: bool,
-    ) -> bool {
+    ) {
         if !self.admit_surface(face, side, normal, points) {
-            return false;
+            return;
         }
         let material = self.material(name);
         let emission = self.surface_emission(material, face, true);
@@ -1123,7 +1115,7 @@ impl Builder<'_> {
                 }
             }
         }
-        if self.reference_extra_vertices.is_none() {
+        if self.reference_side.is_none() {
             self.push_wire_loop(points.iter().map(|point| point.as_vec3()), tool);
         }
         let first = self.vertices.len() as u32;
@@ -1153,7 +1145,12 @@ impl Builder<'_> {
         if selected {
             self.selection_loop(points.iter().map(|point| point.as_vec3()));
         }
-        true
+        if (structural || self.reference_side.is_some())
+            && let Some(target) = self.projection_target(side.id, tool)
+        {
+            self.projections
+                .flat(target, points, normal, self.library.get(material));
+        }
     }
 
     fn push_wire_loop(&mut self, points: impl IntoIterator<Item = Vec3>, tool: bool) {
@@ -1247,9 +1244,9 @@ impl Builder<'_> {
         normals: &[[f64; 3]],
         triangles: &[[usize; 3]],
         tint: [u8; 3],
-        source: (FaceId, &source_formats::vmf::Side, bool),
+        source: (FaceId, &source_formats::vmf::Side, DVec3, bool),
     ) {
-        let (face, side, owner_supported) = source;
+        let (face, side, normal, owner_supported) = source;
         let emission = self.surface_emission(material, face, owner_supported);
         let info = self.library.get(material);
         let size = glam::DVec2::new(f64::from(info.width), f64::from(info.height));
@@ -1296,10 +1293,12 @@ impl Builder<'_> {
                                     .into(),
                             );
                             }
-                            if self.reference_extra_vertices.is_some_and(|remaining| expanded.saturating_sub(mesh.positions.len())>remaining) {
-                                return Err("Terrain normal preview exceeds the shared instance vertex or GPU limit".into());
+                            let mut remaining = self.reference_budget;
+                            if self.reference_side.is_some() {
+                                remaining
+                                    .consume(expanded.saturating_sub(mesh.positions.len()), 0)?;
                             }
-                            crate::normal_maps::terrain_frames(
+                            let frames = crate::normal_maps::terrain_frames(
                                 mesh,
                                 normals,
                                 triangles,
@@ -1307,15 +1306,14 @@ impl Builder<'_> {
                                 side,
                                 dimensions,
                                 asset.report.transform,
-                            )
+                            )?;
+                            self.reference_budget = remaining;
+                            Ok(frames)
                         })
                         .transpose()
                 });
             match result {
                 Ok(Some(value)) => {
-                    if let Some(remaining) = &mut self.reference_extra_vertices {
-                        *remaining -= (triangles.len() * 3).saturating_sub(mesh.positions.len());
-                    }
                     normal_frames = Some(value);
                     self.normal_maps.terrain_vertices += triangles.len() * 3;
                     self.normal_maps.terrain.admitted_surfaces += 1;
@@ -1399,6 +1397,16 @@ impl Builder<'_> {
                 self.push_vertex(vertex(index, [0.0; 4]));
             }
             self.indices[material].extend(triangles.iter().flatten().map(|&i| first + i as u32));
+        }
+        if owner_supported && let Some(target) = self.projection_target(side.id, tool) {
+            self.projections.terrain(
+                target,
+                mesh,
+                normals,
+                triangles,
+                normal,
+                self.library.get(material),
+            );
         }
     }
 
@@ -2547,7 +2555,13 @@ impl SceneMesh {
         let mut issues = SceneIssues::default();
         let projections =
             projected_overlays.map_or_else(projected_overlays::Projections::default, |preview| {
-                projected_overlays::Projections::prepare(vmf, preview.draft, &include, &mut issues)
+                projected_overlays::Projections::prepare(
+                    vmf,
+                    preview.draft,
+                    reference_surfaces,
+                    &include,
+                    &mut issues,
+                )
             });
         let mut builder = Builder {
             authored_surfaces,
@@ -2572,7 +2586,7 @@ impl SceneMesh {
                 ..Default::default()
             },
             textured: textured_fx.is_some(),
-            reference_extra_vertices: None,
+            reference_budget: crate::references::MeshBudget::default(),
             reference_side: None,
             fx_shape: textured_fx.unwrap_or_default(),
             icons,
@@ -2711,6 +2725,7 @@ impl SceneMesh {
             builder.fs,
             builder.library,
             (&mut builder.vertices, &mut indices, &mut batches),
+            builder.reference_budget,
             &mut builder.issues,
         );
         let mut mesh = Self {

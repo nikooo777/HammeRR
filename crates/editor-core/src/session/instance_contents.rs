@@ -19,6 +19,7 @@ use super::{Actor, Session};
 mod edit;
 mod lights;
 mod models;
+mod overlays;
 pub use edit::ChildChange;
 mod terrain;
 
@@ -31,7 +32,7 @@ pub const SPOTLIGHT_TARGET_PREVIEW_REASON: &str = "Authored lighting uses transf
 pub const PLAYER_SPAWN_PREVIEW_REASON: &str = "Child player-spawn models and icons are not shown in the reference preview; spawn bounds, picking and framing are unavailable.";
 pub const VISCLUSTER_PREVIEW_REASON: &str = "Child visibility helpers have no reference geometry or icons; helper bounds, picking and framing are unavailable.";
 pub const OCCLUDER_PREVIEW_REASON: &str = "Child occluder helpers have no reference geometry or icons; helper bounds, picking and framing are unavailable.";
-pub const OVERLAY_PREVIEW_REASON: &str = "Child overlay projections and icons are not shown in the reference preview; overlay bounds, picking, framing and editing drafts are unavailable. Underlying brush preview is unchanged.";
+pub const OVERLAY_PREVIEW_REASON: &str = "Enable Instance contents in Textured view to project supported child overlays onto their bound world, detail and terrain faces. Overlay helpers add no icons, picking or framing bounds. Edit projections in the child.";
 pub const CUBEMAP_PREVIEW_REASON: &str = "Child cubemap samples have no reference geometry or icons; sample bounds, picking and framing are unavailable.";
 
 const MAX_DIAGNOSTICS: usize = 64;
@@ -190,7 +191,10 @@ impl Ready {
         if !self.key.current(session) {
             return Err("Map or referring path changed. Refresh instance contents".into());
         }
-        if self.stats.brush_models > 0
+        if self
+            .dependencies
+            .as_ref()
+            .is_some_and(DependencyGuard::tracks_materials)
             && self.key.brush_texture_shadows != session.compile_options().brush_texture_shadows
         {
             return Err("Brush texture shadows changed. Refresh instance contents".into());
@@ -205,7 +209,7 @@ impl Ready {
 }
 
 pub struct Presentation {
-    pub(crate) extra_vertices: usize,
+    pub(crate) remaining: references::MeshBudget,
     pub mesh: Option<Arc<Mesh>>,
     pub terrain_normals: Arc<BTreeMap<FaceId, TerrainNormalOverride>>,
     pub owners: BTreeSet<u32>,
@@ -358,7 +362,11 @@ impl Request {
         };
         let (props, prop_bytes) = models::sources(&prepared, &self.control)?;
         let (lights, source_bytes) = lights::sources(&prepared, &self.control, prop_bytes)?;
-        let source_bytes = if prepared.stats().is_some_and(|stats| stats.brush_models > 0) {
+        let (overlays, source_bytes) = overlays::sources(&prepared, &self.control, source_bytes)?;
+        let source_bytes = if prepared
+            .dependencies()
+            .is_some_and(DependencyGuard::tracks_materials)
+        {
             source_bytes
                 .checked_add(instances::MAX_PREVIEW_MATERIAL_METADATA)
                 .ok_or("Instance material source size overflow")?
@@ -420,7 +428,10 @@ impl Request {
         {
             return Err("Instance terrain preparation exceeds the 64 MiB CPU budget".into());
         }
-        let mut mesh = Mesh::default();
+        let mut mesh = Mesh {
+            overlays,
+            ..Default::default()
+        };
         let mut records = Vec::<BrushRecord>::new();
         let mut face_bytes = 0usize;
         for brush in prepared.reference_brushes()? {
@@ -551,6 +562,7 @@ impl Request {
                 let record = |surface, end| Face {
                     original_side,
                     indices: face_first..end,
+                    normal: face.plane.normal,
                     side: source_formats::vmf::Side {
                         id: side.id,
                         plane: side.plane,
@@ -678,10 +690,7 @@ impl Request {
                     }
                 }
                 faces.push(record(
-                    Surface::Polygon {
-                        points: face.vertices,
-                        normal: face.plane.normal,
-                    },
+                    Surface::Polygon(face.vertices),
                     mesh.indices.len() as u32,
                 ));
             }
@@ -1425,6 +1434,13 @@ impl Session {
                 "brush_texture_shadows":ready.key.brush_texture_shadows,
                 "deferred_checks":["native_compilation"],
             });
+        }
+        if ready.is_some_and(|ready| {
+            ready
+                .dependencies
+                .as_ref()
+                .is_some_and(DependencyGuard::tracks_materials)
+        }) {
             report["limits"]["brush_model_materials"] = json!({
                 "bytes":instances::MAX_PREVIEW_MATERIAL_BYTES,
                 "metadata_bytes":instances::MAX_PREVIEW_MATERIAL_METADATA,
@@ -1468,7 +1484,7 @@ impl Session {
         }
         if ready.is_some_and(|ready| ready.stats.overlays > 0) {
             report["overlay_preview"] = json!({
-                "available":false,
+                "available":complete,
                 "reason":OVERLAY_PREVIEW_REASON
             });
         }
@@ -1523,14 +1539,18 @@ impl Session {
             .as_ref()
             .and_then(|cached| cached.result.as_ref().ok())
             .filter(|_| ready.is_some());
-        let extra_vertices = ready.map_or(0, |ready| {
-            let used = ready.mesh.vertices.len() + geometry.map_or(0, |g| g.vertices);
-            let gpu = geometry.map_or(ready.gpu_bytes, |g| g.gpu_bytes);
-            (references::MAX_VERTICES - used)
-                .min((references::MAX_GPU_BYTES - gpu) / size_of::<Vertex>())
+        let remaining = ready.map_or_else(Default::default, |ready| references::MeshBudget {
+            vertices: references::MAX_VERTICES
+                - ready.mesh.vertices.len()
+                - geometry.map_or(0, |g| g.vertices),
+            indices: references::MAX_INDICES
+                - ready.mesh.indices.len()
+                - geometry.map_or(0, |g| g.indices),
+            gpu_bytes: references::MAX_GPU_BYTES
+                - geometry.map_or(ready.gpu_bytes, |g| g.gpu_bytes),
         });
         Presentation {
-            extra_vertices,
+            remaining,
             mesh: ready.map(|ready| ready.mesh.clone()),
             lights: ready.map(|ready| ready.lights.clone()).unwrap_or_default(),
             terrain_normals: ready

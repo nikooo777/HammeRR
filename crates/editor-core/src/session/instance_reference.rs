@@ -70,6 +70,13 @@ pub(super) fn light_value_binding_scope() -> Value {
         "forwarding_max_helper_levels":instances::MAX_EXPANSION_DEPTH,
         "rejected":["duplicates","missing","unused","recursive","embedded","unsupported_context","implicit_ancestor_search"],
         "static_prop_fields":instances::STATIC_PROP_FIELDS.iter().copied().collect::<BTreeMap<_,_>>(),
+        "brush_side_material":{
+            "owners":["worldspawn","func_detail","func_brush","func_wall","func_water","func_water_analog"],
+            "terrain_owners":["worldspawn","func_detail"],
+            "literal":"Relative material name such as brick/brickwall001a, without materials/ or a .vmt or .vtf extension",
+            "whole_field_only":true,
+            "effective_material_checks":["refresh","child_edit_preview","collapse","compile"]
+        },
         "other_parameter_contexts":false,"scalar_parameters":true,
         "scalar_properties":scalar_properties,
         "sun_spread_properties":properties_for_kind(ValueKind::SunSpreadAngle),"sun_spread_classes":classes_for_kind(ValueKind::SunSpreadAngle),"sun_spread_degrees":[0,90],
@@ -353,7 +360,7 @@ impl Session {
             "presence_error":presence_error,"bytes":form.checked.as_ref().map(ReferencePath::bytes),
             "contents_validation":"not_checked",
             "light_value_bindings":light_value_binding_scope(),
-            "limits":"Path and file presence only: explicit relative .vmf inside the saved referring parent tree, no child symlinks or path substitution, at most 4 MiB. Child keys, immediate light and prop bindings and aggregate/transformed geometry limits are checked by explicit Refresh instance contents or Compile; material and native validity are checked only by Compile. Existing replace01–replace10 values are preserved by this form; author them through ordinary properties. Nested assemblies support four levels with all paths relative to the saved root, including unnamed unparented ordinary func_brush children and ordinary opaque func_wall children with absent or zero source angles. Both require resolved finite origins from an explicit origin or one consumed origin volume. Unnamed func_water and func_water_analog children require an explicit origin, one nodraw cuboid and upright references with yaw in multiples of 90 degrees. Admitted func_brush nonzero initial poses are baked into stationary geometry before helper transforms. Child func_wall cutouts, brush-only controls and global shadow requests are unsupported. Edit supported child objects through Instance contents. Other runtime entities and replacements remain unavailable.",
+            "limits":"Path and file presence only: explicit relative .vmf inside the saved referring parent tree, no child symlinks or path substitution, at most 4 MiB. Refresh instance contents and Compile check child keys, immediate light, prop and brush material bindings and aggregate/transformed geometry limits. Refresh, child-edit preview, Collapse and Compile check mounted materials for bound sides. Compile checks native validity. Existing replace01–replace10 values are preserved by this form; author them through ordinary properties. Nested assemblies support four levels with all paths relative to the saved root, including unnamed unparented ordinary func_brush children and ordinary opaque func_wall children with absent or zero source angles. Both require resolved finite origins from an explicit origin or one consumed origin volume. Unnamed func_water and func_water_analog children require an explicit origin, one nodraw cuboid and upright references with yaw in multiples of 90 degrees. Admitted func_brush nonzero initial poses are baked into stationary geometry before helper transforms. Child func_wall cutouts, brush-only controls and global shadow requests are unsupported. Edit supported child objects through Instance contents. Other runtime entities and replacements remain unavailable.",
         })
     }
 

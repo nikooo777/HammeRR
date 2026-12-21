@@ -16,8 +16,31 @@ pub const MAX_GPU_BYTES: usize = 32 * 1024 * 1024;
 pub struct Layer<'a> {
     pub mesh: &'a Mesh,
     pub brushes: Vec<&'a Brush>,
-    pub extra_vertices: usize,
+    pub remaining: MeshBudget,
+    pub overlays: Vec<&'a Overlay>,
     pub light_sources: Vec<&'a source_formats::vmf::Entity>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct MeshBudget {
+    pub vertices: usize,
+    pub indices: usize,
+    pub gpu_bytes: usize,
+}
+
+impl MeshBudget {
+    pub(crate) fn consume(&mut self, vertices: usize, indices: usize) -> Result<(), String> {
+        let bytes = vertices
+            .saturating_mul(size_of::<Vertex>())
+            .saturating_add(indices.saturating_mul(size_of::<u32>()));
+        if vertices > self.vertices || indices > self.indices || bytes > self.gpu_bytes {
+            return Err("Instance contents exceed the shared vertex, index or GPU limit".into());
+        }
+        self.vertices -= vertices;
+        self.indices -= indices;
+        self.gpu_bytes -= bytes;
+        Ok(())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -26,6 +49,14 @@ pub struct Mesh {
     pub indices: Vec<u32>,
     pub edges: Vec<LineVertex>,
     pub brushes: Vec<Brush>,
+    pub overlays: Vec<Overlay>,
+}
+
+#[derive(Debug)]
+pub struct Overlay {
+    pub owner: u32,
+    pub label: String,
+    pub definition: map_core::overlay::Definition,
 }
 
 #[derive(Debug)]
@@ -43,12 +74,13 @@ pub struct Face {
     pub original_side: u32,
     pub indices: Range<u32>,
     pub side: Side,
+    pub normal: DVec3,
     pub surface: Surface,
 }
 
 #[derive(Debug)]
 pub enum Surface {
-    Polygon { points: Vec<DVec3>, normal: DVec3 },
+    Polygon(Vec<DVec3>),
     Terrain(Box<Terrain>),
 }
 
@@ -77,7 +109,7 @@ impl Brush {
                 .iter()
                 .map(|face| {
                     let geometry = match &face.surface {
-                        Surface::Polygon { points, .. } => points.capacity() * size_of::<DVec3>(),
+                        Surface::Polygon(points) => points.capacity() * size_of::<DVec3>(),
                         Surface::Terrain(patch) => size_of::<Terrain>() + patch.heap_bytes(),
                     };
                     face.side.material.capacity() + geometry

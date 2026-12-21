@@ -3240,7 +3240,12 @@ impl Session {
                             && self.show_instance_brush(brush, view)
                     })
                     .collect(),
-                extra_vertices: references.extra_vertices,
+                remaining: references.remaining,
+                overlays: mesh
+                    .overlays
+                    .iter()
+                    .filter(|overlay| references.owners.contains(&overlay.owner))
+                    .collect(),
                 light_sources: references
                     .light_sources()
                     .map(|source| &source.entity)

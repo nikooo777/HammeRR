@@ -422,14 +422,30 @@ impl Session {
                     }
                 }
             }
-            if let Some(assets) = &mut assets {
-                for side in &solid.sides {
-                    let mut location = base.clone();
-                    location.ambiguous |= side.id == 0 || face_counts[&side.id] != 1;
-                    location.face = Some(FaceId {
-                        solid: solid.id,
-                        side: side.id,
-                    });
+            for side in &solid.sides {
+                let message = compiler::instances::unresolved_material(solid.id, side);
+                if message.is_none() && assets.is_none() {
+                    continue;
+                }
+                let mut location = base.clone();
+                location.ambiguous |= side.id == 0 || face_counts[&side.id] != 1;
+                location.face = Some(FaceId {
+                    solid: solid.id,
+                    side: side.id,
+                });
+                if let Some(message) = message {
+                    result.add(
+                        if hidden {
+                            Severity::Info
+                        } else {
+                            Severity::Error
+                        },
+                        "compiler_material",
+                        &location,
+                        message,
+                        None,
+                    );
+                } else if let Some(assets) = &mut assets {
                     assets.face(side, &location, &mut result);
                 }
             }

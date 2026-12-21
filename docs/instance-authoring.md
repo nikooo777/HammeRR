@@ -31,7 +31,8 @@ The forwarding operand must be exactly one whole `$identifier`, without surround
 Missing, duplicate or unused declarations fail. Passing a value into an unused descendant slot still fails, and invalid field values fail before compile-region filtering.
 Use the same steps for [static props](instances.md#static-props-per-reference).
 For example, pass `$Finish $RoomFinish` to the child and `$RoomFinish 1` to its parent.
-Reference paths, names and brush materials stay literal.
+You can also [bind brush materials](instances.md#brush-materials-per-reference).
+Reference paths and names stay literal.
 
 The ordinary property controls and **Edit instance reference…** retain forwarding text. A map whose own references need parent values cannot refresh or compile alone, including **Fullbright**. **Check file** still confirms presence only.
 

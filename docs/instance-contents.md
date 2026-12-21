@@ -80,7 +80,8 @@ and refresh. Close any other document that owns the child before you save it.
 - A model read, pose or shared geometry-budget failure hides the reference layer and reports an error. Root reference markers can remain visible.
 - Hidden child content is omitted. Editor visibility filters apply to the outer reference; the working region tests its full content bounds.
 - Child lights, spawns, samples and visibility helpers can compile without a corresponding reference mesh or icon.
-- Overlay target geometry can appear without its projected material.
+- **Textured** shows supported [overlays](overlays.md) on the visible child faces.
+  Open the child to edit the projection. Click its receiver in the parent to select the reference.
 - Source edits or changed dependencies require another refresh.
 - Missing or unsupported child content reports an error; stale data is not presented as current.
 

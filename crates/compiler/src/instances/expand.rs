@@ -56,6 +56,7 @@ pub(super) struct Expansion<'a> {
     purpose: PreparationPurpose<'a>,
     materials: Option<crate::materials::Materials<'a>>,
     material_sources: Option<crate::asset_sources::BuildMaterialSources>,
+    terrain_materials: Option<crate::map::terrain::MaterialPolicy>,
     checked_cutouts: std::collections::BTreeSet<usize>,
     origin_custody: Vec<map_core::instance_order::OriginCustody>,
 }
@@ -91,6 +92,7 @@ impl<'a> Expansion<'a> {
             purpose,
             materials: None,
             material_sources: None,
+            terrain_materials: None,
             checked_cutouts: std::collections::BTreeSet::new(),
             origin_custody: Vec::new(),
         }
@@ -265,11 +267,8 @@ impl<'a> Expansion<'a> {
         }
         let names = names::LocalIndex::new(&child, &mut self.work, self.control)
             .map_err(|error| format!("Instance {relative}: {error}"))?;
-        let binding_parameters = child.entities.iter().any(|entity| {
-            !entity.hidden && (bindings::has_parameters(entity) || bindings::has_forwarding(entity))
-        });
         let child = Arc::new(Child {
-            binding_parameters,
+            binding_parameters: bindings::needs_bindings(&child),
             names,
             targets,
             ordering,
@@ -417,6 +416,7 @@ impl<'a> Expansion<'a> {
                 self.solid(
                     tx,
                     solid,
+                    &bindings,
                     None,
                     owner.id,
                     &relative,
@@ -438,7 +438,7 @@ impl<'a> Expansion<'a> {
                         })?;
                     self.helper(tx, &effective, owner, transforms, ancestors)?;
                 } else if brush_models::is_model(entity) {
-                    self.brush_model(tx, entity, owner.id, &relative, transforms)
+                    self.brush_model(tx, entity, &bindings, owner.id, &relative, transforms)
                         .map_err(|error| {
                             EditError::Invalid(format!("Child brush model {}: {error}", entity.id))
                         })?;
@@ -549,6 +549,7 @@ impl<'a> Expansion<'a> {
                     self.detail(
                         tx,
                         entity,
+                        &bindings,
                         owner.id,
                         &relative,
                         transforms,
@@ -791,10 +792,68 @@ impl<'a> Expansion<'a> {
         Ok(())
     }
 
+    fn prepare_materials(&mut self, fs: &'a GameFs) {
+        if self.materials.is_none() {
+            let sources = self.purpose.material_sources();
+            self.materials = Some(crate::materials::Materials::with_build_sources(
+                fs,
+                crate::materials::Requirements::GeometrySemantics,
+                &sources,
+            ));
+            self.material_sources = Some(sources);
+        }
+    }
+
+    fn check_bound_material(&mut self, side: &source_formats::vmf::Side) -> Result<(), String> {
+        use source_formats::bsp::contents;
+
+        self.control.checkpoint()?;
+        let Some((fs, shadows)) = self.purpose.materials() else {
+            if self.purpose.is_collapse() {
+                return Err("Collapsing brush material bindings requires mounted materials".into());
+            }
+            return Ok(());
+        };
+        self.prepare_materials(fs);
+        let materials = self.materials.as_mut().unwrap();
+        let index = materials.load(&side.material)?;
+        let info = materials.get(index);
+        if !info.unsupported_flags.is_empty() {
+            return Err(format!(
+                "Material {} has unsupported compile flags {}",
+                info.name,
+                info.unsupported_flags.join(", ")
+            ));
+        }
+        if info.contents & (contents::ORIGIN | contents::AREAPORTAL) != 0 {
+            return Err(
+                "World and detail material bindings cannot use origin or areaportal contents"
+                    .into(),
+            );
+        }
+        if side.displacement.is_some()
+            && let Err(error) = map_core::displacement::native::validate_material(
+                info.draws,
+                info.contents,
+                info.surface,
+            )
+        {
+            if !shadows {
+                return Err(error);
+            }
+            let sources = self.material_sources.as_ref().unwrap();
+            self.terrain_materials
+                .get_or_insert_with(|| crate::map::terrain::MaterialPolicy::new(sources))
+                .validate(index, info, self.control)?;
+        }
+        Ok(())
+    }
+
     fn brush_model(
         &mut self,
         tx: &mut Transaction<'_>,
         original: &Entity,
+        bindings: &bindings::Bindings<'_>,
         owner: u32,
         relative: &str,
         transforms: &[edit::Transform],
@@ -866,20 +925,24 @@ impl<'a> Expansion<'a> {
             ));
         }
         self.work = work;
-        brush_models::check_source(original, self.control).map_err(EditError::Invalid)?;
+        let mut source = Entity::new(original.id, classname);
+        source.properties = original.properties.clone();
+        source
+            .solids
+            .try_reserve_exact(shape.brushes)
+            .map_err(|_| EditError::Invalid("Cannot reserve child brush-model solids".into()))?;
+        for solid in original.solids.iter().filter(|solid| !solid.hidden) {
+            self.control.checkpoint().map_err(EditError::Invalid)?;
+            source
+                .solids
+                .push(bindings.resolve_solid(solid).map_err(EditError::Invalid)?);
+        }
+        brush_models::check_source(&source, self.control).map_err(EditError::Invalid)?;
         let origins = if let Some((fs, brush_texture_shadows)) = self.purpose.materials() {
-            if self.materials.is_none() {
-                let sources = self.purpose.material_sources();
-                self.materials = Some(crate::materials::Materials::with_build_sources(
-                    fs,
-                    crate::materials::Requirements::GeometrySemantics,
-                    &sources,
-                ));
-                self.material_sources = Some(sources);
-            }
+            self.prepare_materials(fs);
             let mut plan = brush_models::plan_origin(
                 self.materials.as_mut().unwrap(),
-                original,
+                &source,
                 self.control,
                 brush_texture_shadows,
                 self.material_sources.as_ref().unwrap(),
@@ -892,8 +955,7 @@ impl<'a> Expansion<'a> {
                 .and_then(|child| child.ordering.origin_custody(original.id))
             {
                 plan.position = Some(
-                    validate_origin_custody(original, &plan, custody)
-                        .map_err(EditError::Invalid)?,
+                    validate_origin_custody(&source, &plan, custody).map_err(EditError::Invalid)?,
                 );
             }
             Some(plan)
@@ -901,7 +963,7 @@ impl<'a> Expansion<'a> {
             None
         };
         let mut entity = Entity::new(tx.new_object_id()?, classname);
-        entity.properties = original.properties.clone();
+        entity.properties = source.properties;
         if self.purpose.is_collapse() {
             entity.editor = original.editor.clone();
         }
@@ -923,21 +985,16 @@ impl<'a> Expansion<'a> {
             (owner, relative.to_owned(), original.id, None),
         )?;
         let mut retained_origins = Vec::new();
-        for (position, original_solid) in original
-            .solids
-            .iter()
-            .filter(|solid| !solid.hidden)
-            .enumerate()
-        {
+        for (position, mut solid) in source.solids.into_iter().enumerate() {
             self.control.checkpoint().map_err(EditError::Invalid)?;
-            let mut solid = original_solid.clone();
+            let original_id = solid.id;
             solid.id = tx.new_object_id()?;
             if !self.purpose.is_collapse() {
                 solid.editor = None;
             }
             self.record_origin(
                 format!("solid:{}", solid.id),
-                (owner, relative.to_owned(), original_solid.id, None),
+                (owner, relative.to_owned(), original_id, None),
             )?;
             for side in &mut solid.sides {
                 self.control.checkpoint().map_err(EditError::Invalid)?;
@@ -945,17 +1002,12 @@ impl<'a> Expansion<'a> {
                 side.id = tx.new_side_id()?;
                 self.record_origin(
                     format!("side:{}", side.id),
-                    (
-                        owner,
-                        relative.to_owned(),
-                        original_side,
-                        Some(original_solid.id),
-                    ),
+                    (owner, relative.to_owned(), original_side, Some(original_id)),
                 )?;
             }
             if origins
                 .as_ref()
-                .is_some_and(|origins| origins.volumes.contains(&original_solid.id))
+                .is_some_and(|origins| origins.volumes.contains(&original_id))
             {
                 let mut validation = Document::empty();
                 validation
@@ -973,10 +1025,7 @@ impl<'a> Expansion<'a> {
                         Ok(())
                     })
                     .map_err(|error| {
-                        EditError::Invalid(format!(
-                            "Consumed origin solid {}: {error}",
-                            original_solid.id
-                        ))
+                        EditError::Invalid(format!("Consumed origin solid {original_id}: {error}"))
                     })?;
                 if self.purpose.is_collapse() {
                     let [solid]: [Solid; 1] =
@@ -1295,6 +1344,7 @@ impl<'a> Expansion<'a> {
         &mut self,
         tx: &mut Transaction<'_>,
         original: &Entity,
+        bindings: &bindings::Bindings<'_>,
         owner: u32,
         relative: &str,
         transforms: &[edit::Transform],
@@ -1354,6 +1404,7 @@ impl<'a> Expansion<'a> {
             self.solid(
                 tx,
                 solid,
+                bindings,
                 Some(generated),
                 owner,
                 relative,
@@ -1370,6 +1421,7 @@ impl<'a> Expansion<'a> {
         &mut self,
         tx: &mut Transaction<'_>,
         original: &Solid,
+        bindings: &bindings::Bindings<'_>,
         detail_owner: Option<u32>,
         owner: u32,
         relative: &str,
@@ -1400,7 +1452,20 @@ impl<'a> Expansion<'a> {
         self.terrain
             .expanded(original, transforms.len(), self.control)
             .map_err(EditError::Invalid)?;
-        checked_solid_controlled(original, self.control).map_err(EditError::Invalid)?;
+        let mut solid = bindings
+            .resolve_solid(original)
+            .map_err(EditError::Invalid)?;
+        checked_solid_controlled(&solid, self.control).map_err(EditError::Invalid)?;
+        for (template, side) in original.sides.iter().zip(&solid.sides) {
+            if template.material != side.material {
+                self.check_bound_material(side).map_err(|error| {
+                    EditError::Invalid(format!(
+                        "Child brush {} side {} cannot use material binding {}. {error}",
+                        solid.id, side.id, template.material
+                    ))
+                })?;
+            }
+        }
         if local_sides.is_some() {
             cubemaps::charge_bindings(&mut self.work, original.sides.len() * 2, self.control)
                 .map_err(EditError::Invalid)?;
@@ -1420,7 +1485,6 @@ impl<'a> Expansion<'a> {
                 .iter()
                 .all(|side| side.displacement.is_none())
         });
-        let mut solid = original.clone();
         solid.id = tx.new_object_id()?;
         if !self.purpose.is_collapse() {
             solid.editor = None;

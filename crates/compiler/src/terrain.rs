@@ -34,20 +34,20 @@ pub(crate) struct NeighborStats {
 #[path = "terrain/neighbors.rs"]
 mod neighbors;
 
-pub(super) struct MaterialPolicy {
+pub(crate) struct MaterialPolicy {
     sources: crate::asset_sources::BuildMaterialSources,
     checked: std::collections::BTreeSet<usize>,
 }
 
 impl MaterialPolicy {
-    pub(super) fn new(sources: &crate::asset_sources::BuildMaterialSources) -> Self {
+    pub(crate) fn new(sources: &crate::asset_sources::BuildMaterialSources) -> Self {
         Self {
             sources: sources.clone(),
             checked: std::collections::BTreeSet::new(),
         }
     }
 
-    fn validate(
+    pub(crate) fn validate(
         &mut self,
         material: usize,
         info: &MaterialInfo,

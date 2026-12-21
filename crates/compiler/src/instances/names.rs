@@ -1,3 +1,8 @@
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use map_core::instance_order::NestedCounts;
+
 use super::*;
 
 pub(super) fn component(name: &str) -> Result<(), String> {
@@ -14,7 +19,7 @@ pub fn validate_fixup_name(name: &str) -> Result<(), &'static str> {
     if name.len() <= MAX_FIELD_BYTES && valid_component(name) {
         Ok(())
     } else {
-        Err("Prefix and Postfix require an explicit ASCII Fix Up Name")
+        Err("Use ASCII letters, digits or underscores for Fix Up Name")
     }
 }
 
@@ -124,65 +129,246 @@ pub(super) fn fixup(entity: &Entity) -> Result<Fixup, String> {
     }
 }
 
-pub(super) struct Scope {
+struct Scope {
     style: Fixup,
     name: Result<String, &'static str>,
+    inherit: bool,
+    child: Arc<ordering::ScopePlan>,
 }
 
-impl Scope {
-    pub fn capture(entity: &Entity, work: &mut usize, control: &Control) -> Result<Self, String> {
-        let style = fixup(entity)?;
-        let name = entity.properties.get("targetname").unwrap_or("");
-        let name = if entity.properties.iter().any(|(key, _)| {
-            (key.eq_ignore_ascii_case("targetname") && key != "targetname")
-                || (key.eq_ignore_ascii_case("fixup_style") && key != "fixup_style")
-        }) {
-            Err("Named instance branches require canonical targetname and fixup_style properties")
-        } else if style == Fixup::None {
-            Ok(String::new())
-        } else if entity
-            .properties
-            .get("name")
-            .is_some_and(|name| !name.is_empty())
-        {
-            Err("Named instance branches do not support a nonempty fallback name")
-        } else if let Err(error) = validate_fixup_name(name) {
-            Err(error)
+#[derive(Default)]
+pub(super) struct Plan {
+    scopes: BTreeMap<Vec<u32>, Scope>,
+    counts: BTreeMap<u32, NestedCounts>,
+}
+
+enum Visit {
+    Placement(Vec<u32>),
+    Reserved(u32, NestedCounts),
+    Unknown,
+}
+
+fn enqueue(queue: &mut VecDeque<Visit>, path: &[u32], plan: &ordering::ScopePlan) {
+    for &(id, saved) in &plan.name_slots {
+        if let Some(counts) = saved {
+            queue.push_back(Visit::Reserved(1, counts));
         } else {
-            charge(work, name.len(), control)?;
-            Ok(name.to_owned())
-        };
-        Ok(Self { name, style })
+            let mut child = path.to_vec();
+            child.push(id);
+            queue.push_back(Visit::Placement(child));
+        }
     }
 }
 
-pub(super) fn compose(
-    scopes: &[Scope],
-    local: &str,
-    work: &mut usize,
-    control: &Control,
-) -> Result<String, String> {
-    let Some((scope, parents)) = scopes
-        .split_last()
-        .filter(|(scope, _)| !local.starts_with('@') && scope.style != Fixup::None)
-    else {
-        charge(work, local.len(), control)?;
-        return Ok(local.to_owned());
-    };
-    let raw = scope.name.as_deref().map_err(|error| (*error).to_owned())?;
-    let name = compose(parents, raw, work, control)?;
-    let length = local.len() + 1 + name.len();
-    if length > MAX_LIGHTING_ORIGIN_NAME_BYTES {
-        return Err(format!(
-            "Scoped instance name exceeds {MAX_LIGHTING_ORIGIN_NAME_BYTES} bytes"
-        ));
+impl Plan {
+    pub fn capture(
+        &mut self,
+        entity: &Entity,
+        occurrence: &OccurrencePath,
+        child: Arc<ordering::ScopePlan>,
+        work: &mut usize,
+        control: &Control,
+    ) -> Result<(), String> {
+        let style = fixup(entity)?;
+        let target = entity
+            .properties
+            .get("targetname")
+            .filter(|name| !name.is_empty());
+        let raw = target
+            .or_else(|| entity.properties.get("name"))
+            .unwrap_or("");
+        let name = if entity.properties.iter().any(|(key, _)| {
+            ["targetname", "name", "fixup_style"]
+                .iter()
+                .any(|field| key.eq_ignore_ascii_case(field) && key != *field)
+        }) {
+            Err(
+                "Named instance branches require canonical targetname, name and fixup_style properties",
+            )
+        } else if style == Fixup::None || raw.is_empty() {
+            Ok(String::new())
+        } else {
+            charge(work, raw.len(), control)?;
+            validate_fixup_name(raw).map(|()| raw.to_owned())
+        };
+        let path = occurrence
+            .steps()
+            .map(|step| step.helper)
+            .collect::<Vec<_>>();
+        charge(work, path.len() + 1 + child.name_slots.len(), control)?;
+        let counts = self.counts.entry(path[0]).or_default();
+        if path.len() > 1 {
+            counts[path.len() - 2] += 1;
+        }
+        for &(_, saved) in &child.name_slots {
+            if let Some(widths) = saved {
+                for (count, add) in counts
+                    .iter_mut()
+                    .skip(path.len() - 1)
+                    .zip(std::iter::once(1).chain(widths))
+                {
+                    *count = count
+                        .checked_add(add)
+                        .ok_or("Nested placement count overflow")?;
+                }
+            }
+        }
+        let scope = Scope {
+            style,
+            name,
+            inherit: target.is_some(),
+            child,
+        };
+        if self.scopes.insert(path, scope).is_some() {
+            return Err("Repeated instance placement path".into());
+        }
+        Ok(())
     }
-    charge(work, length, control)?;
-    Ok(if scope.style == Fixup::Postfix {
-        format!("{local}-{name}")
-    } else {
-        format!("{name}-{local}")
-    })
+
+    fn number(&mut self, order: &ordering::ScopePlan, control: &Control) -> Result<(), String> {
+        // VBSP appends child references to its entity queue. A collapsed slot reserves its old positions.
+        let mut queue = VecDeque::new();
+        enqueue(&mut queue, &[], order);
+        let mut ordinal = Some(0u64);
+        while let Some(visit) = queue.pop_front() {
+            control.checkpoint()?;
+            match visit {
+                Visit::Unknown => ordinal = None,
+                Visit::Reserved(n, mut counts) => {
+                    ordinal = ordinal.map(|i| i + u64::from(n));
+                    let next = counts[0];
+                    if next != 0 {
+                        counts.rotate_left(1);
+                        counts[MAX_EXPANSION_DEPTH - 2] = 0;
+                        queue.push_back(Visit::Reserved(next, counts));
+                    }
+                }
+                Visit::Placement(path) => {
+                    ordinal = ordinal.map(|i| i + 1);
+                    let Some(scope) = self.scopes.get_mut(&path) else {
+                        if path.len() != 1 {
+                            return Err("Missing nested instance placement".into());
+                        }
+                        queue.push_back(Visit::Unknown);
+                        continue;
+                    };
+                    if scope.style != Fixup::None
+                        && matches!(&scope.name, Ok(name) if name.is_empty())
+                    {
+                        scope.name = ordinal.map(|i|format!("InstanceAuto{i}")).ok_or(
+                            "An earlier unselected branch determines this nested automatic name. Collapse all or set an explicit Fix Up Name"
+                        );
+                    }
+                    enqueue(&mut queue, &path, &scope.child);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn apply(
+        mut self,
+        parent: &Vmf,
+        expanded: &mut Vmf,
+        provenance: &Provenance,
+        order: &ordering::ScopePlan,
+        work: &mut usize,
+        control: &Control,
+    ) -> Result<BTreeMap<u32, NestedCounts>, Diagnostic> {
+        self.number(order, control)
+            .map_err(|error| Diagnostic::error(error, None, None))?;
+        let mut registry = None;
+        for entity in &mut expanded.entities {
+            charge(work, 1, control).map_err(|error| Diagnostic::error(error, None, None))?;
+            use entities::Kind;
+            let Some(kind) = entities::kind(entity) else {
+                continue;
+            };
+            let key = match kind {
+                Kind::LightingOrigin | Kind::SpotlightTarget => "targetname",
+                Kind::Spot => "target",
+                Kind::StaticProp => "lightingorigin",
+                _ => continue,
+            };
+            let Some(raw) = entity.properties.get(key).filter(|raw| !raw.is_empty()) else {
+                continue;
+            };
+            let Some(source) = provenance.get(&format!("entity:{}", entity.id)) else {
+                continue;
+            };
+            let mut resolve = || -> Result<String, String> {
+                let path = source
+                    .occurrence
+                    .steps()
+                    .map(|step| step.helper)
+                    .collect::<Vec<_>>();
+                let name = self.compose(&path, raw, work, control)?;
+                charge(work, key.len() + name.len(), control)?;
+                if key == "targetname" {
+                    if registry.is_none() {
+                        registry = Some(Registry::new(parent, work, control)?);
+                    }
+                    let registry = registry.as_mut().unwrap();
+                    if matches!(kind, Kind::SpotlightTarget) {
+                        registry.insert_target(&name, parent, work, control)?;
+                    } else {
+                        registry.insert(&name, work, control)?;
+                    }
+                }
+                Ok(name)
+            };
+            let name = resolve().map_err(|error| {
+                Diagnostic::error(
+                    format!(
+                        "Instance {}: child {} {}: {error}",
+                        source.legacy.1,
+                        kind.label(),
+                        source.legacy.2
+                    ),
+                    Some(format!("entity:{}", source.legacy.0)),
+                    entity.origin(),
+                )
+            })?;
+            entity.properties.set(key, name);
+        }
+        Ok(self.counts)
+    }
+
+    fn compose(
+        &self,
+        path: &[u32],
+        local: &str,
+        work: &mut usize,
+        control: &Control,
+    ) -> Result<String, String> {
+        if path.is_empty() || local.starts_with('@') {
+            charge(work, local.len(), control)?;
+            return Ok(local.to_owned());
+        }
+        let scope = self.scopes.get(path).ok_or("Missing instance name scope")?;
+        if scope.style == Fixup::None {
+            charge(work, local.len(), control)?;
+            return Ok(local.to_owned());
+        }
+        let raw = scope.name.as_deref().map_err(|&error| error.to_owned())?;
+        let name = if scope.inherit {
+            self.compose(&path[..path.len() - 1], raw, work, control)?
+        } else {
+            raw.to_owned()
+        };
+        let length = local.len() + 1 + name.len();
+        if length > MAX_LIGHTING_ORIGIN_NAME_BYTES {
+            return Err(format!(
+                "Scoped instance name exceeds {MAX_LIGHTING_ORIGIN_NAME_BYTES} bytes"
+            ));
+        }
+        charge(work, length, control)?;
+        Ok(if scope.style == Fixup::Postfix {
+            format!("{local}-{name}")
+        } else {
+            format!("{name}-{local}")
+        })
+    }
 }
 
 #[derive(Default)]
@@ -222,7 +408,7 @@ impl LocalIndex {
     }
 }
 
-pub(super) struct Registry {
+struct Registry {
     roots: BTreeSet<String>,
     target_roots: Option<BTreeSet<String>>,
     generated: BTreeSet<String>,
@@ -240,7 +426,7 @@ impl Registry {
             {
                 continue;
             }
-            if let Some(name) = helper.properties.get("targetname") {
+            for name in helper.properties.get_all("targetname") {
                 charge(work, name.len(), control)?;
                 roots.insert(name.to_ascii_lowercase());
             }

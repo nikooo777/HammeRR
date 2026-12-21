@@ -68,7 +68,14 @@ impl ChildPage {
 
 fn child_label(row: &Value) -> SharedString {
     let mut parts = vec![row["id"].as_str().expect("source object ID")];
-    for field in ["classname", "targetname", "file", "model"] {
+    for field in ["classname", "targetname", "legacy_name", "file", "model"] {
+        if field == "legacy_name"
+            && row["targetname"]
+                .as_str()
+                .is_some_and(|name| !name.is_empty())
+        {
+            continue;
+        }
         if let Some(value) = row[field].as_str().filter(|value| !value.is_empty()) {
             parts.push(value);
         }

@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use super::*;
-use map_core::instance_order::{Content, Ordering, OriginCustody, Slot};
+use map_core::instance_order::{Content, NestedCounts, Ordering, OriginCustody, Slot};
 
 #[derive(Clone)]
 pub(super) struct ScopePlan {
     pub order: Option<Ordering>,
+    pub name_slots: Vec<(u32, Option<NestedCounts>)>,
     world: BTreeMap<u32, usize>,
     entities: BTreeMap<u32, usize>,
     targets: BTreeSet<u32>,
@@ -73,6 +74,7 @@ impl ScopePlan {
                     }
                     order.slots.push(Slot {
                         original_root: entity.id,
+                        nested_counts: NestedCounts::default(),
                         content: Content::LiveReference,
                     });
                 }
@@ -115,7 +117,32 @@ impl ScopePlan {
             .filter(|entity| matches!(entity.classname(), Some("info_lighting" | "info_target")))
             .map(|entity| entity.id)
             .collect();
+        let name_slots = if let Some(order) = &order {
+            order
+                .slots
+                .iter()
+                .filter_map(|slot| {
+                    let counts = match slot.content {
+                        Content::LiveReference
+                            if vmf.entities[entities[&slot.original_root]].hidden =>
+                        {
+                            return None;
+                        }
+                        Content::LiveReference => None,
+                        Content::Materialized { .. } => Some(slot.nested_counts),
+                    };
+                    Some((slot.original_root, counts))
+                })
+                .collect()
+        } else {
+            vmf.entities
+                .iter()
+                .filter(|entity| !entity.hidden && is_instance(entity))
+                .map(|entity| (entity.id, None))
+                .collect()
+        };
         let mut result = Self {
+            name_slots,
             order,
             world,
             entities,
@@ -161,12 +188,11 @@ impl ScopePlan {
                 }
             }
         } else {
-            result.live = vmf
-                .entities
+            result.live = result
+                .name_slots
                 .iter()
-                .filter(|entity| !entity.hidden && is_instance(entity))
                 .enumerate()
-                .map(|(index, entity)| (entity.id, index))
+                .map(|(index, &(id, _))| (id, index))
                 .collect();
         }
         Ok(result)
@@ -374,7 +400,7 @@ pub(super) fn materialized(
     root: &ScopePlan,
     vmf: &Vmf,
     provenance: &Provenance,
-    selected: &BTreeSet<u32>,
+    selected: &BTreeMap<u32, NestedCounts>,
     origin_custody: Vec<OriginCustody>,
     work: &mut usize,
     control: &Control,
@@ -385,8 +411,10 @@ pub(super) fn materialized(
         .ok_or("Collapse has no captured persistent ordering plan")?;
     for slot in &mut order.slots {
         control.checkpoint()?;
-        if matches!(slot.content, Content::LiveReference) && selected.contains(&slot.original_root)
+        if matches!(slot.content, Content::LiveReference)
+            && let Some(&counts) = selected.get(&slot.original_root)
         {
+            slot.nested_counts = counts;
             names::charge(
                 work,
                 vmf.world.solids.len().saturating_add(vmf.entities.len()),
@@ -514,6 +542,7 @@ impl ExtractionOrder {
             self.position,
             Slot {
                 original_root: helper,
+                nested_counts: NestedCounts::default(),
                 content: Content::LiveReference,
             },
         );

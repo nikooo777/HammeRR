@@ -83,7 +83,9 @@ and nested references. Scale applies to brushes and detail entities.
 For other objects, open the child separately.
 
 To change a nested reference's name scope, select it alone. Choose
-**Prefix names** or **Postfix names** and enter a **Fix Up Name**.
+**Prefix names** or **Postfix names**. Enter a **Fix Up Name** or leave it
+empty for [automatic names](instances.md#names-and-parameters).
+Clear a legacy `name` in the child before switching to automatic names.
 **No name fixup** keeps local names. Names that start with `@` stay global.
 
 The preview uses the same scope and placement rules as reference refresh.

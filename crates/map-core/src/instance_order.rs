@@ -8,6 +8,8 @@ use crate::metadata::InputBudget;
 use crate::{EditError, ObjectId, Transaction, retained_metadata};
 
 pub const MAX_SLOTS: usize = 256;
+pub const MAX_EXPANSION_DEPTH: usize = 4;
+pub type NestedCounts = [u32; MAX_EXPANSION_DEPTH - 1];
 pub const MAX_IDS: usize = 16_384;
 pub const MAX_SERIALIZED_BYTES: usize = 1024 * 1024;
 const PREFIX: &str = "_hammerr_instance_order";
@@ -33,6 +35,7 @@ pub struct OriginCustody {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slot {
     pub original_root: u32,
+    pub nested_counts: NestedCounts,
     pub content: Content,
 }
 
@@ -305,6 +308,15 @@ impl Ordering {
             if slot.original_root == 0 || !roots.insert(slot.original_root) {
                 return Err("Instance ordering has a zero or duplicate original root ID".into());
             }
+            let mut previous = 1u32;
+            for count in slot.nested_counts {
+                if count > 0 && matches!(slot.content, Content::LiveReference)
+                    || count > previous * MAX_SLOTS as u32
+                {
+                    return Err("Invalid nested reference counts in collapse order".into());
+                }
+                previous = count;
+            }
             let (world, entities): (&[u32], &[u32]) = match &slot.content {
                 Content::LiveReference => (std::slice::from_ref(&slot.original_root), &[]),
                 Content::Materialized { world, entities } => (world, entities),
@@ -482,6 +494,9 @@ impl Ordering {
                 world: held_world,
                 entities: held_entities,
             } => {
+                if held_world.is_empty() && held_entities.is_empty() {
+                    return true;
+                }
                 held_world
                     .retain(|id| !removed.contains(&ObjectId::Solid(*id)) && world.contains(id));
                 held_entities.retain(|id| {
@@ -548,6 +563,9 @@ impl Ordering {
                     content.push(Node::string("kind", "materialized"));
                     content.push(Node::string("world", id_list(world)));
                     content.push(Node::string("entities", id_list(entities)));
+                    if slot.nested_counts != NestedCounts::default() {
+                        content.push(Node::string("nested_counts", id_list(&slot.nested_counts)));
+                    }
                 }
             }
             fields.push(Node::block("slot", content));
@@ -667,14 +685,34 @@ pub(crate) fn read_structure(vmf: &Vmf) -> Result<Option<Ordering>, String> {
             [root, kind] if scalar(kind, "kind")? == "live" => Slot {
                 original_root: id(scalar(root, "original_root")?)?,
                 content: Content::LiveReference,
+                nested_counts: NestedCounts::default(),
             },
-            [root, kind, world, entities] if scalar(kind, "kind")? == "materialized" => Slot {
-                original_root: id(scalar(root, "original_root")?)?,
-                content: Content::Materialized {
-                    world: ids(scalar(world, "world")?, &mut remaining)?,
-                    entities: ids(scalar(entities, "entities")?, &mut remaining)?,
-                },
-            },
+            [root, kind, world, entities, extra @ ..]
+                if scalar(kind, "kind")? == "materialized" =>
+            {
+                Slot {
+                    original_root: id(scalar(root, "original_root")?)?,
+                    nested_counts: match extra {
+                        [] => NestedCounts::default(),
+                        [counts] => scalar(counts, "nested_counts")?
+                            .split(' ')
+                            .take(MAX_EXPANSION_DEPTH)
+                            .map(|value| {
+                                value
+                                    .parse::<u32>()
+                                    .map_err(|_| "Invalid nested instance count")
+                            })
+                            .collect::<Result<Vec<_>, _>>()?
+                            .try_into()
+                            .map_err(|_| "Wrong number of nested instance counts")?,
+                        _ => return Err("Unknown materialized instance field".into()),
+                    },
+                    content: Content::Materialized {
+                        world: ids(scalar(world, "world")?, &mut remaining)?,
+                        entities: ids(scalar(entities, "entities")?, &mut remaining)?,
+                    },
+                }
+            }
             _ => return Err("Instance ordering slot has incomplete or unknown fields".into()),
         };
         if matches!(&content.content, Content::LiveReference) {

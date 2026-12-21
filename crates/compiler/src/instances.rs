@@ -53,7 +53,7 @@ pub use ordering::{
 pub use props::{STATIC_PROP_FIELDS, static_prop_parameter};
 
 pub const MAX_INSTANCES: usize = map_core::instance_order::MAX_SLOTS;
-pub const MAX_EXPANSION_DEPTH: usize = 4;
+pub use map_core::instance_order::MAX_EXPANSION_DEPTH;
 pub const MAX_FILES: usize = 32;
 pub const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
@@ -593,7 +593,7 @@ pub fn helper_template_admission(entity: &Entity) -> Result<(), String> {
 
 fn admit_helper(entity: &Entity, template: bool) -> Result<(), String> {
     if !is_instance(entity) {
-        return Err("Only func_instance supports brush-only expansion; parameter helpers remain unsupported".into());
+        return Err("Choose a func_instance reference to expand".into());
     }
     if !entity.solids.is_empty()
         || entity
@@ -619,9 +619,7 @@ fn admit_helper(entity: &Entity, template: bool) -> Result<(), String> {
             lower.as_str(),
             "classname" | "origin" | "angles" | "file" | "fixup_style" | "targetname" | "name"
         ) {
-            return Err(format!(
-                "Instance property {key} is unsupported by brush-only expansion"
-            ));
+            return Err(format!("Unsupported instance property {key}"));
         }
     }
     if template {
@@ -1525,6 +1523,7 @@ fn prepare_purpose_roots<'a>(
     let mut expanded =
         consume_helpers(document, &helpers, declaration).map_err(|error| failure(first, error))?;
     check(expanded.validate_ids().map_err(|error| error.to_string()))?;
+    let selected = expansion.apply_names(vmf, &mut expanded, &order_plan)?;
     let mut expanded_sources = expansion.finish();
     ordering::apply(
         &mut expanded,
@@ -1536,10 +1535,6 @@ fn prepare_purpose_roots<'a>(
     )
     .map_err(|error| failure(first, error))?;
     if purpose.is_collapse() {
-        let selected = helpers
-            .iter()
-            .map(|entity| entity.id)
-            .collect::<BTreeSet<_>>();
         prepared.collapse_order = Some(
             ordering::materialized(
                 &order_plan,

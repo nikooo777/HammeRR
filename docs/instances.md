@@ -348,7 +348,7 @@ Every hop must declare its binding. Implicit ancestor search, same-helper slot l
 1. In the child, give each `info_lighting` or `info_target` a unique **Name**.
 2. Use that exact name on its prop or spotlight. Save the child.
 3. In the parent, select the reference. Enable **Advanced properties**.
-4. Set **Entity Name Fix Up**. For **Prefix** and **Postfix**, set **Fix Up Name**.
+4. Set **Entity Name Fix Up**. For a stable prefix or postfix, set **Fix Up Name**.
 
 | Setting | Result for name `lamp` and reference `west` |
 | --- | --- |
@@ -356,20 +356,29 @@ Every hop must declare its binding. Implicit ancestor search, same-helper slot l
 | **Postfix** | `lamp-west` |
 | **None** | `lamp` |
 
-Nested references get their names first. For example, an outer **Postfix**
+Leave **Fix Up Name** empty to use the legacy `name` value, if present.
+With both fields empty, the compiler uses `InstanceAuto1`, `InstanceAuto2`
+and so on. It counts visible placements, including named ones, one level
+at a time. A nested automatic name starts a new scope.
+
+Collapse reserves the old positions. If a nested name depends on an
+unselected branch, set **Fix Up Name** or collapse all visible references.
+Adding, removing or reordering references can change automatic names.
+
+Nested explicit names inherit the outer scope. For example, an outer **Postfix**
 `west` and inner **Prefix** `hall` give `hall-west-lamp`.
 A leading `@` keeps the local name unchanged. The target must still be in
 the same child. A second copy with the same final name stops the build.
 
 Use ASCII letters, digits and underscores. Separate local name parts with
 hyphens. Use one part for **Fix Up Name**. Final names must fit 127 bytes.
-Automatic names, scripts and general target lookup are unavailable.
+Scripts and general target lookup are unavailable.
 
 ## Aim a child spotlight
 
 1. Open the child and click **Entity…**. Create `info_target` and set **Name** to `aim`.
 2. Select an unnamed `light_spot`. Set **Entity to point at** to `aim` and retain valid **Pitch**, cone and light values.
-3. Save the child. In every containing reference, set **Fix Up Name** explicitly and **Entity Name Fix Up** to **Prefix**.
+3. Save the child. Set **Entity Name Fix Up** to **Prefix** on each reference.
 4. Refresh **Instance contents…**, then compile the parent.
 
 Each spotlight must reference one visible endpoint in its immediate child, with exact name spelling.

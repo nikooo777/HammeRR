@@ -114,6 +114,12 @@ pub type Targets<'a> = BTreeMap<&'a str, Vec<DVec3>>;
 pub fn scene_targets<'a>(entities: impl Iterator<Item = &'a Entity>) -> Targets<'a> {
     let mut targets = Targets::new();
     for entity in entities {
+        if entity.classname().is_some_and(|class| {
+            class.eq_ignore_ascii_case("info_lighting")
+                || class.eq_ignore_ascii_case("func_instance")
+        }) {
+            continue;
+        }
         if let (Some(name), Some(origin)) = (
             entity
                 .properties

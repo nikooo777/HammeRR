@@ -3153,7 +3153,10 @@ For [spotlight pitch](instance-authoring.md#bind-spotlight-pitch), use `spotligh
 Child spotlights can reference one visible local `info_target`.
 For spotlight targets and prop lighting origins, set `fixup_style` on
 `func_instance` to `0` (Prefix), `1` (Postfix) or `2` (None).
-Set `targetname` for Prefix and Postfix. A leading `@` keeps a local name.
+Prefix and Postfix use `targetname`, then legacy `name`, then `InstanceAutoN`.
+Automatic numbers count visible references one level at a time. A leading
+`@` keeps a local name. To clear a nested override, use `name: ""` with
+the prefix or postfix child edit. Clear any legacy name in the child first.
 See [nested name rules](instances.md#names-and-parameters).
 Reference refresh reports `spotlight_targets` and marker availability in `spotlight_target_preview`. Keep lamp and endpoint inside a lit compile region.
 Environment falloff and other unsupported scalar fields remain literal.

@@ -95,6 +95,8 @@ impl ChildChange {
             Self::Scale { factors, pivot } => {
                 format!("Scale by {} about {}", xyz(*factors), xyz(*pivot))
             }
+            Self::Prefix { name } if name.is_empty() => "Prefix names automatically".into(),
+            Self::Postfix { name } if name.is_empty() => "Postfix names automatically".into(),
             Self::Prefix { name } => format!("Prefix names with {name}"),
             Self::Postfix { name } => format!("Postfix names with {name}"),
             Self::NoFixup {} => "No name fixup".into(),
@@ -149,9 +151,23 @@ impl ChildChange {
                 _ => unreachable!(),
             };
             if let Some(name) = name {
-                instances::validate_fixup_name(name)
-                    .map_err(|error| map_core::EditError::Invalid(error.into()))?;
-                entity.properties.set("targetname", name);
+                if name.is_empty() {
+                    if entity
+                        .properties
+                        .get("name")
+                        .is_some_and(|value| !value.is_empty())
+                    {
+                        return Err(map_core::EditError::Invalid(
+                            "Clear the legacy name in the child before using automatic names"
+                                .into(),
+                        ));
+                    }
+                    entity.properties.remove("targetname");
+                } else {
+                    instances::validate_fixup_name(name)
+                        .map_err(|error| map_core::EditError::Invalid(error.into()))?;
+                    entity.properties.set("targetname", name);
+                }
             }
             entity.properties.set("fixup_style", style);
             instances::helper_template_admission(entity).map_err(map_core::EditError::Invalid)
@@ -237,6 +253,9 @@ impl Session {
                     let props = &doc.entity(n).unwrap().properties;
                     row["file"] = json!(props.get("file"));
                     row["fixup_style"] = json!(props.get("fixup_style"));
+                    if props.get("classname") == Some("func_instance") {
+                        row["legacy_name"] = json!(props.get("name"));
+                    }
                     row["model"] = json!(props.get("model"));
                 }
                 row

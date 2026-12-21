@@ -17,7 +17,6 @@ struct Child {
 
 struct EntitySpec {
     kind: entities::Kind,
-    name: Option<(&'static str, String)>,
     binding: Option<crate::lighting_origins::Binding>,
 }
 
@@ -51,8 +50,7 @@ pub(super) struct Expansion<'a> {
     current_occurrence: Option<Arc<OccurrencePath>>,
     static_prop_poses: StaticPropPoses,
     static_prop_bindings: StaticPropBindings,
-    name_scopes: Vec<names::Scope>,
-    name_registry: Option<names::Registry>,
+    name_plan: names::Plan,
     purpose: PreparationPurpose<'a>,
     materials: Option<crate::materials::Materials<'a>>,
     material_sources: Option<crate::asset_sources::BuildMaterialSources>,
@@ -87,8 +85,7 @@ impl<'a> Expansion<'a> {
             current_occurrence: None,
             static_prop_poses: BTreeMap::new(),
             static_prop_bindings: BTreeMap::new(),
-            name_scopes: Vec::new(),
-            name_registry: None,
+            name_plan: names::Plan::default(),
             purpose,
             materials: None,
             material_sources: None,
@@ -322,9 +319,6 @@ impl<'a> Expansion<'a> {
             )
             .map_err(|error| EditError::Invalid(format!("Instance {relative}: {error}")))?;
         let angles = vector(helper, "angles").map_err(EditError::Invalid)?;
-        let scope = names::Scope::capture(helper, &mut self.work, self.control)
-            .map_err(EditError::Invalid)?;
-        self.name_scopes.push(scope);
         transforms.push(edit::Transform {
             translation: vector(helper, "origin").map_err(EditError::Invalid)?,
             rotation: DVec3::new(angles.z, angles.x, angles.y),
@@ -346,6 +340,15 @@ impl<'a> Expansion<'a> {
                 )
                 .map_err(EditError::Invalid)?,
         );
+        self.name_plan
+            .capture(
+                helper,
+                self.current_occurrence.as_deref().unwrap(),
+                Arc::clone(&child.ordering),
+                &mut self.work,
+                self.control,
+            )
+            .map_err(EditError::Invalid)?;
         let result: Result<(), EditError> = (|| {
             let target_positions = child
                 .targets
@@ -374,43 +377,21 @@ impl<'a> Expansion<'a> {
                     && matches!(entity.classname(), Some("info_lighting" | "info_target"))
             }) {
                 let kind = entities::kind(entity).unwrap();
-                let result: Result<u32, EditError> = (|| {
-                    let name = names::compose(
-                        &self.name_scopes,
-                        entity.properties.get("targetname").unwrap(),
-                        &mut self.work,
-                        self.control,
-                    )
-                    .map_err(EditError::Invalid)?;
-                    if self.name_registry.is_none() {
-                        self.name_registry = Some(
-                            names::Registry::new(tx.vmf(), &mut self.work, self.control)
-                                .map_err(EditError::Invalid)?,
-                        );
-                    }
-                    let registry = self.name_registry.as_mut().unwrap();
-                    if matches!(kind, entities::Kind::SpotlightTarget) {
-                        registry.insert_target(&name, tx.vmf(), &mut self.work, self.control)
-                    } else {
-                        registry.insert(&name, &mut self.work, self.control)
-                    }
-                    .map_err(EditError::Invalid)?;
-                    self.entity(
+                let generated = self
+                    .entity(
                         tx,
                         entity,
                         EntitySpec {
                             kind,
-                            name: Some(("targetname", name)),
                             binding: None,
                         },
                         owner.id,
                         &relative,
                         transforms,
                     )
-                })();
-                let generated = result.map_err(|error| {
-                    EditError::Invalid(format!("Child {} {}: {error}", kind.label(), entity.id))
-                })?;
+                    .map_err(|error| {
+                        EditError::Invalid(format!("Child {} {}: {error}", kind.label(), entity.id))
+                    })?;
                 if self.purpose.is_collapse() {
                     tx.entity_mut(generated)?.editor = entity.editor.clone();
                 }
@@ -499,40 +480,26 @@ impl<'a> Expansion<'a> {
                     let result: Result<(), EditError> = (|| {
                         let mut spec = EntitySpec {
                             kind,
-                            name: None,
                             binding: None,
                         };
-                        let key = match kind {
-                            entities::Kind::Spot => Some("target"),
-                            entities::Kind::StaticProp => Some("lightingorigin"),
-                            _ => None,
-                        };
-                        if let Some(key) = key
-                            && let Some(reference) =
-                                entity.properties.get(key).filter(|value| !value.is_empty())
+                        if matches!(kind, entities::Kind::StaticProp)
+                            && let Some(reference) = entity
+                                .properties
+                                .get("lightingorigin")
+                                .filter(|value| !value.is_empty())
                         {
-                            let name = names::compose(
-                                &self.name_scopes,
-                                reference,
-                                &mut self.work,
-                                self.control,
-                            )
-                            .map_err(EditError::Invalid)?;
-                            spec.name = Some((key, name));
-                            if matches!(kind, entities::Kind::StaticProp) {
-                                use crate::lighting_origins::Binding;
-                                let binding = child
-                                    .names
-                                    .helpers
-                                    .get(reference)
-                                    .and_then(|id| local_helpers.get(id))
-                                    .copied()
-                                    .map_or(Binding::Missing, Binding::Helper);
-                                if self.purpose.is_collapse() {
-                                    binding.helper().map_err(EditError::Invalid)?;
-                                }
-                                spec.binding = Some(binding);
+                            use crate::lighting_origins::Binding;
+                            let binding = child
+                                .names
+                                .helpers
+                                .get(reference)
+                                .and_then(|id| local_helpers.get(id))
+                                .copied()
+                                .map_or(Binding::Missing, Binding::Helper);
+                            if self.purpose.is_collapse() {
+                                binding.helper().map_err(EditError::Invalid)?;
                             }
+                            spec.binding = Some(binding);
                         }
                         let effective = bindings
                             .resolve(
@@ -608,7 +575,6 @@ impl<'a> Expansion<'a> {
         self.current_occurrence = previous_occurrence;
         ancestors.pop();
         transforms.pop();
-        self.name_scopes.pop();
         result.map_err(|error| EditError::Invalid(format!("Instance {relative}: {error}")))
     }
 
@@ -1299,14 +1265,6 @@ impl<'a> Expansion<'a> {
             ));
         }
         self.work = work;
-        if let Some((key, name)) = &spec.name {
-            let work = name
-                .len()
-                .checked_add(key.len())
-                .and_then(|bytes| bytes.checked_mul(transforms.len() + 1))
-                .ok_or_else(|| EditError::Invalid("Instance name-work overflow".into()))?;
-            names::charge(&mut self.work, work, self.control).map_err(EditError::Invalid)?;
-        }
         let mut poses = Vec::new();
         if matches!(kind, entities::Kind::StaticProp) {
             poses.reserve(transforms.len() + 1);
@@ -1318,9 +1276,6 @@ impl<'a> Expansion<'a> {
         entity.id = tx.new_object_id()?;
         if !self.purpose.is_collapse() {
             entity.editor = None;
-        }
-        if let Some((key, name)) = spec.name {
-            entity.properties.set(key, name);
         }
         if matches!(kind, entities::Kind::LightingOrigin) {
             entity.properties.remove("angles");
@@ -1558,6 +1513,22 @@ impl<'a> Expansion<'a> {
             self.stats.world_brushes += 1;
         }
         Ok(id)
+    }
+
+    pub fn apply_names(
+        &mut self,
+        parent: &Vmf,
+        expanded: &mut Vmf,
+        order: &ordering::ScopePlan,
+    ) -> Result<BTreeMap<u32, map_core::instance_order::NestedCounts>, Diagnostic> {
+        std::mem::take(&mut self.name_plan).apply(
+            parent,
+            expanded,
+            &self.provenance,
+            order,
+            &mut self.work,
+            self.control,
+        )
     }
 
     pub fn finish(mut self) -> ExpandedSources {

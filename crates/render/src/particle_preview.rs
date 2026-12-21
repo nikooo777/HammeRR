@@ -13,7 +13,7 @@ use source_formats::vtf::{PARTICLE_SHEET_SAMPLE_COUNT, SheetFramePair};
 mod appearance;
 mod model_motion;
 mod simulation;
-pub(crate) use appearance::Appearance;
+pub(crate) use appearance::{Appearance, Blend};
 use appearance::{CardKind, CardTexture};
 pub use model_motion::{ModelMotion, ModelMotions};
 pub use simulation::MAX_NAMED_CONTROL_POINTS;
@@ -217,7 +217,7 @@ impl Asset {
             }
             _ => false,
         };
-        compatible && !appearance.refractive && appearance.blend == crate::icons::Blend::Alpha
+        compatible && !appearance.refractive && appearance.blend == Blend::Alpha
     }
 
     fn validate_control_points(&self, points: &[ControlPoint]) -> Result<(), String> {
@@ -999,7 +999,7 @@ impl Emitter {
                 card_tint,
             });
         }
-        if appearance.blend != crate::icons::Blend::Additive {
+        if appearance.blend != Blend::Additive {
             let distance = |quad: &Quad| eye.distance_squared(quad.center.into());
             quads.sort_by(|a, b| distance(b).total_cmp(&distance(a)));
         }

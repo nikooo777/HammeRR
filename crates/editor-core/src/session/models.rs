@@ -78,6 +78,7 @@ fn appearance_report(entity: &source_formats::vmf::Entity, view: render::ViewOpt
         "state": mode.map_or("unsupported", |(_, name, _)| name),
         "mode_label": mode.map(|(_, _, label)| label),
         "render_fx": appearance.as_ref().ok().map(|appearance| appearance.fx as u8),
+        "render_fx_label": appearance.as_ref().ok().and_then(|appearance| appearance.fx.label()),
         "fx_blend": blend,
         "fx_entity_index": sample.entity_index,
         "fx_index_source": if view.fx_entity_index == 0 { "vmf_id" } else { "override" },
@@ -92,7 +93,7 @@ fn appearance_report(entity: &source_formats::vmf::Entity, view: render::ViewOpt
             "renderfx": entity.properties.get("renderfx"),
         },
         "error": appearance.err(),
-        "limits": "Textured preview. Normal without FX ignores renderamt. Texture also uses texture alpha. Other modes keep the material blend. FX sample the view time, phase and fade updates. No game I/O, distance fade or per-triangle sorting. Static props require Normal without FX.",
+        "limits": "Textured preview. Normal without timed FX ignores renderamt. Texture also uses texture alpha. Other modes keep the material blend. Timed FX sample the view time, phase and fade updates. No game I/O, distance fade or per-triangle sorting. Static props require Normal without FX.",
     })
 }
 

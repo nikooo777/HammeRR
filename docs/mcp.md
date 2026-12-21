@@ -725,6 +725,10 @@ without changing geometry or history. See [Materials](textures.md#preview-animat
    the sampled blend, HDR scale and any suppression reason.
    For `env_sprite`, check `spawn` and the zero-based `blend_preview.frame_index`.
    Use `material_animation_time` to sample an interval from spawn.
+4. For `env_sprite` modes 3 and 9, use Perspective. The renderer checks
+   [glow visibility](sprite-guides.md#preview-a-glow) against scene depth.
+   `blend_preview.glow_proxy_radius` gives the network radius. A displayed
+   guide can be fully behind a wall.
 
 ### Preview water reflections and refraction
 

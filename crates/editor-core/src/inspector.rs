@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 use source_formats::fgd::{Class, Property, vector};
+use source_formats::render_color::{self, RenderFx};
 use source_formats::vmf::Entity;
 
 pub(crate) const WATER_CURRENT_DEFAULT: &str = "0 0 0";
@@ -545,21 +546,36 @@ fn field(
         preview_choices(
             &mut result,
             property,
-            source_formats::render_color::MODEL_MODES.map(|(id, _, label)| (id, label)),
+            render_color::MODEL_MODES.map(|(id, _, label)| (id, label)),
         );
     }
     if (dynamic_model || crate::sprite_resource::is_source(class)) && lower == "renderfx" {
+        let dynamic_prop = dynamic_model && render_color::is_dynamic_prop(entity);
         result.label = "Render FX".into();
-        result.description = "Use Material time and FX index for pulses, strobes and flicker. Use Fade updates for fades. Sprite FX control visibility.".into();
+        result.description = "Use Material time and FX index for pulses, strobes and flicker. Use Fade updates for fades.".into();
+        if dynamic_prop {
+            result.description.push_str(" In CS:S, FX 18–22 and 26 keep the model's usual opacity. FX 23 requests a runtime ragdoll.");
+        } else if !dynamic_model {
+            result
+                .description
+                .push_str(" Sprite FX control visibility.");
+        }
         preview_choices(
             &mut result,
             property,
-            source_formats::render_color::RenderFx::CHOICES.map(|(fx, label)| (fx as u8, label)),
+            RenderFx::choices(dynamic_prop).map(|(fx, label)| (fx as u8, label)),
         );
+        if dynamic_prop {
+            for choice in &mut result.choices {
+                if choice.value.parse::<u8>() == Ok(render_color::RAGDOLL_FX) {
+                    choice.label = "Ragdoll · runtime only".into();
+                }
+            }
+        }
     }
     if dynamic_model && lower == "renderamt" {
         result.label = "Opacity".into();
-        result.description = "0 hides the model. 255 keeps the material opacity. Normal ignores this value without Render FX. Selection and picking stay available.".into();
+        result.description = "0 hides the model. 255 keeps the material opacity. Normal ignores this value without timed FX. Selection and picking stay available.".into();
         result.advanced = false;
         if result.value.parse::<u8>().is_ok() {
             result.kind = "integer".into();

@@ -7,15 +7,37 @@ struct VertexOut {
     @location(2) @interpolate(flat) tint: vec4<f32>,
     @location(3) world_position: vec3<f32>,
 }
-@vertex fn vs_main(@location(0) center: vec3<f32>, @location(1) offset: vec2<f32>, @location(2) uv: vec2<f32>, @location(3) factor: f32, @location(4) color: vec4<f32>) -> VertexOut {
+struct ImageVertex {
+    @location(0) center: vec3<f32>,
+    @location(1) offset: vec2<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) factor: f32,
+    @location(4) color: vec4<f32>,
+}
+
+fn billboard(vertex: ImageVertex) -> VertexOut {
     var out: VertexOut;
-    let position = center + globals.right.xyz * offset.x + globals.up.xyz * offset.y;
+    let position = vertex.center + globals.right.xyz * vertex.offset.x + globals.up.xyz * vertex.offset.y;
     out.position = globals.view_proj * vec4<f32>(position, 1.0);
-    out.uv = uv;
-    out.factor = factor;
-    out.tint = vec4<f32>(pow(color.rgb, vec3<f32>(2.2)), color.a);
+    out.uv = vertex.uv;
+    out.factor = vertex.factor;
+    out.tint = vec4<f32>(pow(vertex.color.rgb, vec3<f32>(2.2)), vertex.color.a);
     out.world_position = position;
     return out;
+}
+
+@vertex fn vs_main(vertex: ImageVertex) -> VertexOut {
+    return billboard(vertex);
+}
+
+@vertex fn vs_glow(vertex: ImageVertex, @location(5) factors: vec4f, @location(6) counts: vec2u) -> VertexOut {
+    var v = vertex;
+    let fraction = f32(counts.y) / f32(max(counts.x, 1u));
+    let brightness = factors.x * select(fraction, 1.0, fraction >= 0.95);
+    v.offset *= select(0.0, factors.y, brightness > 0.0);
+    v.factor = factors.z;
+    v.color = vec4f(trunc(round(v.color.rgb * 255.0) * brightness) / 255.0, v.color.a);
+    return billboard(v);
 }
 
 fn sample_fogged_particle(in: VertexOut, fog_color: vec3<f32>) -> vec4<f32> {

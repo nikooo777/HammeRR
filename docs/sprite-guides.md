@@ -38,13 +38,31 @@ Without **Play Once**, a loop needs at least three frames. Its period in
 frames is the last frame number, counted from zero. At 4 fps, a 13-frame
 sprite reaches frame 12 at 3 seconds and frame 1 at 3.375 seconds.
 
+## Preview a glow
+
+1. Set **Sprite Name** to `sprites/glow01.spr` on an `env_sprite`.
+2. Choose **Perspective**. Enable **Sprite resources** and **Sprite appearance**.
+3. Set **Render Mode** to **Glow** or **World Space Glow**.
+4. Set **Size of Glow Proxy Geometry.** to control how much of the
+   scene the visibility check covers. Move behind a wall edge.
+5. Use **Render FX → Constant glow** to keep the world size and replace
+   the distance fade with **FX Amount (0 - 255)**.
+
+The preview uses the visible fraction of a small rectangle near the
+sprite. The radius defaults to 2 units and uses whole units from 1 to 64.
+**Glow** grows with distance to keep its screen size. **World Space Glow**
+keeps its world size. Both fade beyond 1200 units.
+
 ## Limits
 
 - Use a centered `Sprite` material with `vp_parallel` orientation and 1–64 LDR frames.
 - Modes 5 and 7 use the current whole frame. Both ignore vertex tint and opacity when visible.
 - Missing or unsupported resources show a diagnostic and retain the editable helper box.
 - The default guide shows the first frame as an unlit RGBA image. If an appearance is unavailable, the Inspector gives the reason and identifies the raw image.
-- The preview samples one interval from spawn. It omits server tick history, interpolation, glow visibility, fog and runtime inputs.
+- The preview samples one interval from spawn. It omits server tick history, interpolation, fog and runtime inputs.
+- Glow uses settled scene depth. It omits the visibility delay and player zoom.
+  Other views show the raw image. The GPU must support compute.
+  All glow rectangles together can cover up to 64 Mi pixels per view.
 - Each texture axis has a 512-pixel limit. Raw images need a positive **Scale**.
 - For `env_sprite` appearance, absent **Framerate** and **Scale** start at zero.
   Multiplayer scale goes from 0.25 to 64 in steps of 0.25.

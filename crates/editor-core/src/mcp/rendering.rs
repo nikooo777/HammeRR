@@ -348,7 +348,7 @@ impl EditorServer {
             sky3d_preview: sky3d_preview.clone(),
             normal_maps: normal_maps.clone(),
             lighting: lighting.clone(),
-            sprite_guides: sprite_guides.frame(view, display.active),
+            sprite_guides: sprite_guides.frame(view, camera.projection, display.active),
             png,
             issues: frame_issues,
         })

@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, HashSet};
 use map_core::entity_helpers::{Appearance, specialized_light};
 use map_core::query::{Hit, Ray};
 use map_core::{Document, ObjectId};
+use render::icons::Blend;
 use serde::Serialize;
+use source_formats::render_color::RenderFx;
 
 use super::{Session, models::Models, working_region::Evaluation};
 
@@ -260,6 +262,9 @@ impl Session {
                 }
                 Some("sprite_play_once_finished") => "hidden after Play Once finished",
                 Some(reason) => reason,
+                None if preview.applied && preview.glow_proxy_radius.is_some() => {
+                    "eligible to draw with settled glow visibility"
+                }
                 None if sprite.displayed => "displayed",
                 None => sprite.state,
             };
@@ -267,20 +272,33 @@ impl Session {
                 ". Sprite resource guide {state}, {}, box bounds retained",
                 sprite.resolved_vmt.as_deref().unwrap_or("unresolved VMT"),
             );
-            if let Some(blend) = preview.fx_blend {
-                let policy = if preview.additive() {
-                    "Additive uses material white and texture alpha. FX Color and vertex brightness are ignored"
-                } else {
-                    "Translucent uses FX Color and FX Amount"
+            if let (Some(blend), Some(appearance)) = (preview.fx_blend, preview.appearance) {
+                let policy = match appearance.blend {
+                    Blend::Alpha => "Translucent uses FX Color and FX Amount",
+                    Blend::Additive => {
+                        "Additive uses material white and texture alpha. FX Color and vertex brightness are ignored"
+                    }
+                    Blend::Glow { .. } if appearance.fx == RenderFx::ConstantGlow => {
+                        "Constant glow keeps world size and uses FX Amount in place of distance falloff"
+                    }
+                    Blend::Glow { world: true, .. } => {
+                        "World glow keeps world size and fades with distance"
+                    }
+                    Blend::Glow { world: false, .. } => {
+                        "Glow scales the base size by distance/200 and fades with distance"
+                    }
                 };
                 status += &format!(". {policy}. Render FX blend {blend} (zero hides the sprite)");
+                if matches!(appearance.blend, Blend::Glow { .. }) {
+                    status += ". Scene depth and screen edges can hide the glow";
+                }
                 if let Some(scale) = preview.effective_hdr_color_scale {
                     status += &format!(". HDR RGB × {scale} before scene exposure");
                 } else {
                     status += ". HDR color scale inactive";
                 }
             } else if sprite.displayed {
-                status += ". Raw unlit RGBA image";
+                status += ". Raw unlit RGBA image at frame zero";
             }
             if let Some(spawn) = sprite.spawn {
                 if let Some(scale) = sprite.scale_value {
@@ -323,6 +341,16 @@ impl Session {
                         input.raw.as_deref().unwrap_or("missing")
                     );
                 }
+                if let Some(proxy) = &preview.glowproxysize {
+                    if let Some(raw) = &proxy.raw {
+                        status += &format!(". GlowProxySize={raw}");
+                    } else {
+                        status += ". GlowProxySize uses the native default";
+                    }
+                    if let Some(radius) = preview.glow_proxy_radius {
+                        status += &format!(" (multiplayer radius {radius})");
+                    }
+                }
             }
             for input in [&sprite.model, &sprite.scale] {
                 if input.value_source == "fgd_default" {
@@ -334,7 +362,7 @@ impl Session {
                 }
             }
             if let Some(size) = sprite.world_size {
-                status += &format!(" ({} × {} Source units)", size[0], size[1]);
+                status += &format!(" (base size {} × {} Source units)", size[0], size[1]);
             }
             if let Some(image) = &sprite.image {
                 if image.frames > 1

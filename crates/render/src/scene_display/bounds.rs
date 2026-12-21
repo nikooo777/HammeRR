@@ -101,8 +101,11 @@ impl SourceRadianceBounds {
                 admit("Sprite HDRColorScale", [scale; 3], MAX_HDR_RADIANCE)?;
                 match frame.blend {
                     Blend::Alpha => sprite_max = sprite_max.max(scale),
-                    Blend::Additive if scale > 0.0 => sprite_reserve += scale + MAX_HALF_ROUNDING,
-                    Blend::Additive => {}
+                    Blend::Additive | Blend::Glow { .. } => {
+                        if scale > 0.0 {
+                            sprite_reserve += scale + MAX_HALF_ROUNDING;
+                        }
+                    }
                 }
             }
         }

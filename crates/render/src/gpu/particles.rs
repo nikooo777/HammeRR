@@ -2,8 +2,9 @@ use std::ops::Range;
 
 use source_formats::vtf::SheetFramePair;
 
-use crate::icons::Blend;
-use crate::particle_preview::{self, MAX_ENTITIES, MAX_QUADS, Quad, SampleError, SpriteFrames};
+use crate::particle_preview::{
+    self, Blend, MAX_ENTITIES, MAX_QUADS, Quad, SampleError, SpriteFrames,
+};
 use crate::scene::SceneIssue;
 
 use super::particle_card::{CardBlend, CardVertex};

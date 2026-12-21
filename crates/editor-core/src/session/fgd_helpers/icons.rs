@@ -19,9 +19,19 @@ pub(crate) struct SpriteGuides {
 }
 
 impl SpriteGuides {
-    pub(crate) fn frame(&self, view: render::ViewOptions, hdr: bool) -> serde_json::Value {
-        let guides = self.guides.iter()
-            .map(|(id, report)| serde_json::json!({"id":id, "guide":report.clone().frame(&view, hdr)}))
+    pub(crate) fn frame(
+        &self,
+        view: render::ViewOptions,
+        projection: render::Projection,
+        hdr: bool,
+    ) -> serde_json::Value {
+        let guides = self
+            .guides
+            .iter()
+            .map(|(id, report)| {
+                let guide = report.clone().frame(&view, projection, hdr);
+                serde_json::json!({"id": id, "guide": guide})
+            })
             .collect::<Vec<_>>();
         serde_json::json!({
             "requested": view.additive_sprite_guides,
@@ -230,11 +240,15 @@ impl Session {
         let document = self.render_document();
         let evaluation = self.working_evaluation(document);
         let view = self.view();
-        let hdr = view.scene_display.active(&self.camera(), view.surface);
+        let camera = self.camera();
+        let hdr = view.scene_display.active(&camera, view.surface);
         self.image_rows(document, &evaluation, Some(id), view, true)
             .remove(&id)
             .map_or((None, None), |row| {
-                (row.icon, row.sprite.map(|report| report.frame(&view, hdr)))
+                let sprite = row
+                    .sprite
+                    .map(|report| report.frame(&view, camera.projection, hdr));
+                (row.icon, sprite)
             })
     }
     pub(in crate::session) fn fgd_icon_instances(
@@ -291,8 +305,9 @@ impl Session {
     }
 
     pub fn sprite_guide_preview_state(&self, view: render::ViewOptions) -> serde_json::Value {
-        let hdr = view.scene_display.active(&self.camera(), view.surface);
-        self.sprite_guides(view).frame(view, hdr)
+        let camera = self.camera();
+        let hdr = view.scene_display.active(&camera, view.surface);
+        self.sprite_guides(view).frame(view, camera.projection, hdr)
     }
 
     pub(crate) fn sprite_guides(&self, view: render::ViewOptions) -> SpriteGuides {

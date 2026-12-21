@@ -110,6 +110,10 @@ pub enum Blend {
     #[default]
     Alpha,
     Additive,
+    Glow {
+        radius: u8,
+        world: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -173,7 +177,7 @@ impl SpriteAppearance {
     pub fn modulation(self) -> [u8; 4] {
         let [r, g, b] = self.color;
         match self.blend {
-            Blend::Alpha => [r, g, b, self.amount],
+            Blend::Alpha | Blend::Glow { .. } => [r, g, b, self.amount],
             Blend::Additive => [u8::MAX; 4],
         }
     }

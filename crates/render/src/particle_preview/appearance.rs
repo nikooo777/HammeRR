@@ -5,7 +5,6 @@ use source_formats::vtf::{
     FLAG_NOMIP, ImageFormat, ParticleAnimatedAtlas, ParticleSheet, ParticleStaticAtlas, Vtf,
 };
 
-use crate::icons::Blend;
 use crate::materials::{MaterialInfo, validate_static_color_texture};
 use crate::normal_maps::validate_static_texture;
 
@@ -95,6 +94,12 @@ impl SpriteCard {
     pub(crate) fn dual_sequence_zoom(&self) -> Option<f32> {
         (self.kind == CardKind::VistaSmoke).then_some(VISTA_SMOKE_ZOOM)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Blend {
+    Alpha,
+    Additive,
 }
 
 #[derive(Debug)]

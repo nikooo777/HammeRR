@@ -1,14 +1,17 @@
 use std::io;
 
-use crate::vmf::Entity;
+use crate::{entity_resources::ModelUse, vmf::Entity};
 
 pub const NORMAL: u8 = 0;
 pub const COLOR: u8 = 1;
 pub const TEXTURE: u8 = 2;
+pub const GLOW: u8 = 3;
 pub const SOLID: u8 = 4;
 pub const ADDITIVE: u8 = 5;
 pub const ADDITIVE_FRAME_BLEND: u8 = 7;
+pub const WORLD_GLOW: u8 = 9;
 pub const NONE: u8 = 10;
+pub const RAGDOLL_FX: u8 = 23;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FxSample {
@@ -35,7 +38,13 @@ pub enum RenderFx {
     FlickerSlow,
     FlickerFast,
     ConstantGlow,
+    GlowShell = 18,
+    ClampMinScale,
+    EnvRain,
+    EnvSnow,
+    Spotlight,
     PulseFastWider = 24,
+    FadeNear = 26,
 }
 
 impl RenderFx {
@@ -58,9 +67,36 @@ impl RenderFx {
         (Self::PulseFastWider, "Fast full pulse"),
     ];
 
+    const ORDINARY_PROP_FX: [(Self, &'static str); 6] = [
+        (Self::GlowShell, "Glow shell · no model effect"),
+        (Self::ClampMinScale, "Clamp scale · no model effect"),
+        (Self::EnvRain, "Rain · no model effect"),
+        (Self::EnvSnow, "Snow · no model effect"),
+        (Self::Spotlight, "Spotlight · no model effect"),
+        (Self::FadeNear, "Fade near · no model effect"),
+    ];
+
+    pub fn choices(dynamic_prop: bool) -> impl Iterator<Item = (Self, &'static str)> {
+        Self::CHOICES.into_iter().chain(
+            Self::ORDINARY_PROP_FX
+                .into_iter()
+                .filter(move |_| dynamic_prop),
+        )
+    }
+
+    pub fn label(self) -> Option<&'static str> {
+        Self::choices(true).find_map(|(fx, label)| (fx == self).then_some(label))
+    }
+
     pub fn parse(value: u8) -> Result<Self, String> {
-        Self::CHOICES
-            .into_iter()
+        Self::parse_for(value, false)
+    }
+
+    fn parse_for(value: u8, dynamic_prop: bool) -> Result<Self, String> {
+        if dynamic_prop && value == RAGDOLL_FX {
+            return Err("Render FX 23 requests a runtime ragdoll in CS:S. Model preview cannot simulate it.".into());
+        }
+        Self::choices(dynamic_prop)
             .find_map(|(fx, _)| (fx as u8 == value).then_some(fx))
             .ok_or_else(|| format!("Render FX {value} has no editor preview"))
     }
@@ -78,7 +114,14 @@ impl RenderFx {
         };
         let flicker = |first: f32, second| gate((sample.seconds * first).sin() + wave(second));
         match self {
-            Self::None | Self::ConstantGlow => amount,
+            Self::None
+            | Self::ConstantGlow
+            | Self::GlowShell
+            | Self::ClampMinScale
+            | Self::EnvRain
+            | Self::EnvSnow
+            | Self::Spotlight
+            | Self::FadeNear => amount,
             Self::PulseSlow => pulse(2.0, 16.0),
             Self::PulseFast => pulse(8.0, 16.0),
             Self::PulseSlowWide => pulse(2.0, 64.0),
@@ -121,7 +164,11 @@ pub struct ModelAppearance {
 
 impl ModelAppearance {
     pub fn plain(self) -> bool {
-        self.mode == NORMAL && matches!(self.fx, RenderFx::None | RenderFx::ConstantGlow)
+        self.mode == NORMAL
+            && (matches!(self.fx, RenderFx::None | RenderFx::ConstantGlow)
+                || RenderFx::ORDINARY_PROP_FX
+                    .iter()
+                    .any(|&(fx, _)| self.fx == fx))
     }
 
     pub fn blend(self, sample: FxSample) -> u8 {
@@ -152,15 +199,22 @@ impl ModelAppearance {
 }
 
 pub fn appearance(entity: &Entity) -> Result<ModelAppearance, String> {
-    let appearance = model_appearance(
+    let appearance = parse_model_appearance(
         entity.properties.unique("rendermode")?,
         entity.properties.unique("renderamt")?,
         entity.properties.unique("renderfx")?,
+        is_dynamic_prop(entity),
     )?;
     if is_static(entity) && (appearance.mode != NORMAL || appearance.fx != RenderFx::None) {
         return Err("Static-prop output does not support authored render modes or FX; use prop_dynamic for model opacity".into());
     }
     Ok(appearance)
+}
+
+pub fn is_dynamic_prop(entity: &Entity) -> bool {
+    entity
+        .classname()
+        .is_some_and(|class| ModelUse::prop(&class.to_ascii_lowercase()) == Some(ModelUse::Dynamic))
 }
 
 fn is_static(entity: &Entity) -> bool {
@@ -182,6 +236,15 @@ pub fn model_appearance(
     amount: Option<&str>,
     effects: Option<&str>,
 ) -> Result<ModelAppearance, String> {
+    parse_model_appearance(mode, amount, effects, false)
+}
+
+fn parse_model_appearance(
+    mode: Option<&str>,
+    amount: Option<&str>,
+    effects: Option<&str>,
+    dynamic_prop: bool,
+) -> Result<ModelAppearance, String> {
     let mode = mode
         .map_or(Ok(NORMAL), str::parse::<u8>)
         .map_err(|_| "Model render mode must be an integer from 0 to 255")?;
@@ -191,10 +254,11 @@ pub fn model_appearance(
     let amount = amount
         .map_or(Ok(u8::MAX), str::parse::<u8>)
         .map_err(|_| "Model opacity renderamt must be an integer from 0 to 255".to_owned())?;
-    let fx = RenderFx::parse(
+    let fx = RenderFx::parse_for(
         effects
             .map_or(Ok(0), str::parse::<u8>)
             .map_err(|_| "Model render FX must be an integer from 0 to 255")?,
+        dynamic_prop,
     )?;
     Ok(ModelAppearance { mode, amount, fx })
 }

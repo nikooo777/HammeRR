@@ -507,7 +507,7 @@ pub struct SetViewArgs {
     /// Particle preview time in seconds, from 0 through 20.
     pub particle_time: Option<f64>,
 
-    /// Preview authored Sprite guides in modes 1, 2, 4, 5, 7 and 10. Requires sprite_resources.
+    /// Preview authored Sprite modes 1–5, 7, 9 and 10. Requires sprite_resources. Glow needs env_sprite and Perspective.
     pub additive_sprite_guides: Option<bool>,
     /// Opt-in flat-brush and world/func_detail terrain normals under fixed editor light or Detail authored-light preview. Defaults off.
     pub normal_maps: Option<bool>,

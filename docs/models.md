@@ -101,6 +101,9 @@ hides the textured mesh. You can still select it.
 **Model details…** shows the sampled blend. The VMF does not store the
 game index or the number of updates. These controls do not edit the map.
 
+On CS:S dynamic props, FX 18–22 and 26 keep the usual model blend.
+FX 23 requests a runtime ragdoll. The editor cannot preview that change.
+
 ## Inspect attachments
 
 1. Open **Model details…**.

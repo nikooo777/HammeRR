@@ -1,6 +1,6 @@
 use map_core::entity_helpers::{HelperValue, MAX_HELPER_EXTENT};
 use render::{
-    ViewOptions,
+    Projection, ViewOptions,
     icons::{Blend, Instance, SpriteAppearance, SpritePlayback},
     scene_display::MAX_HDR_RADIANCE,
 };
@@ -16,7 +16,13 @@ use crate::sprite_resource::{self, MAX_REFERENCE_BYTES, preview};
 
 use super::{super::Session, classification::Facts};
 
-pub(super) const LIMITS: &str = "One sprite() on a generic point class with model(sprite). Explicit .vmt or sprites/<basename>.spr only, no dotted filename stems. Centered vp_parallel Sprite and 1–64 LDR frames. Shared limits of 64 successes/failures, 32 MiB encoded data, 64 KiB VMT, 4 MiB VTF, 512 pixels per axis and 256 admitted images in entity-ID order. Raw guides use unlit RGBA frame zero and positive finite Scale, with relative corners within ±65536. With authored guides enabled, set Render Mode explicitly. Modes 1, 2 and 4 multiply sampled RGBA by FX Color (editor gamma 2.2) and FX Amount once. Modes 5 and 7 use material white and sampled alpha, ignoring vertex RGBA. Render FX gates visibility. Mode 10 hides the image. Only env_sprite samples spawn state and animation. Missing Scale and Framerate start at zero. Server scale clamps to 0–64 and multiplayer snapshots use 0.25–64 in quarter steps. Named sprites require Start on. Play Once hides after the last frame. Material time samples one elapsed update from frame zero at 0–60 fps, with 20-bit frame delivery. Ordinary loops require at least three frames and wrap past the final frame index using that index as the period. No tick history, interpolation, I/O or orientation variants. Unsupported appearance retains a diagnosed raw image when sizing permits. HDRColorScale applies to RGB only in active HDR before exposure and tone mapping. Raw images stay in display space. Center-depth order within each pass, no depth writes, fog or glow visibility. Sprite resources is independent of Entity images. FGD bounds, picking and selection stay unchanged.";
+pub(super) const LIMITS: &str = concat!(
+    "One sprite() on a generic point class with model(sprite). Explicit .vmt or sprites/<basename>.spr only, no dotted filename stems. Centered vp_parallel Sprite and 1–64 LDR frames. Shared limits of 64 successes/failures, 32 MiB encoded data, 64 KiB VMT, 4 MiB VTF, 512 pixels per axis and 256 admitted images in entity-ID order. ",
+    "Raw guides use unlit RGBA frame zero and positive finite Scale, with relative corners within ±65536. With authored guides enabled, set Render Mode explicitly. Modes 1, 2 and 4 multiply sampled RGBA by FX Color (editor gamma 2.2) and FX Amount once. Modes 5 and 7 use material white and sampled alpha, ignoring vertex RGBA. Render FX gates visibility. Mode 10 hides the image. ",
+    "Modes 3 and 9 require env_sprite and Perspective. Displayed means eligible to draw. Settled visibility uses the proxy's coverage against preview depth and screen edges, without query latency, temporal fades or player zoom. Missing GlowProxySize defaults to 2. Multiplayer delivery clamps and rounds to whole units from 1 to 64. Modulation RGBA and world size precede glow adjustments. RGB uses FX blend, visibility and distance falloff. Mode 3 scales size by distance/200. Mode 9 keeps world size. Constant glow uses FX Amount in place of falloff and keeps world size in both modes. ",
+    "Only env_sprite samples spawn state and animation. Missing Scale and Framerate start at zero. Server scale clamps to 0–64 and multiplayer snapshots use 0.25–64 in quarter steps. Named sprites require Start on. Play Once hides after the last frame. Material time samples one elapsed update from frame zero at 0–60 fps, with 20-bit frame delivery. Ordinary loops require at least three frames and wrap past the final frame index using that index as the period. No tick history, interpolation, I/O or orientation variants. ",
+    "Unsupported appearance retains a diagnosed raw image when sizing permits. HDRColorScale applies to RGB only in active HDR before exposure and tone mapping. Raw images stay in display space. Center-depth order within each pass, no depth writes or fog. Sprite resources is independent of Entity images. FGD bounds, picking and selection stay unchanged."
+);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Input {
@@ -39,6 +45,8 @@ pub struct BlendPreview {
     pub renderamt: Input,
     pub renderfx: Input,
     pub hdrcolorscale: Input,
+    pub glowproxysize: Option<Input>,
+    pub glow_proxy_radius: Option<u8>,
     pub evaluated_guide_mode: Option<u8>,
     pub frame_index: Option<u16>,
     pub material_animation_time: Option<f32>,
@@ -50,7 +58,7 @@ pub struct BlendPreview {
     pub color_policy: &'static str,
     pub depth_policy: &'static str,
     #[serde(skip)]
-    appearance: Option<SpriteAppearance>,
+    pub(super) appearance: Option<SpriteAppearance>,
 }
 
 fn byte(input: &Input) -> Result<u8, String> {
@@ -79,12 +87,13 @@ fn byte(input: &Input) -> Result<u8, String> {
         })
 }
 
-impl BlendPreview {
-    pub(super) fn additive(&self) -> bool {
-        self.appearance
-            .is_some_and(|appearance| appearance.blend == Blend::Additive)
-    }
+fn env_sprite(entity: &Entity) -> bool {
+    entity
+        .classname()
+        .is_some_and(|name| name.eq_ignore_ascii_case("env_sprite"))
+}
 
+impl BlendPreview {
     fn resolve(class: &Class, entity: &Entity, requested: bool) -> Self {
         let mut report = Self {
             requested,
@@ -96,6 +105,8 @@ impl BlendPreview {
             renderamt: Input::resolve(class, entity, "renderamt"),
             renderfx: Input::resolve(class, entity, "renderfx"),
             hdrcolorscale: Input::resolve(class, entity, "HDRColorScale"),
+            glowproxysize: None,
+            glow_proxy_radius: None,
             evaluated_guide_mode: None,
             frame_index: None,
             material_animation_time: None,
@@ -111,13 +122,13 @@ impl BlendPreview {
         if !requested {
             return report;
         }
-        let result = report.admit(entity.id);
+        let result = report.admit(class, entity);
         report.appearance_supported = result.is_ok();
         report.error = result.err();
         report
     }
 
-    fn admit(&mut self, entity: u32) -> Result<(), String> {
+    fn admit(&mut self, class: &Class, entity: &Entity) -> Result<(), String> {
         let mode = byte(&self.rendermode)?;
         if self.rendermode.value_source != "authored" {
             return Err("Set Render Mode explicitly to preview the sprite appearance".into());
@@ -126,6 +137,18 @@ impl BlendPreview {
         let blend = match mode {
             render_color::COLOR | render_color::TEXTURE | render_color::SOLID => Blend::Alpha,
             render_color::ADDITIVE | render_color::ADDITIVE_FRAME_BLEND => Blend::Additive,
+            render_color::GLOW | render_color::WORLD_GLOW => {
+                if !env_sprite(entity) {
+                    return Err("Glow preview requires env_sprite".into());
+                }
+                let input = Input::lookup(class, entity, "GlowProxySize", false);
+                let radius = self.glowproxysize.insert(input).proxy_radius()?;
+                self.glow_proxy_radius = Some(radius);
+                Blend::Glow {
+                    radius,
+                    world: mode == render_color::WORLD_GLOW,
+                }
+            }
             render_color::NONE => return Ok(()),
             _ => {
                 return Err(format!(
@@ -159,7 +182,7 @@ impl BlendPreview {
             }
         };
         self.appearance = Some(SpriteAppearance {
-            entity,
+            entity: entity.id,
             blend,
             color,
             amount: byte(&self.renderamt)?,
@@ -231,6 +254,18 @@ impl Input {
             .filter(|&value| (value as f32).is_finite() && (value == 0.0 || value as f32 != 0.0))
             .map(Some)
             .ok_or_else(|| format!("{} must be finite in native precision", self.property))
+    }
+
+    fn proxy_radius(&mut self) -> Result<u8, String> {
+        let value = self
+            .scalar()
+            .inspect_err(|error| self.error = Some(error.clone()))?;
+        let Some(value) = value else {
+            self.value_source = "native_default";
+            return Ok(2);
+        };
+        let code = ((value as f32).clamp(1.0, 64.0) - 1.0).round_ties_even();
+        Ok(code as u8 + 1)
     }
 }
 
@@ -322,7 +357,7 @@ pub struct Report {
 }
 
 impl Report {
-    pub(super) fn frame(mut self, view: &ViewOptions, hdr: bool) -> Self {
+    pub(super) fn frame(mut self, view: &ViewOptions, projection: Projection, hdr: bool) -> Self {
         if !self.displayed {
             return self;
         }
@@ -331,6 +366,11 @@ impl Report {
         let Some(sprite) = preview.appearance else {
             return self;
         };
+        if matches!(sprite.blend, Blend::Glow { .. }) && projection != Projection::Perspective {
+            preview.appearance_supported = false;
+            preview.error = Some("Glow preview requires Perspective".into());
+            return self;
+        }
         let Some(frame) = sprite.frame(view, hdr) else {
             preview.appearance_supported = false;
             preview.error.clone_from(&preview.hdrcolorscale.error);
@@ -342,11 +382,15 @@ impl Report {
         preview.fx_blend = Some(frame.fx_blend);
         preview.modulation_rgba = Some(frame.modulation);
         preview.effective_hdr_color_scale = frame.hdr_color_scale;
+        let suppression = frame.suppression_reason();
         self.runtime_fields_evaluated = true;
         self.unevaluated_runtime_fields.retain(|key| match *key {
             "renderamt" | "renderfx" => false,
             "rendercolor" => frame.blend == Blend::Additive,
             "HDRColorScale" => !hdr,
+            "glow_visibility" => {
+                suppression.is_some() || !matches!(frame.blend, Blend::Glow { .. })
+            }
             "animation" => sprite.playback.is_none(),
             _ => true,
         });
@@ -363,13 +407,33 @@ impl Report {
                 preview.color_policy = "material_white_ignores_vertex_rgba";
                 self.rendering_policy = "authored_additive_rgb_src_alpha_one_editor_image_no_fog";
             }
+            Blend::Glow { world, .. } => {
+                preview.effective_policy = if world {
+                    "authored_world_glow"
+                } else {
+                    "authored_glow"
+                };
+                preview.alpha_policy = "texture_alpha_times_fx_amount";
+                preview.color_policy = if sprite.fx == RenderFx::ConstantGlow {
+                    "fx_color_times_fx_blend_times_fx_amount_times_settled_visibility"
+                } else {
+                    if !world {
+                        self.size_policy = "base_multiplayer_size_before_distance_over_200";
+                    }
+                    "fx_color_times_fx_blend_times_distance_falloff_times_settled_visibility"
+                };
+                preview.depth_policy =
+                    "settled_proxy_tests_scene_depth_sprite_no_depth_test_or_writes";
+                self.rendering_policy = "authored_glow_rgb_src_alpha_one_no_fog";
+            }
         }
-        if let Some(reason) = frame.suppression_reason() {
+        if let Some(reason) = suppression {
             self.state = "suppressed";
             self.displayed = false;
             self.suppression_reason = Some(reason);
         }
         if let Some(image) = &mut self.image {
+            image.size_policy = self.size_policy;
             image.rendering_policy = self.rendering_policy;
             image.displayed = self.displayed;
             image.suppression_reason = self.suppression_reason;
@@ -418,11 +482,7 @@ fn resolve_spawn_and_scale(
     class: &Class,
     entity: &Entity,
 ) -> Result<f32, String> {
-    if report.blend_preview.appearance.is_some()
-        && entity
-            .classname()
-            .is_some_and(|name| name.eq_ignore_ascii_case("env_sprite"))
-    {
+    if report.blend_preview.appearance.is_some() && env_sprite(entity) {
         let scale = Input::lookup(class, entity, "scale", false);
         match Spawn::resolve(class, entity, &scale) {
             Ok(spawn) => {

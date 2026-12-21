@@ -12,7 +12,9 @@ pub mod handles;
 pub mod icons;
 pub mod lighting;
 pub mod materials;
-pub use materials::animation::checked_time as checked_material_animation_time;
+pub use materials::animation::{
+    MAX_TIME_SECONDS as MAX_MATERIAL_TIME_SECONDS, checked_time as checked_material_animation_time,
+};
 pub mod models;
 pub mod normal_maps;
 pub mod particle_preview;

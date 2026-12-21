@@ -12,7 +12,7 @@ use source_formats::{
     vtf::Vtf,
 };
 
-use crate::materials::MaterialInfo;
+use crate::materials::{MaterialInfo, animation};
 
 pub const MAX_ASSETS: usize = 64;
 pub const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024;
@@ -20,7 +20,7 @@ pub const MAX_INSTANCES: usize = 256;
 pub const MAX_AXIS: u32 = 512;
 pub const MAX_MATERIAL_BYTES: usize = 64 * 1024;
 pub const MAX_TEXTURE_BYTES: usize = 4 * 1024 * 1024;
-pub const LIMITS: &str = "Literal one-argument iconsprite only; direct Sprite material with vp_parallel and centered spriteorigin. Static single-frame, single-face, depth-one LDR VTF, at most 512 pixels per axis. Material 64 KiB, texture 4 MiB, 64 cached success/failure entries and 32 MiB encoded bytes per material generation, 256 visible icons. Independent editor image: 32 Source-unit long axis with texture aspect ratio, live camera right/up, unlit RGBA alpha, no fog. Native Sprite render modes and animation are not evaluated. Sprite resource guides report their separate positive-scale policy and share these asset/image budgets; models, specialized lights and ropes remain independent. Original box bounds, picking and framing remain unchanged. Reload material assets clears cached admission and failures.";
+pub const LIMITS: &str = "Literal one-argument iconsprite only; direct Sprite material with vp_parallel and centered spriteorigin. Static display of frame zero. Single-face, depth-one LDR VTF, at most 512 pixels per axis. Material 64 KiB, texture 4 MiB, 64 cached success/failure entries and 32 MiB encoded bytes per material generation, 256 visible icons. Independent editor image: 32 Source-unit long axis with texture aspect ratio, live camera right/up, unlit RGBA alpha, no fog. Native Sprite render modes and animation are not evaluated. Sprite resource guides report their separate positive-scale policy and share these asset/image budgets; models, specialized lights and ropes remain independent. Original box bounds, picking and framing remain unchanged. Reload material assets clears cached admission and failures.";
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize)]
@@ -69,6 +69,7 @@ pub struct Report {
     pub texture_source: Option<Source>,
     pub width: u32,
     pub height: u32,
+    pub frames: u16,
     pub world_size: [f32; 2],
     pub orientation_policy: &'static str,
     pub rendering_policy: &'static str,
@@ -87,6 +88,7 @@ impl Report {
             texture_source: None,
             width: 0,
             height: 0,
+            frames: 0,
             world_size: [0.0; 2],
             orientation_policy: "live_camera_right_up",
             rendering_policy: "unlit_rgba_editor_image",
@@ -118,10 +120,45 @@ pub struct SpriteAppearance {
     pub amount: u8,
     pub fx: RenderFx,
     pub hdr_color_scale: Option<f32>,
+    pub playback: Option<SpritePlayback>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SpritePlayback {
+    pub frames: u16,
+    pub framerate: f32,
+    pub play_once: bool,
+}
+
+fn snapshot(value: f32, low: f32, high: f32, bits: u32) -> f32 {
+    let max_code = ((1_u32 << bits) - 1) as f32;
+    let range = high - low;
+    let code = ((value.clamp(low, high) - low) * (max_code / range)).round_ties_even();
+    low + range * (code / max_code)
+}
+
+impl SpritePlayback {
+    fn sample(self, seconds: f32) -> (u16, bool) {
+        let last = self.frames - 1;
+        if !self.play_once && last <= 1 {
+            return (0, false);
+        }
+        let mut frame = self.framerate * seconds;
+        if frame > f32::from(last) {
+            if self.play_once {
+                return (last, true);
+            }
+            frame %= f32::from(last);
+        }
+        let received = snapshot(frame, 0.0, 256.0 - 1.0 / 4096.0, 20);
+        (received as u16, false)
+    }
 }
 
 #[derive(Clone, Copy)]
 pub struct SpriteFrame {
+    pub index: u16,
+    pub finished: bool,
     pub blend: Blend,
     pub modulation: [u8; 4],
     pub fx_blend: u8,
@@ -129,6 +166,10 @@ pub struct SpriteFrame {
 }
 
 impl SpriteAppearance {
+    pub fn received_scale(scale: f32) -> f32 {
+        snapshot(scale, 0.25, 64.0, 8)
+    }
+
     pub fn modulation(self) -> [u8; 4] {
         let [r, g, b] = self.color;
         match self.blend {
@@ -143,7 +184,12 @@ impl SpriteAppearance {
         } else {
             None
         };
+        let (index, finished) = self.playback.map_or((0, false), |playback| {
+            playback.sample(view.material_animation_time)
+        });
         Some(SpriteFrame {
+            index,
+            finished,
             blend: self.blend,
             modulation: self.modulation(),
             fx_blend: self.fx.blend(self.amount, view.fx_sample(self.entity)),
@@ -154,7 +200,9 @@ impl SpriteAppearance {
 
 impl SpriteFrame {
     pub fn suppression_reason(self) -> Option<&'static str> {
-        if self.fx_blend == 0 {
+        if self.finished {
+            Some("sprite_play_once_finished")
+        } else if self.fx_blend == 0 {
             Some("zero_fx_blend")
         } else if self.modulation[3] == 0 {
             Some("zero_vertex_alpha")
@@ -175,13 +223,13 @@ pub struct Instance {
 struct Cache {
     entries: HashMap<String, Arc<Asset>>,
     bytes: usize,
+    animation_bytes: usize,
 }
 #[derive(Debug, Default)]
 pub struct Library(RefCell<Cache>);
 impl Library {
     pub fn clear(&mut self) {
-        self.0.get_mut().entries.clear();
-        self.0.get_mut().bytes = 0;
+        *self.0.get_mut() = Cache::default();
     }
     pub fn cached_report(&self, name: &str) -> Option<Report> {
         if name.len() > 256 {
@@ -254,10 +302,10 @@ impl Library {
             });
         }
         let mut report = Report::failure(name, "unavailable", "Icon asset unavailable");
-        let result =
-            path.and_then(|path| load(fs, &path, &mut report, MAX_CACHE_BYTES - cache.bytes));
+        let result = path.and_then(|path| load(fs, &path, &mut report, &cache));
         let (material, bytes) = match result {
-            Ok((material, bytes)) => {
+            Ok((material, bytes, animation_bytes)) => {
+                cache.animation_bytes += animation_bytes;
                 report.status = "ready";
                 report.error = None;
                 (Some(material), bytes)
@@ -299,8 +347,9 @@ fn load(
     fs: &GameFs,
     name: &str,
     report: &mut Report,
-    budget: usize,
-) -> Result<(MaterialInfo, usize), String> {
+    cache: &Cache,
+) -> Result<(MaterialInfo, usize, usize), String> {
+    let budget = MAX_CACHE_BYTES - cache.bytes;
     let path = name;
     report.material = path.into();
     let mounted = fs
@@ -393,7 +442,7 @@ fn load(
         || vtf.height == 0
         || vtf.width > MAX_AXIS
         || vtf.height > MAX_AXIS
-        || vtf.frames != 1
+        || vtf.frames > animation::MAX_FRAMES
         || vtf.faces != 1
         || vtf.depth != 1
         || matches!(
@@ -405,12 +454,31 @@ fn load(
                 | source_formats::vtf::ImageFormat::Uvlx8888
         )
     {
-        return Err("Icon requires single-frame single-face depth-one LDR VTF, axes 1–512".into());
+        return Err(format!(
+            "Editor images need a single-face, depth-one LDR VTF with 1–{} frames and axes 1–{MAX_AXIS}",
+            animation::MAX_FRAMES
+        ));
     }
-    for mip in 0..vtf.mip_count {
-        vtf.decode_rgba8(mip, 0, 0)
-            .map_err(|error| format!("Icon VTF mip {mip}: {error}"))?;
+    let animation_bytes = if vtf.frames > 1 {
+        let size = animation::frame_payload_bytes(&vtf, usize::from(vtf.frames));
+        if size > animation::MAX_ASSET_BYTES
+            || size > animation::MAX_CACHE_BYTES - cache.animation_bytes
+        {
+            return Err(format!(
+                "{texture_path}: animated sprite exceeds the 16 MiB asset or 64 MiB cache upload limit"
+            ));
+        }
+        size
+    } else {
+        0
+    };
+    for frame in 0..vtf.frames {
+        for mip in 0..vtf.mip_count {
+            vtf.decode_rgba8(mip, frame, 0)
+                .map_err(|error| format!("{texture_path} frame {frame} mip {mip}: {error}"))?;
+        }
     }
+    report.frames = vtf.frames;
     report.width = vtf.width;
     report.height = vtf.height;
     let axis = vtf.width.max(vtf.height) as f32;
@@ -423,5 +491,5 @@ fn load(
     material.height = vtf.height;
     material.base = Some(vtf);
     material.translucent = true;
-    Ok((material, bytes))
+    Ok((material, bytes, animation_bytes))
 }

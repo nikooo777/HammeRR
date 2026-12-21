@@ -3,8 +3,9 @@ use std::io;
 use glam::{DQuat, Vec4};
 
 use super::{
-    Animation, DELTA, LocalPose, MDL_HEADER_BYTES, RAW_POSITION, RAW_ROTATION, RAW_ROTATION_64,
-    Reader, Table, animation_info, bones, invalid, packed_pose, track_ranges,
+    Animation, DELTA, LOOPING, LocalPose, MDL_HEADER_BYTES, RAW_POSITION, RAW_ROTATION,
+    RAW_ROTATION_64, Reader, Table, animation_info, bones, invalid, packed_pose, track_ranges,
+    validate_events,
 };
 
 const TRACK_DELTA: u8 = 0x10;
@@ -23,6 +24,7 @@ pub(super) fn parameters(reader: &Reader<'_>) -> io::Result<Table> {
 
 pub(super) struct PoseGrid {
     pub(super) samples: Vec<Animation>,
+    pub(super) primary: usize,
     pub(super) weights: Vec<f32>,
     width: usize,
     x: Axis,
@@ -54,14 +56,25 @@ impl PoseGrid {
         let mut samples = Vec::with_capacity(grid.len);
         for index in 0..grid.len {
             let clip = usize::from(reader.short(grid.at(index)?)?);
-            let animation = animation_info(reader, animations.at(clip)?, flags)?;
-            if (delta || grid.len > 1) && animation.frames != 1 {
-                return Err(invalid(
-                    "Autoplay and pose blends require single-frame samples",
-                ));
+            let animation = animation_info(reader, animations.at(clip)?, flags, grid.len)?;
+            if delta && animation.frames != 1 {
+                return Err(invalid("Autoplay requires single-frame samples"));
             }
             samples.push(animation);
         }
+        let timed_grid = grid.len > 1 && samples.iter().any(|sample| sample.frames > 1);
+        let primary = if timed_grid {
+            if flags != LOOPING || samples.iter().any(|sample| sample.frames == 1) {
+                return Err(invalid(
+                    "Timed pose grids require looping multi-frame samples",
+                ));
+            }
+            // Duration uses unsnapped weights, even when the pose snaps to a corner.
+            y.exact_index()? * width + x.exact_index()?
+        } else {
+            0
+        };
+        validate_events(reader, sequence, timed_grid)?;
         let start = reader.relative(sequence, 156)?;
         let mut weights = Vec::with_capacity(bones.len);
         for index in 0..bones.len {
@@ -77,10 +90,11 @@ impl PoseGrid {
         }
         Ok(Self {
             samples,
+            primary,
             weights,
             width,
-            x,
-            y,
+            x: x.snapped(),
+            y: y.snapped(),
             delta,
         })
     }
@@ -91,7 +105,7 @@ impl PoseGrid {
         bones: &Table,
         defaults: &[LocalPose],
     ) -> io::Result<Vec<LocalPose>> {
-        let sample = |index: usize| self.sample(reader, self.samples[index].start, defaults);
+        let sample = |index: usize| self.sample(reader, &self.samples[index], defaults);
         let blend = |pose: &mut [LocalPose], index, weight: f32| -> io::Result<()> {
             let next = sample(index)?;
             for (index, (a, b)) in pose.iter_mut().zip(next).enumerate() {
@@ -142,15 +156,15 @@ impl PoseGrid {
     fn sample(
         &self,
         reader: &Reader<'_>,
-        start: usize,
+        animation: &Animation,
         defaults: &[LocalPose],
     ) -> io::Result<Vec<LocalPose>> {
         let mut pose = defaults.to_vec();
-        if reader.bytes(start, 4)? == [255, 0, 0, 0] {
+        if reader.bytes(animation.stream.start, 4)? == [255, 0, 0, 0] {
             return Ok(pose);
         }
         let required = if self.delta { TRACK_DELTA } else { 0 };
-        let tracks = track_ranges(reader, start, pose.len())?;
+        let tracks = track_ranges(reader, animation, pose.len())?;
         for (index, track) in tracks.into_iter().enumerate() {
             let Some(track) = track else { continue };
             if self.weights[index] == 0.0 {
@@ -188,6 +202,28 @@ fn blend_bone(a: &mut LocalPose, b: LocalPose, weight: f32, flags: i32) -> io::R
 struct Axis {
     index: usize,
     fraction: f32,
+}
+
+impl Axis {
+    fn exact_index(&self) -> io::Result<usize> {
+        match self.fraction {
+            0.0 => Ok(self.index),
+            1.0 => Ok(self.index + 1),
+            _ => Err(invalid(
+                "Timed pose grids require an exact corner at the starting pose",
+            )),
+        }
+    }
+
+    fn snapped(mut self) -> Self {
+        if f64::from(self.fraction) > 0.999 {
+            self.index += 1;
+            self.fraction = 0.0;
+        } else if f64::from(self.fraction) < 0.001 {
+            self.fraction = 0.0;
+        }
+        self
+    }
 }
 
 fn axis(
@@ -246,15 +282,10 @@ fn axis(
         }
         let fraction = (value - previous) / step;
         if selected.is_none() && (fraction <= 1.0 || index == count - 1) {
-            let fraction = fraction.clamp(0.0, 1.0);
-            let (index, fraction) = if f64::from(fraction) > 0.999 {
-                (index, 0.0)
-            } else if f64::from(fraction) < 0.001 {
-                (index - 1, 0.0)
-            } else {
-                (index - 1, fraction)
-            };
-            selected = Some(Axis { index, fraction });
+            selected = Some(Axis {
+                index: index - 1,
+                fraction: fraction.clamp(0.0, 1.0),
+            });
         }
         previous = next;
     }

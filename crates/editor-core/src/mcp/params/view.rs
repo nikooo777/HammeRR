@@ -322,6 +322,12 @@ pub struct FacePreviewArgs {
     pub token: Option<String>,
 }
 
+pub(in crate::mcp) fn shared_view_state(session: &crate::session::Session) -> Value {
+    let mut state = view_state(session.view());
+    state["material_playback"] = json!(session.material_playing());
+    state
+}
+
 pub(in crate::mcp) fn view_state(view: ViewOptions) -> Value {
     let (scene_display, scene_exposure_ev) = match view.scene_display {
         render::SceneDisplay::Legacy => ("legacy", None),
@@ -473,6 +479,8 @@ pub struct BeginSurfacePlacementPickArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SetViewArgs {
+    /// Play or pause Material time in Textured view. Seeking without true pauses at the requested time.
+    pub material_playback: Option<bool>,
     /// Shared display policy: legacy or hdr. Entering HDR requires scene_exposure_ev.
     pub scene_display: Option<String>,
     /// Shared finite -8..8 Scene exposure EV; applies only to active HDR panes.
@@ -499,7 +507,7 @@ pub struct SetViewArgs {
     /// Particle preview time in seconds, from 0 through 20.
     pub particle_time: Option<f64>,
 
-    /// Preview authored Sprite guides in modes 1, 2, 4, 5 and 10. Requires sprite_resources.
+    /// Preview authored Sprite guides in modes 1, 2, 4, 5, 7 and 10. Requires sprite_resources.
     pub additive_sprite_guides: Option<bool>,
     /// Opt-in flat-brush and world/func_detail terrain normals under fixed editor light or Detail authored-light preview. Defaults off.
     pub normal_maps: Option<bool>,

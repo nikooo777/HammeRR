@@ -82,10 +82,13 @@ For generated map reflections, use [Baked surfaces](reflections.md#preview-a-cap
 2. Choose **Textured** in the viewport header and open **Overlays**.
 3. Under **Surfaces**, enter seconds in **Material time** and press <kbd>Enter</kbd>.
    Try `0`, `0.125`, `0.25` and `0.375` for the example.
+4. Click **Play** to advance time. Click **Pause** to hold the current frame.
 
 Plain opaque `LightmappedGeneric` and `UnlitGeneric` use a fixed `$frame` or a
 single looping `AnimatedTexture` proxy on a brush or world or `func_detail`
-terrain. Time is shared across panes and stays still until you change it.
+terrain. All panes share the clock. It also drives sprite frames and timed
+Render FX. Playback stops at 3600 seconds. A different surface mode or
+document pauses it.
 The preview supports 0–3600 seconds, up to 64 frames and textures up to 512×512.
 Other proxies, no-wrap animation and layered materials remain unavailable.
 

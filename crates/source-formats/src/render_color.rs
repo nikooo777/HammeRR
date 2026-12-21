@@ -7,6 +7,7 @@ pub const COLOR: u8 = 1;
 pub const TEXTURE: u8 = 2;
 pub const SOLID: u8 = 4;
 pub const ADDITIVE: u8 = 5;
+pub const ADDITIVE_FRAME_BLEND: u8 = 7;
 pub const NONE: u8 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,7 +103,11 @@ pub const MODEL_MODES: [(u8, &str, &str); 8] = [
     (TEXTURE, "texture", "Texture · opacity"),
     (SOLID, "solid", "Solid"),
     (ADDITIVE, "additive", "Additive"),
-    (7, "additive_frame_blend", "Additive frame blend"),
+    (
+        ADDITIVE_FRAME_BLEND,
+        "additive_frame_blend",
+        "Additive frame blend",
+    ),
     (8, "alpha_additive", "Alpha additive"),
     (NONE, "none", "Do not render"),
 ];

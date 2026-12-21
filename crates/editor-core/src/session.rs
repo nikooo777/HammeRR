@@ -383,6 +383,7 @@ pub struct Session {
     camera: Camera,
     view_layout: view_layout::State,
     view: ViewOptions,
+    material_clock: Option<(Instant, f32)>,
     fog_preview: fog::State,
     sky3d_preview: sky3d_preview::State,
     spatial: spatial::Settings,
@@ -761,6 +762,7 @@ impl Session {
             camera,
             view_layout: view_layout::State::new(camera),
             view: ViewOptions::default(),
+            material_clock: None,
             fog_preview: fog::State::default(),
             sky3d_preview: sky3d_preview::State::default(),
             spatial: spatial::Settings::default(),
@@ -2250,6 +2252,9 @@ impl Session {
         }
         if previous.scene_display != view.scene_display {
             self.resolve_scene_display_for_render(view, &self.camera())?;
+        }
+        if view.surface != render::SurfaceView::Textured {
+            self.material_clock = None;
         }
         let mut without_instance_contents = view;
         without_instance_contents.instance_contents = previous.instance_contents;

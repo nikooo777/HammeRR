@@ -498,7 +498,7 @@ impl EditorServer {
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn get_view(&self) -> ToolResult {
-        ok(view_state(self.session().view()))
+        ok(shared_view_state(&self.session()))
     }
 
     #[tool(
@@ -507,9 +507,8 @@ impl EditorServer {
     pub(in crate::mcp) fn set_view(&self, Parameters(args): Parameters<SetViewArgs>) -> ToolResult {
         run(|| {
             let mut session = self.session();
-            let view = session.resolve_view_update(args.view_update())?;
-            session.set_view(view)?;
-            Ok(view_state(view))
+            session.apply_view_update(args.view_update(), args.material_playback)?;
+            Ok(shared_view_state(&session))
         })
     }
 
@@ -557,7 +556,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Render the map to a PNG with the editor's renderer. Textured view shows supported base-alpha self-illumination, plain unlit materials, and explicitly named LDR environment cubes on opaque flat LightmappedGeneric faces. The environment profile excludes runtime env_cubemap, live targets, alternate masks, terrain and model receivers. Read preview_issues for unavailable effects. Temporary scene_display and scene_exposure_ev resolve against the render camera without changing shared settings; entering HDR requires explicit finite EV -8..8. Metadata reports that same effective scene/exposure context; unavailable HDR fails explicitly. Textured, flat, wireframe and diagnostic modes work in perspective or planar views, with entity helpers, grid and shared previews. Selection tint and outlines are independent controls. Static policy/limit catalogues are omitted unless include_details=true; availability states, diagnostics and frame identity remain. Optional instance_contents, surface, surface_shading, camera and fog_preview/controller/selection/channel overrides leave shared settings unchanged; fog uses the resolved camera, with color in Textured perspective and far-plane clipping in every perspective surface mode; surface_shading selects stronger fixed ambient/directional relief for Textured brush/terrain/authored-model surfaces, preserving ordinary weak shading when false and admitted authored-light overrides; tools/helpers stay unchanged. The returned view reports the actual override; the retained instance_contents report describes the exact uploaded reference snapshot; pass camera.focus to frame objects. additive_sprite_guides previews authored Sprite modes 1/2/4/5/10 and render FX. Requires sprite_resources. See sprite_guides for unsupported settings.",
+        description = "Render the map to a PNG with the editor's renderer. Textured view shows supported base-alpha self-illumination, plain unlit materials, and explicitly named LDR environment cubes on opaque flat LightmappedGeneric faces. The environment profile excludes runtime env_cubemap, live targets, alternate masks, terrain and model receivers. Read preview_issues for unavailable effects. Temporary scene_display and scene_exposure_ev resolve against the render camera without changing shared settings; entering HDR requires explicit finite EV -8..8. Metadata reports that same effective scene/exposure context; unavailable HDR fails explicitly. Textured, flat, wireframe and diagnostic modes work in perspective or planar views, with entity helpers, grid and shared previews. Selection tint and outlines are independent controls. Static policy/limit catalogues are omitted unless include_details=true; availability states, diagnostics and frame identity remain. Optional instance_contents, surface, surface_shading, camera and fog_preview/controller/selection/channel overrides leave shared settings unchanged; fog uses the resolved camera, with color in Textured perspective and far-plane clipping in every perspective surface mode; surface_shading selects stronger fixed ambient/directional relief for Textured brush/terrain/authored-model surfaces, preserving ordinary weak shading when false and admitted authored-light overrides; tools/helpers stay unchanged. The returned view reports the actual override; the retained instance_contents report describes the exact uploaded reference snapshot; pass camera.focus to frame objects. additive_sprite_guides previews authored Sprite modes 1/2/4/5/7/10 and render FX. Requires sprite_resources. See sprite_guides for unsupported settings.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn render_view(

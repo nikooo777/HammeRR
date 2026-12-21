@@ -523,6 +523,7 @@ impl EditorServer {
 
     fn session(&self) -> ToolSession<'_> {
         let mut guard = lock(&self.session);
+        guard.advance_material_time();
         guard.set_log_tool(self.tool.clone());
         ToolSession { guard }
     }

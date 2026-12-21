@@ -639,10 +639,12 @@ struct IconVertex {
     factor: f32,
     color: [u8; 4],
 }
+type ImageBindings = std::sync::Arc<[wgpu::BindGroup]>;
+
 struct IconDraw {
     center: glam::Vec3,
     first_vertex: u32,
-    binding: wgpu::BindGroup,
+    bindings: ImageBindings,
     sprite: Option<crate::icons::SpriteAppearance>,
     views: [bool; 4],
 }
@@ -930,7 +932,7 @@ pub struct Renderer {
     icon_sampler: wgpu::Sampler,
     refract_normal_sampler: wgpu::Sampler,
     icon_pipeline: wgpu::RenderPipeline,
-    icon_bindings: std::collections::HashMap<u64, wgpu::BindGroup>,
+    icon_bindings: std::collections::HashMap<u64, ImageBindings>,
     reference_image_bindings: std::collections::HashMap<String, wgpu::BindGroup>,
     line_pipeline: wgpu::RenderPipeline,
     sky_depth_line_pipeline: wgpu::RenderPipeline,
@@ -1801,21 +1803,28 @@ impl Renderer {
         let mut icon_vertices = Vec::new();
         let mut icon_draws = Vec::new();
         for instance in mesh.icons.iter().take(crate::icons::MAX_INSTANCES) {
-            let Some(material) = &instance.asset.material else {
-                continue;
-            };
+            let material = instance.asset.material.as_ref().ok_or_else(|| {
+                format!("Image {} lost its material", instance.asset.report.material)
+            })?;
             let id = instance.asset.id;
             if !self.icon_bindings.contains_key(&id) {
                 if self.icon_bindings.len() >= crate::icons::MAX_ASSETS {
                     self.icon_bindings.clear();
                 }
-                let binding = self.material_bind_group_with_sampler(
-                    ctx,
-                    material,
-                    false,
-                    &self.icon_sampler,
-                )?;
-                self.icon_bindings.insert(id, binding);
+                let bindings = (0..instance.asset.report.frames)
+                    .map(|index| {
+                        let base = upload_base_frame(ctx, material, index)?;
+                        self.material_bind_group_with_base(
+                            ctx,
+                            material,
+                            false,
+                            &self.icon_sampler,
+                            base.into(),
+                            None,
+                        )
+                    })
+                    .collect::<Result<ImageBindings, String>>()?;
+                self.icon_bindings.insert(id, bindings);
             }
             let half = instance.world_size.map(|size| size * 0.5);
             let factor = instance
@@ -1845,7 +1854,7 @@ impl Renderer {
             icon_draws.push(IconDraw {
                 center: instance.center.into(),
                 first_vertex,
-                binding: self.icon_bindings[&id].clone(),
+                bindings: self.icon_bindings[&id].clone(),
                 sprite: instance.sprite,
                 views: [true; 4],
             });
@@ -1912,7 +1921,7 @@ impl Renderer {
             icon_draws.push(IconDraw {
                 center: plane.center.into(),
                 first_vertex,
-                binding: self.reference_image_bindings[identity].clone(),
+                bindings: [self.reference_image_bindings[identity].clone()].into(),
                 sprite: None,
                 views: plane.views,
             });
@@ -2227,12 +2236,7 @@ impl Renderer {
         info: &MaterialInfo,
         playback: crate::materials::animation::Playback,
     ) -> Result<MaterialBinding, String> {
-        let image = info
-            .base
-            .as_ref()
-            .ok_or_else(|| format!("{} lost its base frames", info.name))?;
-        let base = upload_vtf(ctx, image)
-            .ok_or_else(|| format!("{}: Could not upload base frame 0", info.name))?;
+        let base = upload_base_frame(ctx, info, 0)?;
         let ordinary = self.material_bind_group_with_base(
             ctx,
             info,
@@ -2247,8 +2251,7 @@ impl Renderer {
                 bindings.push(ordinary.clone());
                 continue;
             }
-            let frame = upload_vtf_frame(ctx, image, true, index)
-                .ok_or_else(|| format!("{}: Could not upload base frame {index}", info.name))?;
+            let frame = upload_base_frame(ctx, info, index)?;
             bindings.push(self.material_bind_group_with_base(
                 ctx,
                 info,
@@ -3446,12 +3449,13 @@ impl Renderer {
             {
                 continue;
             }
-            draws.push((draw, frame.map(|frame| frame.blend)));
+            draws.push((draw, frame));
         }
         sort_back_to_front(&mut draws, camera, |(draw, _)| draw.center);
         pass.set_vertex_buffer(0, icons.slice(..));
         let mut previous = None;
-        for (draw, blend) in draws {
+        for (draw, frame) in draws {
+            let blend = frame.map(|frame| frame.blend);
             if previous != Some(blend) {
                 pass.set_pipeline(match blend {
                     None => &self.icon_pipeline,
@@ -3460,7 +3464,8 @@ impl Renderer {
                 });
                 previous = Some(blend);
             }
-            pass.set_bind_group(1, &draw.binding, &[]);
+            let index = frame.map_or(0, |frame| usize::from(frame.index));
+            pass.set_bind_group(1, &draw.bindings[index], &[]);
             pass.draw(draw.first_vertex..draw.first_vertex + 6, 0..1);
         }
     }
@@ -3838,6 +3843,19 @@ fn upload_vtf(ctx: &GpuContext, vtf: &Vtf) -> Option<wgpu::Texture> {
 
 fn upload_vtf_color_space(ctx: &GpuContext, vtf: &Vtf, srgb: bool) -> Option<wgpu::Texture> {
     upload_vtf_frame(ctx, vtf, srgb, 0)
+}
+
+fn upload_base_frame(
+    ctx: &GpuContext,
+    info: &MaterialInfo,
+    index: u16,
+) -> Result<wgpu::Texture, String> {
+    let image = info
+        .base
+        .as_ref()
+        .ok_or_else(|| format!("{} lost its base frames", info.name))?;
+    upload_vtf_frame(ctx, image, true, index)
+        .ok_or_else(|| format!("{}: Could not upload base frame {index}", info.name))
 }
 
 fn upload_vtf_frame(ctx: &GpuContext, vtf: &Vtf, srgb: bool, frame: u16) -> Option<wgpu::Texture> {

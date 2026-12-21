@@ -46,9 +46,10 @@ children. A sequence can mask individual bones. Masked bones keep their
 local reference pose before automatic layers apply. The primary sequence
 must use bone weights of 0 or 1.
 
-A pose grid samples its starting parameters. It can blend up to three
-poses in one cell. Use explicit pose keys and single-frame samples.
-The limit is 256 samples per grid.
+A pose grid needs explicit keys and up to 256 samples. At the starting
+parameters, it can mix up to three fixed poses or play one exact loop.
+For example, `walk_all` on `models/humans/group01/male_cheaple.mdl`
+walks in place. A snap sequence starts without a transition.
 
 The list omits automatic layers. **Preview** includes supported aim layers
 at their initial server settings. For example, choose `activate` on
@@ -91,7 +92,7 @@ hides the textured mesh. You can still select it.
 
 1. Select a dynamic model. Choose **Render FX**.
 2. In **Overlays → Surfaces**, set **Material time** in seconds for a
-   pulse, strobe or flicker. Press <kbd>Enter</kbd>.
+   pulse, strobe or flicker. Press <kbd>Enter</kbd> or click **Play**.
 3. Set **FX index** to 0 for a separate phase per VMF entity. To see one
    game phase, enter the runtime entity index from 1 to 2047.
 4. For a fade, set **Fade updates** from 0 to 255. Slow fades change

@@ -5,6 +5,7 @@ use super::Session;
 
 pub struct SceneDisplayRenderGuard {
     shared_view: ViewOptions,
+    view_serial: u64,
     key: render::SceneKey,
     view: ViewOptions,
     camera: Camera,
@@ -203,6 +204,7 @@ impl Session {
     ) -> SceneDisplayRenderGuard {
         SceneDisplayRenderGuard {
             shared_view: self.view,
+            view_serial: self.view_serial(),
             key: self.render_scene_key(view),
             view,
             camera,
@@ -218,7 +220,11 @@ impl Session {
         let mut key = self.render_scene_key(guard.view);
         key.rope_preview_serial = guard.key.rope_preview_serial;
         key.model_animation.1 = guard.key.model_animation.1;
-        if self.view != guard.shared_view
+        let mut shared_view = self.view;
+        if self.material_playing() && self.view_serial() == guard.view_serial {
+            shared_view.material_animation_time = guard.shared_view.material_animation_time;
+        }
+        if shared_view != guard.shared_view
             || key != guard.key
             || self.resolve_scene_display_for_render(guard.view, &guard.camera)? != guard.resolved
         {

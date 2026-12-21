@@ -255,6 +255,10 @@ impl Session {
                 Some("zero_fx_blend") => "hidden by Render FX or zero FX Amount",
                 Some("zero_vertex_alpha") => "hidden by zero FX Amount",
                 Some("render_mode_none") => "hidden by Render Mode 10",
+                Some("sprite_starts_off") => {
+                    "hidden at spawn because Start on is off for this named sprite"
+                }
+                Some("sprite_play_once_finished") => "hidden after Play Once finished",
                 Some(reason) => reason,
                 None if sprite.displayed => "displayed",
                 None => sprite.state,
@@ -264,9 +268,7 @@ impl Session {
                 sprite.resolved_vmt.as_deref().unwrap_or("unresolved VMT"),
             );
             if let Some(blend) = preview.fx_blend {
-                let policy = if preview.evaluated_guide_mode
-                    == Some(source_formats::render_color::ADDITIVE)
-                {
+                let policy = if preview.additive() {
                     "Additive uses material white and texture alpha. FX Color and vertex brightness are ignored"
                 } else {
                     "Translucent uses FX Color and FX Amount"
@@ -279,6 +281,29 @@ impl Session {
                 }
             } else if sprite.displayed {
                 status += ". Raw unlit RGBA image";
+            }
+            if let Some(spawn) = sprite.spawn {
+                if let Some(scale) = sprite.scale_value {
+                    status += &format!(
+                        ". Server scale {} · Multiplayer scale {scale}",
+                        spawn.server_scale
+                    );
+                }
+                if let Some(seconds) = preview.material_animation_time {
+                    let playback = if spawn.play_once {
+                        "Play Once"
+                    } else if spawn.framerate == 0.0
+                        || sprite.image.as_ref().is_some_and(|image| image.frames <= 2)
+                    {
+                        "Static"
+                    } else {
+                        "Loop"
+                    };
+                    status += &format!(". {playback} · {} fps at {seconds} s", spawn.framerate);
+                    if spawn.framerate_source == "native_default" {
+                        status += " (no authored Framerate)";
+                    }
+                }
             }
             if preview.requested {
                 if let Some(error) = &preview.error {
@@ -312,6 +337,11 @@ impl Session {
                 status += &format!(" ({} × {} Source units)", size[0], size[1]);
             }
             if let Some(image) = &sprite.image {
+                if image.frames > 1
+                    && let Some(index) = preview.frame_index
+                {
+                    status += &format!(". Frame index {index} (0–{})", image.frames - 1);
+                }
                 if let Some(source) = &image.source {
                     status += &format!(". Sprite VMT source: {}", source.summary());
                 }

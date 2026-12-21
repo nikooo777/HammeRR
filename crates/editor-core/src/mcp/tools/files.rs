@@ -99,7 +99,7 @@ impl EditorServer {
             "components": session.component_report(&[]).ok(),
             "hollow": session.hollow_state(),
             "leak": session.leak().map(|leak| json!({"entity": format!("entity:{}", leak.entity), "points": leak.points.iter().copied().map(point).collect::<Vec<_>>()})),
-            "view": view_state(session.view()),
+            "view": shared_view_state(&session),
             "skybox": skybox,
             "sky3d_preview": sky3d_preview,
             "fog_preview": session.fog_preview_state(),

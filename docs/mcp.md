@@ -703,7 +703,10 @@ See [HDR scene display](fog.md#use-hdr-scene-display) for UI steps and limits.
    automatically. Move the camera to change the reflection direction.
 2. Set `material_animation_time` with `set_view`, or pass it as a temporary
    `render_view` override. `get_view` returns the shared time in seconds.
-3. Read `render_view.preview_issues` for unavailable effects. Call
+3. Use `set_view` with `material_playback:true` to play or `false` to pause.
+   A shared time change pauses playback unless you also send `true`.
+   A temporary time override leaves the shared clock alone.
+4. Read `render_view.preview_issues` for unavailable effects. Call
    `reload_material_assets` after changing a material or texture.
 
 `material_animation_time` accepts 0–3600 seconds. It selects available frames
@@ -720,6 +723,8 @@ without changing geometry or history. See [Materials](textures.md#preview-animat
    For [sprites](sprite-guides.md), set `sprite_resources` and
    `additive_sprite_guides` to true. Read `render_view.sprite_guides` for
    the sampled blend, HDR scale and any suppression reason.
+   For `env_sprite`, check `spawn` and the zero-based `blend_preview.frame_index`.
+   Use `material_animation_time` to sample an interval from spawn.
 
 ### Preview water reflections and refraction
 

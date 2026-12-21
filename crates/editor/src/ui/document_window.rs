@@ -110,6 +110,7 @@ impl DocumentWindow {
             }
             ui.document_access.with_session(|session| {
                 session.pause_model_animation();
+                session.pause_material_playback();
                 Ok(())
             })?;
         }

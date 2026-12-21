@@ -16,6 +16,7 @@ use crate::mdl::ModelHeader;
 const MDL_HEADER_BYTES: usize = 408;
 const SEQUENCE_BYTES: usize = 212;
 const ANIMATION_BYTES: usize = 100;
+const MOVEMENT_BYTES: usize = 44;
 const EVENT_BYTES: usize = 80;
 const MAX_SEQUENCES: usize = 256;
 const MAX_SEQUENCE_NAME_BYTES: usize = 63;
@@ -29,7 +30,11 @@ const MAX_MODEL_COORDINATE: f32 = 65_536.0;
 const DELTA: i32 = 0x04;
 const AUTOPLAY: i32 = 0x08;
 const LOOPING: i32 = 0x01;
+const SNAP: i32 = 0x02;
 const NAMED_EVENT: i32 = 0x400;
+const NPC_EVENT_LEFTFOOT: i32 = 2050;
+const NPC_EVENT_RIGHTFOOT: i32 = 2051;
+const LINEAR_XY: i32 = 0x40 | 0x80;
 const RAW_POSITION: u8 = 0x01;
 const RAW_ROTATION: u8 = 0x02;
 const RAW_ROTATION_64: u8 = 0x20;
@@ -126,8 +131,7 @@ impl RigidAnimation {
         let reference = bones::reference(&reader)?;
         bones::validate_animation_skinning(&reference.skinning)?;
 
-        let (sequence, layers) = sequence(&reader, sequence_name)?;
-        let cycle_flags = reader.int(sequence + 12)?;
+        let (sequence, cycle_flags, layers) = sequence(&reader, sequence_name)?;
         let animations = reader.table(0, 180, 184, ANIMATION_BYTES, MAX_ANIMATIONS)?;
         let parameters = pose_grid::parameters(&reader)?;
         let grid = PoseGrid::read(
@@ -138,13 +142,14 @@ impl RigidAnimation {
             sequence,
             cycle_flags,
         )?;
-        let Animation { fps, frames, .. } = grid.samples[0];
+        let sample = &grid.samples[grid.primary];
+        let Animation { fps, frames, .. } = *sample;
         if frames * bones.len > MAX_RIGID_BONE_FRAMES {
             return Err(invalid(
                 "Rigid animation exceeds its total bone frame limit",
             ));
         }
-        let tracks = primary_tracks(&reader, &bones, &grid)?;
+        let tracks = primary_tracks(&reader, &bones, &grid, sample)?;
         let overlays = autoplay::starting_pose(&reader, &bones, &animations, &parameters, &layers)?;
         let bones = bone_tracks(tracks, &reference.poses, &parents, &overlays)?;
         let looping = cycle_flags == LOOPING;
@@ -239,32 +244,36 @@ fn validate_bone(reader: &Reader<'_>, base: usize, index: usize) -> io::Result<O
     Ok(parent)
 }
 
-fn sequence(reader: &Reader<'_>, name: &str) -> io::Result<(usize, Vec<usize>)> {
+fn sequence(reader: &Reader<'_>, name: &str) -> io::Result<(usize, i32, Vec<usize>)> {
     let sequences = local_sequences(reader)?;
     let mut selected = None;
     let mut layers = Vec::new();
     for index in 0..sequences.len {
         let base = sequences.at(index)?;
-        if reader.int(base + 12)? & AUTOPLAY != 0 {
+        let flags = reader.int(base + 12)?;
+        if flags & AUTOPLAY != 0 {
             layers.push(base);
         }
         let label = sequence_label(reader, base)?;
-        if label.eq_ignore_ascii_case(name) && selected.replace(base).is_some() {
+        if label.eq_ignore_ascii_case(name) && selected.replace((base, flags)).is_some() {
             return Err(invalid("Rigid animation sequence name is ambiguous"));
         }
     }
-    let base = selected.ok_or_else(|| invalid("Rigid animation sequence is unavailable"))?;
-    if layers.contains(&base) {
+    let (base, flags) =
+        selected.ok_or_else(|| invalid("Rigid animation sequence is unavailable"))?;
+    if flags & AUTOPLAY != 0 {
         return Err(invalid("An autoplay layer cannot be the primary sequence"));
     }
-    if !matches!(reader.int(base + 12)?, 0 | LOOPING) {
+    // SNAP clears the previous sequence's fade, leaving the clip's own timing intact.
+    let cycle_flags = flags & !SNAP;
+    if !matches!(cycle_flags, 0 | LOOPING) {
         return Err(invalid(
-            "Primary animation needs ordinary or looping sequence flags",
+            "Primary animation supports only looping and snap sequence flags",
         ));
     }
     validate_sequence(reader, base)?;
     validate_start_node(reader, sequences.at(0)?, base)?;
-    Ok((base, layers))
+    Ok((base, cycle_flags, layers))
 }
 
 fn validate_start_node(reader: &Reader<'_>, initial: usize, target: usize) -> io::Result<()> {
@@ -304,7 +313,7 @@ fn validate_sequence(reader: &Reader<'_>, base: usize) -> io::Result<()> {
             ));
         }
     }
-    validate_events(reader, base)
+    Ok(())
 }
 
 fn local_sequences(reader: &Reader<'_>) -> io::Result<Table> {
@@ -321,19 +330,29 @@ fn sequence_label(reader: &Reader<'_>, base: usize) -> io::Result<String> {
     reader.string(reader.relative(base, 4)?)
 }
 
-fn validate_events(reader: &Reader<'_>, sequence: usize) -> io::Result<()> {
+fn validate_events(reader: &Reader<'_>, sequence: usize, timed_grid: bool) -> io::Result<()> {
     let events = reader.table(sequence, 24, 28, EVENT_BYTES, MAX_EVENTS)?;
     for index in 0..events.len {
         let event = events.at(index)?;
         let options = CStr::from_bytes_until_nul(reader.bytes(event + 12, 64)?)
             .map_err(|_| invalid("Rigid animation event options need a terminator"))?;
-        if reader.int(event + 4)? != 0
-            || reader.int(event + 8)? != NAMED_EVENT
-            || reader.int(event + 76)? <= 0
-            || !(0.0..=1.0).contains(&reader.float(event)?)
+        if !(0.0..=1.0).contains(&reader.float(event)?) {
+            return Err(invalid("Animation event cycle must be in 0–1"));
+        }
+        let id = reader.int(event + 4)?;
+        let kind = reader.int(event + 8)?;
+        let name = reader.int(event + 76)?;
+        if timed_grid
+            && matches!(id, NPC_EVENT_LEFTFOOT | NPC_EVENT_RIGHTFOOT)
+            && kind == 0
+            && name == 0
+            && options.to_bytes().is_empty()
         {
+            continue;
+        }
+        if id != 0 || kind != NAMED_EVENT || name <= 0 {
             return Err(invalid(
-                "Rigid animation needs valid named pose-neutral events",
+                "Rigid animation needs supported pose-neutral events",
             ));
         }
         match reader.string(reader.relative(event, 76)?)?.as_str() {
@@ -352,10 +371,15 @@ fn validate_events(reader: &Reader<'_>, sequence: usize) -> io::Result<()> {
 struct Animation {
     fps: f64,
     frames: usize,
-    start: usize,
+    stream: Range<usize>,
 }
 
-fn animation_info(reader: &Reader<'_>, base: usize, flags: i32) -> io::Result<Animation> {
+fn animation_info(
+    reader: &Reader<'_>,
+    base: usize,
+    flags: i32,
+    grid_len: usize,
+) -> io::Result<Animation> {
     let fps = reader.float(base + 8)?;
     let frames = reader.count(base + 16, MAX_RIGID_ANIMATION_FRAMES)?;
     if base < MDL_HEADER_BYTES
@@ -369,28 +393,71 @@ fn animation_info(reader: &Reader<'_>, base: usize, flags: i32) -> io::Result<An
             "Rigid animation needs a bounded embedded frame stream",
         ));
     }
-    for offset in [20, 52, 60, 64, 68, 72, 76, 80, 84, 88, 92] {
+    for offset in [52, 60, 64, 68, 72, 76, 80, 84, 88, 92] {
         if reader.int(base + offset)? != 0 {
             return Err(invalid(
-                "Rigid animation does not support animation movement, sections, external data or IK",
+                "Rigid animation does not support sections, external data or IK",
             ));
         }
     }
+    let start = reader.relative(base, 56)?;
+    if frames > 1 {
+        reader.bytes(start, 4)?;
+    }
+    let limit = match reader.int(base + 20)? {
+        0 => usize::MAX,
+        1 if grid_len > 1 && flags == LOOPING && frames > 1 => {
+            let movement = reader.relative(base, 24)?;
+            if movement < start + 4 {
+                return Err(invalid("Animation movement overlaps the frame stream"));
+            }
+            validate_xy_movement(reader, movement, frames)?;
+            movement
+        }
+        _ => return Err(invalid("Unsupported animation movement table")),
+    };
     Ok(Animation {
         fps: f64::from(fps),
         frames,
-        start: reader.relative(base, 56)?,
+        stream: start..limit,
     })
+}
+
+fn validate_xy_movement(reader: &Reader<'_>, movement: usize, frames: usize) -> io::Result<()> {
+    reader.bytes(movement, MOVEMENT_BYTES)?;
+    let speed = reader.float(movement + 8)?;
+    let direction = Vec3::from_array(reader.vector(movement + 20)?);
+    let position = Vec3::from_array(reader.vector(movement + 32)?);
+    if reader.int(movement)? != (frames - 1) as i32
+        || reader.int(movement + 4)? != LINEAR_XY
+        || speed <= 0.0
+        || speed > MAX_MODEL_COORDINATE
+        || reader.float(movement + 12)? != speed
+        || reader.float(movement + 16)? != 0.0
+        || direction.z != 0.0
+        || !direction.is_normalized()
+        || position.z != 0.0
+        || position.abs().max_element() > MAX_MODEL_COORDINATE
+    {
+        return Err(invalid(
+            "Looping pose grids require bounded, constant XY movement over the whole clip",
+        ));
+    }
+    Ok(())
 }
 
 fn track_ranges(
     reader: &Reader<'_>,
-    mut track: usize,
+    animation: &Animation,
     count: usize,
 ) -> io::Result<Vec<Option<Range<usize>>>> {
     let mut tracks = vec![None; count];
     let mut previous = None;
+    let mut track = animation.stream.start;
     loop {
+        if track + 4 > animation.stream.end {
+            return Err(invalid("Animation track overlaps its movement table"));
+        }
         let index = usize::from(reader.byte(track)?);
         let next = reader.short(track + 2)? as i16;
         if index >= count
@@ -402,7 +469,7 @@ fn track_ranges(
             ));
         }
         let limit = if next == 0 {
-            usize::MAX
+            animation.stream.end
         } else {
             track + next as usize
         };
@@ -420,6 +487,7 @@ fn primary_tracks(
     reader: &Reader<'_>,
     bones: &Table,
     grid: &PoseGrid,
+    sample: &Animation,
 ) -> io::Result<Vec<BoneTrack>> {
     let mut defaults = Vec::with_capacity(bones.len);
     for index in 0..bones.len {
@@ -429,8 +497,8 @@ fn primary_tracks(
             translation,
         });
     }
-    if let [sample] = grid.samples.as_slice() {
-        let ranges = track_ranges(reader, sample.start, bones.len)?;
+    if grid.samples.len() == 1 || sample.frames > 1 {
+        let ranges = track_ranges(reader, sample, bones.len)?;
         return defaults
             .into_iter()
             .zip(ranges)

@@ -2514,6 +2514,7 @@ export component AppWindow inherits Window {
     in-out property <bool> lighting-sky-ambient: false;
     in-out property <int> lighting-quality: 1;
     in-out property <string> lighting-exposure-ev: "0";
+    in property <bool> material-playing;
     in-out property <string> material-animation-time: "0";
     in-out property <int> fx-entity-index: 0;
     in-out property <int> fx-updates: 0;
@@ -2732,6 +2733,7 @@ export component AppWindow inherits Window {
     callback property-component-edited(key: string, index: int, value: string);
     callback options-changed();
     callback material-animation-time-changed();
+    callback material-playback-changed(bool);
     callback particle-preview-changed();
     callback property-edited(key: string, value: string);
     callback property-removed(key: string);
@@ -3878,6 +3880,7 @@ export component AppWindow inherits Window {
                                         if root.surface-view == 0: FieldRow {
                                             label: "Material time";
                                             LineEdit {
+                                                enabled: !root.material-playing;
                                                 text <=> root.material-animation-time;
                                                 input-type: decimal;
                                                 placeholder-text: "0 to 3600";
@@ -3885,6 +3888,11 @@ export component AppWindow inherits Window {
                                                 accepted => { root.material-animation-time-changed(); }
                                             }
                                             Text { text: "s"; color: Theme.text-faint; vertical-alignment: center; }
+                                            Button {
+                                                width: 62px;
+                                                text: root.material-playing ? "Pause" : "Play";
+                                                clicked => { root.material-playback-changed(!root.material-playing); }
+                                            }
                                         }
                                         if root.surface-view == 0: FieldRow {
                                             label: "FX index";

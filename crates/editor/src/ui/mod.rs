@@ -434,6 +434,7 @@ fn refresh_view_controls(app: &AppWindow, session: &Session) {
         },
     );
     app.set_lighting_exposure_ev(session.view().lighting_exposure_ev.to_string().into());
+    app.set_material_playing(session.material_playing());
     app.set_material_animation_time(session.view().material_animation_time.to_string().into());
     app.set_fx_entity_index(i32::from(session.view().fx_entity_index));
     app.set_fx_updates(i32::from(session.view().fx_updates));
@@ -533,18 +534,18 @@ fn prepare_scene_refresh(
     Some(next)
 }
 
-fn apply_material_animation_time(app: AppWindow, shared: &SharedSession) {
-    let update = app
-        .get_material_animation_time()
-        .parse::<f64>()
+fn apply_material_animation_time(app: AppWindow, shared: &SharedSession, play: Option<bool>) {
+    let update = (!app.get_material_playing())
+        .then(|| app.get_material_animation_time().parse::<f64>())
+        .transpose()
         .map(|value| editor_core::session::ViewUpdate {
-            material_animation_time: Some(value),
+            material_animation_time: value,
             fx_entity_index: Some(app.get_fx_entity_index() as u16),
             fx_updates: Some(app.get_fx_updates() as u8),
             ..Default::default()
         })
         .map_err(|_| "Material time requires a number of seconds".to_owned());
-    apply_preview_view_update(app, shared, update);
+    apply_preview_view_update(app, shared, update, play);
 }
 
 fn apply_particle_preview(app: AppWindow, shared: &SharedSession) {
@@ -568,18 +569,17 @@ fn apply_particle_preview(app: AppWindow, shared: &SharedSession) {
             ..Default::default()
         })
     })();
-    apply_preview_view_update(app, shared, update);
+    apply_preview_view_update(app, shared, update, None);
 }
 
 fn apply_preview_view_update(
     app: AppWindow,
     shared: &SharedSession,
     update: Result<editor_core::session::ViewUpdate<'_>, String>,
+    play: Option<bool>,
 ) {
     let mut session = lock(shared);
-    let result = update
-        .and_then(|update| session.resolve_view_update(update))
-        .and_then(|view| session.set_view(view));
+    let result = update.and_then(|update| session.apply_view_update(update, play));
     if let Err(error) = result {
         app.set_message(error.into());
     }
@@ -2491,7 +2491,10 @@ fn create_document_window(
         apply_view_controls(app.unwrap(), &session_of(&ui));
     });
     root_callback!(app, ui, on_material_animation_time_changed, |app| {
-        apply_material_animation_time(app.unwrap(), &session_of(&ui));
+        apply_material_animation_time(app.unwrap(), &session_of(&ui), None);
+    });
+    root_callback!(app, ui, on_material_playback_changed, |app; play| {
+        apply_material_animation_time(app.unwrap(), &session_of(&ui), Some(play));
     });
     root_callback!(app, ui, on_particle_preview_changed, |app| {
         apply_particle_preview(app.unwrap(), &session_of(&ui));
@@ -3498,6 +3501,7 @@ fn create_document_window(
                 {
                     let shared = ui.session.clone();
                     let mut session = lock(&shared);
+                    session.advance_material_time();
                     session.poll_game();
                     session.preflight_rope_preview();
                     if let Some(controller) = &ui.ropes {
@@ -3867,6 +3871,14 @@ fn create_document_window(
                             ui.brush_drag = None;
                         }
                     }
+                    if session.material_playing() {
+                        let seconds = session.view().material_animation_time;
+                        if ui.viewport.options.material_animation_time != seconds {
+                            ui.viewport.options.material_animation_time = seconds;
+                            ui.viewport.redraw();
+                            app.set_material_animation_time(format!("{seconds:.3}").into());
+                        }
+                    }
                     if session.log_serial() != ui.seen_log {
                         ui.seen_log = session.log_serial();
                         if let Some(entry) = session.recent_log().next() {
@@ -4013,8 +4025,9 @@ fn create_document_window(
                         view.surface,
                         view.scene_display.active(&session.camera(), view.surface),
                     );
-                    let appearance_changed =
-                        ui.seen_appearance.replace(appearance) != Some(appearance);
+                    let appearance_changed = (!session.material_playing()
+                        || now.duration_since(ui.last_log_refresh) >= Duration::from_millis(500))
+                        && ui.seen_appearance.replace(appearance) != Some(appearance);
                     if (appearance_changed || ui.seen_scene != previous_scene)
                         && let Some(controller) = &ui.model
                         && controller.window.window().is_visible()

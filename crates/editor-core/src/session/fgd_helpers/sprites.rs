@@ -1,7 +1,7 @@
 use map_core::entity_helpers::{HelperValue, MAX_HELPER_EXTENT};
 use render::{
     ViewOptions,
-    icons::{Blend, Instance, SpriteAppearance},
+    icons::{Blend, Instance, SpriteAppearance, SpritePlayback},
     scene_display::MAX_HDR_RADIANCE,
 };
 use serde::Serialize;
@@ -16,7 +16,7 @@ use crate::sprite_resource::{self, MAX_REFERENCE_BYTES, preview};
 
 use super::{super::Session, classification::Facts};
 
-pub(super) const LIMITS: &str = "One sprite() on a generic point class with model(sprite). Explicit .vmt or sprites/<basename>.spr only, no dotted filename stems. Centered vp_parallel Sprite and single-frame LDR texture. Shared limits of 64 successes/failures, 32 MiB encoded data, 64 KiB VMT, 4 MiB VTF, 512 pixels per axis and 256 admitted images in entity-ID order. Positive finite Scale multiplies texture dimensions, with relative corners within ±65536. Raw unlit RGBA by default. With authored guides enabled, set Render Mode explicitly. Modes 1, 2 and 4 multiply sampled RGBA by FX Color (editor gamma 2.2) and FX Amount once. Mode 5 uses material white and sampled alpha, ignoring vertex RGBA. Render FX controls whether the sprite draws, independently of vertex brightness. Mode 10 hides the image. Other inputs use unique authored values before labeled FGD defaults. Unsupported appearance retains raw RGBA with a reason. HDRColorScale applies to RGB only in active HDR before shared exposure and tone mapping. Raw images stay in display space. Stable center-depth order within each pass, no depth writes or fog. No oriented or parented sprites, animation, glow visibility, enable state, I/O, runtime fades or native pixel parity. Sprite resources controls admission and drawing, independent of Entity images. Ordinary FGD bounds, picking and selection remain unchanged.";
+pub(super) const LIMITS: &str = "One sprite() on a generic point class with model(sprite). Explicit .vmt or sprites/<basename>.spr only, no dotted filename stems. Centered vp_parallel Sprite and 1–64 LDR frames. Shared limits of 64 successes/failures, 32 MiB encoded data, 64 KiB VMT, 4 MiB VTF, 512 pixels per axis and 256 admitted images in entity-ID order. Raw guides use unlit RGBA frame zero and positive finite Scale, with relative corners within ±65536. With authored guides enabled, set Render Mode explicitly. Modes 1, 2 and 4 multiply sampled RGBA by FX Color (editor gamma 2.2) and FX Amount once. Modes 5 and 7 use material white and sampled alpha, ignoring vertex RGBA. Render FX gates visibility. Mode 10 hides the image. Only env_sprite samples spawn state and animation. Missing Scale and Framerate start at zero. Server scale clamps to 0–64 and multiplayer snapshots use 0.25–64 in quarter steps. Named sprites require Start on. Play Once hides after the last frame. Material time samples one elapsed update from frame zero at 0–60 fps, with 20-bit frame delivery. Ordinary loops require at least three frames and wrap past the final frame index using that index as the period. No tick history, interpolation, I/O or orientation variants. Unsupported appearance retains a diagnosed raw image when sizing permits. HDRColorScale applies to RGB only in active HDR before exposure and tone mapping. Raw images stay in display space. Center-depth order within each pass, no depth writes, fog or glow visibility. Sprite resources is independent of Entity images. FGD bounds, picking and selection stay unchanged.";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Input {
@@ -40,6 +40,8 @@ pub struct BlendPreview {
     pub renderfx: Input,
     pub hdrcolorscale: Input,
     pub evaluated_guide_mode: Option<u8>,
+    pub frame_index: Option<u16>,
+    pub material_animation_time: Option<f32>,
     pub fx_blend: Option<u8>,
     pub modulation_rgba: Option<[u8; 4]>,
     pub effective_hdr_color_scale: Option<f32>,
@@ -78,6 +80,11 @@ fn byte(input: &Input) -> Result<u8, String> {
 }
 
 impl BlendPreview {
+    pub(super) fn additive(&self) -> bool {
+        self.appearance
+            .is_some_and(|appearance| appearance.blend == Blend::Additive)
+    }
+
     fn resolve(class: &Class, entity: &Entity, requested: bool) -> Self {
         let mut report = Self {
             requested,
@@ -90,6 +97,8 @@ impl BlendPreview {
             renderfx: Input::resolve(class, entity, "renderfx"),
             hdrcolorscale: Input::resolve(class, entity, "HDRColorScale"),
             evaluated_guide_mode: None,
+            frame_index: None,
+            material_animation_time: None,
             fx_blend: None,
             modulation_rgba: None,
             effective_hdr_color_scale: None,
@@ -116,7 +125,7 @@ impl BlendPreview {
         self.evaluated_guide_mode = Some(mode);
         let blend = match mode {
             render_color::COLOR | render_color::TEXTURE | render_color::SOLID => Blend::Alpha,
-            render_color::ADDITIVE => Blend::Additive,
+            render_color::ADDITIVE | render_color::ADDITIVE_FRAME_BLEND => Blend::Additive,
             render_color::NONE => return Ok(()),
             _ => {
                 return Err(format!(
@@ -156,28 +165,16 @@ impl BlendPreview {
             amount: byte(&self.renderamt)?,
             fx: RenderFx::parse(byte(&self.renderfx)?)?,
             hdr_color_scale,
+            playback: None,
         });
         Ok(())
     }
 
     fn hdr_scale(&self) -> Result<f32, String> {
-        let input = &self.hdrcolorscale;
-        if let Some(error) = &input.error {
-            return Err(error.clone());
-        }
-        if input
-            .property_type
-            .as_deref()
-            .is_some_and(|kind| !["string", "float", "integer"].contains(&kind))
-        {
-            return Err("HDRColorScale requires a scalar string, float or integer property".into());
-        }
-        let value = input
-            .raw
-            .as_deref()
-            .and_then(|raw| raw.trim().parse::<f64>().ok())
+        let value = self
+            .hdrcolorscale
+            .scalar()?
             .filter(|value| (0.0..=MAX_HDR_RADIANCE).contains(value))
-            .filter(|value| *value == 0.0 || (*value as f32) > 0.0)
             .ok_or_else(|| {
                 format!("HDRColorScale requires a finite value from 0 to {MAX_HDR_RADIANCE}")
             })?;
@@ -187,7 +184,11 @@ impl BlendPreview {
 
 impl Input {
     fn resolve(class: &Class, entity: &Entity, key: &'static str) -> Self {
-        let value = HelperValue::resolve(class, entity, key, true);
+        Self::lookup(class, entity, key, true)
+    }
+
+    fn lookup(class: &Class, entity: &Entity, key: &'static str, defaults: bool) -> Self {
+        let value = HelperValue::resolve(class, entity, key, defaults);
         let property = value.property;
         let raw = value.raw;
         let error = if value.duplicate {
@@ -206,6 +207,95 @@ impl Input {
             error,
         }
     }
+
+    fn scalar(&self) -> Result<Option<f64>, String> {
+        if let Some(error) = &self.error {
+            return Err(error.clone());
+        }
+        let Some(raw) = &self.raw else {
+            return Ok(None);
+        };
+        if self
+            .property_type
+            .as_deref()
+            .is_some_and(|kind| !["string", "float", "integer"].contains(&kind))
+        {
+            return Err(format!(
+                "{} requires a scalar string, float or integer property",
+                self.property
+            ));
+        }
+        raw.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|&value| (value as f32).is_finite() && (value == 0.0 || value as f32 != 0.0))
+            .map(Some)
+            .ok_or_else(|| format!("{} must be finite in native precision", self.property))
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Spawn {
+    pub framerate: f32,
+    pub framerate_source: &'static str,
+    pub spawnflags: u32,
+    pub named: bool,
+    pub starts_on: bool,
+    pub play_once: bool,
+    pub server_scale: f32,
+}
+
+impl Spawn {
+    fn resolve(class: &Class, entity: &Entity, scale: &Input) -> Result<Self, String> {
+        const START_ON: u32 = 1;
+        const PLAY_ONCE: u32 = 2;
+        const TEMPORARY: u32 = 0x8000;
+        let rate = Input::lookup(class, entity, "framerate", false);
+        let framerate = rate.scalar()?.unwrap_or(0.0);
+        if !(0.0..=60.0).contains(&framerate) {
+            return Err("Sprite Framerate preview requires 0–60 frames per second".into());
+        }
+        let flags = Input::lookup(class, entity, "spawnflags", false);
+        if let Some(error) = flags.error {
+            return Err(error);
+        }
+        if flags.raw.is_some()
+            && flags
+                .property_type
+                .as_deref()
+                .is_some_and(|kind| !["flags", "integer", "string"].contains(&kind))
+        {
+            return Err("Sprite spawnflags requires a flags, integer or string property".into());
+        }
+        let spawnflags = flags
+            .raw
+            .as_deref()
+            .map_or(Ok(0), |raw| raw.trim().parse::<u32>())
+            .map_err(|_| "Sprite spawnflags must be an unsigned integer")?;
+        let unknown = spawnflags & !(START_ON | PLAY_ONCE | TEMPORARY);
+        if unknown != 0 {
+            return Err(format!(
+                "Sprite spawnflags include unsupported bits {unknown:#x}"
+            ));
+        }
+        let named = entity
+            .properties
+            .unique("targetname")?
+            .is_some_and(|name| !name.is_empty());
+        Ok(Self {
+            framerate: framerate as f32,
+            framerate_source: if rate.raw.is_some() {
+                "authored"
+            } else {
+                "native_default"
+            },
+            spawnflags,
+            named,
+            starts_on: !named || spawnflags & START_ON != 0,
+            play_once: spawnflags & PLAY_ONCE != 0,
+            server_scale: (scale.scalar()?.unwrap_or(0.0) as f32).clamp(0.0, 64.0),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -216,6 +306,7 @@ pub struct Report {
     pub scale: Input,
     pub resolved_vmt: Option<String>,
     pub scale_value: Option<f32>,
+    pub spawn: Option<Spawn>,
     pub world_size: Option<[f32; 2]>,
     pub image: Option<render::icons::Report>,
     pub blend_preview: BlendPreview,
@@ -232,7 +323,11 @@ pub struct Report {
 
 impl Report {
     pub(super) fn frame(mut self, view: &ViewOptions, hdr: bool) -> Self {
+        if !self.displayed {
+            return self;
+        }
         let preview = &mut self.blend_preview;
+        preview.frame_index = Some(0);
         let Some(sprite) = preview.appearance else {
             return self;
         };
@@ -241,10 +336,9 @@ impl Report {
             preview.error.clone_from(&preview.hdrcolorscale.error);
             return self;
         };
-        if !self.displayed {
-            return self;
-        }
         preview.applied = true;
+        preview.frame_index = (!frame.finished).then_some(frame.index);
+        preview.material_animation_time = Some(view.material_animation_time);
         preview.fx_blend = Some(frame.fx_blend);
         preview.modulation_rgba = Some(frame.modulation);
         preview.effective_hdr_color_scale = frame.hdr_color_scale;
@@ -253,6 +347,7 @@ impl Report {
             "renderamt" | "renderfx" => false,
             "rendercolor" => frame.blend == Blend::Additive,
             "HDRColorScale" => !hdr,
+            "animation" => sprite.playback.is_none(),
             _ => true,
         });
         match frame.blend {
@@ -318,28 +413,40 @@ fn orientation(class: &Class, entity: &Entity) -> Result<(), String> {
     Ok(())
 }
 
-fn scale(input: &Input) -> Result<f32, String> {
-    if let Some(error) = &input.error {
-        return Err(error.clone());
-    }
-    if input
-        .property_type
-        .as_deref()
-        .is_some_and(|kind| !["string", "float", "integer"].contains(&kind))
+fn resolve_spawn_and_scale(
+    report: &mut Report,
+    class: &Class,
+    entity: &Entity,
+) -> Result<f32, String> {
+    if report.blend_preview.appearance.is_some()
+        && entity
+            .classname()
+            .is_some_and(|name| name.eq_ignore_ascii_case("env_sprite"))
     {
-        return Err("Sprite Scale requires a scalar string, float or integer property".into());
+        let scale = Input::lookup(class, entity, "scale", false);
+        match Spawn::resolve(class, entity, &scale) {
+            Ok(spawn) => {
+                report.scale = scale;
+                report.spawn = Some(spawn);
+                report.size_policy = "texture_pixels_times_multiplayer_scale";
+                report
+                    .unevaluated_runtime_fields
+                    .retain(|key| *key != "enable_state");
+                return Ok(SpriteAppearance::received_scale(spawn.server_scale));
+            }
+            Err(error) => {
+                report.blend_preview.appearance = None;
+                report.blend_preview.appearance_supported = false;
+                report.blend_preview.error = Some(error);
+            }
+        }
     }
-    let value = input
-        .raw
-        .as_deref()
-        .and_then(|raw| raw.trim().parse::<f64>().ok());
-    let value = value.filter(|value| value.is_finite() && *value > 0.0)
-        .ok_or("Sprite resource sizing unavailable: enter a positive finite Scale; missing, blank and nonpositive values have no inferred default")?;
-    let native = value as f32;
-    if !native.is_finite() || native <= 0.0 {
-        return Err("Sprite Scale must remain positive and finite in native precision".into());
-    }
-    Ok(native)
+    report
+        .scale
+        .scalar()?
+        .filter(|&value| value > 0.0)
+        .map(|value| value as f32)
+        .ok_or_else(|| "Raw Sprite resource sizing requires a positive finite Scale".into())
 }
 
 pub(super) fn row(
@@ -406,6 +513,7 @@ fn resolve(
         scale: Input::resolve(class, entity, "scale"),
         resolved_vmt: None,
         scale_value: None,
+        spawn: None,
         world_size: None,
         image: None,
         blend_preview: BlendPreview::resolve(class, entity, additive),
@@ -457,18 +565,19 @@ fn resolve(
             return (report, None);
         }
     }
-    let scale = scale(&report.scale).and_then(|scale| orientation(class, entity).map(|()| scale));
-    let scale = match scale {
-        Ok(scale) => {
-            report.scale_value = Some(scale);
-            scale
+    let no_render = report.blend_preview.evaluated_guide_mode == Some(render_color::NONE);
+    if !no_render {
+        match orientation(class, entity)
+            .and_then(|()| resolve_spawn_and_scale(&mut report, class, entity))
+        {
+            Ok(scale) => report.scale_value = Some(scale),
+            Err(error) => {
+                report.state = "unavailable";
+                report.error = Some(preview(&error, 512));
+                return (report, None);
+            }
         }
-        Err(error) => {
-            report.state = "unavailable";
-            report.error = Some(preview(&error, 512));
-            return (report, None);
-        }
-    };
+    }
     report.suppression_reason = if !facts.point {
         Some("brush_or_nonpoint")
     } else if entity
@@ -498,15 +607,20 @@ fn resolve(
         Some("invalid_origin")
     } else if !enabled {
         Some("view_disabled")
-    } else if report.blend_preview.evaluated_guide_mode == Some(render_color::NONE) {
+    } else if no_render || report.spawn.is_some_and(|spawn| !spawn.starts_on) {
+        let (policy, reason) = if no_render {
+            ("authored_no_render", "render_mode_none")
+        } else {
+            ("authored_start_off", "sprite_starts_off")
+        };
         report.blend_preview.applied = true;
-        report.blend_preview.effective_policy = "authored_no_render";
+        report.blend_preview.effective_policy = policy;
         report.blend_preview.alpha_policy = "no_draw";
         report.blend_preview.color_policy = "no_draw";
         report.blend_preview.depth_policy = "no_draw";
-        report.rendering_policy = "authored_no_render";
+        report.rendering_policy = policy;
         report.runtime_fields_evaluated = true;
-        Some("render_mode_none")
+        Some(reason)
     } else if displayed >= render::icons::MAX_INSTANCES {
         Some("scene_image_limit")
     } else {
@@ -554,6 +668,9 @@ fn resolve(
         report.image = Some(image);
         return (report, None);
     }
+    let scale = report
+        .scale_value
+        .expect("drawable Sprite scale was resolved");
     let size = [image.width as f32 * scale, image.height as f32 * scale];
     let half_diagonal = size[0].hypot(size[1]) * 0.5;
     let center = entity.origin().unwrap().as_vec3();
@@ -572,6 +689,13 @@ fn resolve(
     }
     report.world_size = Some(size);
     report.displayed = true;
+    if let (Some(spawn), Some(sprite)) = (report.spawn, &mut report.blend_preview.appearance) {
+        sprite.playback = Some(SpritePlayback {
+            frames: image.frames,
+            framerate: spawn.framerate,
+            play_once: spawn.play_once,
+        });
+    }
     let sprite = report.blend_preview.appearance;
     image.world_size = size;
     image.displayed = true;

@@ -8,9 +8,9 @@ use super::ORDINARY_COLOR_UNSUPPORTED_TEXTURE_FLAGS;
 pub(crate) const FLAG: u32 = 256;
 pub(crate) const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_MATERIALS: usize = 128;
-const MAX_TIME_SECONDS: f64 = 3600.0;
-const MAX_ASSET_BYTES: usize = 16 * 1024 * 1024;
-const MAX_FRAMES: u16 = 64;
+pub const MAX_TIME_SECONDS: f64 = 3600.0;
+pub(crate) const MAX_ASSET_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_FRAMES: u16 = 64;
 const MAX_AXIS: u32 = 512;
 const MAX_RATE: f64 = 120.0;
 const DEFAULT_RATE: f32 = 15.0;
@@ -56,14 +56,18 @@ impl Playback {
     }
 
     pub(super) fn payload_bytes(self, texture: &Vtf) -> usize {
-        let frame_bytes: usize = (0..texture.mip_count)
-            .map(|mip| {
-                let (width, height) = texture.mip_size(mip);
-                (width as usize * 4).next_multiple_of(UPLOAD_ROW_ALIGNMENT) * height as usize
-            })
-            .sum();
-        (frame_bytes + BINDING_BYTES) * self.frames().len()
+        frame_payload_bytes(texture, self.frames().len())
     }
+}
+
+pub(crate) fn frame_payload_bytes(texture: &Vtf, frames: usize) -> usize {
+    let frame_bytes: usize = (0..texture.mip_count)
+        .map(|mip| {
+            let (width, height) = texture.mip_size(mip);
+            (width as usize * 4).next_multiple_of(UPLOAD_ROW_ALIGNMENT) * height as usize
+        })
+        .sum();
+    (frame_bytes + BINDING_BYTES) * frames
 }
 
 impl Layer {

@@ -29,6 +29,7 @@ assets and blocked team spawns before compilation.
 | Overlays | Supported unnamed projections bound to direct child world/detail or terrain faces. |
 | Cubemap samples | Supported positions and direct ordinary world/detail manual bindings. |
 | Visibility helpers and occluders | Checked static helper classes and supported geometry. |
+| `func_instance_parms` | Optional type hints. The compiler consumes this helper. |
 | Saved atlas regions | Valid editor-only catalogs stay in child sources and are omitted from compiled assemblies. |
 
 Use [Instance contents](instance-contents.md) to see child materials, terrain,
@@ -225,6 +226,30 @@ such as overlay fitting before you replace the material with a token.
 Use [explicit forwarding](instance-authoring.md#forward-light-values-through-nested-references)
 for a nested child.
 
+## Entity values per reference
+
+1. In the child, set a supported property to a token, for example
+   `$Arrow` in an overlay's `material` field. Save the child.
+2. In the parent, select the reference. Set `replace01` to
+   `$Arrow decals/arrow_left`. Use a free slot for each additional value.
+3. Click **Refresh instance contents**. Compile the parent.
+
+| Child | Bind these values |
+| --- | --- |
+| `info_overlay` | Material, render order, UV limits and fade distances |
+| `env_cubemap` | `cubemapsize` |
+| `env_fog_controller` | Static fog settings within the [child limits](fog.md#fog-controllers-in-a-child-map) |
+| `light`, `light_spot` | Built-in `style` from 0 to 11 |
+| `func_brush` | `vrad_brush_cast_shadows` and supported `spawnflags` |
+
+The value must pass the same checks as a literal. Set spatial values,
+names, connections and target sides in the child.
+
+To keep type hints, add one `func_instance_parms` to the child. Set
+`parm1` to `$Arrow material`. Use `parm2` through `parm10` for other hints.
+Each name must be unique. A hint supplies no value. The field on the
+receiving entity determines which values it accepts.
+
 ## Static props per reference
 
 Use one assembly with different models, skins or collision settings.
@@ -312,9 +337,9 @@ Spotlights also support `_inner_cone`, `_cone`, `_exponent` and signed `pitch`; 
 Sun lights support `_light`, `_lightHDR`, `_ambient`, `_ambientHDR`, `_lightscaleHDR`, `_AmbientScaleHDR` and `SunSpreadAngle`.
 See [light falloff bindings](instance-authoring.md#bind-light-falloff-distances) for the distance rules.
 See [legacy attenuation bindings](instance-authoring.md#bind-legacy-light-attenuation) for coefficient rules and percentage-distance precedence.
-Bindings apply to direct child brush materials and supported light and static prop fields.
+Bindings apply to direct child brush materials and supported entity fields.
 Nested references bind their own direct children. Explicit forwarding can pass a literal through each of the supported four helper levels, including same-name passthrough.
-Every hop must declare its binding. Implicit ancestor search, same-helper slot lookup, recursive or partial text replacement and parameter declarations remain unsupported.
+Every hop must declare its binding. Implicit ancestor search, same-helper slot lookup, recursive substitution and partial text replacement remain unsupported.
 
 ## Names and parameters
 
@@ -347,7 +372,7 @@ Automatic names, scripts and general target lookup are unavailable.
 
 Each spotlight must reference one visible endpoint in its immediate child, with exact name spelling.
 Missing, duplicate, external, coincident and colliding targets stop the build. Keep both lamp and endpoint inside a lit compile region.
-The parent reports endpoint counts before region filtering. It does not preview child targets or targeting guides.
+Enable **Entity helpers**. Select the reference to see the spotlight direction. The parent counts targets before region filtering.
 Endpoint parenting, I/O and dynamic references remain unsupported.
 
 ## Source ownership

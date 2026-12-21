@@ -319,15 +319,7 @@ fn field(
         result.description =
             "Stored in the water transition projection. Use Overlay… to refit or rebind it.".into();
     }
-    if compiler::instances::static_prop_parameter(
-        entity.classname().unwrap_or_default(),
-        &result.key,
-        &result.value,
-    )
-    .is_some()
-    {
-        result.description = "Static prop template. Bind this value with replace01–replace10 on the containing func_instance. Compile the parent map.".into();
-    } else if map_core::light::value_parameter(
+    if compiler::instances::entity_parameter(
         entity.classname().unwrap_or_default(),
         &result.key,
         &result.value,
@@ -337,7 +329,7 @@ fn field(
         if !result.description.is_empty() {
             result.description.push(' ');
         }
-        result.description.push_str("Unresolved template light value. The immediately containing func_instance must bind this whole-value token through replace01–replace10. Standalone compilation and authored-lighting preview are unavailable until it is resolved.");
+        result.description.push_str("Instance parameter. Bind this entire value with replace01–replace10 on the containing reference. Compile the parent map.");
     }
     if detail_tint {
         result.description = "Three integer linear RGB channels from 0 to 255 attenuate compiled detail lighting. White keeps its original intensity; 128 approximately halves a linear channel. Compiler Fullbright starts from tinted white. Dynamic lights and the client's mat_fullbright override keep their engine behavior.".into();

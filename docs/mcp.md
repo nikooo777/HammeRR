@@ -1664,7 +1664,8 @@ Filters apply after the join. Set `instance_contents: false` to restore the pare
 A stale child invalidates the join and the reference display.
 
 Use `entity_helpers` for markers and `entity_images` for supported icons.
-Each owner reports `point_helpers`. Pick or frame the outer reference even if
+Each owner reports `point_helpers` and `visibility_brushes`. Use
+`tool_textures: true` to see tool surfaces on child visibility helpers. Pick or frame the outer reference even if
 the child has only lights, targets, lighting origins, spawns, fog or cubemap
 samples. Child fog markers cannot set the parent fog. Player starts use markers.
 Repeated and nested props retain their selected skins and outer-reference selection.
@@ -3116,6 +3117,12 @@ Refresh, Collapse and Compile check the resolved materials.
 In Textured view, `instance_contents: true` also projects supported child
 overlays. Edit the projection in the child.
 
+For [other entity fields](instances.md#entity-values-per-reference), read
+`light_value_bindings.entity_fields` for class, key and FGD type.
+Use `set_entity_properties` to set a token in the child and a literal
+on the reference. One optional `func_instance_parms` accepts `parm1` to
+`parm10` type hints such as `$Arrow material`. Set values on each placement.
+
 For [prop variants](instances.md#static-props-per-reference), read
 `get_compile_settings` → `light_value_bindings.static_prop_fields`.
 Use `set_entity_properties` to set a child `prop_static` field such as
@@ -3153,7 +3160,7 @@ The reference form preserves template text; standalone refresh and compile need 
 Use at most ten slots; each effective field must fit 512 bytes. `nested_forwarding` and `root_literal_only` report this scope.
 Save the child, refresh contents, then compile the parent. Missing, duplicate and unused bindings fail explicitly.
 Unresolved standalone templates fail in every build mode and are excluded from authored-lighting preview, including distance, sun spread, HDR color or gain tokens with sky ambient off.
-The reference form preserves bindings. Extraction with parameters and general replacements remain unsupported.
+The reference form preserves bindings. Extract the assembly before adding bindings.
 
 Static-prop packing accepts up to eight Patch include edges with one basetexture edit per Patch.
 All original materials and declared textures stay packed. Deeper edits win within each type; replacements apply after all inserts.

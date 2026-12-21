@@ -536,9 +536,7 @@ impl<'a> Collection<'a> {
                 format!("entity {} detail sprite", entity.id),
             )?;
         }
-        if class == "prop_static"
-            && let Some((_, message)) = compiler::instances::unresolved_parameter(entity)
-        {
+        if let Some((_, message)) = compiler::instances::unresolved_parameter(entity) {
             return Err(message);
         }
         if class == "func_instance" && matches!(self.input, Input::Package(_)) {

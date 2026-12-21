@@ -55,6 +55,7 @@ enum SolidOwner {
     World,
     Detail,
     Entity,
+    VisibilityHelper,
 }
 
 /// Hammer's color for entities whose editor block has none.
@@ -841,7 +842,7 @@ impl Builder<'_> {
                         .collect::<Vec<_>>();
                     if overlays.is_empty() {
                         self.add_polygon(
-                            (id, side, terrain_owner_supported),
+                            (id, side, owner),
                             &face.vertices,
                             face.plane.normal,
                             &side.material,
@@ -857,7 +858,7 @@ impl Builder<'_> {
                                 projected.rotation = projection.rotation;
                             }
                             self.add_polygon(
-                                (id, &projected, false),
+                                (id, &projected, SolidOwner::Entity),
                                 &overlay.points,
                                 face.plane.normal,
                                 &overlay.material,
@@ -915,6 +916,11 @@ impl Builder<'_> {
         self.reference_budget = layer.remaining;
         for brush in &layer.brushes {
             let tint = self.surface_tint(selected.contains(&ObjectId::Entity(brush.owner)));
+            let owner = if brush.visibility_helper.is_some() {
+                SolidOwner::VisibilityHelper
+            } else {
+                SolidOwner::Entity
+            };
             for face in &brush.faces {
                 let side = &face.side;
                 self.reference_side = Some((brush.owner, face.original_side));
@@ -941,7 +947,7 @@ impl Builder<'_> {
                 match &face.surface {
                     Surface::Polygon(points) => {
                         self.add_polygon(
-                            (id, side, false),
+                            (id, side, owner),
                             points,
                             face.normal,
                             &side.material,
@@ -1062,7 +1068,7 @@ impl Builder<'_> {
 
     fn add_polygon(
         &mut self,
-        (face, side, structural): (FaceId, &source_formats::vmf::Side, bool),
+        (face, side, owner): (FaceId, &source_formats::vmf::Side, SolidOwner),
         points: &[DVec3],
         normal: DVec3,
         name: &str,
@@ -1072,6 +1078,8 @@ impl Builder<'_> {
         if !self.admit_surface(face, side, normal, points) {
             return;
         }
+        let structural = matches!(owner, SolidOwner::World | SolidOwner::Detail);
+        let helper = owner == SolidOwner::VisibilityHelper;
         let material = self.material(name);
         let emission = self.surface_emission(material, face, true);
         let info = self.library.get(material);
@@ -1088,7 +1096,9 @@ impl Builder<'_> {
         let missing_base = info.base.is_none() || info.missing;
         let mut lighting_receiver = 0;
         if self.lighting.report.active {
-            let reason = if tool {
+            let reason = if helper {
+                Some("Visibility helpers are excluded from authored lighting")
+            } else if tool {
                 Some("Tool and sky surfaces are excluded from authored lighting")
             } else if missing_base {
                 Some("Authored lighting needs an available base display texture")
@@ -1117,7 +1127,7 @@ impl Builder<'_> {
             .filter(|pool| pool.face == face)
             .map_or([0.0; 4], |pool| pool.tangent);
         let water_capture = if structural { WATER_CAPTURE_BRUSH } else { 0 };
-        if self.normal_maps.active && !tool {
+        if self.normal_maps.active && !tool && !helper {
             let result = self
                 .normal_asset(material, NormalReceiver::Flat)
                 .and_then(|asset| {
@@ -1179,7 +1189,8 @@ impl Builder<'_> {
         if selected {
             self.selection_loop(points.iter().map(|point| point.as_vec3()));
         }
-        if (structural || self.reference_side.is_some())
+        if !helper
+            && (structural || self.reference_side.is_some())
             && let Some(target) = self.projection_target(side.id, tool)
         {
             self.projections

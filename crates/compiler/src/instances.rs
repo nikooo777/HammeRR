@@ -14,6 +14,7 @@ mod bindings;
 pub(crate) mod brush_models;
 mod collapse;
 mod cubemaps;
+mod declarations;
 mod editor_metadata;
 mod entities;
 mod expand;
@@ -34,11 +35,14 @@ pub(crate) fn admit_static_prop(entity: &Entity) -> Result<(), String> {
     props::admit_root(entity)
 }
 
-pub use bindings::{unresolved_material, unresolved_parameter};
+pub use bindings::{
+    ENTITY_BINDING_FIELDS, entity_parameter, unresolved_material, unresolved_parameter,
+};
 pub use brush_models::is_model as is_brush_model;
 pub(crate) use collapse::custodied_origin as validate_origin_custody;
 pub use collapse::{CollapseEntityKind, collapse_entity_kind, remap_collapsed_entity_sides};
 pub use cubemaps::remap_collapsed_cubemap_sides;
+pub use declarations::parameter_declaration;
 pub use extraction::{equivalent_extraction, verify_extracted_solid};
 pub use names::validate_fixup_name;
 pub use occurrences::{MAX_OCCURRENCE_BYTES, OccurrencePath, OccurrenceStep, serialize_occurrence};
@@ -728,9 +732,15 @@ fn child_admission(
     }
     for entity in child.entities.iter().filter(|entity| !entity.hidden) {
         control.checkpoint()?;
+        if declarations::is_declaration(entity) {
+            continue;
+        }
         if is_instance(entity) {
             helper_template_admission(entity)
                 .map_err(|error| format!("Child instance {}: {error}", entity.id))?;
+            continue;
+        }
+        if bindings::defer_admission(entity)? {
             continue;
         }
         if let Some(kind) = entities::kind(entity) {
@@ -930,6 +940,7 @@ pub struct InstanceBrush<'a> {
     pub original: u32,
     pub detail: bool,
     pub model: Option<&'a Entity>,
+    pub visibility_helper: Option<(&'static str, &'a Entity)>,
     pub solid: &'a Solid,
 }
 
@@ -1051,35 +1062,47 @@ impl PreparedInstances<'_> {
         Ok(self.brushes(true))
     }
 
-    fn brushes(&self, models: bool) -> impl Iterator<Item = InstanceBrush<'_>> {
+    fn brushes(&self, reference: bool) -> impl Iterator<Item = InstanceBrush<'_>> {
         self.vmf
             .world
             .solids
             .iter()
-            .map(|solid| (solid, false, None))
+            .map(|solid| (solid, false, None, None))
             .chain(
                 self.vmf
                     .entities
                     .iter()
                     .filter_map(move |entity| {
-                        if visclusters::is_helper(entity) || occluders::is_helper(entity) {
-                            return None;
+                        if visclusters::is_helper(entity) {
+                            return reference.then_some((
+                                entity,
+                                None,
+                                Some(("func_viscluster", entity)),
+                            ));
+                        }
+                        if occluders::is_helper(entity) {
+                            return reference.then_some((
+                                entity,
+                                None,
+                                Some(("func_occluder", entity)),
+                            ));
                         }
                         let model = match brush_models::classname(entity) {
-                            Some("func_brush" | "func_wall") if models => Some(entity),
+                            Some("func_brush" | "func_wall") if reference => Some(entity),
                             Some(_) => return None,
                             None => None,
                         };
-                        Some((entity, model))
+                        Some((entity, model, None))
                     })
-                    .flat_map(|(entity, model)| {
+                    .flat_map(|(entity, model, helper)| {
+                        let detail = model.is_none() && helper.is_none();
                         entity
                             .solids
                             .iter()
-                            .map(move |solid| (solid, model.is_none(), model))
+                            .map(move |solid| (solid, detail, model, helper))
                     }),
             )
-            .filter_map(move |(solid, detail, model)| {
+            .filter_map(move |(solid, detail, model, visibility_helper)| {
                 let (owner, file, original, _) =
                     &self.provenance.get(&format!("solid:{}", solid.id))?.legacy;
                 Some(InstanceBrush {
@@ -1088,6 +1111,7 @@ impl PreparedInstances<'_> {
                     original: *original,
                     detail,
                     model,
+                    visibility_helper,
                     solid,
                 })
             })
@@ -1317,18 +1341,6 @@ fn resolve_purpose_roots<'a>(
     purpose: PreparationPurpose<'_>,
     roots: Option<&BTreeSet<u32>>,
 ) -> Result<PreparedInstances<'a>, Diagnostic> {
-    if let Some(diagnostic) = vmf
-        .entities
-        .iter()
-        .filter(|entity| {
-            entity
-                .classname()
-                .is_some_and(|class| class.eq_ignore_ascii_case("func_instance_parms"))
-        })
-        .find_map(crate::map::unresolved_instance_diagnostic)
-    {
-        return Err(diagnostic);
-    }
     if requires_source(vmf) && source.is_none() {
         return Err(Diagnostic::error(
             "Save the parent VMF before resolving instances",
@@ -1366,6 +1378,22 @@ fn prepare_purpose<'a>(
     prepare_purpose_roots(vmf, source, control, report, purpose, None)
 }
 
+fn consume_helpers(
+    mut document: Document,
+    helpers: &[&Entity],
+    declaration: Option<u32>,
+) -> Result<Vmf, String> {
+    document
+        .edit("consume instance helpers", |tx| {
+            for id in helpers.iter().map(|helper| helper.id).chain(declaration) {
+                tx.remove(ObjectId::Entity(id))?;
+            }
+            Ok(())
+        })
+        .map_err(|error| error.to_string())?;
+    Ok(document.into_vmf())
+}
+
 fn prepare_purpose_roots<'a>(
     vmf: &'a Vmf,
     source: Option<&SourceContext>,
@@ -1387,6 +1415,7 @@ fn prepare_purpose_roots<'a>(
     };
     validate_precise(vmf, control).map_err(|message| Diagnostic::error(message, None, None))?;
     let vmf = prepared.vmf.as_ref();
+    let declaration = parameter_declaration(vmf)?.filter(|_| !purpose.is_collapse());
     if matches!(purpose, PreparationPurpose::Compile(..)) {
         for solid in bindings::visible_solids(vmf) {
             control
@@ -1417,17 +1446,24 @@ fn prepare_purpose_roots<'a>(
         ordering::ScopePlan::capture(vmf, purpose.is_collapse(), &mut order_work, control)
             .map_err(|message| Diagnostic::error(message, None, None))?;
     if !requires_source(vmf) {
-        if order_plan.order.is_some() {
+        if order_plan.order.is_some() || declaration.is_some() {
+            let error = |message| Diagnostic::error(message, None, None);
             let mut output = vmf.clone();
-            ordering::apply(
-                &mut output,
-                &order_plan,
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                &mut order_work,
-                control,
-            )
-            .map_err(|message| Diagnostic::error(message, None, None))?;
+            if declaration.is_some() {
+                let document = Document::try_new(output).map_err(|err| error(err.to_string()))?;
+                output = consume_helpers(document, &[], declaration).map_err(error)?;
+            }
+            if order_plan.order.is_some() {
+                ordering::apply(
+                    &mut output,
+                    &order_plan,
+                    &BTreeMap::new(),
+                    &BTreeMap::new(),
+                    &mut order_work,
+                    control,
+                )
+                .map_err(error)?;
+            }
             prepared.vmf = Cow::Owned(output);
         }
         return Ok(prepared);
@@ -1450,18 +1486,6 @@ fn prepare_purpose_roots<'a>(
         )
     };
     let first = helpers[0];
-    if let Some(diagnostic) = vmf
-        .entities
-        .iter()
-        .filter(|entity| {
-            entity
-                .classname()
-                .is_some_and(|class| class.eq_ignore_ascii_case("func_instance_parms"))
-        })
-        .find_map(crate::map::unresolved_instance_diagnostic)
-    {
-        return Err(diagnostic);
-    }
     let check = |result: Result<(), String>| result.map_err(|error| failure(first, error));
     check(vmf.validate_ids().map_err(|error| error.to_string()))?;
     if helpers.len() > MAX_INSTANCES
@@ -1495,15 +1519,8 @@ fn prepare_purpose_roots<'a>(
             })
             .map_err(|error| failure(helper, error.to_string()))?;
     }
-    document
-        .edit("consume instance helpers", |tx| {
-            for helper in &helpers {
-                tx.remove(ObjectId::Entity(helper.id))?;
-            }
-            Ok(())
-        })
-        .map_err(|error| failure(first, error.to_string()))?;
-    let mut expanded = document.into_vmf();
+    let mut expanded =
+        consume_helpers(document, &helpers, declaration).map_err(|error| failure(first, error))?;
     check(expanded.validate_ids().map_err(|error| error.to_string()))?;
     let mut expanded_sources = expansion.finish();
     ordering::apply(

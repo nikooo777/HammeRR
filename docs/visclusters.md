@@ -12,7 +12,7 @@ Group open leaves into one visibility cluster, including dry, wet and portal lea
    effective groups and grouped leaves.
 
 Use a supported FGD through **Load FGD…** if the class is absent.
-Supported child volumes also compile through referenced assemblies.
+For a [child volume](instance-contents.md), enable **Instance contents** and **Tool textures**. Click the volume to select the outer reference.
 
 ## Limits
 

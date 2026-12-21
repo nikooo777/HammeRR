@@ -88,7 +88,7 @@ and refresh. Close any other document that owns the child before you save it.
 - Props use their initial pose. Physics, runtime fade and DX-level behavior are not simulated.
 - A model read, pose or shared geometry-budget failure hides the reference layer and reports an error. Root reference markers can remain visible.
 - Hidden child content is omitted. Editor visibility filters apply to the outer reference; the working region tests its full content bounds.
-- Child visibility helpers can compile without a reference mesh or icon.
+- Enable **Tool textures** to see tool faces on child visibility clusters and occluders. Frame includes their source bounds. Compile to see the visibility result.
 - **Textured** shows supported [overlays](overlays.md) on the visible child faces.
   Open the child to edit the projection. Click its receiver in the parent to select the reference.
 - Source edits or changed dependencies require another refresh.

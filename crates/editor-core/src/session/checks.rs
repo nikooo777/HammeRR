@@ -136,7 +136,6 @@ impl Session {
             *face_counts.entry(side.id).or_default() += 1;
         }
         let scene = instances::Scene::new(self, &counts, &mut result);
-        let has_instances = scene.required;
         let mut asset_checks = self.game_error.is_none();
         let (materials, models) = if asset_checks {
             match self.game.list("materials", ".vmt").and_then(|materials| {
@@ -256,27 +255,6 @@ impl Session {
                 }
             } else if has_definitions && !classname.is_empty() {
                 result.add(Severity::Warning, "unknown_class", &location, format!("{classname} is not declared in the loaded FGD. Custom classes are preserved; verify support in the game."), None);
-            }
-            if compiler::map::unresolved_instance_class(classname) {
-                if !has_instances
-                    && let Some(diagnostic) = compiler::map::unresolved_instance_diagnostic(entity)
-                {
-                    result.add(
-                        Severity::Error,
-                        "compiler_entity",
-                        &location,
-                        diagnostic.message,
-                        None,
-                    );
-                }
-            } else if compiler::map::unsupported_entity_class(classname) && !entity.hidden {
-                result.add(
-                    Severity::Warning,
-                    "compiler_entity",
-                    &location,
-                    format!("The native compiler currently omits {classname}."),
-                    None,
-                );
             }
             if let Some((key, message)) = compiler::instances::unresolved_parameter(entity) {
                 result.add(

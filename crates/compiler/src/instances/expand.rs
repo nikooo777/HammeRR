@@ -193,7 +193,7 @@ impl<'a> Expansion<'a> {
         if self.nodes > MAX_TOTAL_NODES {
             return Err(format!("Instance sources exceed {MAX_TOTAL_NODES} nodes"));
         }
-        let child = Vmf::from_nodes(&parsed).map_err(|error| error.to_string())?;
+        let mut child = Vmf::from_nodes(&parsed).map_err(|error| error.to_string())?;
         validate_precise(&child, self.control)
             .map_err(|error| format!("Instance {relative}: {error}"))?;
         if crate::lighting::emission::material_emission_native_direct(&child.world.properties)
@@ -224,6 +224,8 @@ impl<'a> Expansion<'a> {
         let positions = targets.positions(&mut self.work, self.control)?;
         child_admission(&child, self.control, &positions)
             .map_err(|error| format!("Instance {relative}: {error}"))?;
+        let declaration = parameter_declaration(&child)
+            .map_err(|error| format!("Instance {relative}: {}", error.message))?;
         if self.purpose.is_collapse() {
             collapse::child(&child).map_err(|error| format!("Instance {relative}: {error}"))?;
             if self.purpose.materials().is_none()
@@ -238,6 +240,9 @@ impl<'a> Expansion<'a> {
             }
         }
         drop(positions);
+        if let Some(id) = declaration {
+            child.entities.retain(|entity| entity.id != id);
+        }
         let ignored = child
             .world
             .properties
@@ -453,15 +458,28 @@ impl<'a> Expansion<'a> {
                             EditError::Invalid(format!("Child occluder {}: {error}", entity.id))
                         })?;
                 } else if overlays::is_helper(entity) {
-                    let generated = self
-                        .overlay(tx, entity, owner.id, &relative, transforms)
+                    let effective = bindings
+                        .resolve(entity, overlays::admit, &mut self.work, self.control)
                         .map_err(|error| {
                             EditError::Invalid(format!("Child overlay {}: {error}", entity.id))
                         })?;
-                    overlay_bindings.push((entity, generated));
-                } else if cubemaps::is_helper(entity) {
                     let generated = self
-                        .cubemap(tx, entity, owner.id, &relative, transforms)
+                        .overlay(tx, &effective, owner.id, &relative, transforms)
+                        .map_err(|error| {
+                            EditError::Invalid(format!("Child overlay {}: {error}", entity.id))
+                        })?;
+                    if self.purpose.is_collapse() {
+                        tx.entity_mut(generated)?.editor = entity.editor.clone();
+                    }
+                    overlay_bindings.push((entity.id, generated));
+                } else if cubemaps::is_helper(entity) {
+                    let effective = bindings
+                        .resolve(entity, cubemaps::admit, &mut self.work, self.control)
+                        .map_err(|error| {
+                            EditError::Invalid(format!("Child cubemap {}: {error}", entity.id))
+                        })?;
+                    let generated = self
+                        .cubemap(tx, &effective, owner.id, &relative, transforms)
                         .map_err(|error| {
                             EditError::Invalid(format!("Child cubemap {}: {error}", entity.id))
                         })?;
@@ -519,8 +537,9 @@ impl<'a> Expansion<'a> {
                         let effective = bindings
                             .resolve(
                                 entity,
-                                kind,
-                                &target_positions,
+                                |effective| {
+                                    entities::admit_with_targets(effective, kind, &target_positions)
+                                },
                                 &mut self.work,
                                 self.control,
                             )
@@ -571,17 +590,18 @@ impl<'a> Expansion<'a> {
                 tx.entity_mut(generated)?.properties.set("sides", rewritten);
             }
             for (original, generated) in overlay_bindings {
+                let overlay = tx.entity_mut(generated)?;
                 let rewritten = overlays::remap_sides(
-                    original,
+                    overlay,
                     local_sides.as_ref().unwrap(),
                     displacement_sides.as_ref().unwrap(),
                     &mut self.work,
                     self.control,
                 )
                 .map_err(|error| {
-                    EditError::Invalid(format!("Child overlay {}: {error}", original.id))
+                    EditError::Invalid(format!("Child overlay {original}: {error}"))
                 })?;
-                tx.entity_mut(generated)?.properties.set("sides", rewritten);
+                overlay.properties.set("sides", rewritten);
             }
             Ok(())
         })();
@@ -880,8 +900,12 @@ impl<'a> Expansion<'a> {
         let lower_pose = self.purpose.materials().is_some() && rotation.is_some();
         self.objects = self.objects.saturating_add(1 + shape.brushes);
         self.sides = self.sides.saturating_add(shape.sides);
-        let property_bytes = original
-            .properties
+        let resolved = bindings
+            .resolve_properties(original, &mut self.work, self.control)
+            .map_err(EditError::Invalid)?;
+        let property_bytes = resolved
+            .as_ref()
+            .unwrap_or(&original.properties)
             .iter()
             .try_fold(0_usize, |bytes, (key, value)| {
                 bytes.checked_add(key.len())?.checked_add(value.len())
@@ -926,7 +950,8 @@ impl<'a> Expansion<'a> {
         }
         self.work = work;
         let mut source = Entity::new(original.id, classname);
-        source.properties = original.properties.clone();
+        let bound = resolved.is_some();
+        source.properties = resolved.unwrap_or_else(|| original.properties.clone());
         source
             .solids
             .try_reserve_exact(shape.brushes)
@@ -936,6 +961,9 @@ impl<'a> Expansion<'a> {
             source
                 .solids
                 .push(bindings.resolve_solid(solid).map_err(EditError::Invalid)?);
+        }
+        if bound {
+            brush_models::admit(&source).map_err(EditError::Invalid)?;
         }
         brush_models::check_source(&source, self.control).map_err(EditError::Invalid)?;
         let origins = if let Some((fs, brush_texture_shadows)) = self.purpose.materials() {

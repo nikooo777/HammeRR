@@ -34,7 +34,7 @@ These inputs enable or disable retained polygons. They do not restore faces remo
 - Source boundaries and generated cuts must keep their topology after native vertex conversion. Collapsed gaps, lost slivers, nonplanar stored rings and ambiguous conversions fail explicitly. Even a small authored offset can differ from an exact shared boundary.
 - Checked arithmetic and shared work, point and fragment limits remain. Invalid geometry is not replaced with an empty record.
 - Child runtime parenting and named control are unsupported.
-- Child helper counts do not imply parent viewport geometry or picking.
+- Enable **Instance contents** and **Tool textures** to see child brushes. Click a brush to select the outer reference. Both start states show the source shape.
 - Native sky-view occlusion uses the player's connected-area mask. A helper in a separate sky-only area does not hide that sky's props.
 
 <!-- page-nav -->

@@ -55,25 +55,35 @@ impl<'a> Scene<'a> {
             expanded: None,
             required: instances::requires_source(source),
         };
-        if scene.required {
-            match prepare(session) {
-                Ok(prepared) => scene.expanded = Some(prepared),
-                Err(problem) => {
-                    let object = problem
-                        .object
-                        .as_deref()
-                        .and_then(|id| crate::identity::parse_id(id).ok())
-                        .filter(
-                            |id| matches!(id, ObjectId::Entity(key) if counts.get(key) == Some(&1)),
-                        );
-                    let location = Location {
-                        object,
-                        path: problem.object.unwrap_or_else(|| "instances".into()),
-                        ..Location::default()
-                    };
-                    report.add(Severity::Error, "instance_source", &location,
-                        format!("{} Child assets and spawn clearance were not checked. Correct the source and run checks again.", problem.message), None);
-                }
+        let prepared = if scene.required {
+            prepare(session).map(Some)
+        } else {
+            instances::parameter_declaration(source).map(|_| None)
+        };
+        match prepared {
+            Ok(prepared) => scene.expanded = prepared,
+            Err(problem) => {
+                let object = problem
+                    .object
+                    .as_deref()
+                    .and_then(|id| crate::identity::parse_id(id).ok())
+                    .filter(
+                        |id| matches!(id, ObjectId::Entity(key) if counts.get(key) == Some(&1)),
+                    );
+                let location = Location {
+                    object,
+                    path: problem.object.unwrap_or_else(|| "instances".into()),
+                    ..Location::default()
+                };
+                let message = if scene.required {
+                    format!(
+                        "{} Child assets and spawn clearance were not checked. Correct the source and run checks again.",
+                        problem.message
+                    )
+                } else {
+                    problem.message
+                };
+                report.add(Severity::Error, "instance_source", &location, message, None);
             }
         }
         scene

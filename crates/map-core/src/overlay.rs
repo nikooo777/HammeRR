@@ -183,6 +183,13 @@ fn fade(value: f32, key: &str) -> Result<f32, String> {
 }
 
 fn material(raw: &str) -> Result<String, String> {
+    if raw.contains('$') {
+        return Err(if crate::light::parameter_name(raw).is_some() {
+            format!("Overlay material {raw} requires a binding on the containing instance")
+        } else {
+            "An overlay material parameter must occupy the entire field".into()
+        });
+    }
     let material =
         asset_relative(raw.trim()).map_err(|error| format!("Overlay material: {error}"))?;
     let material = material.strip_prefix("materials/").unwrap_or(&material);

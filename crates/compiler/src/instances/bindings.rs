@@ -1,8 +1,38 @@
-use source_formats::vmf::Side;
+use source_formats::vmf::{Properties, Side};
 
 use super::*;
 
 const MAX_BINDINGS: usize = 10;
+
+pub const ENTITY_BINDING_FIELDS: &[(&str, &str, &str)] = &[
+    ("env_fog_controller", "fogcolor", "color255"),
+    ("env_fog_controller", "fogcolor2", "color255"),
+    ("env_fog_controller", "fogdir", "string"),
+    ("env_fog_controller", "fogstart", "string"),
+    ("env_fog_controller", "fogend", "string"),
+    ("env_fog_controller", "fogmaxdensity", "float"),
+    ("env_fog_controller", "fogenable", "choices"),
+    ("env_fog_controller", "fogblend", "choices"),
+    ("env_fog_controller", "fogradial", "choices"),
+    ("env_fog_controller", "farz", "string"),
+    ("env_fog_controller", "HDRColorScale", "float"),
+    ("env_fog_controller", "ZoomFogScale", "float"),
+    ("env_fog_controller", "foglerptime", "float"),
+    ("env_fog_controller", "use_angles", "choices"),
+    ("env_cubemap", "cubemapsize", "choices"),
+    ("info_overlay", "material", "material"),
+    ("info_overlay", "RenderOrder", "integer"),
+    ("info_overlay", "StartU", "float"),
+    ("info_overlay", "EndU", "float"),
+    ("info_overlay", "StartV", "float"),
+    ("info_overlay", "EndV", "float"),
+    ("info_overlay", "fademindist", "float"),
+    ("info_overlay", "fademaxdist", "float"),
+    ("light", "style", "choices"),
+    ("light_spot", "style", "choices"),
+    ("func_brush", "vrad_brush_cast_shadows", "choices"),
+    ("func_brush", "spawnflags", "flags"),
+];
 
 #[derive(Clone, Copy)]
 struct Binding<'a> {
@@ -78,25 +108,116 @@ fn has_forwarding(entity: &Entity) -> bool {
             .any(|(key, value)| replacement_key(key) && forwarding_name(value).is_some())
 }
 
-fn value_parameter<'a>(classname: &str, key: &str, value: &'a str) -> Option<&'a str> {
-    if !value.starts_with('$') {
+fn entity_field(classname: &str, key: &str) -> Option<&'static str> {
+    ENTITY_BINDING_FIELDS
+        .iter()
+        .find_map(|&(class, field, kind)| {
+            let matches = match class {
+                "info_overlay" | "env_cubemap" => {
+                    class.eq_ignore_ascii_case(classname) && field == key
+                }
+                "func_brush" => class == classname && field == key,
+                _ => class == classname && field.eq_ignore_ascii_case(key),
+            };
+            matches.then_some(kind)
+        })
+}
+
+pub fn entity_parameter<'a>(
+    classname: &str,
+    key: &str,
+    value: &'a str,
+) -> Option<(&'a str, &'static str)> {
+    use map_core::light::ValueKind;
+
+    if classname == "prop_static" {
+        return static_prop_parameter(classname, key, value);
+    }
+    let name = map_core::light::parameter_name(value)?;
+    let kind = match map_core::light::value_kind(classname, key) {
+        Some(ValueKind::Color) => "color255",
+        Some(ValueKind::HdrGain | ValueKind::SunSpreadAngle) => "float",
+        Some(ValueKind::FalloffDistance | ValueKind::AttenuationCoefficient) => "string",
+        Some(
+            ValueKind::SpotlightAngle
+            | ValueKind::SpotlightFocus
+            | ValueKind::SpotlightPitch
+            | ValueKind::FalloffRadius
+            | ValueKind::HardFalloff,
+        ) => "integer",
+        None => entity_field(classname, key)?,
+    };
+    Some((name, kind))
+}
+
+fn hidden_brush(entity: &Entity) -> bool {
+    entity.classname() == Some("func_brush")
+        && !entity.solids.is_empty()
+        && entity.solids.iter().all(|solid| solid.hidden)
+}
+
+fn malformed_overlay_material(entity: &Entity) -> Option<(&str, String)> {
+    if !overlays::is_helper(entity) {
         return None;
     }
-    if classname == "prop_static" {
-        return static_prop_parameter(classname, key, value).map(|(name, _)| name);
+    let (key, _) = entity.properties.iter().find(|(key, value)| {
+        key.eq_ignore_ascii_case("material")
+            && value.contains('$')
+            && (*key != "material" || map_core::light::parameter_name(value).is_none())
+    })?;
+    Some((
+        key,
+        format!(
+            "Overlay {} requires a whole $name in material. Embedded or malformed replacements are unsupported.",
+            entity.id
+        ),
+    ))
+}
+
+pub(super) fn defer_admission(entity: &Entity) -> Result<bool, String> {
+    if let Some((_, error)) = malformed_overlay_material(entity) {
+        return Err(error);
     }
-    map_core::light::value_parameter(classname, key, value)
+    let class = entity.classname().unwrap_or_default();
+    if hidden_brush(entity)
+        || !entity.properties.iter().any(|(key, value)| {
+            map_core::light::parameter_name(value).is_some() && entity_field(class, key).is_some()
+        })
+    {
+        return Ok(false);
+    }
+    // Resolution copies properties only. Validate the original envelope before each
+    // occurrence submits its effective values to the ordinary class validator.
+    if (class != "func_brush" && !entity.solids.is_empty())
+        || !entity.extra.is_empty()
+        || entity
+            .connections
+            .as_ref()
+            .is_some_and(|pairs| !pairs.is_empty())
+    {
+        return Err(format!(
+            "Child {class} {} has unexpected brush geometry, opaque blocks or connections",
+            entity.id
+        ));
+    }
+    Ok(true)
 }
 
 fn parameter(entity: &Entity) -> Option<(&str, &str)> {
+    if hidden_brush(entity) {
+        return None;
+    }
     let class = entity.classname()?;
     entity
         .properties
         .iter()
-        .find_map(|(key, value)| value_parameter(class, key, value).map(|name| (key, name)))
+        .find_map(|(key, value)| entity_parameter(class, key, value).map(|(name, _)| (key, name)))
 }
 
 pub fn unresolved_parameter(entity: &Entity) -> Option<(&str, String)> {
+    if let Some(error) = malformed_overlay_material(entity) {
+        return Some(error);
+    }
     let (key, name) = parameter(entity)?;
     Some((
         key,
@@ -141,7 +262,8 @@ pub fn unresolved_material(solid: u32, side: &Side) -> Option<String> {
     ))
 }
 
-fn validate_material(value: &str) -> Result<(), String> {
+fn validate_material(value: &str, work: &mut usize, control: &Control) -> Result<(), String> {
+    charge(work, value.len() * 2, control)?;
     let path = source_formats::gamefs::asset_relative(value).map_err(|error| error.to_string())?;
     if value.trim() != value
         || value.chars().any(char::is_control)
@@ -153,7 +275,7 @@ fn validate_material(value: &str) -> Result<(), String> {
         || path.ends_with(".vmt")
         || path.ends_with(".vtf")
     {
-        return Err("Use a relative brush material name without wildcards, empty components, surrounding whitespace, materials/ or a .vmt or .vtf extension".into());
+        return Err("Use a relative material name without wildcards, empty components, surrounding whitespace, materials/ or a .vmt or .vtf extension".into());
     }
     source_formats::keyvalues::validate_string(value).map_err(|error| error.to_string())
 }
@@ -264,16 +386,37 @@ impl<'a> Bindings<'a> {
         }
         for entity in child.entities.iter().filter(|entity| !entity.hidden) {
             control.checkpoint()?;
+            if hidden_brush(entity) {
+                continue;
+            }
             let nested = is_instance(entity);
+            let class = entity.classname().unwrap_or_default();
             for (key, value) in entity.properties.iter() {
                 self.unsupported(key)?;
-                if let Some(name) = value_parameter(entity.classname().unwrap_or(""), key, value) {
-                    let (index, _) = self.get(name).ok_or_else(|| {
+                if let Some((name, kind)) = entity_parameter(class, key, value) {
+                    let (index, binding) = self.get(name).ok_or_else(|| {
                         format!(
                             "Child entity {} field {key} is missing immediate binding ${name}",
                             entity.id
                         )
                     })?;
+                    if kind == "material" {
+                        validate_material(binding.value, work, control).map_err(|error| {
+                            format!(
+                                "Child overlay {} has an invalid material binding ${name}. {error}",
+                                entity.id
+                            )
+                        })?;
+                    }
+                    if key.eq_ignore_ascii_case("style") {
+                        charge(work, binding.value.len(), control)?;
+                        binding.value.trim().parse::<u8>().map_err(|_| {
+                            format!(
+                                "Child light {} needs a whole number for style ${name}",
+                                entity.id
+                            )
+                        })?;
+                    }
                     used[index] = true;
                 } else if nested && replacement_key(key) {
                     if let Some(name) = forwarding_name(value) {
@@ -297,7 +440,7 @@ impl<'a> Bindings<'a> {
         for (index, binding) in self.values[..self.len].iter().enumerate() {
             if !used[index] {
                 return Err(format!(
-                    "Instance binding ${} is unused by direct visible child brush materials, lights, static props or forwarding helpers",
+                    "Instance binding ${} is unused by direct visible child materials, entity fields or forwarding helpers",
                     binding.unwrap().name
                 ));
             }
@@ -337,8 +480,7 @@ impl<'a> Bindings<'a> {
                     solid.id, side.id
                 ));
             }
-            charge(work, binding.value.len() * 2, control)?;
-            validate_material(binding.value).map_err(|error| {
+            validate_material(binding.value, work, control).map_err(|error| {
                 format!(
                     "Child brush {} side {} has an invalid material binding ${}. {error}",
                     solid.id, side.id, binding.name
@@ -429,27 +571,51 @@ impl<'a> Bindings<'a> {
     pub fn resolve<'e>(
         &self,
         original: &'e Entity,
-        kind: entities::Kind,
-        targets: &map_core::light::Targets<'_>,
+        admit: impl FnOnce(&Entity) -> Result<(), String>,
         work: &mut usize,
         control: &Control,
     ) -> Result<Cow<'e, Entity>, String> {
-        if !has_parameters(original) {
+        let Some(properties) = self.resolve_properties(original, work, control)? else {
             return Ok(Cow::Borrowed(original));
+        };
+        if overlays::is_helper(original) {
+            charge(work, overlays::POSE_WORK, control)?;
+        }
+        let mut entity = Entity::new(original.id, "");
+        entity.properties = properties;
+        admit(&entity)?;
+        Ok(Cow::Owned(entity))
+    }
+
+    fn resolve_value<'v>(
+        &'v self,
+        class: &str,
+        key: &str,
+        value: &'v str,
+    ) -> Result<&'v str, String> {
+        let Some((name, _)) = entity_parameter(class, key, value) else {
+            return Ok(value);
+        };
+        self.get(name)
+            .map(|(_, binding)| binding.value)
+            .ok_or_else(|| format!("Missing immediate binding ${name} for {key}"))
+    }
+
+    pub fn resolve_properties(
+        &self,
+        original: &Entity,
+        work: &mut usize,
+        control: &Control,
+    ) -> Result<Option<Properties>, String> {
+        if !has_parameters(original) {
+            return Ok(None);
         }
         let classname = original.classname().unwrap_or("");
-        let resolve = |key: &str, value: &'e str| match value_parameter(classname, key, value) {
-            Some(name) => self
-                .get(name)
-                .map(|(_, binding)| binding.value)
-                .ok_or_else(|| format!("Missing immediate binding ${name} for {key}")),
-            None => Ok(value),
-        };
         let bytes = original
             .properties
             .iter()
             .try_fold(0_usize, |bytes, (key, value)| {
-                let value = resolve(key, value)?;
+                let value = self.resolve_value(classname, key, value)?;
                 bytes
                     .checked_add(key.len())
                     .and_then(|bytes| bytes.checked_add(value.len()))
@@ -459,15 +625,12 @@ impl<'a> Bindings<'a> {
             .checked_mul(2)
             .ok_or("Instance effective copy-work overflow")?;
         charge(work, amount, control)?;
-        let mut entity = Entity::new(original.id, "");
-        entity.properties.0.clear();
-        entity.properties.0.reserve(original.properties.0.len());
+        let mut properties = Vec::with_capacity(original.properties.0.len());
         for (key, value) in original.properties.iter() {
             control.checkpoint()?;
-            let value = resolve(key, value)?;
-            entity.properties.0.push((key.to_owned(), value.to_owned()));
+            let value = self.resolve_value(classname, key, value)?;
+            properties.push((key.to_owned(), value.to_owned()));
         }
-        entities::admit_with_targets(&entity, kind, targets)?;
-        Ok(Cow::Owned(entity))
+        Ok(Some(Properties(properties)))
     }
 }

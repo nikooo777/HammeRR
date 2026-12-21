@@ -72,6 +72,7 @@ pub struct Overlay {
 pub struct Brush {
     pub owner: u32,
     pub solid: u32,
+    pub visibility_helper: Option<&'static str>,
     pub faces: Vec<Face>,
     pub vertices: Range<u32>,
     pub indices: Range<u32>,
@@ -82,6 +83,7 @@ pub struct Brush {
 pub struct Face {
     pub original_side: u32,
     pub indices: Range<u32>,
+    pub edges: Range<u32>,
     pub side: Side,
     pub normal: DVec3,
     pub surface: Surface,
@@ -135,8 +137,9 @@ impl crate::scene::SceneMesh {
         &mut self,
         layer: &Layer<'_>,
         library: &mut crate::MaterialLibrary,
+        fs: &source_formats::gamefs::GameFs,
         selected: &std::collections::HashSet<map_core::ObjectId>,
-        selection_tint: bool,
+        view: crate::ViewOptions,
     ) -> Result<(), String> {
         let mesh = layer.mesh;
         let mut counts = [0usize; 3];
@@ -232,7 +235,7 @@ impl crate::scene::SceneMesh {
         for brush in &layer.brushes {
             let selected = selected.contains(&map_core::ObjectId::Entity(brush.owner));
             let color = if selected { SELECTED } else { COLOR };
-            let surface_color = if selection_tint { color } else { COLOR };
+            let surface_color = if view.selection_tint { color } else { COLOR };
             let first_vertex = self.vertices.len() as u32;
             self.vertices.extend(
                 mesh.vertices[brush.vertices.start as usize..brush.vertices.end as usize]
@@ -249,20 +252,46 @@ impl crate::scene::SceneMesh {
                         ..*vertex
                     }),
             );
-            self.indices.extend(
-                mesh.indices[brush.indices.start as usize..brush.indices.end as usize]
-                    .iter()
-                    .map(|index| first_vertex + (index - brush.vertices.start)),
-            );
             let first_line = self.reference_lines.len() as u32;
-            self.reference_lines.extend(
-                mesh.edges[brush.edges.start as usize..brush.edges.end as usize]
-                    .iter()
-                    .map(|line| LineVertex {
-                        color: [color[0], color[1], color[2], 255],
-                        ..*line
-                    }),
-            );
+            let mut index = brush.indices.start;
+            let mut edge = brush.edges.start;
+            for face in &brush.faces {
+                if face.indices.start != index
+                    || face.indices.end > brush.indices.end
+                    || face.edges.start != edge
+                    || face.edges.end > brush.edges.end
+                    || face.indices.end < index
+                    || face.indices.len() % 3 != 0
+                    || face.edges.end < edge
+                    || face.edges.len() % 2 != 0
+                {
+                    return Err("Invalid reference face range; ordinary scene retained".into());
+                }
+                index = face.indices.end;
+                edge = face.edges.end;
+                if brush.visibility_helper.is_some() && !view.tool_textures {
+                    let material = library.load(fs, &face.side.material);
+                    if library.get(material).tool {
+                        continue;
+                    }
+                }
+                self.indices.extend(
+                    mesh.indices[face.indices.start as usize..index as usize]
+                        .iter()
+                        .map(|index| first_vertex + (index - brush.vertices.start)),
+                );
+                self.reference_lines.extend(
+                    mesh.edges[face.edges.start as usize..edge as usize]
+                        .iter()
+                        .map(|line| LineVertex {
+                            color: [color[0], color[1], color[2], 255],
+                            ..*line
+                        }),
+                );
+            }
+            if index != brush.indices.end || edge != brush.edges.end {
+                return Err("Incomplete reference face ranges; ordinary scene retained".into());
+            }
             if selected && self.reference_lines.len() as u32 > first_line {
                 self.reference_selection_ranges
                     .push(first_line..self.reference_lines.len() as u32);

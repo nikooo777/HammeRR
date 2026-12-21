@@ -407,7 +407,10 @@ impl MaterialInfo {
             missing: base.is_none(),
             alpha_test: material.is_some_and(Material::alpha_test),
             translucent: material.is_some_and(Material::translucent),
-            tool: sky || material.is_some_and(Material::is_tool),
+            tool: sky
+                || material.is_some_and(|material| {
+                    material.is_tool() || material_path(name) == "materials/tools/toolsoccluder.vmt"
+                }),
             sky,
             sky3d_eligible,
             name: name.to_owned(),

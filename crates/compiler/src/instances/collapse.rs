@@ -302,7 +302,7 @@ pub(super) fn child(child: &Vmf) -> Result<(), String> {
         if entity.hidden {
             return Err("Show or remove hidden child entities before collapse".into());
         }
-        if is_instance(entity) {
+        if is_instance(entity) || declarations::is_declaration(entity) {
             helper(entity)?;
         } else {
             collapse_entity_kind(entity)?;

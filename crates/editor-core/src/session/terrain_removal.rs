@@ -6,6 +6,7 @@ use map_core::displacement::removal;
 use map_core::surface::FaceId;
 use map_core::{Document, EditError, carve, subobject};
 use serde_json::{Value, json};
+use source_formats::vmf::Solid;
 
 use super::clipping::{self, context, materials};
 use super::components::{self, ridge_bindings};
@@ -39,6 +40,7 @@ pub(super) struct Preview {
     pub(super) document: Document,
     pub(super) render_error: Option<String>,
     result: ClipResult,
+    pieces: Vec<Solid>,
     token: u64,
     targets: Vec<(FaceId, Vec<usize>)>,
     source: VertexSource,
@@ -55,6 +57,10 @@ pub(super) struct Preview {
 pub(super) struct State {
     pub(super) preview: Option<Preview>,
     serial: u64,
+}
+
+fn cut_pieces(document: &Document, result: &ClipResult) -> Result<Vec<Solid>, EditError> {
+    subobject::solids(document, result.cuts.iter().flat_map(|cut| &cut.solids))
 }
 
 pub fn result_json(result: &ClipResult, blend: TerrainBlendMode, partition: bool) -> Value {
@@ -188,9 +194,9 @@ impl Session {
             }
         }
         let mut document = self.document.preview_snapshot();
-        let result = document
+        let (result, pieces) = document
             .edit("preview terrain triangle removal", |tx| {
-                removal::remove(
+                let result = removal::remove(
                     tx,
                     &targets,
                     options(
@@ -200,7 +206,9 @@ impl Session {
                         terrain_context.as_deref(),
                     ),
                     &mut preparation,
-                )
+                )?;
+                let pieces = cut_pieces(tx.document(), &result)?;
+                Ok((result, pieces))
             })
             .map_err(|error| error.to_string())?;
         let sources = result
@@ -230,6 +238,7 @@ impl Session {
         self.geometry.terrain_removal.preview = Some(Preview {
             document,
             result,
+            pieces,
             render_error: None,
             token: self.geometry.terrain_removal.serial,
             targets,
@@ -280,14 +289,6 @@ impl Session {
         token: u64,
     ) -> Result<Value, String> {
         let preview = self.checked_terrain_removal(token)?.clone();
-        let solids = preview
-            .result
-            .cuts
-            .iter()
-            .flat_map(|cut| &cut.solids)
-            .map(|id| subobject::solid(&preview.document, *id).map(|(_, solid)| solid.clone()))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())?;
         self.check_fragment_references(
             &preview.result.cuts.iter().map(|cut| cut.source).collect(),
             &BTreeSet::new(),
@@ -314,12 +315,7 @@ impl Session {
                 ),
                 &mut carve::Preparation::default(),
             )?;
-            if result != preview.result
-                || solids.iter().any(|solid| {
-                    subobject::solid(tx.document(), solid.id)
-                        .map_or(true, |(_, actual)| actual != solid)
-                })
-            {
+            if result != preview.result || cut_pieces(tx.document(), &result)? != preview.pieces {
                 return Err(EditError::Invalid(
                     "Terrain geometry or allocation changed; preview triangle removal again".into(),
                 ));

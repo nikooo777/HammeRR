@@ -176,13 +176,13 @@ fn capture_material(
             let direct = static_material_raw(path, bytes, &["lightmappedgeneric", "worldvertextransition"]).map_err(|error| {
                 io::Error::new(
                     error.kind(),
-                    format!("Flat terrain retiling requires a direct static LightmappedGeneric or WorldVertexTransition material: {error}"),
+                    format!("Terrain can only be cut with a plain LightmappedGeneric or WorldVertexTransition material: {error}"),
                 )
             })?;
             if !direct {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "Flat terrain retiling requires a direct static LightmappedGeneric or WorldVertexTransition material; Patch is unsupported",
+                    "Terrain can only be cut with a plain LightmappedGeneric or WorldVertexTransition material, not with one that patches another",
                 ));
             }
         }
@@ -200,7 +200,7 @@ fn capture_material(
         };
         if !MATERIAL_PARAMETERS.contains(&key.as_str()) && !shader_parameter {
             return Err(format!(
-                "Flat terrain material {path} has unsupported parameter {key}; retiling requires an untransformed static base texture",
+                "This terrain cannot be cut because its material {name} uses {key}. Choose a material with plain textures only.",
             ));
         }
     }

@@ -176,6 +176,8 @@ These classes do not turn off collision or create holes.
 
 A small hole needs a 5 × 5 grid. On a finer grid, lower it first with **Whole surface → Grid resolution**.
 
+The terrain material must use plain textures. A material with a bump map or other effects cannot be cut, and the panel names the setting that prevents it. Sculpted terrain can also be refused when its pieces cannot keep exactly the same shape.
+
 ![An opening made by removing one terrain triangle](images/terrain-triangle-hole.png)
 
 Removal creates native terrain patches around the selected triangles. Retained

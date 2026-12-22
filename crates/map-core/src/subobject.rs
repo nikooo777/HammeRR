@@ -99,6 +99,15 @@ fn invalid(message: impl Into<String>) -> EditError {
     EditError::Invalid(message.into())
 }
 
+pub fn solids<'a>(
+    document: &Document,
+    ids: impl IntoIterator<Item = &'a u32>,
+) -> Result<Vec<Solid>, EditError> {
+    ids.into_iter()
+        .map(|id| solid(document, *id).map(|(_, solid)| solid.clone()))
+        .collect()
+}
+
 pub fn solid(document: &Document, id: u32) -> Result<(ObjectId, &Solid), EditError> {
     let mut matches = document.vmf().solids().filter(|solid| solid.id == id);
     let solid = matches

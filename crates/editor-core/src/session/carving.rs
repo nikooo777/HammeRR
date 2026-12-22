@@ -5,6 +5,7 @@ use glam::DVec3;
 use map_core::clip::{ClipOptions, TerrainBlendMode, TerrainMode};
 use map_core::{Document, EditError, ObjectId, carve, subobject};
 use serde_json::{Value, json};
+use source_formats::vmf::Solid;
 
 use super::clipping::{context, materials};
 use super::components::{self, ridge_bindings};
@@ -51,6 +52,7 @@ pub struct Source {
 pub struct Preview {
     pub document: Document,
     pub result: carve::Result,
+    pieces: Vec<Solid>,
     pub(super) render_error: Option<String>,
     token: u64,
     targets: Vec<u32>,
@@ -68,6 +70,13 @@ pub struct Preview {
 pub struct State {
     pub preview: Option<Preview>,
     serial: u64,
+}
+
+fn carved_pieces(document: &Document, result: &carve::Result) -> Result<Vec<Solid>, EditError> {
+    subobject::solids(
+        document,
+        result.changes.iter().flat_map(|change| &change.fragments),
+    )
 }
 
 pub fn result_json(result: &carve::Result) -> Value {
@@ -358,16 +367,18 @@ impl Session {
             }
         }
         let mut document = self.document.preview_snapshot();
-        let result = document
+        let (result, pieces) = document
             .edit("preview carve", |tx| {
-                carve::carve_many_with_preparation(
+                let result = carve::carve_many_with_preparation(
                     tx,
                     cutters,
                     targets,
                     request.cut_material,
                     request.options(terrain_materials.as_deref(), terrain_context.as_deref()),
                     &mut preparation,
-                )
+                )?;
+                let pieces = carved_pieces(tx.document(), &result)?;
+                Ok((result, pieces))
             })
             .map_err(|error| error.to_string())?;
         let terrain_sources = result
@@ -421,6 +432,7 @@ impl Session {
         self.geometry.carving.preview = Some(Preview {
             document,
             result,
+            pieces,
             render_error: None,
             token: self.geometry.carving.serial,
             targets: targets
@@ -515,13 +527,6 @@ impl Session {
         let preview = self.checked_carve(token)?.clone();
         let expected = preview.result.clone();
         let targets = preview.targets.clone();
-        let solids = expected
-            .changes
-            .iter()
-            .flat_map(|change| &change.fragments)
-            .map(|id| subobject::solid(&preview.document, *id).map(|(_, solid)| solid.clone()))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())?;
         if !expected.terrain.is_empty() {
             self.check_fragment_references(
                 &expected
@@ -562,12 +567,7 @@ impl Session {
                         .map(|context| context.vmf()),
                 },
             )?;
-            if result != expected
-                || solids.iter().any(|solid| {
-                    subobject::solid(tx.document(), solid.id)
-                        .map_or(true, |(_, current)| current != solid)
-                })
-            {
+            if result != expected || carved_pieces(tx.document(), &result)? != preview.pieces {
                 return Err(EditError::Invalid(
                     "Brush or face allocation changed; preview the carve again".into(),
                 ));

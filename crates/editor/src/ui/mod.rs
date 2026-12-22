@@ -103,7 +103,6 @@ struct Ui {
     report_window: Option<ReportWindow>,
     statistics_window: Option<StatisticsWindow>,
     pointfile_window: Option<PointfileWindow>,
-    components_window: Option<ComponentsWindow>,
     recovery_window: Option<RecoveryWindow>,
     recent_maps_window: Option<RecentMapsWindow>,
     content_profiles: Option<content_profiles::Controller>,
@@ -255,7 +254,6 @@ impl Ui {
             report_window: None,
             statistics_window: None,
             pointfile_window: None,
-            components_window: None,
             recovery_window: None,
             recent_maps_window: None,
             content_profiles: None,
@@ -382,7 +380,7 @@ pub(crate) fn scene_exposure_context(session: &Session) -> (bool, String) {
             },
         )
     } else {
-        "Legacy exposure · active pane".to_owned()
+        "Applies to the active view.".to_owned()
     };
     (!hdr, context)
 }
@@ -525,6 +523,15 @@ fn bind_docked_tools(app: &AppWindow, ui: &SharedUi) {
         let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
         move || browse("@rope")
     });
+    components_ui::bind_with_access(app, &access);
+    app.global::<ReshapeTool>().on_browse_partition_material({
+        let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
+        move || browse("@partition")
+    });
+    app.global::<ReshapeTool>().on_browse_extrusion_material({
+        let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
+        move || browse("@extrusion")
+    });
     app.global::<TextureTool>().on_browse_material({
         let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
         move || browse("@textures")
@@ -549,6 +556,14 @@ fn bind_docked_tools(app: &AppWindow, ui: &SharedUi) {
             }
         }
     });
+    app.global::<TerrainTool>().on_more_points({
+        let app = app.as_weak();
+        move || {
+            if let Some(app) = app.upgrade() {
+                app.invoke_edit_terrain_triangles();
+            }
+        }
+    });
     app.global::<MeasureTool>().on_rulers({
         let app = app.as_weak();
         move || {
@@ -560,6 +575,7 @@ fn bind_docked_tools(app: &AppWindow, ui: &SharedUi) {
     let mut ui = ui.borrow_mut();
     ui.overlay_tool = Some(overlay_tool_ui::Controller::new(app, &access));
     ui.texture_tool = Some(texture_tool_ui::Controller::new(app, &access));
+    ui.terrain = Some(terrain_ui::Controller::new(app, &access));
     ui.path_tool = Some(path_tool_ui::Controller::new(app, &access));
     ui.measure_tool = Some(measure_ui::Controller::new(app, &access));
     ui.entity_tool = Some(entity_tool_ui::Controller::new(app, &access));
@@ -651,6 +667,26 @@ fn refresh_outdated_ropes(ui: &mut Ui, now: Instant) {
     );
 }
 
+fn viewport_pointer(position: (f32, f32), size: (f32, f32)) -> Pointer {
+    Pointer {
+        position: DVec2::new(f64::from(position.0), f64::from(position.1)),
+        size: (
+            size.0.round().max(1.0) as u32,
+            size.1.round().max(1.0) as u32,
+        ),
+    }
+}
+
+fn pointer_ray(camera: &render::Camera, pointer: Pointer) -> Ray {
+    let ndc = pointer.ndc();
+    let aspect = pointer.size.0 as f32 / pointer.size.1 as f32;
+    let (origin, direction) = camera.ray(ndc.x as f32, ndc.y as f32, aspect);
+    Ray {
+        origin: origin.as_dvec3(),
+        direction: direction.as_dvec3(),
+    }
+}
+
 fn refresh_docked_tool(app: &AppWindow, ui: &Ui, session: &mut Session) {
     match app.get_docked_tool() {
         DockedTool::Hollow => hollow_ui::refresh_changed(&app.global::<HollowTool>(), session),
@@ -675,8 +711,20 @@ fn refresh_docked_tool(app: &AppWindow, ui: &Ui, session: &mut Session) {
         DockedTool::Rope => rope_tool_ui::refresh(&app.global::<RopeTool>(), session),
         DockedTool::Paste => paste_ui::refresh(&app.global::<PasteTool>(), session),
         DockedTool::Volume => volume_ui::refresh(&app.global::<VolumeTool>(), session),
+        DockedTool::Reshape => {
+            let tool = app.global::<ReshapeTool>();
+            tool.set_aspect(
+                (app.get_viewport_width() / app.get_viewport_height().max(1.0)).max(0.01),
+            );
+            components_ui::refresh_changed(&tool, session);
+        }
         DockedTool::Texture => {
             if let Some(controller) = &ui.texture_tool {
+                controller.refresh(session);
+            }
+        }
+        DockedTool::Terrain => {
+            if let Some(controller) = &ui.terrain {
                 controller.refresh(session);
             }
         }
@@ -1717,41 +1765,9 @@ fn create_document_window(
         merge_ui::open(&app.global::<MergeTool>(), &mut lock(&session_of(&ui)));
     });
     root_callback!(app, ui, on_brush_components, |app| {
-        if ui.borrow().components_window.is_none() {
-            match ComponentsWindow::new() {
-                Ok(window) => {
-                    components_ui::bind_with_access(&window, &file_access(&ui));
-                    window.on_browse_partition_material({
-                        let browse = material_browser(app.clone(), Rc::downgrade(&ui));
-                        move || browse("@partition")
-                    });
-                    window.on_browse_extrusion_material({
-                        let browse = material_browser(app.clone(), Rc::downgrade(&ui));
-                        move || browse("@extrusion")
-                    });
-                    ui.borrow_mut().components_window = Some(window);
-                }
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let window = ui
-            .borrow()
-            .components_window
-            .as_ref()
-            .unwrap()
-            .clone_strong();
-        components_ui::refresh(&window, &lock(&session_of(&ui)));
-        components_ui::refresh_material_previews(&window, &lock(&session_of(&ui)));
-        window.set_aspect(
-            (app.unwrap().get_viewport_width() / app.unwrap().get_viewport_height().max(1.0))
-                .max(0.01),
-        );
-        if let Err(error) = window.show() {
-            app.unwrap().set_message(error.to_string().into());
-        }
+        let app = app.unwrap();
+        app.invoke_open_tool(DockedTool::Reshape);
+        components_ui::open(&app, &session_of(&ui));
     });
     root_callback!(app, ui, on_pointfile, |app| {
         if ui.borrow().pointfile_window.is_none() {
@@ -2122,43 +2138,11 @@ fn create_document_window(
         let _ = controller.window.show();
     });
     bind_terrain_controls_with_access(&app, &file_access(&ui));
-    root_callback!(app, ui, on_cancel_terrain_center_pick, |app| {
+    root_callback!(app, ui, on_edit_terrain, |app| {
+        app.unwrap().invoke_open_tool(DockedTool::Terrain);
         if let Some(controller) = &ui.borrow().terrain {
-            controller.cancel_center_pick();
+            controller.open(&mut lock(&session_of(&ui)));
         }
-        app.unwrap().set_terrain_center_picking(false);
-    });
-    root_callback!(app, ui, on_cancel_terrain_handles, |app| {
-        if let Some(controller) = &ui.borrow().terrain {
-            controller.cancel_handles(&mut lock(&session_of(&ui)), true);
-        }
-        app.unwrap().set_terrain_handling(false);
-    });
-    root_callback!(app, ui, on_cancel_terrain_stroke, |app| {
-        if let Some(controller) = &ui.borrow().terrain {
-            controller.cancel_stroke(&mut lock(&session_of(&ui)));
-        }
-        app.unwrap().set_terrain_stroking(false);
-    });
-    root_callback!(app, ui, on_change_terrain_resolution, |app| {
-        let shared = session_of(&ui);
-        if ui.borrow().terrain.is_none() {
-            match terrain_ui::Controller::new_with_access(&file_access(&ui)) {
-                Ok(controller) => ui.borrow_mut().terrain = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let ui = ui.borrow();
-        let controller = ui.terrain.as_ref().unwrap();
-        show_inspector_tool(
-            &app.unwrap(),
-            &shared,
-            |session| controller.initialize(session),
-            || controller.window.show(),
-        );
     });
     root_callback!(app, ui, on_cancel_terrain_triangle_pick, |app| {
         if let Some(controller) = &ui.borrow().terrain_triangles {
@@ -2524,8 +2508,14 @@ fn create_document_window(
     root_callback!(app, ui, on_surface_view_changed, |app| {
         let app = app.unwrap();
         let mode = render::SurfaceView::from_index(app.get_surface_view()).unwrap_or_default();
-        let result =
-            lock(&session_of(&ui)).set_surface_view(mode, app.get_smoothing_view_group() as u32);
+        let shared = session_of(&ui);
+        let mut session = lock(&shared);
+        let result = if session.camera().projection == Projection::Perspective {
+            session.set_surface_view(mode, app.get_smoothing_view_group() as u32)
+        } else {
+            session.set_flat_surface(mode);
+            Ok(())
+        };
         if let Err(error) = result {
             app.set_message(error.into());
         }
@@ -2920,77 +2910,6 @@ fn create_document_window(
                 return;
             }
             if button == 0
-                && let Some(controller) = &ui.terrain
-                && controller.is_handling()
-            {
-                let pointer = Pointer {
-                    position: glam::DVec2::new(f64::from(x), f64::from(y)),
-                    size: (
-                        viewport_size.0.round().max(1.0) as u32,
-                        viewport_size.1.round().max(1.0) as u32,
-                    ),
-                };
-                let mut session = lock(&ui.session);
-                session.publish_camera(ui.viewport.camera);
-                let result = if down {
-                    controller.begin_handle(&mut session, pointer)
-                } else if controller.handle_dragging() {
-                    controller
-                        .update_handle(&mut session, pointer)
-                        .and_then(|_| controller.finish_handle(&mut session))
-                } else {
-                    Ok(())
-                };
-                if !down {
-                    controller.release_handle();
-                }
-                app.set_terrain_handling(controller.is_handling());
-                app.set_message(
-                    result
-                        .err()
-                        .unwrap_or_else(|| {
-                            "Drag a terrain handle, then review with Apply or Cancel.".into()
-                        })
-                        .into(),
-                );
-                return;
-            }
-            if button == 0
-                && ui
-                    .terrain
-                    .as_ref()
-                    .is_some_and(|controller| controller.is_stroking())
-            {
-                let controller = ui.terrain.as_ref().unwrap();
-                let mut session = lock(&ui.session);
-                let result = if down {
-                    let size = (viewport_size.0.max(1.0), viewport_size.1.max(1.0));
-                    let (origin, direction) = ui.viewport.camera.ray(
-                        2.0 * x / size.0 - 1.0,
-                        1.0 - 2.0 * y / size.1,
-                        size.0 / size.1,
-                    );
-                    controller
-                        .update_stroke(
-                            &mut session,
-                            &Ray {
-                                origin: origin.as_dvec3(),
-                                direction: direction.as_dvec3(),
-                            },
-                        )
-                        .map(|_| "Terrain stroke preview. Release to review.".to_owned())
-                } else if controller.stroke_dragging() {
-                    controller
-                        .finish_stroke(&mut session)
-                        .map(|_| "Terrain stroke ready for Apply or Cancel.".to_owned())
-                } else {
-                    Ok("Drag on visible selected terrain, or cancel the stroke.".to_owned())
-                };
-                app.set_terrain_stroking(controller.is_stroking());
-                app.set_message(result.unwrap_or_else(|error| error).into());
-                return;
-            }
-            if button == 0
                 && ui
                     .terrain_triangles
                     .as_ref()
@@ -3024,39 +2943,21 @@ fn create_document_window(
                 return;
             }
             if button == 0
-                && ui
-                    .terrain
-                    .as_ref()
-                    .is_some_and(|controller| controller.is_picking())
+                && app.get_docked_tool() == DockedTool::Terrain
+                && let Some(controller) = &ui.terrain
             {
-                if down {
-                    ui.pick_release = true;
-                    let controller = ui.terrain.as_ref().unwrap();
-                    let size = (viewport_size.0.max(1.0), viewport_size.1.max(1.0));
-                    let (origin, direction) = ui.viewport.camera.ray(
-                        2.0 * x / size.0 - 1.0,
-                        1.0 - 2.0 * y / size.1,
-                        size.0 / size.1,
-                    );
-                    let result = controller.select_center(
-                        &mut lock(&ui.session),
-                        &Ray {
-                            origin: origin.as_dvec3(),
-                            direction: direction.as_dvec3(),
-                        },
-                    );
-                    app.set_terrain_center_picking(controller.is_picking());
-                    app.set_message(match result {
-                        Ok(_) => {
-                            "Brush center selected. Preview the edit in the terrain dialog.".into()
-                        }
-                        Err(error) => error.into(),
-                    });
-                    if !controller.is_picking() {
-                        let _ = controller.window.show();
-                    }
+                let pointer = viewport_pointer((x, y), viewport_size);
+                let ray = pointer_ray(&ui.viewport.camera, pointer);
+                let mut session = lock(&ui.session);
+                session.publish_camera(ui.viewport.camera);
+                let consumed = if down {
+                    controller.press(&mut session, &ray, pointer, control)
+                } else {
+                    controller.release(&mut session)
+                };
+                if consumed {
+                    return;
                 }
-                return;
             }
             if button != 0 && down && ui.interaction.active() {
                 let shared = ui.session.clone();
@@ -3241,16 +3142,27 @@ fn create_document_window(
                     .ray(click.ndc.0, click.ndc.1, click.aspect);
             let mut session = lock(&ui.session);
             let view = session.view();
-            let hit = match session.pick_for_view(
-                &Ray {
-                    origin: origin.as_dvec3(),
-                    direction: direction.as_dvec3(),
-                },
-                &ui.viewport.camera,
-                view,
-                Default::default(),
-                true,
-            ) {
+            let ray = Ray {
+                origin: origin.as_dvec3(),
+                direction: direction.as_dvec3(),
+            };
+            let flat = ui.viewport.camera.projection != Projection::Perspective;
+            let smallest = if flat {
+                session.pick_in_flat_view(&ray).ok()
+            } else {
+                None
+            };
+            let picked = match smallest {
+                Some(hit) => Ok(hit),
+                None => session.pick_for_view(
+                    &ray,
+                    &ui.viewport.camera,
+                    view,
+                    Default::default(),
+                    true,
+                ),
+            };
+            let hit = match picked {
                 Ok(hit) => hit,
                 Err(error) => {
                     app.set_message(error.into());
@@ -3284,6 +3196,32 @@ fn create_document_window(
                 app.set_message(message.into());
             }
         })
+    });
+    app.on_terrain_hovered({
+        let scope = admission::Callback::new(&app, &ui, &file_access(&ui));
+        move |x, y| {
+            scope.input((), |app, ui| {
+                let ui = ui.borrow();
+                let Some(controller) = &ui.terrain else {
+                    return;
+                };
+                if ui.viewport.looking() {
+                    return;
+                }
+                let size = (app.get_viewport_width(), app.get_viewport_height());
+                let pointer = viewport_pointer((x, y), size);
+                let ray = pointer_ray(&ui.viewport.camera, pointer);
+                controller.moved(&mut lock(&ui.session), &ray, pointer);
+            });
+        }
+    });
+    app.on_terrain_hover_left({
+        let scope = admission::Callback::new(&app, &ui, &file_access(&ui));
+        move || {
+            scope.input((), |_app, ui| {
+                lock(&ui.borrow().session).show_terrain_brush(None);
+            });
+        }
     });
     app.on_mouse_moved({
         let scope = admission::Callback::new(&app, &ui, &file_access(&ui));
@@ -3346,46 +3284,17 @@ fn create_document_window(
                     }
                     return;
                 }
-                if let Some(controller) = &ui.terrain
-                    && controller.is_handling()
+                if app.get_docked_tool() == DockedTool::Terrain
+                    && !ui.viewport.looking()
+                    && let Some(controller) = &ui.terrain
                 {
-                    if controller.handle_dragging() {
-                        let pointer = Pointer {
-                            position: glam::DVec2::new(f64::from(x), f64::from(y)),
-                            size: (
-                                size.0.round().max(1.0) as u32,
-                                size.1.round().max(1.0) as u32,
-                            ),
-                        };
-                        let mut session = lock(&ui.session);
-                        session.publish_camera(ui.viewport.camera);
-                        if let Err(error) = controller.update_handle(&mut session, pointer) {
-                            app.set_message(error.into());
-                        }
+                    let pointer = viewport_pointer((x, y), size);
+                    let ray = pointer_ray(&ui.viewport.camera, pointer);
+                    let mut session = lock(&ui.session);
+                    session.publish_camera(ui.viewport.camera);
+                    if controller.moved(&mut session, &ray, pointer) {
+                        return;
                     }
-                    return;
-                }
-                if let Some(controller) = &ui.terrain
-                    && controller.is_stroking()
-                {
-                    if controller.stroke_dragging() {
-                        let size = (size.0.max(1.0), size.1.max(1.0));
-                        let (origin, direction) = ui.viewport.camera.ray(
-                            2.0 * x / size.0 - 1.0,
-                            1.0 - 2.0 * y / size.1,
-                            size.0 / size.1,
-                        );
-                        if let Err(error) = controller.update_stroke(
-                            &mut lock(&ui.session),
-                            &Ray {
-                                origin: origin.as_dvec3(),
-                                direction: direction.as_dvec3(),
-                            },
-                        ) {
-                            app.set_message(error.into());
-                        }
-                    }
-                    return;
                 }
                 if let Some(drag) = ui.clip_drag {
                     let shared = ui.session.clone();
@@ -3511,18 +3420,8 @@ fn create_document_window(
                             if let Err(error) = result { app.set_message(error.into()); }
                             app.set_linked_path_handling(false);
                         }
-                        if let Some(controller) = &ui.terrain
-                            && controller.is_stroking()
-                            && controller.stroke_dragging()
-                        {
-                            controller.discard_stroke(&mut lock(&ui.session));
-                            app.set_terrain_stroking(false);
-                        }
-                        if let Some(controller) = &ui.terrain
-                            && controller.handle_dragging()
-                        {
-                            controller.cancel_handles(&mut lock(&ui.session), false);
-                            app.set_terrain_handling(false);
+                        if let Some(controller) = &ui.terrain {
+                            controller.abort(&mut lock(&ui.session));
                         }
                         if ui.interaction.active() {
                             let shared = ui.session.clone();
@@ -3638,10 +3537,11 @@ fn create_document_window(
                         if app.get_docked_tool() == DockedTool::Shape {
                             primitive_ui::refresh(&app.global::<ShapeTool>(), &mut session);
                         }
-                        if let Some(window) = &ui.components_window
-                            && window.window().is_visible()
-                        {
-                            components_ui::refresh_material_previews(window, &session);
+                        if app.get_docked_tool() == DockedTool::Reshape {
+                            components_ui::refresh_material_previews(
+                                &app.global::<ReshapeTool>(),
+                                &session,
+                            );
                         }
                         if let Some(window) = &ui.surface_window
                             && window.window().is_visible()
@@ -3801,13 +3701,6 @@ fn create_document_window(
                         {
                             controller.refresh(&session);
                         }
-                        if let Some(controller) = &ui.terrain
-                            && (controller.window.window().is_visible()
-                                || controller.is_stroking()
-                                || controller.is_handling())
-                        {
-                            controller.refresh(&session);
-                        }
                         if let Some(controller) = &ui.terrain_triangles
                             && (controller.window.window().is_visible() || controller.is_picking())
                         {
@@ -3822,7 +3715,7 @@ fn create_document_window(
                         app.set_show_tools(session.view().tool_textures);
                         app.set_sky_preview(session.view().sky_preview);
                         refresh_sky_preview_status(&app, &mut session);
-                        app.set_surface_view(session.view().surface.index());
+                        app.set_surface_view(session.viewport_surface(&session.camera()).index());
                         app.set_smoothing_view_group(session.view().smoothing_group as i32);
                         app.set_show_leak(session.view().leak_path);
                         panel_dirty = true;
@@ -3858,6 +3751,7 @@ fn create_document_window(
                         app.set_fog_preview_status(session.fog_preview_summary().into());
                         app.set_working_region_active(session.working_region_enabled());
                         ui.viewport.options = session.view();
+                        ui.viewport.flat_surface = session.flat_surface();
                         ui.viewport.redraw();
                         refresh_spatial(&app, &session);
                         refresh_texture_brush_sample(&app, &mut session);
@@ -3891,11 +3785,6 @@ fn create_document_window(
                         {
                             controller.refresh(&session);
                         }
-                        if let Some(controller) = &ui.terrain
-                            && controller.window.window().is_visible()
-                        {
-                            controller.refresh(&session);
-                        }
                         if let Some(controller) = &ui.terrain_triangles
                             && (controller.window.window().is_visible() || controller.is_picking())
                         {
@@ -3915,7 +3804,7 @@ fn create_document_window(
                         app.set_show_tools(session.view().tool_textures);
                         app.set_sky_preview(session.view().sky_preview);
                         refresh_sky_preview_status(&app, &mut session);
-                        app.set_surface_view(session.view().surface.index());
+                        app.set_surface_view(session.viewport_surface(&session.camera()).index());
                         app.set_smoothing_view_group(session.view().smoothing_group as i32);
                         app.set_show_leak(session.view().leak_path);
                         if !session.spatial().draw_block {
@@ -4129,15 +4018,6 @@ fn create_document_window(
                     );
                     shortcuts_ui::refresh_hint(&app, &lock(&ui.session));
                     refresh_docked_tool(&app, ui, &mut lock(&ui.session));
-                    if let Some(window) = &ui.components_window
-                        && window.window().is_visible()
-                    {
-                        window.set_aspect(
-                            (app.get_viewport_width() / app.get_viewport_height().max(1.0))
-                                .max(0.01),
-                        );
-                        components_ui::refresh_changed(window, &lock(&ui.session));
-                    }
                     if let Some(window) = &ui.pointfile_window
                         && window.window().is_visible()
                     {
@@ -4282,21 +4162,6 @@ fn create_document_window(
                     ui.terrain_triangles
                         .as_ref()
                         .is_some_and(|controller| controller.is_picking()),
-                );
-                app.set_terrain_center_picking(
-                    ui.terrain
-                        .as_ref()
-                        .is_some_and(|controller| controller.is_picking()),
-                );
-                app.set_terrain_stroking(
-                    ui.terrain
-                        .as_ref()
-                        .is_some_and(|controller| controller.is_stroking()),
-                );
-                app.set_terrain_handling(
-                    ui.terrain
-                        .as_ref()
-                        .is_some_and(|controller| controller.is_handling()),
                 );
                 let scale = app.window().scale_factor();
                 let canvas = (

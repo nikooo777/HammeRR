@@ -7,7 +7,7 @@ use slint::{ComponentHandle, Model, VecModel};
 use crate::runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock};
 use crate::session::component_picking::Kind;
 use crate::session::{Actor, SelectMode, Session};
-use crate::{ComponentCreaseRow, ComponentRow, ComponentsWindow};
+use crate::{AppWindow, ComponentCreaseRow, ComponentRow, ReshapeTool};
 
 fn key(component: &Component) -> String {
     format!(
@@ -33,7 +33,7 @@ fn component(key: &str) -> Result<Component, String> {
     })
 }
 
-fn number(value: f64) -> String {
+pub(crate) fn number(value: f64) -> String {
     if value.abs() < 0.0005 {
         return "0".into();
     }
@@ -92,7 +92,7 @@ fn partition_picking_hint(report: &serde_json::Value) -> String {
         .unwrap_or_default()
 }
 
-fn weld_target(window: &ComponentsWindow, session: &Session) -> Result<WeldTarget, String> {
+fn weld_target(window: &ReshapeTool, session: &Session) -> Result<WeldTarget, String> {
     match window.get_weld_target_mode() {
         0 => Ok(WeldTarget::Mean),
         1 => session
@@ -133,9 +133,7 @@ fn vector(values: [slint::SharedString; 3]) -> Result<DVec3, String> {
     Ok(result)
 }
 
-fn transform_inputs(
-    window: &ComponentsWindow,
-) -> Result<(ComponentTransform, Option<DVec3>), String> {
+fn transform_inputs(window: &ReshapeTool) -> Result<(ComponentTransform, Option<DVec3>), String> {
     let spec = if window.get_operation() == 3 {
         ComponentTransform::Scale(vector([
             window.get_scale_x(),
@@ -162,7 +160,7 @@ fn transform_inputs(
 }
 
 fn crease_inputs(
-    window: &ComponentsWindow,
+    window: &ReshapeTool,
     session: &Session,
 ) -> Result<Vec<crate::session::components::CreaseEdges>, String> {
     let choices = if window.get_operation() == 6 {
@@ -197,6 +195,15 @@ fn crease_inputs(
         .collect()
 }
 
+fn longest_ridge(uneven: bool, pairs: &[map_core::subobject::CreasePair]) -> i32 {
+    let length =
+        |pair: &map_core::subobject::CreasePair| pair.midpoints[0].distance(pair.midpoints[1]);
+    match pairs {
+        [first, second, ..] if !uneven && length(second) > length(first) => 1,
+        _ => 0,
+    }
+}
+
 fn ridge_direction(pair: &map_core::subobject::CreasePair) -> String {
     let delta = pair.midpoints[1] - pair.midpoints[0];
     let unit = delta.normalize().abs();
@@ -216,11 +223,7 @@ fn ridge_direction(pair: &map_core::subobject::CreasePair) -> String {
     }
 }
 
-fn refresh_crease_choices(
-    window: &ComponentsWindow,
-    report: &serde_json::Value,
-    session: &Session,
-) {
+fn refresh_crease_choices(window: &ReshapeTool, report: &serde_json::Value, session: &Session) {
     let previous = window.get_crease_rows().iter().collect::<Vec<_>>();
     let preview = &report["preview"];
     let changed = !preview.is_null() && window.get_token() != preview["token"].as_str().unwrap();
@@ -251,7 +254,10 @@ fn refresh_crease_choices(
             let mut choice = previous
                 .iter()
                 .find(|row| row.key == key)
-                .map_or(0, |row| row.choice)
+                .map_or_else(
+                    || longest_ridge(partition || !quad, pairs),
+                    |row| row.choice,
+                )
                 .clamp(0, pairs.len() as i32 - 1);
             let requests =
                 if preview["operation"] == "partition" || preview["operation"] == "extrusion" {
@@ -318,7 +324,7 @@ fn refresh_crease_choices(
     window.set_crease_rows(Rc::new(VecModel::from(rows)).into());
 }
 
-fn refresh_sources(window: &ComponentsWindow, session: &Session) {
+fn refresh_sources(window: &ReshapeTool, session: &Session) {
     if session.component_picking().is_none() {
         window.set_source_mode(0);
     }
@@ -377,7 +383,7 @@ fn refresh_sources(window: &ComponentsWindow, session: &Session) {
     );
 }
 
-fn capture_sources(window: &ComponentsWindow, shared: &SharedSession, ids: Vec<u32>) {
+fn capture_sources(window: &ReshapeTool, shared: &SharedSession, ids: Vec<u32>) {
     let kind = match window.get_kind() {
         1 => Kind::Vertex,
         2 => Kind::Face,
@@ -389,7 +395,7 @@ fn capture_sources(window: &ComponentsWindow, shared: &SharedSession, ids: Vec<u
     window.set_message(result.err().unwrap_or_default().into());
 }
 
-pub fn refresh(window: &ComponentsWindow, session: &Session) {
+pub fn refresh(window: &ReshapeTool, session: &Session) {
     let was_topology_preview = window.get_topology_preview();
     refresh_sources(window, session);
     let report = session.component_report(&[]).unwrap();
@@ -623,9 +629,7 @@ pub fn refresh(window: &ComponentsWindow, session: &Session) {
     let center = session.component_center().ok().flatten();
     window.set_transform_center(
         center
-            .map_or("Select components to choose a center".into(), |point| {
-                format!("World position: {}", position(point))
-            })
+            .map_or_else(String::new, |point| format!("Center {}", position(point)))
             .into(),
     );
     let targets = session.component_weld_targets().unwrap_or_default();
@@ -669,13 +673,15 @@ pub fn refresh(window: &ComponentsWindow, session: &Session) {
         });
     }
     window.set_has_selection(!session.component_selection().is_empty());
+    window.set_seen_revision(session.document().revision().to_string().into());
+    window.set_seen_selection(selection_key(session).into());
     window.set_topology_preview(topology_preview);
     let ids = session.component_solids();
     let shapes = match session.component_topology(&ids) {
         Ok(shapes) => shapes,
         Err(error) => {
             window.set_rows(Rc::new(VecModel::default()).into());
-            window.set_summary(format!("{error}. Choose a brush above.").into());
+            window.set_message(format!("{error}. Choose a brush above.").into());
             window.set_ready(false);
             return;
         }
@@ -778,20 +784,14 @@ pub fn refresh(window: &ComponentsWindow, session: &Session) {
             }
         }
     }
-    window.set_summary(if shapes.is_empty() {
-        "Select brushes in the map to inspect their shape.".into()
-    } else {
+    window.set_selection_label(
         format!(
-            "{} · {} selected · coordinates in X, Y, Z",
-            if shapes.len() == 1 {
-                format!("Brush {}", shapes[0].solid)
-            } else {
-                format!("{} brushes", shapes.len())
-            },
-            session.displayed_component_selection().len()
+            "{} of {} selected",
+            session.displayed_component_selection().len(),
+            rows.len()
         )
-        .into()
-    });
+        .into(),
+    );
     if let Some(partitions) = report["preview"]["partition"]["partitions"].as_array() {
         rows.clear();
         for partition in partitions {
@@ -828,23 +828,11 @@ pub fn refresh(window: &ComponentsWindow, session: &Session) {
                 });
             }
         }
-        window.set_summary(
-            format!(
-                "{} staged pieces · {} {} · coordinates in X, Y, Z",
-                window.get_partition_rows().row_count(),
-                rows.len(),
-                if free_cut {
-                    "face points"
-                } else {
-                    "source corners and edge points"
-                }
-            )
-            .into(),
-        );
+        window.set_selection_label(crate::count::count(rows.len(), "point", "points").into());
         window.set_picking_summary(
             report["preview"]["partition"]["picking_error"]
                 .as_str()
-                .unwrap_or("Click staged pieces · Ctrl toggles · highlight to inspect and frame")
+                .unwrap_or("Click a piece to highlight it. Ctrl+click adds or removes one.")
                 .into(),
         );
     }
@@ -1039,14 +1027,14 @@ pub fn refresh(window: &ComponentsWindow, session: &Session) {
             }),
     );
     window.set_preview_summary(if preview.is_null() {
-        "Preview the change before applying.".into()
+        "".into()
     } else if let Some(error) = preview["error"].as_str() {
         format!("{error}\nPreview the change again before Apply.").into()
     } else if transform {
         let values = &preview["transform"]["value"];
         let pivot = &preview["transform"]["resolved_pivot"];
         let point = DVec3::new(pivot[0].as_f64().unwrap(),pivot[1].as_f64().unwrap(),pivot[2].as_f64().unwrap());
-        format!("{}: {}, {}, {}{}\nPivot: {}\nThe map is unchanged until Apply.",if operation == 3 {"Scale factors"} else {"Angles"},values[0],values[1],values[2],if operation == 3 {""} else {" degrees"},position(point)).into()
+        format!("{}: {}, {}, {}{}\nPivot: {}",if operation == 3 {"Scale factors"} else {"Angles"},values[0],values[1],values[2],if operation == 3 {""} else {" degrees"},position(point)).into()
     } else if extrusion {
         let spec = &preview["extrusion"];
         let height = spec["height"].as_f64().unwrap();
@@ -1067,24 +1055,24 @@ pub fn refresh(window: &ComponentsWindow, session: &Session) {
         } else if rise == 0.0 {
             format!("{} flat pieces staged. The source face is unchanged.\nKeep the pieces for later, raise their shared ridge, or Cancel.",count*2).into()
         } else if preview["partition"]["neighbor_texture_lock"] == true {
-            format!("Brushes: {} · ridge raised {} units.\n{}{}Extended neighbor textures follow the convex brush pieces.\n{}The map is unchanged until Apply.",count,number(rise),ridge_brush_cost(&preview["partition"]),ridge_cubemap_cost(&preview["crease"]),partition_picking_hint(&preview["partition"])).into()
+            format!("Brushes: {} · ridge raised {} units.\n{}{}Extended neighbor textures follow the convex brush pieces.\n{}",count,number(rise),ridge_brush_cost(&preview["partition"]),ridge_cubemap_cost(&preview["crease"]),partition_picking_hint(&preview["partition"])).into()
         } else {
-            format!("{} pieces · ridge raised {} units.\n{}The map is unchanged until Apply.",count*2,number(rise),ridge_cubemap_cost(&preview["crease"])).into()
+            format!("{} pieces · ridge raised {} units.\n{}",count*2,number(rise),ridge_cubemap_cost(&preview["crease"])).into()
         }
     } else if crease {
         let count = preview["crease"]["changes"].as_array().unwrap().len();
         let rise = number(preview["crease"]["rise"].as_f64().unwrap());
         if preview["crease"]["neighbor_texture_lock"] == true {
-            format!("Raise {count} {} by {rise} units.\n{}{}Extended neighbor textures follow the convex brush pieces.\nThe map is unchanged until Apply.",if count == 1 {"ridge"} else {"ridges"},ridge_brush_cost(&preview["crease"]),ridge_cubemap_cost(&preview["crease"])).into()
+            format!("Raise {count} {} by {rise} units.\n{}{}Extended neighbor textures follow the convex brush pieces.",if count == 1 {"ridge"} else {"ridges"},ridge_brush_cost(&preview["crease"]),ridge_cubemap_cost(&preview["crease"])).into()
         } else {
-            format!("Raise {count} {} by {rise} units. Add {} corners and {count} {}.\n{}The map is unchanged until Apply.", if count == 1 {"ridge"} else {"ridges"}, count * 2, if count == 1 {"face"} else {"faces"},ridge_cubemap_cost(&preview["crease"])).into()
+            format!("Raise {count} {} by {rise} units. Add {} corners and {count} {}.\n{}", if count == 1 {"ridge"} else {"ridges"}, count * 2, if count == 1 {"face"} else {"faces"},ridge_cubemap_cost(&preview["crease"])).into()
         }
     } else if split {
         let changes = preview["split"]["changes"].as_array().unwrap();
         let added: usize = changes.iter().map(|change| change["new_sides"].as_array().unwrap().len()).sum();
         let corners = if changes.len() == 1 { "a corner".into() } else { format!("{} corners", changes.len()) };
         let rise = number(preview["split"]["rise"].as_f64().unwrap());
-        format!("Add {corners} and {added} faces. Raise by {rise} units.\nThe map is unchanged until Apply.").into()
+        format!("Add {corners} and {added} faces. Raise by {rise} units.").into()
     } else if weld {
         let changes = preview["weld"].as_array().unwrap();
         let merged: u64 = changes.iter().map(|change|change["merged_vertices"].as_u64().unwrap()).sum();
@@ -1095,18 +1083,16 @@ pub fn refresh(window: &ComponentsWindow, session: &Session) {
         } else { "One shared world-space target".into() };
         let corner_word = if changes.len() == 1 { "corner" } else { "corners" };
         let face_word = if removed == 1 { "face" } else { "faces" };
-        format!("Merge {merged} corners into {} {corner_word}. Remove {removed} collapsed {face_word}.\n{target}\nThe map is unchanged until Apply.",changes.len()).into()
+        format!("Merge {merged} corners into {} {corner_word}. Remove {removed} collapsed {face_word}.\n{target}",changes.len()).into()
     } else {
-        let delta = preview["delta"].as_array().unwrap();
-        format!(
-            "Showing offset: {}, {}, {}\nThe map is unchanged until Apply.",
-            delta[0], delta[1], delta[2]
-        )
+        let [x, y, z] =
+            [0, 1, 2].map(|axis| number(preview["delta"][axis].as_f64().unwrap_or_default()));
+        format!("Moves by {x}, {y}, {z}")
         .into()
     });
 }
 
-fn cut_inputs(window: &ComponentsWindow) -> Result<[f64; 2], String> {
+fn cut_inputs(window: &ReshapeTool) -> Result<[f64; 2], String> {
     let values = [window.get_cut_first(), window.get_cut_second()];
     let mut parameters = [0.0; 2];
     for (index, value) in values.iter().enumerate() {
@@ -1119,7 +1105,7 @@ fn cut_inputs(window: &ComponentsWindow) -> Result<[f64; 2], String> {
     Ok(parameters)
 }
 
-fn cut_inputs_match(window: &ComponentsWindow, parameters: &serde_json::Value) -> bool {
+fn cut_inputs_match(window: &ReshapeTool, parameters: &serde_json::Value) -> bool {
     if window.get_free_cut_preview() {
         return true;
     }
@@ -1138,7 +1124,7 @@ fn cut_inputs_match(window: &ComponentsWindow, parameters: &serde_json::Value) -
         })
 }
 
-fn face_cut_inputs(window: &ComponentsWindow) -> Result<[[f64; 3]; 2], String> {
+fn face_cut_inputs(window: &ReshapeTool) -> Result<[[f64; 3]; 2], String> {
     Ok([
         vector([
             window.get_face_cut_start_x(),
@@ -1155,7 +1141,7 @@ fn face_cut_inputs(window: &ComponentsWindow) -> Result<[[f64; 3]; 2], String> {
     ])
 }
 
-fn preview_face_cut(window: &ComponentsWindow, session: &mut Session) -> Result<u64, String> {
+fn preview_face_cut(window: &ReshapeTool, session: &mut Session) -> Result<u64, String> {
     let endpoints = face_cut_inputs(window)?;
     let token = if window.get_has_partition_preview() {
         let report = session.component_report(&[])?;
@@ -1201,9 +1187,7 @@ fn preview_face_cut(window: &ComponentsWindow, session: &mut Session) -> Result<
     Ok(token)
 }
 
-fn extrusion_inputs(
-    window: &ComponentsWindow,
-) -> Result<map_core::subobject::ExtrusionSpec, String> {
+fn extrusion_inputs(window: &ReshapeTool) -> Result<map_core::subobject::ExtrusionSpec, String> {
     let depth = window
         .get_extrusion_height()
         .trim()
@@ -1229,7 +1213,7 @@ fn extrusion_inputs(
     })
 }
 
-fn texture_input_key(window: &ComponentsWindow) -> String {
+fn texture_input_key(window: &ReshapeTool) -> String {
     serde_json::json!({"placement":[
         window.get_texture_shift_u().as_str(),
         window.get_texture_shift_v().as_str(),
@@ -1243,13 +1227,11 @@ fn texture_input_key(window: &ComponentsWindow) -> String {
     .to_string()
 }
 
-fn texture_inputs_match(window: &ComponentsWindow) -> bool {
+fn texture_inputs_match(window: &ReshapeTool) -> bool {
     window.get_top_texture_baseline() == texture_input_key(window)
 }
 
-fn texture_inputs(
-    window: &ComponentsWindow,
-) -> Result<map_core::subobject::PartitionTexture, String> {
+fn texture_inputs(window: &ReshapeTool) -> Result<map_core::subobject::PartitionTexture, String> {
     let values = [
         window.get_texture_shift_u(),
         window.get_texture_shift_v(),
@@ -1292,7 +1274,7 @@ fn texture_inputs(
 }
 
 pub fn choose_partition_texture(
-    window: &ComponentsWindow,
+    window: &ReshapeTool,
     session: &mut Session,
     target: &PartitionMaterialTarget,
     texture: Option<map_core::subobject::PartitionTexture>,
@@ -1327,7 +1309,7 @@ fn partition_material_scope(session: &Session, partition: &serde_json::Value) ->
 }
 
 pub fn place_partition_texture(
-    window: &ComponentsWindow,
+    window: &ReshapeTool,
     session: &mut Session,
     target: &PartitionMaterialTarget,
     fit: bool,
@@ -1408,7 +1390,7 @@ pub fn partition_material_target(session: &Session) -> PartitionMaterialTarget {
 }
 
 pub fn choose_partition_material(
-    window: &ComponentsWindow,
+    window: &ReshapeTool,
     session: &mut Session,
     target: &PartitionMaterialTarget,
     material: Option<&str>,
@@ -1434,7 +1416,7 @@ pub fn choose_partition_material(
 }
 
 pub fn choose_extrusion_material(
-    window: &ComponentsWindow,
+    window: &ReshapeTool,
     session: &mut Session,
     target: (Option<u64>, u64),
     material: &str,
@@ -1461,7 +1443,7 @@ pub fn choose_extrusion_material(
     Ok(())
 }
 
-fn saved_partition_action(window: &ComponentsWindow, shared: &SharedSession, remove: bool) {
+fn saved_partition_action(window: &ReshapeTool, shared: &SharedSession, remove: bool) {
     let result = window
         .get_saved_partitions()
         .row_data(window.get_saved_partition_index() as usize)
@@ -1488,14 +1470,30 @@ fn saved_partition_action(window: &ComponentsWindow, shared: &SharedSession, rem
     window.set_message(result.err().unwrap_or_default().into());
 }
 
-pub fn refresh_changed(window: &ComponentsWindow, session: &Session) {
+fn selection_key(session: &Session) -> String {
+    format!("{:?}", session.component_selection())
+}
+
+fn preview_new_shape(window: &ReshapeTool) {
+    let shows_at_once = matches!(window.get_operation(), 2 | 5);
+    if shows_at_once && window.get_has_selection() && window.get_token().is_empty() {
+        window.set_preview_due(true);
+    }
+}
+
+pub fn refresh_changed(window: &ReshapeTool, session: &Session) {
     if window.get_stamp() != session.component_stamp() {
+        let picked = window.get_seen_revision() == session.document().revision().to_string()
+            && window.get_seen_selection() != selection_key(session);
         refresh(window, session);
+        if picked {
+            preview_new_shape(window);
+        }
     }
 }
 
 fn selection(
-    window: &ComponentsWindow,
+    window: &ReshapeTool,
     shared: &SharedSession,
     components: Result<Vec<Component>, String>,
     mode: SelectMode,
@@ -1508,7 +1506,7 @@ fn selection(
     window.set_message(result.err().unwrap_or_default().into());
 }
 
-fn picking(window: &ComponentsWindow, shared: &SharedSession, enabled: bool) {
+fn picking(window: &ReshapeTool, shared: &SharedSession, enabled: bool) {
     let kind = match window.get_kind() {
         1 => Kind::Vertex,
         2 => Kind::Face,
@@ -1522,7 +1520,7 @@ fn picking(window: &ComponentsWindow, shared: &SharedSession, enabled: bool) {
     window.set_message(result.err().unwrap_or_default().into());
 }
 
-fn edited(window: &ComponentsWindow, shared: &SharedSession) {
+fn edited(window: &ReshapeTool, shared: &SharedSession) {
     if let Ok(rise) = window.get_split_rise().parse::<f64>()
         && ((window.get_operation() == 6 && rise == 0.0)
             || (map_core::subobject::MIN_SPLIT_RISE..=map_core::subobject::MAX_SPLIT_RISE)
@@ -1562,10 +1560,15 @@ fn edited(window: &ComponentsWindow, shared: &SharedSession) {
         }
     }
     window.set_ready(false);
-    window.set_message("Settings changed. Preview the change before applying.".into());
+    if window.get_operation() == 6 {
+        window.set_message("Preview the change to apply it.".into());
+    } else {
+        window.set_message("".into());
+        window.set_preview_due(window.get_has_selection());
+    }
 }
 
-fn preview_edit(window: &ComponentsWindow, shared: &SharedSession) {
+fn preview_edit(window: &ReshapeTool, shared: &SharedSession) {
     let delta = [
         window.get_move_x(),
         window.get_move_y(),
@@ -1698,7 +1701,11 @@ fn preview_edit(window: &ComponentsWindow, shared: &SharedSession) {
     }
 }
 
-fn apply(window: &ComponentsWindow, shared: &SharedSession, materialize_face_cuts: bool) {
+fn apply(window: &ReshapeTool, shared: &SharedSession, materialize_face_cuts: bool) {
+    window.set_preview_due(false);
+    if !window.get_ready() && window.get_operation() != 6 {
+        preview_edit(window, shared);
+    }
     if !window.get_ready()
         || (materialize_face_cuts
             && (!window.get_free_cut_preview() || !window.get_can_apply_face_cuts()))
@@ -1724,22 +1731,50 @@ fn apply(window: &ComponentsWindow, shared: &SharedSession, materialize_face_cut
             }
         });
     refresh(window, &session);
-    window.set_message(
-        result
-            .map(|count| {
-                if materialize_face_cuts { format!("Applied face cuts as {count} convex brush fragments. Undo restores the sources and saved pieces.") } else if inward { format!("Cut sources into {count} convex fragments. Their faces are selected; Undo restores the sources and saved pieces.") } else if extrusion { format!("Added {count} volumes. Their faces are selected; Undo removes the volumes.") } else if flat { format!("Kept {count} flat partitions. Save the map to retain them after reopening.") } else { format!("Changed {count} brushes. Undo restores the previous shape.") }
-            })
-            .unwrap_or_else(|error| error)
-            .into(),
-    );
+    match result {
+        Ok(count) => {
+            window.set_message("".into());
+            window.set_preview_summary(
+                if materialize_face_cuts {
+                    format!(
+                        "Cut into {}.",
+                        crate::count::count(count, "brush", "brushes")
+                    )
+                } else if inward {
+                    format!(
+                        "Cut into {}. Their faces are selected.",
+                        crate::count::count(count, "brush", "brushes")
+                    )
+                } else if extrusion {
+                    format!(
+                        "Added {}. Their faces are selected.",
+                        crate::count::count(count, "brush", "brushes")
+                    )
+                } else if flat {
+                    format!(
+                        "Kept {}. Save the map to keep them.",
+                        crate::count::count(count, "flat piece", "flat pieces")
+                    )
+                } else {
+                    format!(
+                        "Changed {}.",
+                        crate::count::count(count, "brush", "brushes")
+                    )
+                }
+                .into(),
+            );
+        }
+        Err(error) => window.set_message(error.into()),
+    }
 }
 
 fn with_window<R>(
-    window: &slint::Weak<ComponentsWindow>,
+    window: &slint::Weak<AppWindow>,
     target: &DocumentContinuation,
-    body: impl FnOnce(&ComponentsWindow, &SharedSession) -> R,
+    body: impl FnOnce(&ReshapeTool, &SharedSession) -> R,
 ) -> Option<R> {
-    let window = window.upgrade()?;
+    let app = window.upgrade()?;
+    let window = app.global::<ReshapeTool>();
     let result = target
         .upgrade()
         .and_then(|access| access.with_shared(|shared| Ok(body(&window, shared))));
@@ -1752,10 +1787,11 @@ fn with_window<R>(
     }
 }
 
-pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
+pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
+    let window = app.global::<ReshapeTool>();
     window.on_choose_texture_rotation({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move |value| {
             with_window(&window, &target, |window, shared| {
                 window.set_texture_rotation(number(f64::from(value)).into());
@@ -1766,7 +1802,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_preview_partition_texture({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
@@ -1782,7 +1818,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_fit_partition_texture({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
@@ -1795,7 +1831,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_justify_partition_texture({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
@@ -1808,7 +1844,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_inherit_partition_texture({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
@@ -1821,7 +1857,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_preview_partition_material({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
@@ -1841,7 +1877,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_inherit_partition_material({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
@@ -1855,7 +1891,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_resume_saved_partition({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 saved_partition_action(window, shared, false)
@@ -1864,7 +1900,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_remove_saved_partition({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 saved_partition_action(window, shared, true)
@@ -1873,7 +1909,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_choose_partition({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move |key| {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
@@ -1897,7 +1933,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_frame_partitions({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
@@ -1915,7 +1951,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_flatten_partitions({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
@@ -1931,7 +1967,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_choose_crease_pair({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move |key, choice| {
             with_window(&window, &target, |window, shared| {
                 let rows = window
@@ -1951,7 +1987,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_choose_source({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 if window.get_source_index() <= 0 {
@@ -1987,7 +2023,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_all_sources({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 let session = lock(shared);
@@ -2010,7 +2046,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_page_sources({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move |direction| {
             with_window(&window, &target, |window, shared| {
                 window.set_source_offset(
@@ -2027,31 +2063,42 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
             });
         }
     });
-    window.on_toggle_picking({
+    window.on_choose_operation({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
-                picking(window, shared, !window.get_picking());
+                let kind = match window.get_operation() {
+                    1 => Some(1),
+                    2 if window.get_kind() == 1 => Some(2),
+                    5 | 6 => Some(2),
+                    _ => None,
+                };
+                if let Some(kind) = kind
+                    && kind != window.get_kind()
+                    && !window.get_topology_preview()
+                {
+                    window.set_kind(kind);
+                    picking(window, shared, true);
+                }
+                refresh(window, &lock(shared));
+                window.set_message("".into());
+                preview_new_shape(window);
             });
         }
     });
     window.on_change_kind({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
-                if window.get_picking() {
-                    picking(window, shared, true);
-                } else {
-                    refresh(window, &lock(shared));
-                }
+                picking(window, shared, true);
             });
         }
     });
     window.on_refresh({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 refresh(window, &lock(shared))
@@ -2060,7 +2107,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_choose({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move |key| {
             with_window(&window, &target, |window, shared| {
                 selection(
@@ -2074,7 +2121,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_select_all({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 let components = window
@@ -2088,7 +2135,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_clear({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 selection(window, shared, Ok(Vec::new()), SelectMode::Replace)
@@ -2097,7 +2144,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_choose_pivot({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 if window.get_pivot_mode() == 1
@@ -2113,7 +2160,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_choose_weld_mode({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 if window.get_weld_target_mode() == 2
@@ -2129,7 +2176,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_edited({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 edited(window, shared);
@@ -2138,7 +2185,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_choose_cut_position({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move |index, value| {
             with_window(&window, &target, |window, shared| {
                 if index == 0 {
@@ -2154,7 +2201,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_preview_cut({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
@@ -2177,7 +2224,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_choose_extrusion_height({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move |value| {
             with_window(&window, &target, |window, shared| {
                 window.set_extrusion_height(value.to_string().into());
@@ -2187,7 +2234,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_choose_rise({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move |value| {
             with_window(&window, &target, |window, shared| {
                 window.set_split_rise(value.to_string().into());
@@ -2197,7 +2244,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_move_options({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
@@ -2216,7 +2263,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_preview_edit({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 preview_edit(window, shared);
@@ -2225,7 +2272,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_apply({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 apply(window, shared, false);
@@ -2234,7 +2281,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_apply_face_cuts({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 apply(window, shared, true);
@@ -2243,7 +2290,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_discard_preview({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
@@ -2259,7 +2306,7 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
     });
     window.on_cancel({
         let target = access.downgrade();
-        let window = window.as_weak();
+        let window = app.as_weak();
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
@@ -2267,23 +2314,25 @@ pub fn bind_with_access(window: &ComponentsWindow, access: &DocumentAccess) {
                     let _ = session.set_component_picking(None, &[], window.get_stamp().as_str());
                 }
             });
-            if let Some(window) = window.upgrade() {
-                let _ = window.hide();
+            if let Some(app) = window.upgrade() {
+                app.invoke_finish_tool();
             }
-        }
-    });
-    window.window().on_close_requested({
-        let window = window.as_weak();
-        move || {
-            if let Some(window) = window.upgrade() {
-                window.invoke_cancel();
-            }
-            slint::CloseRequestResponse::HideWindow
         }
     });
 }
 
-pub fn refresh_material_previews(window: &ComponentsWindow, session: &Session) {
+pub fn open(app: &AppWindow, shared: &SharedSession) {
+    let tool = app.global::<ReshapeTool>();
+    tool.set_message("".into());
+    tool.set_preview_due(false);
+    refresh(&tool, &lock(shared));
+    refresh_material_previews(&tool, &lock(shared));
+    if !tool.get_picking() && tool.get_token().is_empty() {
+        picking(&tool, shared, true);
+    }
+}
+
+pub fn refresh_material_previews(window: &ReshapeTool, session: &Session) {
     window.set_top_material_preview(
         session
             .material_preview(&window.get_top_material())

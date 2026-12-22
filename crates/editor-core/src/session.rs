@@ -357,7 +357,7 @@ pub struct Session {
     clip_points: Option<clip_points::Draft>,
     polygon_outline: Vec<DVec3>,
     polygon_outline_closed: bool,
-    view_before_clip: Option<(Camera, render::SurfaceView)>,
+    view_before_clip: Option<clipping::ViewBeforeClip>,
     clip_handles: clip_drag::Options,
     clip_drag: Option<clip_drag::Drag>,
     transform_tool: TransformTool,
@@ -389,6 +389,7 @@ pub struct Session {
     camera: Camera,
     view_layout: view_layout::State,
     view: ViewOptions,
+    flat_surface: render::SurfaceView,
     material_clock: Option<(Instant, f32)>,
     fog_preview: fog::State,
     sky3d_preview: sky3d_preview::State,
@@ -790,6 +791,7 @@ impl Session {
             camera,
             view_layout: view_layout::State::new(camera),
             view: ViewOptions::default(),
+            flat_surface: render::SurfaceView::Wireframe,
             material_clock: None,
             fog_preview: fog::State::default(),
             sky3d_preview: sky3d_preview::State::default(),
@@ -1288,7 +1290,7 @@ impl Session {
                     "set terrain vertex positions"
                 }
             })
-            .unwrap_or("edit face settings");
+            .unwrap_or("change face textures");
         let changed = self.edit(actor, label, |tx| {
             let changed = edits.iter().try_fold(0, |count, (face, patch)| {
                 surface::edit_faces(tx, &[*face], patch).map(|changed| count + changed)
@@ -2310,6 +2312,7 @@ impl Session {
                 size: stroke.spec.pointer.size,
                 camera: stroke.spec.camera,
             }),
+            brush_preview: self.terrain_brush_guide(),
             ..self.view
         }
     }
@@ -3512,7 +3515,6 @@ impl Session {
         self.append_overlay_guide(&mut mesh);
         self.append_component_guides(&mut mesh);
         self.append_terrain_triangle_guides(&mut mesh);
-        self.append_terrain_stroke_guides(&mut mesh);
         self.append_clip_points(&mut mesh);
         self.append_polygon_outline(&mut mesh);
         self.append_reference_images(&mut mesh);

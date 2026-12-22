@@ -14,6 +14,16 @@ struct Candidate {
     unit: Vec<ObjectId>,
 }
 
+fn is_sky(document: &map_core::Document, solid: u32) -> bool {
+    map_core::surface::solid(document, solid).is_some_and(|solid| {
+        solid.sides.iter().any(|side| {
+            ["tools/toolsskybox", "tools/toolsskybox2d"]
+                .iter()
+                .any(|sky| side.material.eq_ignore_ascii_case(sky))
+        })
+    })
+}
+
 fn compare_hits(a: &Hit, b: &Hit) -> Ordering {
     a.distance
         .total_cmp(&b.distance)
@@ -53,7 +63,44 @@ impl Session {
         Ok(())
     }
 
-    fn object_candidates(&mut self, ray: &Ray) -> Result<(Vec<Candidate>, usize), String> {
+    fn sort_by_footprint(&self, candidates: &mut Vec<Candidate>) {
+        let Some((across, along, _)) = self.camera.projection.axes() else {
+            return;
+        };
+        let document = self.render_document();
+        let bounds = self.display_bounds_in(document);
+        let mut sized = candidates
+            .drain(..)
+            .map(|candidate| {
+                let area = super::models::combined_bounds(document, &candidate.unit, &bounds)
+                    .map_or(f64::INFINITY, |(mins, maxs)| {
+                        let size = maxs - mins;
+                        size[across] * size[along]
+                    });
+                (area, candidate)
+            })
+            .collect::<Vec<_>>();
+        sized.sort_by(|(a, first), (b, second)| {
+            a.total_cmp(b)
+                .then_with(|| compare_hits(&first.hit, &second.hit))
+        });
+        candidates.extend(sized.into_iter().map(|(_, candidate)| candidate));
+    }
+
+    pub fn pick_in_flat_view(&mut self, ray: &Ray) -> Result<Option<Hit>, String> {
+        let (candidates, _) = self.object_candidates(ray, true)?;
+        let document = self.render_document();
+        Ok(candidates
+            .into_iter()
+            .map(|candidate| candidate.hit)
+            .find(|hit| hit.solid.is_none_or(|solid| !is_sky(document, solid))))
+    }
+
+    fn object_candidates(
+        &mut self,
+        ray: &Ray,
+        smallest_first: bool,
+    ) -> Result<(Vec<Candidate>, usize), String> {
         self.object_picking_context()?;
         if !ray.origin.is_finite()
             || ray.direction.length_squared() < 1e-24
@@ -152,6 +199,9 @@ impl Session {
         let total = units.len();
         let mut candidates = units.into_values().collect::<Vec<_>>();
         candidates.sort_by(|a, b| compare_hits(&a.hit, &b.hit));
+        if smallest_first {
+            self.sort_by_footprint(&mut candidates);
+        }
         candidates.truncate(MAX_CANDIDATES);
         Ok((candidates, total))
     }
@@ -211,12 +261,12 @@ impl Session {
     }
 
     pub fn object_hit_candidates(&mut self, ray: &Ray) -> Result<Value, String> {
-        let (candidates, total) = self.object_candidates(ray)?;
+        let (candidates, total) = self.object_candidates(ray, false)?;
         Ok(self.object_candidate_report(&candidates, total, None))
     }
 
     pub fn cycle_object_hit(&mut self, actor: Actor, ray: &Ray) -> Result<Value, String> {
-        let (candidates, total) = self.object_candidates(ray)?;
+        let (candidates, total) = self.object_candidates(ray, true)?;
         let selected = self.selection.iter().copied().collect();
         let selected = self
             .selection_in_mode(&selected, self.object_selection_mode())

@@ -202,7 +202,9 @@ impl Session {
             error: None,
         });
         self.view_serial += 1;
-        self.log(actor, "enabled terrain vertex move handles");
+        if actor == Actor::Agent {
+            self.log(actor, "enabled terrain vertex move handles");
+        }
         Ok(token)
     }
 

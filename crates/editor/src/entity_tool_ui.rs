@@ -287,13 +287,24 @@ fn place_along_ray(session: &mut Session, request: Request, ray: Ray) -> Result<
     placed.map(|_| ())
 }
 
-fn selected_origin(session: &Session) -> Option<DVec3> {
+fn point_entity_origin(session: &Session) -> Option<DVec3> {
     let [ObjectId::Entity(id)] = session.selected_ids()[..] else {
         return None;
     };
     let entity = session.document().entity(id)?;
     let origin = fgd::vector(entity.properties.get("origin")?, 3)?;
     Some(DVec3::from_slice(&origin))
+}
+
+fn selection_depth(session: &Session, axis: usize) -> Option<f64> {
+    point_entity_origin(session)
+        .map(|origin| origin[axis])
+        .or_else(|| {
+            let (mins, maxs) = session.selection_bounds()?;
+            let center = (mins[axis] + maxs[axis]) * 0.5;
+            Some(center.round())
+        })
+        .filter(|depth| depth.is_finite())
 }
 
 fn place_on_plane(
@@ -305,12 +316,10 @@ fn place_on_plane(
     let plane = session.polygon_drawing_plane(camera, pointer)?;
     let point = session.polygon_corner_at(camera, pointer, plane.axis, plane.position)?;
     let [u, v, w] = plane.axis.indices();
-    let mut origin = selected_origin(session).unwrap_or(DVec3::splat(plane.position));
+    let mut origin = DVec3::ZERO;
     origin[u] = point.x;
     origin[v] = point.y;
-    if !origin[w].is_finite() {
-        origin[w] = plane.position;
-    }
+    origin[w] = selection_depth(session, w).unwrap_or(plane.position);
     session.create_entity(
         Actor::User,
         &request.classname,

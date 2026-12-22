@@ -8,6 +8,7 @@ pub(super) fn refresh_spatial(app: &AppWindow, session: &Session) {
     pivot_defaults_ui::refresh_status(app, session);
     let projection = session.camera().projection;
     app.set_projection_index(projection.index() as i32);
+    app.set_surface_view(session.viewport_surface(&session.camera()).index());
     app.set_workplane_axis(
         match projection {
             Projection::Front => "Y",

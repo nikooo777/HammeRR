@@ -277,6 +277,13 @@ pub struct PaintGuide {
     pub camera: Camera,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BrushGuide {
+    pub center: glam::Vec3,
+    pub axis: glam::Vec3,
+    pub radius: f32,
+}
+
 /// View filters and resource admission options.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewOptions {
@@ -326,6 +333,7 @@ pub struct ViewOptions {
     pub handle_pixel_ratio: f32,
     pub area_preview: Option<AreaGuide>,
     pub paint_preview: Option<PaintGuide>,
+    pub brush_preview: Option<BrushGuide>,
 }
 
 impl Default for ViewOptions {
@@ -377,6 +385,7 @@ impl Default for ViewOptions {
             handle_pixel_ratio: 1.0,
             area_preview: None,
             paint_preview: None,
+            brush_preview: None,
         }
     }
 }

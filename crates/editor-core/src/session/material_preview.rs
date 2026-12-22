@@ -79,6 +79,17 @@ impl Session {
         self.material_preview_layer_channel(name, Layer::Primary, channel)
     }
 
+    pub fn material_blends(&self, name: &str) -> bool {
+        self.materials.find(name.trim()).map_or_else(
+            || {
+                render::materials::MaterialInfo::load(&self.game, name.trim())
+                    .blend_texture
+                    .is_some()
+            },
+            |material| material.blend_texture.is_some(),
+        )
+    }
+
     pub fn material_preview_layer_channel(
         &self,
         name: &str,

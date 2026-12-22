@@ -116,7 +116,7 @@ fn word_stem(word: &str) -> &str {
 fn command_rows(app: &AppWindow, session: &Session, query: &str) -> Vec<PaletteRow> {
     let bindings = session.keyboard_shortcuts_snapshot().current;
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    let mut ranked: Vec<((usize, bool), PaletteRow)> = app
+    let mut ranked: Vec<((bool, bool, usize), PaletteRow)> = app
         .get_palette_commands()
         .iter()
         .filter_map(|command| {
@@ -150,7 +150,7 @@ fn command_rows(app: &AppWindow, session: &Session, query: &str) -> Vec<PaletteR
                         kind: Default::default(),
                         enabled: command.enabled,
                     };
-                    ((distance, !row.enabled), row)
+                    ((distance == 2, !row.enabled, distance), row)
                 })
         })
         .collect();

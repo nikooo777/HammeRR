@@ -42,6 +42,25 @@ pub struct ViewUpdate<'a> {
 }
 
 impl Session {
+    pub fn flat_surface(&self) -> render::SurfaceView {
+        self.flat_surface
+    }
+
+    pub fn set_flat_surface(&mut self, surface: render::SurfaceView) {
+        if self.flat_surface != surface {
+            self.flat_surface = surface;
+            self.view_serial += 1;
+        }
+    }
+
+    pub fn viewport_surface(&self, camera: &render::Camera) -> render::SurfaceView {
+        if camera.projection == render::Projection::Perspective {
+            self.view.surface
+        } else {
+            self.flat_surface
+        }
+    }
+
     pub fn material_playing(&self) -> bool {
         self.material_clock.is_some()
     }

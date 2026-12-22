@@ -337,7 +337,7 @@ fn channel_summary(bsp: &Bsp, channel: Channel) -> Value {
     };
     let present = lighting.is_some() && faces.as_ref().is_some_and(|faces| !faces.is_empty());
     if !present && diagnostics.is_empty() {
-        diagnostics.push("No baked face lightmaps in this channel; Fullbright builds and absent HDR channels have no samples".into());
+        diagnostics.push("This build has no lightmaps for this channel. Compile with Direct LDR, or Direct LDR + HDR.".into());
     }
     json!({"channel":channel.name(), "available":present,
         "face_count":faces.as_ref().map_or(0, Vec::len),
@@ -394,10 +394,10 @@ fn inspect_bsp(bsp: &Bsp, query: &Query) -> Result<(Value, Option<RgbaImage>), S
         if let Some(index) = query.face.or((!faces.is_empty()).then_some(0))
             && index < faces.len()
         {
-            report["selected"] = json!({"face":index,"status":"unlit","diagnostics":["No baked samples in this channel"]});
+            report["selected"] = json!({"face":index,"status":"unlit","diagnostics":["This face has no baked light in this channel."]});
         }
         report["diagnostics"] = json!([
-            "No baked samples in the requested channel. Compile with Direct LDR or Direct LDR + HDR; Fullbright has no baked lightmaps."
+            "This build has no lightmaps for this channel. Compile with Direct LDR, or Direct LDR + HDR."
         ]);
         return Ok((report, None));
     };

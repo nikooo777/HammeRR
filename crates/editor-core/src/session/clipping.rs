@@ -4,7 +4,7 @@ use super::{components, components::ridge_bindings, previews};
 use glam::{DVec2, DVec3};
 use map_core::clip::{self, ClipResult, Keep, TerrainBlendMode, TerrainMode};
 use map_core::{Document, EditError, ObjectId, Plane};
-use render::Projection;
+use render::{Camera, Projection};
 use serde_json::Value;
 
 use super::{Actor, SelectMode, Session};
@@ -100,6 +100,12 @@ impl ClipPreview {
         }
         self.cubemap_bindings.stale_error(session)
     }
+}
+
+pub(super) struct ViewBeforeClip {
+    pane: usize,
+    camera: Camera,
+    surface: render::SurfaceView,
 }
 
 impl Session {
@@ -228,8 +234,12 @@ impl Session {
         if self.clip_tool == enabled {
             return Ok(());
         }
-        let camera = (enabled && self.camera.projection == Projection::Perspective)
-            .then(|| self.camera_for_projection(Projection::Top));
+        let shows_flat_view = self
+            .visible_view_panes()
+            .iter()
+            .any(|pane| pane.camera.projection != Projection::Perspective);
+        let camera =
+            (enabled && !shows_flat_view).then(|| self.camera_for_projection(Projection::Top));
         if let Some(camera) = camera {
             self.view_camera_candidates(camera)?;
         }
@@ -245,9 +255,13 @@ impl Session {
             self.cancel_block_preview();
             self.cancel_face_preview();
             if let Some(camera) = camera {
-                self.view_before_clip = Some((self.camera, self.view.surface));
+                self.view_before_clip = Some(ViewBeforeClip {
+                    pane: self.active_view_pane(),
+                    camera: self.camera,
+                    surface: self.flat_surface,
+                });
                 self.try_set_camera(camera)?;
-                self.switch_surface_view(render::SurfaceView::Wireframe)?;
+                self.set_flat_surface(render::SurfaceView::Wireframe);
                 self.log(actor, format!("{} view", Projection::Top.name()));
             }
         } else {
@@ -258,15 +272,13 @@ impl Session {
     }
 
     fn restore_view_before_clip(&mut self) {
-        let Some((camera, surface)) = self.view_before_clip.take() else {
+        let Some(before) = self.view_before_clip.take() else {
             return;
         };
-        if self.view.surface == render::SurfaceView::Wireframe {
-            let _ = self.switch_surface_view(surface);
+        if self.flat_surface == render::SurfaceView::Wireframe {
+            self.set_flat_surface(before.surface);
         }
-        if self.camera.projection == Projection::Top {
-            let _ = self.try_set_camera(camera);
-        }
+        self.leave_top_view(before.pane, before.camera);
     }
 
     pub fn clip_epoch(&self) -> u64 {

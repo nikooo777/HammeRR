@@ -24,6 +24,7 @@ export component CompiledVisibilityWindow inherits Window {
     in property <string> page-label;
     in property <string> visibility-label;
     in property <string> details;
+    in property <bool> has-details;
     in property <string> diagnostics;
     in property <string> guide-state;
     in property <[[StandardListViewItem]]> rows;
@@ -39,6 +40,7 @@ export component CompiledVisibilityWindow inherits Window {
     in property <bool> can-frame;
     in property <bool> can-show-destinations;
     in property <float> aspect: 1;
+    private property <bool> show-details;
     callback inspect-target();
     callback inspect-position();
     callback inspect-camera-position();
@@ -106,6 +108,8 @@ export component CompiledVisibilityWindow inherits Window {
                         empty: root.rows.length == 0;
                         empty-text: "Nothing to show. Build the map with visibility first.";
                         StandardTableView {
+                    width: parent.width;
+                    height: parent.height;
                             rows: root.rows;
                             columns <=> root.columns;
                             current-row <=> root.current-row;
@@ -124,6 +128,8 @@ export component CompiledVisibilityWindow inherits Window {
                         empty: root.visibility-rows.length == 0;
                         empty-text: "Choose an area above.";
                         StandardTableView {
+                    width: parent.width;
+                    height: parent.height;
                             rows: root.visibility-rows;
                             columns <=> root.visibility-columns;
                             current-row <=> root.current-destination;
@@ -133,14 +139,15 @@ export component CompiledVisibilityWindow inherits Window {
                             accessible-label: "Clusters that can be seen or heard";
                         }
                     }
-                    HorizontalLayout {
+                    if root.visibility-rows.length > 0: HorizontalLayout {
                         spacing: Theme.space;
                         Pager { previous: root.previous-destinations; next: root.next-destinations; turn(step) => { root.page-destinations(step); } }
                         Rectangle { horizontal-stretch: 1; }
                         Button { text: "Show seen areas"; enabled: root.can-show-destinations; clicked => { root.show-pvs-bounds(); } }
                         Button { text: "Show heard areas"; enabled: root.can-show-destinations; clicked => { root.show-pas-bounds(); } }
                     }
-                    if root.details != "": TextEdit { text: root.details; read-only: true; wrap: word-wrap; height: 120px; accessible-label: "Details of the chosen area"; }
+                    if root.has-details: SectionHeader { text: "TECHNICAL DETAILS"; inset: false; expanded <=> root.show-details; }
+                    if root.has-details && root.show-details: TextEdit { text: root.details; read-only: true; wrap: word-wrap; height: 120px; accessible-label: "Details of the chosen area"; }
                     if root.guide-state != "": MutedText { text: root.guide-state; }
                     if root.diagnostics != "": MutedText { text: root.diagnostics; }
                 }
@@ -149,7 +156,7 @@ export component CompiledVisibilityWindow inherits Window {
                 spacing: Theme.space;
                 Button { text: "Close"; clicked => { root.close-dialog(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Clear guide"; clicked => { root.clear-guide(); } }
+                Button { text: "Clear guide"; enabled: root.guide-state != ""; clicked => { root.clear-guide(); } }
                 Button { text: "Show guide"; enabled: root.can-frame; clicked => { root.show-guide(); } }
                 Button { text: "Frame area"; primary: true; enabled: root.can-frame; clicked => { root.frame-selection(); } }
             }

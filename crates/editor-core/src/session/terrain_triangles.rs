@@ -98,8 +98,16 @@ impl Session {
             vertices,
         });
         self.scene_serial += 1;
-        self.log(actor, "highlighted terrain selection");
+        if actor == Actor::Agent {
+            self.log(actor, "highlighted terrain selection");
+        }
         token
+    }
+
+    pub fn terrain_highlight_token(&self) -> Option<u64> {
+        self.terrain_triangle_highlight
+            .as_ref()
+            .map(|highlight| highlight.token)
     }
 
     pub fn clear_terrain_triangle_highlight(&mut self, token: Option<u64>) -> Result<(), String> {

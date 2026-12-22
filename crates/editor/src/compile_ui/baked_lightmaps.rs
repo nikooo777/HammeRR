@@ -1,3 +1,4 @@
+use super::inspection_text;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -81,7 +82,7 @@ fn source_reference(value: &Value) -> Option<SourceReference> {
 fn present_mapping(window: &BakedLightmapsWindow, mapping: &Value, lists: &RefCell<Lists>) {
     if mapping["status"] != "available" {
         clear_lists(window, lists);
-        window.set_mapping_status("Authored mapping unavailable; exact compiled-face inspection remains available when the channel has samples.".into());
+        window.set_mapping_status("".into());
         return;
     }
     let mut state = lists.borrow_mut();
@@ -98,22 +99,19 @@ fn present_mapping(window: &BakedLightmapsWindow, mapping: &Value, lists: &RefCe
         .iter()
         .map(|origin| {
             match origin["kind"].as_str() {
-                Some("root") => format!(
-                    "Root entity {} · solid {} / side {} — find compiled matches",
-                    origin["entity"], origin["solid"], origin["side"]
-                ),
+                Some("root") => format!("Brush {}, face {}", origin["solid"], origin["side"]),
                 Some("instance") => format!(
-                    "External instance {} · {} · solid {} / side {} — find exact occurrence matches",
+                    "Instance {} · {} · brush {}, face {}",
                     origin["instance"],
                     origin["file"].as_str().unwrap_or_default(),
                     origin["solid"],
                     origin["side"]
                 ),
                 Some("generated_region") => format!(
-                    "Generated compile-region shell · solid {} / side {}",
+                    "Wall added around the working region · brush {}, face {}",
                     origin["solid"], origin["side"]
                 ),
-                _ => "Unresolved retained contributor".into(),
+                _ => "Unknown face".into(),
             }
             .into()
         })
@@ -138,12 +136,12 @@ fn present_mapping(window: &BakedLightmapsWindow, mapping: &Value, lists: &RefCe
             state
                 .matches
                 .iter()
-                .map(|face| format!("Compiled face {face} — inspect face").into())
+                .map(|face| format!("Compiled face {face}").into())
                 .collect::<Vec<slint::SharedString>>(),
         )));
         window.set_has_source(state.source.is_some());
         let label = match state.source.as_ref() {
-            Some(SourceReference::Root { solid, side }) => format!("root {solid}/{side}"),
+            Some(SourceReference::Root { solid, side }) => format!("brush {solid}, face {side}"),
             Some(SourceReference::Instance {
                 instance,
                 file,
@@ -151,18 +149,22 @@ fn present_mapping(window: &BakedLightmapsWindow, mapping: &Value, lists: &RefCe
                 side,
                 occurrence,
             }) => format!(
-                "external {instance} · {file} · {solid}/{side}{}",
+                "instance {instance} · {file} · brush {solid}, face {side}{}",
                 if occurrence.is_some() {
-                    " · exact captured occurrence"
+                    ""
                 } else {
-                    " · all matching occurrences"
+                    " · every placement"
                 }
             ),
             None => "source".into(),
         };
         state.match_summary = format!(
-            "Matches for {label}: {} (offset {})",
-            mapping["match_page"]["total"], mapping["match_page"]["offset"]
+            "{} from {label}",
+            crate::count::count(
+                mapping["match_page"]["total"].as_u64().unwrap_or_default() as usize,
+                "compiled face",
+                "compiled faces"
+            )
         );
     }
     let route = mapping["source_occurrence_label"].as_str().or_else(|| {
@@ -177,31 +179,7 @@ fn present_mapping(window: &BakedLightmapsWindow, mapping: &Value, lists: &RefCe
             .unwrap_or_default()
             .into(),
     );
-    let model = mapping["model"]
-        .as_u64()
-        .map_or_else(|| "none".into(), |model| model.to_string());
-    let displacement = mapping["displacement"].as_i64().map_or_else(
-        || "ordinary face".into(),
-        |index| format!("displacement {index}"),
-    );
-    window.set_mapping_status(format!("Authored mapping available · compiled model {model} · {displacement}\nContributors: {} (offset {}) · {}",mapping["contributor_page"]["total"].as_u64().unwrap_or_default(),mapping["contributor_page"]["offset"].as_u64().unwrap_or_default(),state.match_summary).into());
-}
-
-fn state_text(state: &Value) -> String {
-    format!(
-        "Build {} · {} · {}\n{}{}",
-        state["token"].as_str().unwrap_or("none"),
-        state["status"].as_str().unwrap_or("unavailable"),
-        state["lighting"].as_str().unwrap_or("no build"),
-        state["bsp"]
-            .as_str()
-            .unwrap_or("Compile successfully in this session first"),
-        if state["render_context"]["pending_preview"] == true {
-            "\nDisplayed geometry/face draft was not baked"
-        } else {
-            ""
-        }
-    )
+    window.set_mapping_status(state.match_summary.clone().into());
 }
 
 fn rgb(value: &Value) -> String {
@@ -229,7 +207,7 @@ fn present(
     }
     *baseline.borrow_mut() = Some(report["build"].clone());
     present_mapping(window, &report["mapping"], lists);
-    window.set_build_state(state_text(&report["build"]).into());
+    window.set_build_state(inspection_text::build_note(&report["build"]).into());
     window.set_channels(
         report["channels"]
             .as_array()
@@ -237,19 +215,16 @@ fn present(
             .flatten()
             .map(|channel| {
                 format!(
-                    "{}: {} · {} faces · {} lit · {} bytes",
-                    channel["channel"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_uppercase(),
+                    "{}: {}",
+                    inspection_text::channel_name(&channel["channel"]),
                     if channel["available"] == true {
-                        "available"
+                        format!(
+                            "{} of {} faces have baked light",
+                            channel["lit_face_count"], channel["face_count"]
+                        )
                     } else {
-                        "unavailable"
-                    },
-                    channel["face_count"],
-                    channel["lit_face_count"],
-                    channel["lighting_bytes"]
+                        "not baked".into()
+                    }
                 )
             })
             .collect::<Vec<_>>()
@@ -278,12 +253,9 @@ fn present(
             report["channel"].as_str().unwrap_or_default().to_uppercase(),selected["face"], selected["style_index"], selected["style"], selected["map_index"], selected["map_kind"].as_str().unwrap_or_default(),
             selected["dimensions"][0],selected["dimensions"][1],selected["selected_sample_bytes"],selected["styles"], selected["maps"],
             rgb(&linear["minimum"]),rgb(&linear["mean"]),rgb(&linear["maximum"]),rgb(&linear["stored_base_average"]))
-    } else { "No valid samples for the selected face/style/map. Review diagnostics and available face indices below.".into() }.into());
+    } else { "This face has no baked light for the chosen style and direction.".into() }.into());
     let page = &report["page"];
-    let mut faces = format!(
-        "Compiled faces: offset {} · total {}\n",
-        page["offset"], page["total"]
-    );
+    let mut faces = format!("From face {} of {}\n", page["offset"], page["total"]);
     for face in report["faces"].as_array().into_iter().flatten() {
         faces.push_str(&format!(
             "Face {} · {} · {} · styles {} · maps {}\n",
@@ -313,31 +285,22 @@ fn present(
         );
     }
     for channel in report["channels"].as_array().into_iter().flatten() {
-        diagnostics.extend(
-            channel["diagnostics"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(|issue| {
-                    format!(
-                        "{}: {issue}",
-                        channel["channel"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_uppercase()
-                    )
-                }),
-        );
-    }
-    window.set_diagnostics(
-        if diagnostics.is_empty() {
-            "No inspection diagnostics".into()
-        } else {
-            diagnostics.join("\n")
+        let name = channel["channel"]
+            .as_str()
+            .unwrap_or_default()
+            .to_uppercase();
+        for issue in channel["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            if !diagnostics.iter().any(|known| known == issue) {
+                diagnostics.push(format!("{name}: {issue}"));
+            }
         }
-        .into(),
-    );
+    }
+    window.set_diagnostics(diagnostics.join("\n").into());
     window.set_has_preview(inspection.image.is_some());
     window.set_preview(
         inspection
@@ -430,7 +393,8 @@ impl Form {
             clear_lists(&self.window, &self.lists);
             self.window
                 .set_mapping_status("Inspect again to refresh retained source/match lists.".into());
-            self.window.set_build_state(state_text(&current).into());
+            self.window
+                .set_build_state(inspection_text::build_note(&current).into());
             self.window.set_has_preview(false);
             self.window.set_preview(slint::Image::default());
             self.window

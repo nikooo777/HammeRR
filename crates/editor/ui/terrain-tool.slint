@@ -1,0 +1,244 @@
+import { Theme } from "theme.slint";
+import { FieldRow, MutedText, SectionHeader, Segmented, ToolPanel, VectorRow } from "kit.slint";
+import { Button, CheckBox, ComboBox, LineEdit, Slider } from "widgets.slint";
+
+export enum TerrainMode { brush, points, surface }
+export enum TerrainBrush { raise, flatten, smooth, noise, paint }
+export enum TerrainChange { fill, invert, resolution, round, sew, borders, collision }
+
+export global TerrainTool {
+    in property <int> surfaces;
+    in property <string> grid;
+    in property <bool> blends: true;
+    in-out property <TerrainMode> mode;
+    in-out property <TerrainBrush> brush;
+    in-out property <TerrainChange> change;
+    in-out property <string> radius: "128";
+    in-out property <string> height: "8";
+    in-out property <bool> lower;
+    in-out property <string> noise: "8";
+    in-out property <string> seed: "1";
+    in-out property <string> strength: "50";
+    in-out property <string> blend: "255";
+    in-out property <bool> along-face;
+    in-out property <string> center-x;
+    in-out property <string> center-y;
+    in-out property <string> center-z;
+    in property <int> points;
+    in-out property <bool> only-points;
+    in-out property <string> move-x: "0";
+    in-out property <string> move-y: "0";
+    in-out property <string> move-z: "0";
+    in-out property <int> resolution;
+    in-out property <bool> sew-blend;
+    in-out property <int> borders;
+    in-out property <string> border-angle: "45";
+    in property <string> borders-now;
+    in-out property <int> physics;
+    in-out property <int> players;
+    in-out property <int> shots;
+    in property <string> physics-now;
+    in property <string> players-now;
+    in property <string> shots-now;
+    in property <bool> ready;
+    in property <string> summary;
+    in property <string> message;
+    in-out property <bool> preview-due;
+    callback chosen();
+    callback radius-chosen();
+    callback select-all-points();
+    callback clear-points();
+    callback more-points();
+    callback preview();
+    callback apply();
+    callback cancel();
+}
+
+component AmountRow inherits FieldRow {
+    in property <float> minimum;
+    in property <float> maximum;
+    in property <string> unit;
+    in-out property <string> value;
+    callback edited();
+    inset: false;
+    Slider {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        minimum: root.minimum;
+        maximum: max(root.maximum, self.source);
+        property <float> source: root.value.is-float() ? root.value.to-float() : root.minimum;
+        changed source => { self.value = self.source; }
+        value: self.source;
+        changed(value) => {
+            root.value = round(value);
+            root.edited();
+        }
+    }
+    LineEdit { width: 60px; text <=> root.value; input-type: decimal; accessible-label: root.label; edited => { root.edited(); } }
+    if root.unit != "": Text { width: 20px; text: root.unit; color: Theme.text-muted; vertical-alignment: center; }
+}
+
+component SegmentRow inherits HorizontalLayout {
+    in property <[string]> options;
+    in property <int> current;
+    in property <string> label;
+    callback activated(int);
+    Segmented { options: root.options; current: root.current; label: root.label; activated(index) => { root.activated(index); } }
+    Rectangle { horizontal-stretch: 1; }
+}
+
+component CollisionRow inherits FieldRow {
+    in-out property <int> choice;
+    in property <string> now;
+    inset: false;
+    label-width: 100px;
+    ComboBox { horizontal-stretch: 1; min-width: 0px; model: ["Keep (" + root.now + ")", "On", "Off"]; current-index <=> root.choice; accessible-label: root.label; selected => { TerrainTool.preview-due = true; } }
+}
+
+component BrushOptions inherits VerticalLayout {
+    property <TerrainBrush> brush: TerrainTool.brush;
+    spacing: Theme.space;
+    SegmentRow {
+        label: "brush";
+        options: ["Raise", "Flatten", "Smooth", "Noise", "Paint"];
+        current: root.brush == TerrainBrush.raise ? 0 : root.brush == TerrainBrush.flatten ? 1 : root.brush == TerrainBrush.smooth ? 2 : root.brush == TerrainBrush.noise ? 3 : 4;
+        activated(index) => {
+            TerrainTool.brush = index == 0 ? TerrainBrush.raise : index == 1 ? TerrainBrush.flatten : index == 2 ? TerrainBrush.smooth : index == 3 ? TerrainBrush.noise : TerrainBrush.paint;
+            TerrainTool.chosen();
+        }
+    }
+    MutedText {
+        text: root.brush == TerrainBrush.raise ? "Pushes the terrain up or down under the brush."
+            : root.brush == TerrainBrush.flatten ? "Levels the terrain to the height where you start."
+            : root.brush == TerrainBrush.smooth ? "Evens out bumps under the brush."
+            : root.brush == TerrainBrush.noise ? "Adds random bumps. The same seed gives the same bumps."
+            : TerrainTool.blends ? "Paints between the two textures of the material."
+            : "This material has one texture, so painting will not show. Give the terrain a blend material first.";
+    }
+    AmountRow { label: "Radius"; minimum: 8; maximum: 512; value <=> TerrainTool.radius; edited => { TerrainTool.radius-chosen(); } }
+    if root.brush == TerrainBrush.raise: FieldRow {
+        label: "Push"; inset: false;
+        Segmented { label: "push"; options: ["Up", "Down"]; current: TerrainTool.lower ? 1 : 0; activated(index) => { TerrainTool.lower = index == 1; TerrainTool.chosen(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if root.brush == TerrainBrush.raise: AmountRow { label: "Height"; minimum: 1; maximum: 64; value <=> TerrainTool.height; edited => { TerrainTool.chosen(); } }
+    if root.brush == TerrainBrush.noise: AmountRow { label: "Bump height"; minimum: 1; maximum: 64; value <=> TerrainTool.noise; edited => { TerrainTool.chosen(); } }
+    if root.brush == TerrainBrush.noise: AmountRow { label: "Seed"; minimum: 0; maximum: 100; value <=> TerrainTool.seed; edited => { TerrainTool.chosen(); } }
+    if root.brush == TerrainBrush.paint: AmountRow { label: "Blend"; minimum: 0; maximum: 255; value <=> TerrainTool.blend; edited => { TerrainTool.chosen(); } }
+    if root.brush == TerrainBrush.paint: MutedText { text: "0 is the first texture, 255 the second."; }
+    if root.brush != TerrainBrush.raise && root.brush != TerrainBrush.noise: AmountRow { label: "Strength"; unit: "%"; minimum: 1; maximum: 100; value <=> TerrainTool.strength; edited => { TerrainTool.chosen(); } }
+    if root.brush != TerrainBrush.paint: FieldRow {
+        label: "Direction"; inset: false;
+        Segmented { label: "direction"; options: ["Vertical", "Out of the face"]; current: TerrainTool.along-face ? 1 : 0; activated(index) => { TerrainTool.along-face = index == 1; TerrainTool.chosen(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if TerrainTool.points > 0: CheckBox { text: "Only the selected points"; checked <=> TerrainTool.only-points; toggled => { TerrainTool.chosen(); } }
+    exact := SectionHeader { text: "At an exact position"; inset: false; expanded: false; }
+    if exact.expanded: VectorRow { label: "Center"; label-width: 60px; x-text <=> TerrainTool.center-x; y-text <=> TerrainTool.center-y; z-text <=> TerrainTool.center-z; edited => { TerrainTool.preview-due = true; } }
+    if exact.expanded: HorizontalLayout {
+        Button { text: "Use the brush here"; clicked => { TerrainTool.preview-due = true; } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+component PointOptions inherits VerticalLayout {
+    spacing: Theme.space;
+    FieldRow {
+        label: "Selected"; inset: false;
+        Text { text: TerrainTool.points == 0 ? "None" : TerrainTool.points == 1 ? "1 point" : TerrainTool.points + " points"; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        Button { text: "All"; clicked => { TerrainTool.select-all-points(); } }
+        Button { text: "None"; enabled: TerrainTool.points > 0; clicked => { TerrainTool.clear-points(); } }
+    }
+    VectorRow { label: "Move by"; label-width: 60px; enabled: TerrainTool.points > 0; x-text <=> TerrainTool.move-x; y-text <=> TerrainTool.move-y; z-text <=> TerrainTool.move-z; edited => { TerrainTool.preview-due = true; } }
+    HorizontalLayout {
+        Button { text: "Triangles and exact heights…"; clicked => { TerrainTool.more-points(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+component SurfaceOptions inherits VerticalLayout {
+    property <TerrainChange> change: TerrainTool.change;
+    spacing: Theme.space;
+    FieldRow {
+        label: "Change"; inset: false;
+        ComboBox {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            model: ["Fill the blend", "Swap the textures", "Grid resolution", "Round the shape", "Sew borders", "Border shading", "Collision"];
+            current-index: root.change == TerrainChange.fill ? 0 : root.change == TerrainChange.invert ? 1 : root.change == TerrainChange.resolution ? 2 : root.change == TerrainChange.round ? 3 : root.change == TerrainChange.sew ? 4 : root.change == TerrainChange.borders ? 5 : 6;
+            accessible-label: "Change";
+            selected => {
+                TerrainTool.change = self.current-index == 0 ? TerrainChange.fill : self.current-index == 1 ? TerrainChange.invert : self.current-index == 2 ? TerrainChange.resolution : self.current-index == 3 ? TerrainChange.round : self.current-index == 4 ? TerrainChange.sew : self.current-index == 5 ? TerrainChange.borders : TerrainChange.collision;
+                TerrainTool.chosen();
+            }
+        }
+    }
+    MutedText {
+        text: root.change == TerrainChange.fill ? "Gives the whole surface one mix of its two textures: 0 is the first, 255 the second."
+            : root.change == TerrainChange.invert ? "Shows the second texture where the first one was, and the other way around."
+            : root.change == TerrainChange.resolution ? "A finer grid keeps the shape. A coarser grid can lose detail."
+            : root.change == TerrainChange.round ? "Rounds the surface from its flat shape. Sculpted detail is lost; textures and blending stay."
+            : root.change == TerrainChange.sew ? "Joins the borders of neighboring surfaces. Points on a border move to their average height."
+            : root.change == TerrainChange.borders ? "How light is shaded across borders. Both neighbors must allow it. The shape stays the same."
+            : "What the surface stops.";
+    }
+    if root.change == TerrainChange.fill: AmountRow { label: "Blend"; minimum: 0; maximum: 255; value <=> TerrainTool.blend; edited => { TerrainTool.preview-due = true; } }
+    if (root.change == TerrainChange.fill || root.change == TerrainChange.invert) && TerrainTool.points > 0: CheckBox { text: "Only the selected points"; checked <=> TerrainTool.only-points; toggled => { TerrainTool.preview-due = true; } }
+    if root.change == TerrainChange.resolution: FieldRow {
+        label: "Grid"; inset: false;
+        Segmented { label: "grid"; options: ["5 × 5", "9 × 9", "17 × 17"]; current: TerrainTool.resolution; activated(index) => { TerrainTool.resolution = index; TerrainTool.preview-due = true; } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if root.change == TerrainChange.sew: CheckBox { text: "Also match the texture blend"; checked <=> TerrainTool.sew-blend; toggled => { TerrainTool.preview-due = true; } }
+    if root.change == TerrainChange.borders: FieldRow {
+        label: "Shading"; inset: false;
+        ComboBox { horizontal-stretch: 1; min-width: 0px; model: ["Automatic", "Hard borders", "Smooth up to an angle"]; current-index <=> TerrainTool.borders; accessible-label: "Border shading"; selected => { TerrainTool.preview-due = true; } }
+    }
+    if root.change == TerrainChange.borders && TerrainTool.borders == 2: AmountRow { label: "Angle"; unit: "°"; minimum: 1; maximum: 180; value <=> TerrainTool.border-angle; edited => { TerrainTool.preview-due = true; } }
+    if root.change == TerrainChange.borders && TerrainTool.borders-now != "": MutedText { text: TerrainTool.borders-now; }
+    if root.change == TerrainChange.collision: CollisionRow { label: "Physics props"; now: TerrainTool.physics-now; choice <=> TerrainTool.physics; }
+    if root.change == TerrainChange.collision: CollisionRow { label: "Players"; now: TerrainTool.players-now; choice <=> TerrainTool.players; }
+    if root.change == TerrainChange.collision: CollisionRow { label: "Shots and rays"; now: TerrainTool.shots-now; choice <=> TerrainTool.shots; }
+}
+
+export component TerrainPanel inherits ToolPanel {
+    in property <bool> can-create;
+    in property <string> creation-error;
+    callback create(int);
+    title: "Terrain";
+    hint: TerrainTool.surfaces == 0
+        ? (root.can-create ? "Make terrain from the selected face, or click terrain to edit it." : "Click terrain to edit it, or a brush face with four corners to make new terrain.")
+        : TerrainTool.mode == TerrainMode.brush ? "Drag on the terrain. Ctrl+click adds a surface."
+        : TerrainTool.mode == TerrainMode.points ? "Click a point, then drag its arrows. Ctrl+click adds points."
+        : "Changes every selected surface. Ctrl+click adds one.";
+    summary: TerrainTool.summary;
+    message: TerrainTool.surfaces == 0 ? root.creation-error : TerrainTool.message;
+    cancel-text: TerrainTool.ready ? "Cancel" : "Done";
+    ready: TerrainTool.ready;
+    preview-due <=> TerrainTool.preview-due;
+    preview => { TerrainTool.preview(); }
+    apply => { TerrainTool.apply(); }
+    cancel => { TerrainTool.cancel(); }
+    if TerrainTool.surfaces == 0 && root.can-create: FieldRow {
+        label: "Grid"; inset: false;
+        new-grid := Segmented { label: "grid"; options: ["5 × 5", "9 × 9", "17 × 17"]; current: 1; activated(index) => { self.current = index; } }
+        Rectangle { horizontal-stretch: 1; }
+        Button { text: "Create terrain"; primary: true; clicked => { root.create(new-grid.current + 2); } }
+    }
+    if TerrainTool.surfaces > 0: FieldRow {
+        label: "Editing"; inset: false;
+        Text { text: (TerrainTool.surfaces == 1 ? "1 surface" : TerrainTool.surfaces + " surfaces") + " · " + TerrainTool.grid; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+    }
+    if TerrainTool.surfaces > 0: SegmentRow {
+        label: "tool";
+        options: ["Brush", "Points", "Whole surface"];
+        current: TerrainTool.mode == TerrainMode.brush ? 0 : TerrainTool.mode == TerrainMode.points ? 1 : 2;
+        activated(index) => {
+            TerrainTool.mode = index == 0 ? TerrainMode.brush : index == 1 ? TerrainMode.points : TerrainMode.surface;
+            TerrainTool.chosen();
+        }
+    }
+    if TerrainTool.surfaces > 0 && TerrainTool.mode == TerrainMode.brush: BrushOptions { }
+    if TerrainTool.surfaces > 0 && TerrainTool.mode == TerrainMode.points: PointOptions { }
+    if TerrainTool.surfaces > 0 && TerrainTool.mode == TerrainMode.surface: SurfaceOptions { }
+}

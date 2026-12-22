@@ -7,6 +7,7 @@ use map_core::{
     query::Ray,
     surface::{self, FaceId, SurfaceEdit},
 };
+use render::BrushGuide;
 use serde_json::{Value, json};
 
 use super::{Actor, Session, Snapshot};
@@ -15,6 +16,7 @@ use super::{Actor, Session, Snapshot};
 pub struct State {
     serial: u64,
     stroke: Option<Stroke>,
+    pointer: Option<BrushGuide>,
 }
 
 struct Stroke {
@@ -134,7 +136,9 @@ impl Session {
             preview_token: None,
         });
         self.scene_serial += 1;
-        self.log(actor, "started terrain brush stroke");
+        if actor == Actor::Agent {
+            self.log(actor, "started terrain brush stroke");
+        }
         Ok(token)
     }
 
@@ -213,7 +217,9 @@ impl Session {
             .ok_or("Draw on terrain before finishing the stroke")?;
         self.terrain_strokes.stroke = None;
         self.scene_serial += 1;
-        self.log(actor, "finished terrain brush stroke preview");
+        if actor == Actor::Agent {
+            self.log(actor, "finished terrain brush stroke preview");
+        }
         Ok(preview)
     }
 
@@ -253,45 +259,28 @@ impl Session {
         )
     }
 
-    pub(super) fn append_terrain_stroke_guides(&self, mesh: &mut render::SceneMesh) {
+    pub fn show_terrain_brush(&mut self, brush: Option<BrushGuide>) {
+        if self.terrain_strokes.pointer != brush {
+            self.terrain_strokes.pointer = brush;
+            self.view_serial += 1;
+        }
+    }
+
+    pub(super) fn terrain_brush_guide(&self) -> Option<BrushGuide> {
         let Some(stroke) = &self.terrain_strokes.stroke else {
-            return;
+            return self.terrain_strokes.pointer;
         };
-        if self.checked_terrain_stroke(stroke.token).is_err() {
-            return;
-        }
-        let Some(point) = stroke.path.cursor else {
-            return;
-        };
-        if stroke
-            .faces
-            .iter()
-            .any(|face| !self.working_solid_visible(self.render_document(), face.solid))
-        {
-            return;
-        }
-        let normal = stroke.axis;
-        let u = normal
-            .cross(if normal.z.abs() > 0.9 {
-                DVec3::Y
-            } else {
-                DVec3::Z
-            })
-            .normalize_or_zero();
-        let v = normal.cross(u);
-        let segments = 64;
-        for index in 0..segments {
-            for endpoint in [index, index + 1] {
-                let angle = std::f64::consts::TAU * endpoint as f64 / segments as f64;
-                let p = point
-                    + normal * 0.15
-                    + (u * angle.cos() + v * angle.sin()) * stroke.spec.brush.radius;
-                mesh.lines.push(render::scene::LineVertex {
-                    position: p.as_vec3().to_array(),
-                    color: [240, 245, 255, 255],
-                });
-            }
-        }
+        let center = stroke.path.cursor?;
+        let shown = self.current_snapshot(&stroke.snapshot)
+            && stroke
+                .faces
+                .iter()
+                .all(|face| self.working_solid_visible(self.render_document(), face.solid));
+        shown.then(|| BrushGuide {
+            center: center.as_vec3(),
+            axis: stroke.axis.as_vec3(),
+            radius: stroke.spec.brush.radius as f32,
+        })
     }
 }
 

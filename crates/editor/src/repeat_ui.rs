@@ -11,7 +11,7 @@ use slint::ComponentHandle;
 use crate::{
     AppWindow, RepeatTool,
     count::count,
-    docked_tool::Link,
+    docked_tool::{HiddenTint, Link},
     runtime::DocumentAccess,
     session::{
         Actor, Session,
@@ -57,6 +57,7 @@ impl Context {
 struct State {
     context: RefCell<Option<Context>>,
     token: Cell<Option<u64>>,
+    tint: HiddenTint,
 }
 
 pub struct Controller {
@@ -584,6 +585,7 @@ fn bind(app: &AppWindow, access: &DocumentAccess, state: &Rc<State>) {
                 match session.apply_repeat_array(Actor::User, token) {
                     Ok(_) => {
                         state.token.set(None);
+                        state.tint.restore(session);
                         true
                     }
                     Err(error) => {
@@ -600,7 +602,10 @@ fn bind(app: &AppWindow, access: &DocumentAccess, state: &Rc<State>) {
     tool.on_cancel({
         let state = state.clone();
         move || {
-            link.with(|app, session| drop_draft(&app.global::<RepeatTool>(), session, &state));
+            link.with(|app, session| {
+                drop_draft(&app.global::<RepeatTool>(), session, &state);
+                state.tint.restore(session);
+            });
             link.finish();
         }
     });
@@ -622,6 +627,11 @@ impl Controller {
         };
         let tool = app.global::<RepeatTool>();
         tool.set_scatter_mode(scatter);
+        if scatter {
+            self.state.tint.hide(session);
+        } else {
+            self.state.tint.restore(session);
+        }
         tool.set_last_settings_available(session.last_repeat_array_settings().is_some());
         match adopt_shared(&tool, session, &self.state) {
             Ok(true) => return,

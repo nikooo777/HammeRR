@@ -28,8 +28,8 @@ component DiagnosticView inherits VerticalLayout {
     if root.entry.position != "": Text { text: root.entry.position; wrap: word-wrap; color: Theme.text-muted; }
     if root.entry.position != "" || root.entry.frame-available: HorizontalLayout {
         spacing: Theme.space;
-        Button { text: "Frame recorded position"; enabled: root.entry.frame-available; clicked => { root.frame(root.entry.job-token, root.entry.index); } }
-        if !root.entry.frame-available: Text { text: "Unavailable: " + root.entry.unavailable-reason; wrap: word-wrap; color: Theme.text-muted; horizontal-stretch: 1; }
+        Button { text: "Show in viewport"; enabled: root.entry.frame-available; clicked => { root.frame(root.entry.job-token, root.entry.index); } }
+        if !root.entry.frame-available: Text { text: "Cannot show it: " + root.entry.unavailable-reason; wrap: word-wrap; color: Theme.text-muted; horizontal-stretch: 1; }
     }
     if root.entry.feedback != "": Text { text: root.entry.feedback; wrap: word-wrap; color: Theme.warning; }
 }
@@ -621,7 +621,7 @@ export component BakedLightmapsWindow inherits Window {
                         }
                         TextEdit { text: root.faces; read-only: true; height: 150px; accessible-label: "Compiled faces"; }
                     }
-                    if root.mapping-status != "": Text { text: root.mapping-status; wrap: word-wrap; color: Theme.warning; }
+                    if root.mapping-status != "": MutedText { text: root.mapping-status; }
                     if root.diagnostics != "": MutedText { text: root.diagnostics; }
                 }
             }

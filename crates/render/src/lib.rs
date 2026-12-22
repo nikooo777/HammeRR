@@ -30,8 +30,8 @@ pub mod sky3d;
 pub use camera::{Camera, Projection};
 pub use channel::LightingChannel;
 pub use gpu::{
-    AreaGuide, COLOR_FORMAT, ClipGuide, GpuContext, GpuScene, PaintGuide, RenderTarget, Renderer,
-    SceneKey, SurfaceView, ViewOptions,
+    AreaGuide, BrushGuide, COLOR_FORMAT, ClipGuide, GpuContext, GpuScene, PaintGuide, RenderTarget,
+    Renderer, SceneKey, SurfaceView, ViewOptions,
 };
 pub use materials::{MaterialId, MaterialLibrary};
 pub use scene::SceneMesh;

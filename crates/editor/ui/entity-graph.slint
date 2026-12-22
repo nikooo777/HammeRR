@@ -27,7 +27,7 @@ component GraphEdge inherits Rectangle {
     private property <float> ty: root.pan-y + root.zoom * (root.edge.target == root.dragging ? root.drag-y : root.edge.target-y);
     private property <bool> self-loop: root.edge.source == root.edge.target;
     private property <int> route: root.self-loop ? 2 : root.tx >= root.sx + root.node-width / 2 ? 0 : abs(root.tx - root.sx) < root.node-width / 2 ? 1 : 2;
-    private property <float> spread: (root.edge.lane - (root.edge.lanes - 1) * 0.5) * 22 * root.zoom;
+    private property <float> spread: (root.edge.lane - (root.edge.lanes - 1) * 0.5) * 26 * root.zoom;
     private property <float> start-x: root.route == 2 ? root.sx + root.node-width * (root.self-loop ? 0.65 : 0.5) : root.sx + root.node-width;
     private property <float> start-y: root.route == 2 ? root.sy + root.node-height : root.sy + root.node-height / 2;
     private property <float> end-x: root.route == 0 ? root.tx : root.route == 1 ? root.tx + root.node-width : root.tx + root.node-width * (root.self-loop ? 0.35 : 0.5);
@@ -38,8 +38,13 @@ component GraphEdge inherits Rectangle {
     private property <float> c1-y: root.route == 0 ? root.start-y + root.spread * 4 / 3 : root.route == 1 ? root.start-y : root.floor + root.reach * 4 / 3;
     private property <float> c2-x: root.route == 0 ? root.end-x - root.reach : root.route == 1 ? root.end-x + root.reach * 4 / 3 : root.end-x;
     private property <float> c2-y: root.route == 0 ? root.end-y + root.spread * 4 / 3 : root.route == 1 ? root.end-y : root.floor + root.reach * 4 / 3;
-    private property <float> mid-x: 0.125 * (root.start-x + root.end-x) + 0.375 * (root.c1-x + root.c2-x);
-    private property <float> mid-y: 0.125 * (root.start-y + root.end-y) + 0.375 * (root.c1-y + root.c2-y);
+    private property <float> along: root.route == 0 ? 0.34 : 0.5;
+    private property <float> start-weight: (1 - root.along) * (1 - root.along) * (1 - root.along);
+    private property <float> c1-weight: 3 * (1 - root.along) * (1 - root.along) * root.along;
+    private property <float> c2-weight: 3 * (1 - root.along) * root.along * root.along;
+    private property <float> end-weight: root.along * root.along * root.along;
+    private property <float> mid-x: root.start-weight * root.start-x + root.c1-weight * root.c1-x + root.c2-weight * root.c2-x + root.end-weight * root.end-x;
+    private property <float> mid-y: root.start-weight * root.start-y + root.c1-weight * root.c1-y + root.c2-weight * root.c2-y + root.end-weight * root.end-y;
     private property <float> arrow: 7 * max(0.7, min(root.zoom, 1.4));
     Path {
         width: parent.width;
@@ -77,7 +82,7 @@ component GraphEdge inherits Rectangle {
         commands: root.route == 0 ? "M 0 0 L 1 0.5 L 0 1 Z" : root.route == 1 ? "M 1 0 L 0 0.5 L 1 1 Z" : "M 0 1 L 0.5 0 L 1 1 Z";
     }
     if root.zoom >= 0.7 || root.emphasized: Rectangle {
-        width: min(caption.preferred-width + 14px, 132px * max(root.zoom, 0.7));
+        width: min(caption.preferred-width + 14px, 196px * max(root.zoom, 0.7));
         height: caption.preferred-height + 4px;
         x: root.route == 1 ? (root.mid-x + 6 * root.zoom) * 1px : root.mid-x * 1px - self.width / 2;
         y: root.mid-y * 1px - self.height / 2;
@@ -184,6 +189,7 @@ export component EntityGraphWindow inherits Window {
         root.pan-y = y - (y - root.pan-y) * next / root.zoom;
         root.zoom = next;
         root.view-pending = true;
+        root.fitted = false;
     }
     public function fit-view() {
         if root.canvas-width <= 64px || root.canvas-height <= 64px { return; }
@@ -194,9 +200,11 @@ export component EntityGraphWindow inherits Window {
         root.pan-x = (root.canvas-width / 1px - graph-width * next) / 2 - root.graph-left * next;
         root.pan-y = (root.canvas-height / 1px - graph-height * next) / 2 - root.graph-top * next;
         root.view-pending = false;
+        root.fitted = true;
         root.change-view(root.pan-x, root.pan-y, root.zoom);
     }
     in-out property <bool> fit-due;
+    private property <bool> fitted;
     Timer {
         interval: 16ms;
         running: root.fit-due && root.canvas-ready && root.canvas-width > 64px;
@@ -320,8 +328,8 @@ export component EntityGraphWindow inherits Window {
                         vertical-stretch: 1;
                         min-height: 260px;
                         init => { root.canvas-width = self.width; root.canvas-height = self.height; }
-                        changed width => { root.canvas-width = self.width; }
-                        changed height => { root.canvas-height = self.height; }
+                        changed width => { root.canvas-width = self.width; if root.fitted { root.fit-due = true; } }
+                        changed height => { root.canvas-height = self.height; if root.fitted { root.fit-due = true; } }
                         TouchArea {
                             enabled: root.canvas-ready;
                             mouse-cursor: root.panning ? move : grab;
@@ -331,7 +339,7 @@ export component EntityGraphWindow inherits Window {
                                     if event.kind == PointerEventKind.down { keys.focus(); root.pan-start-x = root.pan-x; root.pan-start-y = root.pan-y; root.panning = true; }
                                     else if event.kind == PointerEventKind.up && root.panning {
                                         root.panning = false;
-                                        if root.pan-x != root.pan-start-x || root.pan-y != root.pan-start-y { root.change-view(root.pan-x, root.pan-y, root.zoom); }
+                                        if root.pan-x != root.pan-start-x || root.pan-y != root.pan-start-y { root.fitted = false; root.change-view(root.pan-x, root.pan-y, root.zoom); }
                                     }
                                 }
                             }

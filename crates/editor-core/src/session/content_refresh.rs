@@ -196,17 +196,19 @@ impl Session {
             }
         } else {
             match state.outcome {
-                Some("reloaded") => "Current content reloaded; map, history, selection, cameras and build/launch settings retained".into(),
-                Some("failed") => "Content reload failed; previous content retained".into(),
-                Some("cancelled") => "Content reload cancelled; previous content retained".into(),
-                _ => "Current content configuration is in use".into(),
+                Some("reloaded") => {
+                    "Content reloaded. Your map, history and settings are unchanged".into()
+                }
+                Some("failed") => "The reload failed. The earlier content stays in use".into(),
+                Some("cancelled") => "Reload cancelled. The earlier content stays in use".into(),
+                _ => "Content is loaded".into(),
             }
         };
         if let Some(error) = &state.error {
             summary += &format!(". {error}");
         }
         if !state.watch.enabled {
-            summary += ". Native watching is off";
+            summary += ". Changes on disk are not watched";
         } else if let Some(error) = &state.watch.error {
             summary += &format!(". Native watch coverage unavailable: {error}");
         } else if let Some(coverage) = &coverage {
@@ -362,7 +364,7 @@ impl Session {
         result: Result<Prepared, String>,
     ) -> Result<(), String> {
         if request.control.cancelled() {
-            return Err("Content reload cancelled; previous content retained".into());
+            return Err("Reload cancelled. The earlier content stays in use".into());
         }
         self.ensure_content_refresh_available()?;
         if request.intent != self.content_profile_intent()

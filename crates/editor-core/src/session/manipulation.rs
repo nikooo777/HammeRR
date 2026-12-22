@@ -1109,10 +1109,7 @@ impl Session {
     ) -> Result<Selection, String> {
         start.validate()?;
         if !end.is_finite() || (end - start.position).abs().min_element() < 1.0 {
-            return Err(
-                "Selection area needs finite corners and at least one pixel of width and height"
-                    .into(),
-            );
+            return Err("Drag a larger area to select".into());
         }
         let ndc = [
             start.ndc(),

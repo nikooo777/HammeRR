@@ -108,7 +108,7 @@ fn edge_key(pair: &neighbors::NeighborPair) -> [usize; 6] {
 
 fn topology_error(source: FaceId, reason: impl std::fmt::Display) -> EditError {
     invalid(format!(
-        "Terrain brush {} face {} cannot preserve exact native neighbors: {reason}. Align base corners and shared samples before editing",
+        "Brush {}, side {}: {reason}. Sew the borders first. If that does not help, line up the corners of the brush faces",
         source.solid, source.side,
     ))
 }
@@ -248,12 +248,12 @@ pub(crate) fn check(
             || actual.ambiguous != 0
             || actual.mismatched != 0
         {
-            "neighbor discovery is ambiguous or shared samples disagree"
+            "the terrain does not line up with its neighbors"
         } else if exact_edges != actual_edges || exact_connections.edges != actual_connections.edges
         {
-            "native edge records differ from the exact edit graph"
+            "an edge shared with a neighbor would break"
         } else {
-            "native corner records differ from the exact edit graph"
+            "a corner shared with a neighbor would break"
         };
         return Err(topology_error(source, reason));
     }

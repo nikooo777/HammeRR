@@ -2040,8 +2040,8 @@ impl Session {
         let progress = job.control.progress();
         let material_source_issue = self.compiled_material_source_issue(job.token);
         match job.status() {
-            "running" | "queued" if progress.cancel_requested => "Cancelling compilation…".into(),
-            "queued" => "Queued · Waiting to compile".into(),
+            "running" | "queued" if progress.cancel_requested => "Cancelling the build…".into(),
+            "queued" => "Waiting to compile…".into(),
             "running" => format!("Compiling · {}", progress.stage.label()),
             "completed" => format!(
                 "Compiled in {:.2}s{}",
@@ -2062,17 +2062,13 @@ impl Session {
                 {
                     ""
                 } else if material_source_issue.is_some() {
-                    " · earlier material sources"
-                } else if job.static_prop_sources.is_some() {
-                    " · earlier map snapshot, build settings or model/physics sources"
-                } else if job.instance_dependencies.is_some() {
-                    " · earlier map snapshot, build settings or dependencies"
+                    " · materials changed since"
                 } else {
-                    " · earlier map snapshot or build settings"
+                    " · the map or its settings changed since"
                 }
             ),
-            "cancelled" => "Compilation cancelled · previous output preserved".into(),
-            _ => "Compilation failed · open Build details".into(),
+            "cancelled" => "Build cancelled. The previous build is still there.".into(),
+            _ => "The build failed. Open Build results to see why.".into(),
         }
     }
 

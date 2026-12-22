@@ -96,7 +96,7 @@ export component BakedPropVerticesWindow inherits Window {
                     horizontal-stretch: 1;
                     spacing: Theme.space;
                     SectionHeader { text: "VERTEX COLORS"; detail: root.vertex-page; collapsible: false; inset: false; }
-                    MutedText { text: "Vertex · mesh vertex · red · green · blue · alpha"; }
+                    if root.vertex-rows.length > 0: MutedText { text: "Vertex · mesh vertex · red · green · blue · alpha. Values run from 0 to 255."; }
                     ListFrame {
                         vertical-stretch: 1;
                         min-height: 160px;
@@ -113,7 +113,6 @@ export component BakedPropVerticesWindow inherits Window {
             if root.selected != "": Text { text: root.selected; wrap: word-wrap; }
             if root.leaf-bounds-state != "": MutedText { text: root.leaf-bounds-state; }
             if root.diagnostics != "": MutedText { text: root.diagnostics; }
-            MutedText { text: "Purple boxes show the visibility areas of the prop. Colors run from 0 to 255 and are not the brightness you see in the game."; }
             HorizontalLayout {
                 spacing: Theme.space;
                 Button { text: "Close"; clicked => { root.close-dialog(); } }

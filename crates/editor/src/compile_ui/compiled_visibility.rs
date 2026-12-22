@@ -1,3 +1,4 @@
+use super::inspection_text;
 use std::{cell::RefCell, rc::Rc};
 
 use editor_core::session::compiled_visibility::{
@@ -46,37 +47,40 @@ enum Action {
     Clear,
 }
 
-fn liquid_region_text(water_data: i16) -> String {
-    match water_data {
-        -1 => "No liquid region".into(),
-        0.. => format!("Liquid region {water_data}"),
-        _ => format!("Liquid region unavailable ({water_data})"),
-    }
-}
-
 fn row_text(row: &Row) -> String {
     match row {
         Row::Leaf(row) => format!(
-            "Leaf {} · cluster {} · native area {} · {} · contents {}",
+            "Leaf {} · {} · area {}{}",
             row.ordinal,
-            row.cluster,
+            if row.cluster < 0 {
+                "solid or outside".into()
+            } else {
+                format!("cluster {}", row.cluster)
+            },
             row.area,
-            liquid_region_text(row.water_data),
-            row.contents
+            if row.water_data < 0 {
+                String::new()
+            } else {
+                format!(" · liquid {}", row.water_data)
+            }
         ),
         Row::Portal(row) => format!(
-            "Portal {} · leaves {:?} · final clusters {:?}{} · {} vertices",
+            "Portal {} · between leaves {} and {} · clusters {} and {}{}",
             row.ordinal,
-            row.leaves,
-            row.clusters,
+            row.leaves[0],
+            row.leaves[1],
+            row.clusters[0],
+            row.clusters[1],
             if row.internal_cluster {
-                " · internal cluster"
+                " · inside one cluster"
             } else {
                 ""
-            },
-            row.vertices
+            }
         ),
-        Row::Cluster { ordinal, leaves } => format!("Cluster {ordinal} · {leaves} world leaves"),
+        Row::Cluster { ordinal, leaves } => format!(
+            "Cluster {ordinal} · {}",
+            crate::count::count(*leaves, "leaf", "leaves")
+        ),
     }
 }
 
@@ -97,28 +101,28 @@ fn rows(
 fn present(window: &CompiledVisibilityWindow, report: &Inspection) {
     window.set_current_row(-1);
     window.set_current_destination(-1);
-    window.set_build_state(
-        format!(
-            "At last inspection: build {} · token {} · {} visibility{}",
-            report.build["status"].as_str().unwrap_or("unavailable"),
-            report.build["token"].as_str().unwrap_or("none"),
-            report.build["visibility"].as_str().unwrap_or("unavailable"),
-            if report.build["render_context"]["pending_preview"] == true {
-                " · displayed drafts were not compiled"
-            } else {
-                ""
-            }
-        )
-        .into(),
+    window.set_build_state(inspection_text::build_note(&report.build).into());
+    window.set_summary(
+        report
+            .summary
+            .as_ref()
+            .map_or_else(String::new, |summary| {
+                format!(
+                    "{} in {} · {}",
+                    crate::count::count(summary.world_leaves, "leaf", "leaves"),
+                    crate::count::count(summary.clusters, "cluster", "clusters"),
+                    crate::count::count(summary.portals, "portal", "portals"),
+                )
+            })
+            .into(),
     );
-    window.set_summary(report.summary.as_ref().map_or_else(|| "Compiler visibility metadata unavailable".into(), |summary| format!("{} world leaves · {} final clusters · {} retained portals · {} excluded exterior/solid portals", summary.world_leaves, summary.clusters, summary.portals, summary.excluded_portals)).into());
     window.set_world_light_result(
         report
             .world_light
             .as_ref()
             .map_or_else(String::new, |light| {
                 format!(
-                    "{} native light {} → stored source cluster {}",
+                    "{} light {} is in cluster {}.",
                     match light.channel {
                         Channel::Ldr => "LDR",
                         Channel::Hdr => "HDR",
@@ -134,29 +138,19 @@ fn present(window: &CompiledVisibilityWindow, report: &Inspection) {
             .position
             .as_ref()
             .map_or_else(String::new, |position| {
+                if position.cluster < 0 {
+                    return "This point is inside a wall or outside the map.".into();
+                }
                 format!(
-                    "{} {:?} → native f32 {:?}: {} · leaf {} · cluster {} · native area {} · {}{}",
+                    "{} is in leaf {}, cluster {}, area {}.",
                     if matches!(position.source, PositionSource::Camera {}) {
-                        "Current camera position at inspection"
+                        "The camera"
                     } else {
-                        "World position"
-                    },
-                    position.requested_position,
-                    position.effective_position,
-                    if position.cluster < 0 {
-                        "Solid/exterior; no PVS/PAS source row"
-                    } else {
-                        "Open clustered space"
+                        "This point"
                     },
                     position.native_leaf,
                     position.cluster,
-                    position.area,
-                    liquid_region_text(position.water_data),
-                    if position.retained_world_leaf {
-                        ""
-                    } else {
-                        " · reserved native leaf; no retained bounds or guide"
-                    }
+                    position.area
                 )
             })
             .into(),
@@ -170,31 +164,18 @@ fn present(window: &CompiledVisibilityWindow, report: &Inspection) {
             .map(|ordinal| format!("Cluster {ordinal}")),
     ));
     window.set_page_label(
-        format!(
-            "Rows {}–{} of {} · select a row to inspect its leaf or portal",
+        inspection_text::page_range(
             report.page.offset,
-            report.page.offset + report.page.rows.len(),
-            report
-                .page
-                .total
-                .map_or_else(|| "unavailable".into(), |count| count.to_string())
+            report.page.rows.len(),
+            report.page.total,
         )
         .into(),
     );
     window.set_visibility_label(
-        format!(
-            "{} destinations {}–{} of {}",
-            if report.kind == Kind::Pvs {
-                "PVS"
-            } else {
-                "PAS"
-            },
+        inspection_text::page_range(
             report.visibility.offset,
-            report.visibility.offset + report.visibility.rows.len(),
-            report
-                .visibility
-                .total
-                .map_or_else(|| "unavailable".into(), |count| count.to_string())
+            report.visibility.rows.len(),
+            report.visibility.total,
         )
         .into(),
     );
@@ -214,7 +195,8 @@ fn present(window: &CompiledVisibilityWindow, report: &Inspection) {
                 Target::Leaf { .. } | Target::Cluster { .. } | Target::WorldLight { .. }
             ),
     );
-    window.set_details(serde_json::to_string_pretty(&serde_json::json!({"target":report.target,"world_light":report.world_light,"selection":report.selection,"portal_vertices":report.selected_vertices,"position":report.position,"notes":report.notes})).unwrap_or_else(|error| error.to_string()).into());
+    window.set_has_details(!matches!(report.target, Target::Summary {}));
+    window.set_details(serde_json::to_string_pretty(&serde_json::json!({"target":report.target,"world_light":report.world_light,"selection":report.selection,"portal_vertices":report.selected_vertices,"position":report.position})).unwrap_or_else(|error| error.to_string()).into());
     present_diagnostics(window, report);
     present_guide(window, &report.overlay);
     let (name, ordinal) = match report.target {
@@ -265,18 +247,35 @@ fn present_guide(window: &CompiledVisibilityWindow, overlay: &Value) {
             if overlay["mode"]["kind"] == "destinations" {
                 let light = &overlay["world_light"];
                 let source = light["channel"].as_str().map_or_else(String::new, |channel| {
-                    format!(" · {} native light {}", channel.to_ascii_uppercase(), light["ordinal"])
+                    format!(" with {} light {}", channel.to_ascii_uppercase(), light["ordinal"])
                 });
-                format!("{} potential destination bounds: {} native world leaves across {} destination clusters from source cluster {}{} (cap {} leaves). Native bounds are not exact cells or current game occlusion.",
-                    if overlay["mode"]["visibility"] == "pas" { "PAS" } else { "PVS" },
-                    overlay["leaf_count"], overlay["destination_clusters"], overlay["source_cluster"], source, overlay["guide_leaf_cap"])
+                format!(
+                    "The guide shows {} in {} that can be {} from cluster {}{}. Boxes are approximate.",
+                    crate::count::count(
+                        overlay["leaf_count"].as_u64().unwrap_or_default() as usize,
+                        "leaf",
+                        "leaves"
+                    ),
+                    crate::count::count(
+                        overlay["destination_clusters"].as_u64().unwrap_or_default() as usize,
+                        "cluster",
+                        "clusters"
+                    ),
+                    if overlay["mode"]["visibility"] == "pas" {
+                        "heard"
+                    } else {
+                        "seen"
+                    },
+                    overlay["source_cluster"],
+                    source
+                )
             } else {
-                "Selected compiled visibility guide is displayed".into()
+                "The guide shows the chosen area.".into()
             }
         } else if overlay["requested"] == true {
-            "Guide is suppressed because its owned build is stale or unavailable".into()
+            "The guide is hidden because the map changed after the build.".into()
         } else {
-            "No compiled visibility guide. Leaf boxes show native bounds, not exact convex cells.".into()
+            "".into()
         }.into(),
     );
 }
@@ -287,7 +286,7 @@ fn token(state: &State) -> Result<String, String> {
         .as_ref()
         .and_then(|report| report.build["token"].as_str())
         .map(str::to_owned)
-        .ok_or_else(|| "Refresh before choosing a compiled target".into())
+        .ok_or_else(|| "Click Refresh, then choose an area".into())
 }
 
 fn from_controls(window: &CompiledVisibilityWindow) -> Result<Target, String> {
@@ -514,7 +513,9 @@ fn failure(window: &CompiledVisibilityWindow, state: &RefCell<State>, error: Str
     window.set_next_rows(false);
     window.set_previous_destinations(false);
     window.set_next_destinations(false);
-    window.set_build_state("Visibility inspection unavailable; refresh inspection".into());
+    window.set_build_state(
+        "The visibility data could not be read. Click Refresh to try again.".into(),
+    );
     window.set_summary("".into());
     window.set_details("".into());
     window.set_position_result("".into());
@@ -522,7 +523,7 @@ fn failure(window: &CompiledVisibilityWindow, state: &RefCell<State>, error: Str
     window.set_page_label("".into());
     window.set_visibility_label("".into());
     window.set_diagnostics(error.into());
-    window.set_guide_state("Guide state unavailable; refresh inspection or clear the guide".into());
+    window.set_guide_state("".into());
 }
 
 fn handler(
@@ -552,12 +553,7 @@ pub(super) fn bind(
     let window = CompiledVisibilityWindow::new()?;
     for visibility in [false, true] {
         let mut column = slint::language::TableColumn::default();
-        column.title = if visibility {
-            "Destination cluster"
-        } else {
-            "Native build record"
-        }
-        .into();
+        column.title = if visibility { "Cluster" } else { "Area" }.into();
         column.width = 900.0;
         column.min_width = 720.0;
         let columns = slint::ModelRc::new(slint::VecModel::from(vec![column]));

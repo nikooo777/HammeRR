@@ -2,6 +2,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use editor_core::shortcuts::{
     Binding, Bindings, Chord, Command, CommandRow, LOGICAL_KEYS, PHYSICAL_KEYS, Snapshot,
+    canonical_key,
 };
 use slint::{ComponentHandle, Model, VecModel};
 
@@ -70,6 +71,7 @@ fn load_selected(window: &PreferencesWindow, form: &Form) {
     window
         .global::<ShortcutPrefs>()
         .set_selected_camera(form.selected.is_camera());
+    show_keys(window, form);
     let slots = form.bindings.slots(form.selected);
     window
         .global::<ShortcutPrefs>()
@@ -77,6 +79,54 @@ fn load_selected(window: &PreferencesWindow, form: &Form) {
     window
         .global::<ShortcutPrefs>()
         .set_alternate(load_slot(slots[1].as_ref()));
+}
+
+fn show_keys(window: &PreferencesWindow, form: &Form) {
+    let slots = form.bindings.slots(form.selected);
+    let prefs = window.global::<ShortcutPrefs>();
+    prefs.set_primary_text(keys_text(slots[0].as_ref()));
+    prefs.set_alternate_text(keys_text(slots[1].as_ref()));
+}
+
+fn keys_text(binding: Option<&Binding>) -> slint::SharedString {
+    binding.map(Binding::label).unwrap_or_default().into()
+}
+
+fn key_name(text: &str) -> slint::SharedString {
+    use slint::platform::Key;
+    let named = [
+        (Key::Backspace, "Backspace"),
+        (Key::Tab, "Tab"),
+        (Key::Return, "Enter"),
+        (Key::Delete, "Delete"),
+        (Key::Insert, "Insert"),
+        (Key::Home, "Home"),
+        (Key::End, "End"),
+        (Key::PageUp, "PageUp"),
+        (Key::PageDown, "PageDown"),
+        (Key::UpArrow, "ArrowUp"),
+        (Key::DownArrow, "ArrowDown"),
+        (Key::LeftArrow, "ArrowLeft"),
+        (Key::RightArrow, "ArrowRight"),
+        (Key::F1, "F1"),
+        (Key::F2, "F2"),
+        (Key::F3, "F3"),
+        (Key::F4, "F4"),
+        (Key::F5, "F5"),
+        (Key::F6, "F6"),
+        (Key::F7, "F7"),
+        (Key::F8, "F8"),
+        (Key::F9, "F9"),
+        (Key::F10, "F10"),
+        (Key::F11, "F11"),
+        (Key::F12, "F12"),
+    ]
+    .into_iter()
+    .find(|(key, _)| slint::SharedString::from(*key) == text)
+    .map(|(_, name)| name);
+    canonical_key(named.unwrap_or(text))
+        .unwrap_or_default()
+        .into()
 }
 
 fn refresh(window: &PreferencesWindow, session: &Session, form: &RefCell<Form>) {
@@ -170,9 +220,9 @@ fn refresh_with_snapshot(
         .into(),
     );
     window.global::<ShortcutPrefs>().set_status(if let Some(error) = &snapshot.error {
-        format!("Saved shortcuts unavailable: {error}. Current valid bindings remain active. Reload saved must succeed or explicitly Reset saved shortcuts before Save.")
+        format!("Saved shortcuts unavailable: {error}. The current shortcuts stay active. Click Reload saved, or Restore defaults, before you save.")
     } else if stale {
-        "Shortcuts changed in another editor. Reload saved discards this form and loads the current saved bindings.".into()
+        "Another window changed the shortcuts. Click Reload saved to load them. This discards your changes here.".into()
     } else if let Some(error) = &current.edit_error {
         error.clone()
     } else if let Err(error) = validation {
@@ -214,7 +264,7 @@ fn read_slot(binding: ShortcutBinding) -> Result<Option<Binding>, String> {
         2 => Ok(Some(Binding::Sequence {
             sequence: [read_stroke(binding.first), read_stroke(binding.second)],
         })),
-        _ => Err("Choose Unbound, Single stroke or Two-stroke sequence".into()),
+        _ => Err("Choose one or two key combinations".into()),
     }
 }
 
@@ -257,6 +307,9 @@ impl Controller {
                 }
             }
         });
+        window
+            .global::<ShortcutPrefs>()
+            .on_name_key(|text| key_name(&text));
         window.global::<ShortcutPrefs>().on_choose({
             let (window, target, form) = (window.as_weak(), access.downgrade(), form.clone());
             move |command| {
@@ -303,6 +356,7 @@ impl Controller {
                             Err(error) => current.edit_error = Some(error),
                         }
                         current.dirty = true;
+                        show_keys(&window, &current);
                         drop(current);
                         refresh(&window, session, &form);
                         Ok(())
@@ -331,7 +385,7 @@ impl Controller {
                         match session.change_keyboard_shortcuts(Actor::User, &snapshot, action, bindings) {
                             Ok(state) => {
                                 adopt(&window, session, &form);
-                                window.global::<ShortcutPrefs>().set_message(if state["write_committed"] == true && state["ready"] != true { "Shortcuts were written and activated, but saved storage could not reload. Review its error." } else if action == "reload" && state["stored"] != true { "Factory shortcuts activated; no saved file." } else if action == "reload" { "Saved shortcuts loaded and activated." } else { "Keyboard shortcuts saved and activated." }.into());
+                                window.global::<ShortcutPrefs>().set_message(if state["write_committed"] == true && state["ready"] != true { "Shortcuts were written and activated, but saved storage could not reload. Review its error." } else if action == "reload" && state["stored"] != true { "The default shortcuts are in use." } else if action == "reload" { "Saved shortcuts loaded." } else { "Shortcuts saved." }.into());
                             }
                             Err(error) => {
                                 window.global::<ShortcutPrefs>().set_message(error.into());

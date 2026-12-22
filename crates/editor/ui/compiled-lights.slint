@@ -90,6 +90,8 @@ export component CompiledLightsWindow inherits Window {
                 empty: root.light-rows.length == 0;
                 empty-text: "No lights to show. Build the map with lighting first.";
                 StandardTableView {
+                    width: parent.width;
+                    height: parent.height;
                     rows: root.light-rows;
                     columns <=> root.light-columns;
                     current-row <=> root.current-row;

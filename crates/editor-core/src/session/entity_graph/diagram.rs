@@ -9,7 +9,7 @@ use super::{
 
 pub const NODE_WIDTH: f64 = 220.0;
 pub const NODE_HEIGHT: f64 = 78.0;
-const COLUMN_STEP: f64 = 360.0;
+const COLUMN_STEP: f64 = 500.0;
 const ROW_STEP: f64 = 110.0;
 const MAX_COORDINATE: f64 = 1_000_000.0;
 

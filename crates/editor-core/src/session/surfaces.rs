@@ -487,12 +487,6 @@ impl Session {
         Ok(view)
     }
 
-    pub(super) fn switch_surface_view(&mut self, mode: render::SurfaceView) -> Result<(), String> {
-        let view = self.surface_view_options(Some(mode), None)?;
-        self.set_view(view)?;
-        Ok(())
-    }
-
     pub fn set_surface_view(
         &mut self,
         mode: render::SurfaceView,

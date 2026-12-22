@@ -7,6 +7,7 @@ use serde_json::Value;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::ReferenceImagesWindow;
+use crate::components_ui::number;
 use crate::path_picker::{Picker, Target};
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use crate::session::{Actor, Session};
@@ -35,7 +36,7 @@ fn choose(window: &ReferenceImagesWindow, data: &Data) {
     let image = index.and_then(|index| data.images.get(index));
     window.set_selected(image.is_some());
     let Some(image) = image else {
-        window.set_source_status("Enter a PNG path and a new name, then Add image.".into());
+        window.set_source_status("".into());
         return;
     };
     let settings = &image["settings"];
@@ -44,19 +45,23 @@ fn choose(window: &ReferenceImagesWindow, data: &Data) {
             .as_array()
             .unwrap()
             .iter()
-            .map(Value::to_string)
-            .collect::<Vec<_>>()
-            .join(" ")
+            .map(|value| number(value.as_f64().unwrap()).into())
+            .collect::<Vec<slint::SharedString>>()
     };
     window.set_image_name(image["name"].as_str().unwrap().into());
     window.set_path(image["path"].as_str().unwrap().into());
-    window.set_position(vector("position").into());
-    window.set_rotation(vector("rotation").into());
+    let position = vector("position");
+    window.set_position_x(position[0].clone());
+    window.set_position_y(position[1].clone());
+    window.set_position_z(position[2].clone());
+    let rotation = vector("rotation");
+    window.set_rotation_x(rotation[0].clone());
+    window.set_rotation_y(rotation[1].clone());
+    window.set_rotation_z(rotation[2].clone());
     let size = vector("size");
-    let (width, height) = size.split_once(' ').unwrap_or((&size, &size));
-    window.set_image_width(width.into());
-    window.set_image_height(height.into());
-    window.set_image_opacity(settings["opacity"].to_string().into());
+    window.set_image_width(size[0].clone());
+    window.set_image_height(size[1].clone());
+    window.set_image_opacity(number(settings["opacity"].as_f64().unwrap()).into());
     window.set_flip_x(settings["flip"][0] == true);
     window.set_flip_y(settings["flip"][1] == true);
     window.set_top(settings["views"][0] == true);
@@ -68,14 +73,18 @@ fn choose(window: &ReferenceImagesWindow, data: &Data) {
 
 fn source_status(window: &ReferenceImagesWindow, image: &Value) {
     window.set_source_status(
-        format!(
-            "{} × {} pixels · SHA256 {}\n{}",
-            image["dimensions"][0],
-            image["dimensions"][1],
-            image["sha256"].as_str().unwrap(),
-            image["error"].as_str().unwrap_or("Source ready")
-        )
-        .into(),
+        image["error"]
+            .as_str()
+            .map_or_else(
+                || {
+                    format!(
+                        "{} × {} pixels",
+                        image["dimensions"][0], image["dimensions"][1]
+                    )
+                },
+                str::to_owned,
+            )
+            .into(),
     );
 }
 
@@ -113,34 +122,47 @@ fn refresh(
         })
         .or_else(|| (!data.images.is_empty()).then_some(0));
     window.set_image_index(index.map_or(-1, |index| index as i32));
-    window.set_status(
-        report["error"]
-            .as_str()
-            .unwrap_or_else(|| report["summary"].as_str().unwrap())
-            .into(),
-    );
+    window.set_status(report["error"].as_str().unwrap_or_default().into());
     choose(window, data);
 }
 
-fn vector<const N: usize>(value: &str) -> Result<[f64; N], String> {
-    value
-        .split_whitespace()
-        .map(str::parse::<f64>)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| format!("Enter {N} finite numbers separated by spaces"))?
-        .try_into()
-        .map_err(|_| format!("Enter exactly {N} numbers separated by spaces"))
+fn numbers<const N: usize>(
+    label: &str,
+    values: [slint::SharedString; N],
+) -> Result<[f64; N], String> {
+    let mut parsed = [0.0; N];
+    for (number, value) in parsed.iter_mut().zip(values) {
+        *number = value
+            .trim()
+            .parse()
+            .map_err(|_| format!("{label} needs a number in every field"))?;
+    }
+    Ok(parsed)
 }
+
 fn settings(window: &ReferenceImagesWindow) -> Result<Settings, String> {
     Ok(Settings {
         name: window.get_image_name().to_string(),
-        position: vector(&window.get_position())?,
-        rotation: vector(&window.get_rotation())?,
-        size: vector(&format!(
-            "{} {}",
-            window.get_image_width(),
-            window.get_image_height()
-        ))?,
+        position: numbers(
+            "Position",
+            [
+                window.get_position_x(),
+                window.get_position_y(),
+                window.get_position_z(),
+            ],
+        )?,
+        rotation: numbers(
+            "Rotation",
+            [
+                window.get_rotation_x(),
+                window.get_rotation_y(),
+                window.get_rotation_z(),
+            ],
+        )?,
+        size: numbers(
+            "Size",
+            [window.get_image_width(), window.get_image_height()],
+        )?,
         opacity: window
             .get_image_opacity()
             .parse()
@@ -224,21 +246,29 @@ fn callback(
     let result = target.upgrade().and_then(|access| {
         access.with_session(|session| action(&window, &mut data.borrow_mut(), session, operation))
     });
-    window.set_message(match result { Ok(())=>match operation { "refresh"=>"List refreshed. Unsaved form fields were replaced.","frame"=>"Camera framed around the saved image pose.",_=>"Reference image changed. Save the map to keep it; Undo restores the previous metadata." }.into(),Err(error)=>error.into() });
+    let (done, message) = match result {
+        Ok(()) => match operation {
+            "add" => ("Added. Save the map to keep it.", String::new()),
+            "apply" => ("Applied. Save the map to keep it.", String::new()),
+            "reload" => ("Reloaded the file.", String::new()),
+            "delete" => ("Deleted. Undo brings it back.", String::new()),
+            _ => ("", String::new()),
+        },
+        Err(error) => ("", error),
+    };
+    window.set_done(done.into());
+    window.set_message(message.into());
 }
 
 impl Controller {
     pub fn refresh_status(&self, session: &mut Session) {
         let report = session.reference_images_state();
         self.window
-            .set_status(report["summary"].as_str().unwrap().into());
+            .set_status(report["error"].as_str().unwrap_or_default().into());
         let data = self.data.borrow();
         if report["snapshot"].as_str() != Some(data.snapshot.as_str()) {
-            self.window.set_message(
-                "Map changed. Refresh list before applying reference image actions.".into(),
-            );
             self.window
-                .set_source_status("Refresh list to inspect the current source.".into());
+                .set_message("The map changed. Click Refresh before you go on.".into());
             return;
         }
         if let Ok(id) = selected(&self.window, &data)
@@ -277,6 +307,11 @@ impl Controller {
                 }
                 .open(&view.get_path(), move |path| {
                     if let Some(window) = window.upgrade() {
+                        if window.get_image_name().is_empty()
+                            && let Some(name) = path.file_stem()
+                        {
+                            window.set_image_name(name.to_string_lossy().into_owned().into());
+                        }
                         window.set_path(path.to_string_lossy().into_owned().into());
                     }
                 });

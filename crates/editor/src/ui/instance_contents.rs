@@ -229,15 +229,12 @@ impl Controller {
         } else if !preview.is_null() && state["displayed"] != true {
             "The preview is hidden or unavailable. Check the messages below."
         } else if files.is_empty() && state["state"] == "not_loaded" {
-            "Refresh to show references and edit their source objects."
+            "Click Load contents to see the instances in this map and edit their objects."
         } else {
             ""
         };
         self.window.set_preview_status(status.into());
-        let mut summary = state["summary"]
-            .as_str()
-            .unwrap_or("Instance contents have not been refreshed")
-            .to_owned();
+        let mut summary = state["summary"].as_str().unwrap_or("").to_owned();
         if let Some(patches) = state["stats"]["terrain_patches"]
             .as_u64()
             .filter(|&count| count > 0)
@@ -309,7 +306,7 @@ impl Controller {
         self.window.set_has_next(state["has_more"] == true);
         self.window.set_page_summary(
             format!(
-                "Owners {}–{} of {}",
+                "{}–{} of {}",
                 self.offset
                     .get()
                     .saturating_add(1)
@@ -322,14 +319,12 @@ impl Controller {
         let source = &state["source"];
         self.window.set_source(
             format!(
-                "Parent: {}\nSource revision: {} · preview {}",
+                "In {}",
                 source["path"]
                     .as_str()
                     .map(str::to_owned)
                     .or_else(|| session.path().map(|path| path.display().to_string()))
-                    .unwrap_or_else(|| "Unsaved parent".into()),
-                source["revision"],
-                state["token"]
+                    .unwrap_or_else(|| "a map that is not saved yet".into())
             )
             .into(),
         );
@@ -373,7 +368,7 @@ impl Controller {
             }
         }
         self.window.set_owners(if owners.is_empty() {
-            "No resolved instance owners".into()
+            "".into()
         } else {
             owners.into()
         });

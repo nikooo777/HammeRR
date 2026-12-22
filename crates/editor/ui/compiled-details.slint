@@ -74,8 +74,12 @@ export component CompiledDetailsWindow inherits Window {
         VerticalLayout {
             padding: Theme.space-xl;
             spacing: Theme.space;
-            Text { text: "Compiled details"; font-size: Theme.font-display; font-weight: 600; }
-            if root.state != "": Text { text: root.state; wrap: word-wrap; color: Theme.warning; }
+            HorizontalLayout {
+                spacing: Theme.space;
+                Text { text: "Compiled details"; font-size: Theme.font-display; font-weight: 600; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: root.state; vertical-alignment: center; color: root.state == "Out of date" || root.state == "Unavailable" ? Theme.warning : Theme.text-muted; }
+            }
             if root.build-state != "": MutedText { text: root.build-state; }
             HorizontalLayout {
                 spacing: Theme.space;

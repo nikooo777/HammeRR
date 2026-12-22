@@ -473,7 +473,7 @@ fn plan_affine(
                 .any(|point| plane.distance_to(*point).abs() > EPSILON)
             {
                 return Err(invalid(format!(
-                    "Brush {id}, face {}: transform makes the face nonplanar; move the whole edge or face together",
+                    "Brush {id}, face {}: this bends the face; move the whole edge or face together",
                     face.side
                 )));
             }

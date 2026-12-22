@@ -21,11 +21,11 @@ component StrokeEditor inherits VerticalLayout {
     HorizontalLayout {
         spacing: Theme.space;
         FieldRow {
-            label: "Key type"; label-width: Theme.shortcuts-field-label-width; inset: false;
+            label: "Key by"; label-width: Theme.shortcuts-field-label-width; inset: false;
             ComboBox {
-                model: ["Logical key", "Physical key"];
+                model: ["Letter", "Position"];
                 current-index: root.stroke.physical ? 1 : 0;
-                accessible-label: root.label + " key type";
+                accessible-label: root.label + ", key by letter or position";
                 selected => {
                     if root.stroke.physical != (self.current-index == 1) {
                         root.stroke.key = "";
@@ -57,39 +57,80 @@ component StrokeEditor inherits VerticalLayout {
 
 component BindingEditor inherits Rectangle {
     in property <string> label;
+    in property <string> keys-text;
     in property <[string]> logical-keys;
     in property <[string]> physical-keys;
     in property <bool> camera;
     in-out property <ShortcutBinding> binding;
+    property <bool> recording;
+    property <bool> details;
+    property <string> refused;
     callback edited();
+    callback name-key(string) -> string;
     background: Theme.base;
     border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: root.recording ? Theme.accent : Theme.border;
     height: binding-layout.preferred-height;
+    function record(text: string, control: bool, shift: bool, alt: bool, meta: bool) {
+        root.refused = "";
+        if root.name-key(text) == "" {
+            root.refused = "That key cannot be used on its own.";
+        } else {
+            root.binding = { count: 1, first: { key: root.name-key(text), physical: false, control: control, shift: shift && !root.camera, alt: alt, meta: meta } };
+            root.recording = false;
+            root.edited();
+        }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        focus-lost => { root.recording = false; }
+        key-pressed(event) => {
+            if !root.recording { return reject; }
+            if event.text == Key.Escape { root.recording = false; return accept; }
+            if event.text == Key.Control || event.text == Key.ControlR || event.text == Key.Shift || event.text == Key.ShiftR
+                || event.text == Key.Alt || event.text == Key.AltGr || event.text == Key.Meta || event.text == Key.MetaR { return accept; }
+            root.record(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.modifiers.meta);
+            accept
+        }
+    }
     binding-layout := VerticalLayout {
         padding: Theme.space-lg;
         spacing: Theme.space-lg;
         HorizontalLayout {
             spacing: Theme.space;
-            Text { text: root.label; color: Theme.text; font-weight: 600; vertical-alignment: center; }
-            Rectangle { horizontal-stretch: 1; }
-            Text { text: "Binding type"; color: Theme.text-muted; vertical-alignment: center; }
+            Text { text: root.label; width: 76px; color: Theme.text; font-weight: 600; vertical-alignment: center; }
+            Text {
+                text: root.recording ? "Press the keys now · Esc stops" : root.refused != "" ? root.refused : root.keys-text == "" ? "No keys" : root.keys-text;
+                color: root.recording ? Theme.accent : root.refused != "" ? Theme.warning : root.keys-text == "" ? Theme.text-faint : Theme.text;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Button { text: root.recording ? "Stop" : "Press keys…"; clicked => { root.refused = ""; root.recording = !root.recording; if root.recording { keys.focus(); } } }
+            Button { text: "Remove"; enabled: root.binding.count > 0; clicked => { root.binding.count = 0; root.edited(); } }
+            Button { text: root.details ? "Hide details" : "Details"; clicked => { root.details = !root.details; } }
+        }
+        if root.details: FieldRow {
+            label: "Kind"; label-width: Theme.shortcuts-field-label-width; inset: false;
             ComboBox {
-                model: root.camera ? ["Unbound", "Single stroke"] : ["Unbound", "Single stroke", "Two-stroke sequence"];
+                horizontal-stretch: 1;
+                model: root.camera ? ["No keys", "One combination"] : ["No keys", "One combination", "Two in a row"];
                 current-index <=> root.binding.count;
-                accessible-label: root.label + " binding type";
+                accessible-label: root.label + " kind";
                 selected => { root.edited(); }
             }
         }
-        if root.binding.count > 0: StrokeEditor {
-            label: root.label + " · First stroke";
+        if root.details && root.binding.count > 0: StrokeEditor {
+            label: root.binding.count == 2 ? "First keys" : "Keys";
             logical-keys: root.logical-keys;
             physical-keys: root.physical-keys;
             camera: root.camera;
             stroke <=> root.binding.first;
             edited => { root.edited(); }
         }
-        if root.binding.count == 2: StrokeEditor {
-            label: root.label + " · Second stroke";
+        if root.details && root.binding.count == 2: StrokeEditor {
+            label: "Second keys";
             logical-keys: root.logical-keys;
             physical-keys: root.physical-keys;
             camera: false;
@@ -206,6 +247,8 @@ export global ShortcutPrefs {
     in property <string> selected;
     in property <string> selected-label;
     in property <bool> selected-camera;
+    in property <string> primary-text;
+    in property <string> alternate-text;
     in property <bool> selected-visible: true;
     in-out property <ShortcutBinding> primary;
     in-out property <ShortcutBinding> alternate;
@@ -219,6 +262,7 @@ export global ShortcutPrefs {
     in property <string> search-error;
     in property <bool> has-matches: true;
     callback filter-commands();
+    callback name-key(string) -> string;
     callback choose(string);
     callback edited();
     callback save();
@@ -470,10 +514,10 @@ component WorkspacePage inherits DefaultsPage {
 component ShortcutsPage inherits VerticalLayout {
     padding: Theme.space-xl;
     spacing: Theme.space-lg;
-    PageHeading { title: "Keyboard shortcuts"; hint: "Pick a command, then set up to two shortcuts for it. Changes start when you save."; }
+    PageHeading { title: "Keyboard shortcuts"; hint: "Choose a command, then press the keys for it. Changes start when you save."; }
     HorizontalLayout {
         spacing: Theme.space;
-        LineEdit { text <=> ShortcutPrefs.search; placeholder-text: "Label, command ID or binding"; accessible-label: "Search commands"; horizontal-stretch: 1; edited => { ShortcutPrefs.filter-commands(); } }
+        LineEdit { text <=> ShortcutPrefs.search; placeholder-text: "Search commands or keys"; accessible-label: "Search commands or keys"; horizontal-stretch: 1; edited => { ShortcutPrefs.filter-commands(); } }
         Button { text: "Clear search"; enabled: ShortcutPrefs.search != ""; clicked => { ShortcutPrefs.search = ""; ShortcutPrefs.filter-commands(); } }
         Text { text: ShortcutPrefs.result-count; color: Theme.text-muted; vertical-alignment: center; }
     }
@@ -490,12 +534,12 @@ component ShortcutsPage inherits VerticalLayout {
                 spacing: Theme.space;
                 padding-left: Theme.space;
                 padding-right: Theme.space;
-                Text { text: "Command"; color: Theme.text; width: Theme.shortcuts-command-width; font-weight: 600; }
-                Text { text: "Current form"; color: Theme.text; horizontal-stretch: 1; font-weight: 600; }
-                Text { text: "Factory bindings"; color: Theme.text; width: Theme.shortcuts-factory-width; font-weight: 600; }
+                Text { text: "Command"; color: Theme.text-faint; font-size: Theme.font-small; width: Theme.shortcuts-command-width; font-weight: 600; }
+                Text { text: "Shortcut"; color: Theme.text-faint; font-size: Theme.font-small; width: Theme.shortcuts-factory-width; font-weight: 600; }
+                Text { text: "Default"; color: Theme.text-faint; font-size: Theme.font-small; horizontal-stretch: 1; font-weight: 600; }
             }
             ListView {
-                height: Theme.shortcuts-catalog-height;
+                height: max(Theme.shortcuts-catalog-height, root.height - 400px);
                 for row in ShortcutPrefs.commands: SelectableRow {
                     height: max(Theme.row-height, row-layout.min-height);
                     label: row.label;
@@ -506,17 +550,18 @@ component ShortcutsPage inherits VerticalLayout {
                         padding-left: Theme.space;
                         padding-right: Theme.space;
                         Text { text: row.label; color: Theme.text; width: Theme.shortcuts-command-width; vertical-alignment: center; overflow: elide; }
-                        Text { text: row.current; color: Theme.text; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; }
-                        Text { text: row.factory; width: Theme.shortcuts-factory-width; vertical-alignment: center; color: Theme.text-muted; wrap: word-wrap; }
+                        Text { text: row.current == "Unbound" ? "–" : row.current; color: row.current == "Unbound" ? Theme.text-faint : row.current == row.factory || row.command == ShortcutPrefs.selected ? Theme.text : Theme.accent; width: Theme.shortcuts-factory-width; vertical-alignment: center; wrap: word-wrap; }
+                        Text { text: row.factory == "Unbound" ? "–" : row.factory; horizontal-stretch: 1; vertical-alignment: center; color: Theme.text-muted; wrap: word-wrap; }
                     }
                 }
             }
-            if !ShortcutPrefs.has-matches: Text { text: "No commands match. Selected bindings and other form edits are retained."; wrap: word-wrap; color: Theme.text-muted; }
+            if !ShortcutPrefs.has-matches: Text { text: "No commands match."; wrap: word-wrap; color: Theme.text-muted; }
             Text { text: ShortcutPrefs.selected-label; color: Theme.text; font-size: Theme.font-heading; font-weight: 600; }
-            if !ShortcutPrefs.selected-visible && ShortcutPrefs.has-matches: Text { text: "This command is outside the search results. Its bindings remain editable."; wrap: word-wrap; color: Theme.text-muted; }
             if ShortcutPrefs.selected-camera: Text { text: "Camera directions use one key. Shift is reserved for faster movement."; wrap: word-wrap; color: Theme.text-muted; }
             BindingEditor {
-                label: "Primary";
+                label: "Shortcut";
+                keys-text: ShortcutPrefs.primary-text;
+                name-key(text) => { ShortcutPrefs.name-key(text) }
                 logical-keys: ShortcutPrefs.logical-keys;
                 physical-keys: ShortcutPrefs.physical-keys;
                 camera: ShortcutPrefs.selected-camera;
@@ -524,15 +569,16 @@ component ShortcutsPage inherits VerticalLayout {
                 edited => { ShortcutPrefs.edited(); }
             }
             BindingEditor {
-                label: "Alternate";
+                label: "Second";
+                keys-text: ShortcutPrefs.alternate-text;
+                name-key(text) => { ShortcutPrefs.name-key(text) }
                 logical-keys: ShortcutPrefs.logical-keys;
                 physical-keys: ShortcutPrefs.physical-keys;
                 camera: ShortcutPrefs.selected-camera;
                 binding <=> ShortcutPrefs.alternate;
                 edited => { ShortcutPrefs.edited(); }
             }
-            Text { text: "Choose Unbound to remove a shortcut. Logical keys follow your keyboard layout; physical keys follow the position on the keyboard."; wrap: word-wrap; color: Theme.text-muted; }
-            Text { text: "Press the two keys of a sequence within one second. Arrow and Page keys need Ctrl, Alt or Meta."; wrap: word-wrap; color: Theme.text-muted; }
+            MutedText { text: "Details also offers two combinations in a row, and keys by position for other keyboard layouts. Arrow and Page keys need Ctrl, Alt or Meta."; }
         }
     }
     if ShortcutPrefs.status != "": Text { text: ShortcutPrefs.status; wrap: word-wrap; color: ShortcutPrefs.problem ? Theme.warning : Theme.text-muted; }
@@ -540,7 +586,7 @@ component ShortcutsPage inherits VerticalLayout {
     HorizontalLayout {
         spacing: Theme.space;
         Button { text: "Reload saved"; clicked => { ShortcutPrefs.reload(); } }
-        Button { text: "Reset saved shortcuts"; clicked => { ShortcutPrefs.reset(); } }
+        Button { text: "Restore defaults"; clicked => { ShortcutPrefs.reset(); } }
         Rectangle { horizontal-stretch: 1; }
         Button { text: "Save shortcuts"; primary: true; enabled: ShortcutPrefs.can-save; clicked => { ShortcutPrefs.save(); } }
     }

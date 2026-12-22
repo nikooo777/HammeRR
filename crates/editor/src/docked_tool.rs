@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use glam::DVec3;
 use map_core::primitive::Axis;
 use render::Camera;
@@ -66,6 +68,32 @@ impl Link {
         if let Some(app) = self.app.upgrade() {
             app.invoke_finish_tool();
         }
+    }
+}
+
+#[derive(Default)]
+pub struct HiddenTint(Cell<bool>);
+
+impl HiddenTint {
+    pub fn hide(&self, session: &mut Session) {
+        if session.view().selection_tint {
+            self.0.set(true);
+            show_tint(session, false);
+        }
+    }
+
+    pub fn restore(&self, session: &mut Session) {
+        if self.0.take() {
+            show_tint(session, true);
+        }
+    }
+}
+
+fn show_tint(session: &mut Session, shown: bool) {
+    let mut view = session.view();
+    if view.selection_tint != shown {
+        view.selection_tint = shown;
+        let _ = session.set_view(view);
     }
 }
 

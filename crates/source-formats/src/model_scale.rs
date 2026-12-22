@@ -35,9 +35,9 @@ fn unsupported(entity: &Entity) -> String {
         .classname()
         .is_some_and(|name| name.eq_ignore_ascii_case("prop_static"))
     {
-        "Static-prop output does not support modelscale other than 1; use a compatible dynamic model entity for scale".into()
+        "Static props cannot be scaled. Keep the scale at 1, or use prop_dynamic".into()
     } else {
-        "Native detail records require modelscale 1; dynamic model scaling does not apply to detail props".into()
+        "Detail props cannot be scaled. Keep the scale at 1".into()
     }
 }
 

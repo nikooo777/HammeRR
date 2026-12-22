@@ -7,6 +7,8 @@ const MINOR_COLOR: [u8; 4] = [10, 12, 16, 255];
 const MAJOR_COLOR: [u8; 4] = [22, 27, 36, 255];
 const AXIS_COLORS: [[u8; 4]; 3] = [[153, 69, 77, 255], [68, 135, 100, 255], [76, 114, 176, 255]];
 const PREVIEW_COLOR: [u8; 4] = [100, 210, 255, 255];
+const BRUSH_COLOR: [u8; 4] = [240, 245, 255, 255];
+const BRUSH_SEGMENTS: usize = 64;
 
 fn line(vertices: &mut Vec<LineVertex>, a: Vec3, b: Vec3, color: [u8; 4]) {
     vertices.extend([a, b].map(|point| LineVertex {
@@ -245,6 +247,16 @@ pub(crate) fn overlay_lines(
                 point((segment + 1) as f32 * std::f32::consts::TAU / 48.0),
                 [255, 214, 110, 255],
             );
+        }
+    }
+    if let Some(guide) = options.brush_preview {
+        let (across, along) = guide.axis.any_orthonormal_pair();
+        let point = |step: usize| {
+            let angle = step as f32 * std::f32::consts::TAU / BRUSH_SEGMENTS as f32;
+            guide.center + (across * angle.cos() + along * angle.sin()) * guide.radius
+        };
+        for step in 0..BRUSH_SEGMENTS {
+            line(&mut vertices, point(step), point(step + 1), BRUSH_COLOR);
         }
     }
     (vertices, grid_count)

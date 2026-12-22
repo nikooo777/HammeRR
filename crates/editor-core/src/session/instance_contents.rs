@@ -1421,7 +1421,7 @@ impl Session {
                 "stale" => "Instance contents changed; refresh to display them",
                 "failed" => "Instance refresh failed",
                 "empty" => "No visible instances to display",
-                _ => "Instance contents have not been refreshed",
+                _ => "Not loaded yet",
             }.to_owned(),
             |ready| {
                 if ready.stats.instances == 0 {

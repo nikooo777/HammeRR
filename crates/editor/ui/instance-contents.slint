@@ -145,7 +145,7 @@ export component InstanceContentsWindow inherits Window {
                 if root.diagnostics != "": Text { text: root.diagnostics; color: Theme.warning; wrap: word-wrap; }
             }
         }
-        if !root.editing && !root.preview && (root.has-previous || root.has-next || root.page-summary != ""): Pager { previous: root.has-previous; next: root.has-next; label: root.page-summary; turn(step) => { if step < 0 { root.previous(); } else { root.next(); } } }
+        if !root.editing && !root.preview && (root.has-previous || root.has-next): Pager { previous: root.has-previous; next: root.has-next; label: root.page-summary; turn(step) => { if step < 0 { root.previous(); } else { root.next(); } } }
         if root.preview: Text { text: "Saving changes the shared map file, so every map that uses it changes too. Undo cannot bring it back."; color: Theme.warning; wrap: word-wrap; }
         if root.editing && !root.preview: Text { text: "Enter X Y Z in the coordinates of the instance map. The preview updates every placement in this map."; color: Theme.text-muted; wrap: word-wrap; }
         if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }

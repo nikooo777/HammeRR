@@ -325,6 +325,7 @@ pub struct FacePreviewArgs {
 pub(in crate::mcp) fn shared_view_state(session: &crate::session::Session) -> Value {
     let mut state = view_state(session.view());
     state["material_playback"] = json!(session.material_playing());
+    state["flat_surface"] = json!(session.flat_surface().name());
     state
 }
 
@@ -505,7 +506,7 @@ pub struct SetViewArgs {
     pub lighting_quality: Option<String>,
     /// Editor exposure -8..8 EV (default 0), followed by per-channel Reinhard; no native tone-map claim.
     pub lighting_exposure_ev: Option<f64>,
-    /// Material and render FX time in seconds from 0 to 3600. No automatic playback.
+    /// Material and render FX time in seconds from 0 to 3600. Playback with the Play button is a UI feature; this sets one moment.
     pub material_animation_time: Option<f64>,
     /// Phase for timed render FX. 0 uses each VMF ID. 1..2047 sets one runtime index for all.
     pub fx_entity_index: Option<u16>,
@@ -559,6 +560,8 @@ pub struct SetViewArgs {
     pub leak_path: Option<bool>,
     /// textured, flat, wireframe, lightmap_density, or smoothing_groups; works in every projection.
     pub surface: Option<String>,
+    /// Same choices, for the editor's top, front and side panes. Starts as wireframe. render_view uses surface.
+    pub flat_surface: Option<String>,
     /// Highlight membership in this smoothing/hard-edge group, 1–32.
     pub smoothing_group: Option<u32>,
 }

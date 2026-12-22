@@ -18,6 +18,7 @@ mod compiled_details;
 mod compiled_lights;
 mod compiled_visibility;
 mod diagnostics;
+mod inspection_text;
 
 mod lighting_progress;
 mod lighting_work;

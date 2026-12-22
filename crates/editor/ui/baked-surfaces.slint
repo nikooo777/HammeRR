@@ -11,6 +11,7 @@ export component BakedSurfacesWindow inherits Window {
     background: Theme.panel;
     title: "Baked surfaces - HammeRR";
     in property <string> state;
+    private property <bool> needs-attention: root.state == "Out of date" || root.state == "Unavailable" || root.state == "Hidden for now";
     in property <string> summary;
     in property <string> channels;
     in property <string> page;
@@ -70,7 +71,7 @@ export component BakedSurfacesWindow inherits Window {
                 spacing: Theme.space;
                 Text { text: "Baked surfaces"; font-size: Theme.font-display; font-weight: 600; }
                 Rectangle { horizontal-stretch: 1; }
-                Text { text: root.state; vertical-alignment: center; color: Theme.warning; }
+                Text { text: root.state; vertical-alignment: center; color: root.needs-attention ? Theme.warning : Theme.text-muted; }
             }
             if root.summary != "": MutedText { text: root.summary; }
             SectionHeader { text: "WHAT TO SHOW"; collapsible: false; inset: false; }
@@ -148,20 +149,22 @@ export component BakedSurfacesWindow inherits Window {
                 empty: root.face-rows.length == 0;
                 empty-text: "Nothing to show. Prepare the baked surfaces first.";
                 StandardTableView {
+                    width: parent.width;
+                    height: parent.height;
                     rows: root.face-rows;
                     columns: [
-                        { title: "Record", width: 96px },
-                        { title: "Receiver", width: 150px },
+                        { title: "Number", width: 96px },
+                        { title: "Kind", width: 150px },
                         { title: "Material / model", min-width: 240px, horizontal-stretch: 1 },
                     ];
                     current-row <=> root.current-row;
                     current-row-changed(row) => { root.choose-face(row); }
                     sort-ascending(column) => { self.columns[column].sort-order = SortOrder.unsorted; }
                     sort-descending(column) => { self.columns[column].sort-order = SortOrder.unsorted; }
-                    accessible-label: "Baked surfaces in native record order";
+                    accessible-label: "Baked surfaces in build order";
                 }
             }
-            HorizontalLayout {
+            if root.face-rows.length > 0: HorizontalLayout {
                 spacing: Theme.space;
                 Pager { previous: root.previous; next: root.next; label: root.page; turn(step) => { root.page-faces(step); } }
                 Rectangle { horizontal-stretch: 1; }

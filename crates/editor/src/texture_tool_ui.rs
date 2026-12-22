@@ -8,7 +8,7 @@ use slint::{ComponentHandle, SharedString};
 use source_formats::vmf::Side;
 
 use crate::count::count;
-use crate::docked_tool::Link;
+use crate::docked_tool::{HiddenTint, Link};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
 use crate::ui::{common_face_number, preview_image};
@@ -35,7 +35,7 @@ impl Target {
 struct State {
     target: RefCell<Option<Target>>,
     token: Cell<Option<u64>>,
-    tint_hidden: Cell<bool>,
+    tint: HiddenTint,
 }
 
 pub struct Controller {
@@ -187,14 +187,6 @@ fn act(session: &mut Session, action: TextureAction, rotation: f64) -> Result<us
     session.edit_faces(Actor::User, &faces, patch, fit, false)
 }
 
-fn show_tint(session: &mut Session, shown: bool) {
-    let mut view = session.view();
-    if view.selection_tint != shown {
-        view.selection_tint = shown;
-        let _ = session.set_view(view);
-    }
-}
-
 impl Controller {
     pub fn new(app: &AppWindow, access: &DocumentAccess) -> Self {
         let link = Link::new(app, access);
@@ -253,9 +245,7 @@ impl Controller {
                 link.with(|app, session| {
                     drop_preview(&app.global::<TextureTool>(), session, &state);
                     state.target.take();
-                    if state.tint_hidden.take() {
-                        show_tint(session, true);
-                    }
+                    state.tint.restore(session);
                 });
                 link.finish();
             }
@@ -276,10 +266,7 @@ impl Controller {
         self.keep_changes(session);
         session.cancel_face_preview();
         session.select_faces_of_selection();
-        if session.view().selection_tint {
-            self.state.tint_hidden.set(true);
-            show_tint(session, false);
-        }
+        self.state.tint.hide(session);
         load(&tool, session, &self.state);
     }
 

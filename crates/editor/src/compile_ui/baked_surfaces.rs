@@ -169,9 +169,9 @@ fn show_state(window: &BakedSurfacesWindow, report: &Value) {
         Some("cancelling") => "Cancelling…",
         Some("prepared") => "Prepared · hidden",
         Some("ready") => "Ready · hidden",
-        Some("stale") => "Stale",
+        Some("stale") => "Out of date",
         Some("cancelled") => "Cancelled",
-        Some("context_suppressed") => "Temporarily suppressed",
+        Some("context_suppressed") => "Hidden for now",
         _ => "Unavailable",
     };
     window.set_state(status.into());
@@ -189,10 +189,7 @@ fn clear_faces(window: &BakedSurfacesWindow, state: &mut State) {
     window.set_previous(false);
     window.set_next(false);
     window.set_page("".into());
-    window.set_face_summary(
-        "Choose a compiled record to frame its mesh bounds. Regions include whole faces and props."
-            .into(),
-    );
+    window.set_face_summary("".into());
 }
 
 fn present(
@@ -234,16 +231,20 @@ fn present(
     window.set_summary(
         if let Some(total) = report["page"]["total"].as_u64() {
             format!(
-                "{total} final {} · build {}",
+                "{total} {}{}",
                 if state.record_kind == RecordKind::Faces {
                     "faces"
                 } else {
                     "static props"
                 },
-                report["build"]["status"].as_str().unwrap_or("unavailable")
+                if report["build"]["status"] == "current" {
+                    ""
+                } else {
+                    ". The map changed after this build. Compile again to update."
+                }
             )
         } else {
-            "Prepare a successful lit build to view final surfaces and optional static props."
+            "Compile the map with lighting, then click Prepare to see the baked light in the viewport."
                 .into()
         }
         .into(),
@@ -271,7 +272,7 @@ fn present(
                     .collect::<Vec<_>>()
                     .join(" · ")
             })
-            .unwrap_or_else(|| "Inspect preparation to check channels".into())
+            .unwrap_or_else(|| "".into())
             .into(),
     );
     clear_faces(window, state);

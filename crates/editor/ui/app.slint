@@ -39,7 +39,10 @@ import { CarvePanel, CarveTool } from "carve.slint";
 export { CarveTool, CarveRow } from "carve.slint";
 import { HollowPanel, HollowTool } from "hollow.slint";
 export { HollowTool, OpeningRow } from "hollow.slint";
-export { ComponentsWindow, ComponentRow, ComponentCreaseRow } from "components.slint";
+import { TerrainBrush, TerrainChange, TerrainMode, TerrainPanel, TerrainTool } from "terrain-tool.slint";
+export { TerrainBrush, TerrainChange, TerrainMode, TerrainTool } from "terrain-tool.slint";
+import { ReshapePanel, ReshapeTool } from "reshape-tool.slint";
+export { ReshapeTool, ComponentRow, ComponentCreaseRow } from "reshape-tool.slint";
 export { SavedViewsWindow, SavedViewRow } from "saved-views.slint";
 export { MeasurementsWindow, MeasurementRow } from "measurements.slint";
 import { VolumePanel, VolumeTool } from "volume-tool.slint";
@@ -990,7 +993,7 @@ export component MaterialWindow inherits Window {
                                     Rectangle {
                                         height: min(128px, max(64px, parent.width - 2 * Theme.space));
                                         Image { width: parent.width; height: parent.height; source: tile.preview; image-fit: contain; }
-                                        if tile.preview-error != "": Text { text: root.preview-layer == 1 ? "Layer 2 unavailable" : "Image unavailable"; color: Theme.warning; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; }
+                                        if tile.preview-error != "": Text { text: root.preview-layer == 1 ? "No second layer" : "No image"; color: Theme.text-faint; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; }
                                     }
                                     Text { text: (tile.favorite ? "★ " : "") + tile.label; overflow: elide; font-size: Theme.font-small; color: Theme.text; }
                                     Text { text: tile.folder; overflow: elide; font-size: Theme.font-small; color: Theme.text-faint; }
@@ -1044,173 +1047,6 @@ export component MaterialWindow inherits Window {
                 Button { text: "Reload material assets"; clicked => { root.reload-material-assets(); } }
                 LineEdit { text <=> root.material; placeholder-text: "Material path"; accessible-label: "Material path"; horizontal-stretch: 1; accepted => { root.preview-material(); } }
                 Button { text: "Use material"; primary: true; enabled: root.material != ""; clicked => { root.use-material(); } }
-            }
-        }
-    }
-}
-
-export component TerrainWindow inherits Window {
-    default-font-size: Theme.font;
-    background: Theme.panel;
-    title: "Edit terrain - HammeRR";
-    preferred-width: 520px;
-    out property <length> operation-height: root.operation-index == 11 || root.operation-index == 8 ? 320px : root.operation-index == 10 ? 330px : root.operation-index == 6 || root.operation-index == 7 ? 320px : root.operation-index == 0 || root.operation-index == 9 || root.operation-index == 12 ? 270px : root.operation-index == 4 || root.operation-index == 5 ? 500px : 460px;
-    preferred-height: root.operation-height;
-    in property <string> selection-label;
-    in property <string> message;
-    in property <bool> stale;
-    in property <bool> ready;
-    in property <bool> mask-available;
-    in property <string> mask-label;
-    in-out property <bool> use-mask;
-    in-out property <int> grid-index;
-    in-out property <int> operation-index;
-    in-out property <int> direction-index;
-    in property <string> physics-current;
-    in property <string> player-current;
-    in property <string> ray-current;
-    in-out property <int> physics-index;
-    in-out property <int> player-index;
-    in-out property <int> ray-index;
-    in-out property <bool> sew-blend;
-    in property <string> smoothing-current;
-    in-out property <int> smoothing-index;
-    in-out property <string> smoothing-angle: "45";
-    in-out property <float> smoothing-slider: 45;
-    in-out property <string> center-x: "0";
-    in-out property <string> center-y: "0";
-    in-out property <string> center-z: "0";
-    in-out property <string> radius: "128";
-    in-out property <string> amount: "16";
-    in-out property <string> strength: "0.5";
-    in-out property <string> blend-value: "128";
-    in-out property <string> seed: "1";
-    in-out property <string> vertex-x: "0";
-    in-out property <string> vertex-y: "0";
-    in-out property <string> vertex-z: "0";
-    in-out property <float> radius-slider: 128;
-    in-out property <float> amount-slider: 16;
-    in-out property <float> strength-slider: 0.5;
-    in-out property <float> blend-slider: 128;
-    callback edited();
-    callback preview-edit();
-    callback apply();
-    callback cancel();
-    callback pick-center();
-    callback draw-stroke();
-    callback move-handles();
-    forward-focus: dialog-focus;
-    dialog-focus := FocusScope {
-        key-pressed(event) => { if event.text == Key.Escape {root.cancel(); accept} else {reject} }
-        VerticalLayout {
-            padding: Theme.space-xl;
-            spacing: Theme.space-lg;
-            Text {text: root.selection-label; font-size: Theme.font-display; font-weight: 600; wrap: word-wrap;}
-            FieldRow { label: "Operation"; label-width: 104px; inset: false; ComboBox {horizontal-stretch: 1; accessible-label: "Operation"; model:["Grid resolution", "Raise / lower", "Flatten", "Smooth", "Noise", "Paint blend", "Fill blend", "Invert blend", "Collision", "Sew borders & corners", "Border smoothing", "Move selected vertices", "Subdivide surfaces"]; current-index <=> root.operation-index; enabled: !root.stale; selected => {root.edited();}} }
-            if root.operation-index == 0: FieldRow {
-                label: "Resolution"; label-width: 104px; inset: false;
-                ComboBox { horizontal-stretch: 1; model: ["5 × 5 · power 2", "9 × 9 · power 3", "17 × 17 · power 4"]; current-index <=> root.grid-index; enabled: !root.stale; accessible-label: "Grid resolution"; selected => { root.edited(); } }
-            }
-            if root.operation-index == 0: MutedText { text: "A finer grid keeps the current shape. A coarser grid can lose detail."; }
-            if root.operation-index == 11: VerticalLayout {
-                spacing: Theme.space;
-                VectorRow { label: "Move by"; label-width: 104px; enabled: root.mask-available && !root.stale; x-text <=> root.vertex-x; y-text <=> root.vertex-y; z-text <=> root.vertex-z; edited => { root.edited(); } }
-                FieldRow {
-                    label: ""; label-width: 104px; inset: false;
-                    Button { text: "Drag in the viewport…"; enabled: root.mask-available && !root.stale; clicked => { root.move-handles(); } }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-                MutedText { text: root.mask-label; }
-                MutedText { text: "Up to 4096 units on each axis. Handles follow the grid."; }
-            }
-            if root.operation-index >= 1 && root.operation-index <= 5: VerticalLayout {
-                spacing: Theme.space;
-                VectorRow { label: "Center"; label-width: 104px; x-text <=> root.center-x; y-text <=> root.center-y; z-text <=> root.center-z; edited => { root.edited(); } }
-                FieldRow {
-                    label: ""; label-width: 104px; inset: false;
-                    Button { text: "Pick in the viewport…"; enabled: !root.stale; clicked => { root.pick-center(); } }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-                FieldRow {
-                    label: "Direction"; label-width: 104px; inset: false;
-                    ComboBox { horizontal-stretch: 1; model: ["Up / down", "Along the face normal"]; current-index <=> root.direction-index; accessible-label: "Brush direction"; selected => { root.edited(); } }
-                }
-                FieldRow {
-                    label: "Radius"; label-width: 104px; inset: false;
-                    Slider { minimum: 1; maximum: max(512, root.radius-slider); value: root.radius-slider; released(value) => { root.radius = "\{value}"; root.edited(); } }
-                    LineEdit { preferred-width: 80px; horizontal-stretch: 0; text <=> root.radius; accessible-label: "Radius"; edited => { root.edited(); } }
-                }
-            }
-            if root.operation-index == 1 || root.operation-index == 4: FieldRow {
-                label: root.operation-index == 1 ? "Height change" : "Noise amount"; label-width: 104px; inset: false;
-                Slider { minimum: -max(128, abs(root.amount-slider)); maximum: max(128, abs(root.amount-slider)); value: root.amount-slider; released(value) => { root.amount = "\{value}"; root.edited(); } }
-                LineEdit { preferred-width: 80px; horizontal-stretch: 0; text <=> root.amount; accessible-label: "Amount"; edited => { root.edited(); } }
-            }
-            if root.operation-index == 2 || root.operation-index == 3 || root.operation-index == 5: FieldRow {
-                label: "Strength (0–1)"; label-width: 104px; inset: false;
-                Slider { minimum: 0; maximum: 1; value: root.strength-slider; released(value) => { root.strength = "\{value}"; root.edited(); } }
-                LineEdit { preferred-width: 80px; horizontal-stretch: 0; text <=> root.strength; accessible-label: "Strength"; edited => { root.edited(); } }
-            }
-            if root.operation-index == 4: FieldRow {
-                label: "Seed"; label-width: 104px; inset: false;
-                LineEdit { preferred-width: 120px; horizontal-stretch: 0; text <=> root.seed; accessible-label: "Noise seed"; edited => { root.edited(); } }
-                Rectangle { horizontal-stretch: 1; }
-            }
-            if root.operation-index == 5 || root.operation-index == 6: VerticalLayout {
-                spacing: Theme.space;
-                FieldRow {
-                    label: "Blend (0–255)"; label-width: 104px; inset: false;
-                    Slider { minimum: 0; maximum: 255; value: root.blend-slider; released(value) => { root.blend-value = "\{value}"; root.edited(); } }
-                    LineEdit { preferred-width: 80px; horizontal-stretch: 0; text <=> root.blend-value; accessible-label: "Blend value"; edited => { root.edited(); } }
-                }
-                MutedText { text: "0 shows the first texture, 255 the second."; }
-            }
-            if root.operation-index == 8: VerticalLayout {
-                spacing: Theme.space;
-                FieldRow {
-                    label: "Physics props"; label-width: 104px; inset: false;
-                    ComboBox { width: 150px; model: ["Keep current", "Enabled", "Disabled"]; current-index <=> root.physics-index; accessible-label: "Physics collision"; selected => { root.edited(); } }
-                    Text { text: "Now " + root.physics-current; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; }
-                }
-                FieldRow {
-                    label: "Players"; label-width: 104px; inset: false;
-                    ComboBox { width: 150px; model: ["Keep current", "Enabled", "Disabled"]; current-index <=> root.player-index; accessible-label: "Player collision"; selected => { root.edited(); } }
-                    Text { text: "Now " + root.player-current; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; }
-                }
-                FieldRow {
-                    label: "Shots and rays"; label-width: 104px; inset: false;
-                    ComboBox { width: 150px; model: ["Keep current", "Enabled", "Disabled"]; current-index <=> root.ray-index; accessible-label: "Ray collision"; selected => { root.edited(); } }
-                    Text { text: "Now " + root.ray-current; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; }
-                }
-            }
-            if root.operation-index == 10: VerticalLayout {
-                spacing: Theme.space;
-                FieldRow {
-                    label: "Borders"; label-width: 104px; inset: false;
-                    ComboBox { width: 150px; model: ["Automatic", "Hard borders", "Angle limit"]; current-index <=> root.smoothing-index; accessible-label: "Border smoothing"; selected => { root.edited(); } }
-                    Text { text: "Now " + root.smoothing-current; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; }
-                }
-                if root.smoothing-index == 2: FieldRow {
-                    label: "Up to angle (°)"; label-width: 104px; inset: false;
-                    Slider { minimum: 0; maximum: 180; value: root.smoothing-slider; released(value) => { root.smoothing-angle = "\{value}"; root.edited(); } }
-                    LineEdit { preferred-width: 80px; horizontal-stretch: 0; text <=> root.smoothing-angle; accessible-label: "Maximum angle"; edited => { root.edited(); } }
-                }
-                MutedText { text: "Smooths the shading across borders. Both neighboring surfaces must allow it. The shape stays the same."; }
-            }
-            if root.operation-index == 9: CheckBox { text: "Also match the texture blend"; checked <=> root.sew-blend; toggled => { root.edited(); } }
-            if root.operation-index == 12: MutedText { text: "Rounds the surface from its base shape and drops the sculpted detail. Neighbors change together so borders keep matching. Textures and blending stay the same."; }
-            if root.operation-index >= 1 && root.operation-index <= 7: CheckBox { text: "Only the selected vertices"; checked <=> root.use-mask; enabled: root.mask-available && !root.stale; toggled => { root.edited(); } }
-            if root.operation-index >= 1 && root.operation-index <= 7: MutedText { text: root.mask-label; }
-            if root.operation-index != 0 && root.operation-index != 10 && root.operation-index != 11 && root.operation-index != 12: MutedText {text:root.operation-index == 9 ? "Joins borders of neighboring surfaces, also at different resolutions. Shared points move to their average; interior vertices stay in place." : root.operation-index == 8 ? "Keep current leaves each face as it is. Other settings and the shape stay the same." : root.operation-index == 2 ? "Moves the surface toward the height at the brush center." : root.operation-index == 3 ? "Evens out bumps under the brush. The effect fades toward the edge." : root.operation-index == 4 ? "Adds random bumps. The same seed gives the same result." : root.operation-index == 5 ? "Paints the blend between the two textures of a blend material. The effect fades toward the brush edge." : root.operation-index == 6 ? "Sets one blend value on the whole surface." : root.operation-index == 7 ? "Swaps the first and second texture on the whole surface." : "Raises the surface under the brush, or lowers it with a negative height. The effect fades toward the edge."; }
-            Rectangle {vertical-stretch: 1;}
-            if root.message != "": Text {text: root.message; wrap: word-wrap; color: Theme.text-faint;}
-            HorizontalLayout {
-                spacing: Theme.space;
-                Button {text: "Cancel"; clicked => {root.cancel();}}
-                Rectangle { horizontal-stretch: 1; }
-                if root.operation-index >= 1 && root.operation-index <= 5: Button { text: "Draw stroke…"; enabled: !root.stale; clicked => { root.draw-stroke(); } }
-                Button {text: "Preview"; enabled: !root.stale; clicked => {root.preview-edit();}}
-                Button {text: "Apply"; primary: true; enabled: !root.stale && root.ready; clicked => {root.apply();}}
             }
         }
     }
@@ -2050,9 +1886,9 @@ export component PointfileWindow inherits Window {
                 Button { text: "Browse…"; clicked => { root.browse(); } }
                 Button { text: "Load"; enabled: root.path != ""; clicked => { root.load(); } }
             }
-            if root.source != "": Text { text: root.source; wrap: word-wrap; color: Theme.text-muted; }
+            if root.has-path && root.source != "": Text { text: root.source; wrap: word-wrap; color: Theme.text-muted; }
             if root.summary != "": Text { text: root.summary; wrap: word-wrap; color: root.has-path && !root.current ? Theme.warning : Theme.text-muted; }
-            HorizontalLayout {
+            if root.has-path: HorizontalLayout {
                 spacing: Theme.space;
                 Text { text: "Point"; vertical-alignment: center; color: Theme.text-muted; }
                 SpinBox { preferred-width: 110px; horizontal-stretch: 0; value <=> root.point; minimum: 1; maximum: max(1, root.total); enabled: root.current; }
@@ -2429,7 +2265,7 @@ component TransformVector inherits HorizontalLayout {
     LineEdit { enabled: root.enabled; min-width: 0px; preferred-width: 80px; horizontal-stretch: 1; text <=> root.z-value; input-type: decimal; accepted => { root.apply(); } }
 }
 
-export enum DockedTool { none, hollow, carve, merge, array, scatter, placement, shape, polygon, entity, rope, paste, volume, path, measure, overlay, texture }
+export enum DockedTool { none, hollow, carve, merge, array, scatter, placement, shape, polygon, entity, rope, paste, volume, path, measure, overlay, texture, reshape, terrain }
 
 export component AppWindow inherits Window {
     title: (root.background-display ? "HammeRR background: " : "") + root.map-title + " - HammeRR";
@@ -2798,22 +2634,16 @@ export component AppWindow inherits Window {
     in property <[string]> terrain-corner-choices: ["Corner 1", "Corner 2", "Corner 3", "Corner 4"];
     in-out property <int> terrain-corner-index;
     callback remove-terrain();
-    callback change-terrain-resolution();
+    callback edit-terrain();
     callback edit-terrain-triangles();
     in property <bool> terrain-triangle-picking;
     callback cancel-terrain-triangle-pick();
-    in property <bool> terrain-center-picking;
     in property <bool> surface-picking;
     in property <bool> overlay-handling;
     in property <bool> linked-path-handling;
     in property <string> overlay-handle-notice;
     in property <bool> can-cancel-overlay-handles;
     callback cancel-overlay-handles();
-    callback cancel-terrain-center-pick();
-    in property <bool> terrain-stroking;
-    callback cancel-terrain-stroke();
-    in property <bool> terrain-handling;
-    callback cancel-terrain-handles();
     in property <bool> can-remove-terrain;
     in property <string> terrain-creation-error;
     in property <[RecentMapItem]> recent-map-items;
@@ -2904,6 +2734,8 @@ export component AppWindow inherits Window {
     // button: 0 = left, 1 = right, 2 = middle
     callback mouse-button(button: int, down: bool, x: length, y: length, control: bool, alt: bool);
     callback mouse-moved(x: length, y: length);
+    callback terrain-hovered(x: length, y: length);
+    callback terrain-hover-left();
     callback wheel(delta: length, x: length, y: length);
     callback viewport-focus-lost();
     callback pane-mouse-button(pane: int, button: int, down: bool, x: length, y: length, control: bool, alt: bool);
@@ -2929,7 +2761,9 @@ export component AppWindow inherits Window {
         : root.docked-tool == DockedTool.path ? "Path"
         : root.docked-tool == DockedTool.measure ? "Measure"
         : root.docked-tool == DockedTool.overlay ? "Overlay"
+        : root.docked-tool == DockedTool.terrain ? "Terrain"
         : root.docked-tool == DockedTool.texture ? "Textures"
+        : root.docked-tool == DockedTool.reshape ? "Reshape"
         : "Place";
     property <bool> viewport-tool: root.docked-tool == DockedTool.shape || root.docked-tool == DockedTool.polygon || root.docked-tool == DockedTool.entity || root.docked-tool == DockedTool.rope || root.docked-tool == DockedTool.paste || root.docked-tool == DockedTool.path || root.docked-tool == DockedTool.measure || root.docked-tool == DockedTool.overlay;
     out property <bool> drawing-tool: root.viewport-tool && root.dock-tab == 3;
@@ -2938,10 +2772,16 @@ export component AppWindow inherits Window {
         if root.dock-tab == 3 { root.cancel-tool(); } else { root.dock-tab = 3; }
         return true;
     }
+    property <string> terrain-hint: TerrainTool.surfaces == 0 ? "Click terrain to edit it · Esc closes the tool"
+        : TerrainTool.mode == TerrainMode.brush ? "Drag on the terrain · Ctrl+click adds a surface · Esc closes the tool"
+        : TerrainTool.mode == TerrainMode.points ? "Click a point · Ctrl+click adds more · drag an arrow to move · Esc closes the tool"
+        : "Click a surface · Ctrl+click adds more · Enter applies · Esc closes the tool";
     property <string> docked-tool-hint: root.docked-tool == DockedTool.polygon ? "Click the corners · Backspace removes the last one · Enter creates the brushes · Esc cancels"
         : root.docked-tool == DockedTool.entity ? "Click to place the entity there · Esc closes the tool"
         : root.docked-tool == DockedTool.rope ? "Click the start, then the end · Enter adds the rope · Esc closes the tool"
         : root.docked-tool == DockedTool.path ? "Click the points in order · Backspace removes the last one · Enter creates the path · Esc cancels"
+        : root.docked-tool == DockedTool.reshape ? "Click to pick · Ctrl+click adds more · drag an arrow to move · Enter applies · Esc closes the tool"
+        : root.docked-tool == DockedTool.terrain ? root.terrain-hint
         : root.docked-tool == DockedTool.texture ? "Click a face to edit it · Ctrl+click adds more · Enter applies · Esc closes the tool"
         : root.docked-tool == DockedTool.overlay ? "Click a surface to place the overlay · Enter adds it · Esc cancels"
         : root.docked-tool == DockedTool.measure ? "Click two points to measure · Enter keeps the ruler · Esc closes the tool"
@@ -2976,6 +2816,8 @@ export component AppWindow inherits Window {
         else if root.docked-tool == DockedTool.measure { MeasureTool.cancel(); }
         else if root.docked-tool == DockedTool.overlay { OverlayTool.cancel(); }
         else if root.docked-tool == DockedTool.texture { TextureTool.cancel(); }
+        else if root.docked-tool == DockedTool.terrain { TerrainTool.cancel(); }
+        else if root.docked-tool == DockedTool.reshape { ReshapeTool.cancel(); }
     }
     public function apply-tool() -> bool {
         if root.clipping {
@@ -2993,7 +2835,9 @@ export component AppWindow inherits Window {
         if root.docked-tool == DockedTool.rope && RopeTool.ready { RopeTool.apply(); return true; }
         if root.docked-tool == DockedTool.paste && PasteTool.ready { PasteTool.apply(); return true; }
         if root.docked-tool == DockedTool.volume && VolumeTool.ready { VolumeTool.apply(); return true; }
+        if root.docked-tool == DockedTool.reshape && ReshapeTool.can-apply && !ReshapeTool.cutting { ReshapeTool.apply(); return true; }
         if root.docked-tool == DockedTool.texture && TextureTool.ready { TextureTool.apply(); return true; }
+        if root.docked-tool == DockedTool.terrain && TerrainTool.ready { TerrainTool.apply(); return true; }
         if root.docked-tool == DockedTool.overlay && OverlayTool.ready { OverlayTool.apply(); return true; }
         if root.docked-tool == DockedTool.path && PathTool.ready { PathTool.apply(); return true; }
         if root.docked-tool == DockedTool.measure && MeasureTool.distance != "" { MeasureTool.keep(); return true; }
@@ -3116,7 +2960,7 @@ export component AppWindow inherits Window {
         { id: "merge", title: "Merge brushes…", group: "Brush", enabled: root.can-clip, needs: "Select brushes first" },
         { id: "reshape", title: "Reshape brushes…", group: "Brush", enabled: root.can-reshape, needs: "Select brushes first" },
         { id: "create-terrain", title: "Create terrain", group: "Brush › Terrain", enabled: root.can-create-terrain, needs: root.has-faces && root.terrain-creation-error != "" ? root.terrain-creation-error : "Select a brush face first (Faces mode)" },
-        { id: "edit-terrain", title: "Edit terrain…", group: "Brush › Terrain", enabled: root.can-edit-terrain, needs: "Select a terrain face first (Faces mode)" },
+        { id: "edit-terrain", title: "Sculpt and paint terrain…", group: "Brush › Terrain", enabled: true },
         { id: "terrain-triangles", title: "Terrain triangles…", group: "Brush › Terrain", enabled: root.can-edit-terrain, needs: "Select a terrain face first (Faces mode)" },
         { id: "remove-terrain", title: "Remove terrain", group: "Brush › Terrain", enabled: root.can-edit-terrain, needs: "Select a terrain face first (Faces mode)" },
         { id: "magnetic-snapping", title: "Magnetic snapping…", group: "Edit › Arrange", enabled: root.has-selection, needs: "Select an object first" },
@@ -3348,7 +3192,7 @@ export component AppWindow inherits Window {
         else if id == "batch-properties" { root.batch-properties(); }
         else if id == "change-entity-class" { root.change-entity-class(); }
         else if id == "create-terrain" { root.create-terrain(2, root.terrain-corner-index); }
-        else if id == "edit-terrain" { root.change-terrain-resolution(); }
+        else if id == "edit-terrain" { root.edit-terrain(); }
         else if id == "terrain-triangles" { root.edit-terrain-triangles(); }
         else if id == "remove-terrain" { root.remove-terrain(); }
         else if id == "manual" { root.open-manual(); }
@@ -3541,7 +3385,7 @@ export component AppWindow inherits Window {
             Menu {
                 title: "Terrain";
                 MenuItem { title: "Create terrain"; enabled: root.can-create-terrain; activated => { root.create-terrain(2, root.terrain-corner-index); } }
-                MenuItem { title: "Edit terrain…"; enabled: root.can-edit-terrain; activated => { root.change-terrain-resolution(); } }
+                MenuItem { title: "Sculpt and paint terrain…"; activated => { root.edit-terrain(); } }
                 MenuItem { title: "Terrain triangles…"; enabled: root.can-edit-terrain; activated => { root.edit-terrain-triangles(); } }
                 MenuItem { title: "Remove terrain"; enabled: root.can-edit-terrain; activated => { root.remove-terrain(); } }
             }
@@ -3839,7 +3683,7 @@ export component AppWindow inherits Window {
                     spacing: Theme.space;
                     Image { y: (parent.height - self.height) / 2; width: 14px; height: 14px; source: Icon.compile; colorize: Theme.info; }
                     Text { text: root.compile-label; vertical-alignment: center; horizontal-stretch: 1; color: Theme.text; overflow: elide; }
-                    Button { y: 3px; height: 26px; text: "Build details…"; clicked => { root.build-status(true); } }
+                    Button { y: 3px; height: 26px; text: "Build results…"; clicked => { root.build-status(true); } }
                     if root.compiling: Button { y: 3px; height: 26px; text: "Cancel build"; enabled: root.compile-cancellable; clicked => { root.cancel-build(); } }
                 }
             }
@@ -3856,7 +3700,7 @@ export component AppWindow inherits Window {
                         padding-left: 6px;
                         spacing: 2px;
                         alignment: start;
-                        IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.select; tooltip: root.with-keys("Select", root.keys.select-tool); checked: !root.drawing-block && !root.clipping && !root.drawing-tool && root.handles-mode-index == 0; clicked => { root.choose-tool(0); } }
+                        IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.select; tooltip: root.with-keys("Select", root.keys.select-tool); checked: !root.drawing-block && !root.clipping && !root.drawing-tool && root.handles-mode-index == 0 && !((root.docked-tool == DockedTool.reshape || root.docked-tool == DockedTool.terrain) && root.dock-tab == 3); clicked => { root.choose-tool(0); } }
                         IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.move; tooltip: root.with-keys("Move handles", root.keys.move-tool); checked: !root.drawing-block && !root.clipping && !root.drawing-tool && root.handles-mode-index == 1; clicked => { root.choose-tool(1); } }
                         IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.rotate; tooltip: root.with-keys("Rotate handles", root.keys.rotate-tool); checked: !root.drawing-block && !root.clipping && !root.drawing-tool && root.handles-mode-index == 2; clicked => { root.choose-tool(2); } }
                         IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.scale; tooltip: root.with-keys("Scale handles", root.keys.scale-tool); checked: !root.drawing-block && !root.clipping && !root.drawing-tool && root.handles-mode-index == 3; clicked => { root.choose-tool(3); } }
@@ -3868,7 +3712,8 @@ export component AppWindow inherits Window {
                         IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.cylinder; tooltip: "Brush shapes"; checked: root.drawing-tool && root.docked-tool == DockedTool.shape; clicked => { if !root.resume-tool(DockedTool.shape) { root.brush-shapes(); } } }
                         IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.polygon; tooltip: "Draw polygon"; checked: root.drawing-tool && root.docked-tool == DockedTool.polygon; clicked => { if !root.resume-tool(DockedTool.polygon) { root.draw-polygon(); } } }
                         IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.clip; tooltip: root.with-keys("Clip selected brushes", root.keys.clip); checked: root.clipping; enabled: root.can-clip || root.clipping; clicked => { if !root.clipping { root.start-clip(); } } }
-                        IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.reshape; tooltip: "Reshape brushes"; enabled: root.can-reshape; clicked => { root.brush-components(); } }
+                        IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.reshape; tooltip: "Reshape brushes"; checked: root.docked-tool == DockedTool.reshape && root.dock-tab == 3; enabled: root.can-reshape || root.docked-tool == DockedTool.reshape; clicked => { root.brush-components(); } }
+                        IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.terrain; tooltip: "Sculpt and paint terrain"; checked: root.docked-tool == DockedTool.terrain && root.dock-tab == 3; clicked => { if !root.resume-tool(DockedTool.terrain) { root.edit-terrain(); } } }
                         Rectangle { height: 9px; Separator { vertical: false; } }
                         IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.entity; tooltip: "Place entity"; checked: root.drawing-tool && root.docked-tool == DockedTool.entity; clicked => { if !root.resume-tool(DockedTool.entity) { root.place-entity(); } } }
                         IconButton { width: 32px; height: 32px; icon-size: 17px; icon: Icon.overlay; tooltip: "Place overlay"; checked: root.drawing-tool && root.docked-tool == DockedTool.overlay; clicked => { if !root.resume-tool(DockedTool.overlay) { root.place-overlay(); } } }
@@ -3906,6 +3751,8 @@ export component AppWindow inherits Window {
                             request-focus => { root.viewport-focused-pane-index = 0; focus.focus(); }
                             mouse-button(button, down, x, y, control, alt) => { root.pane-mouse-button(0, button, down, x, y, control, alt); }
                             mouse-moved(x, y) => { root.pane-mouse-moved(0, x, y); }
+                            hovered(x, y) => { if root.docked-tool == DockedTool.terrain && root.active-pane-index == 0 { root.terrain-hovered(x, y); } }
+                            hover-left => { if root.docked-tool == DockedTool.terrain { root.terrain-hover-left(); } }
                             wheel(delta, x, y) => { root.pane-wheel(0, delta, x, y); }
                             projection-changed(index) => { root.pane-projection-changed(0, index); }
                         }
@@ -3929,6 +3776,8 @@ export component AppWindow inherits Window {
                             request-focus => { root.viewport-focused-pane-index = 1; focus.focus(); }
                             mouse-button(button, down, x, y, control, alt) => { root.pane-mouse-button(1, button, down, x, y, control, alt); }
                             mouse-moved(x, y) => { root.pane-mouse-moved(1, x, y); }
+                            hovered(x, y) => { if root.docked-tool == DockedTool.terrain && root.active-pane-index == 1 { root.terrain-hovered(x, y); } }
+                            hover-left => { if root.docked-tool == DockedTool.terrain { root.terrain-hover-left(); } }
                             wheel(delta, x, y) => { root.pane-wheel(1, delta, x, y); }
                             projection-changed(index) => { root.pane-projection-changed(1, index); }
                         }
@@ -3952,6 +3801,8 @@ export component AppWindow inherits Window {
                             request-focus => { root.viewport-focused-pane-index = 2; focus.focus(); }
                             mouse-button(button, down, x, y, control, alt) => { root.pane-mouse-button(2, button, down, x, y, control, alt); }
                             mouse-moved(x, y) => { root.pane-mouse-moved(2, x, y); }
+                            hovered(x, y) => { if root.docked-tool == DockedTool.terrain && root.active-pane-index == 2 { root.terrain-hovered(x, y); } }
+                            hover-left => { if root.docked-tool == DockedTool.terrain { root.terrain-hover-left(); } }
                             wheel(delta, x, y) => { root.pane-wheel(2, delta, x, y); }
                             projection-changed(index) => { root.pane-projection-changed(2, index); }
                         }
@@ -3975,6 +3826,8 @@ export component AppWindow inherits Window {
                             request-focus => { root.viewport-focused-pane-index = 3; focus.focus(); }
                             mouse-button(button, down, x, y, control, alt) => { root.pane-mouse-button(3, button, down, x, y, control, alt); }
                             mouse-moved(x, y) => { root.pane-mouse-moved(3, x, y); }
+                            hovered(x, y) => { if root.docked-tool == DockedTool.terrain && root.active-pane-index == 3 { root.terrain-hovered(x, y); } }
+                            hover-left => { if root.docked-tool == DockedTool.terrain { root.terrain-hover-left(); } }
                             wheel(delta, x, y) => { root.pane-wheel(3, delta, x, y); }
                             projection-changed(index) => { root.pane-projection-changed(3, index); }
                         }
@@ -4673,25 +4526,10 @@ export component AppWindow inherits Window {
                                     padding-left: Theme.space-lg;
                                     padding-right: Theme.space-lg;
                                     spacing: Theme.space-sm;
-                                    if root.terrain-center-picking: VerticalLayout {
-                                        spacing: Theme.space-sm;
-                                        Text { text: "Click selected terrain to set the brush center."; wrap: word-wrap; color: Theme.info; }
-                                        Button { text: "Cancel picking"; clicked => { root.cancel-terrain-center-pick(); } }
-                                    }
                                     if root.terrain-triangle-picking: VerticalLayout {
                                         spacing: Theme.space-sm;
                                         Text { text: "Click selected terrain to pick a triangle or vertex. Escape cancels."; wrap: word-wrap; color: Theme.info; }
                                         Button { text: "Cancel picking"; clicked => { root.cancel-terrain-triangle-pick(); } }
-                                    }
-                                    if root.terrain-stroking: VerticalLayout {
-                                        spacing: Theme.space-sm;
-                                        Text { text: "Drag on selected terrain, then release to review. Escape cancels."; wrap: word-wrap; color: Theme.info; }
-                                        Button { text: "Cancel stroke"; clicked => { root.cancel-terrain-stroke(); } }
-                                    }
-                                    if root.terrain-handling: VerticalLayout {
-                                        spacing: Theme.space-sm;
-                                        Text { text: "Move selected terrain vertices"; wrap: word-wrap; color: Theme.text-muted; }
-                                        Button { text: "Cancel terrain move"; clicked => { root.cancel-terrain-handles(); } }
                                     }
                                     if !root.can-remove-terrain: VerticalLayout {
                                         spacing: Theme.space-sm;
@@ -4707,7 +4545,7 @@ export component AppWindow inherits Window {
                                         spacing: Theme.space-sm;
                                         HorizontalLayout {
                                             spacing: Theme.space-sm;
-                                            Button { text: "Edit terrain…"; clicked => { root.change-terrain-resolution(); } }
+                                            Button { text: "Sculpt and paint…"; icon: Icon.terrain; colorize-icon: true; clicked => { root.edit-terrain(); } }
                                             Button { text: "Terrain triangles…"; clicked => { root.edit-terrain-triangles(); } }
                                         }
                                         Button { text: "Remove terrain"; clicked => { root.remove-terrain(); } }
@@ -4936,6 +4774,8 @@ export component AppWindow inherits Window {
                         if root.dock-tab == 3 && root.docked-tool == DockedTool.carve: CarvePanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }
                         if root.dock-tab == 3 && root.docked-tool == DockedTool.merge: MergePanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }
                         if root.dock-tab == 3 && root.docked-tool == DockedTool.placement: PlacementPanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }
+                        if root.dock-tab == 3 && root.docked-tool == DockedTool.reshape: ReshapePanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }
+                        if root.dock-tab == 3 && root.docked-tool == DockedTool.terrain: TerrainPanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; can-create: root.has-faces && root.terrain-creation-error == ""; creation-error: root.has-faces ? root.terrain-creation-error : ""; create(power) => { root.create-terrain(power, root.terrain-corner-index); } }
                         if root.dock-tab == 3 && root.docked-tool == DockedTool.texture: TexturePanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }
                         if root.dock-tab == 3 && root.docked-tool == DockedTool.overlay: OverlayPanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }
                         if root.dock-tab == 3 && root.docked-tool == DockedTool.path: PathPanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }
@@ -5174,7 +5014,7 @@ export component AppWindow inherits Window {
                             background: Theme.field;
                             keycap := Text { text: row.keys; color: row.enabled ? Theme.text-muted : Theme.text-disabled; font-size: 10.5px; font-family: "monospace"; }
                         }
-                        Text { width: 118px; text: row.object ? row.id : row.detail; color: Theme.text-faint; font-size: Theme.font-small; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+                        Text { width: row.object || row.enabled ? 118px : 260px; text: row.object ? row.id : row.detail; color: Theme.text-faint; font-size: Theme.font-small; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
                     }
                     row-touch := TouchArea {
                         moved => { root.palette-index = index; }

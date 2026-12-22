@@ -363,7 +363,7 @@ fn crease_roofs(
                 .any(|point| plane.distance_to(*point).abs() > EPSILON)
             {
                 return Err(invalid(format!(
-                    "Brush {id}: ridge creates a nonplanar roof; align the cut endpoints, reset to midpoint or extrude"
+                    "Brush {id}: the ridge bends the roof; align the cut ends, reset to the middle or extrude"
                 )));
             }
             if points

@@ -1,0 +1,523 @@
+import { Theme } from "theme.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ListView, Slider } from "widgets.slint";
+import { FieldRow, ListFrame, MutedText, Pager, SectionHeader, Segmented, SelectableRow, ToolPanel, VectorRow } from "kit.slint";
+
+export struct ComponentRow {
+    key: string,
+    label: string,
+    detail: string,
+    selected: bool,
+}
+
+export struct ComponentCreaseRow {
+    key: string,
+    label: string,
+    choices: [string],
+    choice: int,
+}
+
+export global ReshapeTool {
+    in-out property <bool> preview-due;
+    in-out property <string> seen-revision;
+    in-out property <string> seen-selection;
+    in-out property <bool> show-list;
+    out property <bool> cutting: self.operation == 6;
+    out property <bool> can-apply: self.cutting && self.free-cut-preview
+        ? self.ready && self.can-apply-face-cuts
+        : self.ready || (!self.cutting && self.operation != 0 && self.has-selection && (self.operation != 5 || self.kind == 2));
+    in property <[ComponentRow]> rows;
+    in property <[ComponentCreaseRow]> crease-rows;
+    in property <[ComponentRow]> partition-rows;
+    in property <bool> has-partition-preview;
+    in property <bool> partition-flat;
+    in property <bool> can-raise-partition: true;
+    in property <bool> free-cut-preview;
+    in property <bool> can-apply-face-cuts;
+    in-out property <int> partition-cut-kind;
+    in-out property <bool> face-cut-pending;
+    in-out property <string> face-cut-start-x;
+    in-out property <string> face-cut-start-y;
+    in-out property <string> face-cut-start-z;
+    in-out property <string> face-cut-end-x;
+    in-out property <string> face-cut-end-y;
+    in-out property <string> face-cut-end-z;
+    in property <[string]> face-cut-source-labels;
+    in-out property <int> face-cut-source-index;
+    callback apply-face-cuts();
+    in-out property <bool> show-top-material;
+    in-out property <string> top-material;
+    in property <string> top-material-baseline;
+    in property <string> top-material-scope;
+    in property <string> top-material-summary;
+    in property <bool> has-material-targets;
+    in property <image> top-material-preview;
+    callback browse-partition-material();
+    callback preview-partition-material();
+    callback inherit-partition-material();
+    in-out property <bool> show-top-texture;
+    in-out property <string> texture-shift-u;
+    in-out property <string> texture-shift-v;
+    in-out property <string> texture-scale-u;
+    in-out property <string> texture-scale-v;
+    in-out property <string> texture-rotation;
+    in-out property <bool> texture-explicit-axes;
+    in-out property <string> texture-u-x;
+    in-out property <string> texture-u-y;
+    in-out property <string> texture-u-z;
+    in-out property <string> texture-v-x;
+    in-out property <string> texture-v-y;
+    in-out property <string> texture-v-z;
+    in property <float> texture-rotation-value;
+    in property <string> top-texture-baseline;
+    in property <string> top-texture-summary;
+    callback preview-partition-texture();
+    callback inherit-partition-texture();
+    callback fit-partition-texture();
+    callback justify-partition-texture();
+    in-out property <int> texture-justify-u;
+    in-out property <int> texture-justify-v;
+    callback choose-texture-rotation(float);
+    in property <bool> cut-is-midpoint;
+    in-out property <bool> show-cut-settings;
+    in-out property <string> cut-first: "50";
+    in-out property <string> cut-second: "50";
+    in property <float> cut-first-value: 50;
+    in property <float> cut-second-value: 50;
+    callback choose-cut-position(int,float);
+    callback preview-cut();
+    in property <bool> has-extrusion-preview;
+    in-out property <int> partition-mode;
+    in-out property <string> extrusion-height: "32";
+    in-out property <int> extrusion-direction;
+    in property <float> extrusion-height-value: 32;
+    in-out property <bool> extrusion-texture-lock;
+    in-out property <bool> wall-override;
+    in-out property <string> wall-material: "brick/brickwall001a";
+    in property <image> wall-preview;
+    callback choose-extrusion-height(float);
+    callback browse-extrusion-material();
+    in property <[ComponentRow]> saved-partitions;
+    in-out property <int> saved-partition-index;
+    in property <[string]> saved-partition-labels;
+    in property <string> saved-partition-error;
+    callback resume-saved-partition();
+    callback remove-saved-partition();
+    in property <float> aspect: 1.6;
+    callback choose-partition(string);
+    callback frame-partitions();
+    callback flatten-partitions();
+    callback choose-crease-pair(string, int);
+    in property <[string]> source-labels;
+    in property <[string]> source-ids;
+    in property <string> source-summary;
+    in property <bool> source-next;
+    in property <bool> source-all;
+    in property <int> source-total;
+    in-out property <int> source-offset;
+    in-out property <int> source-index;
+    in-out property <int> source-mode;
+    callback choose-source();
+    callback all-sources();
+    callback page-sources(int);
+    in property <string> stamp;
+    in property <string> selection-label;
+    callback choose-operation();
+    in property <string> token;
+    in property <string> preview-summary;
+    in property <string> message;
+    in property <bool> ready;
+    in property <bool> has-selection;
+    in property <bool> picking;
+    in property <bool> topology-preview;
+    in property <string> picking-summary;
+    in-out property <int> kind;
+    in-out property <int> operation;
+    in-out property <string> scale-x: "1";
+    in-out property <string> scale-y: "1";
+    in-out property <string> scale-z: "1";
+    in-out property <string> rotate-x: "0";
+    in-out property <string> rotate-y: "0";
+    in-out property <string> rotate-z: "0";
+    in-out property <int> pivot-mode;
+    in-out property <string> pivot-x: "0";
+    in-out property <string> pivot-y: "0";
+    in-out property <string> pivot-z: "0";
+    in property <string> transform-center;
+    in-out property <int> weld-target-mode;
+    in-out property <int> weld-corner;
+    in property <[string]> weld-corner-labels;
+    in-out property <string> weld-x: "32";
+    in-out property <string> weld-y: "32";
+    in-out property <string> weld-z: "64";
+    in-out property <string> split-rise: "16";
+    in property <float> split-rise-value: 16;
+    in-out property <string> move-x: "0";
+    in-out property <string> move-y: "0";
+    in-out property <string> move-z: "0";
+    in-out property <bool> snap: true;
+    in-out property <bool> texture-lock;
+    in-out property <bool> roof-texture-lock;
+    in-out property <bool> neighbor-texture-lock;
+    in-out property <bool> move-handles: true;
+    callback refresh();
+    callback change-kind();
+    callback choose(string);
+    callback select-all();
+    callback clear();
+    callback edited();
+    callback choose-rise(float);
+    callback choose-weld-mode();
+    callback choose-pivot();
+    callback move-options();
+    callback preview-edit();
+    callback discard-preview();
+    callback apply();
+    callback cancel();
+}
+
+export component ReshapePanel inherits ToolPanel {
+    property <string> part: ReshapeTool.kind == 2 ? "faces" : ReshapeTool.kind == 1 ? "corners" : "edges";
+    title: "Reshape";
+    hint: ReshapeTool.topology-preview && !ReshapeTool.has-partition-preview
+        ? "This is a preview. Apply it, or discard it to choose other parts."
+        : ReshapeTool.has-partition-preview
+        ? ReshapeTool.picking-summary
+        : ReshapeTool.operation == 1 ? "Click two or more corners on each brush. Ctrl+click adds one."
+        : ReshapeTool.operation == 2 ? "Click one face or edge on each brush. Its middle becomes a new corner."
+        : ReshapeTool.operation == 5 ? "Click a face with four corners on each brush. Two opposite edges form the ridge."
+        : ReshapeTool.cutting ? "Click one face on each brush to divide it."
+        : "Click " + self.part + " in the viewport. Ctrl+click adds one.";
+    summary: ReshapeTool.preview-summary;
+    message: ReshapeTool.message;
+    cancel-text: ReshapeTool.token != "" ? "Cancel" : "Done";
+    apply-text: ReshapeTool.cutting
+        ? (ReshapeTool.free-cut-preview ? "Apply cuts"
+            : ReshapeTool.has-extrusion-preview ? "Apply extrusion"
+            : ReshapeTool.partition-flat || ReshapeTool.partition-cut-kind == 1 ? "Keep flat pieces"
+            : "Apply ridge")
+        : ReshapeTool.operation == 5 ? "Apply ridge"
+        : ReshapeTool.operation == 3 ? "Apply scale"
+        : ReshapeTool.operation == 4 ? "Apply rotation"
+        : ReshapeTool.operation == 2 ? "Split and raise"
+        : ReshapeTool.operation == 1 ? "Merge corners"
+        : "Apply move";
+    ready: ReshapeTool.can-apply;
+    preview-due <=> ReshapeTool.preview-due;
+    preview => { ReshapeTool.preview-edit(); }
+    apply => { if ReshapeTool.free-cut-preview { ReshapeTool.apply-face-cuts(); } else { ReshapeTool.apply(); } }
+    cancel => { ReshapeTool.cancel(); }
+
+    FieldRow {
+        label: "Action"; inset: false;
+        ComboBox { horizontal-stretch: 1; min-width: 0px; model: ["Move", "Merge corners", "Split and raise", "Scale", "Rotate", "Roof ridge", "Cut a face"]; current-index <=> ReshapeTool.operation; accessible-label: "Action"; selected => { ReshapeTool.choose-operation(); } }
+    }
+    FieldRow {
+        label: "Pick"; inset: false;
+        Segmented { label: "Pick"; options: ["Edges", "Corners", "Faces"]; current: ReshapeTool.kind; enabled: !ReshapeTool.topology-preview; activated(index) => { ReshapeTool.kind = index; ReshapeTool.change-kind(); } }
+    }
+    if ReshapeTool.source-total > 1: FieldRow {
+        label: "Brush"; inset: false;
+        ComboBox { min-width: 0px; preferred-width: 0px; horizontal-stretch: 1; model: ReshapeTool.source-labels; current-index <=> ReshapeTool.source-index; enabled: !ReshapeTool.topology-preview; accessible-label: "Brush"; selected => { ReshapeTool.choose-source(); } }
+        Button { text: "All"; enabled: ReshapeTool.source-all && !ReshapeTool.topology-preview; clicked => { ReshapeTool.all-sources(); } }
+    }
+    if ReshapeTool.source-total > 100: Pager { previous: ReshapeTool.source-offset > 0; next: ReshapeTool.source-next; label: ReshapeTool.source-summary; turn(step) => { ReshapeTool.page-sources(step); } }
+
+            if ReshapeTool.operation == 0: VerticalLayout {
+                spacing: Theme.space;
+                VectorRow { label: "Move by"; label-width: 60px; x-text <=> ReshapeTool.move-x; y-text <=> ReshapeTool.move-y; z-text <=> ReshapeTool.move-z; edited => { ReshapeTool.edited(); } }
+                CheckBox { text: "Show move handles"; checked <=> ReshapeTool.move-handles; toggled => { ReshapeTool.move-options(); } }
+                if ReshapeTool.move-handles: MutedText { text: "Drag an arrow or a square. Letting go applies the move and Esc cancels it."; }
+                CheckBox { text: "Snap to the grid"; checked <=> ReshapeTool.snap; toggled => { ReshapeTool.move-options(); } }
+                CheckBox { text: "Keep textures at corners"; checked <=> ReshapeTool.texture-lock; toggled => { ReshapeTool.move-options(); } }
+            }
+            if ReshapeTool.operation == 1: VerticalLayout {
+                spacing: Theme.space-lg;
+                FieldRow { label: "Merge at"; inset: false; ComboBox { horizontal-stretch: 1; min-width: 0px; model: ["Between the corners", "Another corner", "World position"]; current-index <=> ReshapeTool.weld-target-mode; accessible-label: "Merge at"; selected => { ReshapeTool.choose-weld-mode(); } } }
+                if ReshapeTool.weld-target-mode == 1: ComboBox { model: ReshapeTool.weld-corner-labels; current-index <=> ReshapeTool.weld-corner; selected => { ReshapeTool.edited(); } }
+                if ReshapeTool.weld-target-mode == 2: VectorRow { label: "Target"; label-width: 60px; x-text <=> ReshapeTool.weld-x; y-text <=> ReshapeTool.weld-y; z-text <=> ReshapeTool.weld-z; edited => { ReshapeTool.edited(); } }
+                MutedText { text: "Faces that collapse are removed. The brush must stay convex with flat faces."; }
+                CheckBox { text: "Keep textures at corners"; checked <=> ReshapeTool.texture-lock; toggled => { ReshapeTool.edited(); } }
+            }
+            if ReshapeTool.operation == 2: VerticalLayout {
+                spacing: Theme.space-lg;
+                FieldRow {
+                        label: "Raise"; inset: false;
+                        Slider { minimum: 0.125; maximum: max(128, ReshapeTool.split-rise-value); property <float> source: ReshapeTool.split-rise-value; changed source => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-rise(max(0.125, round(value))); } }
+                        LineEdit { preferred-width: 72px; horizontal-stretch: 0; text <=> ReshapeTool.split-rise; input-type: decimal; accessible-label: "Split rise"; edited => { ReshapeTool.edited(); } }
+                    }
+                MutedText { text: "A face rises along its normal. An edge rises between its two face normals. Existing corners stay in place."; }
+                CheckBox { text: "Keep textures at corners"; checked <=> ReshapeTool.texture-lock; toggled => { ReshapeTool.edited(); } }
+            }
+            if ReshapeTool.operation == 5: VerticalLayout {
+                spacing: Theme.space;
+                if ReshapeTool.crease-rows.length > 0: ListView {
+                    height: min(ReshapeTool.crease-rows.length, 3) * 60px;
+                    for row in ReshapeTool.crease-rows: VerticalLayout {
+                        spacing: Theme.space-sm;
+                        Text { text: row.label; font-weight: 600; }
+                        ComboBox { model: row.choices; current-index: row.choice; selected => { ReshapeTool.choose-crease-pair(row.key, self.current-index); } }
+                    }
+                }
+                FieldRow {
+                        label: "Height"; inset: false;
+                        Slider { minimum: 0.125; maximum: max(128, ReshapeTool.split-rise-value); property <float> source: ReshapeTool.split-rise-value; changed source => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-rise(max(0.125, round(value))); } }
+                        LineEdit { preferred-width: 72px; horizontal-stretch: 0; text <=> ReshapeTool.split-rise; input-type: decimal; accessible-label: "Ridge height"; edited => { ReshapeTool.edited(); } }
+                    }
+                CheckBox { text: "Keep roof texture at corners"; checked <=> ReshapeTool.roof-texture-lock; toggled => { ReshapeTool.edited(); } }
+                CheckBox { text: "Keep neighboring textures at corners"; checked <=> ReshapeTool.neighbor-texture-lock; toggled => { ReshapeTool.edited(); } }
+                if ReshapeTool.neighbor-texture-lock: MutedText { text: "This splits the brush into several pieces. Check the brush count before you apply."; }
+            }
+            if ReshapeTool.operation == 6: VerticalLayout {
+                spacing: Theme.space;
+                ComboBox { model: ["Between two edges", "Between two points"]; enabled: !ReshapeTool.has-partition-preview; current-index <=> ReshapeTool.partition-cut-kind; accessible-label: "Face cut method"; selected => { ReshapeTool.edited(); } }
+                Text { text: ReshapeTool.partition-cut-kind == 1 ? "Choose one face with 3 to 8 corners, then enter where the cut starts and ends on it." : "Splits a face with 3 to 8 corners into two pieces. You can then raise a ridge or extrude a piece."; wrap: word-wrap; color: Theme.text-muted; }
+                if ReshapeTool.partition-cut-kind == 1: VerticalLayout {
+                    spacing: Theme.space-sm;
+                    if ReshapeTool.has-partition-preview && ReshapeTool.face-cut-source-labels.length > 1: ComboBox { model: ReshapeTool.face-cut-source-labels; current-index <=> ReshapeTool.face-cut-source-index; accessible-label: "Cut source face"; }
+                    Text { text: "Cut endpoints · world units"; color: Theme.text-muted; }
+                    VectorRow { label: "Start"; label-width: 60px; x-text <=> ReshapeTool.face-cut-start-x; y-text <=> ReshapeTool.face-cut-start-y; z-text <=> ReshapeTool.face-cut-start-z; edited => { ReshapeTool.face-cut-pending = true; ReshapeTool.edited(); } }
+                    VectorRow { label: "End"; label-width: 60px; x-text <=> ReshapeTool.face-cut-end-x; y-text <=> ReshapeTool.face-cut-end-y; z-text <=> ReshapeTool.face-cut-end-z; edited => { ReshapeTool.face-cut-pending = true; ReshapeTool.edited(); } }
+                    if ReshapeTool.face-cut-pending: HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        Button { text: "Clear coordinates"; clicked => {
+                            ReshapeTool.face-cut-start-x = ""; ReshapeTool.face-cut-start-y = ""; ReshapeTool.face-cut-start-z = "";
+                            ReshapeTool.face-cut-end-x = ""; ReshapeTool.face-cut-end-y = ""; ReshapeTool.face-cut-end-z = "";
+                            ReshapeTool.face-cut-pending = false; ReshapeTool.refresh();
+                        } }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    MutedText { text: "Both points must lie on the face. Cuts that cross are split where they meet."; }
+                    if ReshapeTool.free-cut-preview: MutedText { text: "Bring back the original materials and placement before you add a cut."; }
+                    HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        Button { text: ReshapeTool.has-partition-preview ? "Add another cut" : "Preview cut"; enabled: ReshapeTool.has-selection; clicked => { ReshapeTool.preview-edit(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+                if ReshapeTool.partition-cut-kind == 0 && ReshapeTool.crease-rows.length > 0 && (!ReshapeTool.has-partition-preview || ReshapeTool.partition-mode == 0): ListView {
+                    preferred-height: 90px;
+                    for row in ReshapeTool.crease-rows: VerticalLayout {
+                        spacing: Theme.space-sm;
+                        Text { text: row.label; font-weight: 600; }
+                        ComboBox { enabled: !ReshapeTool.has-partition-preview; model: row.choices; current-index: row.choice; selected => { ReshapeTool.choose-crease-pair(row.key, self.current-index); } }
+                    }
+                }
+                if ReshapeTool.has-partition-preview: VerticalLayout {
+                    spacing: Theme.space;
+                    SectionHeader { text: "HIGHLIGHT PIECES"; collapsible: false; inset: false; }
+                    ListView {
+                        preferred-height: 116px;
+                        min-height: 116px;
+                        vertical-stretch: 0;
+                        for row in ReshapeTool.partition-rows: SelectableRow {
+                            label: row.label;
+                            selected: row.selected;
+                            clicked => { ReshapeTool.choose-partition(row.key); }
+                            VerticalLayout {
+                                padding: Theme.space-sm; spacing: 2px;
+                                Text { text: row.label; color: Theme.text; }
+                                Text { text: row.detail; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                            }
+                        }
+                    }
+                    Button { text: "Frame pieces"; clicked => { ReshapeTool.frame-partitions(); } }
+                    CheckBox { text: "Change the top material"; checked <=> ReshapeTool.show-top-material; }
+                    if ReshapeTool.show-top-material: VerticalLayout {
+                        spacing: Theme.space-sm;
+                        if ReshapeTool.top-material-summary != "": Text { text: ReshapeTool.top-material-summary; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                        HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            Image { source: ReshapeTool.top-material-preview; width: 40px; height: 40px; image-fit: contain; }
+                            LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> ReshapeTool.top-material; placeholder-text: "Mixed materials"; accessible-label: "Planned top material for highlighted pieces"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; edited => { ReshapeTool.edited(); } }
+                            Button { text: "Browse…"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; clicked => { ReshapeTool.browse-partition-material(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            Button { text: "Preview material"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets && ReshapeTool.top-material != ""; clicked => { ReshapeTool.preview-partition-material(); } }
+                            Button { text: "Use original"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; clicked => { ReshapeTool.inherit-partition-material(); } }
+                        }
+                        Text { text: ReshapeTool.free-cut-preview ? "Changes highlighted triangles when face cuts are applied." : "Changes the highlighted tops. The sides keep their materials. Return to flat to change the cuts."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                    }
+                    CheckBox { text: "Change the top texture placement"; checked <=> ReshapeTool.show-top-texture; }
+                    if ReshapeTool.show-top-texture: VerticalLayout {
+                        spacing: Theme.space-sm;
+                        if ReshapeTool.top-texture-summary != "": Text { text: ReshapeTool.top-texture-summary; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                        HorizontalLayout {
+                            spacing: Theme.space;
+                            VerticalLayout {
+                                spacing: Theme.space-xs;
+                                MutedText { text: "Offset U"; }
+                                LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> ReshapeTool.texture-shift-u; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Top texture horizontal shift"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; edited => { ReshapeTool.edited(); } }
+                            }
+                            VerticalLayout {
+                                spacing: Theme.space-xs;
+                                MutedText { text: "Offset V"; }
+                                LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> ReshapeTool.texture-shift-v; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Top texture vertical shift"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; edited => { ReshapeTool.edited(); } }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space;
+                            VerticalLayout {
+                                spacing: Theme.space-xs;
+                                MutedText { text: "Scale U"; }
+                                LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> ReshapeTool.texture-scale-u; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Top texture horizontal scale"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; edited => { ReshapeTool.edited(); } }
+                            }
+                            VerticalLayout {
+                                spacing: Theme.space-xs;
+                                MutedText { text: "Scale V"; }
+                                LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> ReshapeTool.texture-scale-v; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Top texture vertical scale"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; edited => { ReshapeTool.edited(); } }
+                            }
+                        }
+                        Text { text: "Rotation (°)"; color: Theme.text-muted; }
+                        LineEdit { text <=> ReshapeTool.texture-rotation; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Top texture rotation"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; edited => { ReshapeTool.edited(); } }
+                        if !ReshapeTool.texture-explicit-axes: Slider { minimum: -180; maximum: 180; property <float> source: ReshapeTool.texture-rotation-value; changed source => { self.value = self.source; } value: self.source; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; released(value) => { ReshapeTool.choose-texture-rotation(round(value)); } }
+                        CheckBox { text: "Set the texture axes directly"; checked <=> ReshapeTool.texture-explicit-axes; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; toggled => { ReshapeTool.edited(); } }
+                        if ReshapeTool.texture-explicit-axes: VerticalLayout {
+                            spacing: Theme.space-sm;
+                            VectorRow { label: "U axis"; label-width: 60px; x-text <=> ReshapeTool.texture-u-x; y-text <=> ReshapeTool.texture-u-y; z-text <=> ReshapeTool.texture-u-z; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; edited => { ReshapeTool.edited(); } }
+                            VectorRow { label: "V axis"; label-width: 60px; x-text <=> ReshapeTool.texture-v-x; y-text <=> ReshapeTool.texture-v-y; z-text <=> ReshapeTool.texture-v-z; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; edited => { ReshapeTool.edited(); } }
+                            MutedText { text: "World directions of the texture. The rotation value does not turn them."; }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            Button { text: "Preview placement"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; clicked => { ReshapeTool.preview-partition-texture(); } }
+                            Button { text: "Use original"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; clicked => { ReshapeTool.inherit-partition-texture(); } }
+                        }
+                        Button { text: "Fit each piece"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; clicked => { ReshapeTool.fit-partition-texture(); } }
+                        HorizontalLayout {
+                            spacing: Theme.space;
+                            Text { text: "Horizontal"; width: 60px; vertical-alignment: center; color: Theme.text-muted; }
+                            ComboBox { horizontal-stretch: 1; model: ["Keep horizontal", "Left", "Center", "Right"]; current-index <=> ReshapeTool.texture-justify-u; accessible-label: "Horizontal justification"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space;
+                            Text { text: "Vertical"; width: 60px; vertical-alignment: center; color: Theme.text-muted; }
+                            ComboBox { horizontal-stretch: 1; model: ["Keep vertical", "Top", "Center", "Bottom"]; current-index <=> ReshapeTool.texture-justify-v; accessible-label: "Vertical justification"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; }
+                        }
+                        Button { text: "Preview alignment"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets && (ReshapeTool.texture-justify-u > 0 || ReshapeTool.texture-justify-v > 0); clicked => { ReshapeTool.justify-partition-texture(); } }
+                        MutedText { text: "Fits each piece on its own. Preview number changes first."; }
+                        Text { text: ReshapeTool.free-cut-preview ? "Changes highlighted triangles. Negative scales mirror the texture." : "Changes the highlighted tops. A negative scale mirrors the texture."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                    }
+                    if !ReshapeTool.free-cut-preview: CheckBox { text: "Move the cut"; checked <=> ReshapeTool.show-cut-settings; }
+                    if !ReshapeTool.free-cut-preview && ReshapeTool.show-cut-settings: VerticalLayout {
+                        spacing: Theme.space-sm;
+                        MutedText { text: "Where the cut meets each edge, in percent"; }
+                        HorizontalLayout {
+                            spacing: Theme.space;
+                            VerticalLayout {
+                                spacing: Theme.space-xs;
+                                Text { text: "First edge"; color: Theme.text-muted; }
+                                LineEdit { min-width: 0px; preferred-width: 140px; horizontal-stretch: 1; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview; text <=> ReshapeTool.cut-first; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Partition edge A position"; edited => { ReshapeTool.edited(); } }
+                                Slider { enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview; minimum: 1; maximum: 99; property <float> source: ReshapeTool.cut-first-value; changed source => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-cut-position(0, round(value)); } }
+                            }
+                            VerticalLayout {
+                                spacing: Theme.space-xs;
+                                Text { text: "Second edge"; color: Theme.text-muted; }
+                                LineEdit { min-width: 0px; preferred-width: 140px; horizontal-stretch: 1; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview; text <=> ReshapeTool.cut-second; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Partition edge B position"; edited => { ReshapeTool.edited(); } }
+                                Slider { enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview; minimum: 1; maximum: 99; property <float> source: ReshapeTool.cut-second-value; changed source => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-cut-position(1, round(value)); } }
+                            }
+                        }
+                        if ReshapeTool.cut-first == "" || ReshapeTool.cut-second == "": MutedText { text: "These brushes have different positions. Enter both values to change them together."; }
+                        MutedText { text: "Applies to every brush. Two different positions make a diagonal cut."; }
+                        Button { text: "Preview cut"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview; clicked => { ReshapeTool.preview-cut(); } }
+                        if !ReshapeTool.cut-is-midpoint: Button { text: "Back to the middle"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview; clicked => { ReshapeTool.choose-cut-position(0,50); ReshapeTool.choose-cut-position(1,50); ReshapeTool.preview-cut(); } }
+                    }
+                    if !ReshapeTool.free-cut-preview: ComboBox { model: ReshapeTool.can-raise-partition ? ["Raise shared ridge", "Extrude highlighted pieces"] : ["Keep flat pieces", "Extrude highlighted pieces"]; current-index <=> ReshapeTool.partition-mode; selected => { ReshapeTool.edited(); } }
+                    if !ReshapeTool.free-cut-preview && ReshapeTool.partition-mode == 0 && ReshapeTool.can-raise-partition: VerticalLayout {
+                        spacing: Theme.space-sm;
+                        if !ReshapeTool.cut-is-midpoint: Text { text: ReshapeTool.cut-first == "" || ReshapeTool.cut-second == "" ? "The brushes have different cut positions" : "Cut at " + ReshapeTool.cut-first + "% and " + ReshapeTool.cut-second + "%"; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                        FieldRow {
+                        label: "Height"; inset: false;
+                        Slider { minimum: 0; maximum: max(128, ReshapeTool.split-rise-value); property <float> source: ReshapeTool.split-rise-value; changed source => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-rise(round(value)); } }
+                        LineEdit { preferred-width: 72px; horizontal-stretch: 0; text <=> ReshapeTool.split-rise; input-type: decimal; accessible-label: "Partition ridge height"; edited => { ReshapeTool.edited(); } }
+                    }
+                        CheckBox { text: "Keep roof texture at corners"; checked <=> ReshapeTool.roof-texture-lock; toggled => { ReshapeTool.edited(); } }
+                        CheckBox { text: "Keep neighboring textures at corners"; checked <=> ReshapeTool.neighbor-texture-lock; toggled => { ReshapeTool.edited(); } }
+                        Text { text: ReshapeTool.neighbor-texture-lock ? "This splits the brush into several pieces. Check the brush count before you apply." : "Neighboring textures stay where they are."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                    }
+                    if ReshapeTool.partition-mode == 0 && ReshapeTool.can-raise-partition && !ReshapeTool.cut-is-midpoint: MutedText { text: "If the preview refuses the roof, move the cut or extrude instead."; }
+                    if !ReshapeTool.free-cut-preview && ReshapeTool.partition-mode == 1: VerticalLayout {
+                        spacing: Theme.space-sm;
+                        ComboBox { model: ["Outward · add brushes", "Inward · cut source"]; current-index <=> ReshapeTool.extrusion-direction; accessible-label: "Extrusion direction"; selected => { ReshapeTool.edited(); } }
+                        FieldRow {
+                        label: "Depth"; inset: false;
+                        Slider { minimum: 0.125; maximum: max(128, ReshapeTool.extrusion-height-value); property <float> source: ReshapeTool.extrusion-height-value; changed source => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-extrusion-height(max(0.125, round(value))); } }
+                        LineEdit { preferred-width: 72px; horizontal-stretch: 0; text <=> ReshapeTool.extrusion-height; input-type: decimal; accessible-label: "Extrusion depth"; edited => { ReshapeTool.edited(); } }
+                    }
+                        if ReshapeTool.extrusion-direction == 1: MutedText { text: "Pushes the shape into the brush. Apply replaces the brush with several convex pieces."; }
+                        CheckBox { text: ReshapeTool.extrusion-direction == 1 ? "Keep floor texture at corners" : "Keep top texture at corners"; checked <=> ReshapeTool.extrusion-texture-lock; toggled => { ReshapeTool.edited(); } }
+                        CheckBox { text: "Choose wall material"; checked <=> ReshapeTool.wall-override; toggled => { ReshapeTool.edited(); } }
+                        if ReshapeTool.wall-override: HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            Image { source: ReshapeTool.wall-preview; width: 40px; height: 40px; image-fit: contain; }
+                            LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> ReshapeTool.wall-material; accessible-label: "Extrusion wall material"; edited => { ReshapeTool.edited(); } }
+                            Button { text: "Browse…"; clicked => { ReshapeTool.browse-extrusion-material(); } }
+                        }
+                        Text { text: ReshapeTool.extrusion-direction == 1 ? "Replaces the brushes with convex pieces. Undo brings them back." : "Adds separate volumes. Original brushes and saved pieces remain."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                    }
+                    if !ReshapeTool.free-cut-preview: Button { text: "Return to flat"; enabled: !ReshapeTool.partition-flat || ReshapeTool.has-extrusion-preview; clicked => { ReshapeTool.flatten-partitions(); } }
+                }
+                if ReshapeTool.free-cut-preview: HorizontalLayout { Button { text: "Keep flat pieces"; enabled: ReshapeTool.ready; clicked => { ReshapeTool.apply(); } } Rectangle { horizontal-stretch: 1; } }
+                if ReshapeTool.free-cut-preview: MutedText { text: "Solid lines are your cuts and dashed lines are added diagonals. Applying turns the pieces into faces."; }
+                if !ReshapeTool.free-cut-preview && !ReshapeTool.can-raise-partition: MutedText { text: "Ridges need two quad pieces. Keep these flat or extrude them."; }
+                if ReshapeTool.partition-cut-kind == 0 && ReshapeTool.partition-mode == 0 && ReshapeTool.can-raise-partition: MutedText { text: "Raising moves the shared ridge of both pieces."; }
+                MutedText { text: "Keep flat pieces to continue with them later."; }
+                if !ReshapeTool.has-partition-preview && ReshapeTool.saved-partitions.length > 0: VerticalLayout {
+                    spacing: Theme.space-sm;
+                    SectionHeader { text: "SAVED PIECES"; collapsible: false; inset: false; }
+                    ComboBox { model: ReshapeTool.saved-partition-labels; current-index <=> ReshapeTool.saved-partition-index; }
+                    Text { text: ReshapeTool.saved-partitions[ReshapeTool.saved-partition-index].detail; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                    HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        Button { text: "Continue"; enabled: ReshapeTool.saved-partitions[ReshapeTool.saved-partition-index].selected; clicked => { ReshapeTool.resume-saved-partition(); } }
+                        Button { text: "Delete"; clicked => { ReshapeTool.remove-saved-partition(); } }
+                    }
+                }
+                if ReshapeTool.saved-partition-error != "": Text { text: ReshapeTool.saved-partition-error; wrap: word-wrap; color: Theme.warning; }
+            }
+            if ReshapeTool.operation == 3 || ReshapeTool.operation == 4: VerticalLayout {
+                spacing: Theme.space;
+                if ReshapeTool.operation == 3: VectorRow { label: "Scale"; label-width: 60px; x-text <=> ReshapeTool.scale-x; y-text <=> ReshapeTool.scale-y; z-text <=> ReshapeTool.scale-z; edited => { ReshapeTool.edited(); } }
+                if ReshapeTool.operation == 4: VectorRow { label: "Angle (°)"; label-width: 60px; x-text <=> ReshapeTool.rotate-x; y-text <=> ReshapeTool.rotate-y; z-text <=> ReshapeTool.rotate-z; edited => { ReshapeTool.edited(); } }
+                FieldRow {
+                    label: "Around"; inset: false;
+                    ComboBox { horizontal-stretch: 1; model: ["Center of the selection", "World position"]; current-index <=> ReshapeTool.pivot-mode; accessible-label: "Pivot"; selected => { ReshapeTool.choose-pivot(); } }
+                }
+                if ReshapeTool.pivot-mode == 0 && ReshapeTool.transform-center != "": Text { text: ReshapeTool.transform-center; wrap: word-wrap; color: Theme.text-muted; }
+                if ReshapeTool.pivot-mode == 1: VectorRow { label: "Pivot at"; label-width: 60px; x-text <=> ReshapeTool.pivot-x; y-text <=> ReshapeTool.pivot-y; z-text <=> ReshapeTool.pivot-z; edited => { ReshapeTool.edited(); } }
+                CheckBox { text: "Keep textures at corners"; checked <=> ReshapeTool.texture-lock; toggled => { ReshapeTool.edited(); } }
+                MutedText { text: (ReshapeTool.operation == 3 ? "Use values above 0." : "Turns around X, then Y, then Z.") + " The other corners stay in place."; }
+            }
+    if ReshapeTool.operation == 1 || ((ReshapeTool.operation == 2 || ReshapeTool.operation == 5) && ReshapeTool.token != "") || (ReshapeTool.cutting && ReshapeTool.partition-cut-kind == 0): HorizontalLayout {
+        spacing: Theme.space;
+        if ReshapeTool.operation == 1 || ReshapeTool.cutting: Button {
+            text: ReshapeTool.cutting
+                ? (!ReshapeTool.has-partition-preview ? "Preview cut" : ReshapeTool.partition-mode == 1 ? "Preview extrusion" : ReshapeTool.can-raise-partition ? "Preview ridge" : "Preview flat pieces")
+                : "Preview";
+            enabled: ReshapeTool.has-selection;
+            clicked => { ReshapeTool.preview-edit(); }
+        }
+        if ReshapeTool.token != "": Button { text: "Discard preview"; clicked => { ReshapeTool.discard-preview(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    SectionHeader { text: ReshapeTool.has-partition-preview ? "POINTS" : ReshapeTool.kind == 2 ? "FACES" : ReshapeTool.kind == 1 ? "CORNERS" : "EDGES"; detail: ReshapeTool.selection-label; expanded <=> ReshapeTool.show-list; inset: false; }
+    if ReshapeTool.show-list: ListFrame {
+        height: 220px;
+        empty: ReshapeTool.rows.length == 0;
+        empty-text: "Select a brush in the map.";
+        ListView {
+            for row in ReshapeTool.rows: VerticalLayout {
+                spacing: 2px; padding: Theme.space-sm; padding-left: Theme.space;
+                if ReshapeTool.has-partition-preview: Text { text: row.label; color: Theme.text; }
+                if !ReshapeTool.has-partition-preview: CheckBox { text: row.label; checked: row.selected; enabled: !ReshapeTool.topology-preview; toggled => { ReshapeTool.choose(row.key); } }
+                Text { text: row.detail; wrap: word-wrap; font-size: Theme.font-small; color: Theme.text-faint; }
+            }
+        }
+    }
+    if ReshapeTool.show-list && !ReshapeTool.has-partition-preview: HorizontalLayout {
+        spacing: Theme.space;
+        Button { text: "Select all"; enabled: ReshapeTool.rows.length > 0 && !ReshapeTool.topology-preview; clicked => { ReshapeTool.select-all(); } }
+        Button { text: "Clear"; enabled: ReshapeTool.has-selection && !ReshapeTool.topology-preview; clicked => { ReshapeTool.clear(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}

@@ -166,7 +166,7 @@ pub fn plan_weld_with_textures(
                 .any(|point| plane.distance_to(*point).abs() > EPSILON)
             {
                 return Err(invalid(format!(
-                    "Brush {id}, face {}: weld makes the face nonplanar; select more corners",
+                    "Brush {id}, face {}: merging these corners bends the face; select more corners",
                     face.side
                 )));
             }

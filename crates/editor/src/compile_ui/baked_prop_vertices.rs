@@ -1,3 +1,4 @@
+use super::inspection_text;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -43,28 +44,12 @@ fn strings(values: impl Iterator<Item = String>) -> slint::ModelRc<slint::Shared
     .into()
 }
 
-fn build_text(build: &Value) -> String {
-    let pending = build["render_context"]["pending_preview"] == true;
-    format!(
-        "Build {} · token {} · {} · {} bounces{}",
-        build["status"].as_str().unwrap_or("unavailable"),
-        build["token"].as_str().unwrap_or("none"),
-        build["lighting"].as_str().unwrap_or("unknown lighting"),
-        build["bounces"]
-            .as_u64()
-            .map_or_else(|| "?".into(), |n| n.to_string()),
-        if pending {
-            "\nThe displayed draft was not baked."
-        } else {
-            ""
-        }
-    )
-}
-
 fn page_text(page: &Value) -> String {
-    format!(
-        "{} rows from {} · {} total",
-        page["returned"], page["offset"], page["total"]
+    let number = |key: &str| page[key].as_u64().map(|value| value as usize);
+    inspection_text::page_range(
+        number("offset").unwrap_or_default(),
+        number("returned").unwrap_or_default(),
+        number("total"),
     )
 }
 
@@ -73,10 +58,10 @@ fn clear(window: &BakedPropVerticesWindow, state: &RefCell<State>) {
     window.set_prop_rows(slint::ModelRc::default());
     window.set_section_rows(slint::ModelRc::default());
     window.set_vertex_rows(slint::ModelRc::default());
-    window.set_prop_page("No retained prop page".into());
-    window.set_section_page("No retained section page".into());
-    window.set_vertex_page("No retained vertex page".into());
-    window.set_selected("No stored color selected".into());
+    window.set_prop_page("".into());
+    window.set_section_page("".into());
+    window.set_vertex_page("".into());
+    window.set_selected("".into());
     window.set_statistics("".into());
     window.set_channels("".into());
     window.set_can_frame(false);
@@ -99,15 +84,19 @@ fn source_text(association: &Value, historical: bool, compact: bool) -> String {
             label.into()
         } else {
             format!(
-                "{} source: {label}",
-                if historical { "Historical" } else { "Captured" }
+                "{} {label}",
+                if historical {
+                    "At build time, placed by"
+                } else {
+                    "Placed by"
+                }
             )
         }
     } else if compact {
         "Source unavailable".into()
     } else {
         format!(
-            "Source association unavailable: {}",
+            "Its source object is unknown: {}",
             association["reason"]
                 .as_str()
                 .unwrap_or("No captured metadata")
@@ -136,7 +125,7 @@ fn present(window: &BakedPropVerticesWindow, report: &Value) {
         }
         .into(),
     );
-    window.set_build_state(build_text(&report["build"]).into());
+    window.set_build_state(inspection_text::build_note(&report["build"]).into());
     window.set_channels(
         report["channels"]
             .as_array()
@@ -144,14 +133,13 @@ fn present(window: &BakedPropVerticesWindow, report: &Value) {
             .flatten()
             .map(|channel| {
                 format!(
-                    "{}: {} · {} bytes",
-                    channel["channel"].as_str().unwrap_or("?"),
+                    "{} {}",
+                    inspection_text::channel_name(&channel["channel"]),
                     if channel["available"] == true {
-                        "available"
+                        "baked"
                     } else {
-                        "absent"
-                    },
-                    channel["bytes"]
+                        "not baked"
+                    }
                 )
             })
             .collect::<Vec<_>>()
@@ -160,21 +148,25 @@ fn present(window: &BakedPropVerticesWindow, report: &Value) {
     );
     window.set_prop_rows(strings(rows(&report["props"]).iter().map(|prop| {
         format!(
-            "Prop {} · {} · {} · origin {} · skin {} · flags {} · {} sections · {} vertices · source {}",
-            prop["ordinal"],
+            "{} · {} · at {} · {}",
             prop["model"].as_str().unwrap_or("unknown model"),
-            prop["status"].as_str().unwrap_or("unavailable"),
-            prop["origin"],
-            prop["skin"],
-            prop["flags"],
-            prop["section_count"],
-            prop["vertex_count"],source_text(&prop["source_association"],report["historical"]==true,true)
+            match (prop["status"].as_str(), prop["vertex_count"].as_u64()) {
+                (Some("not_baked"), _) => "no baked colors".into(),
+                (_, Some(vertices)) => crate::count::count(vertices as usize, "vertex", "vertices"),
+                (status, None) => status.unwrap_or("unavailable").replace('_', " "),
+            },
+            inspection_text::position(&prop["origin"]),
+            source_text(
+                &prop["source_association"],
+                report["historical"] == true,
+                true
+            )
         )
     })));
     window.set_section_rows(strings(rows(&report["sections"]).iter().map(|section| {
         format!(
-            "Section {} · LOD {} · {} vertices · hardware start {}",
-            section["index"], section["lod"], section["vertex_count"], section["hardware_start"]
+            "Part {} · detail level {} · {} vertices",
+            section["index"], section["lod"], section["vertex_count"]
         )
     })));
     window.set_vertex_rows(strings(rows(&report["vertices"]).iter().map(|vertex| {
@@ -204,12 +196,12 @@ fn present(window: &BakedPropVerticesWindow, report: &Value) {
             selected["ordinal"], selected["model"].as_str().unwrap_or("?"), selected["checksum"], report["channel"].as_str().unwrap_or("?"), report["vertices"]["section"],
             report["vertices"]["lod"], selected["path"].as_str().unwrap_or("?"), selected["bytes"],
             selected["sha256"].as_str().unwrap_or("?"), report["bake"]["source_closure"].as_str().unwrap_or("unverifiable"))
-    } else if report["selected_prop"].is_object(){format!("{source}\nNo stored color selected")}else { "No stored color selected".into() }.into());
+    } else if report["selected_prop"].is_object(){source}else { String::new() }.into());
     let statistics = &report["statistics"];
     window.set_statistics(
         if statistics.is_object() {
             format!(
-                "Returned vertex page only · {} samples · encoded RGB min {} · mean {} · max {}",
+                "These {} vertices: darkest {} · average {} · brightest {}",
                 statistics["count"],
                 statistics["encoded_rgb8"]["minimum"],
                 statistics["encoded_rgb8"]["mean"],
@@ -244,9 +236,9 @@ fn current(window: &BakedPropVerticesWindow, session: &Session, state: &RefCell<
         return true;
     }
     clear(window, state);
-    window.set_build_state(build_text(&observation).into());
+    window.set_build_state(inspection_text::build_note(&observation).into());
     state.borrow_mut().observation = Some(observation);
-    window.set_diagnostics("The map or build changed. Refresh before choosing a row.".into());
+    window.set_diagnostics("The map or build changed. Click Refresh, then choose a row.".into());
     false
 }
 
@@ -254,15 +246,15 @@ fn present_leaf_bounds(window: &BakedPropVerticesWindow, session: &Session) {
     let guide = session.compiled_prop_leaf_bounds();
     window.set_can_clear_leaf_bounds(guide["requested"] == true);
     let text = if guide["requested"] != true {
-        "No prop leaf bounds guide".into()
+        String::new()
     } else if guide["displayed"] == true {
         format!(
-            "Prop {} · {} native leaf membership bounds · purple guide",
+            "The purple boxes show the {1} visibility areas of prop {0}.",
             guide["prop"], guide["leaf_count"]
         )
     } else {
         format!(
-            "Prop {} leaf bounds suppressed: the owned build is no longer current",
+            "The areas of prop {} are hidden because the map changed after the build.",
             guide["prop"]
         )
     };
@@ -374,7 +366,7 @@ fn inspect(
         Err(error) => {
             clear(window, state);
             let observation = session.baked_prop_vertex_build_state();
-            window.set_build_state(build_text(&observation).into());
+            window.set_build_state(inspection_text::build_note(&observation).into());
             state.borrow_mut().observation = Some(observation);
             window.set_diagnostics(error.into());
         }

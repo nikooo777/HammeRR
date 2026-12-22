@@ -100,19 +100,22 @@ fn refresh_material_window_with_favorites(
                     ""
                 },
             );
-            if let Some([low, high]) = preview.alpha_range {
+            if let Some([low, high]) = preview.alpha_range
+                && low < 255
+            {
                 detail.push_str(&format!(" · Alpha {low}–{high}"));
             }
             if let Some(source) = &preview.source
                 && !source.texture.is_empty()
             {
-                detail.push_str(&format!("\nTexture {}", source.texture));
+                detail.push_str(&format!("\n{}", source.texture));
             }
             match session.material_catalog_provenance(&preview.name) {
                 Ok(provenance) => match provenance.source {
-                    Some(source) => {
-                        detail.push_str(&format!("\nFrom {} · {}", source.kind, source.mount))
-                    }
+                    Some(source) => detail.push_str(&format!(
+                        "\nFrom {}",
+                        short_mount(&source.mount.to_string())
+                    )),
                     None => detail.push_str("\nSource unavailable"),
                 },
                 Err(error) => detail.push_str(&format!("\nSource unavailable: {error}")),
@@ -923,6 +926,14 @@ pub(super) fn show_surface_window(app: &AppWindow, ui: &SharedUi) {
     }
 }
 
+fn short_mount(mount: &str) -> String {
+    let parts = mount
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>();
+    parts[parts.len().saturating_sub(2)..].join("/")
+}
+
 fn refresh_favorites_status(window: &MaterialWindow, favorites: &material_favorites::Snapshot) {
     let status = &favorites.status;
     window.set_favorites_reload_available(
@@ -936,7 +947,7 @@ fn refresh_favorites_status(window: &MaterialWindow, favorites: &material_favori
             .as_deref()
             .unwrap_or(match status.persistence {
                 material_favorites::Persistence::Session => "Favorites last for this session",
-                material_favorites::Persistence::Persistent => "Favorites saved across sessions",
+                material_favorites::Persistence::Persistent => "",
                 material_favorites::Persistence::Blocked => "Favorites storage unavailable",
             })
             .into(),
@@ -1311,7 +1322,8 @@ fn bind_material_choice(window: &MaterialWindow, app: &AppWindow, ui: &SharedUi)
                         polygon.choose_material(&mut session, &material);
                     }
                 } else if ui.borrow().material_for_partition {
-                    if let Some(components) = &ui.borrow().components_window {
+                    if app.get_docked_tool() == crate::DockedTool::Reshape {
+                        let components = &app.global::<crate::ReshapeTool>();
                         let Some(target) = ui.borrow().partition_material_target.clone() else {
                             return;
                         };
@@ -1326,7 +1338,8 @@ fn bind_material_choice(window: &MaterialWindow, app: &AppWindow, ui: &SharedUi)
                         }
                     }
                 } else if ui.borrow().material_for_extrusion {
-                    if let Some(components) = &ui.borrow().components_window {
+                    if app.get_docked_tool() == crate::DockedTool::Reshape {
+                        let components = &app.global::<crate::ReshapeTool>();
                         let Some(target) = ui.borrow().extrusion_material_target else {
                             return;
                         };
@@ -1509,17 +1522,13 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
             .map(|controller| controller.window.get_material().to_string())
             .unwrap_or_default()
     } else if key == "@partition" {
-        ui.borrow()
-            .components_window
-            .as_ref()
-            .map(|window| window.get_top_material().to_string())
-            .unwrap_or_default()
+        app.global::<crate::ReshapeTool>()
+            .get_top_material()
+            .to_string()
     } else if key == "@extrusion" {
-        ui.borrow()
-            .components_window
-            .as_ref()
-            .map(|window| window.get_wall_material().to_string())
-            .unwrap_or_default()
+        app.global::<crate::ReshapeTool>()
+            .get_wall_material()
+            .to_string()
     } else if key == "@primitive" {
         app.global::<crate::ShapeTool>().get_material().to_string()
     } else if key == "@polygon" {

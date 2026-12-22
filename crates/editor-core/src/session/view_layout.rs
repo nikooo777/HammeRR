@@ -235,6 +235,19 @@ impl Session {
         Ok(self.view_layout_snapshot())
     }
 
+    pub(super) fn leave_top_view(&mut self, pane: usize, camera: Camera) {
+        if self.view_layout.cameras[pane].projection != Projection::Top {
+            return;
+        }
+        if pane == self.view_layout.active {
+            let _ = self.try_set_camera(camera);
+        } else {
+            self.view_layout.cameras[pane] = camera;
+            self.view_layout.serial += 1;
+            self.view_serial += 1;
+        }
+    }
+
     fn activate_view_pane_inner(&mut self, index: usize) {
         let previous = self.camera;
         self.saved_cameras[self.camera.projection.index()] = Some(self.camera);

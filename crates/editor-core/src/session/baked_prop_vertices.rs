@@ -530,7 +530,7 @@ fn inspect_bundle(
         page_range(query.section_offset, 0, "Section")?;
         page_range(query.vertex_offset, 0, "Vertex")?;
         report["diagnostics"] = json!([if manifest.is_none() {
-            "This successful build did not bake static-prop vertex files"
+            "This build has no baked colors for static props."
         } else {
             "The selected native prop or requested channel has no baked vertex file"
         }]);

@@ -608,6 +608,12 @@ export component ToolPanel inherits VerticalLayout {
     callback cancel();
     keys := FocusScope {
         vertical-stretch: 1;
+        capture-key-pressed(event) => {
+            if event.text != Key.Return || event.modifiers.control || event.modifiers.alt { return reject; }
+            if root.preview-due { root.preview-due = false; root.preview(); }
+            if root.ready { root.apply(); }
+            accept
+        }
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         Timer {
             interval: 150ms;

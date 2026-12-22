@@ -405,7 +405,7 @@ fn preview(
     match result {
         Ok(state) => {
             adopt(form, &state);
-            window.set_message("Review the exact sample choices below, then Apply. The map is unchanged until Apply.".into());
+            window.set_message("Check the cubemaps below, then click Apply.".into());
         }
         Err(error) => {
             form.borrow_mut().reviewed_token = None;

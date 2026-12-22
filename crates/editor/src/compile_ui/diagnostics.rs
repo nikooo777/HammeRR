@@ -4,6 +4,18 @@ use slint::{ComponentHandle, Model};
 use super::{Actor, CompileWindow, DocumentAccess};
 use crate::{BuildDiagnosticGroupRow, BuildDiagnosticRow};
 
+fn position_text(position: &Value) -> String {
+    match position.as_array() {
+        Some(axes) => axes
+            .iter()
+            .filter_map(Value::as_f64)
+            .map(|axis| ((axis * 100.0).round() / 100.0).to_string())
+            .collect::<Vec<_>>()
+            .join(" "),
+        None => position.to_string(),
+    }
+}
+
 pub(super) fn bind(window: &CompileWindow, access: &DocumentAccess) {
     let (callback_window, target) = (window.as_weak(), access.downgrade());
     window.on_frame_diagnostic(move |token, index| {
@@ -92,9 +104,9 @@ pub(super) fn refresh(window: &CompileWindow, job: &Value) {
                     "".into()
                 } else {
                     format!(
-                        "Recorded {}position: {}",
-                        if world { "world " } else { "unclassified " },
-                        diagnostic["position"]
+                        "{}: {}",
+                        if world { "World position" } else { "Position" },
+                        position_text(&diagnostic["position"])
                     )
                     .into()
                 },

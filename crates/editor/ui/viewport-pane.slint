@@ -35,6 +35,8 @@ export component ViewportPaneView inherits Rectangle {
     callback request-focus();
     callback mouse-button(button: int, down: bool, x: length, y: length, control: bool, alt: bool);
     callback mouse-moved(x: length, y: length);
+    callback hovered(x: length, y: length);
+    callback hover-left();
     callback wheel(delta: length, x: length, y: length);
     callback projection-changed(int);
     changed projection => { projection-picker.current-index = root.projection; }
@@ -61,11 +63,15 @@ export component ViewportPaneView inherits Rectangle {
                     event.modifiers.control,
                     event.modifiers.alt);
             }
+            if event.kind == PointerEventKind.move && !self.pressed {
+                root.hovered(self.mouse-x, self.mouse-y);
+            }
             if event.kind == PointerEventKind.down && root.active {
                 root.request-focus();
             }
         }
         moved => { root.mouse-moved(self.mouse-x, self.mouse-y); }
+        changed has-hover => { if !self.has-hover { root.hover-left(); } }
         scroll-event(event) => {
             root.wheel(event.delta-y, self.mouse-x, self.mouse-y);
             if root.active { root.request-focus(); }

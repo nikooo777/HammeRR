@@ -1,3 +1,4 @@
+use super::inspection_text;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -41,28 +42,6 @@ fn vector(value: [f32; 3]) -> String {
     value.map(scalar).join(", ")
 }
 
-fn build_text(build: &Value) -> String {
-    let lighting = build["lighting"]
-        .as_str()
-        .map(|raw| {
-            compiler::LightingMode::parse(raw)
-                .map(compiler::LightingMode::label)
-                .unwrap_or(raw)
-        })
-        .unwrap_or("no captured lighting");
-    format!(
-        "At last inspection: build {} · token {} · {}{}",
-        build["status"].as_str().unwrap_or("unavailable"),
-        build["token"].as_str().unwrap_or("none"),
-        lighting,
-        if build["render_context"]["pending_preview"] == true {
-            "\nThe displayed geometry draft was not baked."
-        } else {
-            ""
-        }
-    )
-}
-
 fn clear(window: &CompiledLightsWindow, state: &RefCell<State>) {
     *state.borrow_mut() = State::default();
     window.set_light_rows(slint::ModelRc::default());
@@ -72,7 +51,7 @@ fn clear(window: &CompiledLightsWindow, state: &RefCell<State>) {
     window.set_can_select_source(false);
     window.set_can_inspect_source_visibility(false);
     window.set_details(CompiledLightDetails::default());
-    window.set_light_page("No retained light page".into());
+    window.set_light_page("".into());
     window.set_channels("".into());
     window.set_previous_lights(false);
     window.set_next_lights(false);
@@ -152,7 +131,7 @@ fn details(window: &CompiledLightsWindow, row: &WorldLightRow, report: &Inspecti
 }
 
 fn present(window: &CompiledLightsWindow, report: &Inspection) {
-    window.set_build_state(build_text(&report.build).into());
+    window.set_build_state(inspection_text::build_note(&report.build).into());
     window.set_channels(
         report
             .channels
@@ -163,7 +142,8 @@ fn present(window: &CompiledLightsWindow, report: &Inspection) {
                     channel.channel.to_ascii_uppercase(),
                     channel.status.replace('_', " "),
                     match (channel.count, channel.bytes) {
-                        (Some(count), Some(bytes)) => format!(" · {count} records · {bytes} bytes"),
+                        (Some(count), Some(_)) =>
+                            format!(" · {}", crate::count::count(count, "light", "lights")),
                         _ => String::new(),
                     }
                 )
@@ -201,14 +181,8 @@ fn present(window: &CompiledLightsWindow, report: &Inspection) {
     window.set_can_inspect_source_visibility(false);
     window.set_details(CompiledLightDetails::default());
     window.set_light_page(
-        match report.page.total {
-            Some(total) => format!(
-                "{} records from {} · {total} total",
-                report.page.returned, report.page.offset
-            ),
-            None => "No available light table".into(),
-        }
-        .into(),
+        inspection_text::page_range(report.page.offset, report.page.returned, report.page.total)
+            .into(),
     );
     window.set_previous_lights(report.page.total.is_some() && report.page.offset > 0);
     window.set_next_lights(report.page.next_offset.is_some());
@@ -240,8 +214,10 @@ fn current(window: &CompiledLightsWindow, session: &Session, state: &RefCell<Sta
         return true;
     }
     clear(window, state);
-    window.set_build_state("Inspection needs refresh".into());
-    window.set_diagnostics("The map or build changed. Refresh to list the lights again.".into());
+    window.set_build_state(
+        "The map or build changed. Click Refresh to list the lights again.".into(),
+    );
+    window.set_diagnostics("".into());
     state.borrow_mut().observation = Some(observation);
     false
 }
@@ -328,7 +304,9 @@ fn inspect(
         Err(error) => {
             clear(window, state);
             let observation = session.compiled_world_light_observation();
-            window.set_build_state("Inspection failed; refresh inspection".into());
+            window.set_build_state(
+                "The lights could not be read. Click Refresh to try again.".into(),
+            );
             window.set_diagnostics(error.into());
             state.borrow_mut().observation = Some(observation);
         }
@@ -385,22 +363,15 @@ fn select_source(
         channel,
         ordinal,
     )?;
-    let (target, mode) = match selected["mode"].as_str() {
-        Some("faces") => (
-            format!(
-                "face {}/{}",
-                selected["target"]["solid"], selected["target"]["side"]
-            ),
-            "Faces",
+    let target = match selected["mode"].as_str() {
+        Some("faces") => format!(
+            "brush {}, face {}",
+            selected["target"]["solid"], selected["target"]["side"]
         ),
-        Some("objects") => (
-            selected["target"].as_str().unwrap_or("source").to_owned(),
-            "Objects",
-        ),
-        _ => ("source".into(), "current selection"),
+        Some("objects") => selected["target"].as_str().unwrap_or("source").to_owned(),
+        _ => "source".into(),
     };
-    window
-        .set_diagnostics(format!("Selected {target} in {mode} mode. Camera is unchanged.").into());
+    window.set_diagnostics(format!("Selected {target}.").into());
     Ok(())
 }
 
@@ -419,7 +390,7 @@ fn frame_light(
     )?;
     window.set_diagnostics(
         format!(
-            "Framed {} record {} at its stored native origin. Map selection is unchanged.",
+            "Framed {} light {}.",
             framed.inspection.channel.to_ascii_uppercase(),
             ordinal
         )
@@ -447,7 +418,7 @@ fn handler(
         });
         if let Err(error) = result {
             clear(&window, &state);
-            window.set_build_state("Build unavailable".into());
+            window.set_build_state("The build is not available.".into());
             window.set_diagnostics(error.into());
         }
     }
@@ -528,7 +499,9 @@ pub(super) fn bind(
             });
             if let Err(error) = result {
                 clear(&window, &state);
-                window.set_build_state("Framing unavailable; refresh inspection".into());
+                window.set_build_state(
+                    "The light could not be framed. Click Refresh to try again.".into(),
+                );
                 window.set_diagnostics(error.into());
             }
         }

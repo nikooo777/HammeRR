@@ -1,820 +1,870 @@
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeSet,
+    rc::Rc,
+};
 
-use slint::ComponentHandle;
+use glam::DVec3;
+use map_core::displacement::{
+    Operation,
+    brush::{Axis, Blend, Brush, Sculpt},
+    collision::Settings,
+    edit::TerrainGrid,
+};
+use map_core::{query::Ray, surface::FaceId};
+use render::BrushGuide;
+use slint::{ComponentHandle, SharedString};
 
-use crate::TerrainWindow;
+use crate::count::count;
+use crate::docked_tool::{HiddenTint, Link};
+use crate::runtime::DocumentAccess;
+use crate::session::{Actor, Pointer, Session};
+use crate::{AppWindow, TerrainBrush, TerrainChange, TerrainMode, TerrainTool};
 
-use crate::runtime::{DocumentAccess, DocumentContinuation};
-use crate::session::{Actor, Session};
+type Points = Vec<(FaceId, Vec<usize>)>;
 
+#[derive(Clone, PartialEq)]
 struct Target {
-    context: crate::face_edit_ui::Context,
-    preview: Option<u64>,
-    mask_token: Option<u64>,
-    stroke: Option<u64>,
-    handles: Option<u64>,
+    faces: Vec<FaceId>,
+    generation: u64,
+    revision: u64,
+    highlight: Option<u64>,
 }
 
 impl Target {
-    fn check(&self, session: &Session) -> Result<(), String> {
-        self.context.check(
-            session,
-            "Map or face selection changed. Cancel and reopen terrain editing.",
-        )
+    fn current(session: &Session) -> Self {
+        let vmf = session.document().vmf();
+        Self {
+            faces: session
+                .selected_faces()
+                .into_iter()
+                .filter(|face| map_core::overlay::is_terrain(vmf, *face))
+                .collect(),
+            generation: session.document_generation(),
+            revision: session.document().revision(),
+            highlight: session.terrain_highlight_token(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct State {
+    target: RefCell<Option<Target>>,
+    sizes: RefCell<Vec<usize>>,
+    points: RefCell<Points>,
+    mask: Cell<Option<u64>>,
+    preview: Cell<Option<u64>>,
+    stroke: Cell<Option<u64>>,
+    handles: Cell<Option<u64>>,
+    own_highlight: Cell<Option<u64>>,
+    pressed: Cell<bool>,
+    dragging: Cell<bool>,
+    tint: HiddenTint,
+    radius_chosen: Cell<bool>,
+}
+
+impl State {
+    fn faces(&self) -> Vec<FaceId> {
+        self.target
+            .borrow()
+            .as_ref()
+            .map(|target| target.faces.clone())
+            .unwrap_or_default()
     }
 
-    fn cancel(&mut self, session: &mut Session) {
+    fn release(&self, session: &mut Session) {
+        self.dragging.set(false);
         if let Some(token) = self.handles.take() {
             let _ = session.cancel_terrain_move_handles(token);
         }
         if let Some(token) = self.stroke.take() {
             let _ = session.cancel_terrain_stroke(token);
         }
-        crate::face_edit_ui::cancel_preview(session, &mut self.preview);
+        if let Some(token) = self.preview.take()
+            && session.face_preview_token() == Some(token)
+        {
+            session.cancel_face_preview();
+        }
     }
 }
 
 pub struct Controller {
-    pub window: TerrainWindow,
-    target: Rc<RefCell<Option<Target>>>,
-    picking: Rc<Cell<bool>>,
-    stroking: Rc<Cell<bool>>,
-    dragging: Rc<Cell<bool>>,
+    app: slint::Weak<AppWindow>,
+    state: Rc<State>,
 }
 
-fn number(value: slint::SharedString, label: &str) -> Result<f64, String> {
-    let value = value
+fn number(value: SharedString, name: &str) -> Result<f64, String> {
+    value
         .trim()
         .parse::<f64>()
-        .map_err(|_| format!("Enter a number for {label}"))?;
-    if !value.is_finite() {
-        return Err(format!("{label} must be finite"));
-    }
-    Ok(value)
+        .ok()
+        .filter(|value| value.is_finite())
+        .ok_or_else(|| format!("Enter the {name} as a number."))
 }
 
-fn operation(window: &TerrainWindow) -> Result<map_core::displacement::Operation, String> {
-    use map_core::displacement::{
-        Operation,
-        brush::{Axis, Blend, Brush, Sculpt},
+fn vector(values: [SharedString; 3], name: &str) -> Result<DVec3, String> {
+    let [x, y, z] = values;
+    Ok(DVec3::new(
+        number(x, name)?,
+        number(y, name)?,
+        number(z, name)?,
+    ))
+}
+
+fn center(tool: &TerrainTool) -> Result<DVec3, String> {
+    vector(
+        [
+            tool.get_center_x(),
+            tool.get_center_y(),
+            tool.get_center_z(),
+        ],
+        "center",
+    )
+}
+
+fn brush_operation(tool: &TerrainTool, center: DVec3) -> Result<Operation, String> {
+    let brush = Brush {
+        center,
+        radius: number(tool.get_radius(), "radius")?,
+        axis: if tool.get_along_face() && tool.get_brush() != TerrainBrush::Paint {
+            Axis::FaceNormal
+        } else {
+            Axis::WorldZ
+        },
     };
-    let mode = window.get_operation_index();
-    if mode == 10 {
-        let angle = match window.get_smoothing_index() {
-            0 => None,
-            1 => Some(0.0),
-            2 => Some(number(
-                window.get_smoothing_angle(),
-                "border smoothing angle",
-            )?),
-            _ => return Err("Choose a valid border smoothing mode".into()),
-        };
-        return Ok(Operation::Smoothing(angle));
-    }
-    if mode == 8 {
-        let choice = |index| match index {
-            0 => Ok(None),
-            1 => Ok(Some(true)),
-            2 => Ok(Some(false)),
-            _ => Err("Choose a valid collision setting".to_owned()),
-        };
-        return Ok(Operation::Collision(
-            map_core::displacement::collision::Settings {
-                physics: choice(window.get_physics_index())?,
-                player: choice(window.get_player_index())?,
-                ray: choice(window.get_ray_index())?,
-            },
-        ));
-    }
-    if mode == 0 {
-        let index = u32::try_from(window.get_grid_index())
-            .ok()
-            .filter(|index| *index <= 2)
-            .ok_or("Choose a valid terrain grid")?;
-        return Ok(Operation::Resolution(index + 2));
-    }
-    let brush = if (1..=5).contains(&mode) {
-        Brush {
-            center: glam::DVec3::new(
-                number(window.get_center_x(), "center X")?,
-                number(window.get_center_y(), "center Y")?,
-                number(window.get_center_z(), "center Z")?,
-            ),
-            radius: number(window.get_radius(), "radius")?,
-            axis: match window.get_direction_index() {
-                0 => Axis::WorldZ,
-                1 => Axis::FaceNormal,
-                _ => return Err("Choose a valid brush direction".into()),
-            },
+    let strength = || Ok::<_, String>(number(tool.get_strength(), "strength")? / 100.0);
+    let sculpt = |operation| Operation::Sculpt { brush, operation };
+    Ok(match tool.get_brush() {
+        TerrainBrush::Raise => {
+            let height = number(tool.get_height(), "height")?;
+            sculpt(Sculpt::Raise(if tool.get_lower() {
+                -height
+            } else {
+                height
+            }))
         }
-    } else {
-        Brush {
-            center: glam::DVec3::ZERO,
-            radius: 128.0,
-            axis: Axis::WorldZ,
-        }
-    };
-    Ok(match mode {
-        1 => Operation::Sculpt {
-            brush,
-            operation: Sculpt::Raise(number(window.get_amount(), "height change")?),
-        },
-        2 => Operation::Sculpt {
-            brush,
-            operation: Sculpt::Flatten(number(window.get_strength(), "strength")?),
-        },
-        3 => Operation::Sculpt {
-            brush,
-            operation: Sculpt::Smooth(number(window.get_strength(), "strength")?),
-        },
-        4 => Operation::Sculpt {
-            brush,
-            operation: Sculpt::Noise {
-                amplitude: number(window.get_amount(), "noise amount")?,
-                seed: window
-                    .get_seed()
-                    .trim()
-                    .parse()
-                    .map_err(|_| "Enter a whole noise seed from 0 to 4294967295")?,
-            },
-        },
-        5 => Operation::Blend {
+        TerrainBrush::Flatten => sculpt(Sculpt::Flatten(strength()?)),
+        TerrainBrush::Smooth => sculpt(Sculpt::Smooth(strength()?)),
+        TerrainBrush::Noise => sculpt(Sculpt::Noise {
+            amplitude: number(tool.get_noise(), "bump height")?,
+            seed: tool
+                .get_seed()
+                .trim()
+                .parse()
+                .map_err(|_| "Enter the seed as a whole number.")?,
+        }),
+        TerrainBrush::Paint => Operation::Blend {
             brush,
             operation: Blend::Paint {
-                value: number(window.get_blend_value(), "blend value")?,
-                strength: number(window.get_strength(), "strength")?,
+                value: number(tool.get_blend(), "blend")?,
+                strength: strength()?,
             },
         },
-        6 => Operation::Blend {
-            brush,
-            operation: Blend::Fill(number(window.get_blend_value(), "blend value")?),
-        },
-        7 => Operation::Blend {
-            brush,
-            operation: Blend::Invert,
-        },
-        _ => return Err("Choose a valid terrain operation".into()),
     })
 }
 
-fn sync_sliders(window: &TerrainWindow) {
-    for (value, setter) in [
-        (
-            window.get_radius(),
-            TerrainWindow::set_radius_slider as fn(&TerrainWindow, f32),
-        ),
-        (window.get_amount(), TerrainWindow::set_amount_slider),
-        (window.get_strength(), TerrainWindow::set_strength_slider),
-        (window.get_blend_value(), TerrainWindow::set_blend_slider),
-        (
-            window.get_smoothing_angle(),
-            TerrainWindow::set_smoothing_slider,
-        ),
-    ] {
-        if let Ok(value) = value.trim().parse::<f32>()
-            && value.is_finite()
-        {
-            setter(window, value);
-        }
+fn blend_operation(operation: Blend) -> Operation {
+    Operation::Blend {
+        brush: Brush {
+            center: DVec3::ZERO,
+            radius: 128.0,
+            axis: Axis::WorldZ,
+        },
+        operation,
     }
 }
 
-fn resize(window: &TerrainWindow) {
-    window.window().set_size(slint::LogicalSize::new(
-        520.0,
-        window.get_operation_height(),
-    ));
+fn collision_choice(index: i32) -> Option<bool> {
+    match index {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
 }
 
-fn with_session<R>(
-    window: &slint::Weak<TerrainWindow>,
-    continuation: &DocumentContinuation,
-    body: impl FnOnce(&TerrainWindow, &mut Session) -> R,
-) -> Option<R> {
-    let window = window.upgrade()?;
-    let result = continuation
-        .upgrade()
-        .and_then(|access| access.with_session(|session| Ok(body(&window, session))));
+fn mask(tool: &TerrainTool, state: &State) -> Option<u64> {
+    state.mask.get().filter(|_| tool.get_only_points())
+}
+
+fn preview_edit(
+    session: &mut Session,
+    faces: &[FaceId],
+    operation: Operation,
+    mask: Option<u64>,
+) -> Result<(), String> {
+    match mask {
+        Some(mask) => session.preview_terrain_masked_edit(Actor::User, faces, operation, mask),
+        None => session.preview_terrain_edit(Actor::User, faces, operation),
+    }
+    .map(|_| ())
+}
+
+fn preview_change(
+    tool: &TerrainTool,
+    session: &mut Session,
+    state: &State,
+    faces: &[FaceId],
+) -> Result<(), String> {
+    let (operation, mask) = match tool.get_change() {
+        TerrainChange::Round => {
+            return session
+                .preview_terrain_subdivision(Actor::User, faces)
+                .map(|_| ());
+        }
+        TerrainChange::Sew => {
+            return session
+                .preview_terrain_sew(Actor::User, faces, tool.get_sew_blend())
+                .map(|_| ());
+        }
+        TerrainChange::Fill => (
+            blend_operation(Blend::Fill(number(tool.get_blend(), "blend")?)),
+            mask(tool, state),
+        ),
+        TerrainChange::Invert => (blend_operation(Blend::Invert), mask(tool, state)),
+        TerrainChange::Resolution => (
+            Operation::Resolution(tool.get_resolution().clamp(0, 2) as u32 + 2),
+            None,
+        ),
+        TerrainChange::Borders => (
+            Operation::Smoothing(match tool.get_borders() {
+                0 => None,
+                1 => Some(0.0),
+                _ => Some(number(tool.get_border_angle(), "angle")?),
+            }),
+            None,
+        ),
+        TerrainChange::Collision => (
+            Operation::Collision(Settings {
+                physics: collision_choice(tool.get_physics()),
+                player: collision_choice(tool.get_players()),
+                ray: collision_choice(tool.get_shots()),
+            }),
+            None,
+        ),
+    };
+    preview_edit(session, faces, operation, mask)
+}
+
+fn preview(tool: &TerrainTool, session: &mut Session, state: &State) {
+    let faces = state.faces();
+    if faces.is_empty() {
+        return;
+    }
+    state.release(session);
+    let result = match tool.get_mode() {
+        TerrainMode::Brush => center(tool)
+            .and_then(|center| brush_operation(tool, center))
+            .and_then(|operation| preview_edit(session, &faces, operation, mask(tool, state))),
+        TerrainMode::Points => vector(
+            [tool.get_move_x(), tool.get_move_y(), tool.get_move_z()],
+            "distance",
+        )
+        .and_then(|offset| {
+            let mask = state.mask.get().ok_or("Click a point first.")?;
+            session
+                .preview_terrain_vertex_move(Actor::User, &faces, offset, mask)
+                .map(|_| ())
+        }),
+        TerrainMode::Surface => preview_change(tool, session, state, &faces),
+    };
+    tool.set_summary("".into());
     match result {
-        Ok(result) => Some(result),
-        Err(error) => {
-            window.set_message(error.into());
-            None
+        Ok(()) => {
+            state.preview.set(session.face_preview_token());
+            tool.set_message("".into());
+        }
+        Err(error) => tool.set_message(error.into()),
+    }
+    show_ready(tool, session, state);
+}
+
+fn repeatable(change: TerrainChange) -> bool {
+    matches!(
+        change,
+        TerrainChange::Fill | TerrainChange::Invert | TerrainChange::Round | TerrainChange::Sew
+    )
+}
+
+fn show_ready(tool: &TerrainTool, session: &Session, state: &State) {
+    let previewed = state.preview.get().is_some()
+        && state.preview.get() == session.face_preview_token()
+        && state.stroke.get().is_none();
+    let repeats = tool.get_mode() == TerrainMode::Surface
+        && tool.get_surfaces() > 0
+        && tool.get_message().is_empty()
+        && repeatable(tool.get_change());
+    tool.set_ready(previewed || repeats);
+}
+
+fn keep_preview(
+    tool: &TerrainTool,
+    session: &mut Session,
+    state: &State,
+    token: u64,
+) -> Result<(), String> {
+    session.check_face_preview_token(Some(token))?;
+    let changed = session.commit_face_preview(Actor::User)?;
+    state.preview.set(None);
+    tool.set_message("".into());
+    tool.set_summary(
+        if changed == 0 {
+            "Nothing changed".to_owned()
+        } else {
+            format!("Changed {}", count(changed, "surface", "surfaces"))
+        }
+        .into(),
+    );
+    Ok(())
+}
+
+fn commit(tool: &TerrainTool, session: &mut Session, state: &State) {
+    if tool.get_preview_due() || state.preview.get().is_none() {
+        tool.set_preview_due(false);
+        preview(tool, session, state);
+    }
+    if let Some(token) = state.preview.get()
+        && let Err(error) = keep_preview(tool, session, state, token)
+    {
+        tool.set_message(error.into());
+    }
+    refresh(tool, session, state);
+}
+
+fn common(grids: &[TerrainGrid], field: fn(&TerrainGrid) -> bool) -> &'static str {
+    let first = field(&grids[0]);
+    match (grids.iter().all(|grid| field(grid) == first), first) {
+        (false, _) => "mixed",
+        (true, true) => "on",
+        (true, false) => "off",
+    }
+}
+
+fn show_surfaces(tool: &TerrainTool, session: &Session, grids: &[TerrainGrid]) {
+    let size = grids[0].mesh.size;
+    let same_size = grids.iter().all(|grid| grid.mesh.size == size);
+    tool.set_grid(
+        if same_size {
+            format!("{size} × {size} grid")
+        } else {
+            "mixed grids".into()
+        }
+        .into(),
+    );
+    tool.set_resolution(if same_size {
+        grids[0].power as i32 - 2
+    } else {
+        -1
+    });
+    tool.set_physics_now(common(grids, |grid| grid.collision.physics).into());
+    tool.set_players_now(common(grids, |grid| grid.collision.player).into());
+    tool.set_shots_now(common(grids, |grid| grid.collision.ray).into());
+    tool.set_physics(0);
+    tool.set_players(0);
+    tool.set_shots(0);
+    let angle = grids[0].smoothing_angle;
+    let invalid = grids.iter().any(|grid| grid.smoothing_error.is_some());
+    let same_angle = grids.iter().all(|grid| grid.smoothing_angle == angle);
+    tool.set_borders_now(
+        if invalid {
+            "The current setting is not valid. Choose one to repair it."
+        } else if same_angle {
+            ""
+        } else {
+            "The selected surfaces have different settings."
+        }
+        .into(),
+    );
+    tool.set_borders(match angle.filter(|_| same_angle && !invalid) {
+        None => 0,
+        Some(0.0) => 1,
+        Some(angle) => {
+            tool.set_border_angle(format!("{angle}").into());
+            2
+        }
+    });
+    let vmf = session.document().vmf();
+    tool.set_blends(grids.iter().any(|grid| {
+        vmf.solids()
+            .find(|solid| solid.id == grid.face.solid)
+            .and_then(|solid| solid.sides.iter().find(|side| side.id == grid.face.side))
+            .is_some_and(|side| session.material_blends(&side.material))
+    }));
+}
+
+fn place_brush(tool: &TerrainTool, state: &State, grids: &[TerrainGrid]) {
+    let positions = || grids.iter().flat_map(|grid| &grid.mesh.positions);
+    let total = positions().count().max(1) as f64;
+    let center = (positions().sum::<DVec3>() / total).round();
+    tool.set_center_x(format!("{}", center.x).into());
+    tool.set_center_y(format!("{}", center.y).into());
+    tool.set_center_z(format!("{}", center.z).into());
+    if !state.radius_chosen.get() {
+        let shortest = grids
+            .iter()
+            .map(|grid| {
+                let base = &grid.mesh.base_positions;
+                let last = grid.mesh.size - 1;
+                base[0]
+                    .distance(base[last])
+                    .min(base[0].distance(base[last * grid.mesh.size]))
+            })
+            .fold(f64::INFINITY, f64::min);
+        let radius = (shortest / 32.0).round() * 8.0;
+        tool.set_radius(format!("{}", radius.clamp(16.0, 256.0)).into());
+    }
+}
+
+fn show_points(tool: &TerrainTool, session: &mut Session, state: &State, faces: &[FaceId]) {
+    state
+        .points
+        .borrow_mut()
+        .retain(|(face, _)| faces.contains(face));
+    let mut mask = session.terrain_vertex_mask(faces, None).ok();
+    let kept = state.points.borrow().clone();
+    if mask.is_none() && !kept.is_empty() {
+        if let Ok(token) = session.highlight_terrain_vertices(Actor::User, &kept) {
+            state.own_highlight.set(Some(token));
+        }
+        mask = session.terrain_vertex_mask(faces, None).ok();
+    }
+    state.mask.set(mask.as_ref().map(|mask| mask.token));
+    let points = mask
+        .map(|mask| {
+            mask.faces
+                .into_iter()
+                .map(|face| (face.face, face.vertices))
+                .collect::<Points>()
+        })
+        .unwrap_or_default();
+    tool.set_points(points.iter().map(|(_, ids)| ids.len()).sum::<usize>() as i32);
+    if points.is_empty() {
+        tool.set_only_points(false);
+    }
+    state.points.replace(points);
+}
+
+fn load(tool: &TerrainTool, session: &mut Session, state: &State) {
+    state.release(session);
+    tool.set_preview_due(false);
+    let faces = Target::current(session).faces;
+    let other_faces = state.faces() != faces;
+    let grids = if faces.is_empty() {
+        Vec::new()
+    } else {
+        match session.terrain_grids(&faces, false) {
+            Ok(grids) => grids,
+            Err(error) => {
+                tool.set_message(error.into());
+                Vec::new()
+            }
+        }
+    };
+    let sizes = grids.iter().map(|grid| grid.mesh.size).collect::<Vec<_>>();
+    if !other_faces && *state.sizes.borrow() != sizes {
+        state.points.borrow_mut().clear();
+    }
+    state.sizes.replace(sizes);
+    tool.set_surfaces(grids.len() as i32);
+    tool.set_move_x("0".into());
+    tool.set_move_y("0".into());
+    tool.set_move_z("0".into());
+    if grids.is_empty() {
+        state.mask.set(None);
+        tool.set_points(0);
+    } else {
+        show_surfaces(tool, session, &grids);
+        show_points(tool, session, state, &faces);
+        if other_faces {
+            tool.set_message("".into());
+            tool.set_summary("".into());
+            place_brush(tool, state, &grids);
+            tool.set_preview_due(
+                tool.get_mode() == TerrainMode::Surface && repeatable(tool.get_change()),
+            );
         }
     }
+    state.target.replace(Some(Target {
+        faces,
+        ..Target::current(session)
+    }));
+    arm_handles(tool, session, state);
+    show_ready(tool, session, state);
+}
+
+fn arm_handles(tool: &TerrainTool, session: &mut Session, state: &State) {
+    if let Some(token) = state.handles.get() {
+        if tool.get_mode() == TerrainMode::Points && session.check_terrain_move_token(token).is_ok()
+        {
+            return;
+        }
+        state.handles.set(None);
+        state.dragging.set(false);
+        let _ = session.cancel_terrain_move_handles(token);
+    }
+    if tool.get_mode() == TerrainMode::Points
+        && session.face_preview_token().is_none()
+        && let Some(mask) = state.mask.get()
+    {
+        match session.enable_terrain_move_handles(Actor::User, &state.faces(), mask) {
+            Ok(token) => state.handles.set(Some(token)),
+            Err(error) => {
+                state.mask.set(None);
+                tool.set_message(error.into());
+            }
+        }
+    }
+}
+
+fn refresh(tool: &TerrainTool, session: &mut Session, state: &State) {
+    if state.target.borrow().as_ref() != Some(&Target::current(session)) {
+        load(tool, session, state);
+        return;
+    }
+    arm_handles(tool, session, state);
+    show_ready(tool, session, state);
+}
+
+fn choose_points(tool: &TerrainTool, session: &mut Session, state: &State, points: Points) {
+    state.release(session);
+    let result = if points.is_empty() {
+        session.clear_terrain_triangle_highlight(None)
+    } else {
+        session
+            .highlight_terrain_vertices(Actor::User, &points)
+            .map(|token| state.own_highlight.set(Some(token)))
+    };
+    state.points.replace(points);
+    match result {
+        Ok(()) => tool.set_message("".into()),
+        Err(error) => tool.set_message(error.into()),
+    }
+    load(tool, session, state);
+}
+
+fn toggled(mut points: Points, face: FaceId, vertex: usize) -> Points {
+    let Some((_, ids)) = points.iter_mut().find(|(chosen, _)| *chosen == face) else {
+        points.push((face, vec![vertex]));
+        return points;
+    };
+    match ids.iter().position(|id| *id == vertex) {
+        Some(index) => {
+            ids.remove(index);
+        }
+        None => ids.push(vertex),
+    }
+    points.retain(|(_, ids)| !ids.is_empty());
+    points
+}
+
+fn face_axis(session: &Session, face: FaceId) -> DVec3 {
+    session
+        .terrain_grids(&[face], false)
+        .ok()
+        .and_then(|grids| {
+            let mesh = &grids.first()?.mesh;
+            let base = &mesh.base_positions;
+            (base[1] - base[0])
+                .cross(base[mesh.size] - base[0])
+                .try_normalize()
+        })
+        .unwrap_or(DVec3::Z)
+}
+
+fn show_brush(tool: &TerrainTool, session: &mut Session, state: &State, ray: &Ray) {
+    let faces = state.faces();
+    let brush = (tool.get_mode() == TerrainMode::Brush && !faces.is_empty())
+        .then(|| {
+            let radius = number(tool.get_radius(), "radius").ok()?;
+            let hit = session.pick_terrain_triangle(ray, &faces).ok()??;
+            let axis = if tool.get_along_face() && tool.get_brush() != TerrainBrush::Paint {
+                face_axis(session, hit.triangle.face)
+            } else {
+                DVec3::Z
+            };
+            Some(BrushGuide {
+                center: hit.point.as_vec3(),
+                axis: axis.as_vec3(),
+                radius: radius as f32,
+            })
+        })
+        .flatten();
+    session.show_terrain_brush(brush);
+}
+
+fn extend_stroke(session: &mut Session, state: &State, ray: &Ray) -> Result<(), String> {
+    let Some(token) = state.stroke.get() else {
+        return Ok(());
+    };
+    match session.pick_terrain_triangle(ray, &state.faces())? {
+        Some(hit) => session
+            .update_terrain_stroke(Actor::User, token, &[hit.point])
+            .map(|_| ()),
+        None => session.interrupt_terrain_stroke(token),
+    }
+}
+
+fn press_brush(
+    tool: &TerrainTool,
+    session: &mut Session,
+    state: &State,
+    ray: &Ray,
+) -> Result<bool, String> {
+    let faces = state.faces();
+    let Some(hit) = session.pick_terrain_triangle(ray, &faces)? else {
+        return Ok(false);
+    };
+    if state.preview.get().is_some() {
+        commit(tool, session, state);
+    }
+    state.release(session);
+    let operation = brush_operation(tool, hit.point)?;
+    let token = session.begin_terrain_stroke(Actor::User, &faces, operation, mask(tool, state))?;
+    state.stroke.set(Some(token));
+    state.dragging.set(true);
+    extend_stroke(session, state, ray)?;
+    Ok(true)
+}
+
+fn press_point(
+    tool: &TerrainTool,
+    session: &mut Session,
+    state: &State,
+    ray: &Ray,
+    pointer: Pointer,
+    add: bool,
+) -> Result<bool, String> {
+    if !add
+        && let Some(token) = state.handles.get()
+        && let Some(handle) = session.pick_terrain_move_handle(pointer)
+    {
+        session.begin_terrain_move_drag(token, handle, Some(pointer))?;
+        state.dragging.set(true);
+        return Ok(true);
+    }
+    let Some(hit) = session.pick_terrain_vertex(ray, &state.faces())? else {
+        return Ok(false);
+    };
+    if state.preview.get().is_some() {
+        commit(tool, session, state);
+    }
+    let points = if add {
+        toggled(
+            state.points.borrow().clone(),
+            hit.vertex.face,
+            hit.vertex.vertex,
+        )
+    } else {
+        vec![(hit.vertex.face, vec![hit.vertex.vertex])]
+    };
+    choose_points(tool, session, state, points);
+    Ok(true)
+}
+
+fn drag(session: &mut Session, state: &State, ray: &Ray, pointer: Pointer) -> Result<(), String> {
+    match state.handles.get() {
+        Some(token) => session
+            .update_terrain_move_drag(Actor::User, token, Some(pointer), None)
+            .map(|_| ()),
+        None => extend_stroke(session, state, ray),
+    }
+}
+
+fn drop_drag(tool: &TerrainTool, session: &mut Session, state: &State) -> Result<(), String> {
+    let token = if let Some(token) = state.handles.get() {
+        if session.terrain_move_offset(token)? == DVec3::ZERO {
+            return Ok(());
+        }
+        session.finish_terrain_move_drag(token)?
+    } else if let Some(token) = state.stroke.get() {
+        session.finish_terrain_stroke(Actor::User, token)?
+    } else {
+        return Ok(());
+    };
+    state.handles.set(None);
+    state.stroke.set(None);
+    keep_preview(tool, session, state, token)
 }
 
 impl Controller {
-    pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
-        let window = TerrainWindow::new()?;
-        let target = Rc::new(RefCell::new(None::<Target>));
-        let picking = Rc::new(Cell::new(false));
-        let stroking = Rc::new(Cell::new(false));
-        let dragging = Rc::new(Cell::new(false));
-        window.on_move_handles({
-            let (window, continuation, target, picking, dragging) = (
-                window.as_weak(),
-                access.downgrade(),
-                target.clone(),
-                picking.clone(),
-                dragging.clone(),
-            );
+    pub fn new(app: &AppWindow, access: &DocumentAccess) -> Self {
+        let link = Link::new(app, access);
+        let state = Rc::new(State::default());
+        let tool = app.global::<TerrainTool>();
+        tool.on_chosen({
+            let (link, state) = (link.clone(), state.clone());
             move || {
-                with_session(&window, &continuation, |window, session| {
-                    if let Some(target) = target.borrow_mut().as_mut() {
-                        let result = target.check(session).and_then(|_| {
-                            let mask = target
-                                .mask_token
-                                .ok_or("Retain terrain vertices before using handles")?;
-                            target.cancel(session);
-                            session.enable_terrain_move_handles(
-                                Actor::User,
-                                &target.context.faces,
-                                mask,
-                            )
-                        });
-                        match result {
-                            Ok(token) => {
-                                target.handles = Some(token);
-                                picking.set(false);
-                                dragging.set(false);
-                                window.set_ready(false);
-                                let _ = window.hide();
-                            }
-                            Err(error) => window.set_message(error.into()),
-                        }
-                    }
+                link.with(|app, session| {
+                    let tool = app.global::<TerrainTool>();
+                    state.release(session);
+                    session.show_terrain_brush(None);
+                    tool.set_message("".into());
+                    tool.set_summary("".into());
+                    tool.set_preview_due(
+                        tool.get_mode() == TerrainMode::Surface && repeatable(tool.get_change()),
+                    );
+                    refresh(&tool, session, &state);
                 });
             }
         });
-        window.on_draw_stroke({
-            let (window, continuation, target, stroking, dragging, picking) = (
-                window.as_weak(),
-                access.downgrade(),
-                target.clone(),
-                stroking.clone(),
-                dragging.clone(),
-                picking.clone(),
-            );
+        tool.on_radius_chosen({
+            let state = state.clone();
+            move || state.radius_chosen.set(true)
+        });
+        tool.on_select_all_points({
+            let (link, state) = (link.clone(), state.clone());
             move || {
-                with_session(&window, &continuation, |window, session| {
-                    if let Some(target) = target.borrow_mut().as_mut() {
-                        let result = target.check(session).and_then(|_| {
-                            let operation = operation(window)?;
-                            let mask = if window.get_use_mask() {
-                                Some(target.mask_token.ok_or(
-                                    "Retain a terrain selection and reopen terrain editing",
-                                )?)
-                            } else {
-                                None
-                            };
-                            target.cancel(session);
-                            session.begin_terrain_stroke(
-                                Actor::User,
-                                &target.context.faces,
-                                operation,
-                                mask,
-                            )
-                        });
-                        match result {
-                            Ok(token) => {
-                                target.stroke = Some(token);
-                                stroking.set(true);
-                                dragging.set(false);
-                                picking.set(false);
-                                window.set_ready(false);
-                                let _ = window.hide();
-                            }
-                            Err(error) => window.set_message(error.into()),
-                        }
-                    }
+                link.with(|app, session| {
+                    let points = state
+                        .faces()
+                        .into_iter()
+                        .zip(state.sizes.borrow().iter())
+                        .map(|(face, size)| (face, (0..size * size).collect()))
+                        .collect();
+                    choose_points(&app.global::<TerrainTool>(), session, &state, points);
                 });
             }
         });
-        window.on_pick_center({
-            let (window, continuation, target, picking) = (
-                window.as_weak(),
-                access.downgrade(),
-                target.clone(),
-                picking.clone(),
-            );
+        tool.on_clear_points({
+            let (link, state) = (link.clone(), state.clone());
             move || {
-                with_session(&window, &continuation, |window, session| {
-                    let result = target
-                        .borrow()
-                        .as_ref()
-                        .ok_or("Reopen terrain editing".to_owned())
-                        .and_then(|target| target.check(session));
-                    match result {
-                        Ok(()) => {
-                            picking.set(true);
-                            let _ = window.hide();
-                        }
-                        Err(error) => window.set_message(error.into()),
-                    }
+                link.with(|app, session| {
+                    choose_points(&app.global::<TerrainTool>(), session, &state, Points::new());
                 });
             }
         });
-        window.on_edited({
-            let (window, continuation, target) =
-                (window.as_weak(), access.downgrade(), target.clone());
+        tool.on_preview({
+            let (link, state) = (link.clone(), state.clone());
             move || {
-                with_session(&window, &continuation, |window, session| {
-                    if let Some(target) = target.borrow_mut().as_mut() {
-                        target.cancel(session);
-                    }
-                    sync_sliders(window);
-                    resize(window);
-                    window.set_ready(false);
-                    window.set_message("Preview the edited terrain before applying.".into());
+                link.with(|app, session| {
+                    preview(&app.global::<TerrainTool>(), session, &state);
                 });
             }
         });
-        window.on_preview_edit({
-            let (window, continuation, target) = (window.as_weak(), access.downgrade(), target.clone());
+        tool.on_apply({
+            let (link, state) = (link.clone(), state.clone());
             move || {
-                with_session(&window, &continuation, |window, session| {
-                if let Some(target) = target.borrow_mut().as_mut() {
-                    let result = target.check(session).and_then(|_| {
-                        if window.get_operation_index() == 12 {
-                            session
-                                .preview_terrain_subdivision(Actor::User, &target.context.faces)
-                                .map(|result| result.summary())
-                        } else if window.get_operation_index() == 9 {
-                            session
-                                .preview_terrain_sew(
-                                    Actor::User,
-                                    &target.context.faces,
-                                    window.get_sew_blend(),
-                                )
-                                .map(|result| result.summary())
-                        } else if window.get_operation_index() == 11 {
-                            let offset = glam::DVec3::new(
-                                number(window.get_vertex_x(), "world X offset")?,
-                                number(window.get_vertex_y(), "world Y offset")?,
-                                number(window.get_vertex_z(), "world Z offset")?,
-                            );
-                            let changed = session.preview_terrain_vertex_move(
-                                Actor::User,
-                                &target.context.faces,
-                                offset,
-                                target.mask_token.ok_or(
-                                    "Retain a terrain vertex selection and reopen terrain editing",
-                                )?,
-                            )?;
-                            Ok(format!("Preview moves selected vertices on {changed} surfaces. Apply to keep one Undo step."))
-                        } else {
-                            let operation = operation(window)?;
-                            let count = if window.get_use_mask()
-                                && (1..=7).contains(&window.get_operation_index())
-                            {
-                                session.preview_terrain_masked_edit(
-                                    Actor::User,
-                                    &target.context.faces,
-                                    operation,
-                                    target.mask_token.ok_or(
-                                        "Retain a triangle selection and reopen terrain editing",
-                                    )?,
-                                )?
-                            } else {
-                                session.preview_terrain_edit(
-                                    Actor::User,
-                                    &target.context.faces,
-                                    operation,
-                                )?
-                            };
-                            Ok(format!(
-                                "Preview changes {count} terrain surfaces. Apply to keep this edit."
-                            ))
-                        }
-                    });
-                    match result {
-                        Ok(message) => {
-                            target.preview = session.face_preview_token();
-                            window.set_ready(true);
-                            window.set_message(message.into());
-                        }
-                        Err(error) => window.set_message(error.into()),
+                link.with(|app, session| commit(&app.global::<TerrainTool>(), session, &state));
+            }
+        });
+        tool.on_cancel({
+            let state = state.clone();
+            move || {
+                link.with(|app, session| {
+                    state.release(session);
+                    session.show_terrain_brush(None);
+                    if let Some(token) = state.own_highlight.take() {
+                        let _ = session.clear_terrain_triangle_highlight(Some(token));
                     }
-                }
+                    state.target.take();
+                    state.points.borrow_mut().clear();
+                    app.global::<TerrainTool>().set_preview_due(false);
+                    state.tint.restore(session);
                 });
+                link.finish();
             }
         });
-        window.on_apply({
-            let (window, continuation, target) =
-                (window.as_weak(), access.downgrade(), target.clone());
-            move || {
-                with_session(&window, &continuation, |window, session| {
-                    if let Some(target) = target.borrow_mut().as_mut() {
-                        let result = target.check(session).and_then(|_| {
-                            let token = target.preview.ok_or("Preview terrain before applying")?;
-                            session.check_face_preview_token(Some(token))?;
-                            session.commit_face_preview(Actor::User)
-                        });
-                        match result {
-                            Ok(_) => {
-                                target.preview = None;
-                                window.set_ready(false);
-                                let _ = window.hide();
-                            }
-                            Err(error) => window.set_message(error.into()),
-                        }
-                    }
-                });
-            }
-        });
-        window.on_cancel({
-            let (window, continuation, target, stroking, dragging) = (
-                window.as_weak(),
-                access.downgrade(),
-                target.clone(),
-                stroking.clone(),
-                dragging.clone(),
-            );
-            move || {
-                let Some(window) = window.upgrade() else {
-                    return;
-                };
-                with_session(&window.as_weak(), &continuation, |_, session| {
-                    if let Some(target) = target.borrow_mut().as_mut() {
-                        target.cancel(session);
-                    }
-                    stroking.set(false);
-                    dragging.set(false);
-                });
-                let _ = window.hide();
-            }
-        });
-        window.window().on_close_requested({
-            let window = window.as_weak();
-            move || {
-                if let Some(window) = window.upgrade() {
-                    window.invoke_cancel();
-                }
-                slint::CloseRequestResponse::HideWindow
-            }
-        });
-        Ok(Self {
-            window,
-            target,
-            picking,
-            stroking,
-            dragging,
-        })
+        Self {
+            app: app.as_weak(),
+            state,
+        }
     }
 
-    pub fn initialize(&self, session: &mut Session) -> Result<(), String> {
-        self.picking.set(false);
-        self.stroking.set(false);
-        self.dragging.set(false);
-        let faces = session.selected_faces();
-        let grids = session.terrain_grids(&faces, false)?;
-        if let Some(target) = self.target.borrow_mut().as_mut() {
-            target.cancel(session);
-        }
-        let center = grids
-            .iter()
-            .flat_map(|grid| grid.mesh.positions.iter())
-            .copied()
-            .fold(glam::DVec3::ZERO, |sum, p| sum + p)
-            / grids
-                .iter()
-                .map(|grid| grid.mesh.positions.len())
-                .sum::<usize>() as f64;
-        self.window.set_center_x(format!("{:.3}", center.x).into());
-        self.window.set_center_y(format!("{:.3}", center.y).into());
-        self.window.set_center_z(format!("{:.3}", center.z).into());
-        self.window.set_operation_index(0);
-        resize(&self.window);
-        self.window.set_vertex_x("0".into());
-        self.window.set_vertex_y("0".into());
-        self.window.set_vertex_z("0".into());
-        sync_sliders(&self.window);
-        let current = |field: fn(&map_core::displacement::edit::TerrainGrid) -> bool| {
-            let first = field(&grids[0]);
-            if grids.iter().all(|grid| field(grid) == first) {
-                if first { "enabled" } else { "disabled" }
-            } else {
-                "mixed"
-            }
+    pub fn open(&self, session: &mut Session) {
+        let Some(app) = self.app.upgrade() else {
+            return;
         };
-        self.window
-            .set_physics_current(current(|grid| grid.collision.physics).into());
-        self.window
-            .set_player_current(current(|grid| grid.collision.player).into());
-        self.window
-            .set_ray_current(current(|grid| grid.collision.ray).into());
-        self.window.set_physics_index(0);
-        self.window.set_player_index(0);
-        self.window.set_ray_index(0);
-        let angle = grids[0].smoothing_angle;
-        let smoothing_common = grids
-            .iter()
-            .all(|grid| grid.smoothing_angle == angle && grid.smoothing_error.is_none());
-        let smoothing_label = if grids.iter().any(|grid| grid.smoothing_error.is_some()) {
-            "invalid · choose a setting to repair".to_owned()
-        } else if !smoothing_common {
-            "mixed".to_owned()
-        } else {
-            match angle {
-                None => "automatic".into(),
-                Some(0.0) => "hard borders".into(),
-                Some(angle) => format!("{angle}° angle limit"),
+        let tool = app.global::<TerrainTool>();
+        tool.set_message("".into());
+        tool.set_summary("".into());
+        session.cancel_face_preview();
+        session.select_faces_of_selection();
+        let chosen = session
+            .selected_faces()
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let terrain = Target::current(session).faces;
+        if !terrain.is_empty() && terrain.len() < chosen.len() {
+            let _ = session.select_faces(&terrain, crate::session::SelectMode::Replace);
+        }
+        self.state.tint.hide(session);
+        self.state.target.take();
+        load(&tool, session, &self.state);
+    }
+
+    pub fn refresh(&self, session: &mut Session) {
+        if let Some(app) = self.app.upgrade()
+            && !self.state.dragging.get()
+        {
+            let tool = app.global::<TerrainTool>();
+            if self.state.target.borrow().as_ref() != Some(&Target::current(session)) {
+                tool.set_summary("".into());
             }
+            refresh(&tool, session, &self.state);
+        }
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.state.dragging.get()
+    }
+
+    pub fn press(&self, session: &mut Session, ray: &Ray, pointer: Pointer, add: bool) -> bool {
+        let Some(app) = self.app.upgrade() else {
+            return false;
         };
-        self.window.set_smoothing_current(smoothing_label.into());
-        self.window.set_smoothing_index(if smoothing_common {
-            match angle {
-                None => 0,
-                Some(0.0) => 1,
-                Some(_) => 2,
-            }
-        } else {
-            0
-        });
-        self.window.set_smoothing_angle(
-            angle
-                .filter(|angle| *angle > 0.0)
-                .unwrap_or(45.0)
-                .to_string()
-                .into(),
-        );
-        sync_sliders(&self.window);
-        let power = grids[0].power;
-        let common = grids.iter().all(|grid| grid.power == power);
-        self.window
-            .set_grid_index(if common { power as i32 - 2 } else { 0 });
-        self.window.set_selection_label(
-            format!(
-                "{} terrain surface{} · {}",
-                grids.len(),
-                if grids.len() == 1 { "" } else { "s" },
-                if common {
-                    format!(
-                        "current grid {} × {}",
-                        grids[0].mesh.size, grids[0].mesh.size
-                    )
-                } else {
-                    "mixed grid sizes".into()
-                }
-            )
-            .into(),
-        );
-        let mask = session.terrain_vertex_mask(&faces, None).ok();
-        self.window.set_mask_available(mask.is_some());
-        self.window.set_use_mask(false);
-        self.window.set_mask_label(
-            mask.as_ref()
-                .map_or(
-                    "No retained terrain selection. Use Terrain triangles… → Use as brush mask first."
-                        .to_owned(),
-                    |mask| {
-                        format!(
-                            "Selection mask · {}. Shared vertices can affect adjoining triangles.",
-                            mask.summary()
-                        )
-                    },
-                )
-                .into(),
-        );
-        *self.target.borrow_mut() = Some(Target {
-            context: crate::face_edit_ui::Context::capture(session, faces),
-            preview: None,
-            mask_token: mask.map(|mask| mask.token),
-            stroke: None,
-            handles: None,
-        });
-        self.window.set_message(
-            "Choose an operation and preview the result. Cancel leaves the map unchanged.".into(),
-        );
-        self.refresh(session);
-        Ok(())
-    }
-
-    pub fn is_picking(&self) -> bool {
-        self.picking.get()
-    }
-
-    pub fn cancel_center_pick(&self) {
-        self.picking.set(false);
-        self.window
-            .set_message("Center picking cancelled. Terrain fields are unchanged.".into());
-        let _ = self.window.show();
-    }
-
-    pub fn select_center(
-        &self,
-        session: &mut Session,
-        ray: &map_core::query::Ray,
-    ) -> Result<glam::DVec3, String> {
-        if !self.is_picking() {
-            return Err("Center picking is not active".into());
+        let tool = app.global::<TerrainTool>();
+        if tool.get_surfaces() == 0 {
+            return false;
         }
-        let mut target = self.target.borrow_mut();
-        let target = target.as_mut().ok_or("Reopen terrain editing")?;
-        if let Err(error) = target.check(session) {
-            self.picking.set(false);
-            self.window.set_stale(true);
-            return Err(error);
-        }
-        let camera = session.camera();
-        let view = session.view();
-        let hit = session
-            .pick_for_view(ray, &camera, view, Default::default(), false)?
-            .ok_or("Click a selected terrain surface, or cancel picking")?;
-        let face = map_core::surface::FaceId {
-            solid: hit.solid.ok_or("Click a selected terrain surface")?,
-            side: hit.side.ok_or("Click a selected terrain surface")?,
+        let result = match tool.get_mode() {
+            TerrainMode::Brush if !add => press_brush(&tool, session, &self.state, ray),
+            TerrainMode::Points => press_point(&tool, session, &self.state, ray, pointer, add),
+            _ => Ok(false),
         };
-        if !target.context.faces.contains(&face) {
-            return Err("Click one of the selected terrain surfaces, or cancel picking".into());
+        let consumed = result.unwrap_or_else(|error| {
+            self.state.release(session);
+            tool.set_message(error.into());
+            true
+        });
+        self.state.pressed.set(consumed);
+        consumed
+    }
+
+    pub fn moved(&self, session: &mut Session, ray: &Ray, pointer: Pointer) -> bool {
+        let Some(app) = self.app.upgrade() else {
+            return false;
+        };
+        let tool = app.global::<TerrainTool>();
+        if !self.state.dragging.get() {
+            show_brush(&tool, session, &self.state, ray);
+            return self.state.pressed.get();
         }
-        target.cancel(session);
-        self.window.set_center_x(hit.point.x.to_string().into());
-        self.window.set_center_y(hit.point.y.to_string().into());
-        self.window.set_center_z(hit.point.z.to_string().into());
-        self.window.set_ready(false);
-        self.window
-            .set_message("Brush center selected. Preview the new edit before applying.".into());
-        self.picking.set(false);
-        Ok(hit.point)
-    }
-
-    pub fn is_handling(&self) -> bool {
-        self.target
-            .borrow()
-            .as_ref()
-            .is_some_and(|target| target.handles.is_some())
-    }
-
-    pub fn handle_dragging(&self) -> bool {
-        self.is_handling() && self.dragging.get()
-    }
-
-    pub fn release_handle(&self) {
-        self.dragging.set(false);
-    }
-
-    pub fn begin_handle(
-        &self,
-        session: &mut Session,
-        pointer: crate::session::Pointer,
-    ) -> Result<(), String> {
-        let target = self.target.borrow();
-        let target = target.as_ref().ok_or("Reopen terrain editing")?;
-        target.check(session)?;
-        let token = target.handles.ok_or("Enable terrain handles first")?;
-        let handle = session
-            .pick_terrain_move_handle(pointer)
-            .ok_or("Drag a terrain axis or plane, or cancel the move")?;
-        session.begin_terrain_move_drag(token, handle, Some(pointer))?;
-        self.dragging.set(true);
-        Ok(())
-    }
-
-    pub fn update_handle(
-        &self,
-        session: &mut Session,
-        pointer: crate::session::Pointer,
-    ) -> Result<(), String> {
-        let target = self.target.borrow();
-        let target = target.as_ref().ok_or("Reopen terrain editing")?;
-        target.check(session)?;
-        session.update_terrain_move_drag(
-            Actor::User,
-            target.handles.ok_or("Enable terrain handles first")?,
-            Some(pointer),
-            None,
-        )?;
-        Ok(())
-    }
-
-    pub fn finish_handle(&self, session: &mut Session) -> Result<(), String> {
-        let mut target = self.target.borrow_mut();
-        let target = target.as_mut().ok_or("Reopen terrain editing")?;
-        target.check(session)?;
-        let token = target.handles.ok_or("Enable terrain handles first")?;
-        let offset = session.terrain_move_offset(token)?;
-        target.preview = Some(session.finish_terrain_move_drag(token)?);
-        target.handles = None;
-        self.dragging.set(false);
-        self.window.set_vertex_x(offset.x.to_string().into());
-        self.window.set_vertex_y(offset.y.to_string().into());
-        self.window.set_vertex_z(offset.z.to_string().into());
-        self.window.set_ready(true);
-        self.window.set_message(
-            "Move preview ready. Apply keeps one Undo step; Cancel discards it.".into(),
-        );
-        let _ = self.window.show();
-        Ok(())
-    }
-
-    pub fn cancel_handles(&self, session: &mut Session, show: bool) {
-        if let Some(target) = self.target.borrow_mut().as_mut() {
-            target.cancel(session);
+        match drag(session, &self.state, ray, pointer) {
+            Ok(()) => tool.set_message("".into()),
+            Err(error) => tool.set_message(error.into()),
         }
-        self.dragging.set(false);
-        self.window.set_ready(false);
-        self.window.set_message("Terrain move cancelled.".into());
-        if show {
-            let _ = self.window.show();
-        }
+        true
     }
 
-    pub fn is_stroking(&self) -> bool {
-        self.stroking.get()
-    }
-
-    pub fn stroke_dragging(&self) -> bool {
-        self.dragging.get()
-    }
-
-    pub fn update_stroke(
-        &self,
-        session: &mut Session,
-        ray: &map_core::query::Ray,
-    ) -> Result<usize, String> {
-        let target = self.target.borrow();
-        let target = target.as_ref().ok_or("Reopen terrain editing")?;
-        target.check(session)?;
-        let token = target.stroke.ok_or("Start a terrain stroke first")?;
-        let changed = session.update_terrain_stroke_at_ray(Actor::User, token, ray)?;
-        self.dragging.set(true);
-        Ok(changed)
-    }
-
-    pub fn finish_stroke(&self, session: &mut Session) -> Result<(), String> {
-        let mut target = self.target.borrow_mut();
-        let target = target.as_mut().ok_or("Reopen terrain editing")?;
-        target.check(session)?;
-        let token = target.stroke.ok_or("Start a terrain stroke first")?;
-        target.preview = Some(session.finish_terrain_stroke(Actor::User, token)?);
-        target.stroke = None;
-        self.stroking.set(false);
-        self.dragging.set(false);
-        self.window.set_ready(true);
-        self.window.set_message(
-            "Stroke preview ready. Apply keeps one Undo step; Cancel discards it.".into(),
-        );
-        let _ = self.window.show();
-        Ok(())
-    }
-
-    pub fn cancel_stroke(&self, session: &mut Session) {
-        self.discard_stroke(session);
-        let _ = self.window.show();
-    }
-
-    pub fn discard_stroke(&self, session: &mut Session) {
-        if let Some(target) = self.target.borrow_mut().as_mut() {
-            target.cancel(session);
-        }
-        self.stroking.set(false);
-        self.dragging.set(false);
-        self.window.set_ready(false);
-        self.window
-            .set_message("Stroke cancelled. The source map is unchanged.".into());
-    }
-
-    pub fn refresh(&self, session: &Session) {
-        if let Some(target) = self.target.borrow().as_ref() {
-            let stale = target
-                .check(session)
-                .and_then(|_| {
-                    if let Some(token) = target.stroke {
-                        session.check_terrain_stroke_token(token)
-                    } else if let Some(token) = target.handles {
-                        session.check_terrain_move_token(token)
-                    } else {
-                        Ok(())
-                    }
-                })
-                .err();
-            let context_error = (target.preview.is_some()
-                && target.preview == session.face_preview_token())
-            .then(|| session.face_terrain_context_error())
-            .flatten();
-            self.window.set_stale(stale.is_some());
-            self.window.set_ready(
-                stale.is_none()
-                    && context_error.is_none()
-                    && target.preview.is_some()
-                    && target.preview == session.face_preview_token(),
-            );
-            if let Some(error) = stale.or(context_error) {
-                if self.stroking.replace(false) {
-                    self.dragging.set(false);
-                }
-                self.window.set_message(error.into());
-            } else if session.face_preview_token().is_some()
-                && target.preview != session.face_preview_token()
-                && !self.is_stroking()
-            {
-                self.window.set_message(
-                    "Another face preview is active. Preview these settings to replace it.".into(),
-                );
+    pub fn release(&self, session: &mut Session) -> bool {
+        let Some(app) = self.app.upgrade() else {
+            return false;
+        };
+        let tool = app.global::<TerrainTool>();
+        if self.state.dragging.replace(false) {
+            if let Err(error) = drop_drag(&tool, session, &self.state) {
+                self.state.release(session);
+                tool.set_message(error.into());
             }
+            self.state.release(session);
+            refresh(&tool, session, &self.state);
+        }
+        self.state.pressed.replace(false)
+    }
+
+    pub fn abort(&self, session: &mut Session) {
+        self.state.pressed.set(false);
+        if self.state.dragging.get() {
+            self.state.release(session);
         }
     }
 }

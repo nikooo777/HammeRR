@@ -31,6 +31,7 @@ export global EntityTool {
 }
 
 export component EntityPanel inherits VerticalLayout {
+    private property <bool> needs-model: EntityTool.has-model && EntityTool.model == "";
     FocusScope {
         vertical-stretch: 1;
         key-pressed(event) => { if event.text == Key.Escape { EntityTool.cancel(); accept } else { reject } }
@@ -40,7 +41,7 @@ export component EntityPanel inherits VerticalLayout {
                 spacing: Theme.space;
                 vertical-stretch: 1;
                 Text { text: "Place entity"; color: Theme.text; font-size: Theme.font-title; font-weight: 600; }
-                MutedText { text: EntityTool.classname == "" ? "Choose a class, then click where it should go." : "Click in the viewport to place " + EntityTool.classname + "."; }
+                MutedText { text: EntityTool.classname == "" ? "Choose a class, then click where it should go." : root.needs-model ? "Choose a model for " + EntityTool.classname + ", then click where it should go." : "Click in the viewport to place " + EntityTool.classname + "."; }
                 HorizontalLayout {
                     spacing: Theme.space-sm;
                     LineEdit { horizontal-stretch: 1; placeholder-text: "Search classes"; input-type: search; text <=> EntityTool.filter; accessible-label: "Search classes"; edited => { EntityTool.filter-changed(); } }
@@ -101,7 +102,7 @@ export component EntityPanel inherits VerticalLayout {
                 message: EntityTool.message;
                 cancel-text: "Done";
                 apply-text: "Place in the center";
-                ready: EntityTool.classname != "";
+                ready: EntityTool.classname != "" && !root.needs-model;
                 apply => { EntityTool.place-at-center(); }
                 cancel => { EntityTool.cancel(); }
             }

@@ -95,7 +95,7 @@ export component RepeatPanel inherits ToolPanel {
     if RepeatTool.scatter-mode: RangeRow { label: "Turn (°)"; minimum <=> RepeatTool.heading-min; maximum <=> RepeatTool.heading-max; edited => { RepeatTool.invalidate(); } }
     if RepeatTool.scatter-mode: RangeRow { label: "Scale"; minimum <=> RepeatTool.uniform-scale-min; maximum <=> RepeatTool.uniform-scale-max; edited => { RepeatTool.invalidate(); } }
     if RepeatTool.scatter-mode: FieldRow {
-        label: "Distance"; inset: false;
+        label: "Raise by"; inset: false;
         LineEdit { horizontal-stretch: 1; text <=> RepeatTool.normal-offset; input-type: decimal; accessible-label: "Distance from the surface"; edited => { RepeatTool.invalidate(); } }
         Text { text: "units"; vertical-alignment: center; color: Theme.text-muted; }
     }

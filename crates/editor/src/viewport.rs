@@ -129,6 +129,7 @@ pub struct Viewport {
     instance_contents_guard: Option<InstanceContentsRenderGuard>,
     pub camera: Camera,
     pub options: ViewOptions,
+    pub flat_surface: render::SurfaceView,
     panes: [PaneState; MAX_PANES],
     active_pane: usize,
     held: HashMap<String, Command>,
@@ -147,6 +148,7 @@ impl Viewport {
             instance_contents_guard: None,
             camera,
             options: ViewOptions::default(),
+            flat_surface: render::SurfaceView::Wireframe,
             panes: std::array::from_fn(|_| PaneState::default()),
             active_pane: 0,
             held: HashMap::new(),
@@ -602,6 +604,9 @@ impl Viewport {
         let mut display_guards = Vec::new();
         for request in panes {
             let mut pane_view = pane_options(self.options, request.index == active, pixel_ratio);
+            if request.camera.projection != Projection::Perspective {
+                pane_view.surface = self.flat_surface;
+            }
             let display = match session.resolve_scene_display_for_render(pane_view, &request.camera)
             {
                 Ok(display) => display,

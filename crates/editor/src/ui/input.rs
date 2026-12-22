@@ -787,17 +787,9 @@ pub(super) fn command_key(app: &AppWindow, ui: &SharedUi, text: &str, shift: boo
             return true;
         }
         if let Some(controller) = &ui.borrow().terrain
-            && controller.is_handling()
+            && controller.dragging()
         {
-            controller.cancel_handles(&mut lock(&session_of(ui)), true);
-            app.set_terrain_handling(false);
-            return true;
-        }
-        if let Some(controller) = &ui.borrow().terrain
-            && controller.is_stroking()
-        {
-            controller.cancel_stroke(&mut lock(&session_of(ui)));
-            app.set_terrain_stroking(false);
+            controller.abort(&mut lock(&session_of(ui)));
             return true;
         }
         if let Some(controller) = &ui.borrow().terrain_triangles
@@ -805,13 +797,6 @@ pub(super) fn command_key(app: &AppWindow, ui: &SharedUi, text: &str, shift: boo
         {
             controller.cancel_pick();
             app.set_terrain_triangle_picking(false);
-            return true;
-        }
-        if let Some(controller) = &ui.borrow().terrain
-            && controller.is_picking()
-        {
-            controller.cancel_center_pick();
-            app.set_terrain_center_picking(false);
             return true;
         }
         if app.get_docked_tool() != DockedTool::None && !ui.borrow().interaction.active() {

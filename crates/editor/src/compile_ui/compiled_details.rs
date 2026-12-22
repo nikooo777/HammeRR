@@ -1,3 +1,4 @@
+use super::inspection_text;
 use std::{cell::RefCell, rc::Rc, str::FromStr};
 
 use render::LightingChannel;
@@ -435,13 +436,13 @@ fn present(
     show_appearance(window, &report["appearance"])?;
     show_style(window, state);
     let lighting_state = if report["lighting"]["baked_ldr_available"].is_null() {
-        "Prepare to inspect lighting".to_owned()
+        "".to_owned()
     } else {
         match state.lighting.mode {
             Lighting::EditorShading => "Editor shading".to_owned(),
             Lighting::BakedLdr => report["lighting"]["unavailable_reason"]
                 .as_str()
-                .unwrap_or("LDR static colours · stored style 0 at editor unity")
+                .unwrap_or("Baked colors")
                 .to_owned(),
             Lighting::BakedRadiance => report["lighting"]["radiance_unavailable_reason"]
                 .as_str()
@@ -451,11 +452,11 @@ fn present(
                         "{} · {}",
                         state.lighting.channel.name().to_ascii_uppercase(),
                         if state.lighting.modulation_profile == ModulationProfile::NativeDetail {
-                            "Native detail"
+                            "Like the game"
                         } else if style_time_seconds.is_some() {
                             "Patterns of the map"
                         } else {
-                            "Manual gains"
+                            "Fixed strength"
                         }
                     )
                 }),
@@ -463,33 +464,34 @@ fn present(
     };
     window.set_lighting_state(lighting_state.into());
     window.set_state(
-        format!(
-            "{} · requested {} · displayed {} · complete geometry {}",
-            report["status"].as_str().unwrap_or("unavailable"),
-            report["requested"],
-            report["displayed"],
-            report["complete"]
-        )
+        match report["status"].as_str() {
+            _ if report["displayed"] == true => "Visible",
+            Some("not_loaded") => "Not prepared",
+            Some("loading") => "Preparing…",
+            Some("cancelling") => "Cancelling…",
+            Some("prepared") => "Prepared · hidden",
+            Some("ready") => "Ready · hidden",
+            Some("stale") => "Out of date",
+            Some("cancelled") => "Cancelled",
+            _ => "Unavailable",
+        }
         .into(),
     );
     let counts = if let Some(total) = report["page"]["total"].as_u64() {
         format!(
-            "{total} final records · models {} · cards {} · cross {} · tri {}",
+            "{total} details · {} models · {} flat cards · {} crosses · {} triangles",
             report["counts"]["models"],
             report["counts"]["cards"],
             report["counts"]["cross"],
             report["counts"]["tri"]
         )
     } else {
-        "Final records have not been prepared or are unavailable".into()
+        "Compile the map, then click Prepare to see its grass and detail props.".into()
     };
     window.set_build_state(
-        format!(
-            "At inspection: build {} · build token {} · {counts}",
-            report["build"]["status"].as_str().unwrap_or("unavailable"),
-            report["build"]["token"].as_str().unwrap_or("none")
-        )
-        .into(),
+        format!("{counts} {}", inspection_text::build_note(&report["build"]))
+            .trim_end()
+            .into(),
     );
     window.set_previous(state.offset > 0);
     window.set_next(report["page"]["next_offset"].is_number());
@@ -497,10 +499,10 @@ fn present(
         report["page"]["total"]
             .as_u64()
             .map_or_else(String::new, |total| {
-                format!(
-                    "Native records {}–{} of {total}",
+                inspection_text::page_range(
                     state.offset,
-                    state.offset + report["page"]["returned"].as_u64().unwrap_or(0) as usize
+                    report["page"]["returned"].as_u64().unwrap_or(0) as usize,
+                    Some(total as usize),
                 )
             })
             .into(),

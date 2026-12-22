@@ -66,6 +66,9 @@ const SELECTED_EDGE: [u8; 4] = [255, 64, 64, 255];
 const SELECTED_MODEL_TINT: [u8; 3] = [255, 210, 150];
 const SELECTED_MODEL_MIN: [u8; 3] = [96, 80, 64];
 const WIRE_EDGE: [u8; 4] = [151, 169, 191, 255];
+const TERRAIN_WIRE_EDGE: [u8; 4] = [18, 27, 20, 255];
+const TOOL_WIRE_EDGE: [u8; 4] = [64, 46, 20, 255];
+const MODEL_WIRE_EDGE: [u8; 4] = [34, 56, 70, 255];
 
 fn lightmap_vertex(side: &source_formats::vmf::Side, point: DVec3) -> [f32; 3] {
     map_core::surface::lightmap_uv(side, point)
@@ -1209,7 +1212,7 @@ impl Builder<'_> {
             let b = points[(index + 1) % points.len()];
             lines.extend([a, b].map(|point| LineVertex {
                 position: point.to_array(),
-                color: WIRE_EDGE,
+                color: if tool { TOOL_WIRE_EDGE } else { WIRE_EDGE },
             }));
         }
     }
@@ -1228,7 +1231,7 @@ impl Builder<'_> {
         lines.extend(displacement_lines(
             mesh,
             triangles.iter().copied(),
-            WIRE_EDGE,
+            TERRAIN_WIRE_EDGE,
         ));
     }
 
@@ -1949,7 +1952,7 @@ impl Builder<'_> {
                                     .point(vertices[index as usize].position)
                                     .as_vec3()
                                     .to_array(),
-                                color: [90, 125, 150, 255],
+                                color: MODEL_WIRE_EDGE,
                             }
                         }));
                 }

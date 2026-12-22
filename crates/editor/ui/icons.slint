@@ -81,4 +81,25 @@ export global Icon {
     out property <image> wand: @image-url("icons/wand-sparkles.svg");
     out property <image> tag: @image-url("icons/tag.svg");
     out property <image> tree: @image-url("icons/folder-tree.svg");
+    out property <image> player: @image-url("icons/user.svg");
+    out property <image> sound: @image-url("icons/volume-2.svg");
+    out property <image> effect: @image-url("icons/flame.svg");
+    out property <image> trigger: @image-url("icons/zap.svg");
+    out property <image> point: @image-url("icons/map-pin.svg");
+    public pure function for-kind(kind: string) -> image {
+        kind == "brush" ? self.block
+            : kind == "light" ? self.entity
+            : kind == "sun" ? self.light
+            : kind == "prop" ? self.prefab
+            : kind == "player" ? self.player
+            : kind == "sound" ? self.sound
+            : kind == "effect" ? self.effect
+            : kind == "trigger" ? self.trigger
+            : kind == "logic" ? self.connections
+            : kind == "instance" ? self.instances
+            : kind == "overlay" ? self.overlay
+            : kind == "path" ? self.path
+            : kind == "camera" ? self.camera
+            : self.point
+    }
 }

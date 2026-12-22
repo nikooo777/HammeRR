@@ -10,7 +10,7 @@ For exact world positions, point framing and a normal guide, use
 1. To read colors, enable **Bake static-prop vertex lighting** in **Build settings…**.
    Choose **Direct LDR** or **Direct LDR + HDR**.
 2. Compile. Source addresses, framing and leaf bounds also work without baked colors.
-3. Open **Build details… → Inspect baked prop vertices…**.
+3. Open **Build details… → Baked prop vertices…**.
 4. Choose a compiled prop. For colors, choose **Channel** and a hardware section.
 5. Read the captured source and **Vertex colors**.
 6. Click **Frame prop origin** to center its compiled position.

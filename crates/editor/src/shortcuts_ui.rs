@@ -6,7 +6,7 @@ use editor_core::shortcuts::{
 use slint::{ComponentHandle, Model, VecModel};
 
 use crate::{
-    AppWindow, ShortcutBinding, ShortcutRow, ShortcutStroke, ShortcutsWindow,
+    AppWindow, ShortcutBinding, ShortcutLabels, ShortcutRow, ShortcutStroke, ShortcutsWindow,
     runtime::DocumentAccess,
     session::{Actor, Session},
 };
@@ -354,15 +354,47 @@ impl Controller {
 pub fn refresh_hint(app: &AppWindow, session: &Session) {
     let snapshot = session.keyboard_shortcuts_snapshot();
     app.set_shortcuts_error(snapshot.error.is_some());
-    app.set_frame_shortcut(
+    let key = |command| {
         snapshot
             .current
-            .slots(Command::FrameSelection)
+            .slots(command)
             .iter()
             .flatten()
             .next()
             .map(Binding::label)
             .unwrap_or_default()
-            .into(),
-    );
+            .into()
+    };
+    app.set_keys(ShortcutLabels {
+        new_map: key(Command::NewMap),
+        open_map: key(Command::OpenMap),
+        save_map: key(Command::SaveMap),
+        save_map_as: key(Command::SaveMapAs),
+        copy: key(Command::Copy),
+        cut: key(Command::Cut),
+        paste: key(Command::Paste),
+        undo: key(Command::Undo),
+        redo: key(Command::Redo),
+        frame_selection: key(Command::FrameSelection),
+        delete: key(Command::DeleteSelection),
+        duplicate: key(Command::DuplicateSelection),
+        perspective: key(Command::Perspective),
+        top: key(Command::Top),
+        front: key(Command::Front),
+        side: key(Command::Side),
+        objects: key(Command::Objects),
+        faces: key(Command::Faces),
+        show_grid: key(Command::ShowGrid),
+        snap: key(Command::SnapToGrid),
+        tool_textures: key(Command::ToolTextures),
+        selection_outlines: key(Command::SelectionOutlines),
+        select_tool: key(Command::SelectTool),
+        move_tool: key(Command::MoveTool),
+        rotate_tool: key(Command::RotateTool),
+        scale_tool: key(Command::ScaleTool),
+        draw_brush: key(Command::DrawBrush),
+        clip: key(Command::ClipMode),
+        hide_editor: key(Command::HideSelectionInEditor),
+        show_editor_hidden: key(Command::ShowAllEditorHidden),
+    });
 }

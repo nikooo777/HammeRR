@@ -57,8 +57,8 @@ Use [Baked surfaces](baked-surfaces.md) for the supported materials.
 ## Configure the capture runtime
 
 1. Click **Configure capture…** in build settings.
-2. Enter **CS:S installation override**, or leave it empty for the verified mounted installation.
-3. Enter **Steam client override**, or leave it empty for the unique running client.
+2. Set **CS:S folder**, or leave it empty for the verified mounted installation.
+3. Set **Steam folder**, or leave it empty for the unique running client.
 4. Click **Apply capture runtime**.
 5. Check the resolved paths and readiness.
 

@@ -46,7 +46,7 @@ export component CarveWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
             padding: Theme.space-xl; spacing: 12px;
-            Text { text: "Subtract brush shapes"; font-size: Theme.font-display; font-weight: 600; }
+            Text { text: "Carve brushes"; font-size: Theme.font-display; font-weight: 600; }
             Text { text: "Subtract the cutter shapes from the target brushes. Cutters stay in the map."; wrap: word-wrap; color: Theme.text-muted; }
             ScrollView {
                 vertical-stretch: 1;

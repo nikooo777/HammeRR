@@ -212,7 +212,7 @@ For exact corner matching, use [Surface placement](placement.md#snap-a-real-corn
 
 ### Textures during transforms
 
-- **Follow move and rotation** attaches texture placement to the brush.
+- **Keep textures attached** attaches texture placement to the brush.
 - **Stretch textures when scaling** stretches textures as the brush changes size.
 
 Clear these options to retain the world texture projection.

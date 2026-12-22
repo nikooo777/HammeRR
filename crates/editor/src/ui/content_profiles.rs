@@ -538,7 +538,7 @@ impl Controller {
             let app = app.as_weak();
             move || {
                 if let Some(app) = app.upgrade() {
-                    app.invoke_build_status();
+                    app.invoke_build_status(false);
                 }
             }
         });

@@ -6,7 +6,7 @@ Inspect leaves, portals and visibility sets from the last successful build.
 
 1. Open **Build → Build settings…** and choose **Visibility quality → Fast (conservative)**
    or **Detailed (portal clipping)**. Click **Close**, then **Compile**. Open
-   **Build details… → Inspect visibility…**.
+   **Build details… → Compiled visibility…**.
 2. Choose **Target → Summary**. Select a leaf row to inspect its native bounds,
    cluster, visibility area, liquid region and incident portals.
 3. Choose **PVS** for potentially visible clusters or **PAS** for potentially audible clusters. Click
@@ -47,7 +47,7 @@ culling without changing these stored rows.
 
 ## Inspect a light source
 
-1. Open **Build details… → Inspect compiled lights…**. Choose **Channel** and
+1. Open **Build details… → Compiled lights…**. Choose **Channel** and
    select a **point**, **spot** or **surface** row.
 2. Click **Inspect source visibility**. The visibility inspector shows the
    selected light, channel and stored source cluster from the same BSP.

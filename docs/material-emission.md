@@ -105,7 +105,7 @@ can use these emitters in the viewport.
 2. Enable **Native direct emission**.
 3. Click **Apply properties**, then compile with **Direct LDR** or **Direct LDR + HDR**.
 4. Check **Native emission surface lights** in **Build details…**.
-5. Open **Inspect compiled lights…**, choose **Channel**, and select a row whose
+5. Open **Compiled lights…**, choose **Channel**, and select a row whose
    **Kind** is `surface`.
 6. Read **Source association** for the captured original material and root face
    or instance route.

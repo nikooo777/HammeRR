@@ -51,14 +51,11 @@ pub(super) fn selection_summary(session: &Session) -> (String, String, Option<Ve
             None,
         );
     }
-    let size_text = |bounds: Option<(DVec3, DVec3)>| {
+    let center_text = |bounds: Option<(DVec3, DVec3)>| {
         bounds.map_or_else(String::new, |(lo, hi)| {
-            let (size, center) = (hi - lo, (lo + hi) * 0.5);
+            let center = (lo + hi) * 0.5;
             format!(
-                "{} × {} × {} at ({}, {}, {})",
-                size.x.round(),
-                size.y.round(),
-                size.z.round(),
+                "center {} {} {}",
                 center.x.round(),
                 center.y.round(),
                 center.z.round()
@@ -71,16 +68,19 @@ pub(super) fn selection_summary(session: &Session) -> (String, String, Option<Ve
             let Some(entity) = doc.entity(n) else {
                 return ("Nothing selected".into(), String::new(), None);
             };
-            let title = inspector::title(entity.classname().unwrap_or("entity"));
-            let mut detail = if entity.solids.is_empty() {
-                String::new()
+            let class = entity.classname().unwrap_or("entity");
+            let name = entity.properties.get("targetname").unwrap_or_default();
+            let title = if name.is_empty() {
+                inspector::title(class)
             } else {
-                size_text(query::entity_bounds(entity))
+                name.to_owned()
             };
+            let mut detail = format!("{class} · {}", id_string(ids[0]));
             if !entity.solids.is_empty() {
                 detail += &format!(
-                    " · {}",
-                    crate::count::count(entity.solids.len(), "brush", "brushes")
+                    " · {}\n{}",
+                    crate::count::count(entity.solids.len(), "brush", "brushes"),
+                    center_text(query::entity_bounds(entity))
                 );
             }
             let rows = entity_property_rows(session, entity);
@@ -99,26 +99,64 @@ pub(super) fn selection_summary(session: &Session) -> (String, String, Option<Ve
                     m
                 })
                 .unwrap_or_default();
-            let detail = format!(
-                "{}\n{}",
-                size_text(query::bounds(doc, ids[0])),
-                materials.join(", ")
-            );
             let owner = match doc.owner_of_solid(n) {
                 Some(ObjectId::Entity(entity)) => format!(" · entity:{entity}"),
                 _ => String::new(),
             };
-            (
-                format!("Brush · {}{owner}", id_string(ids[0])),
-                detail,
-                None,
-            )
+            let detail = format!(
+                "{}{owner} · {}\n{}",
+                id_string(ids[0]),
+                center_text(query::bounds(doc, ids[0])),
+                materials.join(", ")
+            );
+            ("Brush".into(), detail, None)
         }
         _ => (
             crate::count::count(ids.len(), "object", "objects"),
-            size_text(query::bounds_of(doc, &ids)),
+            center_text(query::bounds_of(doc, &ids)),
             None,
         ),
+    }
+}
+
+pub(crate) fn object_icon(classname: &str, brush: bool) -> &'static str {
+    let class = classname.to_ascii_lowercase();
+    let starts = |prefixes: &[&str]| prefixes.iter().any(|prefix| class.starts_with(prefix));
+    if starts(&["func_instance"]) {
+        "instance"
+    } else if starts(&["trigger_"]) {
+        "trigger"
+    } else if brush || class.is_empty() {
+        "brush"
+    } else if class == "light_environment" {
+        "sun"
+    } else if starts(&["light"]) {
+        "light"
+    } else if starts(&["prop_"]) {
+        "prop"
+    } else if starts(&["info_player", "hostage_entity"]) {
+        "player"
+    } else if starts(&["ambient_", "env_soundscape", "snd_"]) {
+        "sound"
+    } else if starts(&["infodecal", "info_overlay", "env_sprite"]) {
+        "overlay"
+    } else if starts(&["path_", "move_rope", "keyframe_rope"]) {
+        "path"
+    } else if class.contains("camera") || class == "point_viewcontrol" {
+        "camera"
+    } else if starts(&["env_", "info_particle_system", "water_lod"]) {
+        "effect"
+    } else if starts(&[
+        "logic_",
+        "math_",
+        "game_",
+        "point_",
+        "filter_",
+        "multi_manager",
+    ]) {
+        "logic"
+    } else {
+        "point"
     }
 }
 

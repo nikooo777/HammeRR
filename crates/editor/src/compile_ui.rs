@@ -341,22 +341,13 @@ fn refresh_current_settings(window: &CompileWindow, session: &Session) {
     window.set_ambient_probe_refinement_enabled(
         settings["editable"] == true && refinement["available"] == true,
     );
-    let mut description = refinement["description"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    if let Some(reason) = refinement["unavailable_reason"].as_str() {
-        description.push(' ');
-        description.push_str(reason);
-    }
-    window.set_ambient_probe_refinement_description(description.into());
-    window.set_generate_reflections(settings["generate_reflections"] == true);
-    window.set_reflection_description(
-        settings["reflection_description"]
+    window.set_ambient_probe_refinement_unavailable(
+        refinement["unavailable_reason"]
             .as_str()
             .unwrap_or_default()
             .into(),
     );
+    window.set_generate_reflections(settings["generate_reflections"] == true);
     let choices = settings["choices"].as_array().cloned().unwrap_or_default();
     let choice = choices
         .iter()
@@ -370,12 +361,6 @@ fn refresh_current_settings(window: &CompileWindow, session: &Session) {
             .into(),
     );
     window.set_lighting_enabled(settings["editable"].as_bool().unwrap_or(false));
-    window.set_lighting_description(
-        settings["choices"][choice as usize]["description"]
-            .as_str()
-            .unwrap_or_default()
-            .into(),
-    );
     let terrain_normal_choice = settings["terrain_lighting_normals_choices"]
         .as_array()
         .into_iter()
@@ -441,12 +426,6 @@ fn refresh_current_settings(window: &CompileWindow, session: &Session) {
             lighting_work::millions(session.compile_options().lighting_work_limit).into(),
         );
     }
-    window.set_lighting_work_description(
-        settings["lighting_work_description"]
-            .as_str()
-            .unwrap_or_default()
-            .into(),
-    );
     let bounce_choice = settings["bounce_choices"]
         .as_array()
         .into_iter()
@@ -1179,6 +1158,8 @@ impl Controller {
         self.compiled_visibility.refresh(session);
         self.token.set(session.compile_token());
         self.window.set_cancellable(session.compile_cancellable());
+        self.window
+            .set_build_ready(!session.compiling() && !session.launching());
         let status = session.compile_status();
         let launch = &status["launch"];
         self.window
@@ -1186,6 +1167,7 @@ impl Controller {
         self.window.set_launch_details(
             match launch["bsp"].as_str() {
                 Some(path) => format!("Ready to play without rebuilding: {path}"),
+                None if status["job"].is_null() => String::new(),
                 None => format!(
                     "Play unavailable: {}",
                     launch["reason"].as_str().unwrap_or_default()
@@ -1197,12 +1179,13 @@ impl Controller {
         diagnostics::refresh(&self.window, job);
         if job.is_null() {
             self.window
-                .set_summary("No build has run in this session.".into());
-            self.window.set_details(
-                "Choose settings above, then Compile or Run Map from the toolbar.".into(),
-            );
+                .set_summary("No build has run in this session".into());
+            self.window.set_has_build(false);
+            self.window
+                .set_details("Choose Compile under Settings, or Run map in the toolbar.".into());
             return;
         }
+        self.window.set_has_build(true);
         self.window.set_summary(session.compile_label().into());
         let queue_details = match job["queue"]["position"].as_u64() {
             Some(position) => format!(
@@ -1655,10 +1638,26 @@ impl Controller {
         );
     }
 
-    pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
+    pub fn bind_compile(&self, compile: impl Fn() + 'static) {
+        self.window.on_compile(compile);
+    }
+
+    pub fn inspect(&self, view: &str) {
+        match view {
+            "lightmaps" => self.window.invoke_inspect_baked_lightmaps(),
+            "surfaces" => self.window.invoke_inspect_baked_surfaces(),
+            "prop-vertices" => self.window.invoke_inspect_baked_prop_vertices(),
+            "lights" => self.window.invoke_inspect_compiled_lights(),
+            "visibility" => self.window.invoke_inspect_visibility(),
+            _ => self.window.invoke_inspect_compiled_details(),
+        }
+    }
+
+    pub fn show(&self, session: &Session, results: bool) -> Result<(), slint::PlatformError> {
+        self.window.set_show_results(results);
         self.window.set_lighting_work_limit_editing(false);
         self.window.set_terrain_normals_error("".into());
-        self.window.set_message("Closing this window leaves an active build running. Cancel build stops it and preserves previous output.".into());
+        self.window.set_message("".into());
         self.refresh(session);
         self.window.show()
     }

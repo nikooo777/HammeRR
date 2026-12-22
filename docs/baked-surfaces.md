@@ -7,7 +7,7 @@ The layer includes world/detail brushes, terrain, initial-pose brush models and 
 
 1. Open **Build settings…**. Set **Build lighting** to **Direct LDR** or **Direct LDR + HDR**. For baked props, enable **Bake static-prop vertex lighting**.
 2. Click **Compile**. Wait for a successful build.
-3. Open **Build settings… → Baked surfaces…**. **Build details…** also has this button after a build.
+3. Open **Build → Inspect compiled map → Baked surfaces…**. **Build details…** also has this button after a build.
 4. To include baked props, select **Compiled static props** and choose **Draw LOD**. Click **Prepare**, then **Show**. Use **Cancel preparation** to stop a pending read.
 5. Choose **Channel**. In Legacy display, set **Exposure (EV)**. Select a
    **Style**, set **Gain**, then click **Apply lighting**.

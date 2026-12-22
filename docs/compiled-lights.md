@@ -5,7 +5,7 @@
 Read native light records and their captured authored sources from the last successful build.
 
 1. Compile with **Direct LDR** or **Direct LDR + HDR**.
-2. Open **Build details… → Inspect compiled lights…**.
+2. Open **Build details… → Compiled lights…**.
 3. Choose **Channel**.
 4. Read **Record**, **Kind**, **Style**, **Origin**, **Intensity**, **Flags** and **Source**.
 5. Select a row for **Source association**, including an emitting face's original material, and other stored fields.
@@ -33,7 +33,7 @@ Undo history and property drafts. Finish geometry drafts and viewport work first
 Selection does not expand groups, reveal hidden objects or open child files.
 Missing source metadata blocks selection; native framing keeps its separate rules.
 
-For a selected root face, **Inspect baked lightmaps… → Inspect selected authored face**
+For a selected root face, **Baked lightmaps… → Inspect selected authored face**
 finds its compiled matches. MCP can also find an instance face's matches using
 the exact captured occurrence; see [MCP](mcp.md).
 

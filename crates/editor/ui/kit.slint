@@ -187,6 +187,35 @@ export component FieldRow inherits HorizontalLayout {
     @children
 }
 
+export component OptionRow inherits VerticalLayout {
+    in property <string> label;
+    in property <length> label-width: 176px;
+    in property <string> help;
+    in property <string> note;
+    in property <color> note-color: Theme.text-faint;
+    in-out property <bool> show-help;
+    spacing: 2px;
+    HorizontalLayout {
+        spacing: Theme.space;
+        min-height: Theme.control-height;
+        if root.label != "": Text {
+            width: root.label-width;
+            text: root.label;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        @children
+        if root.help != "": VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            IconButton { icon: Icon.info; tooltip: root.show-help ? "Hide help" : "Show help"; checked: root.show-help; clicked => { root.show-help = !root.show-help; } }
+        }
+    }
+    if root.show-help && root.help != "": Text { text: root.help; wrap: word-wrap; color: Theme.text-muted; }
+    if root.note != "": Text { text: root.note; wrap: word-wrap; color: root.note-color; }
+}
+
 export component Badge inherits Rectangle {
     in property <string> text;
     in property <color> text-color: Theme.text-muted;

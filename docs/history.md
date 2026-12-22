@@ -1,6 +1,6 @@
 [← Manual](README.md)
 
-# Transaction history
+# History
 
 Inspect user, agent and system edits. Return to an earlier state through Undo/Redo.
 

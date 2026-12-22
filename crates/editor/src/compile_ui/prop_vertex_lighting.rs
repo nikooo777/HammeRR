@@ -11,23 +11,23 @@ pub(super) fn refresh(window: &CompileWindow, session: &Session) {
     window.set_prop_vertex_lighting_enabled(
         settings["editable"] == true && lighting["available"] == true,
     );
-    let mut description = "Bake direct light and up to four diffuse bounces on opaque and cutout props. The editor shows the baked base. The game adds supported light styles.".to_owned();
-    if let Some(reason) = lighting["unavailable_reason"].as_str() {
-        description.push(' ');
-        description.push_str(reason);
-    }
-    window.set_prop_vertex_lighting_description(description.into());
+    window.set_prop_vertex_lighting_unavailable(
+        lighting["unavailable_reason"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    );
     let reflection = &settings["static_prop_reflection"];
     window.set_reflect_static_props(settings["reflect_static_props"] == true);
     window.set_reflect_static_props_enabled(
         settings["editable"] == true && reflection["available"] == true,
     );
-    let mut description = reflection["description"].as_str().unwrap_or("").to_owned();
-    if let Some(reason) = reflection["unavailable_reason"].as_str() {
-        description.push(' ');
-        description.push_str(reason);
-    }
-    window.set_reflect_static_props_description(description.into());
+    window.set_reflect_static_props_unavailable(
+        reflection["unavailable_reason"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    );
 }
 
 pub(super) fn bind(

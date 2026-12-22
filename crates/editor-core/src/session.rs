@@ -17,7 +17,7 @@ use render::{Camera, MaterialLibrary, Projection, SceneMesh, ViewOptions};
 use source_formats::fgd::{self, Catalog, ClassKind};
 use source_formats::gamefs::GameFs;
 use source_formats::keyvalues::WriteOptions;
-use source_formats::vmf::Vmf;
+use source_formats::vmf::{Vmf, parse_vec3};
 
 use crate::game;
 use crate::inspector;
@@ -594,6 +594,25 @@ fn serialize_instance_child(vmf: &Vmf) -> Result<String, String> {
         return Err("Child serialization changed typed IDs, metadata or source fields".into());
     }
     Ok(text)
+}
+
+const SPAWN_EYE_HEIGHT: f64 = 64.0;
+const SPAWN_MODEL_CLEARANCE: f64 = 48.0;
+
+fn spawn_camera(document: &Document) -> Option<Camera> {
+    let spawn = document.vmf().entities.iter().find(|entity| {
+        entity
+            .classname()
+            .is_some_and(|class| class.to_ascii_lowercase().starts_with("info_player_"))
+    })?;
+    let origin = parse_vec3(spawn.properties.get("origin")?)?;
+    let yaw = query::point_entity_angles(spawn)?.y.to_radians();
+    let forward = DVec3::new(yaw.cos(), yaw.sin(), 0.0);
+    let eye = origin + DVec3::Z * SPAWN_EYE_HEIGHT + forward * SPAWN_MODEL_CLEARANCE;
+    let ahead = eye + forward;
+    let camera = Camera::looking_at(eye.as_vec3(), ahead.as_vec3());
+    camera.validate(1.0).ok()?;
+    Some(camera)
 }
 
 fn serialize_map(vmf: &Vmf) -> Result<String, String> {
@@ -1721,10 +1740,12 @@ impl Session {
         let camera = match camera {
             Some(camera) => camera,
             None => Camera::from_vmf(document.vmf())?.unwrap_or_else(|| {
-                let bounds =
-                    self.object_bounds_in(document, &document.objects().collect::<Vec<_>>());
-                bounds.map_or(self.camera, |(lo, hi)| {
-                    Camera::overview(lo.as_vec3(), hi.as_vec3())
+                spawn_camera(document).unwrap_or_else(|| {
+                    let bounds =
+                        self.object_bounds_in(document, &document.objects().collect::<Vec<_>>());
+                    bounds.map_or(self.camera, |(lo, hi)| {
+                        Camera::overview(lo.as_vec3(), hi.as_vec3())
+                    })
                 })
             }),
         };

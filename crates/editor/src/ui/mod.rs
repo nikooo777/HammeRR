@@ -732,7 +732,10 @@ fn selection_presentation_text(session: &Session) -> String {
     if categories.len() > 1 {
         lines.push(categories.join(" · "));
     }
-    if let Some(size) = presentation.dimensions {
+    let sized = single_selected_entity(session)
+        .and_then(|id| session.document().entity(id))
+        .is_none_or(|entity| !entity.solids.is_empty() || entity.properties.get("model").is_some());
+    if sized && let Some(size) = presentation.dimensions {
         let [x, y, z] = size.map(|value| (value * 1000.0).round() / 1000.0);
         lines.push(format!("Size · X {x} · Y {y} · Z {z}"));
     }
@@ -807,6 +810,36 @@ fn refresh_entity_helper(app: &AppWindow, session: &Session) {
     );
 }
 
+fn show_build_window(
+    app: &AppWindow,
+    ui: &SharedUi,
+    show: impl FnOnce(&compile_ui::Controller, &SharedSession) -> Result<(), slint::PlatformError>,
+) {
+    let mut ui = ui.borrow_mut();
+    if ui.compile_status.is_none() {
+        match compile_ui::Controller::new_with_access(&ui.session, ui.document_access()) {
+            Ok(controller) => {
+                let app = app.as_weak();
+                controller.bind_compile(move || {
+                    if let Some(app) = app.upgrade() {
+                        app.invoke_compile_map();
+                    }
+                });
+                ui.compile_status = Some(controller);
+            }
+            Err(error) => {
+                app.set_message(error.to_string().into());
+                return;
+            }
+        }
+    }
+    let controller = ui.compile_status.as_ref().unwrap();
+    controller.set_aspect(app.get_viewport_width() / app.get_viewport_height().max(1.0));
+    if let Err(error) = show(controller, &ui.session) {
+        app.set_message(error.to_string().into());
+    }
+}
+
 fn refresh_panel(app: &AppWindow, session: &mut Session) {
     refresh_clip(app, session);
     refresh_view_controls(app, session);
@@ -877,6 +910,22 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
     app.set_selection_detail(detail.into());
     app.set_inspector_target(target.into());
     app.set_entity_selected(properties.is_some());
+    let selected_entity = single_selected_entity(session).and_then(|id| doc.entity(id));
+    app.set_selection_kind(
+        selected_entity
+            .map_or("brush", |entity| {
+                entities::object_icon(
+                    entity.classname().unwrap_or_default(),
+                    !entity.solids.is_empty(),
+                )
+            })
+            .into(),
+    );
+    app.set_entity_connection_count(
+        selected_entity
+            .and_then(|entity| entity.connections.as_ref())
+            .map_or(0, |connections| connections.len() as i32),
+    );
     app.set_can_edit_instance_reference(session.editable_instance_reference().is_ok());
     refresh_entity_helper(app, session);
     app.set_can_cubemap_faces(session.selected_cubemap_helper().is_some());
@@ -1429,23 +1478,16 @@ fn create_document_window(
             app.unwrap().set_message(error.to_string().into());
         }
     });
-    root_callback!(app, ui, on_build_status, |app| {
-        let app = app.unwrap();
-        let mut ui = ui.borrow_mut();
-        if ui.compile_status.is_none() {
-            match compile_ui::Controller::new_with_access(&ui.session, ui.document_access()) {
-                Ok(controller) => ui.compile_status = Some(controller),
-                Err(error) => {
-                    app.set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let controller = ui.compile_status.as_ref().unwrap();
-        controller.set_aspect(app.get_viewport_width() / app.get_viewport_height().max(1.0));
-        if let Err(error) = controller.show(&lock(&ui.session)) {
-            app.set_message(error.to_string().into());
-        }
+    root_callback!(app, ui, on_build_status, |app; results| {
+        show_build_window(&app.unwrap(), &ui, |controller, session| {
+            controller.show(&lock(session), results)
+        });
+    });
+    root_callback!(app, ui, on_inspect_build, |app; view| {
+        show_build_window(&app.unwrap(), &ui, |controller, _| {
+            controller.inspect(&view);
+            Ok(())
+        });
     });
     root_callback!(app, ui, on_cancel_build, |app| {
         let access = file_access(&ui);
@@ -1536,6 +1578,21 @@ fn create_document_window(
     });
     root_callback!(app, ui, on_bulk_connections, |app| {
         show_connection_batch_window(&app.unwrap(), &ui)
+    });
+    root_callback!(app, ui, on_duplicate_selection, |app| {
+        let app = app.unwrap();
+        let shared = session_of(&ui);
+        let Some(mut session) = inspector_session(&app, &shared) else {
+            return;
+        };
+        let aspect = app.get_viewport_width() / app.get_viewport_height().max(1.0);
+        if let Err(error) = session.execute_editor_command(
+            Actor::User,
+            editor_core::shortcuts::Command::DuplicateSelection,
+            aspect,
+        ) {
+            app.set_message(error.into());
+        }
     });
     root_callback!(app, ui, on_delete_selection, |app| {
         let shared = session_of(&ui);
@@ -1732,6 +1789,9 @@ fn create_document_window(
             .set_aspect((app.get_viewport_width() / app.get_viewport_height().max(1.0)).max(0.01));
         window.set_message("".into());
         checks_ui::refresh(&window, &lock(&session_of(&ui)));
+        if window.get_report_token().is_empty() {
+            window.invoke_run_checks();
+        }
         if let Err(error) = window.show() {
             app.set_message(error.to_string().into());
         }
@@ -4432,8 +4492,9 @@ fn create_document_window(
     ))
 }
 
-pub(crate) use entities::property_row;
+pub(crate) use entities::{object_icon, property_row};
 pub(crate) use materials::{
     bind_material_reload_with_access, bind_material_search_input, common_face_number,
-    preview_image, refresh_material_catalog, refresh_material_window, review_material_choice,
+    load_more_materials, preview_image, refresh_material_catalog, refresh_material_window,
+    review_material_choice,
 };

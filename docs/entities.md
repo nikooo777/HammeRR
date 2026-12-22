@@ -188,7 +188,7 @@ Saved **Hide** entities and unapplied drafts are excluded; temporary editor excl
 
 ## Select by class
 
-1. Open **Object report…**.
+1. Open **Find objects…**.
 2. Enter a class in **Entity class contains…**, for example `light`.
 3. Enable **Exact class** to exclude classes such as `light_environment`.
 4. Inspect the rows, then use **Select all matches**.

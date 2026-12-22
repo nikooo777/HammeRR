@@ -20,6 +20,7 @@ fn shortcut_command(id: &str) -> Option<Command> {
         "undo" => Command::Undo,
         "redo" => Command::Redo,
         "frame-selection" => Command::FrameSelection,
+        "duplicate" => Command::DuplicateSelection,
         "delete" => Command::DeleteSelection,
         "perspective" => Command::Perspective,
         "top" => Command::Top,
@@ -68,7 +69,12 @@ fn command_rows(app: &AppWindow, session: &Session, query: &str) -> Vec<PaletteR
                         keys: command_keys(&bindings, &command.id).into(),
                         id: command.id,
                         title: command.title,
-                        detail: command.group,
+                        detail: if command.enabled || command.needs.is_empty() {
+                            command.group
+                        } else {
+                            command.needs
+                        },
+                        kind: Default::default(),
                         enabled: command.enabled,
                     };
                     (leading, row)
@@ -93,6 +99,8 @@ fn object_rows(session: &Session, query: &str) -> Vec<PaletteRow> {
             .into_iter()
             .take(OBJECT_ROWS)
             .map(|object| {
+                let icon =
+                    super::entities::object_icon(&object.classname, object.kind != "point_entity");
                 let class = if object.classname.is_empty() {
                     "Brush".to_owned()
                 } else {
@@ -105,6 +113,7 @@ fn object_rows(session: &Session, query: &str) -> Vec<PaletteRow> {
                 };
                 PaletteRow {
                     object: true,
+                    kind: icon.into(),
                     id: object.id.into(),
                     title: title.into(),
                     detail: object.kind.into(),
@@ -115,6 +124,7 @@ fn object_rows(session: &Session, query: &str) -> Vec<PaletteRow> {
             .collect(),
         Err(error) => vec![PaletteRow {
             object: true,
+            kind: Default::default(),
             id: Default::default(),
             title: error.into(),
             detail: Default::default(),

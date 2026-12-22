@@ -14,10 +14,9 @@ The compiler remains experimental. Check diagnostics before using a build.
 5. Choose **Build → Build settings…**.
 6. Choose **Build lighting → Direct LDR** or **Direct LDR + HDR**.
 7. On Linux, choose **Physics bodies → CS:S engine physics** for physical collision. On Windows, use **No physics bodies** and leave **Generate reflections** off.
-8. Click **Close**, then **Compile**.
-9. Open **Build details…** in the bar below the toolbar.
-10. Read **Diagnostics** and repair errors.
-11. Click **Play built map**.
+8. Click **Compile**. The window switches to **Results**.
+9. Read **DIAGNOSTICS** and repair errors.
+10. Click **Play built map**.
 
 ![A courtyard compiled by HammeRR and displayed in CS:S](images/showcase-native-pool.png)
 
@@ -32,9 +31,11 @@ that file, cleanup reports the change and leaves the replacement in place.
 | Control | Location | Action |
 | --- | --- | --- |
 | **Build settings…** | **Build** menu | Configure the next build, including before the first build. |
+| **Build results…** | **Build** menu | Read progress, captured settings and diagnostics. |
+| **Inspect compiled map** | **Build** menu | Open baked lightmaps, surfaces, prop vertices, lights, visibility or details. |
 | **Compile** | Toolbar | Build without launching the game. |
 | **Run map** | Toolbar | Build and play. |
-| **Build details…** | Build status bar | Read progress, captured settings and diagnostics. |
+| **Build details…** | Build status bar | Open the same **Results** view. |
 | **Play built map** | Build status bar | Launch the last successful compatible output. |
 | **Cancel build** | Build status bar | Cancel the owned job and wait for cleanup. |
 | **Stop map** | Toolbar, while the game runs | Stop the owned game process. |
@@ -73,6 +74,9 @@ the heading to see each object and its **Frame recorded position** action.
 
 ## Build settings
 
+Options are grouped by topic. Click the help button beside an option to read
+what it does. A greyed-out option says what it needs.
+
 | Setting | Use |
 | --- | --- |
 | **Fullbright** | Geometry checks without baked lighting. |
@@ -92,7 +96,7 @@ the heading to see each object and its **Frame recorded position** action.
 | **Generate radar overview** | Draw a top-down cutaway and pack the CS:S overview into the BSP. |
 | **Pack sky assets**, **Pack liquid assets**, **Pack static prop assets** | Pack supported material and model dependencies. |
 
-**Lighting work limit (millions)** bounds lighting preparation, ray searches and shading. Click **Apply work limit** after editing it.
+**Lighting work limit (millions)**, under **ADVANCED**, bounds lighting preparation, ray searches and shading. Click **Apply work limit** after editing it.
 Exceeding the allowance fails explicitly. Increase it only when the intended map and settings justify more work.
 Use [build recipes](build-recipes.md) to retain settings.
 
@@ -483,9 +487,9 @@ Use **Previous**, **Next** and **Go** to inspect points. **Unload path** removes
 
 Open **Build details…** after a lit build:
 
-- [**Inspect baked lightmaps…**](baked-lightmaps.md) shows face samples and source contributors.
-- [**Inspect baked prop vertices…**](baked-prop-vertices.md) shows prop vertex colors.
-- [**Inspect compiled lights…**](compiled-lights.md) shows emitted light records.
+- [**Baked lightmaps…**](baked-lightmaps.md) shows face samples and source contributors.
+- [**Baked prop vertices…**](baked-prop-vertices.md) shows prop vertex colors.
+- [**Compiled lights…**](compiled-lights.md) shows emitted light records.
 - [**Compiled details…**](compiled-details.md) shows final detail placements.
 
 Changed source or settings can make inspection stale. Build again before treating it as current.

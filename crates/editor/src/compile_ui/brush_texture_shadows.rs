@@ -10,29 +10,23 @@ pub(super) fn refresh(window: &CompileWindow, session: &Session) {
     window.set_brush_texture_shadows_enabled(
         settings["editable"] == true && shadowing["available"] == true,
     );
-    let mut description = shadowing["description"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    if let Some(reason) = shadowing["unavailable_reason"].as_str() {
-        description.push(' ');
-        description.push_str(reason);
-    }
-    window.set_brush_texture_shadows_description(description.into());
+    window.set_brush_texture_shadows_unavailable(
+        shadowing["unavailable_reason"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    );
     let colored = &settings["colored_texture_shadowing"];
     window.set_colored_texture_shadows(settings["colored_texture_shadows"] == true);
     window.set_colored_texture_shadows_enabled(
         settings["editable"] == true && colored["available"] == true,
     );
-    let mut description = colored["description"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    if let Some(reason) = colored["unavailable_reason"].as_str() {
-        description.push(' ');
-        description.push_str(reason);
-    }
-    window.set_colored_texture_shadows_description(description.into());
+    window.set_colored_texture_shadows_unavailable(
+        colored["unavailable_reason"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    );
 }
 
 pub(super) fn bind(

@@ -6,12 +6,13 @@ Find objects, check map data and retain recovery copies.
 
 ## Find objects
 
-1. Open **Object report…**.
+1. Open **Find objects…**.
 2. Search IDs, names, classes or materials.
-3. Filter by object type, visibility or bounds.
-4. Select or frame the matching results.
+3. Filter by object type or visibility. Click **Filters** for classes, names,
+   materials and map bounds.
+4. Click a result to select it. Click its frame button to move the camera there too.
 
-**Hide selected**, **Isolate selected**, **Show selected**, **Show all** and **Restore visibility** control saved map visibility.
+Under **SAVED VISIBILITY**, **Hide selected**, **Isolate selected**, **Show selected**, **Show all** and **Restore visibility** control saved map visibility.
 Use **Map statistics…** for object and geometry counts.
 
 Use **Compare external map…** to [compare authored objects with a chosen VMF](map-comparison.md), then select or frame the complete matching current set.
@@ -19,10 +20,10 @@ Use **Compare external map…** to [compare authored objects with a chosen VMF](
 ## Check the map
 
 1. Open **Check map…**.
-2. Click **Run checks**.
+2. Read the results. The first opening runs the checks for you.
 3. Select a result.
 4. Use **Select issue** or **Focus issue**.
-5. Repair the source, then run checks again.
+5. Repair the source, then click **Run checks** again.
 
 Use **Review repair… → Apply repair** for supported reviewed repairs, such as duplicate IDs.
 

@@ -18,8 +18,12 @@ Apply materials and control their placement on brush faces.
 **Cancel** preserves the previous choice. Object mode applies the material to complete brushes.
 The browser includes **Used in this map**, **Recently applied** and **Favorites**.
 
-Use **Winning VMT source** to filter by the directory or VPK that supplies each
-material. **Exclude maps/ materials** hides all `maps/` paths, including authored
+The browser opens on **Used in this map** when the map has materials. Typing a
+search looks through every material. Scroll to load more results.
+Double-click a thumbnail to use it at once.
+
+Click **Filters** for more options. Use **Found in** to filter by the directory
+or VPK that supplies each material. **Hide maps/ materials** hides all `maps/` paths, including authored
 ones. A lower-priority source does not reveal a shadowed copy.
 Source labels describe the current VMT lookup. Cached preview pixels do not
 carry physical-source provenance; use **Reload material assets** after changes.
@@ -27,10 +31,10 @@ carry physical-source provenance; use **Reload material assets** after changes.
 ## Explore material names and shaders
 
 1. Open **Browse materials…** and enter the material-name query. Results update after you stop typing. Press <kbd>Enter</kbd> to search immediately.
-2. Choose **Name match → Substring**, **Prefix** or **Regex**. Prefix starts at the beginning of the material path. Regex supports expressions such as `^nature/blend.*(grass|dirt)`.
+2. Click **Filters**. Choose **Name match → Substring**, **Prefix** or **Regex**. Prefix starts at the beginning of the material path. Regex supports expressions such as `^nature/blend.*(grass|dirt)`.
 3. Optionally enter an exact **Shader**, such as `WorldVertexTransition` or `Water`. Leave it blank for all shaders.
-4. Combine these choices with **Winning VMT source**, **Exclude maps/ materials**,
-   **Hide FGD-excluded directories**, folders, categories, used materials or favorites.
+4. Combine these choices with **Found in**, **Hide maps/ materials**,
+   **Hide FGD-excluded folders**, folders, categories, used materials or favorites.
 5. Read **Shader scan** while the browser classifies declarations in bounded batches. The scan continues while the browser is visible; counts and pages show confirmed matches so far.
 6. Check unavailable-material errors before relying on the complete results. Repair sources and choose **Reload material assets** to retry them.
 
@@ -96,7 +100,7 @@ Other proxies, no-wrap animation and layered materials remain unavailable.
 
 1. Load an FGD through **Entity… → Load FGD…**.
 2. Open **Browse materials…**.
-3. Check **Hide FGD-excluded directories** to apply the loaded
+3. Check **Hide FGD-excluded folders** to apply the loaded
    `@MaterialExclusion` rules. The option starts off.
 4. Read the rule-prefix and excluded-candidate counts beside the controls.
 5. Turn the option off to include those directories again. Other name, source,

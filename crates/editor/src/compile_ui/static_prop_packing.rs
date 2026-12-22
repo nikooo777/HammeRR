@@ -5,14 +5,7 @@ use super::{Actor, CompileWindow, DocumentAccess, Session, lock};
 use crate::session::compilation::BuildSettingsUpdate;
 
 pub(super) fn refresh(window: &CompileWindow, session: &Session) {
-    let settings = session.compile_settings();
     window.set_pack_static_prop_assets(session.compile_options().pack_static_prop_assets);
-    window.set_static_prop_packing_description(
-        settings["static_prop_packing_description"]
-            .as_str()
-            .unwrap_or_default()
-            .into(),
-    );
 }
 
 fn change(window: &CompileWindow, session: &mut Session, enabled: bool) {

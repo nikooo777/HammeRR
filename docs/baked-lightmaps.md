@@ -5,7 +5,7 @@
 Inspect face-lighting samples from the last successful build.
 
 1. Compile with **Direct LDR** or **Direct LDR + HDR**.
-2. Open **Build details… → Inspect baked lightmaps…**.
+2. Open **Build details… → Baked lightmaps…**.
 3. Choose **Channel** and **Compiled face**.
 4. Click **Inspect face**.
 5. Choose **Style index** and **Map index**.

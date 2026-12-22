@@ -169,7 +169,7 @@ at the last corner. Additional I/O on the train or corners is unavailable.
 ## Use compiled light for particle tint
 
 1. Build with **Direct LDR** or **Direct LDR + HDR**.
-2. Open **Build settings… → Baked surfaces…**. Enable
+2. Open **Build → Inspect compiled map → Baked surfaces…**. Enable
    **Compiled particle lighting**. Select **Particles only** to keep the
    authored surfaces visible. Select **Fixed gains** or **Map-start styles**.
    Click **Prepare**, then **Show**.

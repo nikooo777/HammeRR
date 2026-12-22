@@ -34,7 +34,7 @@ export component HollowWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
             padding: Theme.space-xl; spacing: 16px;
-            Text { text: "Turn solids into walls"; font-size: Theme.font-display; font-weight: 600; }
+            Text { text: "Hollow brushes"; font-size: Theme.font-display; font-weight: 600; }
             Text { text: root.selection-label; color: Theme.text-muted; wrap: word-wrap; }
             HorizontalLayout {
                 spacing: 16px;

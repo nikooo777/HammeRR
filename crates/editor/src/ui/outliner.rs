@@ -9,6 +9,10 @@ use crate::{AppWindow, OutlinerRow};
 const GROUP_ROWS: usize = 500;
 const WORLD: &str = "world";
 
+fn member_icon(member: &ObjectReport) -> &'static str {
+    super::entities::object_icon(&member.classname, member.kind != "point_entity")
+}
+
 fn group_row(
     key: &str,
     label: &str,
@@ -27,9 +31,10 @@ fn group_row(
             .iter()
             .any(|member| selected.contains(&member.object)),
         object: false,
-        brush: members
-            .iter()
-            .all(|member| member.kind == "solid" || member.kind == "brush_entity"),
+        kind: members
+            .first()
+            .map_or("point", |member| member_icon(member))
+            .into(),
     }
 }
 
@@ -51,7 +56,7 @@ fn object_row(member: &ObjectReport, selected: &BTreeSet<map_core::ObjectId>) ->
         expanded: false,
         selected: selected.contains(&member.object),
         object: true,
-        brush: member.kind != "point_entity",
+        kind: member_icon(member).into(),
     }
 }
 
@@ -65,7 +70,7 @@ fn note_row(label: String) -> OutlinerRow {
         expanded: false,
         selected: false,
         object: false,
-        brush: false,
+        kind: Default::default(),
     }
 }
 

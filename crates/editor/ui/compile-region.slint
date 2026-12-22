@@ -49,7 +49,7 @@ export component CompileRegionWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
             padding: Theme.space-xl; spacing: 10px;
-            Text { text: "Compile part of the map"; font-size: Theme.font-display; font-weight: 600; }
+            Text { text: "Compile region"; font-size: Theme.font-display; font-weight: 600; }
             Text { text: root.committed; color: Theme.text-muted; wrap: word-wrap; }
             if root.selected-boxes.length > 0 && !root.removing: HorizontalLayout {
                 spacing: Theme.space;

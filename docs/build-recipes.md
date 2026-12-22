@@ -7,8 +7,8 @@ Save build settings for later use.
 1. Open **Build settings…**.
 2. Choose a **Build recipe**.
 3. Click **Apply recipe**.
-4. Review the settings, then click **Close**.
-5. Click **Compile** or **Run map**.
+4. Review the settings, then click **Compile**. You can also close the window
+   and use **Run map**.
 
 **Fast preview** favors quick checks. **Final lighting** selects a lit build.
 Both leave generated reflections disabled.
@@ -20,7 +20,7 @@ physics.
 ## Choose postprocess order
 
 1. Open **Build settings…**.
-2. Set **Postprocess order** to **Lighting then physics** or **Physics then lighting**.
+2. Open **ADVANCED**. Set **Postprocess order** to **Lighting then physics** or **Physics then lighting**.
 3. Read the effective plan and any skipped-stage reasons below it.
 4. Click **Close**, then **Compile** or **Run map**.
 
@@ -32,7 +32,7 @@ order afterward. The selected build settings decide which stages run.
 ## Save a custom recipe
 
 1. Set the desired build values, including **Postprocess order**.
-2. Enter **Recipe name**.
+2. Open **SAVE AND EDIT RECIPES** and enter **Recipe name**.
 3. Click **Save current as new**.
 
 Use **Replace with current** to update the selected custom recipe.

@@ -45,25 +45,29 @@ pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
         .into()
     });
     window.set_summary(
-        format!(
-            "{} staged {} · Apply saves them together; Cancel discards them.",
-            preview.pending,
-            if preview.pending == 1 {
-                "change"
-            } else {
-                "changes"
-            }
-        )
+        if preview.pending == 0 {
+            String::new()
+        } else {
+            crate::count::count(preview.pending, "staged change", "staged changes")
+        }
         .into(),
     );
     window.set_can_apply(preview.pending > 0);
-    window.set_message(
-        "Use default writes the FGD value. Remove override deletes the stored key.".into(),
-    );
+    window.set_message("".into());
     let filter = window.get_filter().to_lowercase();
-    let rows = preview
-        .properties
+    let stored_only = window.get_stored_only();
+    let world = preview.target == PropertyTarget::World;
+    let mut properties = preview.properties;
+    if world {
+        properties.sort_by_key(|property| {
+            let key = &property.field.key;
+            (world_group(key), !key.eq_ignore_ascii_case("skyname"))
+        });
+    }
+    let mut group = "";
+    let rows = properties
         .into_iter()
+        .filter(|property| !stored_only || property.stored_count > 0)
         .filter(|property| {
             format!("{} {}", property.field.label, property.field.key)
                 .to_lowercase()
@@ -86,24 +90,23 @@ pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
                 .into_iter()
                 .collect::<Vec<_>>()
                 .join(" / ");
-            let status = format!(
-                "{} · {} of {} stored{} · {}",
-                property.field.key,
-                property.stored_count,
-                preview.count,
-                if defaults.is_empty() {
-                    String::new()
-                } else {
-                    format!(" · Default: {defaults}")
-                },
-                if property.mixed {
-                    format!("Mixed: {values}")
-                } else if property.stored_count == 0 {
-                    "No stored override".into()
-                } else {
-                    "Same value".into()
-                }
-            );
+            let mut status = property.field.key.clone();
+            if !defaults.is_empty() {
+                status += &format!(" · Default: {defaults}");
+            }
+            if preview.count > 1 {
+                status += &format!(" · Set on {} of {}", property.stored_count, preview.count);
+            }
+            if property.mixed {
+                status += &format!(" · Values: {values}");
+            }
+            let heading = if world {
+                world_group(&property.field.key).1
+            } else {
+                ""
+            };
+            let starts_group = heading != group;
+            group = heading;
             for flag in &mut property.field.flags {
                 if property.mixed_flags.contains(&flag.value) {
                     flag.label.push_str(" (mixed)");
@@ -111,13 +114,39 @@ pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
             }
             ManagedFieldRow {
                 field: crate::ui::property_row(property.field),
+                group: if starts_group { heading } else { "" }.into(),
                 status: status.into(),
+                reset_label: if defaults.is_empty() {
+                    "Use default".into()
+                } else {
+                    format!("Use default · {defaults}").into()
+                },
+                mixed: property.mixed,
                 can_reset: property.can_reset,
                 can_remove: property.stored_count > 0,
             }
         })
         .collect::<Vec<_>>();
     window.set_fields(ModelRc::new(VecModel::from(rows)));
+}
+
+fn world_group(key: &str) -> (u8, &'static str) {
+    let key = key.to_ascii_lowercase();
+    if [
+        compiler::WATER_CURRENT_VELOCITY_KEY,
+        compiler::WATER_DAMPING_KEY,
+    ]
+    .iter()
+    .any(|water| key.eq_ignore_ascii_case(water))
+    {
+        (3, "LIQUIDS")
+    } else if key.contains("detail") {
+        (1, "DETAIL SPRITES")
+    } else if key.starts_with("_hammerr_") {
+        (2, "MATERIAL EMISSION")
+    } else {
+        (0, "MAP")
+    }
 }
 
 fn stage(window: &PropertiesWindow, session: &mut Session, change: PropertyChange) {
@@ -574,8 +603,8 @@ fn bind_material(
                     *target.borrow_mut() = Some((token, key.into()));
                     window.set_material(property.field.value.into());
                     window.set_filter("".into());
-                    window.set_group("all".into());
-                    window.set_offset(0);
+                    window.set_group("used".into());
+                    window.set_loaded(0);
                     crate::ui::refresh_material_catalog(&window, session);
                     crate::ui::refresh_material_window(&window, session);
                     window.show().map_err(|error| error.to_string())
@@ -591,6 +620,14 @@ fn bind_material(
         move || {
             with_material(&window, &access, |window, session| {
                 crate::ui::refresh_material_catalog(window, session)
+            });
+        }
+    });
+    window.on_load_more({
+        let (window, access) = (window.as_weak(), access.downgrade());
+        move || {
+            with_material(&window, &access, |window, session| {
+                crate::ui::load_more_materials(window, session)
             });
         }
     });
@@ -740,49 +777,39 @@ pub fn refresh_report(window: &ReportWindow, session: &Session) {
     match filter(window).and_then(|filter| session.object_report(&filter)) {
         Ok(rows) => {
             window.set_message("".into());
-            let offset = window.get_page().max(0) as usize * 100;
             window.set_generation(session.document_generation().to_string().into());
             window.set_revision(session.document().revision().to_string().into());
-            window.set_summary(
-                format!(
-                    "{} · page {}",
-                    crate::count::count(rows.len(), "match", "matches"),
-                    window.get_page() + 1
-                )
-                .into(),
-            );
-            window.set_has_next(offset + 100 < rows.len());
+            window.set_summary(crate::count::count(rows.len(), "match", "matches").into());
             window.set_rows(ModelRc::new(VecModel::from(
                 rows.into_iter()
-                    .skip(offset)
-                    .take(100)
                     .map(|row| ObjectReportRow {
                         id: row.id.clone().into(),
-                        label: format!(
-                            "{}{}",
-                            if row.targetname.is_empty() {
-                                if row.classname.is_empty() {
-                                    "World brush".into()
-                                } else {
-                                    crate::inspector::title(&row.classname)
-                                }
-                            } else {
-                                row.targetname.clone()
-                            },
-                            if row.hidden { " · Hidden" } else { "" }
-                        )
-                        .into(),
-                        detail: format!(
-                            "{} · {} · {}{}",
-                            row.id,
-                            row.classname,
+                        label: if !row.targetname.is_empty() {
+                            row.targetname.clone().into()
+                        } else if row.classname.is_empty() {
+                            "World brush".into()
+                        } else {
+                            crate::inspector::title(&row.classname).into()
+                        },
+                        kind: crate::ui::object_icon(&row.classname, row.kind != "point_entity")
+                            .into(),
+                        hidden: row.hidden,
+                        detail: [
+                            row.classname.clone(),
+                            row.id.clone(),
                             row.materials.join(", "),
-                            if row.hidden_brushes > 0 {
-                                format!(" · {} hidden brushes", row.hidden_brushes)
-                            } else {
-                                String::new()
-                            }
-                        )
+                        ]
+                        .into_iter()
+                        .chain((row.hidden_brushes > 0).then(|| {
+                            crate::count::count(
+                                row.hidden_brushes,
+                                "hidden brush",
+                                "hidden brushes",
+                            )
+                        }))
+                        .filter(|part| !part.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" · ")
                         .into(),
                     })
                     .collect::<Vec<_>>(),
@@ -791,7 +818,6 @@ pub fn refresh_report(window: &ReportWindow, session: &Session) {
         Err(error) => {
             window.set_rows(ModelRc::default());
             window.set_summary("Invalid region or filter".into());
-            window.set_has_next(false);
             window.set_message(error.into());
         }
     }

@@ -335,17 +335,14 @@ fn field(
         }
     }
     if detail_tint {
-        result.description = "Three integer linear RGB channels from 0 to 255 attenuate compiled detail lighting. White keeps its original intensity; 128 approximately halves a linear channel. Compiler Fullbright starts from tinted white. Dynamic lights and the client's mat_fullbright override keep their engine behavior.".into();
+        result.description = "Tints the baked light on this detail prop. White keeps the full light; 128 is about half. Enter red, green and blue from 0 to 255.".into();
     }
     if generated_detail_tint {
-        result.description = "Three integer linear RGB channels from 0 to 255 attenuate baked lighting on all generated detail models, cards and shapes. White preserves their lighting; 128 approximately halves a linear channel. Explicit detail entities keep their own tint. Compiler Fullbright starts from tinted white; dynamic lights and the client's mat_fullbright override keep their engine behavior. This map-wide control does not edit dictionary entries.".into();
+        result.description = "Tints the baked light on all generated grass and detail models. White keeps the full light; 128 is about half. Placed detail entities keep their own tint.".into();
     }
     if material_emission {
         result.label = "Emission file".into();
-        result.description = format!(
-            "Mounted relative path, up to {} ASCII bytes. Blank turns emission off; disable Native direct emission and Exact emission visibility before clearing the file, or change them in one draft. Compile to bake uniform or texture-driven light from declared world/detail and eligible stationary brush materials. Fullbright does not bake emission.",
-            compiler::MAX_MATERIAL_EMISSION_FILE_PATH_BYTES
-        );
+        result.description = "File that lists the materials that emit light, for example scripts/room.rad. Leave it blank to turn emission off. Turn off Native direct emission and Exact emission visibility before you clear it.".into();
         result.advanced = false;
         if let Err(error) = compiler::validate_material_emission_file(&result.value) {
             result
@@ -358,7 +355,7 @@ fn field(
     }
     if native_emission {
         result.label = "Native direct emission".into();
-        result.description = "Light runtime models from emitting surfaces. Uses native point approximations with limited light slots and ambient folding. Requires a nonblank Emission file. Fullbright keeps the setting without emitting lights.".into();
+        result.description = "Emitting surfaces also light players and other moving models. This is approximate and uses the limited light slots of the game. Needs an Emission file.".into();
         result.advanced = false;
         if let Err(error) = compiler::validate_material_emission_native_direct(&result.value) {
             result.description.push_str(&format!(
@@ -371,7 +368,7 @@ fn field(
     }
     if exact_emission {
         result.label = "Exact emission visibility".into();
-        result.description = "Exact shadows from uniquely owned world/detail or stationary Shadows Yes func_brush emitting faces. Certified ordinary native outward fans with simple convex projection may be planar or nonplanar. Facing and support use each native triangle's actual plane. Nonplanar textures require exact coverage per original native fan triangle before colour groups merge, including black, with no floating coverage allowance. Each emitting BSP face excludes its own emission; receiver grids stay unchanged. Colour selection retains nearest mip0 RGB and binary64 UV semantics. Owning hulls retain real self-occlusion. Casters use certified closed convex original opaque, binary-cutout or admitted scalar/RGB fractional brushes and actual two-sided native terrain or admitted static-prop triangles. Masks reuse retained prepared byte coverage, nearest mip0, transforms and clamp/repeat. Brush and terrain masks require Brush texture shadows; prop masks require the original model texture-shadow flag. Colored fractional coverage additionally requires Colored texture shadows. Independent primitive crossings and distinct hull entry/exit events add coverage with saturation per byte channel; exactly tied projected faces of one hull event use the componentwise maximum. Each exact rational weighted region uses final visibility (255-coverage)/255. Integral representation follows the original source triangle plane: axial triangles retain the existing certified native analytic kernel; oblique triangles retain rational source domains and use an analytic boundary integral on the same exact rational domains. Ray cross/dot products remain exact; positive square roots and atan2 use certified outward enclosures. Bounded interval atan uses half-angle reduction and alternating Horner evaluation through degree 33 with a certified tail, plus an exact rational Machin bracket for pi. Rational integration cells count completed domain triangles without subdivision. No conversion failure switches the method. Bounds remain dimensionless before radiance: 1e-12 per source integration and 1e-9 per receiver. Strict endpoints remain; sampled near-tie bands are not used. Uncertified native fans or projections, primitive overrides, displacement sources, failed required texture coverage, terrain and prop emitting sources, unqualified prop casters, uncertified nonbinary masked coplanar positive-footprint events, shared native terrain edge coplanar charts with positive strict-ended footprints, unrepresentable native axial fragments, failed rational integral enclosures, other unsupported sources or casters, and numeric or resource limits stop the build. Requires Emission file. Native direct emission stays a point approximation. Fullbright checks the setting and declarations.".into();
+        result.description = "Traces exact shadows from emitting surfaces instead of sampling them. Slower, and unsupported geometry stops the build. Needs an Emission file; masked shadows also need Brush texture shadows. See Material emission in the manual for the limits.".into();
         result.advanced = false;
         if let Err(error) = compiler::validate_material_emission_exact_visibility(&result.value) {
             result.description.push_str(&format!(
@@ -383,22 +380,19 @@ fn field(
         }
     }
     if water_current {
-        result.label = "Liquid current · world units/s".into();
+        result.label = "Liquid current".into();
         result.description = format!(
-            "Steady physical velocity for structural pools in world X/Y/Z units per second. Absent means 0 0 0 without a stored override. Exactly three finite components, at most {} input bytes and vector length at most {} units/s; no clamping or normalization. A stored value, including zero, requires CS:S engine physics and emitted structural-world WATER or opaque SLIME with visible horizontal tops; stationary water boxes keep their own controllers. Liquid pressure damping is a separate World setting, defaulting to {}. This does not drive player/NPC movement or edit liquid materials.",
-            compiler::MAX_WATER_CURRENT_VALUE_BYTES,
-            compiler::MAX_WATER_CURRENT_SPEED,
-            compiler::DEFAULT_WATER_DAMPING
+            "Pushes physics objects that float in water and slime, in X, Y and Z units per second. The maximum speed is {}. It does not move players. Needs CS:S engine physics and a world pool with a visible flat top.",
+            compiler::MAX_WATER_CURRENT_SPEED
         );
         result.advanced = false;
     }
     if water_damping {
         result.label = "Liquid pressure damping".into();
         result.description = format!(
-            "Dimensionless coefficient for the projected-pressure term in structural pools. Absent means {} without a stored override. Zero removes only the projected-pressure term; the native fixed pressure term remains. Enter one finite decimal from 0 to {}, at most {} input bytes; no clamping. A stored value, including zero or the default, requires CS:S engine physics and emitted structural-world WATER or opaque SLIME with visible horizontal tops; stationary water boxes keep their own controllers. This does not drive player/NPC movement or edit liquid materials.",
-            compiler::DEFAULT_WATER_DAMPING,
+            "How strongly liquids slow down floating physics objects, from 0 to {}. The default is {}. Needs CS:S engine physics and a world pool with a visible flat top.",
             compiler::MAX_WATER_DAMPING,
-            compiler::MAX_WATER_DAMPING_VALUE_BYTES
+            compiler::DEFAULT_WATER_DAMPING
         );
         result.advanced = false;
         result.range = Some([0.0, compiler::MAX_WATER_DAMPING]);

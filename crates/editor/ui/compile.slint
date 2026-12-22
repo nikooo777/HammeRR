@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { FieldRow, SectionHeader, SelectableRow } from "kit.slint";
+import { FieldRow, MutedText, OptionRow, SectionHeader, Segmented, SelectableRow } from "kit.slint";
 import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, Slider, SpinBox, TextEdit } from "widgets.slint";
 
 export struct BuildDiagnosticRow {
@@ -37,13 +37,25 @@ component DiagnosticView inherits VerticalLayout {
 export component CompileWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
-    title: "Build settings and status - HammeRR";
-    preferred-width: 720px;
-    preferred-height: 920px;
-    min-width: 600px;
+    title: root.show-results ? "Build results - HammeRR" : "Build settings - HammeRR";
+    preferred-width: 680px;
+    preferred-height: 780px;
+    min-width: 560px;
     min-height: 480px;
+    in-out property <bool> show-results;
+    in property <bool> build-ready;
+    in property <bool> has-build;
+    callback compile();
+    property <bool> show-recipes;
+    property <bool> open-lighting: true;
+    property <bool> open-shadows: true;
+    property <bool> open-geometry: true;
+    property <bool> open-reflections: true;
+    property <bool> open-packing: true;
+    property <bool> open-advanced;
+    property <bool> open-details;
     in property <[string]> recipe-names;
-    in-out property <string> selected-recipe <=> recipe-selector.current-value;
+    in-out property <string> selected-recipe;
     in-out property <string> recipe-name;
     in property <string> recipe-status;
     in property <string> recipe-description;
@@ -59,45 +71,41 @@ export component CompileWindow inherits Window {
     callback reload-recipes();
     in property <bool> recipes-reload-enabled;
     in property <[string]> postprocess-orders;
-    in-out property <string> selected-postprocess-order <=> postprocess-selector.current-value;
+    in-out property <string> selected-postprocess-order;
     in property <string> postprocess-plan;
     callback change-postprocess-order(int);
     in property <int> lighting-choice;
     in property <bool> lighting-enabled;
-    in property <string> lighting-description;
     in property <[string]> terrain-normal-modes;
-    in-out property <string> selected-terrain-normals <=> terrain-normal-selector.current-value;
+    in-out property <string> selected-terrain-normals;
     in property <string> terrain-normals-description;
     in property <string> terrain-normals-error;
     callback change-terrain-lighting-normals(int);
     in property <bool> bake-static-prop-vertices;
     in property <bool> prop-vertex-lighting-enabled;
-    in property <string> prop-vertex-lighting-description;
+    in property <string> prop-vertex-lighting-unavailable;
     callback change-bake-static-prop-vertices(bool);
     in property <bool> reflect-static-props;
     in property <bool> reflect-static-props-enabled;
-    in property <string> reflect-static-props-description;
+    in property <string> reflect-static-props-unavailable;
     callback change-reflect-static-props(bool);
     in property <bool> brush-texture-shadows;
     in property <bool> brush-texture-shadows-enabled;
-    in property <string> brush-texture-shadows-description;
+    in property <string> brush-texture-shadows-unavailable;
     callback change-brush-texture-shadows(bool);
     in property <bool> colored-texture-shadows;
     in property <bool> colored-texture-shadows-enabled;
-    in property <string> colored-texture-shadows-description;
+    in property <string> colored-texture-shadows-unavailable;
     callback change-colored-texture-shadows(bool);
     in property <bool> pack-sky-assets;
     callback change-pack-sky-assets(bool);
     in property <string> radar-overview: "off";
     callback change-radar-overview(string);
     in property <bool> pack-water-assets;
-    in property <string> water-packing-description;
     callback change-pack-water-assets(bool);
     in property <bool> pack-static-prop-assets;
-    in property <string> static-prop-packing-description;
     callback change-pack-static-prop-assets(bool);
     in property <bool> generate-reflections;
-    in property <string> reflection-description;
     callback change-reflections(bool);
     in property <string> capture-summary;
     in property <string> capture-details;
@@ -111,29 +119,28 @@ export component CompileWindow inherits Window {
     callback apply-capture-runtime();
     callback cancel-capture-edit();
     in property <[string]> lighting-modes;
-    in-out property <string> selected-lighting <=> lighting-selector.current-value;
-    in-out property <string> selected-physics <=> physics-selector.current-value;
+    in-out property <string> selected-lighting;
+    in-out property <string> selected-physics;
     in property <[string]> physics-modes;
     in property <string> physics-description;
     in property <int> smoothing-angle;
     callback change-smoothing-angle(int);
     in property <[string]> bounce-modes;
-    in-out property <string> selected-bounces <=> bounce-selector.current-value;
+    in-out property <string> selected-bounces;
     callback change-bounces(int);
     in-out property <string> lighting-work-limit-millions;
     in-out property <bool> lighting-work-limit-editing;
-    in property <string> lighting-work-description;
     callback change-lighting-work-limit(string);
     in property <[string]> sky-qualities;
-    in-out property <string> selected-sky-quality <=> sky-selector.current-value;
+    in-out property <string> selected-sky-quality;
     in property <bool> sky-enabled;
     callback change-sky-quality(int);
     in property <bool> refine-ambient-probes;
     in property <bool> ambient-probe-refinement-enabled;
-    in property <string> ambient-probe-refinement-description;
+    in property <string> ambient-probe-refinement-unavailable;
     callback change-refine-ambient-probes(bool);
     in property <[string]> visibility-modes;
-    in-out property <string> selected-visibility <=> visibility-selector.current-value;
+    in-out property <string> selected-visibility;
     in property <string> visibility-description;
     callback change-visibility(int);
     in property <string> summary;
@@ -176,196 +183,286 @@ export component CompileWindow inherits Window {
                 alignment: start;
                 padding: Theme.space-xl;
                 spacing: 14px;
-                Text { text: "Build settings and status"; font-size: Theme.font-display; font-weight: 600; }
-                FieldRow {
-                    label: "Build recipe"; label-width: 216px; inset: false;
-                    recipe-selector := ComboBox { model: root.recipe-names; enabled: root.lighting-enabled; selected(value) => { root.choose-recipe(self.current-index); } }
-                    Button { text: "Apply recipe"; enabled: root.lighting-enabled; clicked => { root.apply-recipe(); } }
+                Segmented {
+                    options: ["Settings", "Results"];
+                    current: root.show-results ? 1 : 0;
+                    label: "Build view";
+                    activated(index) => { root.show-results = index == 1; }
                 }
-                if root.recipe-status != "": Text { text: root.recipe-status; wrap: word-wrap; color: Theme.text-muted; }
-                if root.recipe-description != "": Text { text: root.recipe-description; wrap: word-wrap; color: Theme.text-muted; }
-                FieldRow {
-                    label: "Recipe name"; label-width: 216px; inset: false;
-                    LineEdit { text <=> root.recipe-name; placeholder-text: "Evening lighting check"; enabled: root.custom-recipes-enabled; horizontal-stretch: 1; }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Button { text: "Save current as new"; enabled: root.custom-recipes-enabled && root.recipe-name != ""; clicked => { root.save-recipe(); } }
-                    Button { text: "Replace with current"; enabled: root.custom-recipes-enabled && root.custom-recipe-selected && root.recipe-name != ""; clicked => { root.replace-recipe(); } }
-                    Button { text: "Rename recipe"; enabled: root.custom-recipes-enabled && root.custom-recipe-selected && root.recipe-name != ""; clicked => { root.rename-recipe(); } }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Button { text: "Delete recipe"; enabled: root.custom-recipes-enabled && root.custom-recipe-selected; clicked => { root.delete-recipe(); } }
-                    Button { text: "Cancel recipe edit"; clicked => { root.cancel-recipe-edit(); } }
-                    Button { text: "Reload recipes"; enabled: root.recipes-reload-enabled; clicked => { root.reload-recipes(); } }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-                Text { text: "Recipes change the settings below. Apply recipe does not start a build. Active builds freeze settings and recipe edits."; wrap: word-wrap; color: Theme.text-muted; }
-                FieldRow {
-                    label: "Postprocess order"; label-width: 216px; inset: false;
-                    postprocess-selector := ComboBox {
-                        model: root.postprocess-orders;
-                        enabled: root.lighting-enabled;
-                        accessible-label: "Postprocess order";
-                        selected => { root.change-postprocess-order(self.current-index); }
-                    }
-                }
-                Text { text: "Geometry and visibility run first. Packing, radar generation, reflection capture and publication keep their fixed order."; wrap: word-wrap; color: Theme.text-muted; }
-                if root.postprocess-plan != "": Text { text: root.postprocess-plan; wrap: word-wrap; color: Theme.text-muted; }
-                FieldRow {
-                    label: "Build lighting"; label-width: 216px; inset: false;
-                    lighting-selector := ComboBox { model: root.lighting-modes; enabled: root.lighting-enabled; selected(value) => { root.change-lighting(self.current-index); } }
-                }
-                if root.lighting-description != "": Text { text: root.lighting-description; wrap: word-wrap; color: Theme.text-muted; }
-                FieldRow {
-                    label: "Terrain lighting normals"; label-width: 216px; inset: false;
-                    terrain-normal-selector := ComboBox {
-                        model: root.terrain-normal-modes;
-                        enabled: root.lighting-enabled;
-                        accessible-label: "Terrain lighting normals";
-                        selected => { root.change-terrain-lighting-normals(self.current-index); }
-                    }
-                }
-                if root.terrain-normals-description != "": Text { text: root.terrain-normals-description; wrap: word-wrap; color: Theme.text-muted; }
-                if root.terrain-normals-error != "": Text { text: root.terrain-normals-error; wrap: word-wrap; color: Theme.warning; }
-                CheckBox { text: "Brush texture shadows"; checked: root.brush-texture-shadows; enabled: root.brush-texture-shadows-enabled; toggled => { root.change-brush-texture-shadows(self.checked); } }
-                if root.brush-texture-shadows-description != "": Text { text: root.brush-texture-shadows-description; wrap: word-wrap; color: Theme.text-muted; }
-                CheckBox { text: "Colored texture shadows"; checked: root.colored-texture-shadows; enabled: root.colored-texture-shadows-enabled; toggled => { root.change-colored-texture-shadows(self.checked); } }
-                if root.colored-texture-shadows-description != "": Text { text: root.colored-texture-shadows-description; wrap: word-wrap; color: Theme.text-muted; }
-                CheckBox { text: "Bake static-prop vertex lighting"; checked: root.bake-static-prop-vertices; enabled: root.prop-vertex-lighting-enabled; toggled => { root.change-bake-static-prop-vertices(self.checked); } }
-                if root.prop-vertex-lighting-description != "": Text { text: root.prop-vertex-lighting-description; wrap: word-wrap; color: Theme.text-muted; }
-                CheckBox { text: "Reflect light from static props"; checked: root.reflect-static-props; enabled: root.reflect-static-props-enabled; toggled => { root.change-reflect-static-props(self.checked); } }
-                if root.reflect-static-props-description != "": Text { text: root.reflect-static-props-description; wrap: word-wrap; color: Theme.text-muted; }
-                CheckBox { text: "Pack sky assets"; checked: root.pack-sky-assets; enabled: root.lighting-enabled; toggled => { root.change-pack-sky-assets(self.checked); } }
-                Text { text: "Packs the selected sky family’s supported materials and textures into the BSP. Missing or unsupported assets stop the build."; wrap: word-wrap; color: Theme.text-muted; }
-                CheckBox { text: "Pack liquid assets"; checked: root.pack-water-assets; enabled: root.lighting-enabled; toggled => { root.change-pack-water-assets(self.checked); } }
-                if root.water-packing-description != "": Text { text: root.water-packing-description; wrap: word-wrap; color: Theme.text-muted; }
-                CheckBox { text: "Pack static prop assets"; checked: root.pack-static-prop-assets; enabled: root.lighting-enabled; toggled => { root.change-pack-static-prop-assets(self.checked); } }
-                if root.static-prop-packing-description != "": Text { text: root.static-prop-packing-description; wrap: word-wrap; color: Theme.text-muted; }
-                CheckBox { text: "Generate radar overview"; checked: root.radar-overview != "off"; enabled: root.lighting-enabled; toggled => { root.change-radar-overview(self.checked ? "auto" : "off"); } }
-                if root.radar-overview != "off": FieldRow {
-                    label: "Radar ceiling Z"; label-width: 216px; inset: false;
-                    HorizontalLayout {
-                        spacing: Theme.space;
-                        radar-height := LineEdit {
-                            accessible-label: "Radar ceiling Z";
-                            text: root.radar-overview;
-                            width: 104px;
-                            enabled: root.lighting-enabled;
-                            accepted => { root.change-radar-overview(self.text); }
-                        }
-                        Button { text: "Apply height"; enabled: root.lighting-enabled; clicked => { root.change-radar-overview(radar-height.text); } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                }
-                if root.radar-overview != "off": Text { text: "Auto cuts 64 units above the highest team spawn. Enter a whole-number Z to choose the cut height. The overview is packed into the BSP."; wrap: word-wrap; color: Theme.text-muted; }
-                CheckBox { text: "Generate reflections"; checked: root.generate-reflections; enabled: root.lighting-enabled; toggled => { root.change-reflections(self.checked); } }
-                if root.reflection-description != "": Text { text: root.reflection-description; wrap: word-wrap; color: Theme.text-muted; }
-                if root.capture-summary != "": Text { text: root.capture-summary; wrap: word-wrap; color: Theme.text-muted; }
-                if !root.capture-editing: HorizontalLayout {
-                    Button { text: "Configure capture…"; enabled: root.capture-editable; clicked => { root.begin-capture-edit(); } }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-                if root.capture-editing: VerticalLayout {
-                    spacing: 8px;
-                    if root.capture-details != "": Text { text: root.capture-details; wrap: word-wrap; color: Theme.text-muted; }
-                    Text { text: "CS:S installation override"; }
-                    HorizontalLayout {
-                        spacing: Theme.space;
-                        LineEdit { text <=> root.capture-engine-root; placeholder-text: "Automatic from mounted CS:S game"; enabled: root.capture-editable; horizontal-stretch: 1; }
-                        Button { text: "Choose CS:S folder…"; enabled: root.capture-editable; clicked => { root.choose-capture-root(0); } }
-                    }
-                    Text { text: "Steam client override"; }
-                    HorizontalLayout {
-                        spacing: Theme.space;
-                        LineEdit { text <=> root.capture-steam-root; placeholder-text: "Automatic from checked Steam client configuration"; enabled: root.capture-editable; horizontal-stretch: 1; }
-                        Button { text: "Choose Steam folder…"; enabled: root.capture-editable; clicked => { root.choose-capture-root(1); } }
-                    }
-                    Text { text: "Leave an override empty to use its checked automatic value. Apply validates both paths. These machine settings stay outside map recipes and recent maps."; wrap: word-wrap; color: Theme.text-muted; }
-                    if !root.capture-current: Text { text: "Capture configuration changed. Cancel this edit and review the current configuration."; wrap: word-wrap; color: Theme.warning; }
-                    HorizontalLayout {
-                        spacing: Theme.space;
-                        Button { text: "Cancel runtime edit"; clicked => { root.cancel-capture-edit(); } }
-                        Button { text: "Apply capture runtime"; enabled: root.capture-editable && root.capture-current; clicked => { root.apply-capture-runtime(); } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                }
-                FieldRow {
-                    label: "Physics bodies"; label-width: 216px; inset: false;
-                    physics-selector := ComboBox { model: root.physics-modes; enabled: root.lighting-enabled; selected(value) => { root.change-physics(self.current-index); } }
-                }
-                if root.physics-description != "": Text { text: root.physics-description; wrap: word-wrap; color: Theme.text-muted; }
-                FieldRow {
-                    label: "Visibility quality"; label-width: 216px; inset: false;
-                    visibility-selector := ComboBox { model: root.visibility-modes; enabled: root.lighting-enabled; selected(value) => { root.change-visibility(self.current-index); } }
-                }
-                if root.visibility-description != "": Text { text: root.visibility-description; wrap: word-wrap; color: Theme.text-muted; }
-                FieldRow {
-                    label: "Indirect light"; label-width: 216px; inset: false;
-                    bounce-selector := ComboBox { model: root.bounce-modes; enabled: root.sky-enabled; selected(value) => { root.change-bounces(self.current-index); } }
-                }
-                Text { text: "Diffuse bounces preserve each light style while reflecting light from world brushes and terrain into shaded world surfaces and brush entities. More bounces add work within the same build limit. Used by Direct LDR and Direct LDR + HDR."; wrap: word-wrap; color: Theme.text-muted; }
-                FieldRow {
-                    label: "Brush smoothing angle"; label-width: 216px; inset: false;
-                    SpinBox { width: 110px; minimum: 0; maximum: 90; property <int> source: root.smoothing-angle; changed source => { self.value = self.source; } value: self.source; enabled: root.sky-enabled; edited => { root.change-smoothing-angle(self.value); } }
-                    Slider { minimum: 0; maximum: 90; property <float> source: root.smoothing-angle; changed source => { self.value = self.source; } value: self.source; enabled: root.sky-enabled; accessible-label: "Brush smoothing angle"; changed => { root.change-smoothing-angle(round(self.value)); } }
-                    Text { text: "°"; vertical-alignment: center; }
-                }
-                Text { text: "0 keeps unassigned faces flat. Larger angles blend neighboring brush faces. Assigned smooth/hard groups keep their rules."; wrap: word-wrap; color: Theme.text-muted; }
-                FieldRow {
-                    label: "Sampling quality"; label-width: 216px; inset: false;
-                    sky-selector := ComboBox { model: root.sky-qualities; enabled: root.sky-enabled; selected(value) => { root.change-sky-quality(self.current-index); } }
-                }
-                Text { text: "More directions improve soft sun shadows, sky/model ambient and bounced light, and take longer. Used by Direct LDR and Direct LDR + HDR."; wrap: word-wrap; color: Theme.text-muted; }
-                CheckBox { text: "Refine ambient probes"; checked: root.refine-ambient-probes; enabled: root.ambient-probe-refinement-enabled; toggled => { root.change-refine-ambient-probes(self.checked); } }
-                if root.ambient-probe-refinement-description != "": Text { text: root.ambient-probe-refinement-description; wrap: word-wrap; color: Theme.text-muted; }
-                FieldRow {
-                    label: "Lighting work limit (millions)"; label-width: 216px; inset: false;
-                    LineEdit {
-                        accessible-label: "Lighting work limit (millions)";
-                        text <=> root.lighting-work-limit-millions;
-                        enabled: root.lighting-enabled;
-                        edited => { root.lighting-work-limit-editing = true; }
-                        accepted => { root.change-lighting-work-limit(self.text); }
-                    }
-                    Button { text: "Apply work limit"; enabled: root.lighting-enabled; clicked => { root.change-lighting-work-limit(root.lighting-work-limit-millions); } }
-                }
-                Text { text: "0.000001–10000 million work units; default 1000. Up to six decimal places retain exact work units. " + root.lighting-work-description; wrap: word-wrap; color: Theme.text-muted; }
-                if root.summary != "": Text { text: root.summary; font-size: Theme.font-heading; font-weight: 600; wrap: word-wrap; }
-                if root.details != "": Text { text: root.details; wrap: word-wrap; color: Theme.text-muted; }
-                Text { text: "Diagnostics"; font-weight: 600; }
-                if root.diagnostic-summary != "": Text { text: root.diagnostic-summary; wrap: word-wrap; }
-                if root.diagnostic-error != "": Text { text: root.diagnostic-error; wrap: word-wrap; color: Theme.warning; }
-                if root.diagnostic-rows.length > 0: Text { text: "Frame uses recorded world positions. These can belong to an older map."; wrap: word-wrap; color: Theme.text-muted; }
-                if root.diagnostic-groups.length == 0: VerticalLayout {
-                    spacing: Theme.space-lg;
-                    for entry in root.diagnostic-rows: DiagnosticView {
-                        entry: entry;
-                        frame(token, index) => { root.frame-diagnostic(token, index); }
-                    }
-                }
-                for group in root.diagnostic-groups: VerticalLayout {
+                if !root.show-results: VerticalLayout {
                     spacing: Theme.space;
-                    if group.indices.length > 1: SectionHeader {
-                        inset: false;
-                        text: group.title;
-                        detail: "\{group.indices.length} diagnostics";
-                        expanded <=> group.expanded;
+                    OptionRow {
+                        label: "Build recipe";
+                        note: root.recipe-status;
+                        help: root.recipe-description + "\n\nA recipe is a saved set of the options below. Applying one does not start a build.";
+                        ComboBox { model: root.recipe-names; current-value <=> root.selected-recipe; enabled: root.lighting-enabled; selected(value) => { root.choose-recipe(self.current-index); } }
+                        Button { text: "Apply recipe"; enabled: root.lighting-enabled; clicked => { root.apply-recipe(); } }
                     }
-                    if group.indices.length == 1 || group.expanded: VerticalLayout {
+                    SectionHeader { inset: false; text: "SAVE AND EDIT RECIPES"; expanded <=> root.show-recipes; }
+                    if root.show-recipes: VerticalLayout {
+                        spacing: Theme.space;
+                        OptionRow {
+                            label: "Recipe name";
+                            LineEdit { text <=> root.recipe-name; placeholder-text: "Evening lighting check"; enabled: root.custom-recipes-enabled; horizontal-stretch: 1; }
+                            Button { text: "Save current as new"; enabled: root.custom-recipes-enabled && root.recipe-name != ""; clicked => { root.save-recipe(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space;
+                            Button { text: "Replace with current"; enabled: root.custom-recipes-enabled && root.custom-recipe-selected && root.recipe-name != ""; clicked => { root.replace-recipe(); } }
+                            Button { text: "Rename recipe"; enabled: root.custom-recipes-enabled && root.custom-recipe-selected && root.recipe-name != ""; clicked => { root.rename-recipe(); } }
+                            Button { text: "Delete recipe"; enabled: root.custom-recipes-enabled && root.custom-recipe-selected; clicked => { root.delete-recipe(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space;
+                            Button { text: "Cancel recipe edit"; clicked => { root.cancel-recipe-edit(); } }
+                            Button { text: "Reload recipes"; enabled: root.recipes-reload-enabled; clicked => { root.reload-recipes(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                    SectionHeader { inset: false; text: "LIGHTING"; expanded <=> root.open-lighting; }
+                    if root.open-lighting: VerticalLayout {
+                        spacing: Theme.space;
+                        OptionRow {
+                            label: "Build lighting";
+                            note: root.lighting-choice == 0 ? "Fullbright turns the lighting and texture shadow options off." : "";
+                            help: "Fullbright skips lighting for a quick geometry check. Direct LDR bakes lights, sun and sky. Direct LDR + HDR also bakes the HDR channel and takes longer.";
+                            ComboBox { model: root.lighting-modes; current-value <=> root.selected-lighting; enabled: root.lighting-enabled; selected(value) => { root.change-lighting(self.current-index); } }
+                        }
+                        OptionRow {
+                            label: "Indirect light";
+                            help: "Light that bounces off surfaces into shaded areas. Each extra bounce adds build time.";
+                            ComboBox { model: root.bounce-modes; current-value <=> root.selected-bounces; enabled: root.sky-enabled; selected(value) => { root.change-bounces(self.current-index); } }
+                        }
+                        OptionRow {
+                            label: "Sampling quality";
+                            help: "More directions give smoother sun shadows, sky light and bounced light, and take longer.";
+                            ComboBox { model: root.sky-qualities; current-value <=> root.selected-sky-quality; enabled: root.sky-enabled; selected(value) => { root.change-sky-quality(self.current-index); } }
+                        }
+                        OptionRow {
+                            label: "Brush smoothing angle";
+                            help: "0 keeps faces flat. A larger angle blends the lighting across neighboring brush faces. Assigned smoothing groups keep their own rules.";
+                            Slider { minimum: 0; maximum: 90; property <float> source: root.smoothing-angle; changed source => { self.value = self.source; } value: self.source; enabled: root.sky-enabled; accessible-label: "Brush smoothing angle"; changed => { root.change-smoothing-angle(round(self.value)); } }
+                            SpinBox { width: 96px; minimum: 0; maximum: 90; property <int> source: root.smoothing-angle; changed source => { self.value = self.source; } value: self.source; enabled: root.sky-enabled; edited => { root.change-smoothing-angle(self.value); } }
+                            Text { text: "°"; color: Theme.text-muted; vertical-alignment: center; }
+                        }
+                        OptionRow {
+                            label: "Terrain lighting normals";
+                            help: root.terrain-normals-description;
+                            note: root.terrain-normals-error;
+                            note-color: Theme.warning;
+                            ComboBox {
+                                model: root.terrain-normal-modes;
+                                current-value <=> root.selected-terrain-normals;
+                                enabled: root.lighting-enabled;
+                                accessible-label: "Terrain lighting normals";
+                                selected => { root.change-terrain-lighting-normals(self.current-index); }
+                            }
+                        }
+                        OptionRow {
+                            help: "Bakes light into each vertex of static props, so props match the brushes around them.";
+                            note: root.lighting-choice == 0 ? "" : root.prop-vertex-lighting-unavailable;
+                            CheckBox { text: "Bake static-prop vertex lighting"; checked: root.bake-static-prop-vertices; enabled: root.prop-vertex-lighting-enabled; toggled => { root.change-bake-static-prop-vertices(self.checked); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        OptionRow {
+                            help: "Lets lit props bounce light onto the surfaces around them. Set the number of bounces under Indirect light.";
+                            note: root.lighting-choice == 0 ? "" : root.reflect-static-props-unavailable;
+                            CheckBox { text: "Reflect light from static props"; checked: root.reflect-static-props; enabled: root.reflect-static-props-enabled; toggled => { root.change-reflect-static-props(self.checked); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        OptionRow {
+                            help: "Places extra ambient samples where the light changes quickly, so moving models blend better between bright and dark areas.";
+                            note: root.lighting-choice == 0 ? "" : root.ambient-probe-refinement-unavailable;
+                            CheckBox { text: "Refine ambient probes"; checked: root.refine-ambient-probes; enabled: root.ambient-probe-refinement-enabled; toggled => { root.change-refine-ambient-probes(self.checked); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                    SectionHeader { inset: false; text: "TEXTURE SHADOWS"; expanded <=> root.open-shadows; }
+                    if root.open-shadows: VerticalLayout {
+                        spacing: Theme.space;
+                        OptionRow {
+                            help: "Light passes through the holes in fences, grates and glass instead of being blocked by the whole brush. Unsupported materials stop the build.";
+                            note: root.lighting-choice == 0 ? "" : root.brush-texture-shadows-unavailable;
+                            CheckBox { text: "Brush texture shadows"; checked: root.brush-texture-shadows; enabled: root.brush-texture-shadows-enabled; toggled => { root.change-brush-texture-shadows(self.checked); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        OptionRow {
+                            help: "Translucent textures tint the light that passes through them.";
+                            note: root.lighting-choice == 0 ? "" : root.colored-texture-shadows-unavailable;
+                            CheckBox { text: "Colored texture shadows"; checked: root.colored-texture-shadows; enabled: root.colored-texture-shadows-enabled; toggled => { root.change-colored-texture-shadows(self.checked); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                    SectionHeader { inset: false; text: "VISIBILITY AND PHYSICS"; expanded <=> root.open-geometry; }
+                    if root.open-geometry: VerticalLayout {
+                        spacing: Theme.space;
+                        OptionRow {
+                            label: "Visibility quality";
+                            help: root.visibility-description;
+                            ComboBox { model: root.visibility-modes; current-value <=> root.selected-visibility; enabled: root.lighting-enabled; selected(value) => { root.change-visibility(self.current-index); } }
+                        }
+                        OptionRow {
+                            label: "Physics bodies";
+                            help: root.physics-description;
+                            ComboBox { model: root.physics-modes; current-value <=> root.selected-physics; enabled: root.lighting-enabled; selected(value) => { root.change-physics(self.current-index); } }
+                        }
+                    }
+                    SectionHeader { inset: false; text: "REFLECTIONS AND RADAR"; expanded <=> root.open-reflections; }
+                    if root.open-reflections: VerticalLayout {
+                        spacing: Theme.space;
+                        OptionRow {
+                            help: "Starts a private CS:S client after lighting, captures the cubemaps and packs them into the map. Needs Direct LDR or Direct LDR + HDR.";
+                            note: root.generate-reflections || root.capture-editing ? root.capture-summary : "";
+                            CheckBox { text: "Generate reflections"; checked: root.generate-reflections; enabled: root.lighting-enabled; toggled => { root.change-reflections(self.checked); } }
+                            Rectangle { horizontal-stretch: 1; }
+                            if !root.capture-editing: Button { text: "Configure capture…"; enabled: root.capture-editable; clicked => { root.begin-capture-edit(); } }
+                        }
+                        if root.capture-editing: Rectangle {
+                            background: Theme.base;
+                            border-radius: Theme.radius;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            VerticalLayout {
+                                padding: Theme.space-lg;
+                                spacing: Theme.space;
+                                if root.capture-details != "": Text { text: root.capture-details; wrap: word-wrap; color: Theme.text-muted; }
+                                FieldRow {
+                                    label: "CS:S folder"; label-width: 96px; inset: false;
+                                    LineEdit { text <=> root.capture-engine-root; placeholder-text: "Automatic from the mounted game"; enabled: root.capture-editable; horizontal-stretch: 1; }
+                                    Button { text: "Browse…"; enabled: root.capture-editable; clicked => { root.choose-capture-root(0); } }
+                                }
+                                FieldRow {
+                                    label: "Steam folder"; label-width: 96px; inset: false;
+                                    LineEdit { text <=> root.capture-steam-root; placeholder-text: "Automatic from the Steam client"; enabled: root.capture-editable; horizontal-stretch: 1; }
+                                    Button { text: "Browse…"; enabled: root.capture-editable; clicked => { root.choose-capture-root(1); } }
+                                }
+                                MutedText { text: "Leave a folder empty to find it automatically. These paths stay on this computer."; }
+                                if !root.capture-current: Text { text: "The capture configuration changed. Cancel this edit and review it again."; wrap: word-wrap; color: Theme.warning; }
+                                HorizontalLayout {
+                                    spacing: Theme.space;
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Button { text: "Cancel runtime edit"; clicked => { root.cancel-capture-edit(); } }
+                                    Button { text: "Apply capture runtime"; enabled: root.capture-editable && root.capture-current; clicked => { root.apply-capture-runtime(); } }
+                                }
+                            }
+                        }
+                        OptionRow {
+                            help: "Draws a top-down picture of the map and packs it as the CS:S radar and spectator overview.";
+                            CheckBox { text: "Generate radar overview"; checked: root.radar-overview != "off"; enabled: root.lighting-enabled; toggled => { root.change-radar-overview(self.checked ? "auto" : "off"); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        if root.radar-overview != "off": OptionRow {
+                            label: "Radar ceiling Z";
+                            help: "auto cuts the map 64 units above the highest team spawn. Enter a whole number to cut at another height.";
+                            radar-height := LineEdit {
+                                accessible-label: "Radar ceiling Z";
+                                text: root.radar-overview;
+                                enabled: root.lighting-enabled;
+                                horizontal-stretch: 1;
+                                accepted => { root.change-radar-overview(self.text); }
+                            }
+                            Button { text: "Apply height"; enabled: root.lighting-enabled; clicked => { root.change-radar-overview(radar-height.text); } }
+                        }
+                    }
+                    SectionHeader { inset: false; text: "PACK INTO THE MAP"; expanded <=> root.open-packing; }
+                    if root.open-packing: VerticalLayout {
+                        spacing: Theme.space;
+                        OptionRow {
+                            help: "Adds the materials and textures of the selected sky. Missing or unsupported files stop the build.";
+                            CheckBox { text: "Pack sky assets"; checked: root.pack-sky-assets; enabled: root.lighting-enabled; toggled => { root.change-pack-sky-assets(self.checked); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        OptionRow {
+                            help: "Adds the materials and textures of water and slime surfaces. Liquids that reflect the map also need Generate reflections and Direct LDR + HDR. Unsupported liquids stop the build.";
+                            CheckBox { text: "Pack liquid assets"; checked: root.pack-water-assets; enabled: root.lighting-enabled; toggled => { root.change-pack-water-assets(self.checked); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        OptionRow {
+                            help: "Adds the models, skins, collision files and materials of static props. Missing or unsupported files stop the build.";
+                            CheckBox { text: "Pack static prop assets"; checked: root.pack-static-prop-assets; enabled: root.lighting-enabled; toggled => { root.change-pack-static-prop-assets(self.checked); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                    SectionHeader { inset: false; text: "ADVANCED"; expanded <=> root.open-advanced; }
+                    if root.open-advanced: VerticalLayout {
+                        spacing: Theme.space;
+                        OptionRow {
+                            label: "Postprocess order";
+                            help: "Runs lighting before physics, or physics before lighting. Geometry and visibility always run first; packing, radar and reflections always run last.";
+                            note: root.postprocess-plan;
+                            ComboBox {
+                                model: root.postprocess-orders;
+                                current-value <=> root.selected-postprocess-order;
+                                enabled: root.lighting-enabled;
+                                accessible-label: "Postprocess order";
+                                selected => { root.change-postprocess-order(self.current-index); }
+                            }
+                        }
+                        OptionRow {
+                            label: "Lighting work limit (millions)";
+                            help: "Stops lighting that would take too long. The default is 1000 million work units and the maximum is 10000. Raising it does not change quality.";
+                            LineEdit {
+                                accessible-label: "Lighting work limit (millions)";
+                                text <=> root.lighting-work-limit-millions;
+                                enabled: root.lighting-enabled;
+                                horizontal-stretch: 1;
+                                edited => { root.lighting-work-limit-editing = true; }
+                                accepted => { root.change-lighting-work-limit(self.text); }
+                            }
+                            Button { text: "Apply work limit"; enabled: root.lighting-enabled; clicked => { root.change-lighting-work-limit(root.lighting-work-limit-millions); } }
+                        }
+                    }
+                }
+                if root.show-results: VerticalLayout {
+                    spacing: Theme.space-lg;
+                    if root.summary != "": Text { text: root.summary; font-size: Theme.font-heading; font-weight: 600; wrap: word-wrap; }
+                    if root.launch-details != "": Text { text: root.launch-details; wrap: word-wrap; color: Theme.text-muted; }
+                    SectionHeader { inset: false; text: "DIAGNOSTICS"; collapsible: false; }
+                    if root.diagnostic-summary != "": Text { text: root.diagnostic-summary; wrap: word-wrap; }
+                    if root.diagnostic-error != "": Text { text: root.diagnostic-error; wrap: word-wrap; color: Theme.warning; }
+                    if root.diagnostic-rows.length > 0: Text { text: "Frame uses recorded world positions. These can belong to an older map."; wrap: word-wrap; color: Theme.text-muted; }
+                    if root.diagnostic-groups.length == 0: VerticalLayout {
                         spacing: Theme.space-lg;
-                        for member in group.indices: DiagnosticView {
-                            entry: root.diagnostic-rows[member];
+                        for entry in root.diagnostic-rows: DiagnosticView {
+                            entry: entry;
                             frame(token, index) => { root.frame-diagnostic(token, index); }
                         }
                     }
+                    for group in root.diagnostic-groups: VerticalLayout {
+                        spacing: Theme.space;
+                        if group.indices.length > 1: SectionHeader {
+                            inset: false;
+                            text: group.title;
+                            detail: "\{group.indices.length} diagnostics";
+                            expanded <=> group.expanded;
+                        }
+                        if group.indices.length == 1 || group.expanded: VerticalLayout {
+                            spacing: Theme.space-lg;
+                            for member in group.indices: DiagnosticView {
+                                entry: root.diagnostic-rows[member];
+                                frame(token, index) => { root.frame-diagnostic(token, index); }
+                            }
+                        }
+                    }
+                    CheckBox { text: "Full report"; checked <=> root.show-full-report; }
+                    if root.show-full-report: TextEdit { text: root.diagnostics; read-only: true; wrap: word-wrap; min-height: 160px; max-height: 320px; }
+                    if root.details != "" && root.has-build: SectionHeader { inset: false; text: "BUILD DETAILS"; expanded <=> root.open-details; }
+                    if root.details != "" && (root.open-details || !root.has-build): Text { text: root.details; wrap: word-wrap; color: Theme.text-muted; }
+                    SectionHeader { inset: false; text: "INSPECT THE COMPILED MAP"; collapsible: false; }
+                    HorizontalLayout {
+                        spacing: Theme.space;
+                        Button { text: "Baked lightmaps…"; horizontal-stretch: 1; clicked => { root.inspect-baked-lightmaps(); } }
+                        Button { text: "Baked surfaces…"; horizontal-stretch: 1; clicked => { root.inspect-baked-surfaces(); } }
+                        Button { text: "Baked prop vertices…"; horizontal-stretch: 1; clicked => { root.inspect-baked-prop-vertices(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space;
+                        Button { text: "Compiled lights…"; horizontal-stretch: 1; clicked => { root.inspect-compiled-lights(); } }
+                        Button { text: "Compiled visibility…"; horizontal-stretch: 1; clicked => { root.inspect-visibility(); } }
+                        Button { text: "Compiled details…"; horizontal-stretch: 1; clicked => { root.inspect-compiled-details(); } }
+                    }
                 }
-                CheckBox { text: "Full report"; checked <=> root.show-full-report; }
-                if root.show-full-report: TextEdit { text: root.diagnostics; read-only: true; wrap: word-wrap; min-height: 160px; max-height: 320px; }
-                if root.launch-details != "": Text { text: root.launch-details; wrap: word-wrap; color: Theme.text-muted; }
-                if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
             }
         }
         Rectangle { height: 1px; background: Theme.border; }
@@ -373,27 +470,14 @@ export component CompileWindow inherits Window {
             padding: Theme.space-xl;
             padding-top: Theme.space-lg;
             spacing: Theme.space;
+            if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
             HorizontalLayout {
-                spacing: Theme.space;
-                Button { text: "Inspect baked lightmaps…"; clicked => { root.inspect-baked-lightmaps(); } }
-                Button { text: "Inspect baked prop vertices…"; clicked => { root.inspect-baked-prop-vertices(); } }
-                Button { text: "Baked surfaces…"; clicked => { root.inspect-baked-surfaces(); } }
-                Rectangle { horizontal-stretch: 1; }
-            }
-            HorizontalLayout {
-                spacing: Theme.space;
-                Button { text: "Inspect compiled lights…"; clicked => { root.inspect-compiled-lights(); } }
-                Button { text: "Inspect visibility…"; clicked => { root.inspect-visibility(); } }
-                Button { text: "Compiled details…"; clicked => { root.inspect-compiled-details(); } }
-                Rectangle { horizontal-stretch: 1; }
-            }
-            HorizontalLayout {
-                padding-top: Theme.space;
                 spacing: Theme.space;
                 Button { text: "Close"; clicked => { root.close-dialog(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Cancel build"; enabled: root.cancellable; clicked => { root.cancel-build(); } }
-                Button { text: "Play built map"; primary: true; enabled: root.launch-ready; clicked => { root.play-build(); } }
+                if root.show-results: Button { text: "Cancel build"; enabled: root.cancellable; clicked => { root.cancel-build(); } }
+                if root.show-results: Button { text: "Play built map"; primary: true; enabled: root.launch-ready; clicked => { root.play-build(); } }
+                if !root.show-results: Button { text: "Compile"; primary: true; enabled: root.build-ready; clicked => { root.show-results = true; root.compile(); } }
             }
         }
     }

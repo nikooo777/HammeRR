@@ -1,4 +1,5 @@
 use super::*;
+use editor_core::materials::MAX_MATERIAL_PAGE;
 use editor_core::runtime::{DocumentAccess, DocumentContinuation};
 use slint::Model;
 use std::time::Duration;
@@ -87,7 +88,7 @@ fn refresh_material_window_with_favorites(
             window.set_available(preview.image.is_some());
             window.set_preview(preview_image(&preview));
             let mut detail = format!(
-                "{}\n{} × {}{}\nLayer {} · {}",
+                "{}\n{} × {}{}",
                 preview.name,
                 preview.width,
                 preview.height,
@@ -98,40 +99,23 @@ fn refresh_material_window_with_favorites(
                 } else {
                     ""
                 },
-                preview.layer.number(),
-                preview.channel.label(),
             );
             if let Some([low, high]) = preview.alpha_range {
-                detail.push_str(&format!(" · source alpha {low}–{high}"));
+                detail.push_str(&format!(" · Alpha {low}–{high}"));
             }
-            if let Some(source) = &preview.source {
-                detail.push_str(&format!(
-                    "\n{}\n{} · mip {} · VMT {}",
-                    source.texture,
-                    if source.cached {
-                        "Cached display"
-                    } else {
-                        "Current load"
-                    },
-                    source.mip,
-                    source.material_identity,
-                ));
+            if let Some(source) = &preview.source
+                && !source.texture.is_empty()
+            {
+                detail.push_str(&format!("\nTexture {}", source.texture));
             }
-            if channel == session::MaterialPreviewChannel::Alpha {
-                detail.push_str("\nAlpha bytes as grayscale; shader opacity is separate.");
-            }
-            detail.push_str("\nPreview physical origin unavailable; it was not captured with the cached pixels.");
             match session.material_catalog_provenance(&preview.name) {
                 Ok(provenance) => match provenance.source {
-                    Some(source) => detail.push_str(&format!(
-                        "\nCurrent VMT lookup: {} · {}",
-                        source.kind, source.mount
-                    )),
-                    None => detail.push_str("\nCurrent VMT source unavailable"),
+                    Some(source) => {
+                        detail.push_str(&format!("\nFrom {} · {}", source.kind, source.mount))
+                    }
+                    None => detail.push_str("\nSource unavailable"),
                 },
-                Err(error) => {
-                    detail.push_str(&format!("\nCurrent VMT source unavailable: {error}"))
-                }
+                Err(error) => detail.push_str(&format!("\nSource unavailable: {error}")),
             }
             window.set_detail(detail.into());
         }
@@ -208,6 +192,12 @@ pub(crate) fn bind_material_search_input(window: &MaterialWindow) {
     });
 }
 
+pub(crate) fn load_more_materials(window: &MaterialWindow, session: &mut Session) {
+    let favorites = session.material_favorites_snapshot();
+    let start = window.get_loaded().max(0) as usize;
+    load_material_tiles(window, session, &favorites, start, TILE_PAGE);
+}
+
 fn bind_material_search_with_access(
     window: &MaterialWindow,
     access: &DocumentAccess,
@@ -228,6 +218,15 @@ fn bind_material_search_with_access(
             }
             with_material_window(&window.as_weak(), &target, |window, shared| {
                 refresh_material_catalog(window, &mut lock(shared));
+            });
+        }
+    });
+    window.on_load_more({
+        let window = window.as_weak();
+        let target = access.downgrade();
+        move || {
+            with_material_window(&window, &target, |window, shared| {
+                load_more_materials(window, &mut lock(shared));
             });
         }
     });
@@ -999,6 +998,32 @@ fn bind_material_favorites_with_access(
     });
 }
 
+const TILE_COLUMNS: usize = 5;
+const TILE_PAGE: usize = TILE_COLUMNS * 12;
+
+fn material_group(
+    group: editor_core::materials::Group,
+    heading: &mut &'static str,
+) -> MaterialGroup {
+    let section = match group.id.split_once(':').map(|(kind, _)| kind) {
+        Some("category") => "KINDS",
+        Some("folder") => "FOLDERS",
+        _ => "",
+    };
+    let starts_section = section != *heading;
+    *heading = section;
+    MaterialGroup {
+        label: group
+            .label
+            .strip_prefix("Folder · ")
+            .unwrap_or(&group.label)
+            .into(),
+        id: group.id.into(),
+        heading: if starts_section { section } else { "" }.into(),
+        count: group.count.to_string().into(),
+    }
+}
+
 pub(crate) fn refresh_material_catalog(window: &MaterialWindow, session: &mut Session) {
     let favorites = session.material_favorites_snapshot();
     refresh_material_catalog_with_favorites(window, session, &favorites);
@@ -1016,6 +1041,17 @@ fn refresh_material_catalog_with_favorites(
     window: &MaterialWindow,
     session: &mut Session,
     favorites: &material_favorites::Snapshot,
+) {
+    let limit = (window.get_loaded().max(0) as usize).clamp(TILE_PAGE, MAX_MATERIAL_PAGE);
+    load_material_tiles(window, session, favorites, 0, limit);
+}
+
+fn load_material_tiles(
+    window: &MaterialWindow,
+    session: &mut Session,
+    favorites: &material_favorites::Snapshot,
+    start: usize,
+    limit: usize,
 ) {
     window.set_search_pending(false);
     window.set_favorites_revision(favorites.serial.to_string().into());
@@ -1037,31 +1073,25 @@ fn refresh_material_catalog_with_favorites(
         },
         shader: Some(window.get_shader_filter().to_string()),
     };
-    let loaded = session
-        .material_catalog_filtered_with_favorites(
+    let browse = |session: &mut Session, offset, limit| {
+        session.material_catalog_filtered_with_favorites(
             &window.get_filter(),
             &window.get_group(),
-            window.get_offset().max(0) as usize,
-            36,
+            offset,
+            limit,
             &filter,
             favorites,
         )
-        .and_then(|catalog| {
-            let last_page = catalog.total.saturating_sub(1) / 36 * 36;
-            if catalog.offset > last_page {
-                window.set_offset(last_page as i32);
-                session.material_catalog_filtered_with_favorites(
-                    &window.get_filter(),
-                    &window.get_group(),
-                    last_page,
-                    36,
-                    &filter,
-                    favorites,
-                )
-            } else {
-                Ok(catalog)
-            }
-        });
+    };
+    let mut loaded = browse(session, start, limit);
+    if start == 0
+        && window.get_group() == "used"
+        && window.get_filter().is_empty()
+        && loaded.as_ref().is_ok_and(|catalog| catalog.total == 0)
+    {
+        window.set_group("all".into());
+        loaded = browse(session, start, limit);
+    }
     let catalog = match loaded {
         Ok(catalog) => catalog,
         Err(error) => {
@@ -1075,7 +1105,7 @@ fn refresh_material_catalog_with_favorites(
             window.set_preview(slint::Image::default());
             window.set_detail(error.into());
             window.set_fgd_exclusion_status(if window.get_exclude_fgd_materials() {
-                "FGD directory filter requested · Catalog unavailable. Turn off Hide FGD-excluded directories to override this filter."
+                "FGD directory filter requested · Catalog unavailable. Turn off Hide FGD-excluded folders to override this filter."
             } else {
                 "FGD directory filter off · Catalog unavailable."
             }.into());
@@ -1140,13 +1170,11 @@ fn refresh_material_catalog_with_favorites(
     );
     window.set_source_ids(ModelRc::new(VecModel::from(source_ids)));
     window.set_source_labels(ModelRc::new(VecModel::from(source_labels)));
+    let mut heading = "";
     let groups = catalog
         .groups
         .into_iter()
-        .map(|group| MaterialGroup {
-            id: group.id.into(),
-            label: format!("{} ({})", group.label, group.count).into(),
-        })
+        .map(|group| material_group(group, &mut heading))
         .collect::<Vec<_>>();
     window.set_groups(ModelRc::new(VecModel::from(groups)));
     window.set_total(catalog.total as i32);
@@ -1158,10 +1186,8 @@ fn refresh_material_catalog_with_favorites(
         }
     } else {
         format!(
-            "{}–{} of {} materials{}",
-            catalog.offset + 1,
-            catalog.offset + catalog.entries.len(),
-            catalog.total,
+            "{}{}",
+            crate::count::count(catalog.total, "material", "materials"),
             if catalog.shader_scan.required && !catalog.shader_scan.matches_complete {
                 " · confirmed matches"
             } else {
@@ -1175,6 +1201,7 @@ fn refresh_material_catalog_with_favorites(
     } else {
         session::MaterialPreviewLayer::Primary
     };
+    let loaded_count = catalog.entries.len();
     let tiles = catalog
         .entries
         .into_iter()
@@ -1197,7 +1224,10 @@ fn refresh_material_catalog_with_favorites(
                 ),
                 Err(error) => (slint::Image::default(), error.into()),
             };
+            let (folder, label) = entry.name.rsplit_once('/').unwrap_or(("", &entry.name));
             MaterialTile {
+                label: label.into(),
+                folder: folder.into(),
                 preview: image,
                 preview_error,
                 name: entry.name.into(),
@@ -1210,12 +1240,17 @@ fn refresh_material_catalog_with_favorites(
         })
         .collect::<Vec<_>>();
     let rows = tiles
-        .chunks(3)
+        .chunks(TILE_COLUMNS)
         .map(|tiles| MaterialTileRow {
             tiles: ModelRc::new(VecModel::from(tiles.to_vec())),
         })
         .collect::<Vec<_>>();
-    window.set_rows(ModelRc::new(VecModel::from(rows)));
+    let model = window.get_rows();
+    match model.as_any().downcast_ref::<VecModel<MaterialTileRow>>() {
+        Some(shown) if start > 0 => shown.extend(rows),
+        _ => window.set_rows(ModelRc::new(VecModel::from(rows))),
+    }
+    window.set_loaded((start + loaded_count) as i32);
     window.set_favorite(favorites.contains(&window.get_material()));
 }
 
@@ -1600,8 +1635,8 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
     }
     window.set_filter("".into());
     window.set_material(material.into());
-    window.set_group("all".into());
-    window.set_offset(0);
+    window.set_group(if sprite_target { "all" } else { "used" }.into());
+    window.set_loaded(0);
     refresh_material_catalog(&window, &mut session);
     refresh_material_window(&window, &mut session);
     if let Some(error) = initial_error {

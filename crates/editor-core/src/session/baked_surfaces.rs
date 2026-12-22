@@ -57,16 +57,13 @@ impl PreparationOptions {
         if self.particle_lighting_only
             && (!self.compiled_particle_lighting || self.compiled_static_props)
         {
-            return Err(
-                "Particles only requires Compiled particle lighting without Compiled static props"
-                    .into(),
-            );
+            return Err("Particles only requires Particle lighting without Static props".into());
         }
         if self.authored_particle_styles && !self.particle_lighting_only {
-            return Err("Map-start styles require Particles only".into());
+            return Err("Light patterns of the map require Particles only".into());
         }
         if self.settled_dynamic_lights && !self.authored_particle_styles {
-            return Err("Settled dynamic lights require Map-start styles".into());
+            return Err("Dynamic lights at rest require Light patterns of the map".into());
         }
         if self.draw_lod > 7 {
             return Err("Draw LOD must be 0–7; prepare again to change it".into());
@@ -167,7 +164,7 @@ impl Ready {
         if self.particles.is_some() {
             options.validate()?;
             if self.preparation.authored_particle_styles && !options.style_gains.is_empty() {
-                return Err("Map-start styles require an empty manual gain list".into());
+                return Err("Light patterns of the map require an empty manual gain list".into());
             }
             let styles = self.available_styles(options.channel)?;
             if options
@@ -181,7 +178,7 @@ impl Ready {
                 );
             }
             if options.gain(0) != 1.0 {
-                return Err("Compiled particle lighting requires Normal light gain 1".into());
+                return Err("Particle lighting requires Normal light gain 1".into());
             }
         } else {
             self.scene.validate_settings(options)?;
@@ -963,7 +960,7 @@ impl Session {
             "prepare_available":build["current"]==true && !self.baked_surfaces.worker.busy(),"prepare_unavailable_reason":if self.baked_surfaces.worker.busy(){Some("Wait for the baked surface worker")}else if build["current"]!=true{Some("Compile a current successful owned build first")}else{None},
             "suppression_reason":self.baked_surface_suppression_reason(),
             "record_kind":record_kind,"page":{"record_kind":record_kind,"offset":offset,"limit":limit,"total":total,"returned":rows.len(),"next_offset":total.filter(|total|offset+rows.len()<*total).map(|_|offset+rows.len()),"rows":rows},
-            "record_unavailable_reason":if record_kind == RecordKind::StaticProps && prop_scene.is_none(){Some("Prepare with Compiled static props enabled to inspect static props")}else{None},
+            "record_unavailable_reason":if record_kind == RecordKind::StaticProps && prop_scene.is_none(){Some("Prepare with Static props enabled to inspect static props")}else{None},
             "counts":surfaces.map(|surfaces|json!({"faces":surfaces.len(),"world_detail":surfaces.iter().filter(|surface|surface.model==0&&!surface.terrain).count(),"terrain":surfaces.iter().filter(|surface|surface.terrain).count(),"brush_model":surfaces.iter().filter(|surface|surface.model!=0&&!surface.terrain).count()})),
             "retained_geometry_bytes":ready.map(|ready|ready.scene.retained_bytes()+ready.props.as_ref().map_or(0,|props|props.scene.retained_bytes())),"preview_resources_bytes":ready.map(|ready|ready.assets.as_ref().map_or(0,|assets|assets.bytes)+ready.props.as_ref().map_or(0,|props|props.bytes)),
             "region_faces":surfaces.map(|surfaces|surfaces.iter().filter(|surface|self.baked_surface_in_region(surface)).count()),
@@ -1145,7 +1142,7 @@ impl Session {
                 let props = ready
                     .props
                     .as_ref()
-                    .ok_or("Prepare with Compiled static props enabled first")?;
+                    .ok_or("Prepare with Static props enabled first")?;
                 let bounds = props
                     .scene
                     .bounds(ready.preparation.draw_lod, Some(prop), |_| true)?
@@ -1212,11 +1209,11 @@ impl Session {
             .baked_surfaces
             .ready
             .as_ref()
-            .ok_or("Compiled particle lighting preparation is unavailable")?;
+            .ok_or("Particle lighting preparation is unavailable")?;
         let lighting = ready
             .particles
             .as_ref()
-            .ok_or("Compiled particle lighting preparation is unavailable")?;
+            .ok_or("Particle lighting preparation is unavailable")?;
         let options = &self.baked_surfaces.options;
         let channel = options.channel.bsp_kind();
         if ready.preparation.authored_particle_styles {

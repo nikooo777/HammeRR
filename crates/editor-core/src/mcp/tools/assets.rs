@@ -66,7 +66,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Capture an owned sound choice for 1–64 complete entities sharing a writable FGD sound field. Use id or ids; omit both for the exact selection. Optional key chooses a common field; when several fields exist, inspect available_fields and call set_sound_choice_field explicitly. Reports captured source values and mixed state. resume=true reuses only a valid identical target set. Finish geometry previews first. No autoplay or source/history/camera changes. Shared with Entity → Choose sounds… and inspector Browse…."
+        description = "Capture an owned sound choice for 1–64 complete entities sharing a writable FGD sound field. Use id or ids; omit both for the exact selection. Optional key chooses a common field; when several fields exist, inspect available_fields and call set_sound_choice_field explicitly. Reports captured source values and mixed state. resume=true reuses only a valid identical target set. Finish geometry previews first. No autoplay or source/history/camera changes. Shared with Entity → Assets → Choose sounds… and inspector Browse…."
     )]
     pub(in crate::mcp) fn begin_sound_choice(
         &self,

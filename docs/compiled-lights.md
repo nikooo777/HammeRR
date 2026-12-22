@@ -6,22 +6,22 @@ Read native light records and their captured authored sources from the last succ
 
 1. Compile with **Direct LDR** or **Direct LDR + HDR**.
 2. Open **Build details… → Compiled lights…**.
-3. Choose **Channel**.
-4. Read **Record**, **Kind**, **Style**, **Origin**, **Intensity**, **Flags** and **Source**.
-5. Select a row for **Source association**, including an emitting face's original material, and other stored fields.
-6. Use **Previous lights** and **Next lights** to change pages.
+3. Choose **LDR** or **HDR**.
+4. Read each light's kind, style, position and intensity in the list.
+5. Select a row to see where it **Comes from**, including an emitting face's original material, and its other stored fields.
+6. Use **Previous** and **Next** to change pages.
 7. Select a current **point**, **spot** or **surface** record, then click **Frame light** to frame its stored origin or emission centroid.
 8. For an available current source, click **Select source**, **Select source face** or **Select containing reference**.
 9. To frame an authored sun/sky source, select its source, then use **Frame** in the viewport.
-10. For a **point**, **spot** or **surface** row, click **Inspect source visibility**
+10. For a **point**, **spot** or **surface** row, click **Show visibility…**
     to open its stored source cluster in the [visibility inspector](visibility.md).
 
-Use **Refresh inspection** after changing sources or building again.
+Use **Refresh** after changing sources or building again.
 The inspector is also available from **Build settings…** and explains when no build output is available.
 
 **Frame light** keeps the current projection and frames a 32-unit box around the native origin. It rechecks the owned build and source guards when clicked. Map selection, history, settings and ordinary unapplied drafts remain unchanged. Finish or cancel an active viewport gesture or block preview before framing.
 
-**Source association** identifies a captured light entity for point, spot and known sun/sky records. For generated surface lights, it identifies the compiled emitting face, original material and authored solid/side instead of inventing a light entity. Instance sources include their outer helper, leaf file and complete **Occurrence** route. Each route lists authored helper IDs and referenced files from root to leaf, distinguishing repeated uses of the same source.
+**Comes from** identifies a captured light entity for point, spot and known sun/sky records. For generated surface lights, it identifies the compiled emitting face, original material and authored solid/side instead of inventing a light entity. Instance sources include their outer helper, leaf file and complete **Occurrence** route. Each route lists authored helper IDs and referenced files from root to leaf, distinguishing repeated uses of the same source.
 
 Zero-intensity lights keep their identities; a wide authored spotlight may appear as a native point. Historical source addresses describe the build's original snapshot and cannot select today's source.
 
@@ -33,11 +33,11 @@ Undo history and property drafts. Finish geometry drafts and viewport work first
 Selection does not expand groups, reveal hidden objects or open child files.
 Missing source metadata blocks selection; native framing keeps its separate rules.
 
-For a selected root face, **Baked lightmaps… → Inspect selected authored face**
+For a selected root face, **Baked lightmaps… → From the selected face**
 finds its compiled matches. MCP can also find an instance face's matches using
 the exact captured occurrence; see [MCP](mcp.md).
 
-**Inspect source visibility** uses the record's stored cluster from the same BSP.
+**Show visibility…** uses the record's stored cluster from the same BSP.
 It does not classify the light's position again. Historical records can be
 inspected; showing visibility bounds requires a current build. PVS and PAS show
 potential visibility or audibility. They do not show native light winners,

@@ -1,15 +1,15 @@
 import { Theme } from "theme.slint";
-import { Button, CheckBox, ComboBox, ScrollView, Slider, StandardTableView } from "widgets.slint";
-import { Segmented } from "kit.slint";
+import { Button, CheckBox, ComboBox, Slider, StandardTableView } from "widgets.slint";
+import { FieldRow, Icon, IconButton, ListFrame, MutedText, Pager, SectionHeader, Segmented } from "kit.slint";
 
 export component BakedSurfacesWindow inherits Window {
+    preferred-width: 680px;
+    preferred-height: 720px;
+    min-width: 600px;
+    min-height: 600px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Baked surfaces - HammeRR";
-    preferred-width: 780px;
-    preferred-height: 840px;
-    min-width: 680px;
-    min-height: 650px;
     in property <string> state;
     in property <string> summary;
     in property <string> channels;
@@ -65,26 +65,23 @@ export component BakedSurfacesWindow inherits Window {
         }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 10px;
+            spacing: Theme.space;
             HorizontalLayout {
                 spacing: Theme.space;
                 Text { text: "Baked surfaces"; font-size: Theme.font-display; font-weight: 600; }
                 Rectangle { horizontal-stretch: 1; }
                 Text { text: root.state; vertical-alignment: center; color: Theme.warning; }
             }
-            if root.summary != "": Text { text: root.summary; wrap: word-wrap; }
-            HorizontalLayout {
-                spacing: 8px;
-                CheckBox { text: "Compiled static props"; checked <=> root.compiled-static-props; enabled: !root.worker-active && !root.only-particles; }
-                Text { text: "Draw LOD"; vertical-alignment: center; }
-                ComboBox { model: ["0", "1", "2", "3", "4", "5", "6", "7"]; current-index <=> root.draw-lod; enabled: !root.worker-active && root.compiled-static-props && !root.only-particles; }
-                Text { text: "Changing these options requires Prepare."; wrap: word-wrap; color: Theme.text-muted; horizontal-stretch: 1; }
-            }
+            if root.summary != "": MutedText { text: root.summary; }
+            SectionHeader { text: "WHAT TO SHOW"; collapsible: false; inset: false; }
             HorizontalLayout {
                 spacing: Theme.space;
-                CheckBox { text: "Compiled particle lighting"; checked <=> root.compiled-particle-lighting; enabled: !root.worker-active; }
+                CheckBox { text: "Static props"; checked <=> root.compiled-static-props; enabled: !root.worker-active && !root.only-particles; }
+                if root.compiled-static-props && !root.only-particles: Text { text: "Detail level"; color: Theme.text-muted; vertical-alignment: center; }
+                if root.compiled-static-props && !root.only-particles: ComboBox { width: 72px; model: ["0", "1", "2", "3", "4", "5", "6", "7"]; current-index <=> root.draw-lod; enabled: !root.worker-active; accessible-label: "Model detail level"; }
+                CheckBox { text: "Particle lighting"; checked <=> root.compiled-particle-lighting; enabled: !root.worker-active; }
                 if root.compiled-particle-lighting: Segmented {
-                    options: ["With baked surfaces", "Particles only"];
+                    options: ["With surfaces", "Particles only"];
                     current: root.particle-lighting-only ? 1 : 0;
                     label: "particle lighting preview layer";
                     enabled: !root.worker-active;
@@ -95,107 +92,88 @@ export component BakedSurfacesWindow inherits Window {
             if root.only-particles: HorizontalLayout {
                 spacing: Theme.space;
                 Segmented {
-                    options: ["Fixed gains", "Map-start styles"];
+                    options: ["Fixed strength", "Light patterns of the map"];
                     current: root.authored-particle-styles ? 1 : 0;
                     label: "particle light styles";
                     enabled: !root.worker-active;
                     activated(index) => { root.authored-particle-styles = index == 1; }
                 }
-                if root.authored-particle-styles: CheckBox {
-                    text: "Settled dynamic lights";
-                    checked <=> root.settled-dynamic-lights;
-                    enabled: !root.worker-active;
-                }
+                if root.authored-particle-styles: CheckBox { text: "Dynamic lights at rest"; checked <=> root.settled-dynamic-lights; enabled: !root.worker-active; }
                 Rectangle { horizontal-stretch: 1; }
             }
             HorizontalLayout {
-                spacing: 8px;
-                Button { text: "Prepare"; enabled: !root.worker-active; clicked => { root.prepare-surfaces(); } }
-                Button { text: "Cancel preparation"; enabled: root.worker-active && root.has-token; clicked => { root.cancel-preparation(); } }
-                Button { text: "Inspect"; clicked => { root.refresh-inspection(); } }
+                spacing: Theme.space;
+                Button { text: "Prepare"; primary: true; enabled: !root.worker-active; clicked => { root.prepare-surfaces(); } }
+                if root.worker-active: Button { text: "Cancel"; enabled: root.has-token; clicked => { root.cancel-preparation(); } }
                 Button { text: "Show"; enabled: root.has-token && !root.worker-active; clicked => { root.show-surfaces(); } }
                 Button { text: "Hide"; enabled: root.has-token; clicked => { root.hide-surfaces(); } }
                 Button { text: "Clear"; enabled: root.has-token; clicked => { root.clear-surfaces(); } }
                 Rectangle { horizontal-stretch: 1; }
+                IconButton { icon: Icon.refresh; tooltip: "Refresh"; clicked => { root.refresh-inspection(); } }
             }
-            HorizontalLayout {
-                spacing: 8px;
-                Text { text: "Channel"; vertical-alignment: center; }
-                ComboBox { model: ["LDR", "HDR"]; current-index <=> root.channel-index; enabled: root.has-token && !root.worker-active; }
-                Text { text: root.channels; wrap: word-wrap; horizontal-stretch: 1; color: Theme.text-muted; }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                Text { text: root.legacy-exposure-enabled ? "Exposure (EV)" : "Legacy EV (inactive)"; vertical-alignment: center; width: 132px; }
-                Slider { minimum: -8; maximum: 8; value <=> root.exposure-ev; enabled: root.has-token && !root.worker-active && root.legacy-exposure-enabled; accessible-label: "Baked surfaces legacy exposure EV"; horizontal-stretch: 1; }
-                Text { text: "\{round(root.exposure-ev * 100) / 100}"; width: 50px; vertical-alignment: center; }
-            }
-            if root.exposure-context != "": Text { text: root.exposure-context; wrap: word-wrap; color: Theme.text-muted; }
-            HorizontalLayout {
-                spacing: 8px;
-                if !root.authored-styles-active: ComboBox {
-                    model: root.style-options;
-                    current-index <=> root.style-index;
-                    enabled: root.has-token && !root.worker-active && root.style-options.length > 0;
-                    selected => { root.choose-style(self.current-index); }
+            lighting-header := SectionHeader { text: "BRIGHTNESS AND LIGHT STYLES"; inset: false; }
+            if lighting-header.expanded: VerticalLayout {
+                spacing: Theme.space;
+                FieldRow {
+                    label: "Channel"; label-width: 104px; inset: false;
+                    Segmented { label: "Light channel"; options: ["LDR", "HDR"]; current: root.channel-index; enabled: root.has-token && !root.worker-active; activated(index) => { root.channel-index = index; } }
+                    Text { text: root.channels; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                 }
-                if !root.authored-styles-active: Text { text: "Gain"; vertical-alignment: center; }
-                if !root.authored-styles-active: Slider { minimum: 0; maximum: 2; value <=> root.style-gain; enabled: root.has-token && !root.worker-active && root.style-options.length > 0 && !root.style-gain-fixed; horizontal-stretch: 1; }
-                if !root.authored-styles-active: Text { text: "\{round(root.style-gain * 100) / 100}"; width: 50px; vertical-alignment: center; }
-                if root.authored-styles-active: Rectangle { horizontal-stretch: 1; }
-                Button { text: "Apply lighting"; enabled: root.has-token && !root.worker-active; clicked => { root.apply-lighting(); } }
-            }
-            Text {
-                text: root.authored-styles-active
-                    ? "Particles use initial map light patterns. Each particle keeps its birth tint."
-                    : root.particle-style-gains
-                    ? "Gains affect matching faces and compiled particle lights. Normal is fixed at 1 and omitted styles are off. Static props keep baked weight 1."
-                    : "Gains affect faces. Style 0 defaults to 1 and omitted styles are off. Static props keep baked weight 1.";
-                wrap: word-wrap;
-                color: Theme.text-muted;
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                Text { text: "Record kind"; vertical-alignment: center; }
-                records := ComboBox { model: ["Faces", "Static props"]; current-index <=> root.record-index; selected => { root.choose-record-kind(records.current-index); } }
-                Rectangle { horizontal-stretch: 1; }
-            }
-            StandardTableView {
-                rows: root.face-rows;
-                columns: [
-                    { title: "Record", width: 96px },
-                    { title: "Receiver", width: 150px },
-                    { title: "Material / model", min-width: 240px, horizontal-stretch: 1 },
-                ];
-                current-row <=> root.current-row;
-                current-row-changed(row) => { root.choose-face(row); }
-                sort-ascending(column) => { self.columns[column].sort-order = SortOrder.unsorted; }
-                sort-descending(column) => { self.columns[column].sort-order = SortOrder.unsorted; }
-                accessible-label: "Baked surfaces in native record order";
-                min-height: 130px;
-                vertical-stretch: 1;
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                Button { text: "Previous"; enabled: root.previous; clicked => { root.page-faces(-1); } }
-                Button { text: "Next"; enabled: root.next; clicked => { root.page-faces(1); } }
-                Text { text: root.page; vertical-alignment: center; }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: root.record-index == 0 ? "Frame face" : "Frame static prop"; enabled: root.can-frame; clicked => { root.frame-face(); } }
-                if root.record-index == 1: Button { text: "Prepared prop samples…"; enabled: root.can-inspect-prop-samples; clicked => { root.inspect-prop-samples(); } }
-            }
-            if root.face-summary != "": Text { text: root.face-summary; wrap: word-wrap; color: Theme.text-muted; }
-            ScrollView {
-                content-width: self.width;
-                min-height: 40px;
-                preferred-height: 58px;
-                max-height: 90px;
-                if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.warning; }
+                FieldRow {
+                    label: "Exposure (EV)"; label-width: 104px; inset: false;
+                    Slider { minimum: -8; maximum: 8; value <=> root.exposure-ev; enabled: root.has-token && !root.worker-active && root.legacy-exposure-enabled; accessible-label: "Baked surfaces exposure"; horizontal-stretch: 1; }
+                    Text { text: "\{round(root.exposure-ev * 100) / 100}"; width: 40px; vertical-alignment: center; }
+                }
+                if root.exposure-context != "": MutedText { text: root.exposure-context; }
+                if !root.authored-styles-active: FieldRow {
+                    label: "Light style"; label-width: 104px; inset: false;
+                    ComboBox { width: 180px; model: root.style-options; current-index <=> root.style-index; enabled: root.has-token && !root.worker-active && root.style-options.length > 0; accessible-label: "Light style"; selected => { root.choose-style(self.current-index); } }
+                    Slider { minimum: 0; maximum: 2; value <=> root.style-gain; enabled: root.has-token && !root.worker-active && root.style-options.length > 0 && !root.style-gain-fixed; accessible-label: "Light style strength"; horizontal-stretch: 1; }
+                    Text { text: "\{round(root.style-gain * 100) / 100}"; width: 40px; vertical-alignment: center; }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space;
+                    MutedText { text: root.authored-styles-active ? "Particles follow the light patterns the map starts with." : root.particle-style-gains ? "Sets how strong each light style is on faces and particles." : "Sets how strong each light style is on faces. Static props do not change."; horizontal-stretch: 1; vertical-alignment: center; }
+                    Button { text: "Apply lighting"; enabled: root.has-token && !root.worker-active; clicked => { root.apply-lighting(); } }
+                }
             }
             HorizontalLayout {
                 spacing: Theme.space;
+                SectionHeader { text: "IN THE BUILD"; collapsible: false; inset: false; horizontal-stretch: 1; }
+                Segmented { label: "Record kind"; options: ["Faces", "Static props"]; current: root.record-index; activated(index) => { root.record-index = index; root.choose-record-kind(index); } }
+            }
+            ListFrame {
+                min-height: 130px;
+                vertical-stretch: 1;
+                empty: root.face-rows.length == 0;
+                empty-text: "Nothing to show. Prepare the baked surfaces first.";
+                StandardTableView {
+                    rows: root.face-rows;
+                    columns: [
+                        { title: "Record", width: 96px },
+                        { title: "Receiver", width: 150px },
+                        { title: "Material / model", min-width: 240px, horizontal-stretch: 1 },
+                    ];
+                    current-row <=> root.current-row;
+                    current-row-changed(row) => { root.choose-face(row); }
+                    sort-ascending(column) => { self.columns[column].sort-order = SortOrder.unsorted; }
+                    sort-descending(column) => { self.columns[column].sort-order = SortOrder.unsorted; }
+                    accessible-label: "Baked surfaces in native record order";
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.space;
+                Pager { previous: root.previous; next: root.next; label: root.page; turn(step) => { root.page-faces(step); } }
                 Rectangle { horizontal-stretch: 1; }
+                Button { text: root.record-index == 0 ? "Frame face" : "Frame prop"; enabled: root.can-frame; clicked => { root.frame-face(); } }
+                if root.record-index == 1: Button { text: "Lighting samples…"; enabled: root.can-inspect-prop-samples; clicked => { root.inspect-prop-samples(); } }
+            }
+            if root.face-summary != "": Text { text: root.face-summary; wrap: word-wrap; color: Theme.text-muted; }
+            if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.warning; }
+            HorizontalLayout {
+                spacing: Theme.space;
                 Button { text: "Close"; clicked => { root.close-dialog(); } }
+                Rectangle { horizontal-stretch: 1; }
             }
         }
     }

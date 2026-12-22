@@ -39,10 +39,7 @@ impl Session {
         if preview.owner != actor {
             return Err("Review the other actor's linked path before picking a position".into());
         }
-        let pick = preview
-            .picking
-            .as_ref()
-            .ok_or("Choose Pick position first")?;
+        let pick = preview.picking.as_ref().ok_or("Choose Pick first")?;
         if !pick.context.is_current(self) {
             return Err("Scene, view or camera changed; choose Pick position again".into());
         }

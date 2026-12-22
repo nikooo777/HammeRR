@@ -1,12 +1,15 @@
 import { Theme } from "theme.slint";
-import { Button, CheckBox, ComboBox, LineEdit } from "widgets.slint";
+import { FieldRow, MaterialField, MutedText } from "kit.slint";
+import { Button, CheckBox, ComboBox } from "widgets.slint";
 
 export component MaterialReplaceWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Replace materials - HammeRR";
-    preferred-width: 680px;
-    preferred-height: 590px;
+    preferred-width: 560px;
+    preferred-height: 420px;
+    min-width: 500px;
+    min-height: 380px;
     in-out property <string> source;
     in-out property <string> replacement;
     in-out property <int> scope;
@@ -32,59 +35,26 @@ export component MaterialReplaceWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 14px;
+            spacing: Theme.space-lg;
             Text { text: "Replace materials"; font-size: Theme.font-display; font-weight: 600; }
             Text { text: "Change a material across the map or within your selection."; color: Theme.text-muted; }
-            HorizontalLayout {
-                spacing: 12px;
-                Rectangle {
-                    width: 80px; height: 80px; background: Theme.field; border-radius: 6px; border-width: 1px; border-color: Theme.border;
-                    source-thumbnail := Image { width: parent.width; height: parent.height; source: root.source-preview; image-fit: contain; }
-                }
-                VerticalLayout {
-                    spacing: 6px;
-                    alignment: center;
-                    Text { text: "Find this material"; font-weight: 600; }
-                    HorizontalLayout {
-                        spacing: Theme.space;
-                        LineEdit { text <=> root.source; placeholder-text: "brick/brickwall001a"; accessible-label: "Find this material"; edited => { root.search-edited(); } accepted => { root.find(); } }
-                        Button { text: "Choose source…"; clicked => { root.browse(false); } }
-                    }
-                }
-            }
-            HorizontalLayout {
-                spacing: 12px;
-                Text { text: "Search in"; vertical-alignment: center; color: Theme.text-muted; }
-                ComboBox { width: 200px; model: ["Whole map", "Selected objects", "Selected faces"]; current-index <=> root.scope; selected => { root.search-edited(); } }
+            MaterialField { label: "Find"; label-width: 72px; thumbnail: root.source-preview; placeholder: "brick/brickwall001a"; material <=> root.source; edited => { root.search-edited(); } accepted => { root.find(); } browse => { root.browse(false); } }
+            FieldRow {
+                label: "Search in"; label-width: 72px; inset: false;
+                ComboBox { width: 170px; model: ["Whole map", "Selected objects", "Selected faces"]; current-index <=> root.scope; accessible-label: "Search in"; selected => { root.search-edited(); } }
                 CheckBox { text: "Include hidden faces"; checked <=> root.include-hidden; toggled => { root.search-edited(); } }
                 Rectangle { horizontal-stretch: 1; }
             }
-            HorizontalLayout {
-                spacing: 12px;
+            FieldRow {
+                label: ""; label-width: 72px; inset: false;
                 Button { text: "Find faces"; clicked => { root.find(); } }
                 Button { text: "Select matches"; enabled: root.ready; clicked => { root.select-matches(); } }
-                Text { text: "Exact path · ignores case"; color: Theme.text-muted; vertical-alignment: center; horizontal-stretch: 1; }
+                Rectangle { horizontal-stretch: 1; }
             }
             if root.summary != "": Text { text: root.summary; font-weight: 600; wrap: word-wrap; }
             Rectangle { height: 1px; background: Theme.border; }
-            HorizontalLayout {
-                spacing: 12px;
-                Rectangle {
-                    width: 80px; height: 80px; background: Theme.field; border-radius: 6px; border-width: 1px; border-color: Theme.border;
-                    replacement-thumbnail := Image { width: parent.width; height: parent.height; source: root.replacement-preview; image-fit: contain; }
-                }
-                VerticalLayout {
-                    spacing: 6px;
-                    alignment: center;
-                    Text { text: "Replace with"; font-weight: 600; }
-                    HorizontalLayout {
-                        spacing: Theme.space;
-                        LineEdit { text <=> root.replacement; placeholder-text: "Choose the new material"; accessible-label: "Replace with"; edited => { root.replacement-edited(); } }
-                        Button { text: "Choose replacement…"; clicked => { root.browse(true); } }
-                    }
-                }
-            }
-            Text { text: "UV placement and face lighting stay as authored. Hidden faces remain hidden."; color: Theme.text-muted; wrap: word-wrap; }
+            MaterialField { label: "Replace with"; label-width: 72px; thumbnail: root.replacement-preview; placeholder: "Choose the new material"; material <=> root.replacement; edited => { root.replacement-edited(); } browse => { root.browse(true); } }
+            MutedText { text: "Texture placement and lighting settings stay the same. Hidden faces stay hidden."; }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {

@@ -61,7 +61,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Add the current object selection to the captured shared group draft. Completely selected existing groups become nested members; group bypass permits selecting individual members. Does not edit source/history. UI: Add current selection."
+        description = "Add the current object selection to the captured shared group draft. Completely selected existing groups become nested members; group bypass permits selecting individual members. Does not edit source/history. UI: Add map selection."
     )]
     pub(in crate::mcp) fn add_object_group_selection(
         &self,
@@ -128,7 +128,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Compatibility setter for object selection rules: true chooses Objects (whole world brushes/entities without groups), false chooses Groups (outermost native groups). To select individual entity brushes choose Solids through set_object_selection_mode. Shared Session setting; current selection and source/history are preserved, pending object gestures retire. Explicit group/member selection works in every mode. UI: Object groups… → Bypass groups."
+        description = "Compatibility setter for object selection rules: true chooses Objects (whole world brushes/entities without groups), false chooses Groups (outermost native groups). To select individual entity brushes choose Solids through set_object_selection_mode. Shared Session setting; current selection and source/history are preserved, pending object gestures retire. Explicit group/member selection works in every mode. UI: Object groups… → Ignore groups when selecting."
     )]
     pub(in crate::mcp) fn set_group_selection_bypass(
         &self,
@@ -174,7 +174,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Replace the complete layer draft fields using its latest token and version: name, RGB color, optional parent (omit/null for root), and full direct member IDs. Whole objects and entity-owned solid IDs are supported; Faces-mode UI selection targets owning brushes. Memberships in other layers remain. Returns incremented version and valid/error. Invalid fields do not mutate the map. UI: Layers… → Review changes."
+        description = "Replace the complete layer draft fields using its latest token and version: name, RGB color, optional parent (omit/null for root), and full direct member IDs. Whole objects and entity-owned solid IDs are supported; Faces-mode UI selection targets owning brushes. Memberships in other layers remain. Returns incremented version and valid/error. Invalid fields do not mutate the map. UI: Layers… → Preview changes."
     )]
     pub(in crate::mcp) fn update_layer_edit(
         &self,
@@ -234,7 +234,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Hide or show layer members through the same undoable object-visibility operation as other tools. Uses get_layers.snapshot; action hide/show and recursive (defaulttrue). Hiding also omits objects from compilation. Owned-brush matches act on their whole entity. This is not an independent editor-only layer filter. UI: Layers… → Hide members / Show members."
+        description = "Hide or show layer members through the same undoable object-visibility operation as other tools. Uses get_layers.snapshot; action hide/show and recursive (defaulttrue). Hiding also omits objects from compilation. Owned-brush matches act on their whole entity. This is not an independent editor-only layer filter. UI: Layers… → Hide / Show."
     )]
     pub(in crate::mcp) fn set_layer_visibility(
         &self,

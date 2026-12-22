@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView, TextEdit } from "widgets.slint";
-import { FieldRow, SelectableRow } from "kit.slint";
+import { FieldRow, Icon, IconButton, MutedText, Pager, SectionHeader, Segmented, SelectableRow, VectorRow } from "kit.slint";
 
 export struct VisibilityCategoryRow { id: string, label: string, detail: string, excluded: bool, available: bool }
 export struct VisibilityExclusionRow { index: int, summary: string }
@@ -16,37 +16,18 @@ component BoundsFields inherits VerticalLayout {
     in-out property <string> max-y: "64";
     in-out property <string> max-z: "64";
     spacing: Theme.space;
-    HorizontalLayout {
-        spacing: Theme.space;
-        Text { width: 84px; }
-        Text { horizontal-stretch: 1; text: "X"; color: Theme.axis-x; }
-        Text { horizontal-stretch: 1; text: "Y"; color: Theme.axis-y; }
-        Text { horizontal-stretch: 1; text: "Z"; color: Theme.axis-z; }
-    }
-    HorizontalLayout {
-        spacing: Theme.space;
-        Text { width: 84px; text: "Minimum"; color: Theme.text-muted; vertical-alignment: center; }
-        LineEdit { enabled: root.fields-enabled; min-width: 0px; horizontal-stretch: 1; text <=> root.min-x; input-type: decimal; accessible-label: root.label-prefix + " minimum X"; }
-        LineEdit { enabled: root.fields-enabled; min-width: 0px; horizontal-stretch: 1; text <=> root.min-y; input-type: decimal; accessible-label: root.label-prefix + " minimum Y"; }
-        LineEdit { enabled: root.fields-enabled; min-width: 0px; horizontal-stretch: 1; text <=> root.min-z; input-type: decimal; accessible-label: root.label-prefix + " minimum Z"; }
-    }
-    HorizontalLayout {
-        spacing: Theme.space;
-        Text { width: 84px; text: "Maximum"; color: Theme.text-muted; vertical-alignment: center; }
-        LineEdit { enabled: root.fields-enabled; min-width: 0px; horizontal-stretch: 1; text <=> root.max-x; input-type: decimal; accessible-label: root.label-prefix + " maximum X"; }
-        LineEdit { enabled: root.fields-enabled; min-width: 0px; horizontal-stretch: 1; text <=> root.max-y; input-type: decimal; accessible-label: root.label-prefix + " maximum Y"; }
-        LineEdit { enabled: root.fields-enabled; min-width: 0px; horizontal-stretch: 1; text <=> root.max-z; input-type: decimal; accessible-label: root.label-prefix + " maximum Z"; }
-    }
+    VectorRow { label: "Minimum"; enabled: root.fields-enabled; x-text <=> root.min-x; y-text <=> root.min-y; z-text <=> root.min-z; }
+    VectorRow { label: "Maximum"; enabled: root.fields-enabled; x-text <=> root.max-x; y-text <=> root.max-y; z-text <=> root.max-z; }
 }
 
 export component WorkingRegionWindow inherits Window {
+    preferred-width: 640px;
+    preferred-height: 640px;
+    min-width: 540px;
+    min-height: 430px;
     background: Theme.panel;
     title: "Working region - HammeRR";
     default-font-size: Theme.font;
-    preferred-width: 720px;
-    preferred-height: 720px;
-    min-width: 540px;
-    min-height: 430px;
     in-out property <string> min-x: "-64";
     in-out property <string> min-y: "-64";
     in-out property <string> min-z: "-64";
@@ -115,42 +96,41 @@ export component WorkingRegionWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: Theme.space-lg;
-            Text { text: "Working region visibility"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
-            if root.summary != "": Text { text: root.summary; wrap: word-wrap; color: Theme.text-muted; }
-            Text { text: "Box, distance and inclusion filters combine with AND. Matches to any exclusion stay hidden. Objects stay whole."; wrap: word-wrap; color: Theme.text-muted; }
-            ComboBox {
-                model: ["Box and filters", "Categories and exclusions", "Saved rule profiles"];
-                current-index <=> root.section;
-                accessible-label: "Working region section";
+            spacing: Theme.space;
+            Text { text: "Working region"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
+            MutedText { text: "Hides objects in the editor while you work. The map and builds do not change."; }
+            if root.summary != "": Text { text: root.summary; wrap: word-wrap; color: Theme.info; }
+            HorizontalLayout {
+                Segmented { label: "Working region section"; options: ["Box and filters", "Categories", "Saved profiles"]; current: root.section; activated(index) => { root.section = index; } }
+                Rectangle { horizontal-stretch: 1; }
             }
             ScrollView {
                 content-width: self.width;
                 horizontal-scrollbar-policy: always-off;
                 vertical-stretch: 1;
                 if root.section == 0: VerticalLayout {
+                    alignment: start;
                     padding-right: Theme.space-xl;
-                    spacing: Theme.space-lg;
-                    Text { text: "Box · world units"; color: Theme.text; font-weight: 600; }
+                    spacing: Theme.space;
+                    SectionHeader { text: "BOX"; collapsible: false; inset: false; }
                     CheckBox { text: "Enable box"; checked <=> root.region-enabled; }
                     BoundsFields {
                         label-prefix: "Working region";
                         min-x <=> root.min-x; min-y <=> root.min-y; min-z <=> root.min-z;
                         max-x <=> root.max-x; max-y <=> root.max-y; max-z <=> root.max-z;
                     }
-                    HorizontalLayout { Button { text: "Use selection bounds"; clicked => { root.use-bounds(); } } Rectangle { horizontal-stretch: 1; } }
-                    CheckBox { text: "Center box on camera"; checked <=> root.follow-camera; }
-                    Text { text: "Keeps the entered box dimensions and moves its center with the camera while the box is enabled."; wrap: word-wrap; color: Theme.text-muted; }
+                    HorizontalLayout { padding-left: 84px + Theme.space; Button { text: "Use selection bounds"; clicked => { root.use-bounds(); } } Rectangle { horizontal-stretch: 1; } }
+                    CheckBox { text: "Move the box with the camera"; checked <=> root.follow-camera; }
                     if root.effective-box != "": Text { text: root.effective-box; wrap: word-wrap; color: Theme.text-faint; }
-                    Rectangle { height: 1px; background: Theme.border; }
+                    SectionHeader { text: "Draw distance"; collapsible: false; inset: false; }
                     CheckBox { text: "Limit draw distance"; checked <=> root.draw-distance-enabled; }
                     FieldRow {
                         label: "Distance"; inset: false;
                         LineEdit { enabled: root.draw-distance-enabled; text <=> root.draw-distance; input-type: decimal; accessible-label: "Draw distance in world units"; }
                         Text { text: "world units"; color: Theme.text-muted; vertical-alignment: center; }
                     }
-                    Text { text: "Measures from the camera to the nearest point on each whole object's bounds."; wrap: word-wrap; color: Theme.text-muted; }
-                    Rectangle { height: 1px; background: Theme.border; }
+                    MutedText { text: "Measured to the nearest part of each object."; }
+                    SectionHeader { text: "Object filter"; collapsible: false; inset: false; }
                     CheckBox { text: "Enable object filter"; checked <=> root.filter-enabled; }
                     FieldRow {
                         label: "Search"; inset: false;
@@ -166,17 +146,16 @@ export component WorkingRegionWindow inherits Window {
                         CheckBox { enabled: root.filter-enabled; text: "Exact class"; checked <=> root.exact-class; }
                     }
                     FieldRow {
-                        label: "Classes (any exact)"; label-width: Theme.visibility-class-set-label-width; inset: false;
+                        label: "Any of"; inset: false;
                         TextEdit {
                             enabled: root.filter-enabled;
                             height: Theme.visibility-class-set-height;
                             text <=> root.classnames;
                             wrap: word-wrap;
-                            placeholder-text: "Optional · one full classname per line";
+                            placeholder-text: "Full class names, one per line";
                             accessible-label: "Classes (any exact)";
                         }
                     }
-                    Text { text: "Enter one full classname per line. Any listed exact class may match, ignoring letter case. Class and other filters still apply. Leave empty for no class-set rule."; wrap: word-wrap; color: Theme.text-muted; }
                     FieldRow {
                         label: "Entity name"; inset: false;
                         LineEdit { enabled: root.filter-enabled; text <=> root.targetname; placeholder-text: "Targetname contains…"; accessible-label: "Object filter entity name"; }
@@ -189,7 +168,7 @@ export component WorkingRegionWindow inherits Window {
                         label: "Visibility"; inset: false;
                         ComboBox { enabled: root.filter-enabled; model: ["Visible and hidden", "Visible", "Hidden"]; current-index <=> root.visibility; accessible-label: "Object filter authored visibility"; }
                     }
-                    Text { text: "Search, class, name and material use case-insensitive substrings. Exact class matches the complete class name. Visibility checks saved hidden state and never reveals hidden objects."; wrap: word-wrap; color: Theme.text-muted; }
+                    MutedText { text: "An object stays visible only if it matches every field you fill in."; }
                     CheckBox { enabled: root.filter-enabled; text: "Limit object filter to bounds"; checked <=> root.limit-filter-bounds; }
                     if root.limit-filter-bounds: BoundsFields {
                         label-prefix: "Object filter";
@@ -197,17 +176,15 @@ export component WorkingRegionWindow inherits Window {
                         min-x <=> root.filter-min-x; min-y <=> root.filter-min-y; min-z <=> root.filter-min-z;
                         max-x <=> root.filter-max-x; max-y <=> root.filter-max-y; max-z <=> root.filter-max-z;
                     }
-                    Button { text: "Exclude these matches"; enabled: root.filter-enabled; clicked => { root.exclude-matches(); } }
-                    Text { text: "Exclude these matches immediately adds this query to the exclusions and clears the inclusion filter."; wrap: word-wrap; color: Theme.text-muted; }
-                    Text { text: "Changes affect editor display and picking. Saved visibility, selection, Undo history and compilation stay unchanged."; wrap: word-wrap; color: Theme.text-muted; }
+                    HorizontalLayout { Button { text: "Hide these matches instead"; enabled: root.filter-enabled; clicked => { root.exclude-matches(); } } Rectangle { horizontal-stretch: 1; } }
                 }
                 if root.section == 1: VerticalLayout {
+                    alignment: start;
                     padding-right: Theme.space-xl;
-                    spacing: Theme.space-lg;
-                    Text { text: "Automatic categories"; color: Theme.text; font-weight: 600; }
-                    Text { text: "Categories follow authored object types, exact classes and loaded FGD groups. Counts include saved-hidden owners. Category buttons apply immediately."; wrap: word-wrap; color: Theme.text-muted; }
+                    spacing: Theme.space;
+                    SectionHeader { text: "CATEGORIES"; collapsible: false; inset: false; }
+                    MutedText { text: "Hide a whole type, class or FGD group at once."; }
                     if root.fgd-category-status != "": Text { text: root.fgd-category-status; wrap: word-wrap; color: Theme.text-muted; }
-                    Text { text: "FGD groups match literal full classnames, ignoring case. Each group uses one exclusion; inheritance and wildcard expansion do not apply."; wrap: word-wrap; color: Theme.text-muted; }
                     LineEdit { text <=> root.category-query; placeholder-text: "Find categories by type, class or FGD group…"; accessible-label: "Find visibility categories"; edited => { root.category-query-changed(); } }
                     if root.category-message != "": Text { text: root.category-message; wrap: word-wrap; color: Theme.warning; }
                     if root.category-summary != "": Text { text: root.category-summary; wrap: word-wrap; color: Theme.text-muted; }
@@ -215,34 +192,32 @@ export component WorkingRegionWindow inherits Window {
                         spacing: Theme.space-xs;
                         HorizontalLayout {
                             spacing: Theme.space;
-                            Text { text: category.label; color: Theme.text; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center; }
-                            Button { text: category.excluded ? "Remove category exclusion" : "Exclude category"; enabled: root.categories-ready && category.available; clicked => { root.category-exclusion(category.id, !category.excluded); } }
+                            Text { text: category.label; color: category.excluded ? Theme.text-faint : Theme.text; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center; }
+                            IconButton { icon: category.excluded ? Icon.eye-off : Icon.eye; tooltip: category.excluded ? "Show " + category.label : "Hide " + category.label; checked: category.excluded; enabled: root.categories-ready && category.available; clicked => { root.category-exclusion(category.id, !category.excluded); } }
                         }
-                        Text { text: category.detail; wrap: word-wrap; color: Theme.text-faint; }
+                        Text { text: category.detail; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font-small; }
                     }
                     HorizontalLayout {
                         spacing: Theme.space;
-                        Button { text: "Previous"; enabled: root.categories-ready && root.category-previous; clicked => { root.category-page(-1); } }
-                        Button { text: "Next"; enabled: root.categories-ready && root.category-next; clicked => { root.category-page(1); } }
+                        Pager { previous: root.categories-ready && root.category-previous; next: root.categories-ready && root.category-next; turn(step) => { root.category-page(step); } }
                         Rectangle { horizontal-stretch: 1; }
-                        Button { text: "Refresh rules"; clicked => { root.refresh-rules(); } }
+                        IconButton { icon: Icon.refresh; tooltip: "Refresh"; clicked => { root.refresh-rules(); } }
                     }
-                    Rectangle { height: 1px; background: Theme.border; }
-                    Text { text: "Active exclusions"; color: Theme.text; font-weight: 600; }
+                    SectionHeader { text: "Hidden now"; collapsible: false; inset: false; }
                     if root.exclusion-summary != "": Text { text: root.exclusion-summary; wrap: word-wrap; color: Theme.text-muted; }
-                    for exclusion in root.exclusions: VerticalLayout {
+                    for exclusion in root.exclusions: HorizontalLayout {
                         spacing: Theme.space;
-                        Text { text: exclusion.summary; wrap: word-wrap; color: Theme.text; }
-                        HorizontalLayout { Button { text: "Remove exclusion"; clicked => { root.remove-exclusion(exclusion.index); } } Rectangle { horizontal-stretch: 1; } }
-                        Rectangle { height: 1px; background: Theme.border; }
+                        Text { text: exclusion.summary; wrap: word-wrap; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                        VerticalLayout { alignment: center; IconButton { icon: Icon.close; tooltip: "Show these objects again"; clicked => { root.remove-exclusion(exclusion.index); } } }
                     }
-                    Text { text: "Removing an exclusion applies immediately. Other overlapping rules, spatial filters and hidden state can still exclude its objects. Add custom exclusions from Box and filters."; wrap: word-wrap; color: Theme.text-muted; }
+                    if root.exclusions.length == 0: MutedText { text: "Nothing is hidden by a category."; }
                 }
                 if root.section == 2: VerticalLayout {
+                    alignment: start;
                     padding-right: Theme.space-xl;
-                    spacing: Theme.space-lg;
-                    Text { text: "Saved rule profiles"; color: Theme.text; font-weight: 600; }
-                    Text { text: "Profiles store the applied inclusion filter and exclusions in this map. Save, replace, rename and delete are undoable map edits. Apply selected profile changes rules immediately and keeps spatial settings."; wrap: word-wrap; color: Theme.text-muted; }
+                    spacing: Theme.space;
+                    SectionHeader { text: "SAVED PROFILES"; collapsible: false; inset: false; }
+                    MutedText { text: "A profile keeps the applied filters and hidden categories. Profiles are saved in the map."; }
                     if root.profile-message != "": Text { text: root.profile-message; wrap: word-wrap; color: Theme.warning; }
                     if root.profile-summary != "": Text { text: root.profile-summary; wrap: word-wrap; color: Theme.text-muted; }
                     for profile in root.profiles: SelectableRow {
@@ -259,35 +234,28 @@ export component WorkingRegionWindow inherits Window {
                         }
                     }
                     if root.selected-profile != "": Text { text: root.selected-profile-detail; wrap: word-wrap; color: Theme.text-muted; }
+                    if root.profiles-ready && root.selected-profile != "": HorizontalLayout {
+                        spacing: Theme.space;
+                        Button { text: "Use profile"; clicked => { root.apply-profile(); } }
+                        Button { text: "Overwrite"; clicked => { root.save-profile(true); } }
+                        Button { text: "Delete"; clicked => { root.delete-profile(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
                     FieldRow {
-                        label: "Profile name"; inset: false;
-                        LineEdit { text <=> root.profile-name; placeholder-text: "Name for a new or renamed profile"; accessible-label: "Visibility profile name"; }
+                        label: "Name"; inset: false;
+                        LineEdit { text <=> root.profile-name; placeholder-text: "Name for a new profile"; accessible-label: "Visibility profile name"; }
+                        Button { text: "Save as new"; enabled: root.profiles-ready && root.profile-name != ""; clicked => { root.save-profile(false); } }
+                        Button { text: "Rename"; enabled: root.profiles-ready && root.selected-profile != "" && root.profile-name != ""; clicked => { root.rename-profile(); } }
                     }
-                    HorizontalLayout {
-                        spacing: Theme.space;
-                        Button { text: "Save applied as profile"; enabled: root.profiles-ready; clicked => { root.save-profile(false); } }
-                        Button { text: "Apply selected profile"; enabled: root.profiles-ready && root.selected-profile != ""; clicked => { root.apply-profile(); } }
-                        Button { text: "Replace selected profile"; enabled: root.profiles-ready && root.selected-profile != ""; clicked => { root.save-profile(true); } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                    HorizontalLayout {
-                        spacing: Theme.space;
-                        Button { text: "Rename profile"; enabled: root.profiles-ready && root.selected-profile != ""; clicked => { root.rename-profile(); } }
-                        Button { text: "Delete profile"; enabled: root.profiles-ready && root.selected-profile != ""; clicked => { root.delete-profile(); } }
-                        Rectangle { horizontal-stretch: 1; }
-                        Button { text: "Refresh rules"; clicked => { root.refresh-rules(); } }
-                    }
-                    Text { text: "Apply field changes before saving or replacing a profile. Clear working region removes active filters and keeps saved profiles."; wrap: word-wrap; color: Theme.text-muted; }
                 }
             }
-            Text { text: "Apply updates box, distance and inclusion. Other action buttons take effect immediately; Cancel closes this panel."; wrap: word-wrap; color: Theme.text-muted; }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.warning; }
             HorizontalLayout {
                 spacing: Theme.space;
-                Button { text: "Cancel"; clicked => { root.cancel(); } }
-                Button { text: "Clear working region"; clicked => { root.clear(); } }
+                Button { text: root.section == 0 ? "Cancel" : "Close"; clicked => { root.cancel(); } }
+                Button { text: "Show everything"; clicked => { root.clear(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Apply"; primary: true; clicked => { root.apply(); } }
+                if root.section == 0: Button { text: "Apply"; primary: true; clicked => { root.apply(); } }
             }
         }
     }

@@ -15,6 +15,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::{
     TerrainTriangleRow, TerrainTrianglesWindow,
+    path_picker::{self, Picker},
     runtime::{DocumentAccess, DocumentContinuation},
     session::{Actor, Session},
 };
@@ -278,7 +279,7 @@ fn edited(
     window.set_ready(false);
     window.set_message(
         if target.vertices {
-            "Enter world Z and Preview height, import a height CSV, or Use selection to keep a brush mask."
+            "Enter world Z and Preview height, import a height CSV, or click Use as brush mask."
         } else if window.get_operation_index() == 1 {
             "Removal selection or settings changed. Preview before applying."
         } else {
@@ -645,7 +646,7 @@ impl Controller {
                     }
                     let result = target.check(session).and_then(|_| {
                         if target.vertices {
-                            return Err("Use selection to retain vertices; classification edits require Triangles mode".into());
+                            return Err("Click Use as brush mask to keep vertices; choose Triangles to change walking and building".into());
                         }
                         session.preview_terrain_triangle_tags(
                             Actor::User,
@@ -681,6 +682,26 @@ impl Controller {
                         && let Err(error) = preview_vertices(window, session, target, false)
                     {
                         window.set_message(error.into());
+                    }
+                });
+            }
+        });
+        window.on_browse_height_csv({
+            let window = window.as_weak();
+            move || {
+                let Some(view) = window.upgrade() else {
+                    return;
+                };
+                let window = window.clone();
+                Picker {
+                    title: "Choose a height file",
+                    target: path_picker::Target::File,
+                    filter: Some(("CSV", "csv")),
+                }
+                .open(&view.get_height_csv_path(), move |path| {
+                    if let Some(window) = window.upgrade() {
+                        window.set_height_csv_path(path.to_string_lossy().into_owned().into());
+                        window.invoke_preview_height_csv();
                     }
                 });
             }

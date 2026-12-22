@@ -237,7 +237,7 @@ impl Session {
         } else if state.loaded.is_some() {
             "Color correction is off · LUT loaded".into()
         } else {
-            "Color correction is off · no LUT loaded".into()
+            "Color correction is off".into()
         };
         json!({"enabled":state.enabled,"weight":state.weight,"ready":state.loaded.is_some(),
             "source":state.path,"identity":state.loaded.as_ref().map(|loaded|loaded.lut.identity()),

@@ -819,7 +819,7 @@ fn resolve_position(
         PositionSource::Position { position } => position,
         PositionSource::Camera {} => {
             if camera.projection != render::Projection::Perspective {
-                return Err("Inspect camera position requires the Perspective view; enter an explicit world position in orthographic views".into());
+                return Err("Show at the camera requires the Perspective view; enter an explicit world position in orthographic views".into());
             }
             camera.position.as_dvec3().to_array()
         }

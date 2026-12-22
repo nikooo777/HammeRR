@@ -169,7 +169,7 @@ impl Store {
             file_name: FILE_NAME,
             lock_name: LOCK_FILE_NAME,
             label: "Recent maps",
-            reload: "Reload saved list",
+            reload: "Reload the list",
             saved_description: "saved list",
             max_bytes: MAX_FILE_BYTES,
         }

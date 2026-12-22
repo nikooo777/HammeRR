@@ -3,11 +3,13 @@ import {Button, CheckBox, LineEdit} from "widgets.slint";
 import { FieldRow } from "kit.slint";
 
 export component EntityPlacementWindow inherits Window {
+    preferred-width: 560px;
+    preferred-height: 300px;
+    min-width: 480px;
+    min-height: 280px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: root.decal ? "Place decal - HammeRR" : "Place entity on surface - HammeRR";
-    preferred-width: 610px;
-    preferred-height: 350px;
     in property <string> classname;
     in property <string> grid;
     in property <string> summary;
@@ -33,25 +35,25 @@ export component EntityPlacementWindow inherits Window {
         }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 14px;
+            spacing: Theme.space;
             Text { text: root.decal ? "Place a decal on a surface" : "Place a point entity on a surface"; font-size: Theme.font-display; font-weight: 600; }
-            if root.classname != "": Text { text: "Entity · " + root.classname; wrap: word-wrap; }
-            Text { text: root.decal ? "Pick a visible world or detail brush face. Counter-Strike: Source projects the decal from that point." : "Pick a visible brush, terrain or model surface. Review the entity bounds before applying."; wrap: word-wrap; color: Theme.text-muted; }
+            if root.classname != "": Text { text: root.classname; wrap: word-wrap; }
+            Text { text: root.decal ? "Pick a brush face. The game projects the decal from that point." : "Pick a brush, terrain or model surface."; wrap: word-wrap; color: Theme.text-muted; }
             if root.decal: FieldRow {
                 label: "Material"; label-width: 64px; inset: false;
                 LineEdit { enabled: root.owned; text <=> root.decal-material; placeholder-text: "decals/arrow_left"; accessible-label: "Decal material"; horizontal-stretch: 1; edited => { root.invalidate(); } }
-                Button { text: "Browse materials…"; enabled: root.owned; clicked => { root.browse-material(); } }
+                Button { text: "Browse…"; enabled: root.owned; clicked => { root.browse-material(); } }
             }
             if !root.decal: FieldRow {
                 label: "Offset"; label-width: 64px; inset: false;
                 LineEdit { width: 120px; text <=> root.offset; input-type: decimal; accessible-label: "Offset"; edited => { root.invalidate(); } }
-                Text { text: "units away from surface"; vertical-alignment: center; color: Theme.text-muted; }
+                Text { text: "units from the surface"; vertical-alignment: center; color: Theme.text-muted; }
                 Rectangle { horizontal-stretch: 1; }
             }
-            if !root.decal: CheckBox { text: "Align local up to surface"; checked <=> root.align; toggled => { root.invalidate(); } }
-            CheckBox { text: "Snap along surface · grid " + root.grid; checked <=> root.snap; toggled => { root.invalidate(); } }
+            if !root.decal: CheckBox { text: "Tilt to follow the surface"; checked <=> root.align; toggled => { root.invalidate(); } }
+            CheckBox { text: "Snap to the grid (" + root.grid + ")"; checked <=> root.snap; toggled => { root.invalidate(); } }
             HorizontalLayout {
-                spacing: 10px;
+                spacing: Theme.space;
                 Button { text: "Pick surface"; enabled: root.owned; clicked => { root.pick(); } }
                 if root.shared-draft: Button { text: "Review shared placement"; clicked => { root.review(); } }
                 Rectangle { horizontal-stretch: 1; }
@@ -60,7 +62,7 @@ export component EntityPlacementWindow inherits Window {
             Rectangle { vertical-stretch: 1; }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
             HorizontalLayout {
-                spacing: 10px;
+                spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.cancel(); } }
                 Rectangle { horizontal-stretch: 1; }
                 Button { text: root.decal ? "Apply decal" : "Apply entity"; primary: true; enabled: root.ready && root.owned; clicked => { root.apply(); } }

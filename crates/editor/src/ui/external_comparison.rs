@@ -61,8 +61,7 @@ impl Controller {
         self.window.set_can_act(false);
         self.window.set_previous(false);
         self.window.set_next(false);
-        self.window
-            .set_page_summary("No verified page displayed".into());
+        self.window.set_page_summary("".into());
     }
     fn refresh(&self) {
         self.access(|shared| self.present(&mut lock(shared)));
@@ -85,14 +84,15 @@ impl Controller {
         {
             self.window.set_file(file.into());
         }
-        self.window.set_summary(
-            format!(
-                "{} · Owner: {}",
-                state["status"].as_str().unwrap_or("Closed"),
-                state["owner"].as_str().unwrap_or("None")
+        self.window.set_summary(match state["status"].as_str() {
+            None | Some("closed") => slint::SharedString::default(),
+            Some(status) if owned => status.into(),
+            Some(status) => format!(
+                "{status} · opened by {}",
+                state["owner"].as_str().unwrap_or("another user")
             )
             .into(),
-        );
+        });
         if let Some(message) = self.local_message.borrow().as_deref() {
             self.window.set_message(message.into());
         } else if let Some(error) = state["error"].as_str() {
@@ -362,9 +362,7 @@ impl Controller {
             controller.dirty.set(true);
             controller.offset.set(0);
             controller.clear_rows();
-            controller.set_local_message(
-                "Filters changed. Refresh page to inspect all matching rows.".into(),
-            );
+            controller.set_local_message("Filters changed. Refresh to list all matches.".into());
         });
         bind!(on_select_current, |controller: &Rc<Self>| {
             let mode = match controller.window.get_mode().as_str() {

@@ -7,12 +7,12 @@ Inspect reflection assignments for root-authored faces and author manual binding
 1. Place an `env_cubemap` sample. Save the map first if it contains visible instance references.
 2. Open **Cubemap faces…**.
 3. Select a root sample and inspect its face assignments. **Root faces · assembled sample choices** identifies the report's scope.
-4. Use **Select face** or **Select bound faces** to inspect targets.
+4. Use **Select in map** to inspect the faces.
 5. Select eligible destination faces in the map.
-6. Click **Bind selected faces**, then **Apply**.
+6. Click **Add selected faces**, then **Apply**.
 
-**Remove selected bindings** removes only those manual entries.
-**Clear all manual bindings** returns the sample to automatic assignment.
+**Remove selected faces** removes only those manual entries.
+**Remove all** returns the sample to automatic assignment.
 **Cancel** discards the owned draft. Use **Refresh** after source changes.
 An automatic choice from a child shows its helper and complete instance path.
 Removing a root binding may select a child sample.

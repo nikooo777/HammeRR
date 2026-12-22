@@ -5,7 +5,7 @@
 Assign two binding slots to each of 36 editor commands. Each slot can use one
 stroke or a two-stroke sequence, with logical keys or physical key positions.
 
-1. Choose **Edit → Preferences → Keyboard shortcuts…**.
+1. Choose **Edit → Preferences… → Keyboard shortcuts**.
 2. Enter a label, command ID or binding in **Search commands**.
 3. Select a command. Its **Primary** and **Alternate** slots appear below the
    command list. Scroll to reach all controls.
@@ -32,8 +32,8 @@ settings also cancel it.
 selected command or discard edits, including invalid or filtered-out bindings.
 A changed runtime configuration leaves a dirty form intact and blocks its save;
 **Reload saved** explicitly discards the form and loads saved bindings.
-**Reset saved shortcuts** writes and activates factory bindings. **Cancel**
-closes the panel and discards unapplied edits; it does not undo a completed save,
+**Reset saved shortcuts** writes and activates factory bindings. **Close**
+closes the window and discards unapplied edits; it does not undo a completed save,
 reload or reset.
 
 ## Commands

@@ -245,9 +245,13 @@ impl Session {
             .filter(|entry| entry.loaded.is_err())
             .count();
         if failed > 0 {
-            format!("{failed} reference image(s) unavailable; open Reference images…")
+            format!("{failed} of the reference images could not be loaded; open Reference images…")
         } else {
-            format!("{} reference image(s)", self.reference_images.entries.len())
+            match self.reference_images.entries.len() {
+                0 => "No reference images yet".to_owned(),
+                1 => "1 reference image".to_owned(),
+                count => format!("{count} reference images"),
+            }
         }
     }
 

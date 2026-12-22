@@ -13,7 +13,7 @@ Read the material declaration and find its mounted files.
 
 Patch materials include their resolved declaration and bounded include chain.
 Water materials also report their capture dependencies and unsupported settings.
-Use **Refresh source** to reread declarations. Use **Reload material assets** to refresh cached display images.
+Use **Refresh** to reread declarations. Use **Reload material assets** to refresh cached display images.
 
 ## Inspect image layers and alpha
 

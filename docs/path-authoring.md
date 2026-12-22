@@ -18,11 +18,11 @@ Class conversion requires neutral node behavior and no attached train.
 ## Move a node
 
 1. Preview the path.
-2. Click **Move handles…** beside a point.
+2. Click **Move…** beside a point.
 3. Drag an axis or plane in the viewport. Grid snapping applies.
 4. Click **Finish moving**, then **Apply**. Press Escape during a drag to restore that point.
 
-Use **Pick position…** to place a point on a visible surface. **Cancel position pick** keeps its preceding position.
+Use **Pick…** to place a point on a visible surface. **Cancel position pick** keeps its preceding position.
 
 ![Move handles on a linked path loop](images/linked-path-handles.png)
 
@@ -41,7 +41,7 @@ A named `func_train` uses an explicit `logic_auto` helper for automatic startup.
 ## Duplicate a path
 
 1. Load the path. Choose **Duplicate path** under **Operation**.
-2. Set **Offset X / Y / Z** and **Name suffix**.
+2. Set **Offset** and **Name suffix**.
 3. Enable **Include train** if required and choose its **Train entity ID**.
 4. Choose **Reject external references** or **Keep external references**.
 5. Click **Preview**, inspect new names and links, then **Apply** or **Cancel**.

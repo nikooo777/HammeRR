@@ -194,7 +194,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Reload the saved Recent maps list through the same Session operation as Reload saved list in the editor. Clears a stale-writer conflict only after a successful bounded read and validation. Failed Reload preserves the previous valid list and exposes the storage error. Does not open/save a map, restore build settings, change selection/camera/history, or apply/cancel drafts. get_recent_maps only inspects the current list."
+        description = "Reload the saved Recent maps list through the same Session operation as Reload the list in the editor. Clears a stale-writer conflict only after a successful bounded read and validation. Failed Reload preserves the previous valid list and exposes the storage error. Does not open/save a map, restore build settings, change selection/camera/history, or apply/cancel drafts. get_recent_maps only inspects the current list."
     )]
     pub(in crate::mcp) fn reload_recent_maps(
         &self,

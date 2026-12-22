@@ -7,7 +7,7 @@ export { WorkspaceWindow } from "workspace-shell.slint";
 export { WorkspaceDocumentTab }
 import { ViewportPaneView, ViewportPane, ViewportPaneSize } from "viewport-pane.slint";
 export { ViewportPane, ViewportPaneSize }
-import { IconButton, Separator, Segmented, SectionHeader, FieldRow, Badge, MutedText, SelectableRow, OverlaySwitch, OverlayNote, OverlayLink, DockTab, ToolTile, Icon } from "kit.slint";
+import { AssetGroup, AssetGroupList, Badge, DockTab, FieldRow, Icon, IconButton, ListFrame, MaterialField, MutedText, OverlayLink, OverlayNote, OverlaySwitch, Pager, SectionHeader, Segmented, SelectableRow, Separator, ToolTile, VectorRow } from "kit.slint";
 export { ExternalComparisonWindow, ComparisonRow } from "external-comparison.slint";
 export { EntityGalleryWindow, EntityGalleryClassRow, EntityGalleryPreviewRow } from "entity-gallery.slint";
 export { EntityGraphWindow, EntityGraphRow, EntityGraphNode, EntityGraphEdge } from "entity-graph.slint";
@@ -18,16 +18,10 @@ export { DetailDictionaryWindow } from "detail-dictionary.slint";
 export { AtlasWindow, AtlasIslandOverlay } from "atlas.slint";
 export { SkyAssetsWindow, SkyAssetFaceRow } from "sky-assets.slint";
 export { HistoryWindow, HistoryRow } from "history.slint";
-export { GridDefaultsWindow } from "grid-defaults.slint";
-export { PivotDefaultsWindow } from "pivot-defaults.slint";
-export { NavigationDefaultsWindow } from "navigation-defaults.slint";
-export { PreviewDefaultsWindow, PreviewDefaultRow } from "preview-defaults.slint";
 export { ContentProfilesWindow, ContentProfileRow } from "content-profiles.slint";
 export { ContentRefreshWindow } from "content-refresh.slint";
 export { PortableMapWindow } from "portable-map.slint";
-export { WorkspaceDefaultsWindow, WorkspaceDefaultRow } from "workspace-defaults.slint";
-export { SelectionDefaultsWindow, SelectionDefaultRow, SelectionProfileRow } from "selection-defaults.slint";
-export { ShortcutsWindow, ShortcutRow, ShortcutStroke, ShortcutBinding } from "shortcuts.slint";
+export { PreferencesWindow, DefaultRow, SelectionProfileRow, ShortcutRow, ShortcutStroke, ShortcutBinding, GridPrefs, PivotPrefs, NavigationPrefs, PreviewPrefs, SelectionPrefs, WorkspacePrefs, ShortcutPrefs } from "preferences.slint";
 export { WorkingRegionWindow, VisibilityCategoryRow, VisibilityExclusionRow, VisibilityProfileRow } from "working-region.slint";
 export { CompileRegionWindow } from "compile-region.slint";
 export { FogWindow } from "fog.slint";
@@ -52,6 +46,7 @@ export { LightingWindow, LightingGroup } from "lighting.slint";
 export { ContextWindow, ContextRow } from "context.slint";
 export { TerrainTrianglesWindow, TerrainTriangleRow } from "terrain-triangles.slint";
 export {ModelWindow} from "models.slint";
+export { AssetGroup } from "kit.slint";
 export {ModelBrowserWindow, ModelChoiceRow, ModelBodygroupRow} from "model-browser.slint";
 export {SoundBrowserWindow, SoundChoiceRow} from "sounds.slint";
 export {ParticleBrowserWindow, ParticleChoiceRow} from "particles.slint";
@@ -75,49 +70,92 @@ export struct EntityClassRow {
     description: string,
 }
 
+export struct ClassMemberRow {
+    section: string,
+    title: string,
+    note: string,
+    detail: string,
+}
+
+export struct RecentMapItem { path: string, title: string }
+
+export struct Suggestion {
+    name: string,
+    detail: string,
+}
+
 export struct ConnectionRow {
     source: string,
     index: int,
     label: string,
     detail: string,
     warning: string,
+    selected: bool,
 }
 
 component ConnectionField inherits VerticalLayout {
     in property <string> label;
     in property <string> placeholder;
-    in property <[string]> suggestions;
+    in property <[Suggestion]> suggestions;
     in property <string> help;
     in-out property <string> value;
+    property <bool> open;
     callback changed();
-    spacing: 4px;
-    Text { text: root.label; font-weight: 600; }
-    HorizontalLayout {
-        spacing: 6px;
+    spacing: Theme.space-xs;
+    FieldRow {
+        label: root.label;
+        label-width: 110px;
+        inset: false;
         LineEdit {
             horizontal-stretch: 1;
             text <=> root.value;
             placeholder-text: root.placeholder;
             accessible-label: root.label;
-            edited => { root.changed(); }
+            edited => { root.open = true; root.changed(); }
+            accepted => { root.open = false; }
         }
-        if root.suggestions.length > 1: ComboBox {
-            width: 170px;
-            model: root.suggestions;
-            current-index: 0;
-            accessible-label: root.label + " suggestions";
-            selected(value) => { if self.current-index > 0 { root.value = value; root.changed(); } }
+        if root.suggestions.length > 0: IconButton {
+            icon: root.open ? Icon.chevron-up : Icon.chevron-down;
+            tooltip: root.open ? "Hide suggestions" : "Show suggestions";
+            checked: root.open;
+            clicked => { root.open = !root.open; }
         }
     }
-    if root.help != "": Text { text: root.help; wrap: word-wrap; font-size: Theme.font; color: Theme.text-muted; }
+    if root.open && root.suggestions.length > 0: HorizontalLayout {
+        padding-left: 110px + Theme.space;
+        ListFrame {
+            height: min(6, root.suggestions.length) * 26px + 2px;
+            ListView {
+                for choice in root.suggestions: SelectableRow {
+                    height: 26px;
+                    label: choice.name;
+                    selected: choice.name == root.value;
+                    clicked => { root.value = choice.name; root.open = false; root.changed(); }
+                    HorizontalLayout {
+                        padding-left: Theme.space;
+                        padding-right: Theme.space;
+                        spacing: Theme.space;
+                        Text { text: choice.name; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                        Text { text: choice.detail; color: Theme.text-faint; font-size: Theme.font-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+    }
+    if root.help != "" && !root.open: HorizontalLayout {
+        padding-left: 110px + Theme.space;
+        Text { text: root.help; wrap: word-wrap; font-size: Theme.font-small; color: Theme.text-faint; }
+    }
 }
 
 export component ConnectionWindow inherits Window {
+    preferred-width: 960px;
+    preferred-height: 660px;
+    min-width: 820px;
+    min-height: 520px;
     default-font-size: Theme.font;
     background: Theme.panel;
-    title: "Entity Connections - HammeRR";
-    preferred-width: 1040px;
-    preferred-height: 820px;
+    title: "Entity connections - HammeRR";
     in-out property <string> source-id;
     in property <string> source-label;
     in property <string> generation;
@@ -129,9 +167,9 @@ export component ConnectionWindow inherits Window {
     in property <bool> can-apply;
     in property <string> message;
     in property <string> warnings;
-    in property <[string]> outputs;
-    in property <[string]> targets;
-    in property <[string]> inputs;
+    in property <[Suggestion]> outputs;
+    in property <[Suggestion]> targets;
+    in property <[Suggestion]> inputs;
     in property <string> output-help;
     in property <string> target-help;
     in property <string> input-help;
@@ -141,14 +179,12 @@ export component ConnectionWindow inherits Window {
     in-out property <string> parameter;
     in-out property <string> delay;
     in-out property <string> times;
-    in-out property <string> target-filter;
     in-out property <int> firing-mode;
     in-out property <int> direction;
     callback choose(source: string, index: int);
     callback delete-connection(index: int);
     callback add();
     callback fields-changed();
-    callback filter-changed();
     callback apply();
     callback cancel();
     forward-focus: dialog-focus;
@@ -160,67 +196,73 @@ export component ConnectionWindow inherits Window {
         }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 12px;
+            spacing: Theme.space-lg;
             Text { text: root.source-label; font-size: Theme.font-display; font-weight: 600; wrap: word-wrap; }
             HorizontalLayout {
-                spacing: 18px;
+                spacing: Theme.space-xl;
                 vertical-stretch: 1;
                 VerticalLayout {
-                    width: 450px;
-                    spacing: 8px;
+                    width: 390px;
+                    spacing: Theme.space;
                     HorizontalLayout {
-                        spacing: 8px;
-                        ComboBox { width: 150px; model: ["Outgoing", "Incoming"]; current-index <=> root.direction; }
-                        Button { text: "Add connection"; clicked => { root.add(); } }
+                        spacing: Theme.space;
+                        Segmented {
+                            label: "Direction";
+                            options: ["Outgoing (" + root.outgoing.length + ")", "Incoming (" + root.incoming.length + ")"];
+                            current: root.direction;
+                            activated(index) => { root.direction = index; }
+                        }
                         Rectangle { horizontal-stretch: 1; }
+                        Button { text: "Add connection"; clicked => { root.direction = 0; root.add(); } }
                     }
-                    ListView {
+                    ListFrame {
                         vertical-stretch: 1;
-                        for row in (root.direction == 0 ? root.outgoing : root.incoming): VerticalLayout {
-                            padding-bottom: 12px;
-                            spacing: 4px;
-                            Text { text: row.label; wrap: word-wrap; font-weight: 600; }
-                            Text { text: row.detail; wrap: word-wrap; font-size: Theme.font; color: Theme.text-muted; }
-                            if row.warning != "": Text { text: row.warning; wrap: word-wrap; color: Theme.warning; font-size: Theme.font; }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Button {
-                                    text: root.direction == 0 ? "Edit connection" : "Edit source connection";
+                        empty: root.direction == 0 ? root.outgoing.length == 0 : root.incoming.length == 0;
+                        empty-text: root.direction == 0 ? "This entity triggers nothing yet." : "Nothing in the map triggers this entity.";
+                        ListView {
+                            for row in (root.direction == 0 ? root.outgoing : root.incoming): HorizontalLayout {
+                                padding-right: Theme.space-xs;
+                                SelectableRow {
+                                    horizontal-stretch: 1;
+                                    label: row.label;
+                                    selected: row.selected;
                                     clicked => { root.choose(row.source, row.index); }
+                                    VerticalLayout {
+                                        padding: Theme.space;
+                                        spacing: 2px;
+                                        Text { text: row.label; color: Theme.text; wrap: word-wrap; }
+                                        Text { text: row.detail; color: Theme.text-faint; font-size: Theme.font-small; wrap: word-wrap; }
+                                        if row.warning != "": Text { text: row.warning; color: Theme.warning; font-size: Theme.font-small; wrap: word-wrap; }
+                                    }
                                 }
-                                if root.direction == 0: Button {
-                                    text: "Delete connection";
-                                    clicked => { root.delete-connection(row.index); }
+                                if root.direction == 0: VerticalLayout {
+                                    alignment: center;
+                                    IconButton { icon: Icon.trash; tooltip: "Delete connection"; clicked => { root.delete-connection(row.index); } }
                                 }
-                                Rectangle { horizontal-stretch: 1; }
                             }
                         }
                     }
-                    Text {
-                        text: root.direction == 0 ? root.outgoing.length + " outgoing connections" : root.incoming.length + " incoming connections · choose one to edit its source";
-                        wrap: word-wrap;
-                        color: Theme.text-muted;
-                    }
+                    if root.direction == 1 && root.incoming.length > 0: MutedText { text: "Choosing one edits it on the entity that sends it."; }
                 }
-                VerticalLayout {
+                if !root.editing: ListFrame {
                     horizontal-stretch: 1;
-                    spacing: 10px;
-                    if !root.editing: Text { text: "Choose a connection to edit, or add a new one."; wrap: word-wrap; }
-                    if root.editing: VerticalLayout {
-                        spacing: 10px;
+                    empty: true;
+                    empty-text: "Choose a connection to edit it, or add one.";
+                }
+                if root.editing: ScrollView {
+                    horizontal-stretch: 1;
+                    content-width: self.visible-width;
+                    VerticalLayout {
+                        alignment: start;
+                        padding-right: Theme.space-lg;
+                        spacing: Theme.space-lg;
                         ConnectionField {
-                            label: "When this output fires";
+                            label: "When this fires";
                             value <=> root.output;
                             suggestions: root.outputs;
                             help: root.output-help;
-                            placeholder: "Output name";
+                            placeholder: "Output, for example OnTrigger";
                             changed => { root.fields-changed(); }
-                        }
-                        LineEdit {
-                            text <=> root.target-filter;
-                            placeholder-text: "Search map targets by name, class or ID";
-                            input-type: search;
-                            edited => { root.filter-changed(); }
                         }
                         ConnectionField {
                             label: "Send to";
@@ -235,17 +277,17 @@ export component ConnectionWindow inherits Window {
                             value <=> root.input;
                             suggestions: root.inputs;
                             help: root.input-help;
-                            placeholder: "Input name";
+                            placeholder: "Input, for example Open";
                             changed => { root.fields-changed(); }
                         }
                         ConnectionField {
                             label: "With parameter";
                             value <=> root.parameter;
-                            placeholder: "Empty uses the output's value";
+                            placeholder: "Empty passes on the output's value";
                             changed => { root.fields-changed(); }
                         }
                         FieldRow {
-                            label: "Delay (seconds)"; label-width: 120px; inset: false;
+                            label: "Delay (seconds)"; label-width: 110px; inset: false;
                             LineEdit {
                                 text <=> root.delay;
                                 input-type: decimal;
@@ -254,31 +296,32 @@ export component ConnectionWindow inherits Window {
                             }
                         }
                         FieldRow {
-                            label: "Fire"; label-width: 120px; inset: false;
+                            label: "How often"; label-width: 110px; inset: false;
                             ComboBox {
-                                model: ["Unlimited", "Once", "Specific count"];
+                                model: ["Every time", "Only once", "Limited number of times"];
                                 current-index <=> root.firing-mode;
+                                accessible-label: "How often";
                                 selected => {
                                     root.times = root.firing-mode == 0 ? "-1" : root.firing-mode == 1 ? "1" : "2";
                                     root.fields-changed();
                                 }
                             }
                             if root.firing-mode == 2: LineEdit {
+                                width: 80px;
                                 text <=> root.times;
                                 input-type: number;
-                                accessible-label: "Firing count";
+                                accessible-label: "Number of times";
                                 edited => { root.fields-changed(); }
                             }
                         }
+                        if root.warnings != "": Text { text: root.warnings; wrap: word-wrap; color: Theme.warning; }
                     }
-                    if root.message != "": Text { text: root.message; wrap: word-wrap; color: root.can-apply ? Theme.success : Theme.warning; }
-                    if root.warnings != "": TextEdit { text: root.warnings; read-only: true; wrap: word-wrap; vertical-stretch: 1; }
-                    Rectangle { vertical-stretch: 1; }
                 }
             }
+            if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.warning; }
             HorizontalLayout {
                 spacing: Theme.space;
-                Button { text: "Cancel"; clicked => { root.cancel(); } }
+                Button { text: "Close"; clicked => { root.cancel(); } }
                 Rectangle { horizontal-stretch: 1; }
                 Button { text: "Apply connection"; primary: true; enabled: root.editing && root.can-apply; clicked => { root.apply(); } }
             }
@@ -300,20 +343,22 @@ export struct RenameRow {
 component RenameReference inherits VerticalLayout {
     in property <RenameRow> entry;
     in property <bool> show-details;
-    padding-bottom: 16px;
-    spacing: 4px;
-    Text { text: root.entry.label; wrap: word-wrap; font-weight: 600; }
-    Text { text: root.entry.change; wrap: word-wrap; }
-    Text { text: root.entry.reason; wrap: word-wrap; color: root.entry.review ? Theme.warning : Theme.text-faint; font-size: Theme.font; }
+    padding: Theme.space;
+    spacing: 2px;
+    Text { text: root.entry.label; color: Theme.text; wrap: word-wrap; }
+    if root.entry.change != "": Text { text: root.entry.change; color: Theme.text-muted; wrap: word-wrap; }
+    if root.entry.reason != "": Text { text: root.entry.reason; wrap: word-wrap; color: root.entry.review ? Theme.warning : Theme.text-faint; font-size: Theme.font-small; }
     if root.show-details: Text { text: root.entry.details; wrap: word-wrap; font-size: Theme.font-small; color: Theme.text-faint; }
 }
 
 export component RenameWindow inherits Window {
+    preferred-width: 780px;
+    preferred-height: 600px;
+    min-width: 600px;
+    min-height: 460px;
     default-font-size: Theme.font;
     background: Theme.panel;
-    title: "Entity References and Rename - HammeRR";
-    preferred-width: 920px;
-    preferred-height: 740px;
+    title: "Entity references - HammeRR";
     in property <string> entity-label;
     in property <string> old-name;
     in property <string> draft-token;
@@ -344,25 +389,20 @@ export component RenameWindow inherits Window {
         }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 12px;
+            spacing: Theme.space;
             Text { text: root.has-proposal ? "Rename entity" : "Entity references"; font-size: Theme.font-display; font-weight: 600; }
-            Text { text: root.entity-label; wrap: word-wrap; }
-            HorizontalLayout {
-                spacing: 12px;
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    Text { text: "Current name"; font-weight: 600; }
-                    Text { text: root.old-name == "" ? "Unnamed" : root.old-name; wrap: word-wrap; accessible-label: "Current entity name"; }
-                }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    Text { text: "New name"; font-weight: 600; }
-                    LineEdit {
-                        text <=> root.new-name;
-                        accessible-label: "New entity name";
-                        placeholder-text: "Choose an unused entity name";
-                        edited => { root.fields-changed(); }
-                    }
+            if root.entity-label != "": MutedText { text: root.entity-label; }
+            FieldRow {
+                label: "Current name"; label-width: 100px; inset: false;
+                Text { text: root.old-name == "" ? "Unnamed" : root.old-name; color: root.old-name == "" ? Theme.text-faint : Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; accessible-label: "Current entity name"; }
+            }
+            FieldRow {
+                label: "New name"; label-width: 100px; inset: false;
+                LineEdit {
+                    text <=> root.new-name;
+                    accessible-label: "New entity name";
+                    placeholder-text: "A name no other entity uses";
+                    edited => { root.fields-changed(); }
                 }
             }
             if root.shared-count > 1: CheckBox {
@@ -370,36 +410,39 @@ export component RenameWindow inherits Window {
                 checked <=> root.rename-group;
                 toggled => { root.fields-changed(); }
             }
-            if root.summary != "": Text { text: root.summary; wrap: word-wrap; font-weight: 600; accessible-label: "Rename summary"; }
-            if root.rename-group: Text { text: root.members; wrap: word-wrap; font-size: Theme.font; color: Theme.text-faint; }
-            if root.references.length == 0: Text { text: root.has-proposal ? "No linked fields need updating." : "No references found."; wrap: word-wrap; }
-            ListView {
+            if root.rename-group && root.members != "": MutedText { text: root.members; }
+            SectionHeader { text: root.has-proposal ? "WHAT CHANGES" : "USED BY"; detail: root.summary; collapsible: false; inset: false; }
+            ListFrame {
                 vertical-stretch: 1;
-                for row in root.references: VerticalLayout {
-                    spacing: 8px;
-                    if row.section != "": Text {
-                        text: row.section;
-                        font-size: Theme.font-heading;
-                        font-weight: 600;
-                        color: row.review ? Theme.warning : Theme.text;
+                empty: root.references.length == 0;
+                empty-text: root.has-proposal ? "Nothing else uses this name." : "Nothing refers to this entity.";
+                ListView {
+                    for row in root.references: VerticalLayout {
+                        if row.section != "": VerticalLayout {
+                            padding-left: Theme.space;
+                            padding-right: Theme.space;
+                            padding-top: Theme.space;
+                            spacing: 2px;
+                            Text { text: row.section; font-weight: 600; color: row.review ? Theme.warning : Theme.text; }
+                            if row.section-note != "": Text { text: row.section-note; wrap: word-wrap; font-size: Theme.font-small; color: Theme.text-muted; }
+                        }
+                        RenameReference { entry: row; show-details: root.show-details; }
                     }
-                    if row.section-note != "": Text { text: row.section-note; wrap: word-wrap; font-size: Theme.font; }
-                    RenameReference { entry: row; show-details: root.show-details; }
                 }
-            }
-            if root.requires-review: CheckBox {
-                text: "I’ve reviewed these effects; leave these fields unchanged";
-                checked <=> root.accept-review;
-                toggled => { root.fields-changed(); }
             }
             CheckBox {
                 text: "Show engine details";
                 checked <=> root.show-details;
                 toggled => { root.fields-changed(); }
             }
-            if root.message != "": Text { text: root.message; wrap: word-wrap; color: root.can-apply ? Theme.success : Theme.warning; }
+            if root.requires-review: CheckBox {
+                text: "I checked these; leave the highlighted fields as they are";
+                checked <=> root.accept-review;
+                toggled => { root.fields-changed(); }
+            }
+            if root.message != "": Text { text: root.message; wrap: word-wrap; color: root.can-apply ? Theme.text-muted : Theme.warning; }
             HorizontalLayout {
-                spacing: 12px;
+                spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.cancel(); } }
                 Rectangle { horizontal-stretch: 1; }
                 Button { text: "Apply rename"; primary: true; enabled: root.can-apply; clicked => { root.apply(); } }
@@ -409,14 +452,17 @@ export component RenameWindow inherits Window {
 }
 
 export component EntityWindow inherits Window {
+    preferred-width: 880px;
+    preferred-height: 640px;
+    min-width: 680px;
+    min-height: 500px;
     default-font-size: Theme.font;
     background: Theme.panel;
-    title: root.brush-mode ? "Brush Entity - HammeRR" : "Place Entity - HammeRR";
-    preferred-width: 900px;
-    preferred-height: 700px;
+    title: root.brush-mode ? "Tie to entity - HammeRR" : "Place entity - HammeRR";
     in property <bool> brush-mode;
     in property <[EntityClassRow]> classes;
     in property <string> definition;
+    in property <[ClassMemberRow]> definition-rows;
     in property <string> catalog-status;
     in property <string> message;
     in-out property <string> filter;
@@ -440,78 +486,94 @@ export component EntityWindow inherits Window {
         }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: Theme.space-lg;
+            spacing: Theme.space;
             Text { text: root.brush-mode ? "Tie brushes to an entity" : "Place an entity"; font-size: Theme.font-display; font-weight: 600; }
             HorizontalLayout {
                 spacing: Theme.space;
                 LineEdit {
-                    placeholder-text: "Search classes or descriptions";
+                    placeholder-text: "Search classes or descriptions…";
                     input-type: search;
                     text <=> root.filter;
                     edited => { root.filter-changed(); }
                 }
                 Button { text: "Load FGD…"; clicked => { root.load-fgd(); } }
             }
-            if root.catalog-status != "": ScrollView {
-                height: min(Theme.catalog-metadata-status-height, catalog-text.preferred-height);
-                content-width: self.visible-width;
-                VerticalLayout {
-                    alignment: start;
-                    catalog-text := Text { text: root.catalog-status; wrap: word-wrap; color: Theme.text-muted; accessible-label: "Loaded FGD catalog"; }
-                }
-            }
             HorizontalLayout {
-                spacing: 12px;
+                spacing: Theme.space-lg;
                 vertical-stretch: 1;
-                ListView {
+                ListFrame {
                     width: 280px;
-                    for class in root.classes: SelectableRow {
-                        height: 44px;
-                        label: class.classname;
-                        selected: class.classname == root.classname;
-                        clicked => {
-                            root.classname = class.classname;
-                            root.class-selected();
-                        }
-                        VerticalLayout {
-                            padding-left: Theme.space;
-                            padding-right: Theme.space;
-                            alignment: center;
-                            spacing: 2px;
-                            Text { text: class.classname; color: Theme.text; overflow: elide; }
-                            if class.description != "": Text { text: class.description; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
+                    empty: root.classes.length == 0;
+                    empty-text: root.filter != "" ? "No class matches." : "Load an FGD to list classes, or type a class name below.";
+                    ListView {
+                        for class in root.classes: SelectableRow {
+                            height: 44px;
+                            label: class.classname;
+                            selected: class.classname == root.classname;
+                            clicked => {
+                                root.classname = class.classname;
+                                root.class-selected();
+                            }
+                            VerticalLayout {
+                                padding-left: Theme.space;
+                                padding-right: Theme.space;
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: class.classname; color: Theme.text; overflow: elide; }
+                                if class.description != "": Text { text: class.description; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
+                            }
                         }
                     }
                 }
-                TextEdit { text: root.definition; read-only: true; wrap: word-wrap; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: Theme.space;
+                    if root.classname != "": Text { text: root.classname; font-size: Theme.font-heading; font-weight: 600; overflow: elide; }
+                    if root.classname != "" && root.definition != "": Text { text: root.definition; wrap: word-wrap; color: Theme.text-muted; }
+                    ListFrame {
+                        vertical-stretch: 1;
+                        empty: root.definition-rows.length == 0;
+                        empty-text: root.classname == "" ? "Choose a class to see what it can do." : "No properties to show.";
+                        ListView {
+                            for member in root.definition-rows: VerticalLayout {
+                                padding-left: Theme.space-lg;
+                                padding-right: Theme.space-lg;
+                                padding-bottom: Theme.space-sm;
+                                spacing: 2px;
+                                if member.section != "": SectionHeader { text: member.section; collapsible: false; inset: false; }
+                                HorizontalLayout {
+                                    spacing: Theme.space;
+                                    Text { text: member.title; color: Theme.text; overflow: elide; }
+                                    Text { text: member.note; color: Theme.text-faint; font-size: Theme.font-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                }
+                                if member.detail != "": Text { text: member.detail; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+                            }
+                        }
+                    }
+                }
             }
             FieldRow {
                 label: "Class"; label-width: 64px; inset: false;
                 LineEdit {
-                    placeholder-text: "Classname (custom classes are supported)";
-                    accessible-label: "Classname";
+                    placeholder-text: "Class name; it does not have to be in the list";
+                    accessible-label: "Class name";
                     text <=> root.classname;
                     edited => { root.class-selected(); }
                 }
             }
-            if !root.brush-mode: FieldRow {
-                label: "Position"; label-width: 64px; inset: false;
-                LineEdit { text <=> root.origin-x; placeholder-text: "X"; accessible-label: "Position X"; }
-                LineEdit { text <=> root.origin-y; placeholder-text: "Y"; accessible-label: "Position Y"; }
-                LineEdit { text <=> root.origin-z; placeholder-text: "Z"; accessible-label: "Position Z"; }
-            }
+            if !root.brush-mode: VectorRow { label: "Position"; label-width: 64px; x-text <=> root.origin-x; y-text <=> root.origin-y; z-text <=> root.origin-z; }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
             HorizontalLayout {
                 spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.cancel(); } }
-                Rectangle { horizontal-stretch: 1; }
+                Text { text: root.catalog-status; color: Theme.text-faint; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; accessible-label: "Loaded FGD catalog"; }
                 if !root.brush-mode: Button {
                     text: "Pick surface…";
                     enabled: root.classname != "";
                     clicked => { root.pick-surface(); }
                 }
                 Button {
-                    text: root.brush-mode ? "Tie selected brushes to entity" : "Place entity";
+                    text: root.brush-mode ? "Tie brushes" : "Place entity";
                     primary: true;
                     enabled: root.classname != "";
                     clicked => { root.create(); }
@@ -530,7 +592,7 @@ export struct EntityFlag {
 export component GameLogWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
-    title: "CS:S Game Log - HammeRR";
+    title: "Game log - HammeRR";
     preferred-width: 900px;
     preferred-height: 600px;
     in property <string> content;
@@ -553,8 +615,8 @@ export component GameLogWindow inherits Window {
                 wrap: no-wrap;
             }
             HorizontalLayout {
-                Rectangle { horizontal-stretch: 1; }
                 Button { text: "Close"; clicked => { root.cancel(); } }
+                Rectangle { horizontal-stretch: 1; }
             }
         }
     }
@@ -586,11 +648,13 @@ export struct KeyValue {
 }
 
 export component ColorWindow inherits Window {
+    preferred-width: 560px;
+    preferred-height: 740px;
+    min-width: 480px;
+    min-height: 600px;
     default-font-size: Theme.font;
     background: Theme.panel;
-    title: "Choose Color - HammeRR";
-    preferred-width: 680px;
-    preferred-height: 900px;
+    title: "Choose color - HammeRR";
     in property <string> field-label;
     in-out property <int> red;
     in-out property <int> green;
@@ -637,87 +701,87 @@ export component ColorWindow inherits Window {
         }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 12px;
+            spacing: Theme.space;
             Text { text: root.field-label; font-size: Theme.font-display; font-weight: 600; wrap: word-wrap; }
-            Rectangle { height: 70px; background: rgb(root.red, root.green, root.blue); border-radius: 6px; border-width: 1px; border-color: Theme.border; }
+            Rectangle { height: 56px; background: rgb(root.red, root.green, root.blue); border-radius: Theme.radius; border-width: 1px; border-color: Theme.border; }
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Theme.space;
                 for preset in [#ffd296, #ffffff, #8cbeff, #ff7070, #8aff9c, #000000]: Rectangle {
-                    height: 30px;
+                    height: 24px;
                     background: preset;
-                    border-radius: 4px;
+                    border-radius: Theme.radius-sm;
                     border-width: 1px;
                     border-color: Theme.border;
                     TouchArea { clicked => { root.preset(preset.red, preset.green, preset.blue); } }
                 }
             }
-            FieldRow {
-                label: "Color model"; label-width: 110px; inset: false;
-                ComboBox { accessible-label: "Color model"; model: ["RGB", "HSV", "HSL"]; current-index <=> root.model-index; selected => { root.select-model(root.model-index); } }
+            HorizontalLayout {
+                Segmented { label: "Color model"; options: ["RGB", "HSV", "HSL"]; current: root.model-index; activated(index) => { root.model-index = index; root.select-model(index); } }
+                Rectangle { horizontal-stretch: 1; }
             }
-            if root.normalized: Text { text: "Stored as normalized RGB (0–1). RGB controls use 0–255."; wrap: word-wrap; }
+            if root.normalized: MutedText { text: "The map stores this color as 0–1 values."; }
             if root.model-index == 0: VerticalLayout {
-                spacing: 12px;
+                spacing: Theme.space;
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: Theme.space;
                     Text { width: 110px; text: "Red"; color: Theme.text-muted; vertical-alignment: center; }
                     Slider { minimum: 0; maximum: 255; property <float> source: root.red; changed source => { self.value = self.source; } value: self.source; changed(value) => { root.red = round(value); root.rgb-changed(); } }
                     SpinBox { width: 90px; minimum: 0; maximum: 255; value <=> root.red; edited => { root.rgb-changed(); } }
                 }
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: Theme.space;
                     Text { width: 110px; text: "Green"; color: Theme.text-muted; vertical-alignment: center; }
                     Slider { minimum: 0; maximum: 255; property <float> source: root.green; changed source => { self.value = self.source; } value: self.source; changed(value) => { root.green = round(value); root.rgb-changed(); } }
                     SpinBox { width: 90px; minimum: 0; maximum: 255; value <=> root.green; edited => { root.rgb-changed(); } }
                 }
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: Theme.space;
                     Text { width: 110px; text: "Blue"; color: Theme.text-muted; vertical-alignment: center; }
                     Slider { minimum: 0; maximum: 255; property <float> source: root.blue; changed source => { self.value = self.source; } value: self.source; changed(value) => { root.blue = round(value); root.rgb-changed(); } }
                     SpinBox { width: 90px; minimum: 0; maximum: 255; value <=> root.blue; edited => { root.rgb-changed(); } }
                 }
             }
             if root.model-index > 0: VerticalLayout {
-                spacing: 12px;
+                spacing: Theme.space;
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: Theme.space;
                     Text { width: 110px; text: "Hue (degrees)"; color: Theme.text-muted; vertical-alignment: center; }
                     Slider { minimum: 0; maximum: 360; value <=> root.hue-value; changed(value) => { root.hue = "\{round(value)}"; root.components-changed(); } }
                     LineEdit { width: 110px; text <=> root.hue; input-type: decimal; accessible-label: "Hue in degrees"; edited => { root.components-changed(); } }
                 }
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: Theme.space;
                     Text { width: 110px; text: "Saturation (%)"; color: Theme.text-muted; vertical-alignment: center; }
                     Slider { minimum: 0; maximum: 100; value <=> root.saturation-value; changed(value) => { root.saturation = "\{round(value)}"; root.components-changed(); } }
                     LineEdit { width: 110px; text <=> root.saturation; input-type: decimal; accessible-label: "Saturation in percent"; edited => { root.components-changed(); } }
                 }
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: Theme.space;
                     Text { width: 110px; text: root.model-index == 1 ? "Value (%)" : "Lightness (%)"; color: Theme.text-muted; vertical-alignment: center; }
                     Slider { minimum: 0; maximum: 100; value <=> root.level-value; changed(value) => { root.level = "\{round(value)}"; root.components-changed(); } }
                     LineEdit { width: 110px; text <=> root.level; input-type: decimal; accessible-label: root.model-index == 1 ? "Value in percent" : "Lightness in percent"; edited => { root.components-changed(); } }
                 }
-                Text { text: "Hue 360° equals 0°. Achromatic conversions use hue 0°."; wrap: word-wrap; color: Theme.text-muted; }
+                
             }
             if root.has-intensity: VerticalLayout {
-                spacing: 6px;
+                spacing: Theme.space-sm;
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: Theme.space;
                     Text { width: 110px; text: "Brightness"; color: Theme.text-muted; vertical-alignment: center; }
                     Slider { minimum: 0; maximum: max(1000, root.brightness); value <=> root.brightness; accessible-label: "Brightness"; changed(value) => { root.intensity = "\{round(value)}"; } }
                     LineEdit { width: 100px; text <=> root.intensity; input-type: decimal; accessible-label: "Brightness"; edited(text) => { if text.is-float() { root.brightness = text.to-float(); } } }
                 }
             }
             VerticalLayout {
-                spacing: 8px;
-                Text { text: "Saved colors"; font-weight: 600; }
+                spacing: Theme.space;
+                SectionHeader { text: "SAVED COLORS"; collapsible: false; inset: false; }
                 FieldRow {
                     inset: false;
-                    label: "Palette source";
+                    label: "Palette";
                     label-width: 110px;
                     ComboBox {
                         accessible-label: "Palette source";
-                        model: ["User palette", "Map palette"];
+                        model: ["My palette, for every map", "This map's palette"];
                         current-index <=> root.palette-source-index;
                         selected => { root.palette-source-choice(); }
                     }
@@ -730,22 +794,22 @@ export component ColorWindow inherits Window {
                         current-index <=> root.palette-index;
                         selected => { root.palette-choice(); }
                     }
-                    Button { text: "Use saved color"; enabled: root.palette-ready && root.palette-index > 0; clicked => { root.palette-action("use"); } }
+                    Button { text: "Use"; enabled: root.palette-ready && root.palette-index > 0; clicked => { root.palette-action("use"); } }
                 }
                 FieldRow {
                     label: "Name"; label-width: 110px; inset: false;
                     LineEdit { accessible-label: "Saved color name"; text <=> root.palette-name; placeholder-text: "Name for a new saved color"; }
-                    Button { text: "Rename saved color"; enabled: root.palette-ready && root.palette-index > 0; clicked => { root.palette-action("rename"); } }
+                    Button { text: "Rename"; enabled: root.palette-ready && root.palette-index > 0; clicked => { root.palette-action("rename"); } }
                 }
                 HorizontalLayout {
-                    spacing: 8px;
-                    Button { text: "Save new color"; enabled: root.palette-ready; clicked => { root.palette-action("save"); } }
-                    Button { text: "Replace saved color"; enabled: root.palette-ready && root.palette-index > 0; clicked => { root.palette-action("replace"); } }
-                    Button { text: "Delete saved color"; enabled: root.palette-ready && root.palette-index > 0; clicked => { root.palette-action("delete"); } }
-                    Button { text: root.palette-source-index == 1 ? "Refresh palette" : "Reload palette"; enabled: root.palette-reload-available; clicked => { root.palette-action("reload"); } }
+                    spacing: Theme.space;
+                    Button { text: "Save as new"; enabled: root.palette-ready; clicked => { root.palette-action("save"); } }
+                    Button { text: "Replace"; enabled: root.palette-ready && root.palette-index > 0; clicked => { root.palette-action("replace"); } }
+                    Button { text: "Delete"; enabled: root.palette-ready && root.palette-index > 0; clicked => { root.palette-action("delete"); } }
+                    Button { text: "Reload"; enabled: root.palette-reload-available; clicked => { root.palette-action("reload"); } }
                     Rectangle { horizontal-stretch: 1; }
                 }
-                Text { text: "16 named colors · brightness stays unchanged"; wrap: word-wrap; color: Theme.text-muted; }
+                MutedText { text: "Up to 16 colors. Using one keeps the current brightness."; }
                 if root.palette-status != "": Text { text: root.palette-status; wrap: word-wrap; color: root.palette-ready ? Theme.text-muted : Theme.warning; }
             }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
@@ -760,7 +824,6 @@ export component ColorWindow inherits Window {
     }
 }
 
-export struct MaterialGroup { id: string, label: string, heading: string, count: string }
 export struct MaterialTile { name: string, label: string, folder: string, preview: image, favorite: bool, source: string, preview-error: string }
 export struct MaterialTileRow { tiles: [MaterialTile] }
 
@@ -783,7 +846,7 @@ export component MaterialWindow inherits Window {
     property <bool> show-filters;
     property <bool> filtered: root.match-mode != 0 || root.shader-filter != "" || root.source-index != 0 || root.exclude-generated-map-materials || root.exclude-fgd-materials;
     callback load-more();
-    in property <[MaterialGroup]> groups;
+    in property <[AssetGroup]> groups;
     in property <[string]> source-labels;
     in property <[string]> source-ids;
     in-out property <int> source-index;
@@ -836,7 +899,7 @@ export component MaterialWindow inherits Window {
         }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 12px;
+            spacing: Theme.space-lg;
             HorizontalLayout {
                 spacing: Theme.space;
                 LineEdit { placeholder-text: "Search all materials"; horizontal-stretch: 1; text <=> root.filter; edited => { root.search-edited(); } accepted => { root.search(); } }
@@ -879,29 +942,15 @@ export component MaterialWindow inherits Window {
                 Text { text: root.shader-scan-status; wrap: word-wrap; color: root.shader-scan-pending ? Theme.warning : Theme.text-muted; }
             }
             HorizontalLayout {
-                spacing: 16px;
+                spacing: Theme.space-xl;
                 vertical-stretch: 1;
-                ListView {
-                    width: 180px;
-                    for group in root.groups: VerticalLayout {
-                        if group.heading != "": SectionHeader { text: group.heading; collapsible: false; inset: false; }
-                        SelectableRow {
-                            height: 28px;
-                            label: group.label + ", " + group.count;
-                            selected: root.group == group.id;
-                            clicked => { root.group = group.id; root.loaded = 0; root.search(); }
-                            HorizontalLayout {
-                                padding-left: Theme.space;
-                                padding-right: Theme.space-lg;
-                                spacing: Theme.space;
-                                Text { text: group.label; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                Text { text: group.count; color: Theme.text-faint; font-size: Theme.font-small; vertical-alignment: center; }
-                            }
-                        }
-                    }
+                AssetGroupList {
+                    groups: root.groups;
+                    current: root.group;
+                    chosen(group) => { root.group = group; root.loaded = 0; root.search(); }
                 }
                 VerticalLayout {
-                    spacing: 8px;
+                    spacing: Theme.space;
                     Text { text: root.search-pending ? "Updating results…" : root.catalog-label; color: Theme.text-muted; }
                     tiles := ListView {
                         vertical-stretch: 1;
@@ -909,8 +958,8 @@ export component MaterialWindow inherits Window {
                         property <bool> near-end: root.rows.length > 0 && -self.content-y + self.visible-height > self.content-height - 240px;
                         changed near-end => { if self.near-end && !root.search-pending && root.loaded < root.total { root.load-more(); } }
                         for row in root.rows: HorizontalLayout {
-                            spacing: 8px;
-                            padding-bottom: 8px;
+                            spacing: Theme.space;
+                            padding-bottom: Theme.space;
                             padding-right: Theme.space-lg;
                             alignment: start;
                             min-width: 0px;
@@ -947,7 +996,7 @@ export component MaterialWindow inherits Window {
                     width: 230px;
                     content-width: self.width;
                     VerticalLayout {
-                        spacing: 10px;
+                        spacing: Theme.space;
                         alignment: start;
                         padding-right: Theme.space-lg;
                         Rectangle {
@@ -997,7 +1046,7 @@ export component TerrainWindow inherits Window {
     background: Theme.panel;
     title: "Edit terrain - HammeRR";
     preferred-width: 520px;
-    out property <length> operation-height: root.operation-index == 11 ? 470px : root.operation-index == 8 ? 540px : root.operation-index == 10 ? 480px : root.operation-index == 6 || root.operation-index == 7 ? 470px : root.operation-index == 0 || root.operation-index >= 6 ? 380px : 760px;
+    out property <length> operation-height: root.operation-index == 11 || root.operation-index == 8 ? 320px : root.operation-index == 10 ? 330px : root.operation-index == 6 || root.operation-index == 7 ? 320px : root.operation-index == 0 || root.operation-index == 9 || root.operation-index == 12 ? 270px : root.operation-index == 4 || root.operation-index == 5 ? 500px : 460px;
     preferred-height: root.operation-height;
     in property <string> selection-label;
     in property <string> message;
@@ -1047,125 +1096,111 @@ export component TerrainWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape {root.cancel(); accept} else {reject} }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 14px;
+            spacing: Theme.space-lg;
             Text {text: root.selection-label; font-size: Theme.font-display; font-weight: 600; wrap: word-wrap;}
-            Text {text: "Operation";}
-            ComboBox {model:["Grid resolution", "Raise / lower", "Flatten", "Smooth", "Noise", "Paint blend", "Fill blend", "Invert blend", "Collision", "Sew borders & corners", "Border smoothing", "Move selected vertices", "Subdivide base cage"]; current-index <=> root.operation-index; enabled: !root.stale; selected => {root.edited();}}
+            FieldRow { label: "Operation"; label-width: 104px; inset: false; ComboBox {horizontal-stretch: 1; accessible-label: "Operation"; model:["Grid resolution", "Raise / lower", "Flatten", "Smooth", "Noise", "Paint blend", "Fill blend", "Invert blend", "Collision", "Sew borders & corners", "Border smoothing", "Move selected vertices", "Subdivide surfaces"]; current-index <=> root.operation-index; enabled: !root.stale; selected => {root.edited();}} }
+            if root.operation-index == 0: FieldRow {
+                label: "Resolution"; label-width: 104px; inset: false;
+                ComboBox { horizontal-stretch: 1; model: ["5 × 5 · power 2", "9 × 9 · power 3", "17 × 17 · power 4"]; current-index <=> root.grid-index; enabled: !root.stale; accessible-label: "Grid resolution"; selected => { root.edited(); } }
+            }
+            if root.operation-index == 0: MutedText { text: "A finer grid keeps the current shape. A coarser grid can lose detail."; }
             if root.operation-index == 11: VerticalLayout {
-                spacing:8px;
-                Text {text:root.mask-label;wrap:word-wrap;color:Theme.text-muted;}
-                Text {text:"World offset · units";}
-                HorizontalLayout {
-                    spacing:8px;
-                    Text {text:"X";vertical-alignment:center;}
-                    LineEdit {preferred-width:100px;min-width:0px;horizontal-stretch:1;text <=> root.vertex-x;enabled:root.mask-available && !root.stale;edited=>{root.edited();}}
-                    Text {text:"Y";vertical-alignment:center;}
-                    LineEdit {preferred-width:100px;min-width:0px;horizontal-stretch:1;text <=> root.vertex-y;enabled:root.mask-available && !root.stale;edited=>{root.edited();}}
-                    Text {text:"Z";vertical-alignment:center;}
-                    LineEdit {preferred-width:100px;min-width:0px;horizontal-stretch:1;text <=> root.vertex-z;enabled:root.mask-available && !root.stale;edited=>{root.edited();}}
+                spacing: Theme.space;
+                VectorRow { label: "Move by"; label-width: 104px; enabled: root.mask-available && !root.stale; x-text <=> root.vertex-x; y-text <=> root.vertex-y; z-text <=> root.vertex-z; edited => { root.edited(); } }
+                FieldRow {
+                    label: ""; label-width: 104px; inset: false;
+                    Button { text: "Drag in the viewport…"; enabled: root.mask-available && !root.stale; clicked => { root.move-handles(); } }
+                    Rectangle { horizontal-stretch: 1; }
                 }
-                Text {text:"Moves only the retained vertex selection by exact world coordinates. X/Y reshape the terrain sideways; Z changes height. Each offset can be −4096 to 4096 units. Neighboring triangles follow their shared vertices.";wrap:word-wrap;color:Theme.text-muted;}
-                HorizontalLayout { Button {text:"Move with handles…";enabled:root.mask-available && !root.stale;clicked=>{root.move-handles();}} Rectangle { horizontal-stretch: 1; } }
-                Text {text:"Drag an axis or plane, then review with Apply or Cancel. Handles follow the editor's grid snapping.";wrap:word-wrap;color:Theme.text-muted;font-size: Theme.font;}
-            }
-            if root.operation-index >= 1 && root.operation-index <= 7: VerticalLayout {
-                spacing: 4px;
-                CheckBox {text:"Affect only selected terrain vertices";checked <=> root.use-mask;enabled:root.mask-available && !root.stale;toggled=>{root.edited();}}
-                Text {text:root.mask-label;wrap:word-wrap;color:Theme.text-faint;font-size: Theme.font;}
-            }
-            if root.operation-index == 0: VerticalLayout {
-                spacing: 12px;
-                Text {text: "Grid resolution";}
-                ComboBox {model: ["5 × 5 · power 2", "9 × 9 · power 3", "17 × 17 · power 4"]; current-index <=> root.grid-index; enabled: !root.stale; selected => {root.edited();}}
-                Text {text: "Finer grids keep existing height and blend samples. Coarser grids can lose detail. Start corner, materials and mapping stay fixed."; wrap: word-wrap; color: Theme.text-muted;}
+                MutedText { text: root.mask-label; }
+                MutedText { text: "Up to 4096 units on each axis. Handles follow the grid."; }
             }
             if root.operation-index >= 1 && root.operation-index <= 5: VerticalLayout {
-                spacing: 8px;
-                Text {text: "Brush center · world coordinates";}
-                HorizontalLayout {
-                    spacing: 8px;
-                    Text {text: "X"; vertical-alignment: center;} LineEdit {text <=> root.center-x; edited => {root.edited();}}
-                    Text {text: "Y"; vertical-alignment: center;} LineEdit {text <=> root.center-y; edited => {root.edited();}}
-                    Text {text: "Z"; vertical-alignment: center;} LineEdit {text <=> root.center-z; edited => {root.edited();}}
+                spacing: Theme.space;
+                VectorRow { label: "Center"; label-width: 104px; x-text <=> root.center-x; y-text <=> root.center-y; z-text <=> root.center-z; edited => { root.edited(); } }
+                FieldRow {
+                    label: ""; label-width: 104px; inset: false;
+                    Button { text: "Pick in the viewport…"; enabled: !root.stale; clicked => { root.pick-center(); } }
+                    Rectangle { horizontal-stretch: 1; }
                 }
-                HorizontalLayout { Button {text:"Pick center in viewport…"; enabled:!root.stale; clicked=>{root.pick-center();}} Rectangle { horizontal-stretch: 1; } }
-                Text {text: "Brush direction";}
-                ComboBox {model:["Up / down · world Z", "Along the face normal"]; current-index <=> root.direction-index; selected => {root.edited();}}
-                Text {text: "Radius · world units";}
-                HorizontalLayout {
-                    spacing: 12px;
-                    Slider {minimum:1; maximum:max(512,root.radius-slider); value:root.radius-slider; released(value)=>{root.radius="\{value}";root.edited();}}
-                    LineEdit {preferred-width:90px; horizontal-stretch:0; text <=> root.radius; edited=>{root.edited();}}
+                FieldRow {
+                    label: "Direction"; label-width: 104px; inset: false;
+                    ComboBox { horizontal-stretch: 1; model: ["Up / down", "Along the face normal"]; current-index <=> root.direction-index; accessible-label: "Brush direction"; selected => { root.edited(); } }
                 }
-            }
-            if root.operation-index == 1 || root.operation-index == 4: VerticalLayout {
-                spacing: 8px;
-                Text {text:root.operation-index == 1 ? "Height change · negative lowers" : "Noise amount · world units";}
-                HorizontalLayout {
-                    spacing:12px;
-                    Slider {minimum:-max(128,abs(root.amount-slider)); maximum:max(128,abs(root.amount-slider)); value:root.amount-slider; released(value)=>{root.amount="\{value}";root.edited();}}
-                    LineEdit {preferred-width:90px; horizontal-stretch:0; text <=> root.amount; edited=>{root.edited();}}
+                FieldRow {
+                    label: "Radius"; label-width: 104px; inset: false;
+                    Slider { minimum: 1; maximum: max(512, root.radius-slider); value: root.radius-slider; released(value) => { root.radius = "\{value}"; root.edited(); } }
+                    LineEdit { preferred-width: 80px; horizontal-stretch: 0; text <=> root.radius; accessible-label: "Radius"; edited => { root.edited(); } }
                 }
             }
-            if root.operation-index == 2 || root.operation-index == 3 || root.operation-index == 5: VerticalLayout {
-                spacing:8px;
-                Text {text:"Strength · 0 leaves terrain unchanged, 1 applies fully"; wrap:word-wrap;}
-                HorizontalLayout {
-                    spacing:12px;
-                    Slider {minimum:0; maximum:1; value:root.strength-slider; released(value)=>{root.strength="\{value}";root.edited();}}
-                    LineEdit {preferred-width:90px; horizontal-stretch:0; text <=> root.strength; edited=>{root.edited();}}
-                }
+            if root.operation-index == 1 || root.operation-index == 4: FieldRow {
+                label: root.operation-index == 1 ? "Height change" : "Noise amount"; label-width: 104px; inset: false;
+                Slider { minimum: -max(128, abs(root.amount-slider)); maximum: max(128, abs(root.amount-slider)); value: root.amount-slider; released(value) => { root.amount = "\{value}"; root.edited(); } }
+                LineEdit { preferred-width: 80px; horizontal-stretch: 0; text <=> root.amount; accessible-label: "Amount"; edited => { root.edited(); } }
             }
-            if root.operation-index == 4: HorizontalLayout {
-                spacing:12px;
-                Text {text:"Noise seed"; vertical-alignment:center;}
-                LineEdit {text <=> root.seed; edited=>{root.edited();}}
+            if root.operation-index == 2 || root.operation-index == 3 || root.operation-index == 5: FieldRow {
+                label: "Strength (0–1)"; label-width: 104px; inset: false;
+                Slider { minimum: 0; maximum: 1; value: root.strength-slider; released(value) => { root.strength = "\{value}"; root.edited(); } }
+                LineEdit { preferred-width: 80px; horizontal-stretch: 0; text <=> root.strength; accessible-label: "Strength"; edited => { root.edited(); } }
+            }
+            if root.operation-index == 4: FieldRow {
+                label: "Seed"; label-width: 104px; inset: false;
+                LineEdit { preferred-width: 120px; horizontal-stretch: 0; text <=> root.seed; accessible-label: "Noise seed"; edited => { root.edited(); } }
+                Rectangle { horizontal-stretch: 1; }
             }
             if root.operation-index == 5 || root.operation-index == 6: VerticalLayout {
-                spacing:8px;
-                Text {text:"Blend value · 0 first texture, 255 second texture"; wrap:word-wrap;}
-                HorizontalLayout {
-                    spacing:12px;
-                    Slider {minimum:0; maximum:255; value:root.blend-slider; released(value)=>{root.blend-value="\{value}";root.edited();}}
-                    LineEdit {preferred-width:90px; horizontal-stretch:0; text <=> root.blend-value; edited=>{root.edited();}}
+                spacing: Theme.space;
+                FieldRow {
+                    label: "Blend (0–255)"; label-width: 104px; inset: false;
+                    Slider { minimum: 0; maximum: 255; value: root.blend-slider; released(value) => { root.blend-value = "\{value}"; root.edited(); } }
+                    LineEdit { preferred-width: 80px; horizontal-stretch: 0; text <=> root.blend-value; accessible-label: "Blend value"; edited => { root.edited(); } }
                 }
+                MutedText { text: "0 shows the first texture, 255 the second."; }
             }
             if root.operation-index == 8: VerticalLayout {
-                spacing:8px;
-                Text {text:"Physics collision · currently " + root.physics-current; wrap:word-wrap;}
-                ComboBox {model:["Keep current", "Enabled", "Disabled"]; current-index <=> root.physics-index; selected=>{root.edited();}}
-                Text {text:"Player collision · currently " + root.player-current;}
-                ComboBox {model:["Keep current", "Enabled", "Disabled"]; current-index <=> root.player-index; selected=>{root.edited();}}
-                Text {text:"Ray collision · currently " + root.ray-current;}
-                ComboBox {model:["Keep current", "Enabled", "Disabled"]; current-index <=> root.ray-index; selected=>{root.edited();}}
+                spacing: Theme.space;
+                FieldRow {
+                    label: "Physics props"; label-width: 104px; inset: false;
+                    ComboBox { width: 150px; model: ["Keep current", "Enabled", "Disabled"]; current-index <=> root.physics-index; accessible-label: "Physics collision"; selected => { root.edited(); } }
+                    Text { text: "Now " + root.physics-current; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; }
+                }
+                FieldRow {
+                    label: "Players"; label-width: 104px; inset: false;
+                    ComboBox { width: 150px; model: ["Keep current", "Enabled", "Disabled"]; current-index <=> root.player-index; accessible-label: "Player collision"; selected => { root.edited(); } }
+                    Text { text: "Now " + root.player-current; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; }
+                }
+                FieldRow {
+                    label: "Shots and rays"; label-width: 104px; inset: false;
+                    ComboBox { width: 150px; model: ["Keep current", "Enabled", "Disabled"]; current-index <=> root.ray-index; accessible-label: "Ray collision"; selected => { root.edited(); } }
+                    Text { text: "Now " + root.ray-current; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; }
+                }
             }
             if root.operation-index == 10: VerticalLayout {
-                spacing: 10px;
-                Text {text:"Border smoothing · currently " + root.smoothing-current; wrap:word-wrap;}
-                ComboBox {model:["Automatic", "Hard borders", "Angle limit"]; current-index <=> root.smoothing-index; selected=>{root.edited();}}
-                if root.smoothing-index == 2: VerticalLayout {
-                    spacing:8px;
-                    Text {text:"Maximum angle · degrees";}
-                    HorizontalLayout {
-                        spacing:12px;
-                        Slider {minimum:0;maximum:180;value:root.smoothing-slider;released(value)=>{root.smoothing-angle="\{value}";root.edited();}}
-                        LineEdit {preferred-width:90px;horizontal-stretch:0;text <=> root.smoothing-angle;edited=>{root.edited();}}
-                    }
+                spacing: Theme.space;
+                FieldRow {
+                    label: "Borders"; label-width: 104px; inset: false;
+                    ComboBox { width: 150px; model: ["Automatic", "Hard borders", "Angle limit"]; current-index <=> root.smoothing-index; accessible-label: "Border smoothing"; selected => { root.edited(); } }
+                    Text { text: "Now " + root.smoothing-current; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; }
                 }
-                Text {text:"Changes border shading in the viewport and Direct LDR builds. Both neighboring surfaces must allow the blend. Geometry and collision stay fixed."; wrap:word-wrap;color:Theme.text-muted;}
+                if root.smoothing-index == 2: FieldRow {
+                    label: "Up to angle (°)"; label-width: 104px; inset: false;
+                    Slider { minimum: 0; maximum: 180; value: root.smoothing-slider; released(value) => { root.smoothing-angle = "\{value}"; root.edited(); } }
+                    LineEdit { preferred-width: 80px; horizontal-stretch: 0; text <=> root.smoothing-angle; accessible-label: "Maximum angle"; edited => { root.edited(); } }
+                }
+                MutedText { text: "Smooths the shading across borders. Both neighboring surfaces must allow it. The shape stays the same."; }
             }
-            if root.operation-index == 9: CheckBox {text:"Also sew blend values"; checked <=> root.sew-blend; toggled=>{root.edited();}}
-            if root.operation-index == 12: Text {text:"Preview replaces sculpted positions; powers, start corners, blend, tags, materials and mapping stay fixed.";wrap:word-wrap;color:Theme.text-muted;}
-            if root.operation-index == 12: Text {text:"Coherent full/full and whole/half chains share samples. Outer base edges stay fixed. Preview checks the work budget.";wrap:word-wrap;color:Theme.text-muted;font-size: Theme.font;}
-            if root.operation-index != 0 && root.operation-index != 10 && root.operation-index != 11 && root.operation-index != 12: Text {text:root.operation-index == 9 ? "Join full/half borders or matching corners at different resolutions. Shared points are averaged; finer border points follow the coarser grid. Interior vertices stay fixed." : root.operation-index == 8 ? "Keep current preserves each face. Geometry, blend values and other flags stay fixed. Individual triangle removal is separate." : root.operation-index == 2 ? "Flatten moves toward the plane through the brush center. Center Z sets its height with world-Z direction." : root.operation-index == 3 ? "Smooth uses the original neighboring samples. A brush fades toward its edge." : root.operation-index == 4 ? "The same seed and source give the same noise preview. A brush fades toward its edge." : root.operation-index == 5 ? "Paint moves blend values toward the chosen value, fading toward the brush edge. Choose a two-texture material to see the blend." : root.operation-index == 6 ? "Fill applies one blend value to the complete selected terrain grids." : root.operation-index == 7 ? "Invert swaps first- and second-texture weights across the complete grids." : "Raise / lower follows the chosen direction and fades toward the brush edge."; wrap:word-wrap; color:Theme.text-muted;}
+            if root.operation-index == 9: CheckBox { text: "Also match the texture blend"; checked <=> root.sew-blend; toggled => { root.edited(); } }
+            if root.operation-index == 12: MutedText { text: "Rounds the surface from its base shape and drops the sculpted detail. Neighbors change together so borders keep matching. Textures and blending stay the same."; }
+            if root.operation-index >= 1 && root.operation-index <= 7: CheckBox { text: "Only the selected vertices"; checked <=> root.use-mask; enabled: root.mask-available && !root.stale; toggled => { root.edited(); } }
+            if root.operation-index >= 1 && root.operation-index <= 7: MutedText { text: root.mask-label; }
+            if root.operation-index != 0 && root.operation-index != 10 && root.operation-index != 11 && root.operation-index != 12: MutedText {text:root.operation-index == 9 ? "Joins borders of neighboring surfaces, also at different resolutions. Shared points move to their average; interior vertices stay in place." : root.operation-index == 8 ? "Keep current leaves each face as it is. Other settings and the shape stay the same." : root.operation-index == 2 ? "Moves the surface toward the height at the brush center." : root.operation-index == 3 ? "Evens out bumps under the brush. The effect fades toward the edge." : root.operation-index == 4 ? "Adds random bumps. The same seed gives the same result." : root.operation-index == 5 ? "Paints the blend between the two textures of a blend material. The effect fades toward the brush edge." : root.operation-index == 6 ? "Sets one blend value on the whole surface." : root.operation-index == 7 ? "Swaps the first and second texture on the whole surface." : "Raises the surface under the brush, or lowers it with a negative height. The effect fades toward the edge."; }
             Rectangle {vertical-stretch: 1;}
-            if root.operation-index >= 1 && root.operation-index <= 5: Text {text:"A stroke applies this brush at each sample. Overlapping samples build up the edit.";wrap:word-wrap;font-size: Theme.font;color:Theme.text-muted;}
-            if root.operation-index >= 1 && root.operation-index <= 5: HorizontalLayout { Button {text:"Draw stroke in viewport…";enabled:!root.stale;clicked=>{root.draw-stroke();}} Rectangle { horizontal-stretch: 1; } }
             if root.message != "": Text {text: root.message; wrap: word-wrap; color: Theme.text-faint;}
             HorizontalLayout {
                 spacing: Theme.space;
                 Button {text: "Cancel"; clicked => {root.cancel();}}
                 Rectangle { horizontal-stretch: 1; }
+                if root.operation-index >= 1 && root.operation-index <= 5: Button { text: "Draw stroke…"; enabled: !root.stale; clicked => { root.draw-stroke(); } }
                 Button {text: "Preview"; enabled: !root.stale; clicked => {root.preview-edit();}}
                 Button {text: "Apply"; primary: true; enabled: !root.stale && root.ready; clicked => {root.apply();}}
             }
@@ -1176,9 +1211,11 @@ export component TerrainWindow inherits Window {
 export component SurfaceWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
-    title: "Face Textures - HammeRR";
-    preferred-width: 620px;
-    preferred-height: 760px;
+    title: "Face textures - HammeRR";
+    preferred-width: 580px;
+    preferred-height: 560px;
+    min-width: 520px;
+    min-height: 440px;
     in property <string> selection-label;
     in property <string> message;
     in property <bool> stale;
@@ -1225,152 +1262,105 @@ export component SurfaceWindow inherits Window {
         }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 12px;
+            spacing: Theme.space-lg;
             Text { text: root.selection-label; font-size: Theme.font-display; font-weight: 600; wrap: word-wrap; }
             ComboBox {
-                model: ["Edit texture settings", "Paint sampled material", "Copy sampled projection", "Wrap across a shared edge", "Wrap connected faces", "Vary texture offsets"];
+                model: ["Edit texture settings", "Paint the sampled material", "Copy material and placement", "Wrap across a shared edge", "Wrap connected faces", "Vary texture offsets"];
                 current-index <=> root.operation-index;
                 selected => { root.ready = false; }
             }
             if root.operation-index > 0 && root.operation-index < 5: VerticalLayout {
-                spacing: 16px;
+                spacing: Theme.space-xl;
                 HorizontalLayout {
-                    spacing: 16px;
+                    spacing: Theme.space-xl;
                     Image { width: 96px; height: 96px; source: root.sample-preview; image-fit: contain; }
                     VerticalLayout {
-                        spacing: 8px;
-                        Text { text: "Sampled texture"; font-size: Theme.font-heading; }
+                        spacing: Theme.space;
+                        Text { text: "Sampled texture"; font-weight: 600; }
                         Text { text: root.sample-label; wrap: word-wrap; color: Theme.text-muted; }
                     }
                 }
                 Text {
-                    text: root.operation-index == 1 ? "Apply the sampled material. Keep the target faces' offsets, scale and rotation." : root.operation-index == 2 ? "Copy the material and its world-space texture projection. Useful for matching parallel surfaces." : root.operation-index == 3 ? "Fold the sampled projection around each shared edge so the texture meets continuously. Each target must touch the sampled face." : "Carry the sampled texture through connected faces, folding it at each shared edge. Include intermediate faces. Disconnected targets and closed loops that need a seam are rejected; select an open strip to leave a seam.";
+                    text: root.operation-index == 1 ? "Apply the sampled material. Keep the target faces' offsets, scale and rotation." : root.operation-index == 2 ? "Copies the material and its placement. Use it for parallel surfaces that should line up." : root.operation-index == 3 ? "Wraps the texture around each shared edge without a seam. The faces must touch the sampled face." : "Carries the texture through all connected faces, folding it at each edge. Select an open strip; closed loops need a seam and are refused.";
                     wrap: word-wrap;
                 }
-                Text { text: "The sample keeps its captured values even if the source is edited. Sample again to refresh it."; color: Theme.text-faint; wrap: word-wrap; }
+                Text { text: "Sample again if the source face changes."; color: Theme.text-faint; wrap: word-wrap; }
                 Rectangle { vertical-stretch: 1; }
             }
             if root.operation-index == 5: VerticalLayout {
-                spacing: 12px;
-                Text { text: "Give each face a repeatable U/V offset within the maximum shifts. Texture axes, scale, rotation and materials stay unchanged."; wrap: word-wrap; }
-                HorizontalLayout {
-                    spacing: 10px;
-                    Text { text: "Seed"; vertical-alignment: center; }
+                spacing: Theme.space-lg;
+                Text { text: "Shifts the texture of each face by a random amount up to the maximum. Scale and rotation stay the same."; wrap: word-wrap; }
+                FieldRow {
+                    label: "Seed"; inset: false;
                     LineEdit { text <=> root.variation-seed; input-type: number; accessible-label: "Variation seed"; edited => { root.ready = false; } }
                 }
-                Text { text: "Maximum shift · texels"; }
-                HorizontalLayout {
-                    spacing: 10px;
-                    Text { text: "U · horizontal"; vertical-alignment: center; }
-                    LineEdit { text <=> root.variation-max-u; input-type: decimal; accessible-label: "Maximum U shift in texels"; edited => { root.ready = false; } }
-                    Text { text: "V · vertical"; vertical-alignment: center; }
-                    LineEdit { text <=> root.variation-max-v; input-type: decimal; accessible-label: "Maximum V shift in texels"; edited => { root.ready = false; } }
+                FieldRow {
+                    label: "Up to"; inset: false;
+                    Text { text: "U"; color: Theme.text-muted; vertical-alignment: center; }
+                    LineEdit { text <=> root.variation-max-u; input-type: decimal; accessible-label: "Maximum horizontal shift"; edited => { root.ready = false; } }
+                    Text { text: "V"; color: Theme.text-muted; vertical-alignment: center; }
+                    LineEdit { text <=> root.variation-max-v; input-type: decimal; accessible-label: "Maximum vertical shift"; edited => { root.ready = false; } }
                 }
-                Text { text: "Use seed 0–4294967295 and nonnegative shifts. Each shift can be positive or negative. Set an axis to 0 to keep its offset."; wrap: word-wrap; color: Theme.text-muted; }
-                Text { text: "The same seed, faces and starting offsets reproduce the same preview. Applying again adds another shift to the saved offsets."; wrap: word-wrap; color: Theme.text-muted; }
-                Text { text: "Preview variation before Apply textures. Both shifts at 0 leave any existing preview untouched."; wrap: word-wrap; color: Theme.text-muted; }
+                MutedText { text: "In texture pixels. Use 0 to leave an axis alone. The same seed gives the same result."; }
                 Rectangle { vertical-stretch: 1; }
             }
             if root.operation-index == 0: ScrollView {
                 vertical-stretch: 1;
                 content-width: self.visible-width;
                 VerticalLayout {
-                    spacing: 10px;
+                    spacing: Theme.space;
                     alignment: start;
                     padding-right: Theme.space-lg;
-                    Text { text: "Blank fields keep each face's current value."; color: Theme.text-faint; }
-                    HorizontalLayout {
-                        spacing: 12px;
-                        Rectangle {
-                            width: 72px; height: 72px;
-                            background: Theme.field; border-radius: Theme.radius-sm; border-width: 1px; border-color: Theme.border;
-                            Image { width: parent.width; height: parent.height; source: root.preview; image-fit: contain; }
-                        }
-                        VerticalLayout {
-                            spacing: 6px;
-                            alignment: center;
-                            Text { text: "Material"; }
-                            LineEdit { text <=> root.material; placeholder-text: "Mixed · keep current materials"; accessible-label: "Material"; edited => { root.ready = false; } }
-                            HorizontalLayout {
-                                spacing: Theme.space;
-                                Button { text: "Browse materials…"; clicked => { root.browse(); } }
-                                Button { text: "Fit atlas region…"; clicked => { root.fit-atlas(); } }
-                                Rectangle { horizontal-stretch: 1; }
-                            }
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 12px;
-                        Text { text: "Projection"; vertical-alignment: center; }
+                    MaterialField { thumbnail: root.preview; placeholder: "Mixed · keep current materials"; material <=> root.material; edited => { root.ready = false; } browse => { root.browse(); } }
+                    FieldRow {
+                        label: "Projection"; inset: false;
                         ComboBox {
+                            horizontal-stretch: 1;
                             enabled: !root.direct-vectors;
                             model: ["Keep current axes", "Align to world", "Align to face"];
                             current-index <=> root.alignment-index;
+                            accessible-label: "Projection";
                             selected => { if self.current-index != 0 { root.rotation = "0"; } root.ready = false; }
                         }
+                        Button { text: "Fit atlas region…"; clicked => { root.fit-atlas(); } }
                     }
-                    Text { text: "Offset · texture pixels"; }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "Horizontal"; vertical-alignment: center; }
-                        LineEdit { text <=> root.shift-u; input-type: decimal; placeholder-text: "Keep"; edited => { root.ready = false; } }
-                        Text { text: "Vertical"; vertical-alignment: center; }
-                        LineEdit { text <=> root.shift-v; input-type: decimal; placeholder-text: "Keep"; edited => { root.ready = false; } }
+                    FieldRow {
+                        label: "Offset"; inset: false;
+                        Text { text: "U"; color: Theme.text-muted; vertical-alignment: center; }
+                        LineEdit { text <=> root.shift-u; input-type: decimal; placeholder-text: "Keep"; accessible-label: "Horizontal offset"; edited => { root.ready = false; } }
+                        Text { text: "V"; color: Theme.text-muted; vertical-alignment: center; }
+                        LineEdit { text <=> root.shift-v; input-type: decimal; placeholder-text: "Keep"; accessible-label: "Vertical offset"; edited => { root.ready = false; } }
                     }
-                    Text { text: "Scale · world units per texture pixel"; }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "Horizontal"; vertical-alignment: center; }
-                        LineEdit { text <=> root.scale-u; input-type: decimal; placeholder-text: "Keep"; edited => { root.ready = false; } }
-                        Text { text: "Vertical"; vertical-alignment: center; }
-                        LineEdit { text <=> root.scale-v; input-type: decimal; placeholder-text: "Keep"; edited => { root.ready = false; } }
+                    FieldRow {
+                        label: "Scale"; inset: false;
+                        Text { text: "U"; color: Theme.text-muted; vertical-alignment: center; }
+                        LineEdit { text <=> root.scale-u; input-type: decimal; placeholder-text: "Keep"; accessible-label: "Horizontal scale"; edited => { root.ready = false; } }
+                        Text { text: "V"; color: Theme.text-muted; vertical-alignment: center; }
+                        LineEdit { text <=> root.scale-v; input-type: decimal; placeholder-text: "Keep"; accessible-label: "Vertical scale"; edited => { root.ready = false; } }
                     }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "Rotation · degrees"; vertical-alignment: center; }
-                        LineEdit { enabled: !root.direct-vectors; text <=> root.rotation; input-type: decimal; placeholder-text: "Keep"; edited => { root.ready = false; } }
-                    }
-                    Slider {
-                        enabled: !root.direct-vectors;
-                        minimum: -180; maximum: 180;
-                        value: root.rotation == "" ? 0 : root.rotation.to-float();
-                        released(value) => { root.rotation = "\{round(value)}"; root.ready = false; }
-                    }
-                    CheckBox { text: "Advanced U/V world vectors"; checked <=> root.direct-vectors; toggled => { root.ready = false; } }
-                    if root.direct-vectors: VerticalLayout {
-                        spacing: 8px;
-                        Text { text: "U runs horizontally across the texture; V runs vertically. Components use world X, Y and Z. Blank keeps each face’s value."; wrap: word-wrap; color: Theme.text-muted; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text { width: 16px; text: ""; }
-                            Text { text: "X"; horizontal-stretch: 1; }
-                            Text { text: "Y"; horizontal-stretch: 1; }
-                            Text { text: "Z"; horizontal-stretch: 1; }
+                    FieldRow {
+                        label: "Rotation (°)"; inset: false;
+                        Slider {
+                            enabled: !root.direct-vectors;
+                            minimum: -180; maximum: 180;
+                            value: root.rotation == "" ? 0 : root.rotation.to-float();
+                            released(value) => { root.rotation = "\{round(value)}"; root.ready = false; }
                         }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text { width: 16px; text: "U"; vertical-alignment: center; }
-                            LineEdit { text <=> root.u-x; input-type: decimal; placeholder-text: "X · mixed / keep"; accessible-label: "U vector X"; edited => { root.ready = false; } }
-                            LineEdit { text <=> root.u-y; input-type: decimal; placeholder-text: "Y · mixed / keep"; accessible-label: "U vector Y"; edited => { root.ready = false; } }
-                            LineEdit { text <=> root.u-z; input-type: decimal; placeholder-text: "Z · mixed / keep"; accessible-label: "U vector Z"; edited => { root.ready = false; } }
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text { width: 16px; text: "V"; vertical-alignment: center; }
-                            LineEdit { text <=> root.v-x; input-type: decimal; placeholder-text: "X · mixed / keep"; accessible-label: "V vector X"; edited => { root.ready = false; } }
-                            LineEdit { text <=> root.v-y; input-type: decimal; placeholder-text: "Y · mixed / keep"; accessible-label: "V vector Y"; edited => { root.ready = false; } }
-                            LineEdit { text <=> root.v-z; input-type: decimal; placeholder-text: "Z · mixed / keep"; accessible-label: "V vector Z"; edited => { root.ready = false; } }
-                        }
-                        Text { text: "Component magnitudes are preserved. Click Preview textures before Apply textures."; wrap: word-wrap; color: Theme.text-muted; }
+                        LineEdit { preferred-width: 80px; horizontal-stretch: 0; enabled: !root.direct-vectors; text <=> root.rotation; input-type: decimal; placeholder-text: "Keep"; accessible-label: "Rotation"; edited => { root.ready = false; } }
                     }
+                    FieldRow {
+                        label: "Align"; inset: false;
+                        ComboBox { horizontal-stretch: 1; model: ["Keep offset", "Left", "Center", "Right"]; current-index <=> root.justify-u-index; accessible-label: "Horizontal alignment"; selected => { root.ready = false; } }
+                        ComboBox { horizontal-stretch: 1; model: ["Keep offset", "Top", "Center", "Bottom"]; current-index <=> root.justify-v-index; accessible-label: "Vertical alignment"; selected => { root.ready = false; } }
+                    }
+                    MutedText { text: "Offsets are in texture pixels; scale is units per texture pixel. Blank fields keep the value of each face."; }
                     CheckBox { text: "Fit one texture tile to each face"; checked <=> root.fit; toggled => { root.ready = false; } }
-                    Text { text: "Placement within a texture tile · keeps scale"; }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "Horizontal"; vertical-alignment: center; }
-                        ComboBox { model: ["Keep offset", "Left", "Center", "Right"]; current-index <=> root.justify-u-index; selected => { root.ready = false; } }
-                        Text { text: "Vertical"; vertical-alignment: center; }
-                        ComboBox { model: ["Keep offset", "Top", "Center", "Bottom"]; current-index <=> root.justify-v-index; selected => { root.ready = false; } }
+                    CheckBox { text: "Set the texture axes directly"; checked <=> root.direct-vectors; toggled => { root.ready = false; } }
+                    if root.direct-vectors: VerticalLayout {
+                        spacing: Theme.space;
+                        VectorRow { label: "U axis"; x-text <=> root.u-x; y-text <=> root.u-y; z-text <=> root.u-z; edited => { root.ready = false; } }
+                        VectorRow { label: "V axis"; x-text <=> root.v-x; y-text <=> root.v-y; z-text <=> root.v-z; edited => { root.ready = false; } }
+                        MutedText { text: "U runs across the texture and V runs down it. Blank fields keep the value of each face. Preview before you apply."; }
                     }
                 }
             }
@@ -1415,10 +1405,10 @@ component PropertyField inherits VerticalLayout {
             root.pick-particle();
         }
     }
-    spacing: 4px;
-    padding-bottom: 4px;
+    spacing: Theme.space-xs;
+    padding-bottom: Theme.space-xs;
     HorizontalLayout {
-        spacing: 8px;
+        spacing: Theme.space;
         min-height: root.inline || root.field.description != "" ? 26px : 18px;
         if root.inline: Text {
             width: root.label-width;
@@ -1488,7 +1478,7 @@ component PropertyField inherits VerticalLayout {
         }
     }
     if root.field.control == "vector": HorizontalLayout {
-        spacing: 4px;
+        spacing: Theme.space-xs;
         for component[index] in root.field.components: Rectangle {
             horizontal-stretch: 1;
             height: 26px;
@@ -1497,7 +1487,7 @@ component PropertyField inherits VerticalLayout {
             border-width: 1px;
             border-color: Theme.border-strong;
             HorizontalLayout {
-                padding-left: 6px;
+                padding-left: Theme.space-sm;
                 spacing: 2px;
                 Text {
                     text: root.field.component-labels[index];
@@ -1522,7 +1512,7 @@ component PropertyField inherits VerticalLayout {
         }
     }
     if root.field.control == "color": HorizontalLayout {
-        spacing: 8px;
+        spacing: Theme.space;
         Rectangle {
             width: 26px;
             height: 26px;
@@ -1535,7 +1525,7 @@ component PropertyField inherits VerticalLayout {
         Button { text: "Choose color…"; horizontal-stretch: 1; enabled: !root.field.read-only; clicked => { root.pick-color(); } }
     }
     if root.field.control == "color" && root.field.has-intensity: HorizontalLayout {
-        spacing: 8px;
+        spacing: Theme.space;
         min-height: 26px;
         Text { width: root.label-width; text: "Brightness"; color: Theme.text-muted; vertical-alignment: center; }
         Slider {
@@ -1603,7 +1593,7 @@ export component PropertiesWindow inherits Window {
         width: parent.width; height: parent.height;
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
-            padding: Theme.space-xl; spacing: 12px;
+            padding: Theme.space-xl; spacing: Theme.space-lg;
             Text { text: root.heading; font-size: Theme.font-display; font-weight: 600; wrap: word-wrap; }
             HorizontalLayout {
                 spacing: Theme.space;
@@ -1658,10 +1648,13 @@ export struct RecoveryRow { id: string, title: string, detail: string }
 export struct CheckIssueRow { id: string, title: string, location: string, severity: string }
 
 export component ChecksWindow inherits Window {
+    preferred-width: 960px;
+    preferred-height: 640px;
+    min-width: 840px;
+    min-height: 480px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Map checks - HammeRR";
-    preferred-width: 1040px; preferred-height: 760px;
     in-out property <string> query;
     in-out property <int> severity;
     in-out property <int> page;
@@ -1694,42 +1687,41 @@ export component ChecksWindow inherits Window {
         width: parent.width; height: parent.height;
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
-            padding: Theme.space-xl; spacing: 12px;
+            padding: Theme.space-xl; spacing: Theme.space-lg;
             HorizontalLayout {
                 spacing: Theme.space-lg;
                 VerticalLayout {
-                    spacing: 4px;
+                    spacing: Theme.space-xs;
                     horizontal-stretch: 1;
                     Text { text: "Map checks"; font-size: Theme.font-display; font-weight: 600; }
                     if root.summary != "": Text { text: root.summary; color: Theme.text-muted; wrap: word-wrap; }
                 }
                 VerticalLayout {
                     alignment: start;
-                    Button { text: "Run checks"; primary: true; clicked => { root.run-checks(); } }
+                    Button { text: "Run checks"; primary: root.preview-token == ""; clicked => { root.run-checks(); } }
                 }
             }
             if root.stale: Text { text: "Results are out of date. Run checks again before selecting or repairing an issue."; color: Theme.warning; wrap: word-wrap; }
             HorizontalLayout {
-                spacing: 10px;
+                spacing: Theme.space;
                 LineEdit { text <=> root.query; placeholder-text: "Search issues…"; edited => { root.page = 0; root.filter(); } }
                 ComboBox { width: 180px; model: ["All severities", "Errors", "Warnings", "Notes"]; current-index <=> root.severity; selected => { root.page = 0; root.filter(); } }
             }
             HorizontalLayout {
-                spacing: 18px;
+                spacing: Theme.space-xl;
                 VerticalLayout {
-                    horizontal-stretch: 1; min-width: 390px; spacing: 8px;
-                    ScrollView {
-                        content-width: self.visible-width;
-                        VerticalLayout {
-                            spacing: Theme.space-xs;
-                            alignment: start;
-                            padding-right: Theme.space-lg;
-                            if root.rows.length == 0: MutedText { text: root.report-token == "" ? "Running checks…" : root.query != "" || root.severity != 0 ? "No issue matches this filter." : "No issues found."; }
+                    horizontal-stretch: 1; min-width: 360px; spacing: Theme.space;
+                    ListFrame {
+                        vertical-stretch: 1;
+                        empty: root.rows.length == 0;
+                        empty-text: root.report-token == "" ? "Running checks…" : root.query != "" || root.severity != 0 ? "No issue matches this filter." : "No issues found.";
+                        ListView {
                             for row in root.rows: SelectableRow {
-                                height: 52px;
+                                height: 48px;
                                 label: (row.severity == "error" ? "Error · " : row.severity == "warning" ? "Warning · " : "Note · ") + row.title;
                                 selected: root.selected-id == row.id;
                                 clicked => { root.inspect(row.id); }
+                                double-clicked => { root.inspect(row.id); root.navigate(true); }
                                 HorizontalLayout {
                                     padding: Theme.space;
                                     spacing: Theme.space;
@@ -1753,40 +1745,34 @@ export component ChecksWindow inherits Window {
                             }
                         }
                     }
-                    if root.page > 0 || root.has-next: HorizontalLayout {
-                        spacing: Theme.space;
-                        Text { text: root.page-summary; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                        Button { text: "Previous"; enabled: root.page > 0; clicked => { root.page -= 1; root.filter(); } }
-                        Button { text: "Next"; enabled: root.has-next; clicked => { root.page += 1; root.filter(); } }
-                    }
+                    if root.page > 0 || root.has-next: Pager { previous: root.page > 0; next: root.has-next; label: root.page-summary; turn(step) => { root.page += step; root.filter(); } }
                 }
-                Rectangle { width: 1px; background: Theme.border; }
                 VerticalLayout {
-                    horizontal-stretch: 1; min-width: 450px; spacing: 12px;
-                    if root.detail-title == "": Text { text: "Choose an issue to see its details."; color: Theme.text-faint; wrap: word-wrap; }
+                    horizontal-stretch: 1; min-width: 420px; spacing: Theme.space-lg;
+                    if root.detail-title == "": ListFrame { vertical-stretch: 1; empty: true; empty-text: "Choose an issue to see its details."; }
                     if root.detail-title != "": Text { text: root.detail-title; font-size: Theme.font-heading; font-weight: 600; wrap: word-wrap; }
                     if root.detail != "": Text { text: root.detail; wrap: word-wrap; }
                     if root.location != "": Text { text: root.location; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font; }
                     if root.detail-title != "": HorizontalLayout {
                         spacing: Theme.space;
-                        Button { text: "Select issue"; enabled: root.can-select; clicked => { root.navigate(false); } }
-                        Button { text: "Focus issue"; enabled: root.can-select; clicked => { root.navigate(true); } }
+                        Button { text: "Select"; enabled: root.can-select; clicked => { root.navigate(false); } }
+                        Button { text: "Show in view"; enabled: root.can-select; clicked => { root.navigate(true); } }
                         Button { text: "Review repair…"; enabled: root.can-repair; clicked => { root.review-repair(); } }
                         Rectangle { horizontal-stretch: 1; }
                     }
                     if root.preview-token != "": VerticalLayout {
-                        spacing: 8px;
-                        Text { text: "Proposed repair"; font-size: Theme.font-heading; font-weight: 600; }
+                        spacing: Theme.space;
+                        SectionHeader { text: "PROPOSED REPAIR"; collapsible: false; inset: false; }
                         TextEdit { text: root.preview-text; read-only: true; wrap: word-wrap; preferred-height: 140px; max-height: 230px; }
-                        Text { text: "Apply records one undo step. Cancel leaves the map unchanged."; wrap: word-wrap; color: Theme.text-faint; }
+                        Text { text: "You can undo the repair."; wrap: word-wrap; color: Theme.text-faint; }
                         HorizontalLayout {
-                            spacing: 8px;
+                            spacing: Theme.space;
                             Button { text: "Cancel repair"; clicked => { root.cancel-repair(); } }
-                            Button { text: "Apply repair"; enabled: !root.stale; clicked => { root.apply-repair(); } }
+                            Button { text: "Apply repair"; primary: true; enabled: !root.stale; clicked => { root.apply-repair(); } }
                             Rectangle { horizontal-stretch: 1; }
                         }
                     }
-                    Rectangle { vertical-stretch: 1; }
+                    if root.detail-title != "": Rectangle { vertical-stretch: 1; }
                 }
             }
             if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
@@ -1802,13 +1788,13 @@ export component ChecksWindow inherits Window {
 export struct RecentMapRow { path: string, title: string, detail: string }
 
 export component RecentMapsWindow inherits Window {
+    preferred-width: 760px;
+    preferred-height: 620px;
+    min-width: 620px;
+    min-height: 480px;
     background: Theme.panel;
     title: "Recent maps - HammeRR";
     default-font-size: Theme.font;
-    preferred-width: 820px;
-    preferred-height: 820px;
-    min-width: 640px;
-    min-height: 620px;
     in property <[RecentMapRow]> rows;
     in property <string> summary;
     in property <string> selected-detail;
@@ -1845,75 +1831,80 @@ export component RecentMapsWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
             padding: Theme.space-xl; spacing: Theme.space;
-            Text { text: "Recent maps"; font-size: Theme.font-display; font-weight: 600; }
-            MutedText { text: "Reopen a map with its remembered content, definitions, Build settings and launch paths."; }
             HorizontalLayout {
                 spacing: Theme.space;
-                Text { text: root.summary; horizontal-stretch: 1; vertical-alignment: center; }
-                Button { text: "Reload saved list"; enabled: !root.busy; clicked => { root.refresh(); } }
+                Text { text: "Recent maps"; font-size: Theme.font-display; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                Text { text: root.summary; color: Theme.text-faint; vertical-alignment: center; }
+                IconButton { icon: Icon.refresh; tooltip: "Reload the list"; enabled: !root.busy; clicked => { root.refresh(); } }
             }
-            ListView {
+            MutedText { text: "A map reopens with the game content and build settings it used last."; }
+            ListFrame {
                 min-height: 140px;
-                preferred-height: 220px;
-                vertical-stretch: 1;
-                for row in root.rows: SelectableRow {
-                    label: row.title;
-                    selected: root.selected-path == row.path;
-                    enabled: !root.busy;
-                    fill: transparent;
-                    clicked => { root.select-map(row.path); }
-                    VerticalLayout {
-                        padding: Theme.space;
-                        spacing: Theme.space-xs;
-                        Text { text: row.title; color: Theme.text; font-weight: 600; overflow: elide; }
-                        Text { text: row.path; wrap: word-wrap; color: Theme.text-muted; }
-                        if row.detail != "": Text { text: row.detail; color: Theme.text-faint; font-size: Theme.font-small; wrap: word-wrap; }
+                vertical-stretch: 3;
+                empty: root.rows.length == 0;
+                empty-text: "Maps you open or save appear here.";
+                ListView {
+                    for row in root.rows: SelectableRow {
+                        label: row.title;
+                        selected: root.selected-path == row.path;
+                        enabled: !root.busy;
+                        clicked => { root.select-map(row.path); }
+                        double-clicked => { root.select-map(row.path); if root.selected-available && !root.selection-stale && (!root.dirty-map || root.discard-changes) { root.open-selected(); } }
+                        VerticalLayout {
+                            padding: Theme.space;
+                            spacing: 2px;
+                            Text { text: row.title; color: Theme.text; overflow: elide; }
+                            Text { text: row.path; color: Theme.text-muted; font-size: Theme.font-small; overflow: elide; }
+                            if row.detail != "": Text { text: row.detail; color: Theme.text-faint; font-size: Theme.font-small; wrap: word-wrap; }
+                        }
                     }
                 }
             }
-            Text { text: "Remembered context"; color: Theme.text; font-weight: 600; }
-            ScrollView {
-                content-width: self.width;
+            if root.selected-detail != "": SectionHeader { text: "OPENS WITH"; collapsible: false; inset: false; }
+            if root.selected-detail != "": ScrollView {
+                max-height: 200px;
+                content-width: self.visible-width;
                 horizontal-scrollbar-policy: always-off;
-                min-height: 140px;
-                preferred-height: 240px;
-                vertical-stretch: 1;
+                min-height: 90px;
+                vertical-stretch: 2;
                 VerticalLayout {
                     alignment: start;
                     padding-right: Theme.space-lg;
-                    if root.selected-detail != "": Text { text: root.selected-detail; wrap: word-wrap; color: Theme.text-muted; }
+                    Text { text: root.selected-detail; wrap: word-wrap; color: Theme.text-muted; }
                 }
             }
-            if root.selection-stale: Text { text: "The saved list changed. Select the map again or reload before opening or locating it."; color: Theme.warning; wrap: word-wrap; }
-            if root.dirty-map: CheckBox { text: "Discard current unsaved edits and drafts when opening"; enabled: !root.busy; checked <=> root.discard-changes; }
+            if root.selection-stale: Text { text: "The list changed. Choose the map again."; color: Theme.warning; wrap: word-wrap; }
             HorizontalLayout {
                 spacing: Theme.space;
                 Button { text: "Locate moved map…"; enabled: !root.busy && !root.selection-stale && root.writable && root.selected-relocatable; clicked => { root.locate-selected(); } }
                 Button { text: "Remove from list"; enabled: !root.busy && !root.selection-stale && root.writable && root.selected-path != ""; clicked => { root.remove-selected(); } }
                 Rectangle { horizontal-stretch: 1; }
-                CheckBox { text: "Confirm clear list"; enabled: !root.busy; checked <=> root.confirm-clear; }
+                CheckBox { text: "Remove every map"; enabled: !root.busy; checked <=> root.confirm-clear; }
                 Button { text: "Clear list"; enabled: !root.busy && root.writable && root.confirm-clear && root.rows.length > 0; clicked => { root.clear-list(); } }
             }
             if root.warning != "": Text { text: root.warning; wrap: word-wrap; color: Theme.warning; }
             if root.message != "": Text { text: root.message; wrap: word-wrap; }
             if root.progress != "": Text { text: root.progress; color: Theme.info; wrap: word-wrap; }
+            if root.dirty-map: CheckBox { text: "Discard the unsaved changes in the current map"; enabled: !root.busy; checked <=> root.discard-changes; }
             HorizontalLayout {
                 spacing: Theme.space;
                 Button { text: "Close"; clicked => { root.cancel(); } }
                 if root.can-cancel-work: Button { text: "Cancel operation"; clicked => { root.cancel-work(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Open selected map"; primary: true; enabled: !root.busy && !root.selection-stale && root.selected-available && (!root.dirty-map || root.discard-changes); clicked => { root.open-selected(); } }
+                Button { text: "Open map"; primary: true; enabled: !root.busy && !root.selection-stale && root.selected-available && (!root.dirty-map || root.discard-changes); clicked => { root.open-selected(); } }
             }
         }
     }
 }
 
 export component RecoveryWindow inherits Window {
+    preferred-width: 720px;
+    preferred-height: 640px;
+    min-width: 620px;
+    min-height: 520px;
     default-font-size: Theme.font;
     background: Theme.panel;
-    title: "Recovery - HammeRR";
-    preferred-width: 780px;
-    preferred-height: 790px;
+    title: "Autosave and recovery - HammeRR";
     in property <bool> available;
     in property <bool> busy;
     in property <bool> dirty-map;
@@ -1949,84 +1940,80 @@ export component RecoveryWindow inherits Window {
         width: parent.width; height: parent.height;
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
-            padding: Theme.space-xl; spacing: 10px;
+            padding: Theme.space-xl; spacing: Theme.space;
             Text { text: "Autosave and recovery"; font-size: Theme.font-display; font-weight: 600; }
-            if root.status != "": Text { text: root.status; color: Theme.text-muted; wrap: word-wrap; }
+            if root.status != "": MutedText { text: root.status; }
             HorizontalLayout {
-                spacing: 12px;
-                CheckBox { text: "Autosave changes"; checked <=> root.autosave-enabled; toggled => { root.settings-dirty = true; } }
-                Text { text: "Every (seconds)"; vertical-alignment: center; color: Theme.text-muted; }
-                SpinBox { width: 120px; value <=> root.interval-seconds; minimum: 30; maximum: 3600; edited => { root.settings-dirty = true; } }
-                Text { text: "Keep per map"; vertical-alignment: center; color: Theme.text-muted; }
-                SpinBox { width: 100px; value <=> root.keep-count; minimum: 1; maximum: 50; edited => { root.settings-dirty = true; } }
+                spacing: Theme.space;
+                CheckBox { text: "Save a copy every"; checked <=> root.autosave-enabled; toggled => { root.settings-dirty = true; } }
+                SpinBox { width: 96px; value <=> root.interval-seconds; minimum: 30; maximum: 3600; accessible-label: "Seconds between copies"; edited => { root.settings-dirty = true; } }
+                Text { text: "seconds, keep"; vertical-alignment: center; color: Theme.text-muted; }
+                SpinBox { width: 80px; value <=> root.keep-count; minimum: 1; maximum: 50; accessible-label: "Copies kept per map"; edited => { root.settings-dirty = true; } }
+                Text { text: "per map"; vertical-alignment: center; color: Theme.text-muted; }
                 Rectangle { horizontal-stretch: 1; }
-            }
-            HorizontalLayout {
-                spacing: 10px;
-                Button { text: "Reload settings"; clicked => { root.reload-settings(); } }
+                if root.settings-dirty: Button { text: "Revert"; clicked => { root.reload-settings(); } }
                 Button { text: "Apply settings"; enabled: root.available && root.settings-dirty; clicked => { root.apply-settings(); } }
-                Button { text: "Save snapshot now"; enabled: root.available && !root.busy; clicked => { root.snapshot-now(); } }
-                Rectangle { horizontal-stretch: 1; }
             }
-            Text { text: "Snapshots include applied edits, even in unnamed maps. Use Save to update the map file."; wrap: word-wrap; color: Theme.text-faint; }
             HorizontalLayout {
-                spacing: 10px;
-                Text { text: root.summary; vertical-alignment: center; horizontal-stretch: 1; }
+                spacing: Theme.space;
+                SectionHeader { text: "SAVED COPIES"; detail: root.summary; collapsible: false; inset: false; horizontal-stretch: 1; }
                 CheckBox { text: "Current map only"; checked <=> root.current-map-only; toggled => { root.page = 0; root.refresh(); } }
-                Button { text: "Refresh list"; clicked => { root.refresh(); } }
+                Button { text: "Save a copy now"; enabled: root.available && !root.busy; clicked => { root.snapshot-now(); } }
+                IconButton { icon: Icon.refresh; tooltip: "Refresh the list"; clicked => { root.refresh(); } }
             }
-            ListView {
+            ListFrame {
                 min-height: 140px;
                 vertical-stretch: 1;
-                for row in root.rows: SelectableRow {
-                    height: 52px;
-                    label: row.title;
-                    selected: root.selected-id == row.id;
-                    fill: transparent;
-                    clicked => { root.select-snapshot(row.id); }
-                    VerticalLayout {
-                        padding-left: Theme.space;
-                        padding-right: Theme.space;
-                        alignment: center;
-                        spacing: 2px;
-                        Text { text: row.title; color: Theme.text; overflow: elide; }
-                        Text { text: row.detail; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
+                empty: root.rows.length == 0;
+                empty-text: root.current-map-only ? "No copies of this map yet." : "No copies yet. They are made while you edit.";
+                ListView {
+                    for row in root.rows: SelectableRow {
+                        height: 46px;
+                        label: row.title;
+                        selected: root.selected-id == row.id;
+                        clicked => { root.select-snapshot(row.id); }
+                        VerticalLayout {
+                            padding-left: Theme.space;
+                            padding-right: Theme.space;
+                            alignment: center;
+                            spacing: 2px;
+                            Text { text: row.title; color: Theme.text; overflow: elide; }
+                            Text { text: row.detail; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
+                        }
                     }
                 }
             }
-            HorizontalLayout {
-                spacing: 8px;
-                Button { text: "Previous"; enabled: root.page > 0; clicked => { root.page -= 1; root.refresh(); } }
-                Button { text: "Next"; enabled: root.has-next; clicked => { root.page += 1; root.refresh(); } }
-                Rectangle { horizontal-stretch: 1; }
-            }
+            if root.page > 0 || root.has-next: Pager { previous: root.page > 0; next: root.has-next; turn(step) => { root.page += step; root.refresh(); } }
             if root.selected-detail != "": Text { text: root.selected-detail; wrap: word-wrap; color: Theme.text-muted; }
-            if root.dirty-map: CheckBox { text: "Discard unsaved edits and drafts to open this copy"; checked <=> root.discard-changes; }
-            HorizontalLayout {
-                spacing: 10px;
+            if root.selected-id != "": HorizontalLayout {
+                spacing: Theme.space;
                 Rectangle { horizontal-stretch: 1; }
-                CheckBox { text: "Confirm permanent deletion"; checked <=> root.confirm-delete; }
-                Button { text: "Delete snapshot"; enabled: root.selected-id != "" && root.confirm-delete && !root.busy; clicked => { root.delete-snapshot(); } }
+                CheckBox { text: "Delete for good"; checked <=> root.confirm-delete; }
+                Button { text: "Delete copy"; enabled: root.confirm-delete && !root.busy; clicked => { root.delete-snapshot(); } }
             }
-            Text { text: "Recovered maps open as unsaved copies. Choose a save path to keep them."; wrap: word-wrap; color: Theme.text-faint; }
+            MutedText { text: "Copies include unnamed maps. Opening one never overwrites your map file; save it to keep it."; }
             if root.warning != "": Text { text: root.warning; wrap: word-wrap; color: Theme.warning; }
             if root.message != "": Text { text: root.message; wrap: word-wrap; }
-            if root.storage != "": Text { text: "Storage: " + root.storage; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font-small; }
+            if root.storage != "": Text { text: "Stored in " + root.storage; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font-small; }
+            if root.dirty-map: CheckBox { text: "Discard the unsaved changes in the current map"; checked <=> root.discard-changes; }
             HorizontalLayout {
                 spacing: Theme.space;
                 Button { text: "Close"; clicked => { root.cancel(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Open recovered copy"; primary: true; enabled: root.selected-id != "" && (!root.dirty-map || root.discard-changes); clicked => { root.restore-snapshot(); } }
+                Button { text: "Open copy"; primary: true; enabled: root.selected-id != "" && (!root.dirty-map || root.discard-changes); clicked => { root.restore-snapshot(); } }
             }
         }
     }
 }
 
 export component PointfileWindow inherits Window {
+    preferred-width: 620px;
+    preferred-height: 300px;
+    min-width: 520px;
+    min-height: 280px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Pointfile - HammeRR";
-    preferred-width: 660px; preferred-height: 360px;
     in-out property <string> path;
     in property <string> source;
     in property <string> summary;
@@ -2046,24 +2033,24 @@ export component PointfileWindow inherits Window {
         width: parent.width; height: parent.height;
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
-            padding: Theme.space-xl; spacing: 14px;
+            padding: Theme.space-xl; spacing: Theme.space;
             Text { text: "Follow a leak path"; font-size: Theme.font-display; font-weight: 600; }
-            Text { text: "Load a pointfile or explore the latest compile's leak. Navigation moves the editor camera."; wrap: word-wrap; color: Theme.text-muted; }
+            MutedText { text: "Walk along the line from the last build's leak, or load a .lin file."; }
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Theme.space;
                 LineEdit { text <=> root.path; placeholder-text: "Path to a .lin pointfile"; horizontal-stretch: 1; }
                 Button { text: "Browse…"; clicked => { root.browse(); } }
                 Button { text: "Load"; enabled: root.path != ""; clicked => { root.load(); } }
             }
-            if root.source != "": Text { text: root.source; wrap: word-wrap; }
+            if root.source != "": Text { text: root.source; wrap: word-wrap; color: Theme.text-muted; }
             if root.summary != "": Text { text: root.summary; wrap: word-wrap; color: root.has-path && !root.current ? Theme.warning : Theme.text-muted; }
             HorizontalLayout {
-                spacing: 8px;
-                Text { text: "Point"; vertical-alignment: center; }
+                spacing: Theme.space;
+                Text { text: "Point"; vertical-alignment: center; color: Theme.text-muted; }
                 SpinBox { preferred-width: 110px; horizontal-stretch: 0; value <=> root.point; minimum: 1; maximum: max(1, root.total); enabled: root.current; }
                 Text { text: "of " + root.total; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Go"; enabled: root.current; clicked => { root.navigate(root.point - 1); } }
+                Button { text: "Go to point"; enabled: root.current; clicked => { root.navigate(root.point - 1); } }
                 Button { text: "Previous"; enabled: root.current && root.point > 1; clicked => { root.navigate(root.point - 2); } }
                 Button { text: "Next"; enabled: root.current && root.point < root.total; clicked => { root.navigate(root.point); } }
             }
@@ -2075,7 +2062,7 @@ export component PointfileWindow inherits Window {
                 Button { text: "Close"; clicked => { root.cancel(); } }
                 Button { text: "Unload path"; enabled: root.has-path; clicked => { root.clear(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Frame path"; primary: true; enabled: root.current; clicked => { root.frame(); } }
+                Button { text: "Show whole path"; primary: true; enabled: root.current; clicked => { root.frame(); } }
             }
         }
     }
@@ -2087,21 +2074,24 @@ component StatisticCard inherits Rectangle {
     in property <string> label;
     in property <string> value;
     in property <string> detail;
-    background: Theme.control; border-radius: 8px;
+    background: Theme.control; border-radius: Theme.radius;
     border-width: 1px; border-color: Theme.border;
     VerticalLayout {
-        padding: 16px; spacing: 8px;
+        padding: Theme.space-lg; spacing: Theme.space-xs;
         Text { text: root.label; color: Theme.text-muted; }
         Text { text: root.value; font-size: 24px; font-weight: 600; }
-        if root.detail != "": Text { text: root.detail; font-size: Theme.font; color: Theme.text-muted; wrap: word-wrap; }
+        if root.detail != "": Text { text: root.detail; font-size: Theme.font-small; color: Theme.text-muted; wrap: word-wrap; }
     }
 }
 
 export component StatisticsWindow inherits Window {
+    preferred-width: 760px;
+    preferred-height: 600px;
+    min-width: 620px;
+    min-height: 460px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Map statistics - HammeRR";
-    preferred-width: 840px; preferred-height: 680px;
     in property <string> brushes;
     in property <string> brush-detail;
     in property <string> faces;
@@ -2123,43 +2113,53 @@ export component StatisticsWindow inherits Window {
         width: parent.width; height: parent.height;
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
-            padding: Theme.space-xl; spacing: 14px;
+            padding: Theme.space-xl; spacing: Theme.space;
             Text { text: "Map statistics"; font-size: Theme.font-display; font-weight: 600; }
             Text { text: "Current map, including hidden objects. Previews are excluded."; color: Theme.text-muted; wrap: word-wrap; }
             HorizontalLayout {
-                spacing: 12px;
+                spacing: Theme.space;
                 StatisticCard { label: "Brushes"; value: root.brushes; detail: root.brush-detail; }
                 StatisticCard { label: "Brush sides"; value: root.faces; detail: root.face-detail; }
                 StatisticCard { label: "Entities"; value: root.entities; detail: root.entity-detail; }
             }
             if root.details != "": Text { text: root.details; wrap: word-wrap; color: Theme.text-muted; }
             HorizontalLayout {
-                spacing: 12px;
-                ComboBox { width: 280px; model: ["Materials · sides", "Entity classes · entities", "Model paths · references", "Lightmap scales · sides", "Terrain powers · displacements"]; current-index <=> root.section; selected => { root.page = 0; root.refresh(); } }
-                Button { text: "Refresh"; clicked => { root.refresh(); } }
+                spacing: Theme.space;
+                ComboBox { width: 280px; model: ["Materials", "Entity classes", "Models", "Lightmap scales", "Terrain detail"]; current-index <=> root.section; selected => { root.page = 0; root.refresh(); } }
                 Rectangle { horizontal-stretch: 1; }
+                IconButton { icon: Icon.refresh; tooltip: "Refresh"; clicked => { root.refresh(); } }
             }
             HorizontalLayout {
+                padding-left: Theme.space-lg;
+                padding-right: Theme.space-lg;
                 Text { text: root.section == 0 ? "Material" : root.section == 1 ? "Entity class" : root.section == 2 ? "Model path" : root.section == 3 ? "Units per lightmap texel" : "Displacement power"; color: Theme.text-muted; horizontal-stretch: 1; }
                 Text { text: "Count"; color: Theme.text-muted; width: 80px; horizontal-alignment: right; }
             }
-            ListView {
-                for row in root.rows: HorizontalLayout {
-                    spacing: 12px; padding-top: 5px; padding-bottom: 5px;
-                    Text { text: row.name == "" ? "(empty path)" : row.name; wrap: word-wrap; horizontal-stretch: 1; }
-                    Text { text: row.count; width: 80px; horizontal-alignment: right; }
+            ListFrame {
+                vertical-stretch: 1;
+                empty: root.rows.length == 0;
+                empty-text: "The map has none.";
+                ListView {
+                    for row in root.rows: HorizontalLayout {
+                        spacing: Theme.space-lg;
+                        padding-left: Theme.space-lg;
+                        padding-right: Theme.space-lg;
+                        padding-top: Theme.space-xs;
+                        padding-bottom: Theme.space-xs;
+                        Text { text: row.name == "" ? "(empty path)" : row.name; wrap: word-wrap; horizontal-stretch: 1; }
+                        Text { text: row.count; width: 80px; horizontal-alignment: right; }
+                    }
                 }
             }
             HorizontalLayout {
-                spacing: 8px;
-                Text { text: root.summary; vertical-alignment: center; horizontal-stretch: 1; }
-                Button { text: "Previous"; enabled: root.page > 0; clicked => { root.page -= 1; root.refresh(); } }
-                Button { text: "Next"; enabled: root.has-next; clicked => { root.page += 1; root.refresh(); } }
+                spacing: Theme.space;
+                Text { text: root.summary; color: Theme.text-muted; vertical-alignment: center; horizontal-stretch: 1; }
+                Pager { previous: root.page > 0; next: root.has-next; turn(step) => { root.page += step; root.refresh(); } }
             }
+            MutedText { text: "Counts come from the map file, so they differ from the compiled limits."; }
             HorizontalLayout {
-                spacing: Theme.space-lg;
-                Text { horizontal-stretch: 1; text: "Authored counts, not compiled BSP budgets. Brush sides count plane records. Hidden brushes include those inside hidden entities. Locate IDs with Object report."; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font; vertical-alignment: center; }
                 Button { text: "Close"; clicked => { root.cancel(); } }
+                Rectangle { horizontal-stretch: 1; }
             }
         }
     }
@@ -2205,7 +2205,7 @@ export component ReportWindow inherits Window {
         width: parent.width; height: parent.height;
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
-            padding: Theme.space-xl; spacing: 12px;
+            padding: Theme.space-xl; spacing: Theme.space-lg;
             HorizontalLayout {
                 spacing: Theme.space;
                 LineEdit { text <=> root.query; placeholder-text: "Search IDs, names, classes and materials…"; horizontal-stretch: 1; edited => { root.search(); } }
@@ -2412,7 +2412,7 @@ component TransformVector inherits HorizontalLayout {
     in-out property <string> z-value: "0";
     in property <bool> enabled: true;
     callback apply();
-    spacing: 7px;
+    spacing: Theme.space;
     Text { text: "X"; color: Theme.axis-x; vertical-alignment: center; }
     LineEdit { enabled: root.enabled; min-width: 0px; preferred-width: 80px; horizontal-stretch: 1; text <=> root.x-value; input-type: decimal; accepted => { root.apply(); } }
     Text { text: "Y"; color: Theme.axis-y; vertical-alignment: center; }
@@ -2729,16 +2729,11 @@ export component AppWindow inherits Window {
     callback frame-selection();
     callback saved-views();
     callback measurements();
-    callback grid-defaults();
-    callback pivot-defaults();
     in property <bool> pivot-defaults-error;
     in property <bool> grid-defaults-error;
-    callback navigation-defaults();
     callback fly-speed-changed();
     in property <bool> navigation-defaults-error;
-    callback preview-defaults();
     in property <bool> preview-defaults-error;
-    callback workspace-defaults();
     in property <bool> workspace-defaults-error;
     in property <bool> workspace-dock-visible: true;
     in property <int> workspace-dock-width: 344;
@@ -2748,8 +2743,10 @@ export component AppWindow inherits Window {
     out property <length> workspace-dock-actual-width: root.workspace-dock-visible
         ? min(root.workspace-dock-width * 1px, max(0px, workspace-area.width - (root.workspace-tool-rail-visible ? Theme.workspace-tool-rail-width : 0px) - Theme.workspace-viewport-reserve)) : 0px;
     out property <length> workspace-agent-actual-height: root.workspace-dock-visible && root.workspace-agent-visible ? agent-feed.height : 0px;
-    callback keyboard-shortcuts();
     in property <bool> shortcuts-error;
+    callback preferences(int);
+    property <int> preferences-problem-page: root.preview-defaults-error ? 1 : root.navigation-defaults-error ? 2 : root.grid-defaults-error ? 3 : root.pivot-defaults-error ? 4 : root.selection-defaults-error ? 5 : root.shortcuts-error ? 6 : 0;
+    property <bool> preferences-problem: root.preferences-problem-page != 0 || root.workspace-defaults-error;
     in property <ShortcutLabels> keys: { frame-selection: "F" };
     callback duplicate-selection();
     pure function with-keys(title: string, keys: string) -> string {
@@ -2801,6 +2798,13 @@ export component AppWindow inherits Window {
     callback cancel-terrain-handles();
     in property <bool> can-remove-terrain;
     in property <string> terrain-creation-error;
+    in property <[RecentMapItem]> recent-map-items;
+    callback open-recent-map(string);
+    property <bool> can-create-terrain: root.has-faces && !root.can-remove-terrain && root.terrain-creation-error == "";
+    property <bool> can-edit-terrain: root.has-faces && root.can-remove-terrain;
+    function open-manual() {
+        Platform.open-url("https://github.com/nikooo777/HammeRR/blob/master/docs/README.md");
+    }
     callback replace-materials();
     callback map-face-group();
     callback select-volume();
@@ -2810,7 +2814,6 @@ export component AppWindow inherits Window {
     callback selection-filters-changed();
     in property <int> object-selection-mode;
     callback object-selection-mode-changed(int);
-    callback selection-defaults();
     in property <bool> selection-defaults-error;
     in property <int> editor-hidden-count;
     in property <bool> can-hide-editor-selection;
@@ -2933,6 +2936,7 @@ export component AppWindow inherits Window {
         { id: "undo", title: "Undo", group: "Edit", enabled: root.can-undo, needs: "Nothing to undo" },
         { id: "redo", title: "Redo", group: "Edit", enabled: root.can-redo, needs: "Nothing to redo" },
         { id: "history", title: "History…", group: "Edit", enabled: true },
+        { id: "preferences", title: "Preferences…", group: "Edit", enabled: true },
         { id: "cut", title: "Cut", group: "Edit", enabled: root.whole-object-selection, needs: "Select whole objects first" },
         { id: "copy", title: "Copy", group: "Edit", enabled: root.whole-object-selection, needs: "Select whole objects first" },
         { id: "paste", title: "Paste…", group: "Edit", enabled: true },
@@ -2969,13 +2973,13 @@ export component AppWindow inherits Window {
         { id: "show-grid", title: root.grid-visible ? "Hide grid" : "Show grid", group: "View", enabled: true },
         { id: "snap", title: root.snap-grid ? "Turn off snap to grid" : "Turn on snap to grid", group: "View", enabled: true },
         { id: "selection-outlines", title: root.selection-outlines ? "Hide selection outlines" : "Show selection outlines", group: "View", enabled: true },
-        { id: "authored-lighting", title: root.lighting-preview ? "Turn off unshadowed authored lighting" : "Turn on unshadowed authored lighting", group: "View", enabled: true },
-        { id: "sky3d", title: "3D sky preview…", group: "View", enabled: true },
-        { id: "fog", title: "Fog preview…", group: "View", enabled: true },
-        { id: "rope-preview", title: "Rope preview…", group: "View", enabled: true },
-        { id: "color-correction", title: "Color correction…", group: "View", enabled: true },
-        { id: "reference-images", title: "Reference images…", group: "View", enabled: true },
-        { id: "instance-contents", title: "Instance contents…", group: "View", enabled: true },
+        { id: "authored-lighting", title: root.lighting-preview ? "Turn off unshadowed authored lighting" : "Turn on unshadowed authored lighting", group: "View › Previews", enabled: true },
+        { id: "sky3d", title: "3D sky preview…", group: "View › Previews", enabled: true },
+        { id: "fog", title: "Fog preview…", group: "View › Previews", enabled: true },
+        { id: "rope-preview", title: "Rope preview…", group: "View › Previews", enabled: true },
+        { id: "color-correction", title: "Color correction…", group: "View › Previews", enabled: true },
+        { id: "reference-images", title: "Reference images…", group: "View › Previews", enabled: true },
+        { id: "instance-contents", title: "Instance contents…", group: "Entity › Instances", enabled: true },
         { id: "working-region", title: "Working region…", group: "View", enabled: true },
         { id: "clear-working-region", title: "Clear working region", group: "View", enabled: root.working-region-active, needs: "No working region is active" },
         { id: "hide-editor", title: "Hide selected in editor", group: "View", enabled: root.can-hide-editor-selection, needs: "Select an object first" },
@@ -3004,12 +3008,16 @@ export component AppWindow inherits Window {
         { id: "carve", title: "Carve brushes…", group: "Brush", enabled: root.can-clip, needs: "Select brushes first" },
         { id: "merge", title: "Merge brushes…", group: "Brush", enabled: root.can-clip, needs: "Select brushes first" },
         { id: "reshape", title: "Reshape brushes…", group: "Brush", enabled: root.can-reshape, needs: "Select brushes first" },
-        { id: "magnetic-snapping", title: "Magnetic snapping…", group: "Brush", enabled: root.has-selection, needs: "Select an object first" },
-        { id: "place-on-surface", title: "Place on surface…", group: "Brush", enabled: root.whole-object-selection, needs: "Select whole objects first" },
-        { id: "repeat-array", title: "Repeat array…", group: "Brush", enabled: root.whole-object-selection, needs: "Select whole objects first" },
-        { id: "surface-scatter", title: "Surface scatter…", group: "Brush", enabled: true },
-        { id: "tie", title: "Tie to entity…", group: "Brush", enabled: root.can-tie, needs: "Select world brushes first" },
-        { id: "move-to-world", title: "Move to world", group: "Brush", enabled: root.brush-entity-selected, needs: "Select a brush entity first" },
+        { id: "create-terrain", title: "Create terrain", group: "Brush › Terrain", enabled: root.can-create-terrain, needs: root.has-faces && root.terrain-creation-error != "" ? root.terrain-creation-error : "Select a brush face first (Faces mode)" },
+        { id: "edit-terrain", title: "Edit terrain…", group: "Brush › Terrain", enabled: root.can-edit-terrain, needs: "Select a terrain face first (Faces mode)" },
+        { id: "terrain-triangles", title: "Terrain triangles…", group: "Brush › Terrain", enabled: root.can-edit-terrain, needs: "Select a terrain face first (Faces mode)" },
+        { id: "remove-terrain", title: "Remove terrain", group: "Brush › Terrain", enabled: root.can-edit-terrain, needs: "Select a terrain face first (Faces mode)" },
+        { id: "magnetic-snapping", title: "Magnetic snapping…", group: "Edit › Arrange", enabled: root.has-selection, needs: "Select an object first" },
+        { id: "place-on-surface", title: "Place on surface…", group: "Edit › Arrange", enabled: root.whole-object-selection, needs: "Select whole objects first" },
+        { id: "repeat-array", title: "Repeat array…", group: "Edit › Arrange", enabled: root.whole-object-selection, needs: "Select whole objects first" },
+        { id: "surface-scatter", title: "Surface scatter…", group: "Edit › Arrange", enabled: true },
+        { id: "tie", title: "Tie to entity…", group: "Entity", enabled: root.can-tie, needs: "Select world brushes first" },
+        { id: "move-to-world", title: "Move to world", group: "Entity", enabled: root.brush-entity-selected, needs: "Select a brush entity first" },
         { id: "browse-materials", title: "Browse materials…", group: "Brush › Materials", enabled: true },
         { id: "sample-face", title: "Sample face texture", group: "Brush › Materials", enabled: root.can-sample-face, needs: "Select one face first" },
         { id: "face-textures", title: "Edit face textures…", group: "Brush › Materials", enabled: root.has-faces, needs: "Select faces first (Faces mode)" },
@@ -3018,27 +3026,27 @@ export component AppWindow inherits Window {
         { id: "replace-materials", title: "Replace materials…", group: "Brush › Materials", enabled: true },
         { id: "overlay", title: "Overlay…", group: "Brush › Materials", enabled: true },
         { id: "place-entity", title: "Place entity…", group: "Entity", enabled: true },
-        { id: "arrange-physics", title: "Arrange with physics…", group: "Entity", enabled: true },
-        { id: "model-animation", title: "Model animation…", group: "Entity", enabled: true },
+        { id: "arrange-physics", title: "Arrange with physics…", group: "Edit › Arrange", enabled: true },
+        { id: "model-animation", title: "Model animation…", group: "Entity › Assets", enabled: true },
         { id: "place-rope", title: "Place rope…", group: "Entity", enabled: true },
         { id: "batch-properties", title: "Edit selected entity properties…", group: "Entity", enabled: root.whole-entity-selection, needs: "Select entities first" },
         { id: "change-entity-class", title: "Change entity classes…", group: "Entity", enabled: root.whole-entity-selection, needs: "Select entities first" },
-        { id: "browse-model", title: "Choose models…", group: "Entity", enabled: root.whole-entity-selection, needs: "Select entities first" },
-        { id: "browse-sound", title: "Choose sounds…", group: "Entity", enabled: root.whole-entity-selection, needs: "Select entities first" },
-        { id: "browse-particle", title: "Choose particles…", group: "Entity", enabled: root.whole-entity-selection, needs: "Select entities first" },
-        { id: "bulk-connections", title: "Batch connections…", group: "Entity", enabled: root.whole-entity-selection, needs: "Select entities first" },
-        { id: "bulk-rename", title: "Rename selected entities…", group: "Entity", enabled: root.whole-entity-selection, needs: "Select entities first" },
-        { id: "connections", title: "Connections…", group: "Entity", enabled: root.entity-selected, needs: "Select one entity first" },
-        { id: "references", title: "References and rename…", group: "Entity", enabled: root.entity-selected, needs: "Select one entity first" },
-        { id: "model-details", title: "Model details…", group: "Entity", enabled: root.can-inspect-model, needs: "Select an entity with a model first" },
+        { id: "browse-model", title: "Choose models…", group: "Entity › Assets", enabled: root.whole-entity-selection, needs: "Select entities first" },
+        { id: "browse-sound", title: "Choose sounds…", group: "Entity › Assets", enabled: root.whole-entity-selection, needs: "Select entities first" },
+        { id: "browse-particle", title: "Choose particles…", group: "Entity › Assets", enabled: root.whole-entity-selection, needs: "Select entities first" },
+        { id: "bulk-connections", title: "Batch connections…", group: "Entity › Names and connections", enabled: root.whole-entity-selection, needs: "Select entities first" },
+        { id: "bulk-rename", title: "Rename selected entities…", group: "Entity › Names and connections", enabled: root.whole-entity-selection, needs: "Select entities first" },
+        { id: "connections", title: "Connections…", group: "Entity › Names and connections", enabled: root.entity-selected, needs: "Select one entity first" },
+        { id: "references", title: "References and rename…", group: "Entity › Names and connections", enabled: root.entity-selected, needs: "Select one entity first" },
+        { id: "model-details", title: "Model details…", group: "Entity › Assets", enabled: root.can-inspect-model, needs: "Select an entity with a model first" },
         { id: "cubemap-faces", title: "Cubemap faces…", group: "Entity", enabled: root.can-cubemap-faces, needs: "Select an env_cubemap first" },
-        { id: "reload-models", title: "Reload models", group: "Entity", enabled: root.has-fgd-model-guide, needs: "Select an entity with a model first" },
+        { id: "reload-models", title: "Reload models", group: "Entity › Assets", enabled: root.has-fgd-model-guide, needs: "Select an entity with a model first" },
         { id: "entity-gallery", title: "Point-entity gallery…", group: "Entity", enabled: true },
-        { id: "entity-graph", title: "Entity graph…", group: "Entity", enabled: true },
+        { id: "entity-graph", title: "Entity graph…", group: "Entity › Names and connections", enabled: true },
         { id: "prefabs", title: "Prefabs…", group: "Entity", enabled: true },
-        { id: "extract-instance", title: "Extract selection to instance…", group: "Entity", enabled: root.whole-object-selection, needs: "Select whole objects first" },
-        { id: "instance-reference", title: "Instance reference…", group: "Entity", enabled: true },
-        { id: "edit-instance-reference", title: "Edit instance reference…", group: "Entity", enabled: root.can-edit-instance-reference, needs: "Select an instance first" },
+        { id: "extract-instance", title: "Extract selection to instance…", group: "Entity › Instances", enabled: root.whole-object-selection, needs: "Select whole objects first" },
+        { id: "instance-reference", title: "Instance reference…", group: "Entity › Instances", enabled: true },
+        { id: "edit-instance-reference", title: "Edit instance reference…", group: "Entity › Instances", enabled: root.can-edit-instance-reference, needs: "Select an instance first" },
         { id: "world-settings", title: "World settings…", group: "Map", enabled: true },
         { id: "map-statistics", title: "Map statistics…", group: "Map", enabled: true },
         { id: "map-checks", title: "Check map…", group: "Map", enabled: true },
@@ -3058,6 +3066,7 @@ export component AppWindow inherits Window {
         { id: "compiled-details", title: "Compiled details…", group: "Compiled map", enabled: true },
         { id: "compile-region", title: root.compile-region-label, group: "Build", enabled: true },
         { id: "game-log", title: "Game log…", group: "Build", enabled: true },
+        { id: "manual", title: "Open the manual", group: "Help", enabled: true },
     ];
     property <string> tool-label: root.drawing-block ? (root.projection-index == 0 ? "Add brush" : "Draw brush") : root.clipping ? "Clip brushes" : root.handles-mode-index == 1 ? "Move" : root.handles-mode-index == 2 ? "Rotate" : root.handles-mode-index == 3 ? "Scale" : root.handles-mode-index == 4 ? "Paint selection" : root.handles-mode-index == 5 ? "Paint texture" : "Select";
     property <image> tool-icon: root.drawing-block ? Icon.block : root.clipping ? Icon.clip : root.handles-mode-index == 1 ? Icon.move : root.handles-mode-index == 2 ? Icon.rotate : root.handles-mode-index == 3 ? Icon.scale : root.handles-mode-index == 4 ? Icon.paint : root.handles-mode-index == 5 ? Icon.bucket : Icon.select;
@@ -3129,18 +3138,19 @@ export component AppWindow inherits Window {
         else if id == "undo" { root.undo(); }
         else if id == "redo" { root.redo(); }
         else if id == "history" { root.history(); }
+        else if id == "preferences" { root.preferences(root.preferences-problem-page); }
         else if id == "cut" { root.cut-objects(); }
         else if id == "copy" { root.copy-objects(); }
         else if id == "paste" { root.paste-objects(); }
         else if id == "duplicate" { root.duplicate-selection(); }
         else if id == "delete" { root.delete-selection(); }
-        else if id == "grid-defaults" { root.grid-defaults(); }
-        else if id == "pivot-defaults" { root.pivot-defaults(); }
-        else if id == "navigation-defaults" { root.navigation-defaults(); }
-        else if id == "preview-defaults" { root.preview-defaults(); }
-        else if id == "workspace-defaults" { root.workspace-defaults(); }
-        else if id == "selection-defaults" { root.selection-defaults(); }
-        else if id == "keyboard-shortcuts" { root.keyboard-shortcuts(); }
+        else if id == "grid-defaults" { root.preferences(3); }
+        else if id == "pivot-defaults" { root.preferences(4); }
+        else if id == "navigation-defaults" { root.preferences(2); }
+        else if id == "preview-defaults" { root.preferences(1); }
+        else if id == "workspace-defaults" { root.preferences(0); }
+        else if id == "selection-defaults" { root.preferences(5); }
+        else if id == "keyboard-shortcuts" { root.preferences(6); }
         else if id == "view-layout-single" { root.view-layout-changed(0); }
         else if id == "view-layout-columns" { root.view-layout-changed(1); }
         else if id == "view-layout-rows" { root.view-layout-changed(2); }
@@ -3219,6 +3229,11 @@ export component AppWindow inherits Window {
         else if id == "place-entity" { root.place-entity(); }
         else if id == "batch-properties" { root.batch-properties(); }
         else if id == "change-entity-class" { root.change-entity-class(); }
+        else if id == "create-terrain" { root.create-terrain(2, root.terrain-corner-index); }
+        else if id == "edit-terrain" { root.change-terrain-resolution(); }
+        else if id == "terrain-triangles" { root.edit-terrain-triangles(); }
+        else if id == "remove-terrain" { root.remove-terrain(); }
+        else if id == "manual" { root.open-manual(); }
         else if id == "browse-model" { root.browse-model(); }
         else if id == "browse-sound" { root.browse-sound(""); }
         else if id == "browse-particle" { root.browse-particle(); }
@@ -3266,7 +3281,12 @@ export component AppWindow inherits Window {
             title: "File";
             MenuItem { title: root.with-keys("New map", root.keys.new-map); activated => { root.new-map(); } }
             MenuItem { title: root.with-keys("Open…", root.keys.open-map); activated => { root.open-map(); } }
-            MenuItem { title: "Recent maps…"; activated => { root.recent-maps(); } }
+            Menu {
+                title: "Open recent";
+                for map in root.recent-map-items: MenuItem { title: map.title; activated => { root.open-recent-map(map.path); } }
+                MenuSeparator { }
+                MenuItem { title: "Recent maps…"; activated => { root.recent-maps(); } }
+            }
             MenuItem { title: "Content profiles…"; activated => { root.content-profiles(); } }
             MenuItem { title: "Content refresh…"; activated => { root.content-refresh(); } }
             MenuItem { title: "Portable map…"; activated => { root.portable-map(); } }
@@ -3292,19 +3312,18 @@ export component AppWindow inherits Window {
             MenuItem { title: root.with-keys("Delete", root.keys.delete); enabled: root.has-selection; activated => { root.delete-selection(); } }
             MenuSeparator { }
             Menu {
-                title: "Preferences";
-                MenuItem { title: root.grid-defaults-error ? "Grid defaults… (needs attention)" : "Grid defaults…"; activated => { root.grid-defaults(); } }
-                MenuItem { title: root.pivot-defaults-error ? "Transform pivot defaults… (needs attention)" : "Transform pivot defaults…"; activated => { root.pivot-defaults(); } }
-                MenuItem { title: root.navigation-defaults-error ? "Navigation defaults… (needs attention)" : "Navigation defaults…"; activated => { root.navigation-defaults(); } }
-                MenuItem { title: root.preview-defaults-error ? "Preview defaults… (needs attention)" : "Preview defaults…"; activated => { root.preview-defaults(); } }
-                MenuItem { title: root.selection-defaults-error ? "Selection defaults… (needs attention)" : "Selection defaults…"; activated => { root.selection-defaults(); } }
-                MenuItem { title: root.shortcuts-error ? "Keyboard shortcuts… (needs attention)" : "Keyboard shortcuts…"; activated => { root.keyboard-shortcuts(); } }
+                title: "Arrange";
+                MenuItem { title: "Place on surface…"; enabled: root.whole-object-selection; activated => { root.place-on-surface(); } }
+                MenuItem { title: "Repeat array…"; enabled: root.whole-object-selection; activated => { root.repeat-array(); } }
+                MenuItem { title: "Surface scatter…"; activated => { root.surface-scatter(); } }
+                MenuItem { title: "Magnetic snapping…"; enabled: root.has-selection; activated => { root.show-magnetic = true; root.dock-tab = 0; root.magnetic-refresh-sources(); } }
+                MenuItem { title: "Arrange with physics…"; activated => { root.arrange-physics(); } }
             }
+            MenuSeparator { }
+            MenuItem { title: root.preferences-problem ? "Preferences… (needs attention)" : "Preferences…"; activated => { root.preferences(root.preferences-problem-page); } }
         }
         Menu {
             title: "View";
-            MenuItem { title: root.workspace-defaults-error ? "Workspace layout… (needs attention)" : "Workspace layout…"; activated => { root.workspace-defaults(); } }
-            MenuSeparator { }
             Menu {
                 title: "View layout";
                 MenuItem { title: "Single"; checked: root.view-layout-index == 0; activated => { root.view-layout-changed(0); } }
@@ -3338,19 +3357,22 @@ export component AppWindow inherits Window {
             MenuItem { title: "Leak path"; checkable: true; checked <=> root.show-leak; activated => { root.options-changed(); } }
             MenuItem { title: root.with-keys("Show grid", root.keys.show-grid); checkable: true; checked <=> root.grid-visible; activated => { root.spatial-changed(); } }
             MenuItem { title: root.with-keys("Selection outlines", root.keys.selection-outlines); checkable: true; checked <=> root.selection-outlines; activated => { root.options-changed(); } }
-            MenuItem { title: "Unshadowed authored lighting"; checkable: true; checked <=> root.lighting-preview; activated => { root.options-changed(); } }
-            MenuSeparator { }
-            MenuItem { title: "3D sky preview…"; activated => { root.sky3d-preview(); } }
-            MenuItem { title: "Fog preview…"; activated => { root.fog-preview(); } }
-            MenuItem { title: "Rope preview…"; activated => { root.inspect-rope-preview(); } }
-            MenuItem { title: "Color correction…"; activated => { root.color-correction-preview(); } }
-            MenuItem { title: "Reference images…"; activated => { root.reference-images(); } }
-            MenuItem { title: "Instance contents…"; activated => { root.inspect-instance-contents(); } }
+            Menu {
+                title: "Previews";
+                MenuItem { title: "Unshadowed authored lighting"; checkable: true; checked <=> root.lighting-preview; activated => { root.options-changed(); } }
+                MenuItem { title: "3D sky preview…"; activated => { root.sky3d-preview(); } }
+                MenuItem { title: "Fog preview…"; activated => { root.fog-preview(); } }
+                MenuItem { title: "Rope preview…"; activated => { root.inspect-rope-preview(); } }
+                MenuItem { title: "Color correction…"; activated => { root.color-correction-preview(); } }
+                MenuItem { title: "Reference images…"; activated => { root.reference-images(); } }
+            }
             MenuSeparator { }
             MenuItem { title: "Working region…"; activated => { root.working-region(); } }
             MenuItem { title: "Clear working region"; enabled: root.working-region-active; activated => { root.clear-working-region(); } }
             MenuItem { title: root.with-keys("Hide selected in editor", root.keys.hide-editor); enabled: root.can-hide-editor-selection; activated => { root.hide-editor-selection(); } }
             MenuItem { title: root.with-keys("Show all editor-hidden", root.keys.show-editor-hidden); enabled: root.editor-hidden-count > 0; activated => { root.show-all-editor-hidden(); } }
+            MenuSeparator { }
+            MenuItem { title: "Workspace layout…"; activated => { root.preferences(0); } }
         }
         Menu {
             title: "Select";
@@ -3384,13 +3406,6 @@ export component AppWindow inherits Window {
             MenuItem { title: "Carve brushes…"; enabled: root.can-clip; activated => { root.carve-brushes(); } }
             MenuItem { title: "Merge brushes…"; enabled: root.can-clip; activated => { root.merge-brushes(); } }
             MenuItem { title: "Reshape brushes…"; enabled: root.can-reshape; activated => { root.brush-components(); } }
-            MenuItem { title: "Magnetic snapping…"; enabled: root.has-selection; activated => { root.show-magnetic = true; root.dock-tab = 0; root.magnetic-refresh-sources(); } }
-            MenuSeparator { }
-            MenuItem { title: "Place on surface…"; enabled: root.whole-object-selection; activated => { root.place-on-surface(); } }
-            MenuItem { title: "Repeat array…"; enabled: root.whole-object-selection; activated => { root.repeat-array(); } }
-            MenuItem { title: "Surface scatter…"; activated => { root.surface-scatter(); } }
-            MenuItem { title: "Tie to entity…"; enabled: root.can-tie; activated => { root.tie-entity(); } }
-            MenuItem { title: "Move to world"; enabled: root.brush-entity-selected; activated => { root.move-to-world(); } }
             MenuSeparator { }
             Menu {
                 title: "Materials";
@@ -3402,33 +3417,51 @@ export component AppWindow inherits Window {
                 MenuItem { title: "Replace materials…"; activated => { root.replace-materials(); } }
                 MenuItem { title: "Overlay…"; activated => { root.create-overlay(); } }
             }
+            Menu {
+                title: "Terrain";
+                MenuItem { title: "Create terrain"; enabled: root.can-create-terrain; activated => { root.create-terrain(2, root.terrain-corner-index); } }
+                MenuItem { title: "Edit terrain…"; enabled: root.can-edit-terrain; activated => { root.change-terrain-resolution(); } }
+                MenuItem { title: "Terrain triangles…"; enabled: root.can-edit-terrain; activated => { root.edit-terrain-triangles(); } }
+                MenuItem { title: "Remove terrain"; enabled: root.can-edit-terrain; activated => { root.remove-terrain(); } }
+            }
         }
         Menu {
             title: "Entity";
             MenuItem { title: "Place entity…"; activated => { root.place-entity(); } }
-            MenuItem { title: "Arrange with physics…"; activated => { root.arrange-physics(); } }
-            MenuItem { title: "Model animation…"; activated => { root.model-animation(); } }
+            MenuItem { title: "Point-entity gallery…"; activated => { root.entity-gallery(); } }
             MenuItem { title: "Place rope…"; activated => { root.place-rope(); } }
+            MenuItem { title: "Prefabs…"; activated => { root.prefabs(); } }
+            Menu {
+                title: "Instances";
+                MenuItem { title: "Instance reference…"; activated => { root.create-instance-reference(); } }
+                MenuItem { title: "Edit instance reference…"; enabled: root.can-edit-instance-reference; activated => { root.edit-instance-reference(); } }
+                MenuItem { title: "Extract selection to instance…"; enabled: root.whole-object-selection; activated => { root.extract-instance(); } }
+                MenuItem { title: "Instance contents…"; activated => { root.inspect-instance-contents(); } }
+            }
+            MenuSeparator { }
+            MenuItem { title: "Tie to entity…"; enabled: root.can-tie; activated => { root.tie-entity(); } }
+            MenuItem { title: "Move to world"; enabled: root.brush-entity-selected; activated => { root.move-to-world(); } }
+            MenuSeparator { }
             MenuItem { title: "Edit selected entity properties…"; enabled: root.whole-entity-selection; activated => { root.batch-properties(); } }
             MenuItem { title: "Change entity classes…"; enabled: root.whole-entity-selection; activated => { root.change-entity-class(); } }
-            MenuItem { title: "Choose models…"; enabled: root.whole-entity-selection; activated => { root.browse-model(); } }
-            MenuItem { title: "Choose sounds…"; enabled: root.whole-entity-selection; activated => { root.browse-sound(""); } }
-            MenuItem { title: "Choose particles…"; enabled: root.whole-entity-selection; activated => { root.browse-particle(); } }
-            MenuItem { title: "Batch connections…"; enabled: root.whole-entity-selection; activated => { root.bulk-connections(); } }
-            MenuItem { title: "Rename selected entities…"; enabled: root.whole-entity-selection; activated => { root.bulk-rename(); } }
-            MenuItem { title: "Connections…"; enabled: root.entity-selected; activated => { root.edit-connections(); } }
-            MenuItem { title: "References and rename…"; enabled: root.entity-selected; activated => { root.edit-references(); } }
-            MenuItem { title: "Model details…"; enabled: root.can-inspect-model; activated => { root.inspect-model(); } }
+            Menu {
+                title: "Names and connections";
+                MenuItem { title: "Connections…"; enabled: root.entity-selected; activated => { root.edit-connections(); } }
+                MenuItem { title: "Batch connections…"; enabled: root.whole-entity-selection; activated => { root.bulk-connections(); } }
+                MenuItem { title: "References and rename…"; enabled: root.entity-selected; activated => { root.edit-references(); } }
+                MenuItem { title: "Rename selected entities…"; enabled: root.whole-entity-selection; activated => { root.bulk-rename(); } }
+                MenuItem { title: "Entity graph…"; activated => { root.entity-graph(); } }
+            }
+            Menu {
+                title: "Assets";
+                MenuItem { title: "Choose models…"; enabled: root.whole-entity-selection; activated => { root.browse-model(); } }
+                MenuItem { title: "Choose sounds…"; enabled: root.whole-entity-selection; activated => { root.browse-sound(""); } }
+                MenuItem { title: "Choose particles…"; enabled: root.whole-entity-selection; activated => { root.browse-particle(); } }
+                MenuItem { title: "Model animation…"; activated => { root.model-animation(); } }
+                MenuItem { title: "Model details…"; enabled: root.can-inspect-model; activated => { root.inspect-model(); } }
+                MenuItem { title: "Reload models"; enabled: root.has-fgd-model-guide; activated => { root.reload-model-guides(); } }
+            }
             MenuItem { title: "Cubemap faces…"; enabled: root.can-cubemap-faces; activated => { root.cubemap-faces(); } }
-            MenuItem { title: "Reload models"; enabled: root.has-fgd-model-guide; activated => { root.reload-model-guides(); } }
-            MenuSeparator { }
-            MenuItem { title: "Point-entity gallery…"; activated => { root.entity-gallery(); } }
-            MenuItem { title: "Entity graph…"; activated => { root.entity-graph(); } }
-            MenuItem { title: "Prefabs…"; activated => { root.prefabs(); } }
-            MenuSeparator { }
-            MenuItem { title: "Extract selection to instance…"; enabled: root.whole-object-selection; activated => { root.extract-instance(); } }
-            MenuItem { title: "Instance reference…"; activated => { root.create-instance-reference(); } }
-            MenuItem { title: "Edit instance reference…"; enabled: root.can-edit-instance-reference; activated => { root.edit-instance-reference(); } }
         }
         Menu {
             title: "Map";
@@ -3462,8 +3495,8 @@ export component AppWindow inherits Window {
         Menu {
             title: "Help";
             MenuItem { title: "Search commands and objects…"; activated => { root.open-palette(); } }
-            MenuItem { title: "Keyboard shortcuts…"; activated => { root.keyboard-shortcuts(); } }
-            MenuItem { title: "Open the manual"; activated => { Platform.open-url("https://github.com/nikooo777/HammeRR/blob/master/docs/README.md"); } }
+            MenuItem { title: "Keyboard shortcuts…"; activated => { root.preferences(6); } }
+            MenuItem { title: "Open the manual"; activated => { root.open-manual(); } }
             MenuSeparator { }
             MenuItem { title: "Graphics · " + root.stats; enabled: false; }
         }
@@ -4295,7 +4328,7 @@ export component AppWindow inherits Window {
                                             Text { text: "Factor"; color: Theme.text-muted; vertical-alignment: center; }
                                             LineEdit { enabled: !root.has-transform-preview; text <=> root.transform-shear-factor; input-type: decimal; accepted => { root.apply-transform(); } }
                                         }
-                                        MutedText { text: "0.5 shifts the chosen coordinate by half the reference distance from the pivot. Choose different axes."; font-size: Theme.font-small; }
+                                        MutedText { text: "0.5 shifts by half the distance from the pivot. Choose two different axes."; font-size: Theme.font-small; }
                                     }
                                     if root.transform-mode >= 3: ComboBox {
                                         enabled: !root.has-transform-preview;
@@ -4344,7 +4377,7 @@ export component AppWindow inherits Window {
                                             Button { text: "Attach local point"; enabled: root.can-attach-pivot; clicked => { root.attach-pivot-local(); } }
                                         }
                                         if root.pivot-attachment-summary != "": MutedText { text: root.pivot-attachment-summary; font-size: Theme.font-small; }
-                                        MutedText { text: "Point-entity local points follow authored origin and rotation, without model scale or parenting. Attach vertex… follows a picked brush, terrain or model vertex."; font-size: Theme.font-small; }
+                                        MutedText { text: "Point entities use their own origin and rotation. Attach vertex… follows a brush, terrain or model corner."; font-size: Theme.font-small; }
                                         if root.pivot-attached: VerticalLayout {
                                             spacing: Theme.space-sm;
                                             Button { text: "Detach pivot"; enabled: root.can-detach-pivot; clicked => { root.detach-transform-pivot(); } }
@@ -4362,7 +4395,7 @@ export component AppWindow inherits Window {
                                     if root.can-apply-material && root.transform-mode < 3: CheckBox { text: "Keep textures attached"; enabled: !root.has-transform-preview; checked <=> root.transform-texture-lock; toggled => { root.transform-tool-changed(); } }
                                     if root.can-apply-material && root.transform-mode == 2: CheckBox { text: "Stretch textures when scaling"; enabled: !root.has-transform-preview; checked <=> root.transform-texture-scale-lock; toggled => { root.transform-tool-changed(); } }
                                     if root.can-apply-material && root.transform-mode >= 3: CheckBox { text: root.transform-mode == 3 ? "Mirror textures with geometry" : "Keep textures attached while shearing"; enabled: !root.has-transform-preview; checked <=> root.transform-texture-scale-lock; toggled => { root.transform-tool-changed(); } }
-                                    if root.transform-mode >= 3: MutedText { text: "Mirror and shear support brushes, terrain and supported point placements. Props, player poses and instances support two-axis mirrors only."; font-size: Theme.font-small; }
+                                    if root.transform-mode >= 3: MutedText { text: "Mirror and shear work on brushes, terrain and some point entities. Props and instances can only be mirrored on two axes."; font-size: Theme.font-small; }
                                     Button {
                                         primary: true;
                                         text: root.transform-mode == 0 ? "Move selection" : root.transform-mode == 1 ? "Rotate selection" : root.transform-mode == 2 ? "Scale selection" : root.transform-mode == 3 ? "Mirror selection" : "Shear selection";
@@ -4380,7 +4413,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                     Button { text: "Preview snap to grid"; enabled: !root.has-transform-preview; clicked => { root.preview-snap-to-grid(); } }
-                                    MutedText { text: root.grid-snap-mode == 1 ? "Anchors each object's bounds minimum. Group members snap separately; brush entities stay together." : "Anchors the selection bounds minimum. Relative positions and brush shapes stay fixed."; font-size: Theme.font-small; }
+                                    MutedText { text: root.grid-snap-mode == 1 ? "Snaps the lowest corner of each object. Group members snap separately; brush entities stay together." : "Anchors the selection bounds minimum. Relative positions and brush shapes stay fixed."; font-size: Theme.font-small; }
                                 }
 
                                 if root.has-selection: SectionHeader { text: "MAGNETIC SNAPPING"; detail: root.magnetic-enabled ? "On" : ""; expanded <=> root.show-magnetic; }
@@ -4697,8 +4730,8 @@ export component AppWindow inherits Window {
                                         toggled => { root.clip-neighbor-partition-changed(); }
                                         Tooltip {
                                             text: root.clip-terrain-mode-index == 0
-                                                ? @markdown("Authorize native leaf partitions of selected, noncrossing power-3/4 terrain only where the retained cut needs full/half joins. Required regions can refine down to power 2 within the operation limits. Inspect the extra partitions before Apply cut.")
-                                                : @markdown("Authorize retiling the whole selected, noncrossing curved neighbor only where a retained matched full original edge requires it. Corner-only, severed and unrelated neighbors stay unchanged. Native density and output limits may still refuse. Inspect all extra patches before Apply cut.");
+                                                ? @markdown("Lets the cut split neighboring terrain where the borders would no longer match. Check the extra surfaces before you apply.")
+                                                : @markdown("Lets the cut rebuild a whole curved neighbor when their shared border needs it. Check the extra surfaces before you apply.");
                                         }
                                     }
                                     Rectangle { horizontal-stretch: 1; }
@@ -4713,7 +4746,7 @@ export component AppWindow inherits Window {
                                         current-index <=> root.clip-blend-mode;
                                         selected => { root.clip-blend-mode-changed(); }
                                         Tooltip {
-                                            text: @markdown("Exact fields preserves raw and native packed blend fields. Native float stores inserted samples at native float precision. Nearest byte rounds inserted samples, ties to even. Preview reports each policy's certified limits and actual error. Geometry, UVs, triangle flags and collision classifications stay exact.");
+                                            text: @markdown("Controls how blend values are stored at new vertices. Exact fields keeps the original values; Nearest byte rounds to whole steps from 0 to 255.");
                                         }
                                     }
                                 }

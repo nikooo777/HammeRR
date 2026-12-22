@@ -27,7 +27,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Preview 1–32 explicit distinct loaded FGD point classes as actual editor examples, using shared entity creation/defaults/property validation. Row-major XY cells fit model/helper/icon bounds plus gap; origin is first cell center and bottom Z. Per-class properties may supply real model paths. No classes or missing assets are silently skipped. Competing geometry drafts must finish first. Source/history/selection stay unchanged; save/compile/play refuse pending gallery drafts. Render/frame and inspect diagnostics, then Apply or Cancel. UI: Point-entity gallery… → Preview selected."
+        description = "Preview 1–32 explicit distinct loaded FGD point classes as actual editor examples, using shared entity creation/defaults/property validation. Row-major XY cells fit model/helper/icon bounds plus gap; origin is first cell center and bottom Z. Per-class properties may supply real model paths. No classes or missing assets are silently skipped. Competing geometry drafts must finish first. Source/history/selection stay unchanged; save/compile/play refuse pending gallery drafts. Render/frame and inspect diagnostics, then Apply or Cancel. UI: Point-entity gallery… → Preview."
     )]
     pub(in crate::mcp) fn preview_entity_gallery(
         &self,
@@ -55,7 +55,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Review and take ownership of the valid shared gallery draft. Returns a new token; previous owner's tokens reject. UI: Review shared gallery."
+        description = "Review and take ownership of the valid shared gallery draft. Returns a new token; previous owner's tokens reject. UI: Show shared draft."
     )]
     pub(in crate::mcp) fn review_entity_gallery(
         &self,
@@ -82,7 +82,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Apply the exact owned valid gallery preview in one atomic Undo step and select all created examples. Replays existing entity creation and verifies exact IDs/properties against the reviewed preview. Stale maps/FGD/scene, foreign or replaced tokens reject; any replay failure rolls the complete edit back. UI: Place reviewed examples."
+        description = "Apply the exact owned valid gallery preview in one atomic Undo step and select all created examples. Replays existing entity creation and verifies exact IDs/properties against the reviewed preview. Stale maps/FGD/scene, foreign or replaced tokens reject; any replay failure rolls the complete edit back. UI: Place all."
     )]
     pub(in crate::mcp) fn apply_entity_gallery(
         &self,

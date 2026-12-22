@@ -246,11 +246,16 @@ fn refresh(
     window.set_summary(
         if state["active"] == true {
             format!(
-                "Working region active · Excluded entries: {} · Excluded selection items: {}",
-                state["excluded"], state["selected_excluded"]
+                "{} hidden, {} of them selected",
+                crate::count::count(
+                    state["excluded"].as_u64().unwrap_or_default() as usize,
+                    "object",
+                    "objects"
+                ),
+                state["selected_excluded"]
             )
         } else {
-            "Working region off · Saved visibility and compilation are unchanged".into()
+            String::new()
         }
         .into(),
     );
@@ -779,7 +784,7 @@ impl RuleBinding {
                     rules.category_offset.saturating_sub(CATEGORY_PAGE_SIZE)
                 } else if direction > 0 {
                     let Some(offset) = rules.category_next else {
-                        window.set_message("No next category page.".into());
+                        window.set_message("These are the last categories.".into());
                         return;
                     };
                     offset
@@ -790,7 +795,7 @@ impl RuleBinding {
             match refresh_categories(&window, session, &self.rules) {
                 Ok(()) => {
                     window.set_category_message("".into());
-                    window.set_message("Category list refreshed.".into());
+                    window.set_message("".into());
                 }
                 Err(error) => {
                     window.set_category_message(error.as_str().into());
@@ -814,7 +819,7 @@ impl RuleBinding {
             window.set_profile_name(name);
             window.set_selected_profile_detail(profile_detail(profile).into());
         } else {
-            window.set_message("Profile is no longer available. Refresh rules.".into());
+            window.set_message("This profile no longer exists. Click Refresh.".into());
         }
     }
 
@@ -990,14 +995,7 @@ impl Controller {
     }
 
     pub fn show(&self, session: &mut Session) -> Result<(), slint::PlatformError> {
-        reload(
-            &self.window,
-            session,
-            &self.snapshot,
-            &self.rules,
-            true,
-            "Apply updates box, distance and inclusion. Clear working region restores otherwise-visible objects.",
-        );
+        reload(&self.window, session, &self.snapshot, &self.rules, true, "");
         self.window.show()
     }
 

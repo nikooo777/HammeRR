@@ -1,5 +1,5 @@
-import { Theme, SelectableRow } from "kit.slint";
-import { Button, CheckBox, LineEdit, ScrollView } from "widgets.slint";
+import { FieldRow, Icon, ListFrame, MutedText, SectionHeader, SelectableRow, Theme } from "kit.slint";
+import { Button, CheckBox, LineEdit, ListView, ScrollView } from "widgets.slint";
 
 export struct BatchConnectionRow {
     source: string,
@@ -9,36 +9,35 @@ export struct BatchConnectionRow {
     selected: bool,
 }
 
-component BatchConnectionField inherits HorizontalLayout {
-    in property <string> label;
+component BatchConnectionField inherits FieldRow {
     in property <bool> choose;
-    in property <bool> editable;
     in property <bool> mixed;
     in-out property <bool> replace;
     in-out property <string> value;
     callback changed();
-    spacing: Theme.space;
-    Text { text: root.label; width: 96px; vertical-alignment: center; color: Theme.text-muted; }
+    inset: false;
+    label-width: 96px;
     if root.choose: CheckBox {
-        text: "Replace"; checked <=> root.replace;
-        enabled: root.editable;
+        text: "Change"; checked <=> root.replace;
         toggled => { root.changed(); }
     }
     LineEdit {
         text <=> root.value;
-        placeholder-text: root.mixed ? "Mixed — unchanged unless replaced" : "";
-        enabled: root.editable && (!root.choose || root.replace);
+        placeholder-text: root.mixed ? "Different values; left alone" : "";
+        enabled: !root.choose || root.replace;
         accessible-label: root.label;
         edited => { root.changed(); }
     }
 }
 
 export component ConnectionBatchWindow inherits Window {
+    preferred-width: 780px;
+    preferred-height: 640px;
+    min-width: 640px;
+    min-height: 480px;
     default-font-size: Theme.font;
     title: "Batch connections - HammeRR";
     background: Theme.panel;
-    preferred-width: 900px;
-    preferred-height: 860px;
     in-out property <[string]> sources;
     in-out property <string> snapshot;
     in-out property <[BatchConnectionRow]> rows;
@@ -79,64 +78,71 @@ export component ConnectionBatchWindow inherits Window {
     callback apply();
     callback cancel-plan();
     callback close-window();
-    VerticalLayout {
-        padding: Theme.space-xl; spacing: Theme.space-lg;
-        Text { text: "Batch connections"; font-size: Theme.font-display; font-weight: 600; color: Theme.text; }
-        if root.sources-label != "": ScrollView {
-            vertical-stretch: 0;
-            height: min(80px, sources-text.preferred-height);
-            content-width: self.width;
-            VerticalLayout { alignment: start; padding-right: Theme.space-lg; sources-text := Text { text: root.sources-label; wrap: word-wrap; color: Theme.text-muted; } }
-        }
-        Text { text: "Highlight exact rows to edit or remove. Equal row numbers on different entities have no shared meaning."; wrap: word-wrap; color: Theme.text-muted; }
-        HorizontalLayout {
-            spacing: Theme.space;
-            Button { text: "Use selected sources"; enabled: !root.has-plan; clicked => { root.capture(); } }
-            Rectangle { horizontal-stretch: 1; }
-            Button { text: "Add on selected sources"; enabled: root.current-capture && !root.has-plan; clicked => { root.begin-add(); } }
-            Button { text: "Edit highlighted rows"; enabled: root.current-capture && !root.has-plan; clicked => { root.begin-edit(); } }
-            Button { text: "Remove highlighted rows"; enabled: root.current-capture && !root.has-plan; clicked => { root.begin-remove(); } }
-        }
-        ScrollView {
-            vertical-stretch: 1; min-height: 110px; content-width: self.width;
-            VerticalLayout {
-                alignment: start; spacing: Theme.space-sm; padding-right: Theme.space-lg;
-                for row in root.rows: SelectableRow {
-                    label: row.label;
-                    selected: row.selected;
-                    enabled: !root.has-plan;
-                    clicked => { root.toggle-row(row.identity); }
-                    VerticalLayout {
-                        padding: Theme.space; spacing: Theme.space-sm;
-                        Text { text: row.label; color: Theme.text; wrap: word-wrap; }
-                        Text { text: row.detail; color: Theme.text-muted; wrap: word-wrap; }
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => { if event.text == Key.Escape { root.close-window(); accept } else { reject } }
+        VerticalLayout {
+            padding: Theme.space-xl; spacing: Theme.space;
+            HorizontalLayout {
+                spacing: Theme.space;
+                Text { text: "Batch connections"; font-size: Theme.font-display; font-weight: 600; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                Button { text: "Use selected entities"; enabled: !root.has-plan; clicked => { root.capture(); } }
+            }
+            if root.sources-label != "": MutedText { text: root.sources-label; }
+            ListFrame {
+                vertical-stretch: 1; min-height: 110px;
+                empty: root.rows.length == 0;
+                empty-text: root.current-capture ? "These entities have no connections yet." : "Select entities in the map, then click Use selected entities.";
+                ListView {
+                    for row in root.rows: SelectableRow {
+                        label: row.label;
+                        selected: row.selected;
+                        enabled: !root.has-plan;
+                        clicked => { root.toggle-row(row.identity); }
+                        HorizontalLayout {
+                            padding: Theme.space; spacing: Theme.space;
+                            VerticalLayout { alignment: center; Image { source: Icon.check; width: 14px; height: 14px; colorize: Theme.accent; opacity: row.selected ? 1 : 0; } }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text { text: row.label; color: Theme.text; wrap: word-wrap; }
+                                Text { text: row.detail; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
+                            }
+                        }
                     }
                 }
-                if root.rows.length == 0: Text { text: "No captured connections. Select source entities in the map, then Use selected sources."; color: Theme.text-faint; wrap: word-wrap; }
             }
-        }
-        if root.has-plan: Text { text: root.summary; color: Theme.text; wrap: word-wrap; font-weight: 600; }
-        if root.has-plan && !root.remove-plan: VerticalLayout {
-            spacing: Theme.space-sm;
-            BatchConnectionField { label: "Output"; choose: !root.add-plan; editable: true; mixed: root.mixed-output; replace <=> root.replace-output; value <=> root.output; changed => { root.fields-changed(); } }
-            BatchConnectionField { label: "Target"; choose: !root.add-plan; editable: true; mixed: root.mixed-target; replace <=> root.replace-target; value <=> root.target; changed => { root.fields-changed(); } }
-            BatchConnectionField { label: "Input"; choose: !root.add-plan; editable: true; mixed: root.mixed-input; replace <=> root.replace-input; value <=> root.input; changed => { root.fields-changed(); } }
-            BatchConnectionField { label: "Parameter"; choose: !root.add-plan; editable: true; mixed: root.mixed-parameter; replace <=> root.replace-parameter; value <=> root.parameter; changed => { root.fields-changed(); } }
-            BatchConnectionField { label: "Delay (s)"; choose: !root.add-plan; editable: true; mixed: root.mixed-delay; replace <=> root.replace-delay; value <=> root.delay; changed => { root.fields-changed(); } }
-            BatchConnectionField { label: "Firing count"; choose: !root.add-plan; editable: true; mixed: root.mixed-times; replace <=> root.replace-times; value <=> root.times; changed => { root.fields-changed(); } }
-            Text { text: "Unchecked fields retain each row's original value. Firing count: -1 unlimited, 1 once, or a positive count."; wrap: word-wrap; color: Theme.text-muted; }
-        }
-        if root.warnings != "": ScrollView {
-            max-height: 130px; min-height: 54px; content-width: self.width;
-            VerticalLayout { alignment: start; padding-right: Theme.space-lg; Text { text: root.warnings; color: Theme.warning; wrap: word-wrap; } }
-        }
-        if root.message != "": Text { text: root.message; color: Theme.text-muted; wrap: word-wrap; }
-        HorizontalLayout {
-            spacing: Theme.space;
-            Button { text: "Close"; clicked => { root.close-window(); } }
-            Rectangle { horizontal-stretch: 1; }
-            Button { text: "Cancel plan"; enabled: root.has-plan; clicked => { root.cancel-plan(); } }
-            Button { text: "Apply connections"; primary: true; enabled: root.has-plan && root.can-apply; clicked => { root.apply(); } }
+            if !root.has-plan: HorizontalLayout {
+                spacing: Theme.space;
+                Button { text: "Add to every entity"; enabled: root.current-capture; clicked => { root.begin-add(); } }
+                Button { text: "Edit marked rows"; enabled: root.current-capture; clicked => { root.begin-edit(); } }
+                Button { text: "Remove marked rows"; enabled: root.current-capture; clicked => { root.begin-remove(); } }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if root.has-plan: SectionHeader { text: root.add-plan ? "New connection" : root.remove-plan ? "Remove connections" : "Edit connections"; inset: false; collapsible: false; }
+            if root.has-plan && root.summary != "": Text { text: root.summary; color: Theme.text; wrap: word-wrap; }
+            if root.has-plan && !root.remove-plan: VerticalLayout {
+                spacing: Theme.space-sm;
+                BatchConnectionField { label: "Output"; choose: !root.add-plan; mixed: root.mixed-output; replace <=> root.replace-output; value <=> root.output; changed => { root.fields-changed(); } }
+                BatchConnectionField { label: "Target"; choose: !root.add-plan; mixed: root.mixed-target; replace <=> root.replace-target; value <=> root.target; changed => { root.fields-changed(); } }
+                BatchConnectionField { label: "Input"; choose: !root.add-plan; mixed: root.mixed-input; replace <=> root.replace-input; value <=> root.input; changed => { root.fields-changed(); } }
+                BatchConnectionField { label: "Parameter"; choose: !root.add-plan; mixed: root.mixed-parameter; replace <=> root.replace-parameter; value <=> root.parameter; changed => { root.fields-changed(); } }
+                BatchConnectionField { label: "Delay (s)"; choose: !root.add-plan; mixed: root.mixed-delay; replace <=> root.replace-delay; value <=> root.delay; changed => { root.fields-changed(); } }
+                BatchConnectionField { label: "Times"; choose: !root.add-plan; mixed: root.mixed-times; replace <=> root.replace-times; value <=> root.times; changed => { root.fields-changed(); } }
+                MutedText { text: "Times: -1 fires every time, 1 fires only once."; }
+            }
+            if root.warnings != "": ScrollView {
+                max-height: 130px; min-height: 54px; content-width: self.visible-width;
+                VerticalLayout { alignment: start; padding-right: Theme.space-lg; Text { text: root.warnings; color: Theme.warning; wrap: word-wrap; } }
+            }
+            if root.message != "": Text { text: root.message; color: Theme.text-muted; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: Theme.space;
+                Button { text: "Close"; clicked => { root.close-window(); } }
+                Rectangle { horizontal-stretch: 1; }
+                if root.has-plan: Button { text: "Discard"; clicked => { root.cancel-plan(); } }
+                Button { text: "Apply connections"; primary: true; enabled: root.has-plan && root.can-apply; clicked => { root.apply(); } }
+            }
         }
     }
 }

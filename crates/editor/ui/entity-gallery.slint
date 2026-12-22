@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Button, CheckBox, LineEdit, ScrollView } from "widgets.slint";
-import { FieldRow, Icon, IconButton } from "kit.slint";
+import { FieldRow, Icon, IconButton, ListFrame, MutedText, Pager, SectionHeader, VectorRow } from "kit.slint";
 
 export struct EntityGalleryClassRow {
     classname: string,
@@ -14,13 +14,13 @@ export struct EntityGalleryClassRow {
 export struct EntityGalleryPreviewRow { title: string, detail: string }
 
 export component EntityGalleryWindow inherits Window {
+    preferred-width: 620px;
+    preferred-height: 600px;
+    min-width: 520px;
+    min-height: 480px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Point-entity gallery - HammeRR";
-    preferred-width: 760px;
-    preferred-height: 850px;
-    min-width: 620px;
-    min-height: 600px;
     in-out property <string> search;
     in-out property <string> origin-x: "0";
     in-out property <string> origin-y: "0";
@@ -61,61 +61,57 @@ export component EntityGalleryWindow inherits Window {
             padding: Theme.space-xl;
             spacing: Theme.space-lg;
             Text { text: "Point-entity gallery"; font-size: Theme.font-display; font-weight: 600; }
-            Text { text: "Choose FGD classes, preview their actual editor examples in the viewport, then place the reviewed batch."; color: Theme.text-muted; wrap: word-wrap; }
+            MutedText { text: "Lays out one example of each class you check, so you can compare them in the map."; }
             HorizontalLayout {
                 spacing: Theme.space;
                 LineEdit { text <=> root.search; placeholder-text: "Search class or description"; accepted => { root.browse(); } accessible-label: "Search point classes"; }
                 Button { text: "Search"; clicked => { root.browse(); } }
             }
-            Text { text: root.page-summary; color: Theme.text-muted; wrap: word-wrap; }
-            ScrollView {
-                content-width: self.width;
+            ListFrame {
                 vertical-stretch: 2;
-                min-height: 130px;
-                VerticalLayout {
-                    alignment: start;
-                    padding-right: Theme.space-lg;
-                    spacing: Theme.space-lg;
-                    for row in root.classes: VerticalLayout {
-                        spacing: Theme.space-xs;
-                        CheckBox { text: row.classname; checked: row.checked; enabled: row.available && root.owned; toggled => { root.toggle-class(row.classname, self.checked); } }
-                        Text { text: row.description; color: Theme.text-muted; wrap: word-wrap; }
-                        Text { text: row.detail; color: row.available ? Theme.text-faint : Theme.warning; wrap: word-wrap; font-size: Theme.font-small; }
-                        if row.has-model: LineEdit { text: row.model; placeholder-text: "Example model · models/…mdl"; enabled: root.owned && row.checked; edited => { root.set-model(row.classname, self.text); } accessible-label: "Example model for " + row.classname; }
+                min-height: 140px;
+                empty: root.classes.length == 0;
+                empty-text: "No classes match.";
+                ScrollView {
+                    content-width: self.width;
+                    VerticalLayout {
+                        alignment: start;
+                        padding: Theme.space;
+                        padding-right: Theme.space-lg;
+                        spacing: Theme.space;
+                        for row in root.classes: VerticalLayout {
+                            spacing: 2px;
+                            CheckBox { text: row.classname; checked: row.checked; enabled: row.available && root.owned; toggled => { root.toggle-class(row.classname, self.checked); } }
+                            MutedText { text: row.description; }
+                            Text { text: row.detail; color: row.available ? Theme.text-faint : Theme.warning; wrap: word-wrap; font-size: Theme.font-small; }
+                            if row.has-model && row.checked: LineEdit { text: row.model; placeholder-text: "Model to show · models/…mdl"; enabled: root.owned; edited => { root.set-model(row.classname, self.text); } accessible-label: "Example model for " + row.classname; }
+                        }
                     }
                 }
             }
             HorizontalLayout {
                 spacing: Theme.space;
-                Button { text: "Previous"; enabled: root.has-previous; clicked => { root.page(-1); } }
-                Button { text: "Next"; enabled: root.has-next; clicked => { root.page(1); } }
+                Pager { previous: root.has-previous; next: root.has-next; label: root.page-summary; turn(step) => { root.page(step); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Select page"; enabled: root.owned; clicked => { root.select-page(); } }
-                Button { text: "Clear selection"; enabled: root.owned; clicked => { root.clear-selection(); } }
+                Button { text: "Check all shown"; enabled: root.owned; clicked => { root.select-page(); } }
+                Button { text: "Uncheck all"; enabled: root.owned; clicked => { root.clear-selection(); } }
             }
             if root.selection-summary != "": Text { text: root.selection-summary; wrap: word-wrap; }
-            FieldRow {
-                inset: false;
-                label: "First cell X/Y/Z";
-                label-width: 104px;
-                LineEdit { text <=> root.origin-x; edited => { root.invalidate(); } accessible-label: "Gallery cell X"; }
-                LineEdit { text <=> root.origin-y; edited => { root.invalidate(); } accessible-label: "Gallery cell Y"; }
-                LineEdit { text <=> root.origin-z; edited => { root.invalidate(); } accessible-label: "Gallery cell bottom Z"; }
-            }
+            VectorRow { label: "First cell"; label-width: 84px; x-text <=> root.origin-x; y-text <=> root.origin-y; z-text <=> root.origin-z; edited => { root.invalidate(); } }
             FieldRow {
                 inset: false;
                 label: "Columns";
-                label-width: 104px;
+                label-width: 84px;
                 LineEdit { text <=> root.columns; width: 64px; edited => { root.invalidate(); } accessible-label: "Gallery columns"; }
                 Text { text: "Gap"; color: Theme.text-muted; vertical-alignment: center; }
                 LineEdit { text <=> root.gap; width: 64px; edited => { root.invalidate(); } accessible-label: "Gallery visual cell gap"; }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Preview selected"; enabled: root.owned; clicked => { root.preview(); } }
+                Button { text: "Preview"; enabled: root.owned; clicked => { root.preview(); } }
                 IconButton { icon: Icon.frame; tooltip: "Frame preview"; enabled: root.ready; clicked => { root.frame(-1); } }
             }
-            Text { text: "Reviewed examples"; font-weight: 600; }
+            if root.examples.length > 0: SectionHeader { text: "EXAMPLES TO PLACE"; collapsible: false; inset: false; }
             if root.preview-summary != "": Text { text: root.preview-summary; wrap: word-wrap; color: Theme.text-muted; }
-            ScrollView {
+            if root.examples.length > 0: ScrollView {
                 content-width: self.width;
                 vertical-stretch: 1;
                 min-height: 100px;
@@ -139,10 +135,10 @@ export component EntityGalleryWindow inherits Window {
             HorizontalLayout {
                 spacing: Theme.space;
                 Button { text: "Close"; clicked => { root.close-dialog(); } }
-                Button { text: "Cancel preview"; enabled: root.owned; clicked => { root.cancel-preview(); } }
-                if root.shared-draft: Button { text: "Review shared gallery"; clicked => { root.review(); } }
+                if root.ready: Button { text: "Discard preview"; enabled: root.owned; clicked => { root.cancel-preview(); } }
+                if root.shared-draft: Button { text: "Show shared draft"; clicked => { root.review(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Place reviewed examples"; enabled: root.ready && root.owned; clicked => { root.apply(); } }
+                Button { text: "Place all"; primary: true; enabled: root.ready && root.owned; clicked => { root.apply(); } }
             }
         }
     }

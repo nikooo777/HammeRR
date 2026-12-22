@@ -9,13 +9,13 @@ Organize whole brushes and entities into named layers.
 1. Select the objects.
 2. Open **Layers…**.
 3. Click **New layer**.
-4. Enter **Layer name**.
-5. Choose **Layer color · RGB** and the parent layer.
-6. Review **Direct members**.
-7. Click **Review changes**.
+4. Enter a **Name**.
+5. Choose the **Color**. To nest the layer, choose its parent under **Inside**.
+6. Review the **Members**.
+7. Click **Preview changes**.
 8. Click **Apply changes**.
 
-**Use current selection** replaces the membership.
+**Use map selection** replaces the members. **Add map selection** and **Remove map selection** change them.
 Choose an existing layer, then **Edit layer** to revise it.
 Cancel discards pending changes.
 
@@ -23,7 +23,7 @@ Cancel discards pending changes.
 
 1. Find the layer in **Find a layer by name or ID**.
 2. Set **Include child layers** as required.
-3. Use **Select members**, **Hide members** or **Show members**.
+3. Use **Select members**, **Hide** or **Show**.
 
 **Delete layer…** removes the layer after review. It keeps the member objects.
 Layer visibility is saved in the map.
@@ -39,11 +39,11 @@ entity-class and loaded FGD group categories, custom exclusions, and map-local
 rule profiles.
 
 1. Open **View → Working region…**.
-2. Choose **Categories and exclusions**, find a category, then click
-   **Exclude category**. This affects editor display and picking immediately.
-3. Choose **Saved rule profiles** to save the applied inclusion filter and
-   exclusions with **Save applied as profile**.
-4. Use **Clear working region** to restore otherwise-visible objects.
+2. Choose **Categories**, find a category, then click its eye.
+   This affects editor display and picking immediately.
+3. Choose **Saved profiles** to save the applied filter and hidden
+   categories with **Save as new**.
+4. Use **Show everything** to restore otherwise-visible objects.
 
 Categories follow authored map content; they do not change named-layer
 membership. Saved profiles store rules, not copies of member objects.
@@ -53,7 +53,7 @@ or saved hidden state.
 FGD categories show **FGD · Parent / Name**, their exact-class count, current
 whole-owner count and declaration source. One group adds one exclusion, even
 when it contains many classes. Empty or unavailable declarations have disabled
-category buttons; **Remove exclusion** remains available for existing rules.
+category buttons; you can still remove existing rules under **Hidden now**.
 FGD groups do not create or edit named layers, and they do not expand class
 inheritance or wildcard patterns.
 

@@ -426,7 +426,7 @@ impl Form {
         if state.observation.as_ref() != Some(&observation) {
             clear_rows(&self.window, &mut state);
             self.window.set_summary(
-                "Prepared state changed. Refresh inspection to check these exact samples.".into(),
+                "The prepared lighting changed. Refresh to check these samples.".into(),
             );
             self.window.set_sections("".into());
             self.window.set_message(

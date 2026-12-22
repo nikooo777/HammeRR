@@ -4,13 +4,13 @@ use serde_json::Value;
 use slint::{ComponentHandle, VecModel};
 
 use crate::{
-    SelectionDefaultRow, SelectionDefaultsWindow, SelectionProfileRow,
+    DefaultRow, PreferencesWindow, SelectionPrefs, SelectionProfileRow,
     runtime::DocumentAccess,
     session::{Actor, Session, selection_preferences::ProfileAction},
 };
 
 pub struct Controller {
-    pub window: SelectionDefaultsWindow,
+    window: PreferencesWindow,
     snapshot: Rc<RefCell<String>>,
 }
 
@@ -31,10 +31,10 @@ fn mode_label(value: &Value) -> slint::SharedString {
     }
 }
 
-fn refresh(window: &SelectionDefaultsWindow, session: &Session, snapshot: &RefCell<String>) {
+fn refresh(window: &PreferencesWindow, session: &Session, snapshot: &RefCell<String>) {
     let state = session.selection_profiles_state();
     *snapshot.borrow_mut() = state["snapshot"].as_str().unwrap().into();
-    let mut rows = vec![SelectionDefaultRow {
+    let mut rows = vec![DefaultRow {
         label: "Object selection".into(),
         current: mode_label(&state["current_mode"]),
         defaults: mode_label(&state["defaults_mode"]),
@@ -46,13 +46,15 @@ fn refresh(window: &SelectionDefaultsWindow, session: &Session, snapshot: &RefCe
             ("point_entities", "Point entities & models"),
         ]
         .into_iter()
-        .map(|(key, label)| SelectionDefaultRow {
+        .map(|(key, label)| DefaultRow {
             label: label.into(),
             current: enabled(&state["current"][key]),
             defaults: enabled(&state["defaults"][key]),
         }),
     );
-    window.set_rows(Rc::new(VecModel::from(rows)).into());
+    window
+        .global::<SelectionPrefs>()
+        .set_rows(Rc::new(VecModel::from(rows)).into());
     let profiles: Vec<_> = state["profiles"]
         .as_array()
         .unwrap()
@@ -72,12 +74,16 @@ fn refresh(window: &SelectionDefaultsWindow, session: &Session, snapshot: &RefCe
         .collect();
     if !profiles
         .iter()
-        .any(|profile| profile.id == window.get_selected_profile())
+        .any(|profile| profile.id == window.global::<SelectionPrefs>().get_selected_profile())
     {
-        window.set_selected_profile("".into());
+        window
+            .global::<SelectionPrefs>()
+            .set_selected_profile("".into());
     }
-    window.set_profiles(Rc::new(VecModel::from(profiles)).into());
-    window.set_defaults(
+    window
+        .global::<SelectionPrefs>()
+        .set_profiles(Rc::new(VecModel::from(profiles)).into());
+    window.global::<SelectionPrefs>().set_defaults(
         if state["ready"] != true {
             "Saved defaults could not load."
         } else if state["stored"] == true {
@@ -87,35 +93,35 @@ fn refresh(window: &SelectionDefaultsWindow, session: &Session, snapshot: &RefCe
         }
         .into(),
     );
-    window.set_storage(
+    window.global::<SelectionPrefs>().set_storage(
         format!(
-            "Storage: {}",
+            "Saved in {}",
             state["path"].as_str().unwrap_or("unavailable")
         )
         .into(),
     );
-    window.set_status(
+    window.global::<SelectionPrefs>().set_status(
         state["error"]
             .as_str()
             .or(state["storage_error"].as_str())
-            .unwrap_or(
-                "Apply changes only this document and ends pending object-selection gestures.",
-            )
+            .unwrap_or_default()
             .into(),
     );
-    window.set_ready(state["ready"] == true);
+    window
+        .global::<SelectionPrefs>()
+        .set_ready(state["ready"] == true);
 }
 
 fn act(
-    window: &SelectionDefaultsWindow,
+    window: &PreferencesWindow,
     session: &mut Session,
     snapshot: &RefCell<String>,
     action: &str,
 ) {
     let result = session.change_selection_preferences(Actor::User, action, &snapshot.borrow());
     match result {
-        Ok(state) if state["write_committed"] == true && state["ready"] != true => window.set_message("Selection defaults were written but could not reload. Review the storage error before continuing.".into()),
-        Ok(_) => window.set_message(
+        Ok(state) if state["write_committed"] == true && state["ready"] != true => window.global::<SelectionPrefs>().set_message("Selection defaults were written but could not reload. Review the storage error before continuing.".into()),
+        Ok(_) => window.global::<SelectionPrefs>().set_message(
             match action {
                 "save" => "Current selection rules saved for future documents.",
                 "apply" => "Saved selection rules applied to this document.",
@@ -124,19 +130,25 @@ fn act(
             }
             .into(),
         ),
-        Err(error) => window.set_message(error.into()),
+        Err(error) => window.global::<SelectionPrefs>().set_message(error.into()),
     }
     refresh(window, session, snapshot);
 }
 
 fn profile_act(
-    window: &SelectionDefaultsWindow,
+    window: &PreferencesWindow,
     session: &mut Session,
     snapshot: &RefCell<String>,
     action: &str,
 ) {
-    let id = window.get_selected_profile().to_string();
-    let name = window.get_profile_name().to_string();
+    let id = window
+        .global::<SelectionPrefs>()
+        .get_selected_profile()
+        .to_string();
+    let name = window
+        .global::<SelectionPrefs>()
+        .get_profile_name()
+        .to_string();
     let operation = match action {
         "save" => ProfileAction::Save { name },
         "replace" => ProfileAction::Replace { id },
@@ -148,9 +160,11 @@ fn profile_act(
     match session.change_selection_profile(Actor::User, operation, &snapshot.borrow()) {
         Ok(state) => {
             if action != "delete" {
-                window.set_selected_profile(state["profile_id"].as_str().unwrap().into());
+                window
+                    .global::<SelectionPrefs>()
+                    .set_selected_profile(state["profile_id"].as_str().unwrap().into());
             }
-            window.set_message(if state["write_committed"] == true && state["ready"] != true {
+            window.global::<SelectionPrefs>().set_message(if state["write_committed"] == true && state["ready"] != true {
                 "Selection profiles were written but could not reload. Review the storage error before continuing."
             } else if action == "apply" {
                 "Selected profile applied to this document. Startup defaults are unchanged."
@@ -158,14 +172,14 @@ fn profile_act(
                 "Selection profiles saved. Current rules and startup defaults are unchanged."
             }.into());
         }
-        Err(error) => window.set_message(error.into()),
+        Err(error) => window.global::<SelectionPrefs>().set_message(error.into()),
     }
     refresh(window, session, snapshot);
 }
 
 impl Controller {
-    pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
-        let window = SelectionDefaultsWindow::new()?;
+    pub fn new(window: &PreferencesWindow, access: &DocumentAccess) -> Self {
+        let window = window.clone_strong();
         let snapshot = Rc::new(RefCell::new(String::new()));
         let callback = |action: &'static str| {
             let (window, target, snapshot) =
@@ -181,14 +195,20 @@ impl Controller {
                     })
                 });
                 if let Err(error) = result {
-                    window.set_message(error.into());
+                    window.global::<SelectionPrefs>().set_message(error.into());
                 }
             }
         };
-        window.on_save(callback("save"));
-        window.on_apply(callback("apply"));
-        window.on_reload(callback("reload"));
-        window.on_reset(callback("reset"));
+        window.global::<SelectionPrefs>().on_save(callback("save"));
+        window
+            .global::<SelectionPrefs>()
+            .on_apply(callback("apply"));
+        window
+            .global::<SelectionPrefs>()
+            .on_reload(callback("reload"));
+        window
+            .global::<SelectionPrefs>()
+            .on_reset(callback("reset"));
         let profile_callback = |action: &'static str| {
             let (window, target, snapshot) =
                 (window.as_weak(), access.downgrade(), snapshot.clone());
@@ -203,16 +223,26 @@ impl Controller {
                     })
                 });
                 if let Err(error) = result {
-                    window.set_message(error.into());
+                    window.global::<SelectionPrefs>().set_message(error.into());
                 }
             }
         };
-        window.on_save_profile(profile_callback("save"));
-        window.on_replace_profile(profile_callback("replace"));
-        window.on_apply_profile(profile_callback("apply"));
-        window.on_rename_profile(profile_callback("rename"));
-        window.on_delete_profile(profile_callback("delete"));
-        window.on_choose_profile({
+        window
+            .global::<SelectionPrefs>()
+            .on_save_profile(profile_callback("save"));
+        window
+            .global::<SelectionPrefs>()
+            .on_replace_profile(profile_callback("replace"));
+        window
+            .global::<SelectionPrefs>()
+            .on_apply_profile(profile_callback("apply"));
+        window
+            .global::<SelectionPrefs>()
+            .on_rename_profile(profile_callback("rename"));
+        window
+            .global::<SelectionPrefs>()
+            .on_delete_profile(profile_callback("delete"));
+        window.global::<SelectionPrefs>().on_choose_profile({
             let (window, target, snapshot) =
                 (window.as_weak(), access.downgrade(), snapshot.clone());
             move |id| {
@@ -233,33 +263,32 @@ impl Controller {
                             .iter()
                             .find(|profile| profile["id"].as_str() == Some(id.as_str()))
                             .ok_or("Selection profile no longer exists; refresh the list")?;
-                        window.set_selected_profile(id.clone());
-                        window.set_profile_name(profile["name"].as_str().unwrap().into());
+                        window
+                            .global::<SelectionPrefs>()
+                            .set_selected_profile(id.clone());
+                        window
+                            .global::<SelectionPrefs>()
+                            .set_profile_name(profile["name"].as_str().unwrap().into());
                         refresh(&window, session, &snapshot);
                         Ok(())
                     })
                 });
                 if let Err(error) = result {
-                    window.set_message(error.into());
+                    window.global::<SelectionPrefs>().set_message(error.into());
                 }
             }
         });
-        window.on_close_dialog({
-            let window = window.as_weak();
-            move || {
-                let _ = window.unwrap().hide();
-            }
-        });
-        Ok(Self { window, snapshot })
+        Self { window, snapshot }
     }
 
     pub fn refresh(&self, session: &Session) {
         refresh(&self.window, session, &self.snapshot);
     }
 
-    pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
-        self.window.set_message("".into());
+    pub fn open(&self, session: &Session) {
+        self.window
+            .global::<SelectionPrefs>()
+            .set_message("".into());
         self.refresh(session);
-        self.window.show()
     }
 }

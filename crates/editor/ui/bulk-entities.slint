@@ -1,15 +1,15 @@
 import { Theme } from "theme.slint";
-import { Button, LineEdit, ScrollView } from "widgets.slint";
-import { FieldRow, SectionHeader } from "kit.slint";
+import { Button, LineEdit, ListView } from "widgets.slint";
+import { FieldRow, ListFrame } from "kit.slint";
 
 export component BulkEntitiesWindow inherits Window {
+    preferred-width: 600px;
+    preferred-height: 480px;
+    min-width: 420px;
+    min-height: 380px;
     title: (root.move-to-world ? "Move to world" : "Change entity classes") + " - HammeRR";
     background: Theme.panel;
     default-font-size: Theme.font;
-    preferred-width: 660px;
-    preferred-height: 640px;
-    min-width: 420px;
-    min-height: 420px;
     in property <bool> move-to-world;
     in-out property <string> classname;
     in property <string> summary;
@@ -28,7 +28,7 @@ export component BulkEntitiesWindow inherits Window {
         }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: Theme.space-lg;
+            spacing: Theme.space;
             Text {
                 text: root.move-to-world ? "Move to world" : "Change entity classes";
                 font-size: Theme.font-display;
@@ -37,31 +37,25 @@ export component BulkEntitiesWindow inherits Window {
             }
             if root.summary != "": Text { text: root.summary; wrap: word-wrap; color: Theme.text-muted; }
             if !root.move-to-world: FieldRow {
-                label: "Class name";
-                label-width: 86px;
+                label: "New class";
+                label-width: 76px;
                 inset: false;
                 LineEdit {
                     text <=> root.classname;
-                    accessible-label: "New loaded entity class name";
+                    accessible-label: "New class";
                     edited => { root.fields-changed(); }
+                    accepted => { root.preview(); }
                 }
+                Button { text: "Preview"; clicked => { root.preview(); } }
             }
-            if !root.move-to-world: HorizontalLayout {
-                spacing: Theme.space;
-                Button { text: "Preview class changes"; clicked => { root.preview(); } }
-                Rectangle { horizontal-stretch: 1; }
-            }
-            SectionHeader { text: root.move-to-world ? "Entities and removed behavior" : "Captured entities"; inset: false; collapsible: false; }
-            ScrollView {
+            ListFrame {
                 vertical-stretch: 1;
-                content-width: self.width;
-                VerticalLayout {
-                    alignment: start;
-                    padding-right: Theme.space-lg;
-                    spacing: Theme.space-lg;
-                    for target in root.targets: Text {
-                        text: target;
-                        wrap: word-wrap;
+                empty: root.targets.length == 0;
+                empty-text: "Select entities in the map first.";
+                ListView {
+                    for target in root.targets: VerticalLayout {
+                        padding: Theme.space;
+                        Text { text: target; wrap: word-wrap; }
                     }
                 }
             }
@@ -71,7 +65,7 @@ export component BulkEntitiesWindow inherits Window {
                 spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.cancel(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Apply"; primary: true; enabled: root.can-apply; clicked => { root.apply(); } }
+                Button { text: root.move-to-world ? "Move to world" : "Change classes"; primary: true; enabled: root.can-apply; clicked => { root.apply(); } }
             }
         }
     }

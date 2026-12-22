@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { FieldRow, MutedText, OptionRow, SectionHeader, Segmented, SelectableRow } from "kit.slint";
+import { FieldRow, ListFrame, MutedText, OptionRow, SectionHeader, Segmented, SelectableRow } from "kit.slint";
 import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, Slider, SpinBox, TextEdit } from "widgets.slint";
 
 export struct BuildDiagnosticRow {
@@ -182,7 +182,7 @@ export component CompileWindow inherits Window {
             VerticalLayout {
                 alignment: start;
                 padding: Theme.space-xl;
-                spacing: 14px;
+                spacing: Theme.space-lg;
                 Segmented {
                     options: ["Settings", "Results"];
                     current: root.show-results ? 1 : 0;
@@ -484,13 +484,13 @@ export component CompileWindow inherits Window {
 }
 
 export component BakedLightmapsWindow inherits Window {
+    preferred-width: 680px;
+    preferred-height: 680px;
+    min-width: 600px;
+    min-height: 520px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Baked lightmaps - HammeRR";
-    preferred-width: 760px;
-    preferred-height: 980px;
-    min-width: 620px;
-    min-height: 520px;
     in property <float> aspect: 1;
     in-out property <string> channel: "LDR";
     in-out property <int> compiled-face;
@@ -525,100 +525,112 @@ export component BakedLightmapsWindow inherits Window {
     forward-focus: keys;
     keys := FocusScope {
       key-pressed(event) => { if event.text == Key.Escape { root.close-dialog(); accept } else { reject } }
-      VerticalLayout {
-        spacing: 0px;
-      ScrollView {
-        content-width: self.width;
         VerticalLayout {
-          alignment: start;
-          padding: Theme.space-xl;
-          spacing: 12px;
-          Text { text: "Baked BSP face lightmaps"; font-size: Theme.font-display; font-weight: 600; }
-          if root.build-state != "": Text { text: root.build-state; wrap: word-wrap; color: Theme.warning; }
-          if root.channels != "": Text { text: root.channels; wrap: word-wrap; }
-          HorizontalLayout {
-              spacing: 8px;
-              Text { text: "Channel"; vertical-alignment: center; }
-              ComboBox { model: ["LDR", "HDR"]; current-value <=> root.channel; selected(value) => { root.query-changed(); } }
-              Text { text: "Compiled face"; vertical-alignment: center; }
-              SpinBox { minimum: 0; maximum: 65535; value <=> root.compiled-face; edited => { root.query-changed(); } }
-              Button { text: "Inspect face"; clicked => { root.inspect-face(); } }
-              Button { text: "Frame face"; enabled: root.can-frame; clicked => { root.frame-face(); } }
-          }
-          HorizontalLayout {
-              spacing: 8px;
-              Text { text: "Style index"; vertical-alignment: center; }
-              SpinBox { minimum: 0; maximum: 3; value <=> root.style-index; edited => { root.query-changed(); } }
-              Text { text: "Map index"; vertical-alignment: center; }
-              SpinBox { minimum: 0; maximum: 3; value <=> root.map-index; edited => { root.query-changed(); } }
-              Text { text: "0 = base · 1–3 = bump maps"; vertical-alignment: center; }
-          }
-          Text { text: "Compiled indices identify this build. Authored origins are retained compiler contributors; splits and merges can produce many-to-many matches."; wrap: word-wrap; color: Theme.text-muted; }
-          HorizontalLayout {
-              spacing: 12px;
-              Rectangle {
-                  background: Theme.field;
-                  border-radius: Theme.radius-sm;
-                  border-width: 1px;
-                  border-color: Theme.border;
-                  width: 220px;
-                  height: 220px;
-                  if root.has-preview: Image { source: root.preview; image-fit: contain; width: 100%; height: 100%; }
-                  if !root.has-preview: Text { text: "No image"; color: Theme.text-muted; horizontal-alignment: center; vertical-alignment: center; }
-              }
-              TextEdit { text: root.selected; read-only: true; horizontal-stretch: 1; }
-          }
-          Text { text: "Image: per-channel Reinhard compression of intensity / 255, then gamma 1/2.2. Nearest sample reduction to ≤128 px. Linear statistics retain RGBExp32 intensity; this image does not reproduce game tone mapping."; wrap: word-wrap; color: Theme.text-muted; }
-          HorizontalLayout {
-              spacing: 8px;
-              Text { text: "Face page starts at"; vertical-alignment: center; }
-              SpinBox { minimum: 0; maximum: 65535; value <=> root.page-offset; edited => { root.query-changed(); } }
-              Text { text: "Rows per page"; vertical-alignment: center; }
-              SpinBox { minimum: 1; maximum: 32; value <=> root.page-size; edited => { root.query-changed(); } }
-          }
-          TextEdit { text: root.faces; read-only: true; min-height: 70px; max-height: 80px; }
-          if root.mapping-status != "": Text { text: root.mapping-status; wrap: word-wrap; color: Theme.warning; }
-          HorizontalLayout {
-              spacing: 8px;
-              Button { text: "Inspect selected authored face"; clicked => { root.inspect-selected-authored(); } }
-              Text { text: "Contributor page starts at"; vertical-alignment: center; }
-              SpinBox { minimum: 0; maximum: 262144; value <=> root.contributor-offset; edited => { root.query-changed(); } }
-          }
-          ListView {
-              height: 78px;
-              for row[i] in root.origin-rows: SelectableRow {
-                  height: 26px;
-                  label: row;
-                  enabled: root.origin-selectable[i];
-                  clicked => { root.inspect-origin(i); }
-                  Text { x: Theme.space; width: parent.width - 2 * Theme.space; text: row; color: Theme.text; vertical-alignment: center; overflow: elide; }
-              }
-          }
-          if root.origin-details != "": TextEdit { text: root.origin-details; read-only: true; wrap: word-wrap; min-height: 45px; max-height: 70px; }
-          HorizontalLayout {
-              spacing: 8px;
-              Text { text: "Match page starts at"; vertical-alignment: center; }
-              SpinBox { minimum: 0; maximum: 65536; value <=> root.match-offset; }
-              Button { text: "Find matches"; enabled: root.has-source; clicked => { root.find-matches(); } }
-              Text { text: "Lists inspect locally; editor selection stays unchanged."; wrap: word-wrap; }
-          }
-          ListView {
-              height: 78px;
-              for row[i] in root.match-rows: SelectableRow {
-                  height: 26px;
-                  label: row;
-                  clicked => { root.inspect-match(i); }
-                  Text { x: Theme.space; width: parent.width - 2 * Theme.space; text: row; color: Theme.text; vertical-alignment: center; overflow: elide; }
-              }
-          }
-          TextEdit { text: root.diagnostics; read-only: true; min-height: 70px; max-height: 110px; }
-        }
-      }
-        HorizontalLayout {
             padding: Theme.space-xl;
-            Rectangle { horizontal-stretch: 1; }
-            Button { text: "Close"; clicked => { root.close-dialog(); } }
+            spacing: Theme.space-lg;
+            HorizontalLayout {
+                spacing: Theme.space;
+                Text { text: "Baked lightmaps"; font-size: Theme.font-display; font-weight: 600; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Segmented { label: "Light channel"; options: ["LDR", "HDR"]; current: root.channel == "HDR" ? 1 : 0; activated(index) => { root.channel = index == 1 ? "HDR" : "LDR"; root.query-changed(); } }
+            }
+            if root.build-state != "": Text { text: root.build-state; wrap: word-wrap; color: Theme.warning; }
+            if root.channels != "": MutedText { text: root.channels; }
+            ScrollView {
+                vertical-stretch: 1;
+                content-width: self.width;
+                VerticalLayout {
+                    alignment: start;
+                    padding-right: Theme.space-lg;
+                    spacing: Theme.space;
+                    FieldRow {
+                        label: "Compiled face"; label-width: 104px; inset: false;
+                        SpinBox { width: 110px; minimum: 0; maximum: 65535; value <=> root.compiled-face; accessible-label: "Compiled face"; edited => { root.query-changed(); } }
+                        Button { text: "Show face"; clicked => { root.inspect-face(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        Button { text: "From the selected face"; clicked => { root.inspect-selected-authored(); } }
+                    }
+                    FieldRow {
+                        label: "Light style"; label-width: 104px; inset: false;
+                        SpinBox { width: 110px; minimum: 0; maximum: 3; value <=> root.style-index; accessible-label: "Light style"; edited => { root.query-changed(); } }
+                        Text { text: "Direction map"; color: Theme.text-muted; vertical-alignment: center; }
+                        ComboBox { width: 130px; model: ["Base", "Bump 1", "Bump 2", "Bump 3"]; current-index <=> root.map-index; accessible-label: "Direction map"; selected => { root.query-changed(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.space-lg;
+                        Rectangle {
+                            background: Theme.field;
+                            border-radius: Theme.radius-sm;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            width: 200px;
+                            height: 200px;
+                            if root.has-preview: Image { source: root.preview; image-fit: contain; width: 100%; height: 100%; }
+                            if !root.has-preview: Text { text: "No image"; color: Theme.text-muted; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                        TextEdit { text: root.selected; read-only: true; horizontal-stretch: 1; accessible-label: "Face details"; }
+                    }
+                    MutedText { text: "Dark areas are lifted so you can see detail. The game looks different."; }
+                    origins := SectionHeader { text: "MAP FACES IT CAME FROM"; inset: false; }
+                    if origins.expanded: VerticalLayout {
+                        spacing: Theme.space;
+                        MutedText { text: "One map face can become several compiled faces, and several can merge into one."; }
+                            ListFrame {
+                                height: 90px;
+                                empty: root.origin-rows.length == 0;
+                                empty-text: "Show a face first.";
+                                ListView {
+                                    for row[i] in root.origin-rows: SelectableRow { height: 28px; label: row; enabled: root.origin-selectable[i]; clicked => { root.inspect-origin(i); } Text { x: Theme.space; width: parent.width - 2 * Theme.space; text: row; color: Theme.text; vertical-alignment: center; overflow: elide; } }
+                                }
+                            }
+                        if root.origin-details != "": MutedText { text: root.origin-details; }
+                        FieldRow {
+                            label: "List starts at"; label-width: 104px; inset: false;
+                            SpinBox { width: 110px; minimum: 0; maximum: 262144; value <=> root.contributor-offset; accessible-label: "First map face to list"; edited => { root.query-changed(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                    matches := SectionHeader { text: "OTHER FACES FROM THE SAME MAP FACE"; inset: false; expanded: false; }
+                    if matches.expanded: VerticalLayout {
+                        spacing: Theme.space;
+                        FieldRow {
+                            label: "List starts at"; label-width: 104px; inset: false;
+                            SpinBox { width: 110px; minimum: 0; maximum: 65536; value <=> root.match-offset; accessible-label: "First match to list"; }
+                            Button { text: "Find faces"; enabled: root.has-source; clicked => { root.find-matches(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                            ListFrame {
+                                height: 90px;
+                                empty: root.match-rows.length == 0;
+                                empty-text: "Choose a map face above and find its faces.";
+                                ListView {
+                                    for row[i] in root.match-rows: SelectableRow { height: 28px; label: row; clicked => { root.inspect-match(i); } Text { x: Theme.space; width: parent.width - 2 * Theme.space; text: row; color: Theme.text; vertical-alignment: center; overflow: elide; } }
+                                }
+                            }
+                    }
+                    all-faces := SectionHeader { text: "ALL COMPILED FACES"; inset: false; expanded: false; }
+                    if all-faces.expanded: VerticalLayout {
+                        spacing: Theme.space;
+                        FieldRow {
+                            label: "List starts at"; label-width: 104px; inset: false;
+                            SpinBox { width: 110px; minimum: 0; maximum: 65535; value <=> root.page-offset; accessible-label: "First face to list"; edited => { root.query-changed(); } }
+                            Text { text: "Rows"; color: Theme.text-muted; vertical-alignment: center; }
+                            SpinBox { width: 90px; minimum: 1; maximum: 32; value <=> root.page-size; accessible-label: "Rows"; edited => { root.query-changed(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        TextEdit { text: root.faces; read-only: true; height: 150px; accessible-label: "Compiled faces"; }
+                    }
+                    if root.mapping-status != "": Text { text: root.mapping-status; wrap: word-wrap; color: Theme.warning; }
+                    if root.diagnostics != "": MutedText { text: root.diagnostics; }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.space;
+                Button { text: "Close"; clicked => { root.close-dialog(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Frame face"; primary: true; enabled: root.can-frame; clicked => { root.frame-face(); } }
+            }
         }
-      }
     }
 }

@@ -139,10 +139,9 @@ export component ModelWindow inherits Window {
             if root.attachment-result != "": Text { text: root.attachment-result; color: root.attachment-failed ? Theme.warning : Theme.text-muted; wrap: word-wrap; }
             HorizontalLayout {
                 spacing: Theme.space;
-                if root.has-attachments: Button { text: "Close"; clicked => { root.cancel(); } }
+                Button { text: "Close"; clicked => { root.cancel(); } }
                 Button { text: "Reload models"; clicked => { root.reload(); } }
                 Rectangle { horizontal-stretch: 1; }
-                if !root.has-attachments: Button { text: "Close"; clicked => { root.cancel(); } }
                 if root.has-attachments: Button { text: "Apply"; primary: true; enabled: root.can-apply; clicked => { root.apply-attachment(); } }
             }
         }

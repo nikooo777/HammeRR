@@ -6,7 +6,7 @@ Join adjacent or overlapping brushes into one convex solid.
 
 1. Select the source brushes.
 2. Open **Merge brushes…**.
-3. Check the brushes under **Source brushes**.
+3. Check the brushes to join.
 4. Click **Preview merge**.
 5. Inspect the outer shape and face count.
 6. Click **Apply merge**.

@@ -3,6 +3,7 @@
 mod bulk_entities_ui;
 mod bulk_rename_ui;
 
+mod asset_catalog;
 mod atlas_ui;
 mod carve_ui;
 mod checks_ui;
@@ -38,11 +39,13 @@ mod model_ui;
 mod navigation_defaults_ui;
 mod overlay_ui;
 mod particles_ui;
+mod path_picker;
 mod pivot_defaults_ui;
 mod placement_ui;
 mod pointfile_ui;
 mod polygon_ui;
 mod prefabs_ui;
+mod preferences_ui;
 mod preview_defaults_ui;
 mod primitive_ui;
 mod recent_maps_ui;

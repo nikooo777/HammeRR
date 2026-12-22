@@ -51,8 +51,10 @@ impl Session {
             .properties
             .get("targetname")
             .filter(|name| !name.is_empty());
-        let class = crate::inspector::title(entity.classname().unwrap_or("Custom entity"));
-        let label = name.map_or_else(|| format!("Unnamed {class}"), words);
+        let label = name.map_or_else(
+            || format!("Unnamed {}", entity.classname().unwrap_or("entity")),
+            str::to_owned,
+        );
         format!("{label}{}", if entity.hidden { " (hidden)" } else { "" })
     }
 

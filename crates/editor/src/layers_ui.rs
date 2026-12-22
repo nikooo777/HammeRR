@@ -148,7 +148,7 @@ fn refresh(window: &LayersWindow, session: &Session, state: &RefCell<Form>, forc
             .map(|id| crate::identity::id_string(*id).into())
             .collect::<Vec<_>>();
         window.set_members(Rc::new(VecModel::from(members)).into());
-        window.set_member_label(format!("Direct members: {}", form.members.len()).into());
+        window.set_member_label(format!("Members: {}", form.members.len()).into());
         window.set_member_previous(form.member_offset > 0);
         window.set_member_next(form.member_offset.saturating_add(MEMBERS) < form.members.len());
         window.set_ready(
@@ -162,9 +162,9 @@ fn refresh(window: &LayersWindow, session: &Session, state: &RefCell<Form>, forc
         if selected.is_null() {
             form.selected = None;
             window.set_selected("".into());
-            window.set_summary("Choose a layer, or create one from the current selection.".into());
+            window.set_summary("".into());
             window.set_members(Default::default());
-            window.set_member_label("Direct members".into());
+            window.set_member_label("Members".into());
         } else {
             window.set_summary(
                 format!("{} · layer {}", text(&selected["name"]), selected["id"]).into(),
@@ -180,7 +180,7 @@ fn refresh(window: &LayersWindow, session: &Session, state: &RefCell<Form>, forc
                 ))
                 .into(),
             );
-            window.set_member_label(format!("Direct members: {}", selected["member_total"]).into());
+            window.set_member_label(format!("Members: {}", selected["member_total"]).into());
         }
         window.set_member_previous(form.member_offset > 0);
         window.set_member_next(!selected["next_member_offset"].is_null());

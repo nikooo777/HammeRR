@@ -14,23 +14,23 @@ Save named rulers for clearances, heights and distances.
 ![A saved height guide at the courtyard doorway](images/doorway-measurement.png)
 
 The gold line is the distance. Red, green and blue segments show signed X, Y and Z components.
-Use **New measurement**, **Delete** and **Show guides** to manage rulers.
+Use **New ruler**, **Delete** and **Show guides** to manage rulers.
 
 ## Follow an entity
 
 1. Preview a ruler.
-2. Enter `entity:<id>` beside **Attach start origin** or **Attach end origin**.
-3. Click that attachment control, then **Apply**.
+2. Select the entity, or enter `entity:<id>` under **Start** or **End**.
+3. Click **Attach to origin**, then **Apply**.
 
-Use **Attach start local** or **Attach end local** to retain an offset in the entity's rigid local frame.
-**Detach start** or **Detach end** freezes a resolvable point.
-**Use start world** or **Use end world** explicitly replaces an unavailable attachment with stored coordinates.
+Use **Attach here** to keep the current offset from the entity as it moves and turns.
+**Detach** leaves the point where it is now.
+**Use stored position** replaces an attachment that no longer resolves with its last coordinates.
 
 ## Follow a brush or terrain surface
 
 1. Preview a ruler.
 2. Click **Pick start** or **Pick end**, then pick the surface point.
-3. Click **Attach start surface** or **Attach end surface**.
+3. Click **Attach to surface** under that point.
 4. Click **Apply**.
 
 The endpoint follows compatible moves, rotations and surface edits. It retains the picked point, including points between vertices.
@@ -39,12 +39,12 @@ The endpoint follows compatible moves, rotations and surface edits. It retains t
 
 1. Expand **REFERENCE PLANE**.
 2. Choose **Orientation**, or enter **Origin**, **Normal** and **Grid X axis**.
-3. Set **Grid spacing** and **Half extent**. The grid X axis must be perpendicular to the normal.
-4. Select **Enable plane**, **Show plane grid** and, if needed, **Snap plane picks**.
+3. Set **Grid spacing** and **Size**. The grid X axis must be perpendicular to the normal.
+4. Select **Use the plane**, **Show its grid** and, if needed, **Snap to its grid**.
 5. Click **Apply plane**.
-6. Preview a ruler. Use **Pick start on plane** or **Pick end on plane**.
+6. Preview a ruler. Use **Pick on plane…** under **Start** or **End**.
 
-The grid draws over geometry. Snapping uses the plane axes. **Half extent** sets the displayed area; picks can extend beyond it.
+The grid draws over geometry. Snapping uses the plane axes. **Size** sets the displayed area; picks can extend beyond it.
 **Reset plane** restores the disabled default. **Reload plane** replaces the form with current settings.
 
 ![An oblique reference grid and saved rulers beside a cottage](images/spatial-guides.png)

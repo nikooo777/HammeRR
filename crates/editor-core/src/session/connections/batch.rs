@@ -192,7 +192,7 @@ impl Session {
             })
             .sum::<usize>();
         if count > MAX_ROWS {
-            return Err("Captured source entities exceed the 256-row connection limit".into());
+            return Err("The selected entities have more than 256 connections".into());
         }
         let mut bytes = 0usize;
         let mut rows = Vec::new();
@@ -244,7 +244,7 @@ impl Session {
                 let entity = self
                     .document
                     .entity(row.source)
-                    .ok_or("A captured source entity no longer exists")?;
+                    .ok_or("One of the entities no longer exists")?;
                 let (index, raw) = entity
                     .connections
                     .iter()

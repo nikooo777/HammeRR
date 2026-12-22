@@ -45,27 +45,26 @@ pub(super) fn targets(
     work: &mut usize,
 ) -> Result<Resolution, String> {
     if target.starts_with('!') {
-        let (identity, status, reason) = if target.eq_ignore_ascii_case("!self")
-            || target.eq_ignore_ascii_case("!caller")
-        {
-            (
-                (!scenario.caller_unbound).then(|| scenario.caller.unwrap_or(owner)),
-                "caller",
-                "Scenario event caller is explicitly unbound",
-            )
-        } else if target.eq_ignore_ascii_case("!activator") {
-            (
-                scenario.activator,
-                "activator",
-                "Supply an authored scenario activator to resolve !activator",
-            )
-        } else {
-            (
-                None,
-                "runtime_dependent",
-                "Procedural target needs a live runtime identity; no player, picker or dynamic entity is inferred",
-            )
-        };
+        let (identity, status, reason) =
+            if target.eq_ignore_ascii_case("!self") || target.eq_ignore_ascii_case("!caller") {
+                (
+                    (!scenario.caller_unbound).then(|| scenario.caller.unwrap_or(owner)),
+                    "caller",
+                    "!caller is set to unknown",
+                )
+            } else if target.eq_ignore_ascii_case("!activator") {
+                (
+                    scenario.activator,
+                    "activator",
+                    "Choose who !activator stands for to follow this",
+                )
+            } else {
+                (
+                    None,
+                    "runtime_dependent",
+                    "Only the running game knows this target",
+                )
+            };
         return Ok(Resolution {
             matches: identity.into_iter().collect(),
             status: if identity.is_some() {
@@ -119,7 +118,7 @@ pub(super) fn targets(
         reason: if resolved {
             String::new()
         } else {
-            "No visible authored name or fallback class matches; runtime-created entities are not inferred".into()
+            "Nothing in the map has this name or class".into()
         },
         resolved,
     })

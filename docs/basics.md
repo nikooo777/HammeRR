@@ -145,14 +145,15 @@ The selection and its surface tint remain active. Tool guides remain visible.
 5. Select a saved view.
 6. Click **Go to view**.
 
-Saved views are stored in the map. Use **Replace with current**, **Rename** or **Delete view** to manage them.
+Saved views are stored in the map. Use **Replace with current**, **Rename** or **Delete** to manage them.
 Each map supports 64 views, with names up to 80 characters.
 
 ## Saved defaults
 
-Grid, preview and navigation defaults have separate dialogs under **Edit → Preferences**.
+**Edit → Preferences…** holds the startup settings for the workspace, preview,
+navigation, grid, transform pivot, selection and keyboard shortcuts.
 
-1. Choose **Grid defaults…**, **Preview defaults…** or **Navigation defaults…**.
+1. Choose a page on the left. The table compares the current value with the one used at startup.
 2. Click **Save current as defaults** to save the current settings.
 3. Click **Apply saved defaults** to use saved settings now.
 4. Click **Reload defaults** after an outside change or storage error.

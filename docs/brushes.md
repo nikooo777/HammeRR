@@ -24,7 +24,7 @@ Use [Polygon brushes](polygon-brushes.md) for custom outlines.
 4. Choose the material.
 5. Set the curved shape's segment count.
 6. Click **Preview shape**.
-7. Use **Focus preview** to inspect it.
+7. Use **Frame preview** to inspect it.
 8. Click **Add shape**.
 
 ![Editable arch, cylinder, cone, sphere, wedge and polygon brushes](images/primitive-gallery.png)
@@ -173,8 +173,8 @@ or save startup defaults.
 ### Save pivot defaults
 
 1. Choose **Selection center**, **World origin** or a **Custom** point under **Pivot**.
-2. Choose **Edit → Preferences → Transform pivot defaults…**.
-3. Compare **Current document** with the saved defaults.
+2. Choose **Edit → Preferences… → Transform pivot**.
+3. Compare **Now** with **At startup**.
 4. Click **Save current as defaults** to use this pivot in new document windows.
 5. Click **Apply saved defaults** to use the saved pivot in this document.
 

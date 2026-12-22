@@ -92,14 +92,18 @@ fn load(window: &MeasurementsWindow, measurement: &Measurement) {
     );
 }
 
+fn distance(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0 + 0.0
+}
+
 fn result(measurement: &Measurement) -> String {
     let delta = measurement.components();
     format!(
-        "Distance {:.6} units\nΔX {:+.6} · ΔY {:+.6} · ΔZ {:+.6}",
-        measurement.distance(),
-        delta.x,
-        delta.y,
-        delta.z
+        "{} units\nX {} · Y {} · Z {}",
+        distance(measurement.distance()),
+        distance(delta.x),
+        distance(delta.y),
+        distance(delta.z)
     )
 }
 
@@ -151,31 +155,43 @@ fn refresh(window: &MeasurementsWindow, session: &Session, form: &RefCell<Form>)
         };
         let attachment = displayed.map(|data| &data["attachments"][name]);
         let attached = attachment.is_some_and(|data| !data.is_null());
-        let status = attachment.filter(|data|!data.is_null()).map(|data| {
-            let object = data["object"].as_str().unwrap_or("entity");
-            let target = if data["kind"] == "brush_surface" {
-                format!("surface point on solid:{} / side:{}", data["solid"], data["side"])
-            } else if data["kind"] == "terrain_surface" {
-                format!("terrain surface point on solid:{} / side:{} · triangle {} · grid {}", data["solid"], data["side"], data["triangle"], data["grid_size"])
-            } else if data["kind"] == "entity_local" {
-                match serde_json::from_value::<[f64; 3]>(data["local_offset"].clone()) {
-                    Ok(offset) => {
-                        let [x, y, z] = offset.map(|value| {
-                            if value.abs() < 0.0005 { 0.0 } else { value }
-                        });
-                        format!("local point ({x:.3}, {y:.3}, {z:.3})")
+        let status = attachment
+            .filter(|data| !data.is_null())
+            .map(|data| {
+                let object = data["object"].as_str().unwrap_or("entity");
+                let target = if data["kind"] == "brush_surface" {
+                    format!(
+                        "surface point on solid:{} / side:{}",
+                        data["solid"], data["side"]
+                    )
+                } else if data["kind"] == "terrain_surface" {
+                    format!(
+                        "terrain surface point on solid:{} / side:{} · triangle {} · grid {}",
+                        data["solid"], data["side"], data["triangle"], data["grid_size"]
+                    )
+                } else if data["kind"] == "entity_local" {
+                    match serde_json::from_value::<[f64; 3]>(data["local_offset"].clone()) {
+                        Ok(offset) => {
+                            let [x, y, z] =
+                                offset.map(|value| if value.abs() < 0.0005 { 0.0 } else { value });
+                            format!("local point ({x:.3}, {y:.3}, {z:.3})")
+                        }
+                        Err(_) => "local point with invalid coordinates".into(),
                     }
-                    Err(_) => "local point with invalid coordinates".into(),
+                } else {
+                    "origin".into()
+                };
+                match data["error"].as_str() {
+                    Some(error) if !current => {
+                        format!("{object} {target} is missing: {error}. Select the ruler again.")
+                    }
+                    Some(error) => format!(
+                        "{object} {target} is missing: {error}. The last known point is shown."
+                    ),
+                    None => format!("Follows {object} {target}."),
                 }
-            } else {
-                "origin".into()
-            };
-            match data["error"].as_str() {
-                Some(error) if !current => format!("{name}: {object} {target} unavailable — {error}. Select the ruler again to review stored coordinates."),
-                Some(error) => format!("{name}: {object} {target} unavailable — {error}. Stored coordinates shown; Use {name} world explicitly replaces this reference."),
-                None => format!("{name}: follows {object} {target}. Detach freezes its current world point."),
-            }
-        }).unwrap_or_else(||format!("{name}: fixed world point. Entity attachments use an ID or the selected point entity; surface attachments use the endpoint's last surface pick."));
+            })
+            .unwrap_or_default();
         match endpoint {
             Endpoint::Start => {
                 window.set_start_attached(attached);
@@ -200,7 +216,13 @@ fn refresh(window: &MeasurementsWindow, session: &Session, form: &RefCell<Form>)
                     serde_json::from_value::<[f64; 3]>(measurement["components"].clone()),
                 ) {
                     (Some(distance), Ok([x, y, z])) => {
-                        format!("{distance:.3} units · ΔX {x:+.3} · ΔY {y:+.3} · ΔZ {z:+.3}")
+                        format!(
+                            "{} units · X {} · Y {} · Z {}",
+                            self::distance(distance),
+                            self::distance(x),
+                            self::distance(y),
+                            self::distance(z)
+                        )
                     }
                     _ => "Unavailable: measurement coordinates could not be resolved".into(),
                 }
@@ -218,17 +240,15 @@ fn refresh(window: &MeasurementsWindow, session: &Session, form: &RefCell<Form>)
         .collect::<Vec<_>>();
     window.set_measurements(Rc::new(VecModel::from(entries)).into());
     let status = if let Some(error) = state["metadata_error"].as_str() {
-        format!(
-            "Imported measurement metadata error: {error}. Metadata is preserved; edits are disabled."
-        )
+        format!("The saved rulers in this map cannot be read, so they cannot be edited: {error}")
     } else if !current {
         "Map changed. Reopen Measurements… or select a saved measurement to continue.".into()
     } else if let Some(error) = state["edit_error"].as_str() {
         error.into()
     } else if draft.is_null() {
-        "Preview checks the endpoints without changing the map or Undo history.".into()
+        "".into()
     } else if !valid {
-        "The measurement preview is stale. Preview again, or Cancel your draft.".into()
+        "The map changed. Preview again, or cancel.".into()
     } else if !reviewed {
         format!(
             "Preview by {}. Review preview loads its endpoints and takes ownership.",
@@ -1052,8 +1072,7 @@ impl Controller {
             );
             self.window.set_selected_id("".into());
             self.window.set_message(
-                "Enter exact world coordinates and Preview, then use Pick start or Pick end for visible surfaces."
-                    .into(),
+                "Enter both points, or click Preview and pick them in the viewport.".into(),
             );
         }
         self.refresh(session);

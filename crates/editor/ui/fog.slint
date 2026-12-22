@@ -1,14 +1,14 @@
-import { Theme, FieldRow, SectionHeader } from "kit.slint";
+import { FieldRow, Icon, IconButton, SectionHeader, Theme } from "kit.slint";
 import { Button, ComboBox, LineEdit, ScrollView, Slider, Switch } from "widgets.slint";
 
 export component FogWindow inherits Window {
+    preferred-width: 680px;
+    preferred-height: 640px;
+    min-width: 560px;
+    min-height: 520px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Fog preview - HammeRR";
-    preferred-width: 760px;
-    preferred-height: 760px;
-    min-width: 560px;
-    min-height: 620px;
 
     in-out property <bool> preview-enabled;
     in-out property <int> controller-index;
@@ -82,9 +82,9 @@ export component FogWindow inherits Window {
     in-out property <bool> input-dirty;
     in-out property <bool> scene-display-expanded;
     in-out property <bool> environment-expanded;
-    in-out property <bool> input-expanded: true;
+    in-out property <bool> input-expanded;
     in-out property <bool> limits-expanded;
-    in-out property <bool> player-expanded: true;
+    in-out property <bool> player-expanded;
     in-out property <int> player-index;
     in property <[string]> player-controllers;
     in-out property <bool> player-dirty;
@@ -137,7 +137,7 @@ export component FogWindow inherits Window {
         }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: Theme.space-lg;
+            spacing: Theme.space;
             Text { text: "Fog preview"; font-size: Theme.font-display; font-weight: 600; }
             if root.document-label != "": Text { text: root.document-label; color: Theme.text-faint; overflow: elide; }
             if root.current != "": Text { text: root.current; wrap: word-wrap; color: root.has-issue ? Theme.warning : Theme.text-muted; }
@@ -150,7 +150,7 @@ export component FogWindow inherits Window {
                     toggled => { root.selection-dirty = true; root.choice-changed(); }
                 }
                 Text { text: root.selection-dirty ? root.selection-status : ""; color: Theme.text-faint; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; wrap: word-wrap; }
-                Button { text: "Apply preview"; enabled: root.can-apply; primary: true; clicked => { root.apply(); } }
+                IconButton { icon: Icon.refresh; tooltip: "Refresh the choices"; clicked => { root.refresh(); } }
             }
             FieldRow {
                 inset: false; label: "Initial controller"; label-width: 128px;
@@ -173,7 +173,7 @@ export component FogWindow inherits Window {
                     enabled: root.available;
                     selected => { root.selection-dirty = true; root.choice-changed(); }
                 }
-                Text { text: root.channel-detail; color: Theme.text-faint; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+                if root.channel-detail != "": Text { text: root.channel-detail; color: Theme.text-faint; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
             }
             ScrollView {
                 content-width: self.width;
@@ -182,7 +182,7 @@ export component FogWindow inherits Window {
                 VerticalLayout {
                     alignment: start;
                     padding-right: Theme.space-lg;
-                    spacing: Theme.space-lg;
+                    spacing: Theme.space-sm;
                     VerticalLayout {
                         spacing: Theme.space;
                         SectionHeader { text: "Scene display"; inset: false; expanded <=> root.scene-display-expanded; detail: root.scene-display-dirty ? "Unapplied display" : root.scene-display-requested; }
@@ -219,7 +219,7 @@ export component FogWindow inherits Window {
                         FieldRow { inset: false; label: "Active pane"; label-width: 128px; Text { text: root.scene-display-effective; wrap: word-wrap; color: Theme.text-muted; } }
                         FieldRow { inset: false; label: "Exposure owner"; label-width: 128px; Text { text: root.scene-display-owner; wrap: word-wrap; color: Theme.text-muted; } }
                         FieldRow { inset: false; label: "Availability"; label-width: 128px; Text { text: root.scene-display-availability; wrap: word-wrap; color: root.scene-display-issue ? Theme.warning : Theme.text-muted; } }
-                        Text { text: "HDR applies to Perspective, Textured panes. Scene exposure affects the complete scene, including sky and fog. Legacy panes retain their component exposures."; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font-small; }
+                        Text { text: "HDR works in Perspective with Textured. Scene exposure also changes the sky and fog."; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font-small; }
                         }
                         if root.scene-display-issue && !root.scene-display-expanded: Text { text: root.scene-display-availability; wrap: word-wrap; color: Theme.warning; }
                         if root.scene-display-message != "": Text { text: root.scene-display-message; wrap: word-wrap; color: Theme.warning; }
@@ -255,7 +255,7 @@ export component FogWindow inherits Window {
                         Text { text: root.time-label; color: Theme.text-muted; }
                         Text { text: (root.time-dirty || root.scrub-dirty ? "Unsubmitted time · " : "") + root.time-limits; color: Theme.text-faint; horizontal-alignment: right; horizontal-stretch: 1; }
                     }
-                    Text { text: "Reset clears preview events and restores initial values under the selected rule. Seek preserves the event sequence."; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font-small; }
+                    Text { text: "Reset removes the recorded events and restores the starting values."; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font-small; }
                     SectionHeader { text: "Environment"; inset: false; expanded <=> root.environment-expanded; }
                     if root.environment-expanded: VerticalLayout {
                         spacing: Theme.space;
@@ -289,7 +289,7 @@ export component FogWindow inherits Window {
                             }
                         }
                         if root.water-radial-detail != "": Text { text: root.water-radial-detail; color: Theme.text-faint; wrap: word-wrap; }
-                        Text { text: "Applying a different initial or water radial rule resets all preview events and time and pauses playback."; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font-small; }
+                        Text { text: "Changing this resets the preview time and events."; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font-small; }
                         if root.environment-automatic || root.environment-busy: HorizontalLayout {
                             spacing: Theme.space;
                             Button { text: root.environment-busy ? "Preparing environment…" : "Prepare environment"; enabled: root.can-prepare-environment; clicked => { root.prepare-environment(); } }
@@ -313,7 +313,7 @@ export component FogWindow inherits Window {
                                 Text { text: root.pass-dirty ? "Unsubmitted setup" : ""; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; }
                             }
                             if root.pass-status != "": Text { text: root.pass-status; color: Theme.text-muted; wrap: word-wrap; }
-                            Text { text: "Record a setup at the current preview time. Disabled fog preserves the last write. Sky fog requires a selected sky camera. Seek and rendering do not record setups."; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font-small; }
+                            Text { text: "Records this fog setup at the current preview time. Sky fog needs a sky camera."; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font-small; }
                         }
                     }
                     SectionHeader { text: "Player controller"; detail: root.player-dirty ? "Unsubmitted target" : ""; inset: false; expanded <=> root.player-expanded; }
@@ -335,7 +335,7 @@ export component FogWindow inherits Window {
                         }
                         if root.player-state != "": Text { text: root.player-state; color: Theme.text-muted; wrap: word-wrap; }
                         if root.player-detail != "": Text { text: root.player-detail; color: root.player-issue ? Theme.warning : Theme.text-faint; wrap: word-wrap; }
-                        Text { text: "Inputs and player switches share one ordered history. A switch copies the target's current delivered fog and interrupts from the last player write. Initial controller selection remains a manual snap."; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font-small; }
+                        Text { text: "Inputs and controller switches play back in the order you record them."; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font-small; }
                     }
                     SectionHeader { text: "Controller input"; detail: (root.input-dirty ? "Unsubmitted input · " : "") + root.input-target; inset: false; expanded <=> root.input-expanded; }
                     if root.input-expanded: VerticalLayout {
@@ -374,7 +374,7 @@ export component FogWindow inherits Window {
                             Rectangle { horizontal-stretch: 1; }
                         }
                         if root.input-state != "": Text { text: root.input-state; color: Theme.text-muted; wrap: word-wrap; }
-                        Text { text: "Inputs change the chosen controller in preview without changing the initial or player controller selection."; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font-small; }
+                        Text { text: "Inputs change this controller in the preview only."; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font-small; }
                     }
                     SectionHeader { text: "Trigger touches"; detail: root.trigger-dirty ? "Unsubmitted source" : ""; inset: false; expanded <=> root.trigger-expanded; }
                     if root.trigger-expanded: VerticalLayout {
@@ -396,7 +396,7 @@ export component FogWindow inherits Window {
                             Text { text: root.trigger-membership; color: Theme.text-muted; vertical-alignment: center; horizontal-stretch: 1; }
                         }
                         if root.trigger-status != "": Text { text: root.trigger-status; color: Theme.text-muted; wrap: word-wrap; }
-                        Text { text: "Enter and Leave record explicit touches at the current preview time. One virtual alive player starts outside every source. Camera movement does not detect touches."; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font-small; }
+                        Text { text: "Enter and Leave record a player touching the trigger at the current preview time. Moving the camera does not count."; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font-small; }
                     }
                     SectionHeader { text: "Current settings"; inset: false; collapsible: false; }
                     if root.detail != "": Text { text: root.detail; color: Theme.text-muted; wrap: word-wrap; }
@@ -404,15 +404,14 @@ export component FogWindow inherits Window {
                     if root.scope != "" && root.limits-expanded: Text { text: root.scope; color: Theme.text-faint; wrap: word-wrap; }
                 }
             }
-            Text { text: "Edit source fog fields in Inspector."; color: Theme.text-faint; font-size: Theme.font-small; }
             if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
             HorizontalLayout {
                 spacing: Theme.space;
-                Button { text: "Refresh choices"; clicked => { root.refresh(); } }
+                Button { text: "Close"; clicked => { root.cancel(); } }
                 Button { text: "Clear preview"; enabled: root.available; clicked => { root.clear-preview(); } }
                 if root.environment-busy: Button { text: "Cancel work"; clicked => { root.cancel-work(); } }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: "Close"; clicked => { root.cancel(); } }
+                Text { text: "Edit the fog itself in the Inspector."; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                Button { text: "Apply preview"; enabled: root.can-apply; primary: true; clicked => { root.apply(); } }
             }
         }
     }

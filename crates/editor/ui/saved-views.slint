@@ -1,17 +1,17 @@
 import { Theme } from "theme.slint";
-import { SelectableRow } from "kit.slint";
-import { Button, LineEdit, ScrollView } from "widgets.slint";
+import { FieldRow, ListFrame, MutedText, SelectableRow } from "kit.slint";
+import { Button, LineEdit, ListView } from "widgets.slint";
 
 export struct SavedViewRow { id: string, name: string, projection: string }
 
 export component SavedViewsWindow inherits Window {
+    preferred-width: 480px;
+    preferred-height: 440px;
+    min-width: 400px;
+    min-height: 360px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Saved views - HammeRR";
-    preferred-width: 660px;
-    preferred-height: 590px;
-    min-width: 520px;
-    min-height: 420px;
     in property <[SavedViewRow]> views;
     in property <string> selected-id;
     in property <string> current;
@@ -34,56 +34,50 @@ export component SavedViewsWindow inherits Window {
     }
     VerticalLayout {
         padding: Theme.space-xl;
-        spacing: 14px;
+        spacing: Theme.space-lg;
         Text { text: "Saved views"; font-size: Theme.font-display; font-weight: 600; }
-        Text { text: "Return to named camera positions. Views are stored in this map."; wrap: word-wrap; color: Theme.text-muted; }
-        ScrollView {
+        MutedText { text: "Return to named camera positions. Views are saved with the map."; }
+        ListFrame {
             vertical-stretch: 1;
-            content-width: self.visible-width;
-            VerticalLayout {
-                spacing: Theme.space-xs;
-                alignment: start;
-                padding-right: Theme.space-lg;
-                if root.views.length == 0: Text { text: "No saved views yet. Name the current view below."; color: Theme.text-muted; wrap: word-wrap; }
+            min-height: 140px;
+            empty: root.views.length == 0;
+            empty-text: "No saved views yet. Name the current view below.";
+            ListView {
                 for view in root.views: SelectableRow {
-                    height: 40px;
+                    height: 34px;
                     label: view.name;
                     selected: view.id == root.selected-id;
                     clicked => { root.choose(view.id); }
+                    double-clicked => { root.choose(view.id); root.restore-view(); }
                     HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
+                        padding-left: Theme.space;
+                        padding-right: Theme.space;
                         spacing: Theme.space;
                         Text { text: view.name; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                        Text { text: view.projection; vertical-alignment: center; color: Theme.text-muted; }
+                        Text { text: view.projection; vertical-alignment: center; color: Theme.text-faint; }
                     }
                 }
             }
         }
-        HorizontalLayout {
-            spacing: 8px;
-            Button { text: "Go to view"; enabled: root.selected-id != "" && root.editable; clicked => { root.restore-view(); } }
-            Button { text: "Delete view"; enabled: root.selected-id != "" && root.editable; clicked => { root.delete-view(); } }
+        FieldRow {
+            label: "Name"; label-width: 48px; inset: false;
+            LineEdit { text <=> root.view-name; placeholder-text: "Courtyard entrance"; accessible-label: "View name"; horizontal-stretch: 1; }
+            Button { text: "Save current view"; enabled: root.editable && root.view-name != ""; clicked => { root.save-new(); } }
+        }
+        if root.selected-id != "": HorizontalLayout {
+            spacing: Theme.space;
+            Button { text: "Rename"; enabled: root.editable && root.view-name != ""; clicked => { root.rename-view(); } }
+            Button { text: "Replace with current view"; enabled: root.editable && root.view-name != ""; clicked => { root.replace-view(); } }
+            Button { text: "Delete"; enabled: root.editable; clicked => { root.delete-view(); } }
             Rectangle { horizontal-stretch: 1; }
         }
-        if root.current != "": Text { text: root.current; color: Theme.text-muted; wrap: word-wrap; }
-        HorizontalLayout {
-            spacing: 10px;
-            Text { text: "View name"; vertical-alignment: center; color: Theme.text-muted; }
-            LineEdit { text <=> root.view-name; placeholder-text: "Courtyard entrance"; horizontal-stretch: 1; }
-        }
-        HorizontalLayout {
-            spacing: 8px;
-            Button { text: "Save current as new"; enabled: root.editable && root.view-name != ""; clicked => { root.save-new(); } }
-            Button { text: "Replace with current"; enabled: root.editable && root.selected-id != "" && root.view-name != ""; clicked => { root.replace-view(); } }
-            Button { text: "Rename"; enabled: root.editable && root.selected-id != "" && root.view-name != ""; clicked => { root.rename-view(); } }
-            Rectangle { horizontal-stretch: 1; }
-        }
+        if root.current != "": MutedText { text: root.current; }
         if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
         HorizontalLayout {
-            spacing: Theme.space-lg;
-            Text { text: "Map undo restores changed views. Save the VMF to keep them."; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; color: Theme.text-faint; font-size: Theme.font; }
+            spacing: Theme.space;
             Button { text: "Close"; clicked => { root.close-dialog(); } }
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: "Go to view"; primary: true; enabled: root.selected-id != "" && root.editable; clicked => { root.restore-view(); } }
         }
     }
 }

@@ -135,6 +135,20 @@ impl Session {
         inputs.into_values().collect()
     }
 
+    pub(super) fn missing_target_message(&self, target: &str) -> String {
+        let names = self
+            .document
+            .vmf()
+            .entities
+            .iter()
+            .filter(|entity| !entity.hidden)
+            .filter_map(|entity| entity.properties.get("targetname"));
+        match super::similar_names::closest(target, names) {
+            Some(name) => format!("Nothing is named {target}. Did you mean {name}?"),
+            None => format!("Nothing is named {target}, unless the game creates it later"),
+        }
+    }
+
     pub fn connection_targets(&self, query: &str) -> Vec<(String, String)> {
         let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for entity in &self.document.vmf().entities {
@@ -203,28 +217,26 @@ impl Session {
                 .any(|output| output.name.eq_ignore_ascii_case(&spec.output))
         {
             warnings.push(format!(
-                "{} is not declared in the source FGD; custom outputs are allowed",
-                spec.output
+                "{} is not a known output of {}; check the spelling unless the game adds it",
+                spec.output,
+                self.document
+                    .entity(source)
+                    .and_then(|entity| entity.classname())
+                    .unwrap_or("this entity")
             ));
         }
         if spec.target.starts_with('!') && spec.target != "!self" {
             if include_context {
                 warnings.push(
-                    "Target is resolved in game; its inputs cannot be checked against map entities"
+                    "The game finds this target while playing, so its inputs cannot be checked here"
                         .into(),
                 );
             }
         } else if targets.is_empty() {
-            warnings.push(format!(
-                "No visible map entity matches {}; it may be created in game",
-                spec.target
-            ));
+            warnings.push(self.missing_target_message(&spec.target));
         }
         if include_context && targets.len() > 1 {
-            warnings.push(format!(
-                "This output addresses {} map entities",
-                targets.len()
-            ));
+            warnings.push(format!("This reaches {} entities", targets.len()));
         }
         for &id in targets {
             if !check_definitions {
@@ -243,8 +255,12 @@ impl Session {
             });
             let Some(input) = input else {
                 warnings.push(format!(
-                    "{} is not declared for entity:{id}; custom inputs are allowed",
-                    spec.input
+                    "{} is not a known input of {}; check the spelling unless the game adds it",
+                    spec.input,
+                    self.document
+                        .entity(id)
+                        .and_then(|entity| entity.classname())
+                        .unwrap_or("the target")
                 ));
                 continue;
             };
@@ -273,7 +289,7 @@ impl Session {
                 .entity(source)
                 .is_some_and(|entity| entity.hidden)
         {
-            warnings.push("Source entity is hidden and will not be compiled".into());
+            warnings.push("This entity is hidden, so it is not in the compiled map".into());
         }
         warnings
     }

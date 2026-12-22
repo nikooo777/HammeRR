@@ -6,16 +6,15 @@ Inspect face-lighting samples from the last successful build.
 
 1. Compile with **Direct LDR** or **Direct LDR + HDR**.
 2. Open **Build details… → Baked lightmaps…**.
-3. Choose **Channel** and **Compiled face**.
-4. Click **Inspect face**.
-5. Choose **Style index** and **Map index**.
-6. Inspect sample values and source contributors.
+3. Choose **LDR** or **HDR**, and enter a **Compiled face**.
+4. Click **Show face**.
+5. Choose **Light style** and **Direction map**.
+6. Read the sample values and the map faces the light data came from.
 7. Click **Frame face** to fit the compiled world/detail, terrain or initial-pose brush-model face in the viewport.
 
-Use **Inspect selected authored face** to find compiled matches for the selected source face.
-Use page controls for long match and contributor lists.
-Set **Rows per page** from 1 to 32 for face, match and contributor pages.
-If contributor routes exceed the copy budget, lower it and click **Inspect face** again.
+Use **From the selected face** to find compiled matches for the face selected in the map.
+Use **Previous** and **Next** for long lists. Set **Rows** from 1 to 32.
+If a list is too long to copy, lower **Rows** and click **Show face** again.
 Click an external contributor to find matches for its exact captured occurrence.
 Its details show each containing helper ID and relative source file, from root
 to leaf. Repeated uses of the same leaf face have distinct routes.

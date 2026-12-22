@@ -325,10 +325,7 @@ impl Session {
             let (code, message) = if targets.is_empty() {
                 (
                     "missing_reference",
-                    format!(
-                        "No visible map entity matches {:?}. It may be created at runtime.",
-                        reference.target
-                    ),
+                    self.missing_target_message(&reference.target),
                 )
             } else if map_core::references::is_bomb_mount(vmf.entities[index].classname(), &key) {
                 (

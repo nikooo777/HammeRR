@@ -1,4 +1,4 @@
-import { FieldRow, SectionHeader, SelectableRow } from "kit.slint";
+import { FieldRow, ListFrame, SectionHeader, SelectableRow } from "kit.slint";
 import { Theme } from "theme.slint";
 import { Button, ComboBox, LineEdit, ScrollView, Slider } from "widgets.slint";
 
@@ -76,12 +76,10 @@ export component ModelAnimationWindow inherits Window {
             padding: Theme.space-xl;
             spacing: Theme.space;
             Text { text: "Model animation"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
-            if !root.active: VerticalLayout {
-                spacing: Theme.space;
+            if !root.active: ListFrame {
                 vertical-stretch: 1;
-                alignment: center;
-                Text { text: "Select one unparented dynamic prop"; color: Theme.text; font-weight: 600; }
-                Text { text: "Use a prop_dynamic or prop_dynamic_override. Turn on Authored models and set Particle preview to Off."; color: Theme.text-muted; wrap: word-wrap; }
+                empty: true;
+                empty-text: "Select one prop_dynamic without a parent. In Overlays, turn on Authored models and set Particles to Off.";
             }
             if root.active: VerticalLayout {
                 spacing: Theme.space;

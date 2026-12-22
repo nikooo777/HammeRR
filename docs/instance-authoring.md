@@ -13,7 +13,7 @@ Place or edit a reference to a saved child VMF.
 7. Click **Create**.
 
 For an existing helper, use **Edit instance reference…**, then **Apply**.
-Use **Instance contents… → Refresh instance contents** to resolve and inspect the child.
+Use **Instance contents… → Load contents** to resolve and inspect the child.
 The file check confirms presence only; it does not validate child contents.
 
 ## Forward light values through nested references
@@ -21,7 +21,7 @@ The file check confirms presence only; it does not validate child contents.
 1. In the leaf map, use **Advanced properties** to set a supported light field, such as `_light`, to `$Lamp`. Save the leaf.
 2. Open the map containing that leaf's `func_instance`. Set **Property key** to an unused `replace01`–`replace10` slot and **Value** to `$Lamp $RoomLight`, then press Enter and save.
 3. In the next containing map, select its reference and set an unused replacement slot to `$RoomLight 255 220 180 400`.
-4. Save the root map, then use **Instance contents… → Refresh instance contents** or compile.
+4. Save the root map, then use **Instance contents… → Load contents** or compile.
 
 The nested replacement reads `$RoomLight` only from its immediately containing reference. Names are case-insensitive.
 For more levels, declare an explicit forwarding slot at every step. `$Lamp $Lamp` passes the same name from the parent; it does not refer to itself or another slot in the same helper.
@@ -40,7 +40,7 @@ The ordinary property controls and **Edit instance reference…** retain forward
 
 1. Open the child VMF and use **Entity…** to place an unnamed `env_fog_controller`.
 2. Author its literal color, start/end distances, density and enable state. Keep `fogblend`, `use_angles`, `foglerptime` and `spawnflags` at `0`.
-3. Save the child, return to the parent, then use **Instance contents… → Refresh instance contents** or compile.
+3. Save the child, return to the parent, then use **Instance contents… → Load contents** or compile.
 
 The supported static LDR subset and field limits are described in [Fog preview](fog.md#fog-controllers-in-a-child-map).
 Controller origins follow the reference transforms and ordinary compile-region inclusion.
@@ -52,7 +52,7 @@ Multiple controllers remain ordered entities. Use **Instance contents** to see c
 2. Enable **Advanced properties**. Set **Property key** to `_fifty_percent_distance` and **Value** to `$Half`, then press Enter.
 3. Repeat for `_zero_percent_distance` with **Value** `$End`. Save the child.
 4. In the parent, select the containing `func_instance`. Set unused `replace01`–`replace10` fields to values such as `$Half 64` and `$End 160`.
-5. Save the parent, then use **Refresh instance contents** or compile.
+5. Save the parent, then use **Load contents** or compile.
 
 Each reference can supply different distances. Each value must be one finite, nonnegative number.
 For a positive 50% distance, the near-zero distance must be greater; near-zero `0` selects an automatic distance.
@@ -126,7 +126,7 @@ Only immediate child `light_spot` pitch supports this binding. Sun pitch and ang
 1. Open the child VMF and select its `light_environment`.
 2. Enable **Advanced properties**. Set **Property key** to `SunSpreadAngle` and **Value** to `$Spread`, then press Enter. Save the child.
 3. In the parent, select the containing `func_instance`. Set an unused `replace01`–`replace10` field to `$Spread 5`.
-4. Save the parent, then use **Refresh instance contents** or compile.
+4. Save the parent, then use **Load contents** or compile.
 
 Each reference can supply a finite spread from 0 to 90 degrees. An absent or empty `SunSpreadAngle` property keeps the ordinary default of 0.
 Lit builds retain one global sun across the parent and its children.

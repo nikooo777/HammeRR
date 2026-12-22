@@ -47,7 +47,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Add reference image through View → Reference images… → Add image. Pass name, physical PNG path and latest get_reference_images snapshot. Completely decodes bounded static PNG pixels and captures SHA256 before one undoable metadata edit. Starts centered at world origin in XY, longest edge256 units with image aspect, opacity0.5, no flips, shown in Top/Front/Side/Perspective. Actual image plane is two-sided, unlit and depth-tested; not a pickable map entity. Failed admission preserves source/history. Apply/cancel other drafts and gestures first. Save the map to persist; absolute source path remains external."
+        description = "Add reference image through View → Previews → Reference images… → Add image. Pass name, physical PNG path and latest get_reference_images snapshot. Completely decodes bounded static PNG pixels and captures SHA256 before one undoable metadata edit. Starts centered at world origin in XY, longest edge256 units with image aspect, opacity0.5, no flips, shown in Top/Front/Side/Perspective. Actual image plane is two-sided, unlit and depth-tested; not a pickable map entity. Failed admission preserves source/history. Apply/cancel other drafts and gestures first. Save the map to persist; absolute source path remains external."
     )]
     pub(in crate::mcp) fn add_reference_image(
         &self,

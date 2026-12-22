@@ -287,7 +287,7 @@ fn token(state: &State) -> Result<String, String> {
         .as_ref()
         .and_then(|report| report.build["token"].as_str())
         .map(str::to_owned)
-        .ok_or_else(|| "Refresh inspection before choosing a compiled target".into())
+        .ok_or_else(|| "Refresh before choosing a compiled target".into())
 }
 
 fn from_controls(window: &CompiledVisibilityWindow) -> Result<Target, String> {
@@ -390,7 +390,7 @@ fn perform(
             let report = stored
                 .report
                 .as_ref()
-                .ok_or("Refresh inspection before changing pages")?;
+                .ok_or("Refresh before changing pages")?;
             query.build_token = Some(token(&stored)?);
             if matches!(action, Action::Rows(_)) {
                 query.offset = if direction < 0 {
@@ -417,7 +417,7 @@ fn perform(
             let report = stored
                 .report
                 .as_ref()
-                .ok_or("Refresh inspection before choosing a row")?;
+                .ok_or("Refresh before choosing a row")?;
             let target = if matches!(action, Action::Select(_)) {
                 report.page.rows.get(index as usize).map(Row::target)
             } else {

@@ -146,9 +146,6 @@ fn with_window<R>(
 impl Controller {
     pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
         let window = PolygonWindow::new()?;
-        window
-            .window()
-            .set_size(slint::LogicalSize::new(900.0, 740.0));
         let points = Rc::new(RefCell::new(Vec::<DVec2>::new()));
         let token = Rc::new(Cell::new(None));
         let generation = Rc::new(Cell::new(0));

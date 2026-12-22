@@ -76,7 +76,7 @@ Enable **Pack liquid assets** for the supported static subset described below. O
 2. Click **Source…**.
 3. Read **Water dependencies** and its state.
 4. Inspect compiler materials, runtime materials, files and unsupported settings.
-5. Use **Refresh source** after changes.
+5. Use **Refresh** after changes.
 
 **Supported static inventory** describes supported dependencies. Other states explain incomplete or unsupported inventories.
 Inspection does not pack assets.
@@ -131,7 +131,7 @@ Use **Remove override** to restore the absent setting.
 1. Draw an axis-aligned box in dry open space, separated from other geometry.
 2. Apply `tools/toolsnodraw` to every face.
 3. Use **Tie to entity…**. Enter `func_water_analog` or the legacy class `func_water`.
-4. Click **Tie selected brushes to entity**.
+4. Click **Tie brushes**.
 5. Compile with **CS:S engine physics**.
 
 Use at most two boxes in the build, including [instances](instances.md#include-an-invisible-water-box).

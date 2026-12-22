@@ -8,16 +8,16 @@ Create regular arrays or scatter copies across selected brush and terrain surfac
 
 1. Select 1–16 objects.
 2. Open **Repeat array…**.
-3. Set **Additional copies**.
-4. Choose **World** or **Source local** under **Step space**.
-5. Set **Move step · units** and **Rotate step · °**.
-6. Set **Scale factor per copy**.
-7. Choose **Selection center**, **Current transform pivot** or **Custom world point** under **Pivot source**. Enter coordinates for **Custom world point**.
+3. Set **Copies**.
+4. Under **Direction**, choose **World** or **Object**.
+5. Set **Move by** and **Rotate by (°)** for each step.
+6. Set **Scale by** for each step.
+7. Under **Pivot**, choose **Selection center**, **Current transform pivot** or **Custom world point**. Enter coordinates for **Custom world point**.
 8. Choose **Keep textures attached** as required.
-9. Review **Naming and references** as described below.
+9. Review **Names and links** as described below.
 10. Click **Preview array**.
 11. Inspect the geometry and generated names.
-12. Click **Apply placement**.
+12. Click **Create array**.
 
 ![Twelve columns made with a rotation array](images/radial-array.png)
 
@@ -39,21 +39,21 @@ model reloads or unavailable sources report an error before a new preview.
 
 1. Select the objects for the new array.
 2. Open **Repeat array…** and click **Use last array settings**.
-3. Review the loaded steps and **Pivot source**.
-4. Click **Preview array**, inspect the result, then click **Apply placement**.
+3. Review the loaded steps and **Pivot**.
+4. Click **Preview array**, inspect the result, then click **Create array**.
 
 The selection center, current transform pivot and source-local axes resolve
 again for the new selection. A custom world point stays fixed. Only a successful
-**Apply placement** of an array updates the remembered settings; previewing,
+**Create array** updates the remembered settings; previewing,
 cancelling or applying scatter does not. The settings include naming and link
 policies, with no old object IDs or captured source frame.
 
 ## Set names and links
 
-1. Expand **Naming and references** and choose **Name format**.
+1. Expand **Names and links** and choose **Name format**.
 2. Set **Name prefix**, **Name suffix** and **Start index**.
 3. Choose **Internal links** and **External links**.
-4. Preview and inspect the generated names and links before **Apply placement**.
+4. Preview and inspect the generated names and links before **Create array**.
 
 | Control | Result |
 | --- | --- |
@@ -62,7 +62,7 @@ policies, with no old object IDs or captured source frame.
 | **Follow each copy** | Exact internal links target entities in the same copy. |
 | **Keep original targets** | Internal links retain their targets in the original assembly. |
 | **Keep external links** | Declared named links outside the assembly retain their targets. |
-| **Reject external links** | Refuse a source assembly with those outside links. |
+| **Refuse external links** | Refuse a source assembly with those outside links. |
 
 The default names use the original name, `_copy` and an index starting at 1.
 Name collisions receive a checked suffix. Ambiguous links and names that would
@@ -72,16 +72,16 @@ behavior.
 ## Scatter over surfaces
 
 1. Select the whole objects to copy.
-2. Open **Brush → Surface scatter…** and click **Use selected objects**.
+2. Open **Edit → Arrange → Surface scatter…** and click **Use selected objects**.
 3. Choose **Select → Faces** and select the target brush or terrain faces.
 4. Return to **Surface scatter** and click **Use selected faces**. Check the captured IDs.
-5. Set **Additional copies** and **Seed**.
+5. Set **Copies** and **Seed**.
 6. Choose **Align to surface** as required.
-7. Set **Heading range · °**, **Uniform scale range** and **Normal offset · units**.
-8. Keep **Automatic placement anchor**, or clear it and choose **Pivot source**. Enter coordinates for **Custom world point**.
-9. Review **Keep textures attached** and **Naming and references**.
+7. Set the **Heading (°)** and **Scale** ranges and the **Distance from surface**.
+8. Keep **Choose the anchor automatically**, or clear it and choose a **Pivot**. Enter coordinates for **Custom world point**.
+9. Review **Keep textures attached** and **Names and links**.
 10. Click **Preview scatter** and inspect the placements.
-11. Click **Apply placement** or **Cancel**.
+11. Click **Create copies** or **Cancel**.
 
 ![Scaled crates follow sculpted hills](images/surface-scatter.png)
 
@@ -91,11 +91,11 @@ receive proportionally more samples. Terrain uses its prepared triangles.
 
 **Align to surface** maps source-local +Z to the sampled normal. The first source
 in stable object-ID order supplies the captured axis. Heading rotates around
-the normal when aligned, or world Z otherwise. **Normal offset · units** moves
-the source pivot along the sampled normal. **Automatic placement anchor** uses
+the normal when aligned, or world Z otherwise. **Distance from surface** moves
+the source pivot along the sampled normal. **Choose the anchor automatically** uses
 a single point source's origin, or the bounds center for other assemblies.
 
-Each copy receives one uniform factor from **Uniform scale range**. Copies can
+Each copy receives one uniform factor from the **Scale** range. Copies can
 overlap or enter geometry. Scatter does not settle objects with physics or keep
 them attached to their target surfaces. One Undo removes the whole placement.
 

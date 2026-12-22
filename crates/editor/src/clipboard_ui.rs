@@ -77,7 +77,7 @@ fn options(window: &PasteWindow) -> Result<Options, String> {
             ],
             "Source pivot",
         )?),
-        _ => return Err("Choose Bounds center or Custom for the source pivot".into()),
+        _ => return Err("Choose Center or Custom to rotate around".into()),
     };
     Ok(Options {
         offset,
@@ -210,9 +210,6 @@ impl Controller {
     pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
         let target = access.downgrade();
         let window = PasteWindow::new()?;
-        window
-            .window()
-            .set_size(slint::LogicalSize::new(760.0, 690.0));
         let stamp = Rc::new(RefCell::new(String::new()));
         let token = Rc::new(Cell::new(None));
         let prepared = Rc::new(Cell::new(None));
@@ -461,7 +458,7 @@ impl Controller {
         self.window.set_ready(false);
         present(&self.window, session, &report);
         self.window.set_message(error.map_or_else(
-            || "Choose placement and link handling, then Preview paste.".into(),
+            || "Choose placement and link handling, then Preview.".into(),
             |error| format!("{error}. The retained session payload is shown.").into(),
         ));
         if active {

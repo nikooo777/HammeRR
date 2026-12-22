@@ -38,6 +38,7 @@ pub mod compiled_visibility;
 pub mod compiled_world_lights;
 mod document_close;
 mod inspection_framing;
+mod similar_names;
 
 mod save_all;
 mod workspace_snapshot;

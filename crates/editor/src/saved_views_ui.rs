@@ -210,8 +210,7 @@ impl Controller {
 
     pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
         *self.form.borrow_mut() = Form::default();
-        self.window
-            .set_message("Choose a saved view, or name and save your current camera.".into());
+        self.window.set_message("".into());
         self.refresh(session);
         self.window.show()
     }

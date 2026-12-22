@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, Slider } from "widgets.slint";
-import { FieldRow, SelectableRow } from "kit.slint";
+import { FieldRow, Icon, IconButton, ListFrame, MutedText, Pager, SectionHeader, Segmented, SelectableRow, VectorRow } from "kit.slint";
 
 export struct ComponentRow {
     key: string,
@@ -16,27 +16,14 @@ export struct ComponentCreaseRow {
     choice: int,
 }
 
-component VectorInputRow inherits FieldRow {
-    in-out property <string> x-value;
-    in-out property <string> y-value;
-    in-out property <string> z-value;
-    in property <bool> input-enabled: true;
-    in property <string> accessible-prefix: "Top texture";
-    in property <string> input-placeholder: "Mixed";
-    callback edited();
-    inset: false;
-    label-width: 44px;
-    LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> root.x-value; placeholder-text: root.input-placeholder; input-type: decimal; accessible-label: root.accessible-prefix + " " + root.label + " X"; enabled: root.input-enabled; edited => { root.edited(); } }
-    LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> root.y-value; placeholder-text: root.input-placeholder; input-type: decimal; accessible-label: root.accessible-prefix + " " + root.label + " Y"; enabled: root.input-enabled; edited => { root.edited(); } }
-    LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> root.z-value; placeholder-text: root.input-placeholder; input-type: decimal; accessible-label: root.accessible-prefix + " " + root.label + " Z"; enabled: root.input-enabled; edited => { root.edited(); } }
-}
-
 export component ComponentsWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
-    title: "Brush components - HammeRR";
-    preferred-width: 880px;
-    preferred-height: 720px;
+    title: "Reshape brush - HammeRR";
+    preferred-width: 820px;
+    preferred-height: 600px;
+    min-width: 740px;
+    min-height: 480px;
     in property <[ComponentRow]> rows;
     in property <[ComponentCreaseRow]> crease-rows;
     in property <[ComponentRow]> partition-rows;
@@ -190,151 +177,122 @@ export component ComponentsWindow inherits Window {
         width: parent.width; height: parent.height;
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
-            padding: Theme.space-xl; spacing: 14px;
-            Text { text: "Reshape a brush"; font-size: Theme.font-display; font-weight: 600; }
-            Text { text: "Move or reshape components, cut faces, raise a ridge, or extrude flat pieces."; color: Theme.text-muted; }
+            padding: Theme.space-xl; spacing: Theme.space-lg;
+            Text { text: "Reshape brush"; font-size: Theme.font-display; font-weight: 600; }
+            FieldRow {
+                label: "Tool"; label-width: 52px; inset: false;
+                ComboBox { horizontal-stretch: 1; model: ["Move", "Merge corners", "Split and raise", "Scale", "Rotate", "Roof ridge", "Cut a face"]; current-index <=> root.operation; accessible-label: "Tool"; selected => { root.refresh(); root.edited(); } }
+            }
             HorizontalLayout {
-                spacing: 20px;
+                spacing: Theme.space-xl;
                 VerticalLayout {
-                    horizontal-stretch: 1; spacing: 10px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text {text: "Brush scope"; font-weight:600; horizontal-stretch:1; vertical-alignment:center;}
-                        ComboBox {min-width:0px; preferred-width:180px; model:["Inspect this brush", "Add to scope", "Remove from scope"]; current-index <=> root.source-mode; enabled:!root.topology-preview;}
+                    horizontal-stretch: 1; spacing: Theme.space;
+                    FieldRow {
+                        label: "Brush"; label-width: 52px; inset: false;
+                        ComboBox { min-width: 0px; preferred-width: 200px; horizontal-stretch: 1; model: root.source-labels; current-index <=> root.source-index; enabled: root.source-total > 0 && !root.topology-preview; accessible-label: "Brush"; selected => { root.choose-source(); } }
+                        ComboBox { width: 124px; model: ["Work on it", "Add it", "Leave it out"]; current-index <=> root.source-mode; enabled: !root.topology-preview; accessible-label: "What choosing a brush does"; }
+                        Button { text: "All selected"; enabled: root.source-all && !root.topology-preview; clicked => { root.all-sources(); } }
                     }
+                    if root.source-total > 100: Pager { previous: root.source-offset > 0; next: root.source-next; label: root.source-summary; turn(step) => { root.page-sources(step); } }
                     HorizontalLayout {
-                        spacing: 8px;
-                        ComboBox {min-width:0px; preferred-width:320px; horizontal-stretch:1; model:root.source-labels; current-index <=> root.source-index; enabled: root.source-total > 0 && !root.topology-preview; selected => {root.choose-source();} }
-                        Button {text:"All selected"; enabled:root.source-all && !root.topology-preview; clicked => {root.all-sources();} }
-                    }
-                    if root.source-total > 100: HorizontalLayout {
-                        spacing: 8px;
-                        Button {text:"Previous brushes"; enabled:root.source-offset > 0; clicked => {root.page-sources(-1);} }
-                        Text {text:root.source-summary; horizontal-stretch:1; vertical-alignment:center;}
-                        Button {text:"Next brushes"; enabled:root.source-next; clicked => {root.page-sources(1);} }
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        ComboBox { width: 140px; model: ["Edges", "Vertices", "Faces"]; enabled: !root.topology-preview; current-index <=> root.kind; selected => { root.change-kind(); } }
-                        Button { text: "Refresh"; clicked => { root.refresh(); } }
-                        Button { text: root.picking ? "Stop viewport picking" : "Pick in viewport"; enabled: (root.rows.length > 0 && !root.topology-preview) || root.picking; clicked => { root.toggle-picking(); } }
+                        spacing: Theme.space;
+                        Segmented { label: "Component type"; options: ["Edges", "Corners", "Faces"]; current: root.kind; enabled: !root.topology-preview; activated(index) => { root.kind = index; root.change-kind(); } }
                         Rectangle { horizontal-stretch: 1; }
+                        Button { text: root.picking ? "Stop picking" : "Pick in the viewport"; enabled: (root.rows.length > 0 && !root.topology-preview) || root.picking; clicked => { root.toggle-picking(); } }
+                        IconButton { icon: Icon.refresh; tooltip: "Read the brush again"; clicked => { root.refresh(); } }
                     }
                     if root.picking: Text { text: root.picking-summary; wrap: word-wrap; color: Theme.info; }
-                    if root.summary != "": Text { text: root.summary; wrap: word-wrap; color: Theme.text-muted; }
-                    ListView {
+                    if root.summary != "": MutedText { text: root.summary; }
+                    ListFrame {
                         vertical-stretch: 1;
-                        for row in root.rows: VerticalLayout {
-                            spacing: 4px; padding-top: 5px; padding-bottom: 7px;
-                            if root.has-partition-preview: Text { text: row.label; color: Theme.text; }
-                            if !root.has-partition-preview: CheckBox { text: row.label; checked: row.selected; enabled: !root.topology-preview; toggled => { root.choose(row.key); } }
-                            Text { text: row.detail; wrap: word-wrap; font-size: Theme.font; color: Theme.text-muted; }
+                        min-height: 160px;
+                        empty: root.rows.length == 0;
+                        empty-text: "Select a brush in the map.";
+                        ListView {
+                            for row in root.rows: VerticalLayout {
+                                spacing: 2px; padding: Theme.space-sm; padding-left: Theme.space;
+                                if root.has-partition-preview: Text { text: row.label; color: Theme.text; }
+                                if !root.has-partition-preview: CheckBox { text: row.label; checked: row.selected; enabled: !root.topology-preview; toggled => { root.choose(row.key); } }
+                                Text { text: row.detail; wrap: word-wrap; font-size: Theme.font-small; color: Theme.text-faint; }
+                            }
                         }
                     }
                     HorizontalLayout {
-                        spacing: 8px;
-                        Button { text: "Select all shown"; enabled: root.rows.length > 0 && !root.topology-preview; clicked => { root.select-all(); } }
-                        Button { text: "Clear selection"; enabled: root.has-selection && !root.topology-preview; clicked => { root.clear(); } }
+                        spacing: Theme.space;
+                        Button { text: "Select all"; enabled: root.rows.length > 0 && !root.topology-preview; clicked => { root.select-all(); } }
+                        Button { text: "Clear"; enabled: root.has-selection && !root.topology-preview; clicked => { root.clear(); } }
                         Rectangle { horizontal-stretch: 1; }
                     }
                 }
                 ScrollView {
-                    width: 305px;
+                    width: 340px;
                     content-width: self.width;
                     VerticalLayout {
                     alignment: start;
-                    padding-right: Theme.space-lg; spacing: 12px;
-                    ComboBox { model: ["Move selection", "Weld corners", "Split and raise", "Scale selection", "Rotate selection", "Roof ridge", "Flat partition"]; current-index <=> root.operation; selected => { root.refresh(); root.edited(); } }
+                    padding-right: Theme.space-lg; spacing: Theme.space-lg;
                     if root.operation == 0: VerticalLayout {
-                    spacing: 12px;
-                    CheckBox { text: "Show viewport move handles"; checked <=> root.move-handles; toggled => { root.move-options(); } }
-                    Text { text: "Drag an arrow or plane square. Release applies; Esc cancels."; wrap: word-wrap; color: Theme.text-muted; }
-                    Text { text: "Offset from the current map · world units"; wrap: word-wrap; color: Theme.text-muted; }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "X"; width: 65px; vertical-alignment: center; }
-                        LineEdit { text <=> root.move-x; input-type: decimal; accessible-label: "X offset"; edited => { root.edited(); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "Y"; width: 65px; vertical-alignment: center; }
-                        LineEdit { text <=> root.move-y; input-type: decimal; accessible-label: "Y offset"; edited => { root.edited(); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "Z · up"; width: 65px; vertical-alignment: center; }
-                        LineEdit { text <=> root.move-z; input-type: decimal; accessible-label: "Z offset"; edited => { root.edited(); } }
-                    }
-                    CheckBox { text: "Use editor grid snapping"; checked <=> root.snap; toggled => { root.move-options(); } }
-                    CheckBox { text: "Keep textures at corners"; checked <=> root.texture-lock; toggled => { root.move-options(); } }
+                        spacing: Theme.space;
+                        VectorRow { label: "Move by"; label-width: 60px; x-text <=> root.move-x; y-text <=> root.move-y; z-text <=> root.move-z; edited => { root.edited(); } }
+                        CheckBox { text: "Show move handles in the viewport"; checked <=> root.move-handles; toggled => { root.move-options(); } }
+                        if root.move-handles: MutedText { text: "Drag an arrow or a square. Letting go applies the move and Esc cancels it."; }
+                        CheckBox { text: "Snap to the grid"; checked <=> root.snap; toggled => { root.move-options(); } }
+                        CheckBox { text: "Keep textures at corners"; checked <=> root.texture-lock; toggled => { root.move-options(); } }
                     }
                     if root.operation == 1: VerticalLayout {
-                        spacing: 12px;
-                        Text { text: "Choose Vertices, then select at least two corners in each brush."; wrap: word-wrap; color: Theme.text-muted; }
-                        Text { text: "Merge corners at"; font-weight: 600; }
-                        ComboBox { model: ["Average selected corners", "Existing brush corner", "World position"]; current-index <=> root.weld-target-mode; selected => { root.choose-weld-mode(); } }
+                        spacing: Theme.space-lg;
+                        MutedText { text: "Choose Corners, then select two or more on each brush."; }
+                        SectionHeader { text: "MERGE CORNERS AT"; collapsible: false; inset: false; }
+                        ComboBox { model: ["Between the selected corners", "Another corner of the brush", "World position"]; current-index <=> root.weld-target-mode; selected => { root.choose-weld-mode(); } }
                         if root.weld-target-mode == 1: ComboBox { model: root.weld-corner-labels; current-index <=> root.weld-corner; selected => { root.edited(); } }
-                        if root.weld-target-mode == 2: VerticalLayout {
-                            spacing: 8px;
-                            Text { text: "Target · world units"; color: Theme.text-muted; }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                VerticalLayout { spacing: 4px; Text { text: "X"; color: Theme.axis-x; } LineEdit { min-width: 0px; preferred-width: 80px; horizontal-stretch: 1; text <=> root.weld-x; input-type: decimal; accessible-label: "Weld target X"; edited => { root.edited(); } } }
-                                VerticalLayout { spacing: 4px; Text { text: "Y"; color: Theme.axis-y; } LineEdit { min-width: 0px; preferred-width: 80px; horizontal-stretch: 1; text <=> root.weld-y; input-type: decimal; accessible-label: "Weld target Y"; edited => { root.edited(); } } }
-                                VerticalLayout { spacing: 4px; Text { text: "Z · up"; color: Theme.text-muted; } LineEdit { min-width: 0px; preferred-width: 80px; horizontal-stretch: 1; text <=> root.weld-z; input-type: decimal; accessible-label: "Weld target Z"; edited => { root.edited(); } } }
-                            }
-                        }
-                        Text { text: "Collapsed faces are removed. The remaining brush must stay convex with flat faces."; wrap: word-wrap; color: Theme.text-muted; }
-                        CheckBox { text: "Keep textures at surviving corners"; checked <=> root.texture-lock; toggled => { root.edited(); } }
-                        Text { text: root.texture-lock ? "Surviving corners keep their UVs. The merged corner averages its original UVs separately on each face." : "Textures keep their world projection. Preview shows the merged corner and removed-face count."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                        if root.weld-target-mode == 2: VectorRow { label: "Target"; label-width: 60px; x-text <=> root.weld-x; y-text <=> root.weld-y; z-text <=> root.weld-z; edited => { root.edited(); } }
+                        MutedText { text: "Faces that collapse are removed. The brush must stay convex with flat faces."; }
+                        CheckBox { text: "Keep textures at corners"; checked <=> root.texture-lock; toggled => { root.edited(); } }
+                        Text { text: root.texture-lock ? "The merged corner uses the average texture position on each face." : "Textures stay where they are."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                     }
                     if root.operation == 2: VerticalLayout {
-                        spacing: 12px;
-                        Text { text: "Select one face or edge per brush. Its center or midpoint becomes a new corner."; wrap: word-wrap; color: Theme.text-muted; }
-                        Text { text: "Raise outward · world units"; color: Theme.text-muted; }
-                        LineEdit { text <=> root.split-rise; input-type: decimal; accessible-label: "Split rise"; edited => { root.edited(); } }
-                        Slider { minimum: 0.125; maximum: max(128, root.split-rise-value); property <float> source: root.split-rise-value; changed source => { self.value = self.source; } value: self.source; released(value) => { root.choose-rise(max(0.125, round(value))); } }
-                        Text { text: "A face rises along its normal. An edge rises between its two face normals. Existing corners stay in place."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                        spacing: Theme.space-lg;
+                        MutedText { text: "Select one face or edge per brush. Its center or midpoint becomes a new corner."; }
+                        FieldRow {
+                                label: "Raise"; label-width: 60px; inset: false;
+                                Slider { minimum: 0.125; maximum: max(128, root.split-rise-value); property <float> source: root.split-rise-value; changed source => { self.value = self.source; } value: self.source; released(value) => { root.choose-rise(max(0.125, round(value))); } }
+                                LineEdit { preferred-width: 72px; horizontal-stretch: 0; text <=> root.split-rise; input-type: decimal; accessible-label: "Split rise"; edited => { root.edited(); } }
+                            }
+                        MutedText { text: "A face rises along its normal. An edge rises between its two face normals. Existing corners stay in place."; }
                         CheckBox { text: "Keep textures at corners"; checked <=> root.texture-lock; toggled => { root.edited(); } }
-                        Text { text: root.texture-lock ? "Each triangle keeps its original corner and center texture coordinates. Textures stretch with the raised fan." : "New faces inherit the original material and world texture projection."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                        Text { text: root.texture-lock ? "Textures stretch with the raised faces." : "Textures stay where they are."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                     }
                     if root.operation == 5: VerticalLayout {
-                        spacing: 10px;
-                        Text { text: "Select one face with four corners per brush. Raise two opposing edge midpoints to form a ridge."; wrap: word-wrap; color: Theme.text-muted; }
-                        ListView {
+                        spacing: Theme.space;
+                        MutedText { text: "Select one face with four corners per brush. Raise two opposing edge midpoints to form a ridge."; }
+                        if root.crease-rows.length > 0: ListView {
                             preferred-height: 100px;
                             for row in root.crease-rows: VerticalLayout {
-                                spacing: 6px;
+                                spacing: Theme.space-sm;
                                 Text { text: row.label; font-weight: 600; }
                                 ComboBox { model: row.choices; current-index: row.choice; selected => { root.choose-crease-pair(row.key, self.current-index); } }
                             }
                         }
-                        Text { text: "Ridge height above the face · world units"; wrap: word-wrap; color: Theme.text-muted; }
-                        LineEdit { text <=> root.split-rise; input-type: decimal; accessible-label: "Ridge rise"; edited => { root.edited(); } }
-                        Slider { minimum: 0.125; maximum: max(128, root.split-rise-value); property <float> source: root.split-rise-value; changed source => { self.value = self.source; } value: self.source; released(value) => { root.choose-rise(max(0.125, round(value))); } }
+                        FieldRow {
+                                label: "Height"; label-width: 60px; inset: false;
+                                Slider { minimum: 0.125; maximum: max(128, root.split-rise-value); property <float> source: root.split-rise-value; changed source => { self.value = self.source; } value: self.source; released(value) => { root.choose-rise(max(0.125, round(value))); } }
+                                LineEdit { preferred-width: 72px; horizontal-stretch: 0; text <=> root.split-rise; input-type: decimal; accessible-label: "Ridge height"; edited => { root.edited(); } }
+                            }
                         CheckBox { text: "Keep roof texture at corners"; checked <=> root.roof-texture-lock; toggled => { root.edited(); } }
-                        Text { text: root.roof-texture-lock ? "The two roof textures stretch with their pieces." : "Roof faces keep their source texture projection."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                        Text { text: root.roof-texture-lock ? "The two roof textures stretch with their pieces." : "The roof textures stay where they are."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                         CheckBox { text: "Keep neighboring textures at corners"; checked <=> root.neighbor-texture-lock; toggled => { root.edited(); } }
-                        Text { text: root.neighbor-texture-lock ? "Creates convex brush pieces to attach extended neighboring textures. Review the brush count before Apply." : "Neighboring faces keep their source texture projections."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-                        Text { text: "The brush must remain convex with flat roof faces. Incompatible shapes are rejected."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                        Text { text: root.neighbor-texture-lock ? "This splits the brush into several pieces. Check the brush count before you apply." : "Neighboring textures stay where they are."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                        MutedText { text: "The roof faces must be flat and the brush convex."; }
                     }
                     if root.operation == 6: VerticalLayout {
-                        spacing: 10px;
-                        ComboBox { model: ["Boundary cut", "Free face cuts"]; enabled: !root.has-partition-preview; current-index <=> root.partition-cut-kind; accessible-label: "Face cut method"; selected => { root.edited(); } }
-                        Text { text: root.partition-cut-kind == 1 ? "Select one convex face with 3–8 corners. Enter a finite cut segment on its surface." : "Divide a convex face with 3–8 corners into two pieces. Keep them, raise a ridge, or extrude highlighted pieces."; wrap: word-wrap; color: Theme.text-muted; }
+                        spacing: Theme.space;
+                        ComboBox { model: ["Between two edges", "Between two points"]; enabled: !root.has-partition-preview; current-index <=> root.partition-cut-kind; accessible-label: "Face cut method"; selected => { root.edited(); } }
+                        Text { text: root.partition-cut-kind == 1 ? "Choose one face with 3 to 8 corners, then enter where the cut starts and ends on it." : "Splits a face with 3 to 8 corners into two pieces. You can then raise a ridge or extrude a piece."; wrap: word-wrap; color: Theme.text-muted; }
                         if root.partition-cut-kind == 1: VerticalLayout {
                             spacing: Theme.space-sm;
                             if root.has-partition-preview && root.face-cut-source-labels.length > 1: ComboBox { model: root.face-cut-source-labels; current-index <=> root.face-cut-source-index; accessible-label: "Cut source face"; }
                             Text { text: "Cut endpoints · world units"; color: Theme.text-muted; }
-                            HorizontalLayout {
-                                spacing: Theme.space;
-                                Rectangle { width: 44px; }
-                                Text { text: "X"; horizontal-stretch: 1; horizontal-alignment: center; color: Theme.axis-x; }
-                                Text { text: "Y"; horizontal-stretch: 1; horizontal-alignment: center; color: Theme.axis-y; }
-                                Text { text: "Z"; horizontal-stretch: 1; horizontal-alignment: center; color: Theme.axis-z; }
-                            }
-                            VectorInputRow { label: "Start"; accessible-prefix: "Face cut"; input-placeholder: ""; x-value <=> root.face-cut-start-x; y-value <=> root.face-cut-start-y; z-value <=> root.face-cut-start-z; edited => { root.face-cut-pending = true; root.edited(); } }
-                            VectorInputRow { label: "End"; accessible-prefix: "Face cut"; input-placeholder: ""; x-value <=> root.face-cut-end-x; y-value <=> root.face-cut-end-y; z-value <=> root.face-cut-end-z; edited => { root.face-cut-pending = true; root.edited(); } }
+                            VectorRow { label: "Start"; label-width: 60px; x-text <=> root.face-cut-start-x; y-text <=> root.face-cut-start-y; z-text <=> root.face-cut-start-z; edited => { root.face-cut-pending = true; root.edited(); } }
+                            VectorRow { label: "End"; label-width: 60px; x-text <=> root.face-cut-end-x; y-text <=> root.face-cut-end-y; z-text <=> root.face-cut-end-z; edited => { root.face-cut-pending = true; root.edited(); } }
                             if root.face-cut-pending: HorizontalLayout {
                                 spacing: Theme.space-sm;
                                 Button { text: "Clear coordinates"; clicked => {
@@ -344,25 +302,25 @@ export component ComponentsWindow inherits Window {
                                 } }
                                 Rectangle { horizontal-stretch: 1; }
                             }
-                            Text { text: "Endpoints must lie on the selected face. Crossings split automatically; interior endpoints stay inside the face."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-                            if root.free-cut-preview: Text { text: "Restore source materials and placement before adding a segment."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                            MutedText { text: "Both points must lie on the face. Cuts that cross are split where they meet."; }
+                            if root.free-cut-preview: MutedText { text: "Bring back the original materials and placement before you add a cut."; }
                             HorizontalLayout {
                                 spacing: Theme.space-sm;
-                                Button { text: root.has-partition-preview ? "Add cut segment" : "Stage face cut"; enabled: root.has-selection; clicked => { root.preview-edit(); } }
+                                Button { text: root.has-partition-preview ? "Add another cut" : "Preview cut"; enabled: root.has-selection; clicked => { root.preview-edit(); } }
                                 Rectangle { horizontal-stretch: 1; }
                             }
                         }
-                        if root.partition-cut-kind == 0 && (!root.has-partition-preview || root.partition-mode == 0): ListView {
+                        if root.partition-cut-kind == 0 && root.crease-rows.length > 0 && (!root.has-partition-preview || root.partition-mode == 0): ListView {
                             preferred-height: 90px;
                             for row in root.crease-rows: VerticalLayout {
-                                spacing: 6px;
+                                spacing: Theme.space-sm;
                                 Text { text: row.label; font-weight: 600; }
                                 ComboBox { enabled: !root.has-partition-preview; model: row.choices; current-index: row.choice; selected => { root.choose-crease-pair(row.key, self.current-index); } }
                             }
                         }
                         if root.has-partition-preview: VerticalLayout {
-                            spacing: 8px;
-                            Text { text: "Highlight pieces"; font-weight: 600; }
+                            spacing: Theme.space;
+                            SectionHeader { text: "HIGHLIGHT PIECES"; collapsible: false; inset: false; }
                             ListView {
                                 preferred-height: 116px;
                                 min-height: 116px;
@@ -378,201 +336,190 @@ export component ComponentsWindow inherits Window {
                                     }
                                 }
                             }
-                            Button { text: "Frame highlighted pieces"; clicked => { root.frame-partitions(); } }
-                            CheckBox { text: "Planned top material"; checked <=> root.show-top-material; }
+                            Button { text: "Frame pieces"; clicked => { root.frame-partitions(); } }
+                            CheckBox { text: "Change the top material"; checked <=> root.show-top-material; }
                             if root.show-top-material: VerticalLayout {
-                                spacing: 6px;
+                                spacing: Theme.space-sm;
                                 if root.top-material-summary != "": Text { text: root.top-material-summary; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                                 HorizontalLayout {
-                                    spacing: 6px;
+                                    spacing: Theme.space-sm;
                                     Image { source: root.top-material-preview; width: 40px; height: 40px; image-fit: contain; }
                                     LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> root.top-material; placeholder-text: "Mixed materials"; accessible-label: "Planned top material for highlighted pieces"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; edited => { root.edited(); } }
                                     Button { text: "Browse…"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; clicked => { root.browse-partition-material(); } }
                                 }
                                 HorizontalLayout {
-                                    spacing: 6px;
+                                    spacing: Theme.space-sm;
                                     Button { text: "Preview material"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets && root.top-material != ""; clicked => { root.preview-partition-material(); } }
-                                    Button { text: "Restore inheritance"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; clicked => { root.inherit-partition-material(); } }
+                                    Button { text: "Use original"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; clicked => { root.inherit-partition-material(); } }
                                 }
-                                Text { text: root.free-cut-preview ? "Changes highlighted triangles when face cuts are applied." : "Changes highlighted roofs or prism tops. Bases and walls keep their own materials. Return to flat to change the plan."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                                Text { text: root.free-cut-preview ? "Changes highlighted triangles when face cuts are applied." : "Changes the highlighted tops. The sides keep their materials. Return to flat to change the cuts."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                             }
-                            CheckBox { text: "Top texture placement"; checked <=> root.show-top-texture; }
+                            CheckBox { text: "Change the top texture placement"; checked <=> root.show-top-texture; }
                             if root.show-top-texture: VerticalLayout {
-                                spacing: 6px;
+                                spacing: Theme.space-sm;
                                 if root.top-texture-summary != "": Text { text: root.top-texture-summary; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                                 HorizontalLayout {
-                                    spacing: 8px;
+                                    spacing: Theme.space;
                                     VerticalLayout {
-                                        spacing: 4px;
-                                        Text { text: "Horizontal shift · texels"; wrap: word-wrap; color: Theme.text-muted; }
+                                        spacing: Theme.space-xs;
+                                        MutedText { text: "Offset U"; }
                                         LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> root.texture-shift-u; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Top texture horizontal shift"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; edited => { root.edited(); } }
                                     }
                                     VerticalLayout {
-                                        spacing: 4px;
-                                        Text { text: "Vertical shift · texels"; wrap: word-wrap; color: Theme.text-muted; }
+                                        spacing: Theme.space-xs;
+                                        MutedText { text: "Offset V"; }
                                         LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> root.texture-shift-v; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Top texture vertical shift"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; edited => { root.edited(); } }
                                     }
                                 }
                                 HorizontalLayout {
-                                    spacing: 8px;
+                                    spacing: Theme.space;
                                     VerticalLayout {
-                                        spacing: 4px;
-                                        Text { text: "Horizontal scale · units/texel"; wrap: word-wrap; color: Theme.text-muted; }
+                                        spacing: Theme.space-xs;
+                                        MutedText { text: "Scale U"; }
                                         LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> root.texture-scale-u; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Top texture horizontal scale"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; edited => { root.edited(); } }
                                     }
                                     VerticalLayout {
-                                        spacing: 4px;
-                                        Text { text: "Vertical scale · units/texel"; wrap: word-wrap; color: Theme.text-muted; }
+                                        spacing: Theme.space-xs;
+                                        MutedText { text: "Scale V"; }
                                         LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> root.texture-scale-v; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Top texture vertical scale"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; edited => { root.edited(); } }
                                     }
                                 }
-                                Text { text: root.texture-explicit-axes ? "Rotation metadata · degrees" : "Rotation · degrees"; color: Theme.text-muted; }
+                                Text { text: "Rotation (°)"; color: Theme.text-muted; }
                                 LineEdit { text <=> root.texture-rotation; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Top texture rotation"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; edited => { root.edited(); } }
                                 if !root.texture-explicit-axes: Slider { minimum: -180; maximum: 180; property <float> source: root.texture-rotation-value; changed source => { self.value = self.source; } value: self.source; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; released(value) => { root.choose-texture-rotation(round(value)); } }
-                                CheckBox { text: "Explicit U/V axes"; checked <=> root.texture-explicit-axes; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; toggled => { root.edited(); } }
+                                CheckBox { text: "Set the texture axes directly"; checked <=> root.texture-explicit-axes; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; toggled => { root.edited(); } }
                                 if root.texture-explicit-axes: VerticalLayout {
                                     spacing: Theme.space-sm;
-                                    HorizontalLayout {
-                                        spacing: Theme.space;
-                                        Rectangle { width: 44px; }
-                                        Text { text: "X"; horizontal-stretch: 1; horizontal-alignment: center; color: Theme.axis-x; }
-                                        Text { text: "Y"; horizontal-stretch: 1; horizontal-alignment: center; color: Theme.axis-y; }
-                                        Text { text: "Z"; horizontal-stretch: 1; horizontal-alignment: center; color: Theme.axis-z; }
-                                    }
-                                    VectorInputRow { label: "U axis"; x-value <=> root.texture-u-x; y-value <=> root.texture-u-y; z-value <=> root.texture-u-z; input-enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; edited => { root.edited(); } }
-                                    VectorInputRow { label: "V axis"; x-value <=> root.texture-v-x; y-value <=> root.texture-v-y; z-value <=> root.texture-v-z; input-enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; edited => { root.edited(); } }
-                                    Text { text: "World-space direction vectors. Rotation is metadata and does not rotate explicit axes."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                                    VectorRow { label: "U axis"; label-width: 60px; x-text <=> root.texture-u-x; y-text <=> root.texture-u-y; z-text <=> root.texture-u-z; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; edited => { root.edited(); } }
+                                    VectorRow { label: "V axis"; label-width: 60px; x-text <=> root.texture-v-x; y-text <=> root.texture-v-y; z-text <=> root.texture-v-z; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; edited => { root.edited(); } }
+                                    MutedText { text: "World directions of the texture. The rotation value does not turn them."; }
                                 }
                                 HorizontalLayout {
-                                    spacing: 6px;
+                                    spacing: Theme.space-sm;
                                     Button { text: "Preview placement"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; clicked => { root.preview-partition-texture(); } }
-                                    Button { text: "Use source placement"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; clicked => { root.inherit-partition-texture(); } }
+                                    Button { text: "Use original"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; clicked => { root.inherit-partition-texture(); } }
                                 }
                                 Button { text: "Fit each piece"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; clicked => { root.fit-partition-texture(); } }
                                 HorizontalLayout {
-                                    spacing: 8px;
-                                    Text { text: "Horizontal"; width: 80px; vertical-alignment: center; color: Theme.text-muted; }
+                                    spacing: Theme.space;
+                                    Text { text: "Horizontal"; width: 60px; vertical-alignment: center; color: Theme.text-muted; }
                                     ComboBox { horizontal-stretch: 1; model: ["Keep horizontal", "Left", "Center", "Right"]; current-index <=> root.texture-justify-u; accessible-label: "Horizontal justification"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; }
                                 }
                                 HorizontalLayout {
-                                    spacing: 8px;
-                                    Text { text: "Vertical"; width: 80px; vertical-alignment: center; color: Theme.text-muted; }
+                                    spacing: Theme.space;
+                                    Text { text: "Vertical"; width: 60px; vertical-alignment: center; color: Theme.text-muted; }
                                     ComboBox { horizontal-stretch: 1; model: ["Keep vertical", "Top", "Center", "Bottom"]; current-index <=> root.texture-justify-v; accessible-label: "Vertical justification"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets; }
                                 }
-                                Button { text: "Preview justification"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets && (root.texture-justify-u > 0 || root.texture-justify-v > 0); clicked => { root.justify-partition-texture(); } }
-                                Text { text: "Fit and justification use each piece's bounds and material dimensions. Preview numeric changes first."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-                                Text { text: root.free-cut-preview ? "Changes highlighted triangles. Negative scales mirror the texture." : "Changes highlighted tops. Negative scales mirror the texture. Keep at corners attaches placement when raising or extruding."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                                Button { text: "Preview alignment"; enabled: root.partition-flat && !root.has-extrusion-preview && root.has-material-targets && (root.texture-justify-u > 0 || root.texture-justify-v > 0); clicked => { root.justify-partition-texture(); } }
+                                MutedText { text: "Fits each piece on its own. Preview number changes first."; }
+                                Text { text: root.free-cut-preview ? "Changes highlighted triangles. Negative scales mirror the texture." : "Changes the highlighted tops. A negative scale mirrors the texture."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                             }
-                            if !root.free-cut-preview: CheckBox { text: "Adjust dividing edge"; checked <=> root.show-cut-settings; }
+                            if !root.free-cut-preview: CheckBox { text: "Move the cut"; checked <=> root.show-cut-settings; }
                             if !root.free-cut-preview && root.show-cut-settings: VerticalLayout {
-                                spacing: 6px;
-                                Text { text: "Cut positions · % along each chosen edge"; wrap: word-wrap; color: Theme.text-muted; }
+                                spacing: Theme.space-sm;
+                                MutedText { text: "Where the cut meets each edge, in percent"; }
                                 HorizontalLayout {
-                                    spacing: 8px;
+                                    spacing: Theme.space;
                                     VerticalLayout {
-                                        spacing: 4px;
-                                        Text { text: "Edge A · %"; color: Theme.text-muted; }
+                                        spacing: Theme.space-xs;
+                                        Text { text: "First edge"; color: Theme.text-muted; }
                                         LineEdit { min-width: 0px; preferred-width: 140px; horizontal-stretch: 1; enabled: root.partition-flat && !root.has-extrusion-preview; text <=> root.cut-first; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Partition edge A position"; edited => { root.edited(); } }
                                         Slider { enabled: root.partition-flat && !root.has-extrusion-preview; minimum: 1; maximum: 99; property <float> source: root.cut-first-value; changed source => { self.value = self.source; } value: self.source; released(value) => { root.choose-cut-position(0, round(value)); } }
                                     }
                                     VerticalLayout {
-                                        spacing: 4px;
-                                        Text { text: "Edge B · %"; color: Theme.text-muted; }
+                                        spacing: Theme.space-xs;
+                                        Text { text: "Second edge"; color: Theme.text-muted; }
                                         LineEdit { min-width: 0px; preferred-width: 140px; horizontal-stretch: 1; enabled: root.partition-flat && !root.has-extrusion-preview; text <=> root.cut-second; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Partition edge B position"; edited => { root.edited(); } }
                                         Slider { enabled: root.partition-flat && !root.has-extrusion-preview; minimum: 1; maximum: 99; property <float> source: root.cut-second-value; changed source => { self.value = self.source; } value: self.source; released(value) => { root.choose-cut-position(1, round(value)); } }
                                     }
                                 }
-                                if root.cut-first == "" || root.cut-second == "": Text { text: "Saved sources have different positions. Enter both values to adjust them together."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-                                Text { text: "Applies to every source brush. Unequal positions can make a diagonal cut. Return to flat before adjusting."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                                if root.cut-first == "" || root.cut-second == "": MutedText { text: "These brushes have different positions. Enter both values to change them together."; }
+                                MutedText { text: "Applies to every brush. Two different positions make a diagonal cut."; }
                                 Button { text: "Preview cut"; enabled: root.partition-flat && !root.has-extrusion-preview; clicked => { root.preview-cut(); } }
-                                if !root.cut-is-midpoint: Button { text: "Reset cut to midpoint"; enabled: root.partition-flat && !root.has-extrusion-preview; clicked => { root.choose-cut-position(0,50); root.choose-cut-position(1,50); root.preview-cut(); } }
+                                if !root.cut-is-midpoint: Button { text: "Back to the middle"; enabled: root.partition-flat && !root.has-extrusion-preview; clicked => { root.choose-cut-position(0,50); root.choose-cut-position(1,50); root.preview-cut(); } }
                             }
                             if !root.free-cut-preview: ComboBox { model: root.can-raise-partition ? ["Raise shared ridge", "Extrude highlighted pieces"] : ["Keep flat pieces", "Extrude highlighted pieces"]; current-index <=> root.partition-mode; selected => { root.edited(); } }
                             if !root.free-cut-preview && root.partition-mode == 0 && root.can-raise-partition: VerticalLayout {
-                                spacing: 6px;
-                                if !root.cut-is-midpoint: Text { text: root.cut-first == "" || root.cut-second == "" ? "Saved sources have different cut positions" : "Cut positions · A " + root.cut-first + "% · B " + root.cut-second + "%"; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-                                Text { text: "Shared ridge height · world units"; wrap: word-wrap; color: Theme.text-muted; }
-                                LineEdit { text <=> root.split-rise; input-type: decimal; accessible-label: "Partition ridge height"; edited => { root.edited(); } }
+                                spacing: Theme.space-sm;
+                                if !root.cut-is-midpoint: Text { text: root.cut-first == "" || root.cut-second == "" ? "The brushes have different cut positions" : "Cut at " + root.cut-first + "% and " + root.cut-second + "%"; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                                FieldRow {
+                                label: "Height"; label-width: 60px; inset: false;
                                 Slider { minimum: 0; maximum: max(128, root.split-rise-value); property <float> source: root.split-rise-value; changed source => { self.value = self.source; } value: self.source; released(value) => { root.choose-rise(round(value)); } }
+                                LineEdit { preferred-width: 72px; horizontal-stretch: 0; text <=> root.split-rise; input-type: decimal; accessible-label: "Partition ridge height"; edited => { root.edited(); } }
+                            }
                                 CheckBox { text: "Keep roof texture at corners"; checked <=> root.roof-texture-lock; toggled => { root.edited(); } }
                                 CheckBox { text: "Keep neighboring textures at corners"; checked <=> root.neighbor-texture-lock; toggled => { root.edited(); } }
-                                Text { text: root.neighbor-texture-lock ? "Creates convex brush pieces to attach extended neighboring textures. Review the brush count before Apply." : "Neighboring faces keep their source texture projections."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                                Text { text: root.neighbor-texture-lock ? "This splits the brush into several pieces. Check the brush count before you apply." : "Neighboring textures stay where they are."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                             }
-                            if root.partition-mode == 0 && root.can-raise-partition && !root.cut-is-midpoint: Text { text: "Preview checks flat, convex roofs. Adjust the cut or extrude if needed."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                            if root.partition-mode == 0 && root.can-raise-partition && !root.cut-is-midpoint: MutedText { text: "If the preview refuses the roof, move the cut or extrude instead."; }
                             if !root.free-cut-preview && root.partition-mode == 1: VerticalLayout {
-                                spacing: 6px;
+                                spacing: Theme.space-sm;
                                 ComboBox { model: ["Outward · add brushes", "Inward · cut source"]; current-index <=> root.extrusion-direction; accessible-label: "Extrusion direction"; selected => { root.edited(); } }
-                                Text { text: "Extrusion depth · world units"; color: Theme.text-muted; }
-                                LineEdit { text <=> root.extrusion-height; input-type: decimal; accessible-label: "Extrusion depth"; edited => { root.edited(); } }
+                                FieldRow {
+                                label: "Depth"; label-width: 60px; inset: false;
                                 Slider { minimum: 0.125; maximum: max(128, root.extrusion-height-value); property <float> source: root.extrusion-height-value; changed source => { self.value = self.source; } value: self.source; released(value) => { root.choose-extrusion-height(max(0.125, round(value))); } }
-                                if root.extrusion-direction == 1: Text { text: "Cuts into the source opposite its face normal, continuing through thinner areas. Apply replaces the source with convex fragments and consumes its saved pieces."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                                LineEdit { preferred-width: 72px; horizontal-stretch: 0; text <=> root.extrusion-height; input-type: decimal; accessible-label: "Extrusion depth"; edited => { root.edited(); } }
+                            }
+                                if root.extrusion-direction == 1: MutedText { text: "Pushes the shape into the brush. Apply replaces the brush with several convex pieces."; }
                                 CheckBox { text: root.extrusion-direction == 1 ? "Keep floor texture at corners" : "Keep top texture at corners"; checked <=> root.extrusion-texture-lock; toggled => { root.edited(); } }
                                 CheckBox { text: "Choose wall material"; checked <=> root.wall-override; toggled => { root.edited(); } }
                                 if root.wall-override: HorizontalLayout {
-                                    spacing: 6px;
+                                    spacing: Theme.space-sm;
                                     Image { source: root.wall-preview; width: 40px; height: 40px; image-fit: contain; }
                                     LineEdit { min-width: 0px; horizontal-stretch: 1; text <=> root.wall-material; accessible-label: "Extrusion wall material"; edited => { root.edited(); } }
                                     Button { text: "Browse…"; clicked => { root.browse-extrusion-material(); } }
                                 }
-                                Text { text: root.extrusion-direction == 1 ? "Replaces source brushes with convex fragments and consumes their saved pieces. Undo restores both." : "Adds separate volumes. Original brushes and saved pieces remain."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                                Text { text: root.extrusion-direction == 1 ? "Replaces the brushes with convex pieces. Undo brings them back." : "Adds separate volumes. Original brushes and saved pieces remain."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                             }
                             if !root.free-cut-preview: Button { text: "Return to flat"; enabled: !root.partition-flat || root.has-extrusion-preview; clicked => { root.flatten-partitions(); } }
                         }
-                        if root.free-cut-preview: Text { text: "Solid lines are cuts or boundaries. Dashed lines are generated diagonals. Highlight triangle pieces; Apply creates editable brush faces."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-                        if !root.free-cut-preview && !root.can-raise-partition: Text { text: "Ridges need two quad pieces. Keep these flat or extrude them."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-                        if root.partition-cut-kind == 0 && root.partition-mode == 0 && root.can-raise-partition: Text { text: "Raising moves the shared ridge of both pieces."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-                        Text { text: "Preview before Apply. Keep flat pieces to resume them later."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                        if root.free-cut-preview: MutedText { text: "Solid lines are your cuts and dashed lines are added diagonals. Applying turns the pieces into faces."; }
+                        if !root.free-cut-preview && !root.can-raise-partition: MutedText { text: "Ridges need two quad pieces. Keep these flat or extrude them."; }
+                        if root.partition-cut-kind == 0 && root.partition-mode == 0 && root.can-raise-partition: MutedText { text: "Raising moves the shared ridge of both pieces."; }
+                        MutedText { text: "Keep flat pieces to continue with them later."; }
                         if !root.has-partition-preview && root.saved-partitions.length > 0: VerticalLayout {
-                            spacing: 6px;
-                            Text { text: "Saved flat pieces"; font-weight: 600; }
+                            spacing: Theme.space-sm;
+                            SectionHeader { text: "SAVED PIECES"; collapsible: false; inset: false; }
                             ComboBox { model: root.saved-partition-labels; current-index <=> root.saved-partition-index; }
                             Text { text: root.saved-partitions[root.saved-partition-index].detail; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                             HorizontalLayout {
-                                spacing: 6px;
-                                Button { text: "Resume pieces"; enabled: root.saved-partitions[root.saved-partition-index].selected; clicked => { root.resume-saved-partition(); } }
-                                Button { text: "Remove saved"; clicked => { root.remove-saved-partition(); } }
+                                spacing: Theme.space-sm;
+                                Button { text: "Continue"; enabled: root.saved-partitions[root.saved-partition-index].selected; clicked => { root.resume-saved-partition(); } }
+                                Button { text: "Delete"; clicked => { root.remove-saved-partition(); } }
                             }
                         }
                         if root.saved-partition-error != "": Text { text: root.saved-partition-error; wrap: word-wrap; color: Theme.warning; }
                     }
                     if root.operation == 3 || root.operation == 4: VerticalLayout {
-                        spacing: 10px;
-                        Text { text: root.operation == 3 ? "Scale factors · 1 = original size" : "Angles · degrees around world axes"; wrap: word-wrap; font-weight: 600; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            VerticalLayout { spacing: 4px; Text { text: "X"; color: Theme.axis-x; } LineEdit { min-width: 0px; preferred-width: 80px; horizontal-stretch: 1; text: root.operation == 3 ? root.scale-x : root.rotate-x; input-type: decimal; accessible-label: "Component transform X"; edited(value) => { if root.operation == 3 { root.scale-x = value; } else { root.rotate-x = value; } root.edited(); } } }
-                            VerticalLayout { spacing: 4px; Text { text: "Y"; color: Theme.axis-y; } LineEdit { min-width: 0px; preferred-width: 80px; horizontal-stretch: 1; text: root.operation == 3 ? root.scale-y : root.rotate-y; input-type: decimal; accessible-label: "Component transform Y"; edited(value) => { if root.operation == 3 { root.scale-y = value; } else { root.rotate-y = value; } root.edited(); } } }
-                            VerticalLayout { spacing: 4px; Text { text: "Z · up"; color: Theme.text-muted; } LineEdit { min-width: 0px; preferred-width: 80px; horizontal-stretch: 1; text: root.operation == 3 ? root.scale-z : root.rotate-z; input-type: decimal; accessible-label: "Component transform Z"; edited(value) => { if root.operation == 3 { root.scale-z = value; } else { root.rotate-z = value; } root.edited(); } } }
+                        spacing: Theme.space;
+                        if root.operation == 3: VectorRow { label: "Scale"; label-width: 60px; x-text <=> root.scale-x; y-text <=> root.scale-y; z-text <=> root.scale-z; edited => { root.edited(); } }
+                        if root.operation == 4: VectorRow { label: "Angle (°)"; label-width: 60px; x-text <=> root.rotate-x; y-text <=> root.rotate-y; z-text <=> root.rotate-z; edited => { root.edited(); } }
+                        FieldRow {
+                            label: "Around"; label-width: 60px; inset: false;
+                            ComboBox { horizontal-stretch: 1; model: ["Center of the selection", "World position"]; current-index <=> root.pivot-mode; accessible-label: "Pivot"; selected => { root.choose-pivot(); } }
                         }
-                        Text { text: "Pivot"; font-weight: 600; }
-                        ComboBox { model: ["Center of selected components", "World position"]; current-index <=> root.pivot-mode; selected => { root.choose-pivot(); } }
-                        if root.pivot-mode == 0: Text { text: root.transform-center; wrap: word-wrap; color: Theme.text-muted; }
-                        if root.pivot-mode == 1: HorizontalLayout {
-                            spacing: 8px;
-                            VerticalLayout { spacing: 4px; Text { text: "X"; color: Theme.axis-x; } LineEdit { min-width: 0px; preferred-width: 80px; horizontal-stretch: 1; text <=> root.pivot-x; input-type: decimal; accessible-label: "Component pivot X"; edited => { root.edited(); } } }
-                            VerticalLayout { spacing: 4px; Text { text: "Y"; color: Theme.axis-y; } LineEdit { min-width: 0px; preferred-width: 80px; horizontal-stretch: 1; text <=> root.pivot-y; input-type: decimal; accessible-label: "Component pivot Y"; edited => { root.edited(); } } }
-                            VerticalLayout { spacing: 4px; Text { text: "Z"; color: Theme.axis-z; } LineEdit { min-width: 0px; preferred-width: 80px; horizontal-stretch: 1; text <=> root.pivot-z; input-type: decimal; accessible-label: "Component pivot Z"; edited => { root.edited(); } } }
-                        }
+                        if root.pivot-mode == 0 && root.transform-center != "": Text { text: root.transform-center; wrap: word-wrap; color: Theme.text-muted; }
+                        if root.pivot-mode == 1: VectorRow { label: "Pivot at"; label-width: 60px; x-text <=> root.pivot-x; y-text <=> root.pivot-y; z-text <=> root.pivot-z; edited => { root.edited(); } }
                         CheckBox { text: "Keep textures at corners"; checked <=> root.texture-lock; toggled => { root.edited(); } }
-                        Text { text: "Unselected corners stay in place. Faces must remain flat and the brush convex."; wrap: word-wrap; color: Theme.text-muted; }
-                        Text { text: root.operation == 3 ? "Use positive factors. Attached textures must fit every face corner." : "Rotate in X, then Y, then Z order. Move handles pause during the preview."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                        MutedText { text: "The other corners stay in place. Faces must stay flat and the brush convex."; }
+                        Text { text: root.operation == 3 ? "Use values above 0." : "Turns around X, then Y, then Z."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                     }
-                    if root.operation != 6 || root.partition-cut-kind == 0: Button { text: root.operation == 6 ? (root.has-partition-preview ? (root.partition-mode == 1 ? "Preview extrusion" : (root.can-raise-partition ? "Preview ridge" : "Preview flat pieces")) : "Stage flat partition") : root.operation == 5 ? "Preview ridge" : root.operation == 3 ? "Preview scale" : root.operation == 4 ? "Preview rotation" : root.operation == 2 ? "Preview split" : root.operation == 1 ? "Preview weld" : "Preview move"; enabled: root.has-selection; clicked => { root.preview-edit(); } }
+                    if root.operation != 6 || root.partition-cut-kind == 0: Button { text: root.operation == 6 ? (root.has-partition-preview ? (root.partition-mode == 1 ? "Preview extrusion" : (root.can-raise-partition ? "Preview ridge" : "Preview flat pieces")) : "Preview cut") : root.operation == 5 ? "Preview ridge" : root.operation == 3 ? "Preview scale" : root.operation == 4 ? "Preview rotation" : root.operation == 2 ? "Preview split" : root.operation == 1 ? "Preview merge" : "Preview move"; enabled: root.has-selection; clicked => { root.preview-edit(); } }
                     if root.preview-summary != "": Text { text: root.preview-summary; wrap: word-wrap; color: Theme.warning; }
                     Rectangle { vertical-stretch: 1; }
-                    if !root.has-partition-preview: Text { text: root.has-partition-preview ? "Click a visible piece to highlight it. Ctrl toggles; an empty click clears. Orange outlines show highlights." : root.kind == 2 ? "Face clicks choose the visible surface. Use the list for faces behind it." : "Orange marks selected components. Blue corners and edges can be picked through surfaces."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-                    if root.operation == 0: Text { text: "Faces must stay flat and the brush convex. Attached textures stretch or rotate with the face and must fit every corner."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                    if !root.has-partition-preview: Text { text: root.has-partition-preview ? "Click a piece to highlight it. Ctrl+click adds or removes one. Click empty space to clear." : root.kind == 2 ? "Face clicks choose the visible surface. Use the list for faces behind it." : "Orange marks selected components. Blue corners and edges can be picked through surfaces."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                    if root.operation == 0: MutedText { text: "Faces must stay flat and the brush convex. Attached textures move with the face."; }
                     }
                 }
             }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.warning; }
             HorizontalLayout {
-                spacing: 10px;
+                spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.cancel(); } }
                 if root.token != "": Button { text: "Discard preview"; clicked => { root.discard-preview(); } }
                 Rectangle { horizontal-stretch: 1; }
-                if root.operation == 6 && root.free-cut-preview: Button { text: "Apply face cuts"; enabled: root.ready && root.can-apply-face-cuts; clicked => { root.apply-face-cuts(); } }
-                Button { text: root.operation == 6 ? (root.has-extrusion-preview ? "Apply extrusion" : (root.partition-flat || root.partition-cut-kind == 1 ? "Keep flat pieces" : "Apply raised partition")) : root.operation == 5 ? "Apply ridge" : root.operation == 3 ? "Apply scale" : root.operation == 4 ? "Apply rotation" : root.operation == 2 ? "Apply split" : root.operation == 1 ? "Apply weld" : "Apply move"; enabled: root.ready; clicked => { root.apply(); } }
+                if root.operation == 6 && root.free-cut-preview: Button { text: "Apply face cuts"; primary: true; enabled: root.ready && root.can-apply-face-cuts; clicked => { root.apply-face-cuts(); } }
+                Button { text: root.operation == 6 ? (root.has-extrusion-preview ? "Apply extrusion" : (root.partition-flat || root.partition-cut-kind == 1 ? "Keep flat pieces" : "Apply ridge")) : root.operation == 5 ? "Apply ridge" : root.operation == 3 ? "Apply scale" : root.operation == 4 ? "Apply rotation" : root.operation == 2 ? "Apply split" : root.operation == 1 ? "Merge corners" : "Apply move"; primary: !root.free-cut-preview; enabled: root.ready; clicked => { root.apply(); } }
             }
         }
     }

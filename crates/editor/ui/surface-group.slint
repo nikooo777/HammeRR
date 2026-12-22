@@ -1,12 +1,15 @@
 import { Theme } from "theme.slint";
+import { FieldRow, MaterialField, MutedText } from "kit.slint";
 import { Button, ComboBox, LineEdit } from "widgets.slint";
 
 export component SurfaceGroupWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Map textures together - HammeRR";
-    preferred-width: 640px;
-    preferred-height: 570px;
+    preferred-width: 540px;
+    preferred-height: 400px;
+    min-width: 480px;
+    min-height: 360px;
     in property <string> selection-label;
     in property <string> message;
     in property <bool> stale;
@@ -16,6 +19,7 @@ export component SurfaceGroupWindow inherits Window {
     in-out property <int> projection;
     in-out property <string> material;
     in property <image> material-preview;
+    private property <image> no-image;
     in property <string> preview-material;
     in-out property <string> repeats-u: "1";
     in-out property <string> repeats-v: "1";
@@ -32,51 +36,26 @@ export component SurfaceGroupWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 14px;
+            spacing: Theme.space-lg;
             Text { text: "Map textures together"; font-size: Theme.font-display; font-weight: 600; }
-            Text { text: root.selection-label; color: Theme.text-muted; }
-            ComboBox {
-                model: ["Fit faces together", "Project along current view"];
-                current-index <=> root.projection;
-                selected => { root.edited(); }
+            if root.selection-label != "": MutedText { text: root.selection-label; }
+            FieldRow {
+                label: "Method"; label-width: 104px; inset: false;
+                ComboBox { horizontal-stretch: 1; model: ["Fit faces together", "Project along current view"]; current-index <=> root.projection; accessible-label: "Method"; selected => { root.edited(); } }
             }
-            Text {
-                text: root.projection == 0 ? "Fit a continuous texture across faces on the same plane. Choose which face supplies the texture direction." : "Fit a shared texture along the viewport's viewing direction. Edge-on faces cannot receive this projection.";
-                color: Theme.text-muted; wrap: word-wrap;
+            MutedText { text: root.projection == 0 ? "Fits one texture across faces on the same plane." : "Projects one texture onto the faces from your point of view. Preview again after you move the camera."; }
+            if root.projection == 0: FieldRow {
+                label: "Direction from"; label-width: 104px; inset: false;
+                ComboBox { horizontal-stretch: 1; model: root.references; current-index <=> root.reference-index; accessible-label: "Texture direction"; selected => { root.edited(); } }
             }
-            if root.projection == 0: HorizontalLayout {
-                spacing: 12px;
-                Text { text: "Texture direction"; vertical-alignment: center; color: Theme.text-muted; }
-                ComboBox { model: root.references; current-index <=> root.reference-index; selected => { root.edited(); } }
+            MaterialField { label-width: 104px; thumbnail: root.material == root.preview-material ? root.material-preview : root.no-image; placeholder: "One material for these faces"; material <=> root.material; edited => { root.edited(); } accepted => { root.load-material(); } browse => { root.browse(); } }
+            FieldRow {
+                label: "Tiles across"; label-width: 104px; inset: false;
+                LineEdit { text <=> root.repeats-u; input-type: decimal; accessible-label: "Horizontal tiles"; edited => { root.edited(); } }
+                Text { text: "×"; color: Theme.text-muted; vertical-alignment: center; }
+                LineEdit { text <=> root.repeats-v; input-type: decimal; accessible-label: "Vertical tiles"; edited => { root.edited(); } }
             }
-            HorizontalLayout {
-                spacing: 12px;
-                Rectangle {
-                    width: 80px; height: 80px;
-                    background: Theme.field; border-radius: 6px; border-width: 1px; border-color: Theme.border;
-                    if root.material == root.preview-material: Image { width: parent.width; height: parent.height; source: root.material-preview; image-fit: contain; }
-                }
-                VerticalLayout {
-                    spacing: 6px;
-                    alignment: center;
-                    Text { text: "Shared material"; font-weight: 600; }
-                    HorizontalLayout {
-                        spacing: Theme.space;
-                        LineEdit { text <=> root.material; placeholder-text: "Choose one material for these faces"; accessible-label: "Shared material"; edited => { root.edited(); } accepted => { root.load-material(); } }
-                        Button { text: "Choose material…"; clicked => { root.browse(); } }
-                    }
-                }
-            }
-            Text { text: "Tiles across the whole surface"; font-weight: 600; }
-            HorizontalLayout {
-                spacing: 12px;
-                Text { text: "Horizontal"; vertical-alignment: center; color: Theme.text-muted; }
-                LineEdit { text <=> root.repeats-u; input-type: decimal; edited => { root.edited(); } }
-                Text { text: "Vertical"; vertical-alignment: center; color: Theme.text-muted; }
-                LineEdit { text <=> root.repeats-v; input-type: decimal; edited => { root.edited(); } }
-            }
-            Text { text: "1 × 1 fits one tile across the combined bounds. More tiles make the texture smaller; fractions make it larger."; color: Theme.text-muted; wrap: word-wrap; }
-            if root.projection == 1: Text { text: "Projection follows the view direction without perspective distortion. Preview again after moving the camera."; color: Theme.text-muted; wrap: word-wrap; }
+            MutedText { text: "Horizontal × vertical, for the whole surface. 1 × 1 shows the texture once."; }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {

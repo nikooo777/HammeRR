@@ -187,7 +187,7 @@ fn rectangle_pointer(
     if phase == 2 {
         target.drag = None;
         window.set_rectangle_dragging(false);
-        window.set_message("Rectangle selected. Preview atlas fit before applying.".into());
+        window.set_message("Rectangle selected. Preview before applying.".into());
     } else if let Some(drag) = &mut target.drag {
         drag.expected = fields(window);
         drag.expected_rectangle = rectangle_fields(window);
@@ -469,7 +469,7 @@ fn choose_saved_region(
     window.set_ready(false);
     target.reviewed = None;
     show_rectangle(window);
-    window.set_message("Saved region chosen. Preview atlas fit before applying.".into());
+    window.set_message("Saved region chosen. Preview before applying.".into());
     Ok(())
 }
 
@@ -525,11 +525,14 @@ fn edit_saved_region(
     target.reviewed = None;
     window.set_ready(false);
     refresh_regions(window, target, session, selected)?;
-    window.set_message(match operation {
-        0 => "Region saved in the map in one Undo step. Preview atlas fit to use the current rectangle.",
-        1 => "Region renamed in one Undo step.",
-        _ => "Region deleted in one Undo step.",
-    }.into());
+    window.set_message(
+        match operation {
+            0 => "Region saved in the map in one Undo step. Preview to use the current rectangle.",
+            1 => "Region renamed in one Undo step.",
+            _ => "Region deleted in one Undo step.",
+        }
+        .into(),
+    );
     Ok(())
 }
 
@@ -568,7 +571,7 @@ fn apply(window: &AtlasWindow, target: &mut Target, session: &mut Session) -> Re
     }
     target.check(session)?;
     if target.reviewed.as_deref() != Some(fields(window).as_str()) || !window.get_ready() {
-        return Err("Fields changed. Preview atlas fit before applying.".into());
+        return Err("Fields changed. Preview before applying.".into());
     }
     session.check_face_preview_token(target.token)?;
     session.commit_face_preview(Actor::User)?;
@@ -670,7 +673,7 @@ impl Controller {
                 {
                     cancel_rectangle(&window, target);
                     window.set_message(
-                        "Rectangle selection cancelled. Preview atlas fit before applying.".into(),
+                        "Rectangle selection cancelled. Preview before applying.".into(),
                     );
                 }
             }
@@ -682,7 +685,7 @@ impl Controller {
                     if let Some(target) = target.borrow_mut().as_mut() {
                         let result = inspect(window, target, &mut lock(shared));
                         window.set_message(match result {
-                            Ok(()) => "Enter a rectangle, then Preview atlas fit.".into(),
+                            Ok(()) => "Enter a rectangle, then Preview.".into(),
                             Err(error) => {
                                 window.set_loaded(false);
                                 window.set_ready(false);
@@ -761,9 +764,7 @@ impl Controller {
                         window.set_preview(slint::Image::default());
                     }
                     show_rectangle(window);
-                    window.set_message(
-                        "Fields changed. Preview atlas fit again before applying.".into(),
-                    );
+                    window.set_message("Fields changed. Preview again before applying.".into());
                 });
             }
         });
@@ -850,7 +851,7 @@ impl Controller {
         );
         self.window
             .set_message(match inspect(&self.window, &mut target, session) {
-                Ok(()) => "Enter a rectangle, then Preview atlas fit.".into(),
+                Ok(()) => "Enter a rectangle, then Preview.".into(),
                 Err(error) => error.into(),
             });
         *self.target.borrow_mut() = Some(target);
@@ -867,7 +868,7 @@ impl Controller {
             let result = inspect(&self.window, target, session);
             self.window.set_ready(false);
             self.window.set_message(match result {
-                Ok(()) => "Enter a rectangle, then Preview atlas fit.".into(),
+                Ok(()) => "Enter a rectangle, then Preview.".into(),
                 Err(error) => {
                     self.window.set_loaded(false);
                     self.window.set_preview(slint::Image::default());

@@ -32,20 +32,32 @@ fn selected_detail(form: &Form, index: i32) -> String {
         .ok()
         .and_then(|index| form.cameras.get(index))
     else {
-        return "Choose an authored sky_camera. If the map has none, create one with Entity… and author its origin and scale. No camera is selected automatically.".into();
+        return if form.cameras.is_empty() {
+            "This map has no 3D sky. Build a small sealed room for it and place a sky_camera inside.".into()
+        } else {
+            String::new()
+        };
     };
     let mut detail = format!(
-        "{} · {}\nOrigin: {}\nScale: {}",
+        "{} · {}\nPosition {} · 1/{} scale",
         camera["id"].as_str().unwrap_or("unknown"),
         camera["targetname"]
             .as_str()
             .filter(|name| !name.is_empty())
             .unwrap_or("unnamed"),
-        camera["origin"],
+        camera["origin"]
+            .as_array()
+            .map_or_else(String::new, |origin| {
+                origin
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            }),
         camera["scale"],
     );
     if let Some(issue) = camera["issue"].as_str() {
-        detail.push_str(&format!("\nUnavailable: {issue}"));
+        detail.push_str(&format!("\n{issue}"));
     }
     detail
 }
@@ -105,7 +117,7 @@ fn present(window: &Sky3dWindow, form: &RefCell<Form>, report: Value) {
     let mut detail = selected_detail(&form, index);
     if let Some(geometry) = report["stats"]["geometry"].as_object() {
         detail.push_str(&format!(
-            "\nPrepared: {} surfaces · {} vertices · {} materials",
+            "\n{} surfaces · {} vertices · {} materials",
             geometry["surfaces"], geometry["vertices"], geometry["materials"]
         ));
     }
@@ -128,21 +140,11 @@ fn present(window: &Sky3dWindow, form: &RefCell<Form>, report: Value) {
     }
     if report["cameras_truncated"] == true {
         diagnostics.push(
-            "The list shows the first 64 sky cameras plus the current choice. Enter an exact Camera entity ID and click Use camera to choose another."
+            "The list shows the first 64 sky cameras. For another, enter its ID and click Use."
                 .into(),
         );
     }
     window.set_diagnostics(diagnostics.join("\n").into());
-    let limits = &report["limits"];
-    let render = &limits["render"];
-    window.set_limits(format!(
-        "Limits: {} camera choices · {} source brushes · {} source sides\nMiniature: {} vertices · {} indices · {} materials\nMemory: {} MiB preparation · {} MiB GPU assets · {} MiB target · {} pixels per target axis",
-        limits["camera_rows"], limits["region"]["source_brushes"], limits["region"]["source_sides"],
-        render["vertices"], render["indices"], render["materials"],
-        limits["cpu_bytes"].as_u64().unwrap_or_default() / (1024 * 1024),
-        render["gpu_asset_bytes"].as_u64().unwrap_or_default() / (1024 * 1024),
-        render["target_bytes"].as_u64().unwrap_or_default() / (1024 * 1024), render["target_dimension"],
-    ).into());
 }
 
 fn callback(
@@ -253,8 +255,26 @@ impl Controller {
 
     pub fn show(&self, session: &mut Session) -> Result<(), slint::PlatformError> {
         self.refresh(session);
+        self.choose_only_camera(session);
         self.window.set_message("".into());
         self.window.show()
+    }
+
+    fn choose_only_camera(&self, session: &mut Session) {
+        let camera = {
+            let form = self.form.borrow();
+            if self.window.get_camera_index() != 0 || form.cameras.len() != 1 {
+                return;
+            }
+            camera_id(&form, 1)
+        };
+        if camera.is_some()
+            && session
+                .set_sky3d_preview(self.window.get_preview_enabled(), camera)
+                .is_ok()
+        {
+            self.refresh(session);
+        }
     }
 
     pub fn refresh(&self, session: &mut Session) {

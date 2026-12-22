@@ -9,7 +9,7 @@ use crate::{RecoveryRow, RecoveryWindow};
 
 const PAGE_SIZE: usize = 20;
 
-fn age(created_ms: u64) -> String {
+pub fn age(created_ms: u64) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -19,6 +19,7 @@ fn age(created_ms: u64) -> String {
         0 => "just now".into(),
         1..=59 => format!("{minutes} min ago"),
         60..=1439 => format!("{} h ago", minutes / 60),
+        1440..=2879 => "yesterday".into(),
         _ => format!("{} days ago", minutes / 1440),
     }
 }
@@ -50,11 +51,11 @@ pub fn refresh(window: &RecoveryWindow, session: &Session) {
         window.set_settings_revision(settings.revision.to_string().into());
     }
     let state = if session.recovery_busy() {
-        "Writing a recovery snapshot…"
+        "Saving a copy…"
     } else if status["error"].is_string() {
         "Recovery needs attention"
     } else if !settings.settings.enabled {
-        "Automatic snapshots are off"
+        "Autosave is off"
     } else if status["pending_changes"] == true {
         "Unsaved changes · autosave is scheduled"
     } else {
@@ -90,9 +91,9 @@ pub fn refresh(window: &RecoveryWindow, session: &Session) {
     window.set_has_next(entries.len() > (page + 1) * PAGE_SIZE);
     window.set_summary(
         format!(
-            "{} recovery snapshot{}",
+            "{} cop{}",
             entries.len(),
-            if entries.len() == 1 { "" } else { "s" }
+            if entries.len() == 1 { "y" } else { "ies" }
         )
         .into(),
     );
@@ -115,7 +116,7 @@ pub fn refresh(window: &RecoveryWindow, session: &Session) {
         );
     } else {
         window.set_selected_id("".into());
-        window.set_selected_detail("Select a snapshot to recover or delete.".into());
+        window.set_selected_detail("Choose a copy to open or delete it.".into());
         window.set_confirm_delete(false);
     }
     window.set_rows(ModelRc::new(VecModel::from(
@@ -130,7 +131,7 @@ pub fn refresh(window: &RecoveryWindow, session: &Session) {
                     "{} · {} · {} KiB",
                     match entry.kind {
                         Kind::Autosave => "Autosave",
-                        Kind::Manual => "Manual snapshot",
+                        Kind::Manual => "Saved by hand",
                         Kind::BeforeSave => "Previous saved file",
                     },
                     age(entry.created_ms),
@@ -144,7 +145,7 @@ pub fn refresh(window: &RecoveryWindow, session: &Session) {
         append_warning(
             window,
             &format!(
-                "{} incomplete or unreadable snapshots were skipped. {}",
+                "{} damaged copies were skipped. {}",
                 listing.warnings.len(),
                 listing.warnings[0]
             ),

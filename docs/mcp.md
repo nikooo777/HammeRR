@@ -896,7 +896,7 @@ See [authored lighting preview](lighting-preview.md) for supported sources, rece
 - Omitting it is valid only with one live document. Desktop focus does not route requests.
 - `new_document` and `open_document` add a map. The limit is two maps.
 - `new_map` and `open_map` replace the target document's buffer.
-- MCP-created and restored maps stay hidden. `show_document` selects a persistent tab explicitly. Set `focus:false` for **Select silently** in an already visible workspace window; it does not request desktop focus. Finish pointer gestures, text composition and menus before switching.
+- MCP-created and restored maps stay hidden. `show_document` selects a persistent tab explicitly. Set `focus:false` for the eye button of the open documents list, in an already visible workspace window; it does not request desktop focus. Finish pointer gestures, text composition and menus before switching.
 - Result metadata identifies the routed document.
 
 Before New, Open, Recent maps or recovery, check `get_map_info.document_close.discard_required`.
@@ -2936,7 +2936,7 @@ channel/EV color decode. Repeated and unused vertices are not collapsed.
 Use `set_baked_surfaces` with `action:"frame_prop_sample"`, the same `token`,
 `prop`, `section` and `vertex`; optional `aspect` is finite 0.01–100.
 `action:"show_prop_sample_guide"` takes the same identity without `aspect`;
-`action:"clear_prop_sample_guide"` takes `token`. Closing **Baked prop samples**
+`action:"clear_prop_sample_guide"` takes `token`. Closing **Lighting samples…**
 leaves an explicitly requested guide in place. These operations reuse the
 prepared source/material/output guards; unavailable or stale samples reject
 without moving the camera or changing map/history/selection.
@@ -3247,7 +3247,7 @@ unverified metadata leaves valid native/color inspection available. Addresses
 remain captured and historical after source changes; selection uses only a current
 verified capture. Source copies cap at 128 KiB per report, within the
 256 KiB report cap. Reduce the existing `prop_limit` (1–32) after a page-budget
-refusal; the desktop uses **Props per page** for the same operation.
+refusal.
 
 `inspect_baked_lightmaps` previews follow the native rectangular grid, not the actual bake sampling points. The BSP does not store those positions. Builds use [covered boundary sampling and checked contact origins](compile-and-play.md#lightmap-boundary-sampling), and remove [whole matching internal detail caps](compile-and-play.md#world-geometry-and-visibility). These use the existing compile operations without a new setting; geometry, clearance and resource failures remain errors.
 
@@ -3271,7 +3271,7 @@ Leaf rows and `position` also expose `area` and `water_data` as signed
 shared cluster does not imply a shared area or liquid region. The fields describe
 captured BSP data, not live player state or active portal/occluder culling.
 
-To inspect a native light's source visibility, use the retained `build_token` and `target: {"kind":"world_light","channel":"ldr","ordinal":N}`; `channel` can also be `"hdr"`. POINT, SPOT and SURFACE records use their stored source cluster from the same owned BSP, without a position lookup. `target` retains the requested identity; `world_light` reports `channel`, `ordinal` and `cluster`, and `selection` describes that cluster. Directional sky, unknown kinds, unbaked channels, invalid ordinals and invalid source clusters reject. Historical intact output remains readable. The human action is **Inspect source visibility** in **Inspect compiled lights…**. PVS/PAS is potential visibility/audibility, not native direct-light winners, falloff, ray occlusion or exact finite-area visibility.
+To inspect a native light's source visibility, use the retained `build_token` and `target: {"kind":"world_light","channel":"ldr","ordinal":N}`; `channel` can also be `"hdr"`. POINT, SPOT and SURFACE records use their stored source cluster from the same owned BSP, without a position lookup. `target` retains the requested identity; `world_light` reports `channel`, `ordinal` and `cluster`, and `selection` describes that cluster. Directional sky, unknown kinds, unbaked channels, invalid ordinals and invalid source clusters reject. Historical intact output remains readable. The human action is **Show visibility…** in **Compiled lights…**. PVS/PAS is potential visibility/audibility, not native direct-light winners, falloff, ray occlusion or exact finite-area visibility.
 
 `frame_compiled_visibility` takes an explicit token, leaf/portal target and optional `aspect` (default 1). `set_compiled_visibility_overlay` defaults to `mode: {"kind":"selected"}` for one selected leaf box or portal ring. With `mode: {"kind":"destinations","visibility":"pvs"}` or `"pas"`, pass a clustered leaf, cluster or `world_light` target to show every native world-leaf bounds box joined to that complete native destination row. A light guide retains the requested target and reports its `world_light` identity and `source_cluster`. Camera/position sources first resolve through inspection; use the returned Leaf target. Guide membership is independent of report pages. The response includes mode, source cluster, destination cluster count, leaf count, exact bounded `native_leaves`, retained bytes, line vertices and caps. Complete sets above 512 leaves or the 256 KiB bounds/renderer allowance refuse without replacing the previous guide; ordinary inspection still works. Potential destination bounds are not rendered faces, exact cells or current game occlusion. Omit/null `target` to clear either guide. Both require current owned data when showing or framing, preserve ordinary drafts and refuse active viewport gestures. Stale guides are suppressed during scene updates. Historical intact inspection stays read-only; missing, changed or unverifiable output clears rows/totals. These tools accept no file path. Freshness covers committed map/settings and consumed compiler-source guards, not an entire runtime asset closure.
 

@@ -4,10 +4,13 @@
 
 Reopen a map with its remembered content, entity definitions, build settings and game paths.
 
+For a quick start, choose a map under **File → Open recent**. Use the window
+when the current map has unsaved changes, a map has moved, or you want to see its settings first.
+
 1. Choose **File → Recent maps…**.
-2. Select a map. Review its full path and **Remembered context**.
-3. If needed, select **Discard current unsaved edits and drafts when opening**.
-4. Click **Open selected map**. Use **Cancel operation** to stop background validation.
+2. Select a map. Its full path and what it **Opens with** appear.
+3. If needed, select **Discard the unsaved changes in the current map**.
+4. Click **Open map**, or double-click the entry. Use **Cancel operation** to stop background validation.
 
 The map and saved context load together. A failure keeps the current map,
 content and drafts. Later changes to a named profile do not change this saved context.
@@ -19,7 +22,7 @@ New edits or drafts invalidate an earlier discard acknowledgement.
 
 1. Select its old entry.
 2. Click **Locate moved map…** and choose the existing `.vmf` file.
-3. Review the new path, then click **Open selected map**.
+3. Review the new path, then click **Open map**.
 
 Locate keeps the saved context. It does not move files or open the map.
 Copy relative instance files and assets yourself. The selected source path
@@ -28,9 +31,9 @@ A destination already listed under another path requires resolving that duplicat
 
 ## Manage the list
 
-- **Reload saved list** reads outside changes and checks availability.
+- **Reload the list** reads outside changes and checks availability.
 - **Remove from list** forgets the chosen entry.
-- **Confirm clear list → Clear list** forgets all entries.
+- **Remove every map → Clear list** forgets all entries.
 - **Close** closes the dialog and cancels its pending work.
 
 These actions do not delete map files. Successful Open/Save moves the path to the front.
@@ -45,7 +48,7 @@ content, definitions, game paths or build settings updates the saved context.
 - Old entries without content metadata keep current mounts and FGD. They restore compatible build settings only while no build is active.
 - If a symbolic link changes while a map is open, the editor stops updating its entry. Reopen the intended file or use **Save as…**.
 - A missing file needs **Locate moved map…** or an explicit **Open…**.
-- A storage conflict requires **Reload saved list** before another change.
+- A storage conflict requires **Reload the list** before another change.
 - A map can save successfully even when updating its recent-list entry fails.
 
 MCP: `get_recent_maps`, `open_recent_map`, `relocate_recent_map` and `cancel_recent_map`.

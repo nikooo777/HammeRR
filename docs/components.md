@@ -8,24 +8,24 @@ Reshape a brush through its corners, edges or faces.
 
 1. Select brushes.
 2. Open **Reshape brushes…**.
-3. Set **Brush scope** to one brush or **All selected**.
-4. Choose **Edges**, **Vertices** or **Faces**.
-5. Click **Pick in viewport**.
+3. Set **Brush** to one brush or **All selected**.
+4. Choose **Corners**, **Edges** or **Faces**.
+5. Click **Pick in the viewport**.
 6. Click components to select them.
 
 <kbd>Ctrl</kbd>+click toggles a component. Empty space clears the selection.
-Use **Add to scope** or **Remove from scope** for a custom brush set.
-**Stop viewport picking** returns to object picking.
+Choosing a brush can **Work on it**, **Add it** or **Leave it out**, so you can build your own set of brushes.
+**Stop picking** returns to object picking.
 
 ## Move
 
-1. Choose **Move selection**.
-2. Enter an XYZ offset.
+1. Choose **Move**.
+2. Enter **Move by**.
 3. Click **Preview move**.
 4. Click **Apply move**.
 
-Move handles provide the same operation. Release a drag to apply it.
-**Use editor grid snapping** controls component snapping.
+**Show move handles in the viewport** lets you drag instead. Release a drag to apply it.
+**Snap to the grid** controls component snapping.
 Enable **Keep textures at corners** to attach textures during the change.
 
 A face must remain flat, and the brush must remain convex.
@@ -33,31 +33,31 @@ Moving one box corner often fails; move an edge or the entire face instead.
 
 ## Scale and rotate
 
-1. Choose **Scale selection** or **Rotate selection**.
+1. Choose **Scale** or **Rotate**.
 2. Enter positive scale factors or world-axis rotation angles.
-3. Choose **Center of selected components** or **World position** under **Pivot**.
+3. Under **Pivot**, choose **Center of the selection** or **World position**.
 4. Preview the result.
 5. Apply the result.
 
 Unselected corners remain fixed.
 **Discard preview** restores the prior component selection.
 
-## Weld corners
+## Merge corners
 
-1. Choose **Weld corners**.
-2. Select at least two vertices per brush.
-3. Choose **Average selected corners**, **Existing brush corner** or **World position**.
-4. Click **Preview weld**.
-5. Click **Apply weld**.
+1. Choose **Merge corners**.
+2. Select at least two corners per brush.
+3. Choose **Between the selected corners**, **Another corner of the brush** or **World position**.
+4. Click **Preview merge**.
+5. Click **Merge corners**.
 
 Collapsed faces are removed. Surviving faces retain their IDs and materials.
-**Keep textures at surviving corners** preserves supported texture attachment.
+**Keep textures at corners** preserves supported texture attachment.
 
 ## Split and raise
 
 1. Choose **Split and raise**.
 2. Select one face or edge per brush.
-3. Set **Raise outward**.
+3. Set **Raise**.
 4. Click **Preview split**.
 5. Click **Apply split**.
 

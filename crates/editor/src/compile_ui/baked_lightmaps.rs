@@ -433,7 +433,8 @@ impl Form {
             self.window.set_build_state(state_text(&current).into());
             self.window.set_has_preview(false);
             self.window.set_preview(slint::Image::default());
-            self.window.set_selected("Build, source or settings changed. Choose Inspect face to refresh this inspection.".into());
+            self.window
+                .set_selected("The map or build changed. Click Show face to refresh.".into());
             self.window.set_diagnostics(
                 current["diagnostics"]
                     .as_array()
@@ -519,7 +520,7 @@ pub(super) fn bind(
                         entered.channel == frame.channel && entered.face == Some(frame.face)
                     })
                     .ok_or_else(|| {
-                        "Inspect face before framing the entered channel and face".to_owned()
+                        "Show the face before framing the entered channel and face".to_owned()
                     })
                     .and_then(|frame| {
                         session.frame_compiled_face(
@@ -647,10 +648,7 @@ pub(super) fn bind(
             window.set_can_frame(false);
             lists.borrow_mut().frame = None;
             window.set_preview(slint::Image::default());
-            window.set_selected(
-                "Choose Inspect face to inspect the entered channel, face, style and map indices."
-                    .into(),
-            );
+            window.set_selected("Click Show face to see these numbers.".into());
         }
     });
     window.on_close_dialog({

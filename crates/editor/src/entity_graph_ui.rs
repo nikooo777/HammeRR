@@ -37,12 +37,15 @@ fn clear(window: &EntityGraphWindow, state: &RefCell<State>) {
         ..State::default()
     };
     window.set_rows(slint::ModelRc::default());
-    unavailable_canvas(window, "Inspect graph to show the complete bounded canvas.");
+    unavailable_canvas(
+        window,
+        "Select entities in the map, then choose Use selected entities.",
+    );
     window.set_can_act(false);
     window.set_has_next(false);
     window.set_has_previous(false);
-    window.set_summary("Inspect graph to capture the current map.".into());
-    window.set_page_summary("No retained graph page".into());
+    window.set_summary("".into());
+    window.set_page_summary("".into());
 }
 
 fn unavailable_canvas(window: &EntityGraphWindow, reason: &str) {
@@ -63,25 +66,22 @@ fn traversal(window: &EntityGraphWindow) -> Result<Traversal, String> {
         .take(editor_core::session::entity_graph::MAX_ROOTS + 1)
         .map(|value| match crate::identity::parse_id(value)? {
             ObjectId::Entity(id) => Ok(id),
-            _ => Err("Graph roots must be entity IDs".into()),
+            _ => Err("Enter entity IDs, such as entity:12".into()),
         })
         .collect::<Result<Vec<_>, String>>()?;
     if roots.len() > editor_core::session::entity_graph::MAX_ROOTS {
-        return Err("Graph supports at most 64 captured roots; reduce the entity selection".into());
+        return Err("The graph can start from at most 64 entities. Select fewer.".into());
     }
-    let direction = match window.get_direction().as_str() {
-        "Incoming" => Direction::Incoming,
-        "Both" => Direction::Both,
+    let direction = match window.get_direction() {
+        1 => Direction::Incoming,
+        2 => Direction::Both,
         _ => Direction::Outgoing,
     };
     Ok(Traversal {
         roots,
         direction,
-        depth: window
-            .get_depth()
-            .parse()
-            .map_err(|_| "Graph depth must be an integer from 1 to 16")?,
-        scope: if window.get_scope() == "Expanded instances" {
+        depth: window.get_depth().unsigned_abs() as usize,
+        scope: if window.get_expand_instances() {
             Scope::Expanded
         } else {
             Scope::Authored
@@ -108,7 +108,7 @@ fn selection_mode(window: &EntityGraphWindow) -> SelectMode {
 fn present_diagram(window: &EntityGraphWindow, diagram: &Diagram) -> Result<(), String> {
     if diagram.nodes.len() > MAX_CANVAS_NODES || diagram.edges.len() > MAX_CANVAS_EDGES {
         return Err(format!(
-            "Canvas unavailable: {} nodes and {} relationships exceed the desktop limit of {MAX_CANVAS_NODES} nodes / {MAX_CANVAS_EDGES} relationships. Use List or inspect with fewer roots or a smaller depth. No partial canvas is drawn.",
+            "{} entities and {} connections are too many to draw. Use List, start from fewer entities, or follow fewer steps.",
             diagram.nodes.len(),
             diagram.edges.len()
         ));
@@ -255,7 +255,7 @@ fn choose_node(window: &EntityGraphWindow, state: &RefCell<State>, id: &str) {
     window.set_chosen_node(id.into());
     window.set_chosen_edge(-1);
     let mut details = format!(
-        "{} · {}\nSource {} · authored owner {} · depth {}{}{}",
+        "{} · {}\n{} · {}{}",
         if node.targetname.is_empty() {
             "Unnamed"
         } else {
@@ -263,20 +263,19 @@ fn choose_node(window: &EntityGraphWindow, state: &RefCell<State>, id: &str) {
         },
         node.classname,
         node.id,
-        node.owner,
-        node.depth,
-        if node.root { " · captured root" } else { "" },
-        if node.id != node.owner {
-            " · read-only instance source"
+        if node.root {
+            "the graph starts here".to_owned()
         } else {
-            ""
+            crate::count::count(node.depth, "step from the start", "steps from the start")
+        },
+        if node.id == node.owner {
+            String::new()
+        } else {
+            format!(" · placed by {}", node.owner)
         },
     );
     if let Some(provenance) = &node.provenance {
-        details.push_str(&format!(
-            "\nInstance source {}",
-            provenance_text(provenance)
-        ));
+        details.push_str(&format!("\n{}", provenance_text(provenance)));
     }
     window.set_selection_details(details.into());
 }
@@ -315,11 +314,32 @@ fn choose_edge(window: &EntityGraphWindow, state: &RefCell<State>, index: i32) {
     };
     window.set_chosen_node("".into());
     window.set_chosen_edge(index);
-    window.set_selection_details(format!(
-        "{} → {} · {} → {}\nConnection {} · {} · target {:?} · parameter {:?} · delay {} s · firing count {}",
-        edge.source, edge.target, edge.output, edge.input, edge.connection_index,
-        edge.resolution, edge.target_reference, edge.parameter, edge.delay, edge.times,
-    ).into());
+    let name = |id: &str| {
+        state
+            .diagram
+            .iter()
+            .flat_map(|diagram| &diagram.nodes)
+            .find(|node| node.id == id)
+            .map(|node| node.targetname.as_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(id)
+            .to_owned()
+    };
+    let mut details = format!(
+        "{} → {}\n{} → {}\n{}",
+        edge.output,
+        edge.input,
+        name(&edge.source),
+        name(&edge.target),
+        crate::connection_ui::timing(edge.delay, edge.times),
+    );
+    if !edge.parameter.is_empty() {
+        details.push_str(&format!(" · with {}", edge.parameter));
+    }
+    if name(&edge.target) != edge.target_reference {
+        details.push_str(&format!("\nTarget text: {}", edge.target_reference));
+    }
+    window.set_selection_details(details.into());
 }
 
 fn act_on_node(
@@ -334,7 +354,7 @@ fn act_on_node(
         let report = state.report.as_ref().ok_or("Inspect the graph first")?;
         let id = window.get_chosen_node().to_string();
         if id.is_empty() {
-            return Err("Choose a graph node first".into());
+            return Err("Choose an entity in the graph first".into());
         }
         if frame {
             session
@@ -359,18 +379,7 @@ fn act_on_node(
         }
     })();
     match result {
-        Ok(matched) => window.set_message(
-            format!(
-                "{} {matched} graph node{}",
-                if frame {
-                    "Framed"
-                } else {
-                    "Selected the authored owner of"
-                },
-                if matched == 1 { "" } else { "s" },
-            )
-            .into(),
-        ),
+        Ok(_) => window.set_message("".into()),
         Err(error) => {
             clear(window, state);
             window.set_message(error.into());
@@ -402,14 +411,26 @@ fn root_summary(window: &EntityGraphWindow, session: &Session, roots: &[u32]) {
         })
         .collect::<Vec<_>>();
     if roots.len() > 3 {
-        labels.push(format!("{} more captured roots", roots.len() - 3));
+        labels.push(format!("and {} more", roots.len() - 3));
     }
     window.set_root_summary(if labels.is_empty() {
-        "Select entities in the map, then choose Use selected entities.".into()
+        "".into()
     } else {
-        labels.join("; ").into()
+        labels.join("\n").into()
     });
 }
+fn set_roots(window: &EntityGraphWindow, session: &Session, roots: &[u32]) {
+    window.set_roots(
+        roots
+            .iter()
+            .map(|&id| crate::identity::id_string(ObjectId::Entity(id)))
+            .collect::<Vec<_>>()
+            .join(", ")
+            .into(),
+    );
+    root_summary(window, session, roots);
+}
+
 fn use_selection(window: &EntityGraphWindow, session: &Session) {
     let roots = session
         .selected_ids()
@@ -419,20 +440,31 @@ fn use_selection(window: &EntityGraphWindow, session: &Session) {
             _ => None,
         })
         .collect::<Vec<_>>();
-    window.set_roots(
-        roots
-            .iter()
-            .map(|&id| crate::identity::id_string(ObjectId::Entity(id)))
-            .collect::<Vec<_>>()
-            .join(", ")
-            .into(),
-    );
-    root_summary(window, session, &roots);
+    set_roots(window, session, &roots);
+}
+
+fn use_map(window: &EntityGraphWindow, session: &Session) {
+    let roots = session
+        .document()
+        .vmf()
+        .entities
+        .iter()
+        .filter(|entity| {
+            !entity.hidden
+                && entity
+                    .connections
+                    .as_ref()
+                    .is_some_and(|connections| !connections.is_empty())
+        })
+        .map(|entity| entity.id)
+        .take(editor_core::session::entity_graph::MAX_ROOTS)
+        .collect::<Vec<_>>();
+    set_roots(window, session, &roots);
 }
 
 fn present(window: &EntityGraphWindow, report: &Inspection) {
-    let (offset, total, next, rows) = match window.get_section().as_str() {
-        "Relationships" => (
+    let (offset, total, next, rows) = match window.get_section() {
+        1 => (
             report.edges.offset,
             report.edges.total,
             report.edges.next_offset,
@@ -447,14 +479,21 @@ fn present(window: &EntityGraphWindow, report: &Inspection) {
                     )
                     .into(),
                     details: format!(
-                        "{} → {} · connection {} · {} · target {:?} · parameter {:?} · delay {} s · firing count {}",
-                        row.source, row.target, row.connection_index, row.resolution, row.target_reference, row.parameter, row.delay, row.times
+                        "{} · {} → {}{}",
+                        crate::connection_ui::timing(row.delay, row.times),
+                        row.source,
+                        row.target,
+                        if row.parameter.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · with {}", row.parameter)
+                        }
                     )
                     .into(),
                 })
                 .collect::<Vec<_>>(),
         ),
-        "Unresolved (whole map)" => (
+        2 => (
             report.unresolved.offset,
             report.unresolved.total,
             report.unresolved.next_offset,
@@ -463,18 +502,12 @@ fn present(window: &EntityGraphWindow, report: &Inspection) {
                 .rows
                 .iter()
                 .map(|row| EntityGraphRow {
-                    title: format!(
-                        "{} · connection {} · {} · {}",
-                        row.source_label, row.connection_index, row.output, row.status
-                    )
-                    .into(),
+                    title: format!("{} · {}", row.source_label, row.output).into(),
                     details: format!(
-                        "{} · {}\nStored: {}\nCandidates: {} ({} total)",
+                        "{} · {}\n{}",
                         row.source,
                         row.reason,
-                        row.raw,
-                        row.candidates.join(", "),
-                        row.candidates_total
+                        row.raw.replace('\u{1b}', " | ")
                     )
                     .into(),
                 })
@@ -489,28 +522,55 @@ fn present(window: &EntityGraphWindow, report: &Inspection) {
                 .rows
                 .iter()
                 .map(|row| EntityGraphRow {
-                    title: format!("{} · {}", if row.targetname.is_empty() { "Unnamed" } else { &row.targetname }, row.classname).into(),
+                    title: format!(
+                        "{} · {}",
+                        if row.targetname.is_empty() {
+                            "Unnamed"
+                        } else {
+                            &row.targetname
+                        },
+                        row.classname
+                    )
+                    .into(),
                     details: format!(
-                        "{} · authored owner {} · depth {}{}{}",
-                        row.id, row.owner, row.depth,
-                        if row.root { " · root" } else { "" },
-                        row.provenance.as_ref().map(|value| format!("\nInstance source {}", provenance_text(value))).unwrap_or_default(),
+                        "{} · {}{}",
+                        row.id,
+                        if row.root {
+                            "the graph starts here".to_owned()
+                        } else {
+                            crate::count::count(
+                                row.depth,
+                                "step from the start",
+                                "steps from the start",
+                            )
+                        },
+                        row.provenance
+                            .as_ref()
+                            .map(|value| format!("\n{}", provenance_text(value)))
+                            .unwrap_or_default(),
                     )
                     .into(),
                 })
                 .collect(),
         ),
     };
-    window.set_summary(format!("{} reached nodes · {} relationships · {} unresolved map connections · generation {} / revision {}", report.traversal_nodes, report.traversal_edges, report.unresolved_connections, report.generation, report.revision).into());
-    window.set_page_summary(
-        format!(
-            "{} displayed rows from {} · {} filtered total",
-            rows.len(),
-            offset,
-            total
-        )
-        .into(),
+    let mut summary = format!(
+        "{} · {}",
+        crate::count::count(report.traversal_nodes, "entity", "entities"),
+        crate::count::count(report.traversal_edges, "connection", "connections")
     );
+    if report.unresolved_connections > 0 {
+        summary.push_str(&format!(
+            "\n{} in the map with an unknown target. See List → Unknown targets.",
+            crate::count::count(report.unresolved_connections, "connection", "connections")
+        ));
+    }
+    window.set_summary(summary.into());
+    window.set_page_summary(if rows.is_empty() {
+        "".into()
+    } else {
+        format!("{}–{} of {total}", offset + 1, offset + rows.len()).into()
+    });
     window.set_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
     window.set_has_previous(offset > 0);
     window.set_has_next(next.is_some());
@@ -540,9 +600,9 @@ fn inspect(
             .ok_or("Inspect the graph before paging")?
     };
     if direction != 0 {
-        let offset = match window.get_section().as_str() {
-            "Relationships" => &mut query.edge_offset,
-            "Unresolved (whole map)" => &mut query.unresolved_offset,
+        let offset = match window.get_section() {
+            1 => &mut query.edge_offset,
+            2 => &mut query.unresolved_offset,
             _ => &mut query.node_offset,
         };
         *offset = if direction > 0 {
@@ -555,7 +615,7 @@ fn inspect(
     query.snapshot = Some(report.snapshot.clone());
     root_summary(window, session, &query.traversal.roots);
     present(window, &report);
-    unavailable_canvas(window, "Preparing the complete graph canvas…");
+    unavailable_canvas(window, "");
     let diagram = match session.inspect_entity_graph_diagram(&query.traversal, &report.snapshot) {
         Ok(diagram) => match present_diagram(window, &diagram) {
             Ok(()) => Some(diagram),
@@ -567,7 +627,7 @@ fn inspect(
         Err(error) => {
             unavailable_canvas(
                 window,
-                &format!("Canvas unavailable: {error}. Use List or reduce roots/depth."),
+                &format!("{error}. Use List, or start from fewer entities."),
             );
             None
         }
@@ -580,8 +640,28 @@ fn inspect(
         retired: false,
     };
     window.set_message("".into());
+    let untouched = state
+        .borrow()
+        .diagram
+        .as_ref()
+        .is_some_and(|diagram| diagram.view == View::default());
+    if untouched {
+        window.set_fit_due(true);
+    }
     Ok(())
 }
+
+fn refresh(window: &EntityGraphWindow, session: &Session, state: &RefCell<State>) {
+    if window.get_roots().trim().is_empty() {
+        clear(window, state);
+        return;
+    }
+    if let Err(error) = inspect(window, session, state, 0) {
+        clear(window, state);
+        window.set_message(error.into());
+    }
+}
+
 fn admitted(
     window: &slint::Weak<EntityGraphWindow>,
     access: &DocumentContinuation,
@@ -605,7 +685,6 @@ fn admitted(
     if let Err(error) = result {
         clear(&window, state);
         window.set_message(error.into());
-        window.set_summary("Graph owner unavailable".into());
     }
 }
 impl Form {
@@ -722,8 +801,7 @@ impl Form {
                             || report.revision != session.document().revision()
                     });
                     if changed {
-                        clear(window, &state);
-                        window.set_message("Map changed; inspect the graph again.".into());
+                        refresh(window, session, &state);
                     } else if let Some(report) = state.borrow().report.as_ref() {
                         present(window, report);
                     }
@@ -735,7 +813,16 @@ impl Form {
             move || {
                 admitted(&window, &access, &state, |window, session| {
                     use_selection(window, session);
-                    clear(window, &state);
+                    refresh(window, session, &state);
+                })
+            }
+        });
+        window.on_roots_from_map({
+            let (window, access, state) = (window.as_weak(), access.downgrade(), state.clone());
+            move || {
+                admitted(&window, &access, &state, |window, session| {
+                    use_map(window, session);
+                    refresh(window, session, &state);
                 })
             }
         });
@@ -743,10 +830,7 @@ impl Form {
             let (window, access, state) = (window.as_weak(), access.downgrade(), state.clone());
             move || {
                 admitted(&window, &access, &state, |window, session| {
-                    if let Err(error) = inspect(window, session, &state, 0) {
-                        clear(window, &state);
-                        window.set_message(error.into());
-                    }
+                    refresh(window, session, &state);
                 })
             }
         });
@@ -779,10 +863,7 @@ impl Form {
                         )
                     })();
                     match result {
-                        Ok(result) => window.set_message(
-                            format!("Selected from {} complete traversal nodes", result.matched)
-                                .into(),
-                        ),
+                        Ok(_) => window.set_message("".into()),
                         Err(error) => {
                             clear(window, &state);
                             window.set_message(error.into());
@@ -809,9 +890,7 @@ impl Form {
                         )
                     })();
                     match result {
-                        Ok(result) => window.set_message(
-                            format!("Framed {} complete traversal nodes", result.matched).into(),
-                        ),
+                        Ok(_) => window.set_message("".into()),
                         Err(error) => {
                             clear(window, &state);
                             window.set_message(error.into());
@@ -842,9 +921,15 @@ impl Form {
     }
     pub fn show(&self, session: &Session, aspect: f32) -> Result<(), slint::PlatformError> {
         use_selection(&self.window, session);
+        if self.window.get_roots().is_empty() {
+            use_map(&self.window, session);
+        }
         self.window.set_aspect(aspect);
-        clear(&self.window, &self.state);
-        self.window.show()
+        self.window.show()?;
+        if !self.state.borrow().retired {
+            refresh(&self.window, session, &self.state);
+        }
+        Ok(())
     }
     pub(crate) fn hide_windows(&self, errors: &mut Vec<String>) {
         self.state.borrow_mut().retired = true;
@@ -864,9 +949,7 @@ impl Form {
                 || report.revision != session.document().revision()
         });
         if changed {
-            clear(&self.window, &self.state);
-            self.window
-                .set_message("Map changed; inspect the graph again.".into());
+            refresh(&self.window, session, &self.state);
             return;
         }
         let request = {

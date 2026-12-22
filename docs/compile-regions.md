@@ -11,16 +11,16 @@ and adds no walls between adjoining boxes. The source map stays intact.
 1. Open **Compile region…** or **Region build…**.
 2. If boxes exist, choose **Edit a box**. In **Region**, select a box or **New region…**.
 3. For a new box, enter a unique **Name**. The first name is optional.
-4. Enter **Minimum** and **Maximum**, or click **Use selection / map bounds**.
-5. Select **Enable region for builds**.
-6. Click **Preview region**, then **Frame region**. Check the orange box.
+4. Enter **Minimum** and **Maximum**, or click **Use selection or map bounds**.
+5. Select **Build only this region**.
+6. Click **Preview**, then **Show in view**. Check the orange box.
 7. Click **Apply region**. Save the VMF to keep the regions.
 8. Compile. Check **Compile scope at build start** in **Build details…**.
 
 Adding or editing a box selects it alone. **Cancel** discards the preview.
 Compile regions are separate from the editor's [working region](working-region.md).
 
-**Use selection / map bounds** rounds the corners out to whole units.
+**Use selection or map bounds** rounds the corners out to whole units.
 It widens thin selections to at least 16 units on each axis.
 You can enter exact fractions, such as `128.25`. If a boundary would
 move in the BSP, align it to the grid or move it clear of nearby faces.
@@ -28,8 +28,8 @@ move in the BSP, align it to the grid or move it clear of nearby faces.
 ## Build several boxes together
 
 1. Open **Compile region…** or **Region build…**. Select **Build a set**.
-2. Select **Enable selected regions for builds**. Click the rows to change the set.
-3. Click **Preview set**, then **Frame region**. Check all orange boxes.
+2. Select **Build only the marked regions**. Click the rows to change the set.
+3. Click **Preview**, then **Show in view**. Check all orange boxes.
 4. Click **Apply set**. Save the VMF to keep the selection.
 5. Compile. Check the box coordinates in **Build details…**.
 
@@ -39,19 +39,19 @@ Overlapping boxes include each object only once.
 
 ## Return to full-map builds
 
-In **Build a set**, clear **Enable selected regions for builds**.
-Click **Preview set**, then **Apply set**. The selection stays in the map.
-For one box, clear **Enable region for builds**, preview and apply.
+In **Build a set**, clear **Build only the marked regions**.
+Click **Preview**, then **Apply set**. The selection stays in the map.
+For one box, clear **Build only this region**, preview and apply.
 
 ## Remove a saved region
 
 1. Choose **Edit a box**. Select the box in **Region**.
-2. Click **Preview removal**. Check the name and the effect on builds.
-3. Click **Apply region**. Other selected boxes stay active.
+2. Click **Remove region…**. Check the name and the effect on builds.
+3. Click **Remove**. Other selected boxes stay active.
    Removing the last active box restores full-map builds.
 
 > [!WARNING]
-> **Preview clear all** removes all imported region metadata on Apply.
+> **Clear all…** followed by **Remove** deletes all imported region metadata.
 > Use it only if you cannot edit the imported boxes. If the editor offers
 > to repair invalid bounds, enter new corners instead.
 

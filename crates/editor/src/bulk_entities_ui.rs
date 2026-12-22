@@ -162,9 +162,7 @@ impl Controller {
                 state.borrow_mut().dirty = true;
                 if let Some(window) = window.upgrade() {
                     window.set_can_apply(false);
-                    window.set_message(
-                        "Preview class changes to validate every captured entity".into(),
-                    );
+                    window.set_message("Click Preview to check every entity".into());
                 }
             }
         });

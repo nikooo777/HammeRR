@@ -11,7 +11,7 @@ Choose objects, faces or bounded groups of visible geometry.
 3. Use <kbd>Ctrl</kbd>+click to toggle membership.
 
 Use **Select → Pick world brushes**, **Pick brush entities** and **Pick point entities and models** to choose which types clicks can select.
-<kbd>Alt</kbd>+click cycles overlapping object hits. **Bypass groups** selects individual members.
+<kbd>Alt</kbd>+click cycles overlapping object hits. **Ignore groups when selecting** selects individual members.
 
 ## Choose the object selection unit
 
@@ -24,7 +24,7 @@ Use **Select → Pick world brushes**, **Pick brush entities** and **Pick point 
 members. **Objects** ignores groups and selects a complete world brush or entity.
 **Solids** selects one world brush or one brush inside a brush entity. Point
 entities, models, helpers, ropes and instance references remain individual entities.
-**Bypass groups** in **Object groups…** switches between **Objects** and **Groups**.
+**Ignore groups when selecting** in **Object groups…** switches between **Objects** and **Groups**.
 
 ![One child brush selected inside a brush entity](images/solid-selection.png)
 
@@ -51,8 +51,8 @@ These switches keep selection and picking active.
 ## Save selection defaults
 
 1. Choose **Select → Object selection** and the types in the **Select** menu.
-2. Choose **Edit → Preferences → Selection defaults…**, then **Startup defaults**.
-3. Compare **Current session** with **Startup defaults**.
+2. Choose **Edit → Preferences… → Selection**.
+3. Compare **Now** with **At startup**.
 4. Click **Save current as defaults** to use these rules for future documents.
 5. Click **Apply saved defaults** to restore the saved rules in this document.
 
@@ -64,11 +64,11 @@ or explicitly replace it with **Reset saved defaults**.
 ## Named selection profiles
 
 1. Choose **Select → Object selection** and the types in the **Select** menu.
-2. Choose **Edit → Preferences → Selection defaults…**, then **Named profiles**.
+2. Choose **Edit → Preferences… → Selection** and find **NAMED PROFILES**.
 3. Enter **Profile name**, then click **Save current as profile**.
-4. Click a saved name in the list, then **Apply selected profile**.
+4. Click a saved name in the list, then **Apply profile**.
 
-**Replace selected profile** saves the current mode and filters under the selected name.
+**Replace with current** saves the current mode and filters under the selected name.
 To rename it, edit **Profile name**, then click **Rename profile**.
 **Delete profile** removes the selected saved profile.
 

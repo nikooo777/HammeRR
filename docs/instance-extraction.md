@@ -8,15 +8,15 @@ pivot sets the origin for later movement and rotation.
 
 1. Save the parent map and create the destination directory.
 2. Select eligible world brushes, complete ordinary `func_detail` owners or existing instance references in **Objects** mode.
-3. Open **Extract selection to instance…**.
-4. Enter a new relative VMF path.
-5. Choose a **Pivot**. **World origin (0, 0, 0)** keeps the original child coordinates. **Selection centre** uses the centre of the selected objects’ bounds. **Custom** uses the world-space **X**, **Y** and **Z** you enter.
-6. Click **Prepare extraction**.
+3. Open **Entity → Instances → Extract selection to instance…**.
+4. Click **Browse…** and name the new map, or enter a path relative to this map.
+5. Choose a **Pivot**. **World origin (0, 0, 0)** keeps the original child coordinates. **Selection center** uses the center of the selected objects’ bounds. **Custom** uses the world-space **X**, **Y** and **Z** you enter.
+6. Click **Prepare**.
 7. Review the pivot coordinates, source IDs, counts and child file details.
 8. Click **Extract**.
 9. Save the changed parent map.
 
-Use **Instance contents… → Refresh instance contents** to inspect the new reference.
+Use **Instance contents… → Load contents** to inspect the new reference.
 **Cancel** releases the owned preparation. Cancel and prepare again to change a
 reviewed pivot or destination. Cleanup errors remain visible.
 

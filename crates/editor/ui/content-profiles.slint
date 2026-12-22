@@ -1,5 +1,5 @@
 import { Button, LineEdit, ScrollView } from "widgets.slint";
-import { Theme, FieldRow, Badge, MutedText, SelectableRow } from "kit.slint";
+import { Badge, FieldRow, MutedText, SectionHeader, SelectableRow, Theme } from "kit.slint";
 
 export struct ContentProfileRow {
     id: string,
@@ -38,6 +38,7 @@ export component ContentProfilesWindow inherits Window {
     in-out property <string> steam-root;
     callback choose(string);
     callback draft-changed();
+    callback browse(int);
     callback use-current();
     callback capture-build();
     callback build-settings();
@@ -129,21 +130,25 @@ export component ContentProfilesWindow inherits Window {
                         FieldRow {
                             label: "gameinfo.txt"; label-width: 112px; inset: false;
                             LineEdit { text <=> root.gameinfo; enabled: !root.busy; horizontal-stretch: 1; edited => { root.draft-changed(); } }
+                            Button { text: "Browse…"; enabled: !root.busy; clicked => { root.browse(0); } }
                         }
                         FieldRow {
                             label: "FGD (optional)"; label-width: 112px; inset: false;
                             LineEdit { text <=> root.fgd; enabled: !root.busy; horizontal-stretch: 1; edited => { root.draft-changed(); } }
+                            Button { text: "Browse…"; enabled: !root.busy; clicked => { root.browse(1); } }
                         }
                         FieldRow {
-                            label: "CS:S root"; label-width: 112px; inset: false;
+                            label: "CS:S folder"; label-width: 112px; inset: false;
                             LineEdit { text <=> root.engine-root; enabled: !root.busy; horizontal-stretch: 1; edited => { root.draft-changed(); } }
+                            Button { text: "Browse…"; enabled: !root.busy; clicked => { root.browse(2); } }
                         }
                         FieldRow {
-                            label: "Steam root"; label-width: 112px; inset: false;
+                            label: "Steam folder"; label-width: 112px; inset: false;
                             LineEdit { text <=> root.steam-root; enabled: !root.busy; horizontal-stretch: 1; edited => { root.draft-changed(); } }
+                            Button { text: "Browse…"; enabled: !root.busy; clicked => { root.browse(3); } }
                         }
-                        MutedText { text: "CS:S root is the optional installation root for Play and native capture. Leave optional paths empty to use discovery."; }
-                        Text { text: "Captured Build settings"; color: Theme.text-muted; font-weight: 600; }
+                        MutedText { text: "Leave the CS:S and Steam folders empty to find them automatically."; }
+                        SectionHeader { text: "BUILD SETTINGS IN THIS PROFILE"; collapsible: false; inset: false; }
                         if root.build-summary != "": MutedText { text: root.build-summary; }
                         HorizontalLayout {
                             spacing: Theme.space;
@@ -151,7 +156,7 @@ export component ContentProfilesWindow inherits Window {
                             Button { text: "Build settings…"; enabled: !root.busy; clicked => { root.build-settings(); } }
                             Rectangle { horizontal-stretch: 1; }
                         }
-                        MutedText { text: "Edit shared Build settings, then capture them here. Save new and Replace selected save these fields; Apply uses the selected saved profile."; }
+                        MutedText { text: "A profile can also store Build settings. Capture the current ones here, then save the profile."; }
                         HorizontalLayout {
                             spacing: Theme.space;
                             Button { text: "Save new"; enabled: root.can-save; clicked => { root.save-new(); } }

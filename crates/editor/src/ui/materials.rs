@@ -1001,29 +1001,6 @@ fn bind_material_favorites_with_access(
 const TILE_COLUMNS: usize = 5;
 const TILE_PAGE: usize = TILE_COLUMNS * 12;
 
-fn material_group(
-    group: editor_core::materials::Group,
-    heading: &mut &'static str,
-) -> MaterialGroup {
-    let section = match group.id.split_once(':').map(|(kind, _)| kind) {
-        Some("category") => "KINDS",
-        Some("folder") => "FOLDERS",
-        _ => "",
-    };
-    let starts_section = section != *heading;
-    *heading = section;
-    MaterialGroup {
-        label: group
-            .label
-            .strip_prefix("Folder · ")
-            .unwrap_or(&group.label)
-            .into(),
-        id: group.id.into(),
-        heading: if starts_section { section } else { "" }.into(),
-        count: group.count.to_string().into(),
-    }
-}
-
 pub(crate) fn refresh_material_catalog(window: &MaterialWindow, session: &mut Session) {
     let favorites = session.material_favorites_snapshot();
     refresh_material_catalog_with_favorites(window, session, &favorites);
@@ -1096,7 +1073,7 @@ fn load_material_tiles(
         Ok(catalog) => catalog,
         Err(error) => {
             window.set_rows(ModelRc::new(VecModel::from(Vec::<MaterialTileRow>::new())));
-            window.set_groups(ModelRc::new(VecModel::from(Vec::<MaterialGroup>::new())));
+            window.set_groups(ModelRc::new(VecModel::from(Vec::<AssetGroup>::new())));
             window.set_total(0);
             window.set_catalog_label("Material catalog unavailable".into());
             window.set_shader_scan_pending(false);
@@ -1170,13 +1147,12 @@ fn load_material_tiles(
     );
     window.set_source_ids(ModelRc::new(VecModel::from(source_ids)));
     window.set_source_labels(ModelRc::new(VecModel::from(source_labels)));
-    let mut heading = "";
-    let groups = catalog
-        .groups
-        .into_iter()
-        .map(|group| material_group(group, &mut heading))
-        .collect::<Vec<_>>();
-    window.set_groups(ModelRc::new(VecModel::from(groups)));
+    window.set_groups(asset_catalog::group_rows(
+        catalog
+            .groups
+            .iter()
+            .map(|group| (group.id.as_str(), group.label.as_str(), group.count)),
+    ));
     window.set_total(catalog.total as i32);
     window.set_catalog_label(if catalog.total == 0 {
         if catalog.shader_scan.required && !catalog.shader_scan.matches_complete {

@@ -173,13 +173,10 @@ fn bounds_label(bounds: &serde_json::Value) -> String {
         .map(|axis| bounds[1][axis].as_f64().unwrap_or_default())
         .collect::<Vec<_>>();
     format!(
-        "Size: {} × {} × {} units\nSource center: {}, {}, {}",
+        "{} × {} × {} units",
         high[0] - low[0],
         high[1] - low[1],
-        high[2] - low[2],
-        (high[0] + low[0]) * 0.5,
-        (high[1] + low[1]) * 0.5,
-        (high[2] + low[2]) * 0.5
+        high[2] - low[2]
     )
 }
 fn thumbnail_pixels(thumbnail: &crate::session::prefabs::Thumbnail) -> slint::Image {
@@ -208,6 +205,18 @@ fn set_rows(window: &PrefabsWindow, rows: Vec<PrefabRow>) {
         .collect::<Vec<_>>();
     window.set_entries(Rc::new(VecModel::from(rows)).into());
     window.set_gallery_rows(Rc::new(VecModel::from(paired)).into());
+}
+
+fn show_gallery_thumbnail(window: &PrefabsWindow, selected: Option<&str>) {
+    use slint::Model;
+    let row = window
+        .get_entries()
+        .iter()
+        .find(|row| Some(row.name.as_str()) == selected)
+        .unwrap_or_default();
+    window.set_has_thumbnail(row.has_image);
+    window.set_thumbnail(row.thumbnail);
+    window.set_thumbnail_status(row.status);
 }
 
 fn clear_gallery_images(window: &PrefabsWindow) {
@@ -244,7 +253,7 @@ fn thumbnail_error(style: ThumbnailStyle, error: &str) -> String {
     match style {
         ThumbnailStyle::Flat => error.to_owned(),
         ThumbnailStyle::Textured => format!(
-            "Textured unavailable: {error} Repair assets and retry Render thumbnail, or choose Flat explicitly to omit textures."
+            "Textures unavailable: {error} Repair them and click Render picture again, or choose Flat."
         ),
     }
 }
@@ -261,17 +270,13 @@ fn refresh_thumbnail(window: &PrefabsWindow, session: &Session, selected: Option
         }
     };
     let Some(name) = selected else {
-        window.set_thumbnail_status(
-            "Textures stay external. Rendering starts only when requested.".into(),
-        );
+        window.set_thumbnail_status("".into());
         return;
     };
     let policy = match style {
-        ThumbnailStyle::Flat => {
-            "Real assembly geometry and editor point helpers. Textures are omitted; authored hidden objects are included."
-        }
+        ThumbnailStyle::Flat => "",
         ThumbnailStyle::Textured => {
-            "Static opaque base textures with fixed editor shading. No normal maps, authored lighting or sky. Refresh checks external assets. Unsupported materials show an error; Flat is a separate choice."
+            "Plain textures without lighting. Materials that cannot be shown give an error."
         }
     };
     match session.cached_prefab_thumbnail_with_style(name, style) {
@@ -286,7 +291,7 @@ fn refresh_thumbnail(window: &PrefabsWindow, session: &Session, selected: Option
                 window.set_thumbnail_status(thumbnail_error(style, error).into());
             } else {
                 window.set_can_render_thumbnail(true);
-                window.set_thumbnail_status(format!("Ready to render. {policy}").into());
+                window.set_thumbnail_status(policy.into());
             }
         }
         Err(error) => window.set_thumbnail_status(thumbnail_error(style, &error).into()),
@@ -339,7 +344,7 @@ fn refresh(window: &PrefabsWindow, session: &Session, state: &RefCell<Form>, for
         form.gallery = None;
         window.set_gallery_rendered(false);
         clear_gallery_images(window);
-        window.set_gallery_status("Images changed. Render page again.".into());
+        window.set_gallery_status("".into());
     }
     if let Some(previous) = form.library_message.take()
         && window.get_message().as_str() == previous
@@ -407,8 +412,7 @@ fn refresh(window: &PrefabsWindow, session: &Session, state: &RefCell<Form>, for
     };
     window.set_selected(selected.into());
     if form.gallery.is_some() {
-        window.set_has_thumbnail(false);
-        window.set_thumbnail(Default::default());
+        show_gallery_thumbnail(window, form.selected.as_deref());
         window.set_can_render_thumbnail(form.selected.is_some());
     } else {
         refresh_thumbnail(window, session, form.selected.as_deref());
@@ -460,7 +464,10 @@ fn refresh(window: &PrefabsWindow, session: &Session, state: &RefCell<Form>, for
         window.set_message(message.clone().into());
         form.library_message = Some(message);
     }
-    window.set_page_label(format!("Prefabs: {}", report["total"]).into());
+    window.set_page_label(match report["total"].as_u64().unwrap_or_default() {
+        0 => "".into(),
+        total => crate::count::count(total as usize, "prefab", "prefabs").into(),
+    });
     window.set_previous(form.offset > 0);
     window.set_next(!report["next_offset"].is_null());
     let selected = &report["selected"];
@@ -474,30 +481,32 @@ fn refresh(window: &PrefabsWindow, session: &Session, state: &RefCell<Form>, for
                 .map(|error| format!("Organization unavailable: {error}"))
         });
     window.set_detail(if selected.is_null() {
-        let status = report["selection_error"].as_str().unwrap_or(
-            "Save an assembly from the current selection, or choose one from the library.",
-        );
+        let status = report["selection_error"].as_str().unwrap_or_default();
         organization.as_deref().map_or_else(
             || status.into(),
             |organization| format!("{status}\n{organization}").into(),
         )
     } else {
         let links = match selected["external_links"].as_array() {
-            Some(links) => links.len().to_string(),
+            Some(links) => crate::count::count(
+                links.len(),
+                "link to objects outside the prefab",
+                "links to objects outside the prefab",
+            ),
             None => format!(
-                "Unavailable: {}",
+                "Its links could not be checked: {}",
                 selected["external_links_error"]
                     .as_str()
                     .unwrap_or("Reference analysis could not be read")
             ),
         };
         format!(
-            "Objects: {} · Groups: {} · Layers: {} · Faces: {}\nExternal links: {}\n{}\n{}",
-            selected["objects"],
-            selected["groups"],
-            selected["layers"],
-            selected["faces"],
-            links,
+            "{} · {}\n{links}\n{}",
+            crate::count::count(
+                selected["objects"].as_u64().unwrap_or_default() as usize,
+                "object",
+                "objects"
+            ),
             bounds_label(&selected["bounds"]),
             organization.unwrap_or_else(|| "Organization unavailable".into()),
         )
@@ -888,9 +897,19 @@ impl Controller {
                                 })
                                 .collect();
                             set_rows(&window, rows);
-                            window.set_gallery_status(
-                                format!("{rendered} of {} images", gallery.entries.len()).into(),
-                            );
+                            window.set_gallery_status(if rendered == gallery.entries.len() {
+                                slint::SharedString::default()
+                            } else {
+                                format!(
+                                    "{} could not be shown.",
+                                    crate::count::count(
+                                        gallery.entries.len() - rendered,
+                                        "picture",
+                                        "pictures"
+                                    )
+                                )
+                                .into()
+                            });
                             window.set_gallery_rendered(true);
                             form.borrow_mut().gallery = Some(gallery.review);
                         }

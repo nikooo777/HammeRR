@@ -1,0 +1,615 @@
+import { Theme } from "theme.slint";
+import { Icon } from "icons.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, SpinBox } from "widgets.slint";
+import { FieldRow, MutedText, SectionHeader, SelectableRow } from "kit.slint";
+
+export struct DefaultRow { label: string, current: string, defaults: string }
+export struct SelectionProfileRow { id: string, name: string, filters: string }
+export struct ShortcutRow { command: string, label: string, current: string, factory: string }
+export struct ShortcutStroke { key: string, physical: bool, control: bool, shift: bool, alt: bool, meta: bool }
+export struct ShortcutBinding { count: int, first: ShortcutStroke, second: ShortcutStroke }
+
+component StrokeEditor inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> logical-keys;
+    in property <[string]> physical-keys;
+    in property <bool> camera;
+    in-out property <ShortcutStroke> stroke;
+    callback edited();
+    spacing: Theme.space;
+    Text { text: root.label; color: Theme.text-muted; font-size: Theme.font-small; }
+    HorizontalLayout {
+        spacing: Theme.space;
+        FieldRow {
+            label: "Key type"; label-width: Theme.shortcuts-field-label-width; inset: false;
+            ComboBox {
+                model: ["Logical key", "Physical key"];
+                current-index: root.stroke.physical ? 1 : 0;
+                accessible-label: root.label + " key type";
+                selected => {
+                    if root.stroke.physical != (self.current-index == 1) {
+                        root.stroke.key = "";
+                        root.stroke.physical = self.current-index == 1;
+                        root.edited();
+                    }
+                }
+            }
+        }
+        FieldRow {
+            label: "Key"; label-width: Theme.shortcuts-key-label-width; inset: false;
+            ComboBox {
+                model: root.stroke.physical ? root.physical-keys : root.logical-keys;
+                current-value: root.stroke.key == "" ? "Choose key" : root.stroke.key;
+                accessible-label: root.label + " key";
+                selected => { root.stroke.key = self.current-index == 0 ? "" : self.current-value; root.edited(); }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-lg;
+        CheckBox { text: "Ctrl"; checked <=> root.stroke.control; toggled => { root.edited(); } }
+        CheckBox { text: "Shift"; enabled: !root.camera; checked <=> root.stroke.shift; toggled => { root.edited(); } }
+        CheckBox { text: "Alt"; checked <=> root.stroke.alt; toggled => { root.edited(); } }
+        CheckBox { text: "Meta"; checked <=> root.stroke.meta; toggled => { root.edited(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+component BindingEditor inherits Rectangle {
+    in property <string> label;
+    in property <[string]> logical-keys;
+    in property <[string]> physical-keys;
+    in property <bool> camera;
+    in-out property <ShortcutBinding> binding;
+    callback edited();
+    background: Theme.base;
+    border-radius: Theme.radius;
+    height: binding-layout.preferred-height;
+    binding-layout := VerticalLayout {
+        padding: Theme.space-lg;
+        spacing: Theme.space-lg;
+        HorizontalLayout {
+            spacing: Theme.space;
+            Text { text: root.label; color: Theme.text; font-weight: 600; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: "Binding type"; color: Theme.text-muted; vertical-alignment: center; }
+            ComboBox {
+                model: root.camera ? ["Unbound", "Single stroke"] : ["Unbound", "Single stroke", "Two-stroke sequence"];
+                current-index <=> root.binding.count;
+                accessible-label: root.label + " binding type";
+                selected => { root.edited(); }
+            }
+        }
+        if root.binding.count > 0: StrokeEditor {
+            label: root.label + " · First stroke";
+            logical-keys: root.logical-keys;
+            physical-keys: root.physical-keys;
+            camera: root.camera;
+            stroke <=> root.binding.first;
+            edited => { root.edited(); }
+        }
+        if root.binding.count == 2: StrokeEditor {
+            label: root.label + " · Second stroke";
+            logical-keys: root.logical-keys;
+            physical-keys: root.physical-keys;
+            camera: false;
+            stroke <=> root.binding.second;
+            edited => { root.edited(); }
+        }
+    }
+}
+
+export global GridPrefs {
+    in property <[DefaultRow]> rows;
+    in property <string> defaults;
+    in property <string> storage;
+    in property <string> status;
+    in property <string> message;
+    in property <bool> ready;
+    callback save();
+    callback apply();
+    callback reload();
+    callback reset();
+}
+
+export global PivotPrefs {
+    in property <[DefaultRow]> rows;
+    in property <string> defaults;
+    in property <string> storage;
+    in property <string> status;
+    in property <string> message;
+    in property <bool> ready;
+    in property <bool> can-save;
+    in property <string> save-status;
+    in property <bool> can-apply;
+    in property <string> apply-status;
+    callback save();
+    callback apply();
+    callback reload();
+    callback reset();
+}
+
+export global NavigationPrefs {
+    in property <[DefaultRow]> rows;
+    in property <string> defaults;
+    in property <string> storage;
+    in property <string> status;
+    in property <string> message;
+    in property <bool> ready;
+    callback save();
+    callback apply();
+    callback reload();
+    callback reset();
+}
+
+export global PreviewPrefs {
+    in property <[DefaultRow]> rows;
+    in property <string> defaults;
+    in property <string> storage;
+    in property <string> status;
+    in property <string> message;
+    in property <bool> ready;
+    callback save();
+    callback apply();
+    callback reload();
+    callback reset();
+}
+
+export global SelectionPrefs {
+    in property <[DefaultRow]> rows;
+    in property <string> defaults;
+    in property <string> storage;
+    in property <string> status;
+    in property <string> message;
+    in property <bool> ready;
+    in property <[SelectionProfileRow]> profiles;
+    in-out property <string> selected-profile;
+    in-out property <string> profile-name;
+    callback choose-profile(string);
+    callback save-profile();
+    callback replace-profile();
+    callback apply-profile();
+    callback rename-profile();
+    callback delete-profile();
+    callback save();
+    callback apply();
+    callback reload();
+    callback reset();
+}
+
+export global WorkspacePrefs {
+    in property <[DefaultRow]> rows;
+    in property <string> defaults;
+    in property <string> storage;
+    in property <string> status;
+    in property <string> message;
+    in property <bool> ready;
+    in-out property <bool> dock-visible: true;
+    in-out property <int> dock-width: 344;
+    in-out property <bool> agent-visible: true;
+    in-out property <int> agent-height: 250;
+    in-out property <bool> tool-rail-visible: true;
+    in-out property <bool> editing-size;
+    in property <string> fit;
+    callback apply-layout();
+    callback reload-layout();
+    callback save();
+    callback apply();
+    callback reload();
+    callback reset();
+}
+
+export global ShortcutPrefs {
+    in property <[ShortcutRow]> commands;
+    in property <[string]> logical-keys;
+    in property <[string]> physical-keys;
+    in property <string> selected;
+    in property <string> selected-label;
+    in property <bool> selected-camera;
+    in property <bool> selected-visible: true;
+    in-out property <ShortcutBinding> primary;
+    in-out property <ShortcutBinding> alternate;
+    in property <string> status;
+    in property <bool> problem;
+    in property <string> storage;
+    in property <string> message;
+    in property <bool> can-save;
+    in-out property <string> search;
+    in property <string> result-count;
+    in property <string> search-error;
+    in property <bool> has-matches: true;
+    callback filter-commands();
+    callback choose(string);
+    callback edited();
+    callback save();
+    callback reload();
+    callback reset();
+}
+
+component PageHeading inherits VerticalLayout {
+    in property <string> title;
+    in property <string> hint;
+    spacing: Theme.space-xs;
+    Text { text: root.title; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
+    MutedText { text: root.hint; }
+}
+
+component DefaultsTable inherits Rectangle {
+    in property <[DefaultRow]> rows;
+    background: Theme.base;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    VerticalLayout {
+        padding-left: Theme.space-lg;
+        padding-right: Theme.space-lg;
+        padding-top: Theme.space-xs;
+        padding-bottom: Theme.space-xs;
+        HorizontalLayout {
+            spacing: Theme.space;
+            min-height: Theme.row-height;
+            Text { text: "Setting"; color: Theme.text-faint; font-size: Theme.font-small; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+            Text { text: "Now"; color: Theme.text-faint; font-size: Theme.font-small; font-weight: 600; width: 130px; vertical-alignment: center; }
+            Text { text: "At startup"; color: Theme.text-faint; font-size: Theme.font-small; font-weight: 600; width: 130px; vertical-alignment: center; }
+        }
+        for row in root.rows: HorizontalLayout {
+            spacing: Theme.space;
+            min-height: 26px;
+            Text { text: row.label; color: Theme.text-muted; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+            Text { text: row.current; color: row.current == row.defaults ? Theme.text : Theme.accent; width: 130px; vertical-alignment: center; wrap: word-wrap; }
+            Text { text: row.defaults; color: Theme.text; width: 130px; vertical-alignment: center; wrap: word-wrap; }
+        }
+    }
+}
+
+component DefaultsPage inherits VerticalLayout {
+    in property <string> title;
+    in property <string> hint;
+    in property <[DefaultRow]> rows;
+    in property <string> defaults;
+    in property <string> storage;
+    in property <string> status;
+    in property <string> message;
+    in property <bool> can-save;
+    in property <bool> can-apply;
+    callback save();
+    callback apply();
+    callback reload();
+    callback reset();
+    padding: Theme.space-xl;
+    spacing: Theme.space-lg;
+    PageHeading { title: root.title; hint: root.hint; }
+    ScrollView {
+        content-width: self.width;
+        horizontal-scrollbar-policy: always-off;
+        vertical-stretch: 1;
+        VerticalLayout {
+            alignment: start;
+            padding-right: Theme.space-lg;
+            spacing: Theme.space-lg;
+            if root.status != "": Text { text: root.status; wrap: word-wrap; color: Theme.warning; }
+            DefaultsTable { rows: root.rows; }
+            @children
+            MutedText { text: root.defaults + (root.storage == "" ? "" : " · " + root.storage); font-size: Theme.font-small; }
+        }
+    }
+    if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
+    HorizontalLayout {
+        spacing: Theme.space;
+        Button { text: "Reload defaults"; clicked => { root.reload(); } }
+        Button { text: "Reset saved defaults"; clicked => { root.reset(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Button { text: "Apply saved defaults"; enabled: root.can-apply; clicked => { root.apply(); } }
+        Button { text: "Save current as defaults"; primary: true; enabled: root.can-save; clicked => { root.save(); } }
+    }
+}
+
+component GridPage inherits DefaultsPage {
+    title: "Grid defaults";
+    hint: "Set the grid in the toolbar, then save it here for new windows.";
+    rows: GridPrefs.rows;
+    defaults: GridPrefs.defaults;
+    storage: GridPrefs.storage;
+    status: GridPrefs.status;
+    message: GridPrefs.message;
+    can-save: GridPrefs.ready;
+    can-apply: GridPrefs.ready;
+    save => { GridPrefs.save(); }
+    apply => { GridPrefs.apply(); }
+    reload => { GridPrefs.reload(); }
+    reset => { GridPrefs.reset(); }
+}
+
+component PivotPage inherits DefaultsPage {
+    title: "Transform pivot defaults";
+    hint: "Set the pivot under TRANSFORM in the Inspector, then save it here for new windows.";
+    rows: PivotPrefs.rows;
+    defaults: PivotPrefs.defaults;
+    storage: PivotPrefs.storage;
+    status: PivotPrefs.status;
+    message: PivotPrefs.message;
+    can-save: PivotPrefs.can-save;
+    can-apply: PivotPrefs.can-apply;
+    save => { PivotPrefs.save(); }
+    apply => { PivotPrefs.apply(); }
+    reload => { PivotPrefs.reload(); }
+    reset => { PivotPrefs.reset(); }
+    if PivotPrefs.save-status != "": Text { text: PivotPrefs.save-status; wrap: word-wrap; color: Theme.warning; }
+    if PivotPrefs.apply-status != "": Text { text: PivotPrefs.apply-status; wrap: word-wrap; color: Theme.warning; }
+}
+
+component NavigationPage inherits DefaultsPage {
+    title: "Navigation defaults";
+    hint: "Set the fly speed under Overlays → Camera, then save it here for new windows.";
+    rows: NavigationPrefs.rows;
+    defaults: NavigationPrefs.defaults;
+    storage: NavigationPrefs.storage;
+    status: NavigationPrefs.status;
+    message: NavigationPrefs.message;
+    can-save: NavigationPrefs.ready;
+    can-apply: NavigationPrefs.ready;
+    save => { NavigationPrefs.save(); }
+    apply => { NavigationPrefs.apply(); }
+    reload => { NavigationPrefs.reload(); }
+    reset => { NavigationPrefs.reset(); }
+    MutedText { text: "The range is 25 to 20000 units per second. Hold Shift to fly 4 times faster. Hold the right mouse button and scroll to change the speed while flying."; }
+}
+
+component PreviewPage inherits DefaultsPage {
+    title: "Preview defaults";
+    hint: "Set the viewport display and Overlays, then save them here for new windows.";
+    rows: PreviewPrefs.rows;
+    defaults: PreviewPrefs.defaults;
+    storage: PreviewPrefs.storage;
+    status: PreviewPrefs.status;
+    message: PreviewPrefs.message;
+    can-save: PreviewPrefs.ready;
+    can-apply: PreviewPrefs.ready;
+    save => { PreviewPrefs.save(); }
+    apply => { PreviewPrefs.apply(); }
+    reload => { PreviewPrefs.reload(); }
+    reset => { PreviewPrefs.reset(); }
+    MutedText { text: "Fog, sky channel and exposure, cameras and active tools are not saved."; }
+}
+
+component SelectionPage inherits DefaultsPage {
+    title: "Selection defaults";
+    hint: "Set what a click selects in the Select menu, then save it here for new windows.";
+    rows: SelectionPrefs.rows;
+    defaults: SelectionPrefs.defaults;
+    storage: SelectionPrefs.storage;
+    status: SelectionPrefs.status;
+    message: SelectionPrefs.message;
+    can-save: SelectionPrefs.ready;
+    can-apply: SelectionPrefs.ready;
+    save => { SelectionPrefs.save(); }
+    apply => { SelectionPrefs.apply(); }
+    reload => { SelectionPrefs.reload(); }
+    reset => { SelectionPrefs.reset(); }
+    SectionHeader { inset: false; collapsible: false; text: "NAMED PROFILES"; }
+    MutedText { text: "Keep several selection setups and switch between them. Profiles do not change the startup defaults."; }
+    if SelectionPrefs.profiles.length > 0: Rectangle {
+        height: 112px;
+        background: Theme.base;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+        ListView {
+            for profile in SelectionPrefs.profiles: SelectableRow {
+                height: 28px;
+                label: profile.name;
+                fill: transparent;
+                selected: SelectionPrefs.selected-profile == profile.id;
+                enabled: SelectionPrefs.ready;
+                clicked => { SelectionPrefs.choose-profile(profile.id); }
+                HorizontalLayout {
+                    spacing: Theme.space;
+                    padding-left: Theme.space;
+                    padding-right: Theme.space-lg;
+                    Text { text: profile.name; width: 150px; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                    Text { text: profile.filters; horizontal-stretch: 1; color: Theme.text-muted; vertical-alignment: center; overflow: elide; }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.space;
+        LineEdit { text <=> SelectionPrefs.profile-name; accessible-label: "Profile name"; placeholder-text: "Profile name"; horizontal-stretch: 1; }
+        Button { text: "Save current as profile"; enabled: SelectionPrefs.ready; clicked => { SelectionPrefs.save-profile(); } }
+    }
+    if SelectionPrefs.profiles.length > 0: HorizontalLayout {
+        property <bool> chosen: SelectionPrefs.ready && SelectionPrefs.selected-profile != "";
+        spacing: Theme.space;
+        Button { text: "Apply profile"; enabled: parent.chosen; clicked => { SelectionPrefs.apply-profile(); } }
+        Button { text: "Replace with current"; enabled: parent.chosen; clicked => { SelectionPrefs.replace-profile(); } }
+        Button { text: "Rename profile"; enabled: parent.chosen; clicked => { SelectionPrefs.rename-profile(); } }
+        Button { text: "Delete profile"; enabled: parent.chosen; clicked => { SelectionPrefs.delete-profile(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+component WorkspacePage inherits DefaultsPage {
+    title: "Workspace layout";
+    hint: "Choose the panels of this window, then save them for new windows.";
+    rows: WorkspacePrefs.rows;
+    defaults: WorkspacePrefs.defaults;
+    storage: WorkspacePrefs.storage;
+    status: WorkspacePrefs.status;
+    message: WorkspacePrefs.message;
+    can-save: WorkspacePrefs.ready;
+    can-apply: WorkspacePrefs.ready;
+    save => { WorkspacePrefs.save(); }
+    apply => { WorkspacePrefs.apply(); }
+    reload => { WorkspacePrefs.reload(); }
+    reset => { WorkspacePrefs.reset(); }
+    property <bool> editing: dock-size.has-focus || agent-size.has-focus;
+    changed editing => { WorkspacePrefs.editing-size = self.editing; }
+    CheckBox { text: "Show dock"; checked <=> WorkspacePrefs.dock-visible; }
+    FieldRow {
+        label: "Preferred dock width"; label-width: 170px; inset: false;
+        dock-size := SpinBox { width: 130px; minimum: 240; maximum: 640; value <=> WorkspacePrefs.dock-width; accessible-label: "Preferred dock width in logical pixels"; }
+        Text { text: "px"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    CheckBox { text: "Show Agent feed"; checked <=> WorkspacePrefs.agent-visible; }
+    FieldRow {
+        label: "Preferred Agent height"; label-width: 170px; inset: false;
+        agent-size := SpinBox { width: 130px; minimum: 96; maximum: 480; value <=> WorkspacePrefs.agent-height; accessible-label: "Preferred Agent height in logical pixels"; }
+        Text { text: "px"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    CheckBox { text: "Show tool rail"; checked <=> WorkspacePrefs.tool-rail-visible; }
+    HorizontalLayout {
+        spacing: Theme.space;
+        Button { text: "Apply layout"; clicked => { WorkspacePrefs.apply-layout(); } }
+        Button { text: "Reload current layout"; clicked => { WorkspacePrefs.reload-layout(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if WorkspacePrefs.fit != "": MutedText { text: WorkspacePrefs.fit + ". Panels shrink when the window is small."; }
+}
+
+component ShortcutsPage inherits VerticalLayout {
+    padding: Theme.space-xl;
+    spacing: Theme.space-lg;
+    PageHeading { title: "Keyboard shortcuts"; hint: "Pick a command, then set up to two shortcuts for it. Changes start when you save."; }
+    HorizontalLayout {
+        spacing: Theme.space;
+        LineEdit { text <=> ShortcutPrefs.search; placeholder-text: "Label, command ID or binding"; accessible-label: "Search commands"; horizontal-stretch: 1; edited => { ShortcutPrefs.filter-commands(); } }
+        Button { text: "Clear search"; enabled: ShortcutPrefs.search != ""; clicked => { ShortcutPrefs.search = ""; ShortcutPrefs.filter-commands(); } }
+        Text { text: ShortcutPrefs.result-count; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    if ShortcutPrefs.search-error != "": Text { text: ShortcutPrefs.search-error; color: Theme.warning; wrap: word-wrap; }
+    ScrollView {
+        content-width: self.width;
+        horizontal-scrollbar-policy: always-off;
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding-right: Theme.space-xl;
+            spacing: Theme.space-lg;
+            alignment: start;
+            HorizontalLayout {
+                spacing: Theme.space;
+                padding-left: Theme.space;
+                padding-right: Theme.space;
+                Text { text: "Command"; color: Theme.text; width: Theme.shortcuts-command-width; font-weight: 600; }
+                Text { text: "Current form"; color: Theme.text; horizontal-stretch: 1; font-weight: 600; }
+                Text { text: "Factory bindings"; color: Theme.text; width: Theme.shortcuts-factory-width; font-weight: 600; }
+            }
+            ListView {
+                height: Theme.shortcuts-catalog-height;
+                for row in ShortcutPrefs.commands: SelectableRow {
+                    height: max(Theme.row-height, row-layout.min-height);
+                    label: row.label;
+                    selected: ShortcutPrefs.selected == row.command;
+                    clicked => { ShortcutPrefs.choose(row.command); }
+                    row-layout := HorizontalLayout {
+                        spacing: Theme.space;
+                        padding-left: Theme.space;
+                        padding-right: Theme.space;
+                        Text { text: row.label; color: Theme.text; width: Theme.shortcuts-command-width; vertical-alignment: center; overflow: elide; }
+                        Text { text: row.current; color: Theme.text; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; }
+                        Text { text: row.factory; width: Theme.shortcuts-factory-width; vertical-alignment: center; color: Theme.text-muted; wrap: word-wrap; }
+                    }
+                }
+            }
+            if !ShortcutPrefs.has-matches: Text { text: "No commands match. Selected bindings and other form edits are retained."; wrap: word-wrap; color: Theme.text-muted; }
+            Text { text: ShortcutPrefs.selected-label; color: Theme.text; font-size: Theme.font-heading; font-weight: 600; }
+            if !ShortcutPrefs.selected-visible && ShortcutPrefs.has-matches: Text { text: "This command is outside the search results. Its bindings remain editable."; wrap: word-wrap; color: Theme.text-muted; }
+            if ShortcutPrefs.selected-camera: Text { text: "Camera directions use one key. Shift is reserved for faster movement."; wrap: word-wrap; color: Theme.text-muted; }
+            BindingEditor {
+                label: "Primary";
+                logical-keys: ShortcutPrefs.logical-keys;
+                physical-keys: ShortcutPrefs.physical-keys;
+                camera: ShortcutPrefs.selected-camera;
+                binding <=> ShortcutPrefs.primary;
+                edited => { ShortcutPrefs.edited(); }
+            }
+            BindingEditor {
+                label: "Alternate";
+                logical-keys: ShortcutPrefs.logical-keys;
+                physical-keys: ShortcutPrefs.physical-keys;
+                camera: ShortcutPrefs.selected-camera;
+                binding <=> ShortcutPrefs.alternate;
+                edited => { ShortcutPrefs.edited(); }
+            }
+            Text { text: "Choose Unbound to remove a shortcut. Logical keys follow your keyboard layout; physical keys follow the position on the keyboard."; wrap: word-wrap; color: Theme.text-muted; }
+            Text { text: "Press the two keys of a sequence within one second. Arrow and Page keys need Ctrl, Alt or Meta."; wrap: word-wrap; color: Theme.text-muted; }
+        }
+    }
+    if ShortcutPrefs.status != "": Text { text: ShortcutPrefs.status; wrap: word-wrap; color: ShortcutPrefs.problem ? Theme.warning : Theme.text-muted; }
+    if ShortcutPrefs.message != "": Text { text: ShortcutPrefs.message; wrap: word-wrap; color: Theme.text-muted; }
+    HorizontalLayout {
+        spacing: Theme.space;
+        Button { text: "Reload saved"; clicked => { ShortcutPrefs.reload(); } }
+        Button { text: "Reset saved shortcuts"; clicked => { ShortcutPrefs.reset(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Button { text: "Save shortcuts"; primary: true; enabled: ShortcutPrefs.can-save; clicked => { ShortcutPrefs.save(); } }
+    }
+}
+
+export component PreferencesWindow inherits Window {
+    default-font-size: Theme.font;
+    background: Theme.panel;
+    title: "Preferences - HammeRR";
+    preferred-width: 900px;
+    preferred-height: 680px;
+    min-width: 780px;
+    min-height: 480px;
+    in-out property <int> page;
+    callback close-dialog();
+    property <[{title: string, icon: image, problem: bool}]> pages: [
+        { title: "Workspace", icon: Icon.settings, problem: WorkspacePrefs.status != "" },
+        { title: "Preview", icon: Icon.eye, problem: PreviewPrefs.status != "" },
+        { title: "Navigation", icon: Icon.camera, problem: NavigationPrefs.status != "" },
+        { title: "Grid", icon: Icon.grid, problem: GridPrefs.status != "" },
+        { title: "Transform pivot", icon: Icon.move, problem: PivotPrefs.status != "" },
+        { title: "Selection", icon: Icon.select, problem: SelectionPrefs.status != "" },
+        { title: "Keyboard shortcuts", icon: Icon.keyboard, problem: ShortcutPrefs.problem },
+    ];
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => { if event.text == Key.Escape { root.close-dialog(); accept } else { reject } }
+        HorizontalLayout {
+            Rectangle {
+                width: 190px;
+                background: Theme.base;
+                VerticalLayout {
+                    padding: Theme.space;
+                    padding-top: Theme.space-xl;
+                    padding-bottom: Theme.space-xl;
+                    spacing: 2px;
+                    for entry[index] in root.pages: SelectableRow {
+                        height: 32px;
+                        label: entry.title;
+                        selected: root.page == index;
+                        clicked => { root.page = index; }
+                        HorizontalLayout {
+                            padding-left: Theme.space;
+                            padding-right: Theme.space;
+                            spacing: Theme.space;
+                            Image { y: (parent.height - self.height) / 2; width: 15px; height: 15px; source: entry.icon; colorize: root.page == index ? Theme.accent : Theme.text-faint; }
+                            Text { text: entry.title; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            if entry.problem: Image { y: (parent.height - self.height) / 2; width: 14px; height: 14px; source: Icon.warning; colorize: Theme.warning; }
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    HorizontalLayout {
+                        padding-left: Theme.space;
+                        alignment: start;
+                        Button { text: "Close"; clicked => { root.close-dialog(); } }
+                    }
+                }
+            }
+            Rectangle { width: 1px; background: Theme.border; }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                if root.page == 0: WorkspacePage { }
+                if root.page == 1: PreviewPage { }
+                if root.page == 2: NavigationPage { }
+                if root.page == 3: GridPage { }
+                if root.page == 4: PivotPage { }
+                if root.page == 5: SelectionPage { }
+                if root.page == 6: ShortcutsPage { }
+            }
+        }
+    }
+}

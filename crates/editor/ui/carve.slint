@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView } from "widgets.slint";
-import { FieldRow, SectionHeader, SelectableRow } from "kit.slint";
+import { FieldRow, MutedText, SectionHeader, SelectableRow } from "kit.slint";
 
 export struct CarveRow { solid: string, label: string, selected: bool, cutter: bool, terrain: bool }
 
@@ -8,8 +8,10 @@ export component CarveWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Carve brushes - HammeRR";
-    preferred-width: 820px; preferred-height: 850px;
-    min-width: 600px; min-height: 560px;
+    preferred-width: 620px;
+    preferred-height: 640px;
+    min-width: 540px;
+    min-height: 460px;
     in property <[CarveRow]> targets;
     in property <[string]> cutters;
     in property <[string]> cutter-ids;
@@ -45,9 +47,9 @@ export component CarveWindow inherits Window {
         width: parent.width; height: parent.height;
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
-            padding: Theme.space-xl; spacing: 12px;
+            padding: Theme.space-xl; spacing: Theme.space-lg;
             Text { text: "Carve brushes"; font-size: Theme.font-display; font-weight: 600; }
-            Text { text: "Subtract the cutter shapes from the target brushes. Cutters stay in the map."; wrap: word-wrap; color: Theme.text-muted; }
+            MutedText { text: "Subtract the cutter shapes from the target brushes. Cutters stay in the map."; }
             ScrollView {
                 vertical-stretch: 1;
                 content-width: self.width;
@@ -56,9 +58,11 @@ export component CarveWindow inherits Window {
                     padding-right: Theme.space-lg;
                     spacing: Theme.space;
                     CheckBox { text: "Use multiple cutter brushes"; checked <=> root.multiple-cutters; toggled => {root.toggle-multiple();} }
-                    if !root.multiple-cutters: Text { text: "Cutter · shape to subtract"; font-weight: 600; }
-                    if !root.multiple-cutters: ComboBox { model: root.cutters; current-index <=> root.cutter; enabled: root.cutters.length > 1; selected => { root.choose-cutter(); } }
-                    Text { text: root.multiple-cutters ? "Brush roles · cutters are retained" : "Target brushes"; font-size: Theme.font-heading; font-weight: 600; }
+                    if !root.multiple-cutters: FieldRow {
+                        label: "Cutter"; label-width: 124px; inset: false;
+                        ComboBox { model: root.cutters; current-index <=> root.cutter; enabled: root.cutters.length > 1; horizontal-stretch: 1; accessible-label: "Cutter"; selected => { root.choose-cutter(); } }
+                    }
+                    SectionHeader { text: root.multiple-cutters ? "CUTTERS AND TARGETS" : "TARGET BRUSHES"; inset: false; collapsible: false; }
                     if root.targets.length == 0: Text {
                         text: "Select two or more brushes in the map.";
                         wrap: word-wrap; color: Theme.text-muted;
@@ -93,28 +97,33 @@ export component CarveWindow inherits Window {
                             }
                         }
                     }
-                    SectionHeader { text: "New cut faces"; inset: false; collapsible: false; }
-                    ComboBox {
-                        model: ["Use cutter surface settings", "Use corresponding target surface settings", "Use named material with cutter mapping"];
-                        current-index <=> root.cut-material-policy;
-                        selected => { root.cut-material-changed(); }
+                    SectionHeader { text: "NEW FACES"; inset: false; collapsible: false; }
+                    FieldRow {
+                        label: "Material"; label-width: 124px; inset: false;
+                        ComboBox {
+                            model: ["From the cutter", "From the matching outer face", "Choose a material"];
+                            current-index <=> root.cut-material-policy;
+                            horizontal-stretch: 1;
+                            accessible-label: "Material on new faces";
+                            selected => { root.cut-material-changed(); }
+                        }
                     }
                     if root.cut-material-policy == 2: HorizontalLayout {
-                        spacing: 10px;
+                        spacing: Theme.space;
                         LineEdit { text <=> root.cut-material; placeholder-text: "Material name"; edited => { root.cut-material-changed(); } }
                         Button { text: "Browse materials…"; clicked => { root.choose-material(); } }
                     }
                     Text {
                         text: root.cut-material-policy == 1
-                            ? "Copy the unique original target face with the same outward direction. Missing or ambiguous parallel faces reject the preview."
+                            ? "Uses the material of the matching outer face. If no single face matches, the preview is refused."
                             : root.cut-material-policy == 2
-                            ? "Replace only the new cut-face material; retain cutter texture mapping, lighting and metadata."
-                            : "Copy cutter material, world texture mapping, lighting and metadata. Nodraw cutters produce nodraw cut faces.";
+                            ? "Uses your material with the placement of the cutter."
+                            : "Uses the material and placement of the cutter. Nodraw cutters leave nodraw faces.";
                         wrap: word-wrap; color: Theme.text-muted;
                     }
                     if root.has-terrain: VerticalLayout {
                         spacing: Theme.space;
-                        SectionHeader { text: "Terrain targets"; inset: false; collapsible: false; }
+                        SectionHeader { text: "TERRAIN TARGETS"; inset: false; collapsible: false; }
                         FieldRow {
                             inset: false; label: "Terrain cut"; label-width: 124px;
                             ComboBox {
@@ -125,18 +134,18 @@ export component CarveWindow inherits Window {
                             }
                         }
                         Text {
-                            text: root.terrain-mode == 0 ? "Preserve existing samples on admitted native grid cuts."
+                            text: root.terrain-mode == 0 ? "Keep the grid. The cut must follow its lines."
                                 : root.terrain-mode == 1 ? "Cut flat terrain across its grid. Keep its shape and texture."
                                 : root.terrain-mode == 2 ? "Cut curved terrain along complete grid rows and columns."
                                 : "Cut curved terrain across its original triangles.";
                             wrap: word-wrap; color: Theme.text-muted;
                         }
                         if root.terrain-mode != 1: CheckBox {
-                            text: "Partition selected neighbors";
+                            text: "Split neighboring terrain as well";
                             checked <=> root.partition-neighbors;
                             toggled => { root.terrain-options-changed(); }
                         }
-                        if root.terrain-mode != 1: Text { text: "Authorize required neighbors only among checked Target brushes."; wrap: word-wrap; color: Theme.text-muted; }
+                        if root.terrain-mode != 1: Text { text: "Only neighbors you checked as targets can be split."; wrap: word-wrap; color: Theme.text-muted; }
                         if root.terrain-mode == 3: FieldRow {
                             inset: false; label: "Blend samples"; label-width: 124px;
                             ComboBox {
@@ -147,17 +156,17 @@ export component CarveWindow inherits Window {
                             }
                         }
                         if root.terrain-mode == 3: Text {
-                            text: root.blend-mode == 0 ? "Keep paint samples and interpolated colors exact."
-                                : root.blend-mode == 1 ? "Allow native float paint samples within the reported error limits."
-                                : "Round paint samples to whole bytes within the reported error limits.";
+                            text: root.blend-mode == 0 ? "Keeps the texture blend exact."
+                                : root.blend-mode == 1 ? "Allows tiny rounding in the texture blend."
+                                : "Rounds the texture blend to whole steps.";
                             wrap: word-wrap; color: Theme.text-muted;
                         }
-                        Text { text: "Each target needs one terrain face. Keep its texture and paint. Cuts leave open edges; no walls are added."; wrap: word-wrap; color: Theme.text-muted; }
+                        MutedText { text: "Each target needs one terrain face. The cut leaves open edges and keeps texture and paint."; }
                     }
-                    Text { text: "1–8 ordinary convex cutters · up to 16 targets · 256 fragments at every stage. Whole world brushes may disappear; empty brush entities reject."; wrap: word-wrap; color: Theme.text-muted; }
+                    MutedText { text: "Up to 8 cutters and 16 targets. A brush that is fully inside a cutter disappears."; }
                 }
             }
-            if root.summary != "": Text { text: root.summary; font-size: Theme.font-heading; font-weight: 600; wrap: word-wrap; }
+            if root.summary != "": Text { text: root.summary; font-weight: 600; wrap: word-wrap; }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.warning; }
             HorizontalLayout {
                 spacing: Theme.space;

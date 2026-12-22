@@ -261,10 +261,10 @@ struct Ready {
 impl Ready {
     fn verify(&self, session: &Session) -> Result<(), String> {
         if !self.key.current(session) {
-            return Err("Map or referring path changed. Refresh instance contents".into());
+            return Err("Map or referring path changed. Load contents".into());
         }
         if !self.points.is_empty() && self.key.definitions_serial != session.definitions_serial() {
-            return Err("Entity helper definitions changed. Refresh instance contents".into());
+            return Err("Entity helper definitions changed. Load contents".into());
         }
         if self
             .dependencies
@@ -272,7 +272,7 @@ impl Ready {
             .is_some_and(DependencyGuard::tracks_materials)
             && self.key.brush_texture_shadows != session.compile_options().brush_texture_shadows
         {
-            return Err("Brush texture shadows changed. Refresh instance contents".into());
+            return Err("Brush texture shadows changed. Load contents".into());
         }
         if let Some(guard) = &self.dependencies {
             guard
@@ -1849,14 +1849,14 @@ impl Session {
         }
         let ready = self
             .current_instance_contents()
-            .ok_or("Refresh instance contents before framing")?;
+            .ok_or("Load contents before framing")?;
         if ids.iter().any(|id| {
             !ready
                 .owners
                 .iter()
                 .any(|owner| *id == ObjectId::Entity(owner.id))
         }) {
-            return Err("Frame instance contents accepts current root instance owners only".into());
+            return Err("Frame accepts current root instance owners only".into());
         }
         if !ready.props.is_empty() {
             let models = self.prepare_instance_models(ready);

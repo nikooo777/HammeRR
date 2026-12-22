@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { MutedText } from "kit.slint";
+import { FieldRow, ListFrame, MutedText, Pager, VectorRow } from "kit.slint";
 import {Button,CheckBox,ComboBox,LineEdit,ScrollView,TextEdit} from "widgets.slint";
 export struct PrefabRow {name:string,detail:string,thumbnail:image,has-image:bool,status:string}
 export struct PrefabGalleryRow {first:PrefabRow,second:PrefabRow,has-second:bool}
@@ -17,11 +17,11 @@ component PrefabCard inherits Rectangle {
     background:root.selected?Theme.selection:touch.has-hover?Theme.control-strong:Theme.hover;
     border-width:1px;border-color:root.selected||card-focus.has-focus?Theme.accent:Theme.border-strong;
     VerticalLayout {
-        padding:7px;spacing:5px;
+        padding:Theme.space;spacing:Theme.space-xs;
         Rectangle {
             height:106px;background:Theme.control;border-radius:5px;clip:true;
             if root.entry.has-image:Image {source:root.entry.thumbnail;image-fit:contain;width:parent.width;height:parent.height;}
-            if !root.entry.has-image:Text {text:root.entry.status==""?"Render page":root.entry.status;width:parent.width;height:parent.height;horizontal-alignment:center;vertical-alignment:center;wrap:word-wrap;color:Theme.text-faint;font-size: Theme.font-small;}
+            if !root.entry.has-image:Text {text:root.entry.status==""?"Render pictures":root.entry.status;width:parent.width;height:parent.height;horizontal-alignment:center;vertical-alignment:center;wrap:word-wrap;color:Theme.text-faint;font-size: Theme.font-small;}
         }
         Text {text:root.entry.name;overflow:elide;font-size: Theme.font;font-weight:600;color:Theme.text;}
         Text {text:root.entry.detail;overflow:elide;font-size:10px;color:Theme.text-muted;}
@@ -33,10 +33,13 @@ component PrefabCard inherits Rectangle {
     touch:=TouchArea {enabled:root.enabled;mouse-cursor:pointer;clicked=>{card-focus.focus();root.choose();}}
 }
 export component PrefabsWindow inherits Window {
+    preferred-width: 860px;
+    preferred-height: 640px;
+    min-width: 760px;
+    min-height: 520px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title:"Prefab library - HammeRR";
-    preferred-width:1000px;preferred-height:880px;
     in property <[PrefabRow]> entries;
     in property <[PrefabGalleryRow]> gallery-rows;
     in property <bool> gallery-rendered;
@@ -107,79 +110,85 @@ export component PrefabsWindow inherits Window {
     callback cancel();
     callback close-dialog();
     forward-focus:keys;
+    Timer {
+        interval: 200ms;
+        running: root.can-render-gallery && !root.gallery-rendered && !root.editing && root.gallery-status == "" && root.thumbnail-style == 0;
+        triggered => { root.render-gallery(); }
+    }
     keys:=FocusScope {
         width:parent.width;height:parent.height;
         key-pressed(event)=>{if event.text==Key.Escape {if root.editing {root.cancel();}else{root.close-dialog();}accept}else{reject}}
         VerticalLayout {
-            padding: Theme.space-xl;spacing:12px;
+            padding: Theme.space-xl;spacing:Theme.space-lg;
             Text {text:"Prefab library";font-size: Theme.font-display;font-weight:600;}
-            Text {text:"Reuse brush and entity assemblies. Review placement in the map before applying.";wrap:word-wrap;color:Theme.text-muted;}
+            MutedText { text: "Save brushes and entities once and place them again in any map."; }
             HorizontalLayout {
-                spacing:8px;
-                Button {text:"Save selection…";enabled:root.can-save&&!root.editing;clicked=>{root.begin-save();}}
-                Button {text:"Replace selected…";enabled:root.can-save&&root.can-replace&&!root.editing;clicked=>{root.begin-replace();}}
-                Button {text:"Refresh library";enabled:!root.editing;clicked=>{root.refresh();}}
+                spacing:Theme.space;
+                Button {text:"Save selection as prefab…";enabled:root.can-save&&!root.editing;clicked=>{root.begin-save();}}
+                Button {text:"Update from selection…";enabled:root.can-save&&root.can-replace&&!root.editing;clicked=>{root.begin-replace();}}
+                Button {text:"Refresh";enabled:!root.editing;clicked=>{root.refresh();}}
                 Rectangle {horizontal-stretch:1;}
-                Button {text:"Category and tags…";enabled:root.can-organize&&!root.editing;clicked=>{root.begin-organize();}}
+                Button {text:"Category, tags…";enabled:root.can-organize&&!root.editing;clicked=>{root.begin-organize();}}
                 Button {text:"Rename…";enabled:root.selected!=""&&!root.editing;clicked=>{root.begin-rename();}}
-                Button {text:"Delete prefab…";enabled:root.selected!=""&&!root.editing;clicked=>{root.begin-delete();}}
+                Button {text:"Delete…";enabled:root.selected!=""&&!root.editing;clicked=>{root.begin-delete();}}
             }
             HorizontalLayout {
-                spacing:20px;vertical-stretch:1;
+                spacing:Theme.space-xl;vertical-stretch:1;
                 VerticalLayout {
-                    width:360px;spacing:8px;
+                    width: 330px; spacing: Theme.space;
                     LineEdit {text<=>root.query;placeholder-text:"Search names, categories and tags";enabled:!root.editing;edited=>{root.search();}}
                     ComboBox {model:["All categories","Uncategorized","Exact category"];current-index<=>root.category-mode;accessible-label:"Category filter";enabled:!root.editing;selected=>{root.search();}}
                     if root.category-mode==2:LineEdit {text<=>root.category-filter;placeholder-text:"Category";accessible-label:"Exact category filter";enabled:!root.editing;edited=>{root.search();}}
-                    Text {text:"Required tags · one per line";color:Theme.text-muted;}
-                    TextEdit {text<=>root.tag-filter;accessible-label:"Required prefab tags, one per line";enabled:!root.editing;preferred-height:Theme.prefab-tags-height;edited=>{root.search();}}
+                    TextEdit {text<=>root.tag-filter;placeholder-text:"Tags, one per line";accessible-label:"Required prefab tags, one per line";enabled:!root.editing;height:54px;edited=>{root.search();}}
                     if root.filter-warning!="":Text {text:root.filter-warning;wrap:word-wrap;color:Theme.warning;font-size:Theme.font-small;}
                     HorizontalLayout {
-                        spacing:8px;
+                        spacing:Theme.space;
                         ComboBox {model:["Flat","Textured"];current-index<=>root.thumbnail-style;accessible-label:"Gallery style";enabled:!root.editing;selected=>{root.thumbnail-style-changed();}}
-                        Button {text:"Render page";enabled:root.can-render-gallery&&!root.editing;clicked=>{root.render-gallery();}}
+                        Button {text:"Render pictures";enabled:root.can-render-gallery&&!root.editing&&!root.gallery-rendered;clicked=>{root.render-gallery();}}
                     }
-                    ScrollView {
-                        min-height:220px;vertical-stretch:1;
-                        content-width:self.width;
-                        VerticalLayout {
-                            alignment:start;
-                            padding-right:Theme.space-lg;
-                            spacing:9px;
-                            for row in root.gallery-rows:HorizontalLayout {
-                                spacing:9px;
-                                PrefabCard {entry:row.first;selected:root.selected==row.first.name;enabled:!root.editing;choose=>{root.choose(row.first.name);}}
-                                if row.has-second:PrefabCard {entry:row.second;selected:root.selected==row.second.name;enabled:!root.editing;choose=>{root.choose(row.second.name);}}
-                                if !row.has-second:Rectangle {horizontal-stretch:1;}
+                    ListFrame {
+                        min-height: 180px;
+                        vertical-stretch: 1;
+                        empty: root.gallery-rows.length == 0;
+                        empty-text: root.directory != "" && root.query == "" && root.tag-filter == "" && root.category-mode == 0 ? "No prefabs yet. Select objects in the map and save them here." : "No prefab matches.";
+                        ScrollView {
+                            content-width: self.width;
+                            VerticalLayout {
+                                alignment:start; padding: Theme.space;
+                                padding-right:Theme.space-lg;
+                                spacing:Theme.space;
+                                for row in root.gallery-rows:HorizontalLayout {
+                                    spacing:Theme.space;
+                                    PrefabCard {entry:row.first;selected:root.selected==row.first.name;enabled:!root.editing;choose=>{root.choose(row.first.name);}}
+                                    if row.has-second:PrefabCard {entry:row.second;selected:root.selected==row.second.name;enabled:!root.editing;choose=>{root.choose(row.second.name);}}
+                                    if !row.has-second:Rectangle {horizontal-stretch:1;}
+                                }
                             }
                         }
                     }
-                    Text {text:root.gallery-status;wrap:word-wrap;color:Theme.text-muted;font-size: Theme.font-small;}
-                    HorizontalLayout {
-                        spacing:6px;
-                        Button {text:"Previous";enabled:root.previous&&!root.editing;clicked=>{root.page(-1);}}
-                        Text {text:root.page-label;horizontal-stretch:1;vertical-alignment:center;}
-                        Button {text:"Next";enabled:root.next&&!root.editing;clicked=>{root.page(1);}}
-                    }
+                    if root.gallery-status != "": Text { text: root.gallery-status; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font-small; }
+                    if (root.previous&&!root.editing) || (root.next&&!root.editing) || root.page-label != "": Pager { previous: root.previous&&!root.editing; next: root.next&&!root.editing; label: root.page-label; turn(step) => { root.page(step); } }
                 }
                 VerticalLayout {
-                    horizontal-stretch:1;spacing:10px;
-                    Text {text:root.saving?"Save the current selection":root.replacing?"Replace “"+root.selected+"” from selection?":root.organizing?"Category and tags for “"+root.selected+"”":root.deleting?"Delete “"+root.selected+"”?":root.renaming?"Rename “"+root.selected+"”":root.selected==""?"Choose an assembly":root.selected;font-size: Theme.font-heading;font-weight:600;wrap:word-wrap;}
+                    horizontal-stretch:1;spacing:Theme.space;
+                    Text {text:root.saving?"Save the current selection":root.replacing?"Replace “"+root.selected+"” from selection?":root.organizing?"Category and tags for “"+root.selected+"”":root.deleting?"Delete “"+root.selected+"”?":root.renaming?"Rename “"+root.selected+"”":root.selected==""?"No prefab chosen":root.selected;font-size: Theme.font-heading;font-weight:600;wrap:word-wrap;}
                     if root.saving||root.renaming: VerticalLayout {
-                        spacing:8px;
-                        Text {text:"Prefab name";}
-                        LineEdit {text<=>root.prefab-name;placeholder-text:"Corridor lights";}
-                        Text {text:root.renaming?"Changes the library filename and preserves VMF bytes, object IDs and asset references. Existing placement reviews from this entry become stale; choose the renamed prefab and preview again. Existing names are never overwritten.":"Captures committed whole objects, groups, layers, supported links and object notes. Existing files are never overwritten.";wrap:word-wrap;color:Theme.text-muted;}
+                        spacing:Theme.space;
+                        FieldRow {
+                            label: "Name"; label-width: 72px; inset: false;
+                            LineEdit { horizontal-stretch: 1; text <=> root.prefab-name; placeholder-text: "Corridor lights"; accessible-label: "Prefab name"; }
+                        }
+                        Text {text:root.renaming?"Renames the file in the library. Placed copies stay in the map.":"Saves the selected objects with their groups, layers, links and notes.";wrap:word-wrap;color:Theme.text-muted;}
                     }
-                    if root.deleting: Text {text:"Removes this VMF from the library. Placed copies stay in the map. Library deletion is not part of map Undo.";wrap:word-wrap;color:Theme.warning;}
-                    if root.replacing:MutedText {text:"Replace this saved assembly with the committed current selection. Its name, category and tags stay. Placed copies remain in the map; existing placement reviews must be reopened. Library replacement is separate from map Undo.";}
+                    if root.deleting: Text {text:"Deletes the file from the library. Placed copies stay in the map. Undo cannot restore the file.";wrap:word-wrap;color:Theme.warning;}
+                    if root.replacing:MutedText {text:"Replaces the saved prefab with the current selection. Placed copies stay the same. Undo cannot restore the old file.";}
                     if root.organizing:VerticalLayout {
                         spacing:Theme.space;
                         Text {text:"Category";color:Theme.text-muted;}
                         LineEdit {text<=>root.organization-category;placeholder-text:"Uncategorized";accessible-label:"Prefab category";}
                         Text {text:"Tags · one per line";color:Theme.text-muted;}
-                        TextEdit {text<=>root.organization-tags;accessible-label:"Prefab tags, one per line";preferred-height:Theme.prefab-tags-height;}
-                        MutedText {text:"Category: up to 48 UTF-8 bytes. Up to 8 unique tags, 32 bytes each. Spaces and commas belong to a tag. Saving changes library metadata; placed map copies stay unchanged.";}
+                        TextEdit {text<=>root.organization-tags;accessible-label:"Prefab tags, one per line";height:Theme.prefab-tags-height;}
+                        MutedText {text:"Up to 8 tags, separated by new lines. Changing them does not affect placed copies.";}
                     }
                     if !root.editing: ScrollView {
                       vertical-stretch:1;
@@ -187,80 +196,41 @@ export component PrefabsWindow inherits Window {
                       VerticalLayout {
                         alignment:start;
                         padding-right:Theme.space-lg;
-                        spacing:8px;
-                        if !root.gallery-rendered:Rectangle {
-                            height:240px;horizontal-stretch:1;background:Theme.control-strong;border-radius:8px;
+                        spacing:Theme.space;
+                        Rectangle {
+                            height: 300px; horizontal-stretch: 1; background: Theme.base; border-radius: Theme.radius; border-width: 1px; border-color: Theme.border;
                             if root.has-thumbnail: Image {source:root.thumbnail;image-fit:contain;}
-                            if !root.has-thumbnail: Text {text:root.selected==""?"Choose a prefab to inspect its shape":root.thumbnail-style==0?"Render a flat geometry thumbnail":"Render a textured thumbnail";horizontal-alignment:center;vertical-alignment:center;wrap:word-wrap;color:Theme.text-faint;}
+                            if !root.has-thumbnail: Text {text:root.selected==""?"Choose a prefab to see it here.":"No picture yet.";horizontal-alignment:center;vertical-alignment:center;wrap:word-wrap;color:Theme.text-faint;}
                         }
-                        HorizontalLayout {
-                            spacing:8px;
-                            Text {text:"Selected thumbnail";color:Theme.text-muted;vertical-alignment:center;}
-                            Text {text:"320 × 240";color:Theme.text-muted;vertical-alignment:center;horizontal-stretch:1;}
-                            Button {text:root.has-thumbnail?"Refresh thumbnail":"Render thumbnail";enabled:root.can-render-thumbnail||(root.thumbnail-style==1&&root.selected!="");clicked=>{root.render-thumbnail();}}
+                        if !root.gallery-rendered && root.selected != "": HorizontalLayout {
+                            Rectangle { horizontal-stretch: 1; }
+                            Button { text: root.has-thumbnail ? "Refresh picture" : "Render picture"; enabled: root.can-render-thumbnail || (root.thumbnail-style == 1 && root.selected != ""); clicked => { root.render-thumbnail(); } }
                         }
                         if root.thumbnail-status!="": Text {text:root.thumbnail-status;wrap:word-wrap;color:Theme.text-muted;}
                         if root.detail!="": Text {text:root.detail;wrap:word-wrap;color:Theme.text-muted;}
-                        Text {text:"Placement position · world units";font-weight:600;}
-                        HorizontalLayout {
-                            spacing:8px;
-                            Text {text:"X";vertical-alignment:center;}
-                            LineEdit {text<=>root.center-x;input-type:decimal;}
-                            Text {text:"Y";vertical-alignment:center;}
-                            LineEdit {text<=>root.center-y;input-type:decimal;}
-                            Text {text:"Z";vertical-alignment:center;}
-                            LineEdit {text<=>root.center-z;input-type:decimal;}
+                        VectorRow { label: "Position"; label-width: 72px; x-text <=> root.center-x; y-text <=> root.center-y; z-text <=> root.center-z; }
+                        VectorRow { label: "Rotation"; label-width: 72px; x-text <=> root.rotation-x; y-text <=> root.rotation-y; z-text <=> root.rotation-z; }
+                        VectorRow { label: "Scale"; label-width: 72px; x-text <=> root.scale-x; y-text <=> root.scale-y; z-text <=> root.scale-z; }
+                        FieldRow {
+                            label: "Pivot"; label-width: 72px; inset: false;
+                            ComboBox { horizontal-stretch: 1; model: ["Center", "Original origin", "Custom"]; current-index <=> root.pivot-mode; accessible-label: "Pivot"; }
                         }
-                        Text {text:"Rotation · world XYZ degrees";font-weight:600;}
-                        HorizontalLayout {
-                            spacing:8px;
-                            Text {text:"X";vertical-alignment:center;}
-                            LineEdit {text<=>root.rotation-x;input-type:decimal;}
-                            Text {text:"Y";vertical-alignment:center;}
-                            LineEdit {text<=>root.rotation-y;input-type:decimal;}
-                            Text {text:"Z";vertical-alignment:center;}
-                            LineEdit {text<=>root.rotation-z;input-type:decimal;}
-                        }
-                        Text {text:"Scale · positive XYZ factors";font-weight:600;}
-                        HorizontalLayout {
-                            spacing:8px;
-                            Text {text:"X";vertical-alignment:center;}
-                            LineEdit {text<=>root.scale-x;input-type:decimal;}
-                            Text {text:"Y";vertical-alignment:center;}
-                            LineEdit {text<=>root.scale-y;input-type:decimal;}
-                            Text {text:"Z";vertical-alignment:center;}
-                            LineEdit {text<=>root.scale-z;input-type:decimal;}
-                        }
-                        HorizontalLayout {
-                            spacing:8px;
-                            Text {text:"Source pivot";vertical-alignment:center;}
-                            ComboBox {model:["Bounds center","Source origin","Custom"];current-index<=>root.pivot-mode;}
-                        }
-                        if root.pivot-mode==2: HorizontalLayout {
-                            spacing:8px;
-                            Text {text:"X";vertical-alignment:center;}
-                            LineEdit {text<=>root.pivot-x;input-type:decimal;}
-                            Text {text:"Y";vertical-alignment:center;}
-                            LineEdit {text<=>root.pivot-y;input-type:decimal;}
-                            Text {text:"Z";vertical-alignment:center;}
-                            LineEdit {text<=>root.pivot-z;input-type:decimal;}
-                        }
-                        Text {text:"Scale, then rotate about the source pivot; move that pivot to the placement position. Plain point origins follow XYZ scale. MDL point entities require uniform scale and compose modelscale within 1/64–64. Scaling native static/detail models to nonunit scale and non-MDL model references is unsupported. Unit-scale placement stays unchanged; textures stay attached.";wrap:word-wrap;color:Theme.text-muted;}
-                        CheckBox {text:"Keep external links by name";checked<=>root.keep-external;}
+                        if root.pivot-mode == 2: VectorRow { label: "Pivot at"; label-width: 72px; x-text <=> root.pivot-x; y-text <=> root.pivot-y; z-text <=> root.pivot-z; }
+                        Text {text:"Models need the same scale on every axis. Static props cannot be scaled.";wrap:word-wrap;color:Theme.text-muted;}
+                        CheckBox {text:"Keep links to objects outside the prefab";checked<=>root.keep-external;}
                       }
                     }
-                    if !root.editing: Text {text:"Opens the shared Paste review. Apply records one Undo step; Cancel discards the placement. Names and native IDs are remapped safely.";wrap:word-wrap;color:Theme.text-muted;}
                     if root.editing: Rectangle {vertical-stretch:1;}
                 }
             }
             if root.directory!="": Text {text:"Library folder: "+root.directory;wrap:word-wrap;color:Theme.text-faint;font-size: Theme.font;}
             if root.message!="": Text {text:root.message;wrap:word-wrap;color:Theme.text-muted;}
             HorizontalLayout {
-                spacing:8px;
-                Button {text:"Close";clicked=>{root.close-dialog();}}
+                spacing:Theme.space;
+                if !root.editing: Button { text: "Close"; clicked => { root.close-dialog(); } }
                 if root.editing: Button {text:"Cancel";clicked=>{root.cancel();}}
                 Rectangle {horizontal-stretch:1;}
-                if !root.editing: Button {text:"Preview placement…";primary:true;enabled:root.can-preview;clicked=>{root.preview();}}
+                if !root.editing: Button {text:"Place in map…";primary:true;enabled:root.can-preview;clicked=>{root.preview();}}
                 if root.saving: Button {text:"Save prefab";primary:true;enabled:root.prefab-name!="";clicked=>{root.save();}}
                 if root.deleting: Button {text:"Delete prefab";primary:true;clicked=>{root.delete();}}
                 if root.renaming: Button {text:"Rename prefab";primary:true;enabled:root.prefab-name!=""&&root.prefab-name!=root.selected;clicked=>{root.rename();}}

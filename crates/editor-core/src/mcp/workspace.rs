@@ -375,18 +375,14 @@ impl Workspace {
                 return Err("The workspace is closing".into());
             }
             if !queue.commands.is_empty() {
-                return Err(
-                    "The workspace command queue is busy; wait and retry Save all named maps"
-                        .into(),
-                );
+                return Err("The workspace command queue is busy; wait and retry Save all".into());
             }
             let request = self.0.factory.prepare_save_all_named(actor)?;
             queue.commands.push_back(Command::SaveAll(request, send));
         }
         self.0.changed.notify_one();
         receive.await.map_err(|_| {
-            "The Save all named maps owner stopped; inspect each document before retrying"
-                .to_owned()
+            "The Save all owner stopped; inspect each document before retrying".to_owned()
         })?
     }
 

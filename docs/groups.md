@@ -9,12 +9,12 @@ Select and edit an assembly as one group.
 1. Select the objects.
 2. Open **Object groups…**.
 3. Click **New from selection**.
-4. Enter **Group name**.
-5. Review **Direct members**.
+4. Enter a **Name**.
+5. Review the **Members**.
 6. Click **Apply group**.
 
-**Add current selection** adds members.
-**Use chosen parent** changes nesting.
+**Add map selection** adds members.
+To nest the group, choose another group in the list and click **Use chosen group** beside **Inside**.
 Cancel discards the pending changes.
 
 ## Select or dissolve a group

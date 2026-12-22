@@ -8,20 +8,20 @@ The layer includes world/detail brushes, terrain, initial-pose brush models and 
 1. Open **Build settings…**. Set **Build lighting** to **Direct LDR** or **Direct LDR + HDR**. For baked props, enable **Bake static-prop vertex lighting**.
 2. Click **Compile**. Wait for a successful build.
 3. Open **Build → Inspect compiled map → Baked surfaces…**. **Build details…** also has this button after a build.
-4. To include baked props, select **Compiled static props** and choose **Draw LOD**. Click **Prepare**, then **Show**. Use **Cancel preparation** to stop a pending read.
-5. Choose **Channel**. In Legacy display, set **Exposure (EV)**. Select a
-   **Style**, set **Gain**, then click **Apply lighting**.
-6. Choose **Record kind**. Select a row, then click **Frame face** or **Frame static prop** to move the camera to its final bounds.
+4. To include baked props, select **Static props** and choose **Detail level**. Click **Prepare**, then **Show**. Use **Cancel preparation** to stop a pending read.
+5. Choose **LDR** or **HDR**. In Legacy display, set **Exposure (EV)**. Select a
+   **Light style**, set its strength, then click **Apply lighting**.
+6. Choose **Faces** or **Static props**. Select a row, then click **Frame face** or **Frame prop** to move the camera to its final bounds.
 7. Use **Hide** to retain the preparation and settings. Use **Clear** to release them.
 
 Face style 0 defaults to gain 1. Other stored face styles default to 0.
 Static props keep baked weight 1. Channel and exposure affect both.
 Enable [Generate reflections](reflections.md) before compilation to see the
-packed cubemaps. **Channel** selects the matching lightmaps and reflections.
+packed cubemaps. The channel selects the matching lightmaps and reflections.
 Style gains change the lightmaps. Recompile to change the captured scene.
 Gains range from 0 to 2; exposure ranges from −8 to +8 EV.
 A failed update keeps the previous settings. **Prepare** and **Clear** reset them.
-**Previous**, **Next** and **Inspect** page the selected records. Change **Draw LOD** before **Prepare**; an unavailable LOD stops preparation.
+**Previous** and **Next** page through the records. Change **Detail level** before **Prepare**; an unavailable level stops preparation.
 The viewport surface modes show final geometry, including wireframe, lightmap
 density and smoothing groups.
 
@@ -32,29 +32,29 @@ The two layers keep separate channel and style controls. In an active HDR pane,
 use **Fog preview… → Scene display → Scene exposure EV**, then click
 **Apply scene display**. One scene exposure controls both layers and the other
 enabled scene contributors. Stored **Exposure (EV)** values remain in use in
-Legacy, orthographic and diagnostic panes. In HDR panes, the disabled field is
-labelled **Legacy EV (inactive)**; the note shows the active Scene exposure.
+Legacy, orthographic and diagnostic panes. In HDR panes the field is disabled;
+the note shows the active Scene exposure.
 
 ## Tint particles
 
-1. Enable **Compiled particle lighting**.
-2. Select **With baked surfaces** to show both layers, or **Particles only**
+1. Enable **Particle lighting**.
+2. Select **With surfaces** to show both layers, or **Particles only**
    to keep authored surfaces and skip compiled surface materials and props.
-   In **Particles only**, select **Fixed gains** or **Map-start styles**.
-   To include eligible `light_dynamic` entities, enable **Settled dynamic
-   lights** with **Map-start styles**.
+   In **Particles only**, select **Fixed strength** or **Light patterns of the map**.
+   To include eligible `light_dynamic` entities, enable **Dynamic
+   lights at rest** with **Light patterns of the map**.
 3. Click **Prepare**, then **Show**. Use the [particle preview](particles.md#preview-in-the-viewport).
-4. Choose **LDR** or **HDR** if available. In **Fixed gains**, set **Gain**
-   for any listed non-Normal style. Click **Apply lighting**.
+4. Choose **LDR** or **HDR** if available. In **Fixed strength**, set the strength
+   of any listed non-Normal style. Click **Apply lighting**.
 
 Supported effects take tint from indexed probes, point lights, spotlights,
-native surface emitters and visible sun. **Map-start styles** use the map's
+native surface emitters and visible sun. **Light patterns of the map** uses the map's
 initial patterns for standalone splashwake, water droplets and fixed or
 straight-track `water_splash_02_continuous` sources.
 See [particle tint and its limits](particles.md#use-compiled-light-for-particle-tint).
 
 A sun ray needs a clear path to a compiled sky surface. Rays respect terrain
-**Ray collision** on regular power 2 or 3 grids. This includes flat terrain,
+**Shots and rays** on regular power 2 or 3 grids. This includes flat terrain,
 ramps and sculpted terrain with a regular XY grid. Unsupported intersections
 report an error. Gameplay light changes and native cache history are unavailable.
 
@@ -65,7 +65,7 @@ report an error. Gameplay light changes and native cache history are unavailable
    **Normal**.
 2. Set **Light color**, **Light brightness** from −16 to 16, and
    **Maximum distance** from 1 to 512 units. Build the map.
-3. Enable **Settled dynamic lights** and click **Prepare**, then **Show**.
+3. Enable **Dynamic lights at rest** and click **Prepare**, then **Show**.
 
 **Do not light models** also excludes the light from particle tint.
 The native point query uses the ambient contribution from its four-light
@@ -73,11 +73,11 @@ selection. A single dynamic light can have no visible effect.
 
 ## Locate a baked prop sample
 
-1. Prepare with **Compiled static props** and the required **Draw LOD**, then click **Show**.
-2. Choose **Record kind → Static props**, select a prop row, then click **Prepared prop samples…**.
-3. Select a sample in **Baked prop samples**. Use **Previous**, **Next** or **Refresh inspection** to browse its exact prepared positions, normals and colors.
-4. Click **Frame sample** to center that hardware occurrence, or **Show sample guide** to mark its point and normal in the viewport.
-5. Use **Clear guide** to remove the marker. **Cancel**, <kbd>Escape</kbd> or closing the inspector leaves an explicitly shown guide requested.
+1. Prepare with **Static props** and the required **Detail level**, then click **Show**.
+2. Choose **Static props**, select a prop row, then click **Lighting samples…**.
+3. Select a sample. Use **Previous**, **Next** or **Refresh** to browse its exact prepared positions, normals and colors.
+4. Click **Frame sample** to center that hardware occurrence, or **Show guide** to mark its point and normal in the viewport.
+5. Use **Hide guide** to remove the marker. Closing the window keeps a shown guide.
 
 Expand **Technical details** for stored color bytes and hardware identities.
 
@@ -85,7 +85,7 @@ Expand **Technical details** for stored color bytes and hardware identities.
 
 Repeated and unused hardware vertices remain separate samples. Section and
 vertex identify the occurrence; matching positions do not merge rows. Samples
-use the preparation's exact LOD and **Channel**. Exposed colors use the active
+use the preparation's exact LOD and channel. Exposed colors use the active
 pane's scene exposure in HDR, or the layer's **Exposure (EV)** in Legacy. Missing or
 stale data reports an error and keeps the camera unchanged. Reprepare after
 source or asset changes; inspection and guides do not edit the map or selection.

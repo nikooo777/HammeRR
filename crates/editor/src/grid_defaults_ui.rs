@@ -1,10 +1,10 @@
 use std::{cell::RefCell, rc::Rc};
 
 use serde_json::Value;
-use slint::ComponentHandle;
+use slint::{ComponentHandle, VecModel};
 
 use crate::{
-    AppWindow, GridDefaultsWindow,
+    AppWindow, DefaultRow, GridPrefs, PreferencesWindow,
     runtime::DocumentAccess,
     session::{Actor, Session},
 };
@@ -14,62 +14,86 @@ pub fn refresh_status(app: &AppWindow, session: &Session) {
 }
 
 pub struct Controller {
-    pub window: GridDefaultsWindow,
+    window: PreferencesWindow,
     snapshot: Rc<RefCell<String>>,
 }
 
-fn grid(value: &Value) -> String {
-    format!(
-        "{} units · snapping {} · grid {}",
-        value["grid_size"],
-        if value["snap"] == true { "on" } else { "off" },
-        if value["grid_visible"] == true {
-            "visible"
-        } else {
-            "hidden"
-        }
-    )
+fn rows(current: &Value, defaults: &Value) -> slint::ModelRc<DefaultRow> {
+    let size = |value: &Value| match value["grid_size"].as_f64() {
+        Some(size) => format!("{size} units").into(),
+        None => "Unavailable".into(),
+    };
+    let switch = |value: &Value| match value.as_bool() {
+        Some(true) => "On".into(),
+        Some(false) => "Off".into(),
+        None => "Unavailable".into(),
+    };
+    let row = |label: &str, current, defaults| DefaultRow {
+        label: label.into(),
+        current,
+        defaults,
+    };
+    Rc::new(VecModel::from(vec![
+        row("Grid size", size(current), size(defaults)),
+        row(
+            "Snap to grid",
+            switch(&current["snap"]),
+            switch(&defaults["snap"]),
+        ),
+        row(
+            "Show grid",
+            switch(&current["grid_visible"]),
+            switch(&defaults["grid_visible"]),
+        ),
+    ]))
+    .into()
 }
 
-fn refresh(window: &GridDefaultsWindow, session: &Session, snapshot: &RefCell<String>) {
+fn refresh(window: &PreferencesWindow, session: &Session, snapshot: &RefCell<String>) {
     let state = session.grid_preferences_state();
     *snapshot.borrow_mut() = state["snapshot"].as_str().unwrap().into();
-    window.set_current(format!("Current session: {}", grid(&state["current"])).into());
-    window.set_defaults(if state["ready"] != true {
-        "Saved defaults could not load.".into()
-    } else {
+    window
+        .global::<GridPrefs>()
+        .set_rows(rows(&state["current"], &state["defaults"]));
+    window.global::<GridPrefs>().set_defaults(
+        if state["ready"] != true {
+            "Saved defaults could not load."
+        } else if state["stored"] == true {
+            "Saved startup defaults"
+        } else {
+            "Factory defaults · no saved file"
+        }
+        .into(),
+    );
+    window.global::<GridPrefs>().set_storage(
         format!(
-            "{}: {}",
-            if state["stored"] == true {
-                "Saved defaults"
-            } else {
-                "Factory defaults · no saved file"
-            },
-            grid(&state["defaults"])
-        )
-        .into()
-    });
-    window.set_storage(
-        format!(
-            "Storage: {}",
+            "Saved in {}",
             state["path"].as_str().unwrap_or("unavailable")
         )
         .into(),
     );
-    window.set_status(state["error"].as_str().or(state["storage_error"].as_str()).unwrap_or("Startup uses these defaults. Apply saved defaults changes only the current session.").into());
-    window.set_ready(state["ready"] == true);
+    window.global::<GridPrefs>().set_status(
+        state["error"]
+            .as_str()
+            .or(state["storage_error"].as_str())
+            .unwrap_or_default()
+            .into(),
+    );
+    window
+        .global::<GridPrefs>()
+        .set_ready(state["ready"] == true);
 }
 
 fn act(
-    window: &GridDefaultsWindow,
+    window: &PreferencesWindow,
     session: &mut Session,
     snapshot: &RefCell<String>,
     action: &str,
 ) {
     let result = session.change_grid_preferences(Actor::User, action, &snapshot.borrow());
     match result {
-        Ok(state) if state["write_committed"]==true && state["ready"]!=true=>window.set_message("Grid defaults were written but could not reload. Review the storage error before continuing.".into()),
-        Ok(_) => window.set_message(
+        Ok(state) if state["write_committed"]==true && state["ready"]!=true=>window.global::<GridPrefs>().set_message("Grid defaults were written but could not reload. Review the storage error before continuing.".into()),
+        Ok(_) => window.global::<GridPrefs>().set_message(
             match action {
                 "save" => "Current grid saved for future startups.",
                 "apply" => "Saved grid applied. Workplane and brush depth are unchanged.",
@@ -78,14 +102,14 @@ fn act(
             }
             .into(),
         ),
-        Err(error) => window.set_message(error.into()),
+        Err(error) => window.global::<GridPrefs>().set_message(error.into()),
     }
     refresh(window, session, snapshot);
 }
 
 impl Controller {
-    pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
-        let window = GridDefaultsWindow::new()?;
+    pub fn new(window: &PreferencesWindow, access: &DocumentAccess) -> Self {
+        let window = window.clone_strong();
         let snapshot = Rc::new(RefCell::new(String::new()));
         let callback = |action: &'static str| {
             let (window, target, snapshot) =
@@ -101,30 +125,23 @@ impl Controller {
                     })
                 });
                 if let Err(error) = result {
-                    window.set_message(error.into());
+                    window.global::<GridPrefs>().set_message(error.into());
                 }
             }
         };
-        window.on_save(callback("save"));
-        window.on_apply(callback("apply"));
-        window.on_reload(callback("reload"));
-        window.on_reset(callback("reset"));
-        window.on_close_dialog({
-            let window = window.as_weak();
-            move || {
-                let _ = window.unwrap().hide();
-            }
-        });
-        Ok(Self { window, snapshot })
+        window.global::<GridPrefs>().on_save(callback("save"));
+        window.global::<GridPrefs>().on_apply(callback("apply"));
+        window.global::<GridPrefs>().on_reload(callback("reload"));
+        window.global::<GridPrefs>().on_reset(callback("reset"));
+        Self { window, snapshot }
     }
 
     pub fn refresh(&self, session: &Session) {
         refresh(&self.window, session, &self.snapshot);
     }
 
-    pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
-        self.window.set_message("".into());
+    pub fn open(&self, session: &Session) {
+        self.window.global::<GridPrefs>().set_message("".into());
         self.refresh(session);
-        self.window.show()
     }
 }

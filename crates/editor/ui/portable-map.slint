@@ -1,14 +1,14 @@
 import { Button, ComboBox, LineEdit, TextEdit } from "widgets.slint";
-import { Theme, FieldRow } from "kit.slint";
+import { FieldRow, MutedText, Theme } from "kit.slint";
 
 export component PortableMapWindow inherits Window {
+    preferred-width: 640px;
+    preferred-height: 440px;
+    min-width: 540px;
+    min-height: 400px;
     title: "Portable map - HammeRR";
     background: Theme.panel;
     default-font-size: Theme.font;
-    preferred-width: 720px;
-    preferred-height: 500px;
-    min-width: 560px;
-    min-height: 420px;
     in-out property <int> action-index;
     in-out property <string> source-vmf;
     in-out property <string> destination;
@@ -31,9 +31,9 @@ export component PortableMapWindow inherits Window {
         }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: Theme.space-lg;
+            spacing: Theme.space;
             Text { text: "Portable map"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
-            Text { text: "Carry custom assets inside one VMF. The recipient still needs the base game."; color: Theme.text-muted; wrap: word-wrap; }
+            Text { text: "Puts custom assets inside one VMF. Whoever opens it still needs the base game."; color: Theme.text-muted; wrap: word-wrap; }
             if root.status != "": Text { text: root.status; color: Theme.text-muted; wrap: word-wrap; }
             FieldRow { inset: false; label-width: 120px; label: "Operation";
                 ComboBox { model: ["Attach assets to current map", "Save portable VMF copy", "Export plain VMF", "Export assets ZIP"]; current-index <=> root.action-index; enabled: !root.busy; }
@@ -47,7 +47,7 @@ export component PortableMapWindow inherits Window {
                 Button { text: "Browse…"; enabled: !root.busy; clicked => { root.browse-destination(); } }
             }
             if root.action-index < 2: FieldRow { inset: false; label-width: 120px; label: "Companion BSP";
-                LineEdit { text <=> root.companion-bsp; placeholder-text: "Optional · only this explicit BSP is imported"; accessible-label: "Companion BSP"; enabled: !root.busy; horizontal-stretch: 1; }
+                LineEdit { text <=> root.companion-bsp; placeholder-text: "Optional; also takes the files packed in a .bsp"; accessible-label: "Companion BSP"; enabled: !root.busy; horizontal-stretch: 1; }
                 Button { text: "Browse…"; enabled: !root.busy; clicked => { root.browse-companion(); } }
             }
             if root.action-index < 2: HorizontalLayout {
@@ -64,13 +64,12 @@ export component PortableMapWindow inherits Window {
                     HorizontalLayout {
                         spacing: Theme.space;
                         Button { text: "Add folder…"; enabled: !root.busy; clicked => { root.add-content-folder(); } }
-                        Text { text: "Optional · one path per line · the first match wins"; color: Theme.text-faint; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                        Text { text: "Optional. One per line, searched in order."; color: Theme.text-faint; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                     }
                 }
             }
-            if root.action-index < 2: Text { text: "Mounted custom content is also included when the map needs it."; color: Theme.text-muted; wrap: word-wrap; }
-            if root.action-index == 0: Text { text: "Attach changes the map's content attachment. Save writes it into the VMF. Undo keeps attached assets."; color: Theme.text-muted; wrap: word-wrap; }
-            if root.action-index >= 2: Text { text: "Hammer and external compilers need the plain VMF and the ZIP extracted into their content paths. They do not mount the VMF package."; color: Theme.text-muted; wrap: word-wrap; }
+            if root.action-index < 2: MutedText { text: "Custom content the map uses is included. " + (root.action-index == 0 ? "Save the map afterwards to write it into the VMF." : ""); }
+            if root.action-index >= 2: Text { text: "To use the map in Hammer, share the plain VMF and the ZIP. Extract the ZIP into the game’s content folder."; color: Theme.text-muted; wrap: word-wrap; }
             if root.message != "": Text { text: root.message; color: root.failed ? Theme.danger : Theme.text; wrap: word-wrap; }
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {

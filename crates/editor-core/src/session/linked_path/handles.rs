@@ -125,7 +125,7 @@ impl Session {
         let handles = preview
             .handles
             .as_ref()
-            .ok_or("Choose Viewport handles first")?;
+            .ok_or("Choose Drag in the viewport first")?;
         if !handles.context.is_current(self) {
             return Err(
                 "Scene, view or camera changed; cancel path handles and start again".into(),

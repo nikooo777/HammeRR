@@ -271,7 +271,7 @@ impl State {
         if self.load_failed {
             return Err(map_core::entity_helpers::bounded_preview(
                 &format!(
-                    "{}; fix storage and Reload saved list before changing recent maps",
+                    "{}; fix storage and Reload the list before changing recent maps",
                     self.error.as_deref().unwrap_or("Recent maps did not load")
                 ),
                 MAX_ERROR_BYTES,
@@ -295,15 +295,13 @@ impl State {
         let expected = self
             .source
             .as_ref()
-            .ok_or("Reload saved list before using recent maps")?;
+            .ok_or("Reload the list before using recent maps")?;
         let current = store.target().observe_from(expected);
         let error = match current {
             Ok(current) if current.source == expected.source => return Ok(()),
-            Ok(_) => {
-                "Recent maps changed on disk; Reload saved list before using recent maps".into()
-            }
+            Ok(_) => "Recent maps changed on disk; Reload the list before using recent maps".into(),
             Err(error) => format!(
-                "Recent maps could not verify the saved list; Reload saved list before using recent maps: {error}"
+                "Recent maps could not verify the saved list; Reload the list before using recent maps: {error}"
             ),
         };
         self.source = None;
@@ -318,7 +316,7 @@ impl State {
             let expected = self
                 .source
                 .as_ref()
-                .ok_or("Reload saved list before changing recent maps")?;
+                .ok_or("Reload the list before changing recent maps")?;
             match store.save_checked(&entries, expected) {
                 Ok(publication) => {
                     self.entries = entries;

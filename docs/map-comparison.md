@@ -6,16 +6,16 @@ Compare authored world brushes and whole entities with another VMF.
 Objects match by kind and stored ID. Both maps stay intact.
 
 1. Open **Compare external map…**.
-2. Click **Choose VMF…**, choose the file, then click **Compare**.
+2. Click **Choose map…**, choose the file, then click **Compare**.
 3. Choose **All statuses**, **Identical**, **Changed**, **Current only**,
-   **External only** or **Ambiguous**. Search displayed labels or IDs, then
-   click **Refresh page**.
-4. Use **Previous page** and **Next page** to inspect rows.
+   **External only** or **Ambiguous**. Search by name or ID
+   to narrow the list.
+4. Use **Previous** and **Next** to inspect rows.
 5. Choose **Replace**, **Add**, **Remove** or **Toggle**. Click
-   **Select current matches**, or **Frame current matches**. Actions include
+   **Select all matches**, or **Show all matches**. Actions include
    every eligible match across pages.
-6. Click **Cancel** to discard the comparison. **Close** also closes the window.
-   Use **Review shared comparison** to take ownership of an idle comparison
+6. Click **Clear results** to discard the comparison. **Close** also closes the window.
+   Use **Show shared comparison** to take ownership of an idle comparison
    before you act on it.
 
 ![Changed current objects selected after an external-map comparison](images/external-map-comparison.png)
@@ -33,7 +33,7 @@ Objects match by kind and stored ID. Both maps stay intact.
 - Duplicate scoped IDs produce **Ambiguous** rows. These and **External only**
   rows cannot select or frame current objects. The operation does not merge maps.
 - Each request rechecks the original external file. Displayed rows are captured
-  results. If either source changes, click **Compare** again; **Refresh page**
+  results. If either source changes, click **Compare** again; **Refresh**
   cannot accept replacement data.
 - Framing fails if any member lacks finite bounds or the camera moved during
   verification. Selection fails if the selection changed during verification.

@@ -163,15 +163,9 @@ struct Ui {
     ropes: Option<ropes::Controller>,
     compile_status: Option<compile_ui::Controller>,
     saved_views: Option<saved_views_ui::Controller>,
+    preferences: Option<preferences_ui::Preferences>,
     history: Option<history_ui::Controller>,
     measurements: Option<measurements_ui::Controller>,
-    grid_defaults: Option<grid_defaults_ui::Controller>,
-    pivot_defaults: Option<pivot_defaults_ui::Controller>,
-    preview_defaults: Option<preview_defaults_ui::Controller>,
-    workspace_defaults: Option<workspace_defaults_ui::Controller>,
-    selection_defaults: Option<selection_defaults_ui::Controller>,
-    navigation_defaults: Option<navigation_defaults_ui::Controller>,
-    shortcuts: Option<shortcuts_ui::Controller>,
     material_for_group: bool,
     material_for_atlas: bool,
     material_for_decal: bool,
@@ -277,7 +271,7 @@ impl Ui {
             seen_context: (0, 0),
             seen_checks: (0, 0, 0),
             seen_recovery: (0, 0),
-            seen_recent_maps: (0, 0, 0),
+            seen_recent_maps: (u64::MAX, 0, 0),
             seen_management: (0, 0, 0),
             rename_window: None,
             bulk_rename: None,
@@ -322,15 +316,9 @@ impl Ui {
             ropes: None,
             compile_status: None,
             saved_views: None,
+            preferences: None,
             history: None,
             measurements: None,
-            grid_defaults: None,
-            pivot_defaults: None,
-            preview_defaults: None,
-            workspace_defaults: None,
-            selection_defaults: None,
-            navigation_defaults: None,
-            shortcuts: None,
             material_for_group: false,
             material_for_atlas: false,
             material_for_decal: false,
@@ -382,7 +370,10 @@ pub(crate) fn scene_exposure_context(session: &Session) -> (bool, String) {
         )
     } else if hdr {
         display["effective_exposure_ev"].as_f64().map_or_else(
-            || "HDR scene exposure unavailable · View → Fog preview… → Scene display".to_owned(),
+            || {
+                "HDR scene exposure unavailable · View → Previews → Fog preview… → Scene display"
+                    .to_owned()
+            },
             |ev| {
                 format!(
                     "Legacy EV inactive · HDR scene: {} EV\nView → Fog preview… → Scene display",
@@ -1054,6 +1045,22 @@ fn create_document_window(
     root_callback!(app, ui, on_import_brush_batch, |app| {
         brush_batch::import_dialog(&app.unwrap(), &ui)
     });
+    root_callback!(app, ui, on_open_recent_map, |app; path| {
+        let app = app.unwrap();
+        app.invoke_recent_maps();
+        let Some(window) = ui
+            .borrow()
+            .recent_maps_window
+            .as_ref()
+            .map(ComponentHandle::clone_strong)
+        else {
+            return;
+        };
+        window.invoke_select_map(path);
+        if window.get_selected_available() && !window.get_dirty_map() {
+            window.invoke_open_selected();
+        }
+    });
     root_callback!(app, ui, on_recent_maps, |app| {
         let app = app.unwrap();
         if ui.borrow().recent_maps_window.is_none() {
@@ -1135,57 +1142,7 @@ fn create_document_window(
             app.unwrap().set_message(error.to_string().into());
         }
     });
-    root_callback!(app, ui, on_grid_defaults, |app| {
-        let mut ui = ui.borrow_mut();
-        if ui.grid_defaults.is_none() {
-            match grid_defaults_ui::Controller::new_with_access(&ui.document_access()) {
-                Ok(controller) => ui.grid_defaults = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        if let Err(error) = ui.grid_defaults.as_ref().unwrap().show(&lock(&ui.session)) {
-            app.unwrap().set_message(error.to_string().into());
-        }
-    });
-    root_callback!(app, ui, on_pivot_defaults, |app| {
-        let mut ui = ui.borrow_mut();
-        if ui.pivot_defaults.is_none() {
-            match pivot_defaults_ui::Controller::new_with_access(&ui.document_access()) {
-                Ok(controller) => ui.pivot_defaults = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        if let Err(error) = ui.pivot_defaults.as_ref().unwrap().show(&lock(&ui.session)) {
-            app.unwrap().set_message(error.to_string().into());
-        }
-    });
     navigation_defaults_ui::bind_speed_with_access(&app, &file_access(&ui));
-    root_callback!(app, ui, on_navigation_defaults, |app| {
-        let mut ui = ui.borrow_mut();
-        if ui.navigation_defaults.is_none() {
-            match navigation_defaults_ui::Controller::new_with_access(&ui.document_access()) {
-                Ok(controller) => ui.navigation_defaults = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        if let Err(error) = ui
-            .navigation_defaults
-            .as_ref()
-            .unwrap()
-            .show(&lock(&ui.session))
-        {
-            app.unwrap().set_message(error.to_string().into());
-        }
-    });
     root_callback!(app, ui, on_content_profiles, |app| {
         let app = app.unwrap();
         let mut ui = ui.borrow_mut();
@@ -1244,80 +1201,21 @@ fn create_document_window(
             app.set_message(error.to_string().into());
         }
     });
-    root_callback!(app, ui, on_preview_defaults, |app| {
-        let mut ui = ui.borrow_mut();
-        if ui.preview_defaults.is_none() {
-            match preview_defaults_ui::Controller::new_with_access(&ui.document_access()) {
-                Ok(controller) => ui.preview_defaults = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        if let Err(error) = ui
-            .preview_defaults
-            .as_ref()
-            .unwrap()
-            .show(&lock(&ui.session))
-        {
-            app.unwrap().set_message(error.to_string().into());
-        }
-    });
-    root_callback!(app, ui, on_workspace_defaults, |app| {
+    root_callback!(app, ui, on_preferences, |app; page| {
         let app = app.unwrap();
         let mut ui = ui.borrow_mut();
-        if ui.workspace_defaults.is_none() {
-            match workspace_defaults_ui::Controller::new_with_access(&app, &ui.document_access()) {
-                Ok(controller) => ui.workspace_defaults = Some(controller),
+        if ui.preferences.is_none() {
+            match preferences_ui::Preferences::new(&app, &ui.document_access()) {
+                Ok(preferences) => ui.preferences = Some(preferences),
                 Err(error) => {
                     app.set_message(error.to_string().into());
                     return;
                 }
             }
         }
-        if let Err(error) = ui
-            .workspace_defaults
-            .as_ref()
-            .unwrap()
-            .show(&app, &lock(&ui.session))
-        {
+        let preferences = ui.preferences.as_ref().unwrap();
+        if let Err(error) = preferences.show(&app, &lock(&ui.session), page) {
             app.set_message(error.to_string().into());
-        }
-    });
-    root_callback!(app, ui, on_selection_defaults, |app| {
-        let mut ui = ui.borrow_mut();
-        if ui.selection_defaults.is_none() {
-            match selection_defaults_ui::Controller::new_with_access(&ui.document_access()) {
-                Ok(controller) => ui.selection_defaults = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        if let Err(error) = ui
-            .selection_defaults
-            .as_ref()
-            .unwrap()
-            .show(&lock(&ui.session))
-        {
-            app.unwrap().set_message(error.to_string().into());
-        }
-    });
-    root_callback!(app, ui, on_keyboard_shortcuts, |app| {
-        let mut ui = ui.borrow_mut();
-        if ui.shortcuts.is_none() {
-            match shortcuts_ui::Controller::new_with_access(&ui.document_access()) {
-                Ok(controller) => ui.shortcuts = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        if let Err(error) = ui.shortcuts.as_ref().unwrap().show(&lock(&ui.session)) {
-            app.unwrap().set_message(error.to_string().into());
         }
     });
     root_callback!(app, ui, on_sky3d_preview, |app| {
@@ -1424,7 +1322,7 @@ fn create_document_window(
                         let app = app.as_weak();
                         move || {
                             if let Some(app) = app.upgrade() {
-                                app.set_message("Rope placed. View → Rope preview… → Enable rope preview, then Prepare preview shows the committed span.".into());
+                                app.set_message("Rope placed. View → Previews → Rope preview… → Enable rope preview, then Prepare preview shows the committed span.".into());
                             }
                         }
                     });
@@ -2689,7 +2587,7 @@ fn create_document_window(
             }
             if button == 0 && overlay_handles_interactive(&app, &lock(&ui.session), ui.viewport.camera) {
                 let Some(controller) = &ui.overlay else {
-                    app.set_message("Open Overlay… and Review current draft before using shared corner handles.".into());
+                    app.set_message("Open Overlay… and Show draft before using shared corner handles.".into());
                     return;
                 };
                 let pointer = Pointer {
@@ -4071,6 +3969,11 @@ fn create_document_window(
                         session.view_serial(),
                     );
                     if recent_maps != ui.seen_recent_maps {
+                        if ui.seen_recent_maps.0 != recent_maps.0
+                            || ui.seen_recent_maps.1 != recent_maps.1
+                        {
+                            app.set_recent_map_items(recent_maps_ui::menu_items(&session));
+                        }
                         ui.seen_recent_maps = recent_maps;
                         if let Some(window) = &ui.recent_maps_window
                             && window.window().is_visible()
@@ -4257,20 +4160,10 @@ fn create_document_window(
                     {
                         controller.refresh(&lock(&ui.session));
                     }
-                    if let Some(controller) = &ui.grid_defaults
-                        && controller.window.window().is_visible()
+                    if let Some(preferences) = &ui.preferences
+                        && preferences.window.window().is_visible()
                     {
-                        controller.refresh(&lock(&ui.session));
-                    }
-                    if let Some(controller) = &ui.pivot_defaults
-                        && controller.window.window().is_visible()
-                    {
-                        controller.refresh(&lock(&ui.session));
-                    }
-                    if let Some(controller) = &ui.navigation_defaults
-                        && controller.window.window().is_visible()
-                    {
-                        controller.refresh(&lock(&ui.session));
+                        preferences.refresh(&app, &lock(&ui.session));
                     }
                     if let Some(controller) = &ui.content_profiles
                         && controller.window.window().is_visible()
@@ -4278,26 +4171,6 @@ fn create_document_window(
                         controller.refresh(&lock(&ui.session));
                     }
                     if let Some(controller) = &ui.content_refresh
-                        && controller.window.window().is_visible()
-                    {
-                        controller.refresh(&lock(&ui.session));
-                    }
-                    if let Some(controller) = &ui.preview_defaults
-                        && controller.window.window().is_visible()
-                    {
-                        controller.refresh(&lock(&ui.session));
-                    }
-                    if let Some(controller) = &ui.workspace_defaults
-                        && controller.window.window().is_visible()
-                    {
-                        controller.refresh(&app, &lock(&ui.session));
-                    }
-                    if let Some(controller) = &ui.selection_defaults
-                        && controller.window.window().is_visible()
-                    {
-                        controller.refresh(&lock(&ui.session));
-                    }
-                    if let Some(controller) = &ui.shortcuts
                         && controller.window.window().is_visible()
                     {
                         controller.refresh(&lock(&ui.session));

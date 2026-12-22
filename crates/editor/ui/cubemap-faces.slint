@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
-import { Button, LineEdit, ListView, ScrollView } from "widgets.slint";
+import { ListFrame, MutedText, Pager, SelectableRow } from "kit.slint";
+import { Button, LineEdit, ListView } from "widgets.slint";
 
 export struct CubemapFaceRow {
     index: int,
@@ -11,11 +12,13 @@ export struct CubemapFaceRow {
 }
 
 export component CubemapFacesWindow inherits Window {
+    preferred-width: 680px;
+    preferred-height: 560px;
+    min-width: 560px;
+    min-height: 440px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Cubemap faces - HammeRR";
-    preferred-width: 860px;
-    preferred-height: 800px;
     in property <string> helper-label;
     in property <string> selection-label;
     in property <string> inspection-label;
@@ -51,79 +54,70 @@ export component CubemapFacesWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 10px;
+            spacing: Theme.space;
             Text { text: "Cubemap faces"; font-size: Theme.font-display; font-weight: 600; }
             if root.helper-label != "": Text { text: root.helper-label; color: Theme.text-muted; wrap: word-wrap; }
-            Text { text: "Select root-authored faces in the map. Choices include samples from visible instances; child faces and helpers are edited in their own source map."; color: Theme.text-muted; wrap: word-wrap; }
+            MutedText { text: "Choose which faces reflect this cubemap. Without a choice, the compiler picks the nearest one. Faces inside an instance are edited in the map of the instance."; }
             HorizontalLayout {
-                spacing: 8px;
-                Text { text: root.selection-label; vertical-alignment: center; horizontal-stretch: 1; }
-                Button { text: "Select bound faces"; enabled: root.can-select-bound; clicked => { root.select-bound(); } }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                Button { text: "Bind selected faces"; enabled: root.can-bind; clicked => { root.bind(); } }
-                Button { text: "Remove selected bindings"; enabled: root.can-remove; clicked => { root.remove(); } }
-                Button { text: "Clear all manual bindings"; enabled: root.can-clear; clicked => { root.clear-bindings(); } }
+                spacing: Theme.space;
+                Button { text: "Add selected faces"; enabled: root.can-bind; clicked => { root.bind(); } }
+                Button { text: "Remove selected faces"; enabled: root.can-remove; clicked => { root.remove(); } }
+                Button { text: "Remove all"; enabled: root.can-clear; clicked => { root.clear-bindings(); } }
                 Rectangle { horizontal-stretch: 1; }
+                Button { text: "Select in map"; enabled: root.can-select-bound; clicked => { root.select-bound(); } }
             }
-            Text { text: "Removing bindings lets the compiler choose any active sample. Each action previews its exact choices before Apply."; font-size: Theme.font; color: Theme.text-muted; wrap: word-wrap; }
+            if root.selection-label != "": MutedText { text: root.selection-label; }
             HorizontalLayout {
-                spacing: 8px;
-                LineEdit { text <=> root.search; placeholder-text: "Filter material or face ID"; accessible-label: "Cubemap face search"; horizontal-stretch: 1; accepted => { root.refresh(); } }
-                Button { text: "Refresh"; clicked => { root.refresh(); } }
+                spacing: Theme.space;
+                LineEdit { text <=> root.search; placeholder-text: "Filter by material or face ID"; accessible-label: "Cubemap face search"; horizontal-stretch: 1; accepted => { root.refresh(); } }
+                Button { text: "Search"; clicked => { root.refresh(); } }
             }
-            if root.inspection-label != "": Text { text: root.inspection-label; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-            ScrollView {
+            ListFrame {
                 vertical-stretch: 1;
-                content-width: self.visible-width;
-                VerticalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    padding-right: Theme.space-lg;
-                    for row in root.assignments: Rectangle {
-                        background: row.selected ? Theme.selection : Theme.control;
-                        border-color: row.selected ? Theme.accent : Theme.border-strong;
-                        border-width: 1px;
-                        border-radius: 4px;
+                min-height: 120px;
+                empty: root.assignments.length == 0;
+                empty-text: "No faces to show.";
+                ListView {
+                    for row in root.assignments: SelectableRow {
+                        height: 60px;
+                        label: row.label;
+                        selected: row.selected;
+                        clicked => { root.select-face(row.index); }
                         VerticalLayout {
-                            padding: 9px;
-                            spacing: 3px;
+                            padding-left: Theme.space;
+                            padding-right: Theme.space;
+                            alignment: center;
+                            spacing: 2px;
                             HorizontalLayout {
-                                spacing: 8px;
-                                Text { text: row.label; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
-                                Button { text: row.selected ? "Deselect face" : "Select face"; clicked => { root.select-face(row.index); } }
+                                spacing: Theme.space;
+                                Text { text: row.label; color: Theme.text; horizontal-stretch: 1; overflow: elide; }
+                                Text { text: row.choice; color: Theme.text-muted; overflow: elide; }
                             }
-                            Text { text: row.choice; color: Theme.text-muted; wrap: word-wrap; }
-                            Text { text: row.material; wrap: word-wrap; font-size: Theme.font; }
-                            Text { text: row.alias; color: Theme.text-muted; wrap: word-wrap; font-size: Theme.font; }
+                            Text { text: row.material; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
+                            Text { text: row.alias; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
                         }
                     }
                 }
             }
-            HorizontalLayout {
-                spacing: 8px;
-                Button { text: "Previous"; enabled: root.previous-page; clicked => { root.page-change(-1); } }
-                Text { text: root.page-label; horizontal-stretch: 1; horizontal-alignment: center; vertical-alignment: center; }
-                Button { text: "Next"; enabled: root.next-page; clicked => { root.page-change(1); } }
-            }
+            if root.inspection-label != "": MutedText { text: root.inspection-label; }
+            if root.previous-page || root.next-page || root.page-label != "": Pager { previous: root.previous-page; next: root.next-page; label: root.page-label; turn(step) => { root.page-change(step); } }
             if root.helper-status != "": Text { text: root.helper-status; color: Theme.text-muted; wrap: word-wrap; font-size: Theme.font; }
             if root.draft-label != "": Text { text: root.draft-label; wrap: word-wrap; font-weight: 600; }
-            ListView {
-                height: root.preview-assignments.length > 0 ? 125px : 0px;
+            if root.preview-assignments.length > 0: ListView {
+                height: 125px;
                 for row in root.preview-assignments: VerticalLayout {
                     spacing: 2px;
-                    padding-bottom: 6px;
+                    padding-bottom: Theme.space-sm;
                     Text { text: row.label + " · " + row.choice; wrap: word-wrap; }
                     Text { text: row.alias; color: Theme.text-muted; wrap: word-wrap; font-size: Theme.font; }
                 }
             }
             if root.message != "": Text { text: root.message; color: Theme.info; wrap: word-wrap; }
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.cancel(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Review current draft"; enabled: root.can-review; clicked => { root.review(); } }
+                Button { text: "Show draft"; enabled: root.can-review; clicked => { root.review(); } }
                 Button { text: "Apply"; primary: true; enabled: root.ready; clicked => { root.apply(); } }
             }
         }

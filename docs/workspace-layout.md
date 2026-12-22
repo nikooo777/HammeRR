@@ -11,7 +11,7 @@ Choose how much space the dock, Agent feed and tool rail use.
 
 The dock contains Inspector, Outliner and the Agent feed. Hiding the dock also
 hides the Agent feed. Preferred sizes fit the available window space.
-**Cancel** discards unapplied dialog changes.
+Closing the window discards changes you did not apply.
 If another action changes the layout, use **Reload current layout** before editing it again.
 
 ![A larger map viewport with the dock and tool rail hidden](images/workspace-layout.png)

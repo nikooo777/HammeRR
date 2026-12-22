@@ -11,13 +11,14 @@ ragdoll or drop selected props onto support brushes.
 
 1. Use **Entity…** to place `prop_static` or `prop_dynamic`.
 2. Click **Browse…** beside **World Model**.
-3. Search by model name or folder.
-4. Use **Winning source** to filter by the supplying directory or VPK.
-5. Select a result to inspect its mesh.
-6. Choose **Skin** and named bodygroups, if available.
-7. Click **Use model**.
+3. Search by name, or choose a folder on the left. **Used in this map** lists
+   the models the map already has.
+4. To search one directory or VPK only, change **All sources**.
+5. Click a model to preview it. The viewport shows it in place as well.
+6. Choose **Skin** and the body parts, if the model has them.
+7. Click **Use model**, or double-click the model in the list.
 
-For several entities, use **Entity → Choose models…**. See
+For several entities, use **Entity → Assets → Choose models…**. See
 [Bulk entity workflows](bulk-entities.md#choose-models-together).
 
 **Cancel** leaves the entity unchanged. **Reference pose** means animation is not playing.
@@ -27,7 +28,7 @@ Use [surface placement](placement.md) to put the model on a floor or slope.
 
 1. Select one unparented `prop_dynamic` or `prop_dynamic_override`.
 2. Enable **Authored models** and set **Particle preview** to **Off**.
-3. Open **Entity → Model animation…**. Click **Prepare selection**.
+3. Open **Entity → Assets → Model animation…**. Click **Prepare selection**.
 4. Select a sequence. Click **Preview**.
 5. If **Pose parameters** appears, select a **Parameter**. Enter a **Value**
    or choose a key. Click **Set pose**. The preview pauses at zero.
@@ -157,7 +158,7 @@ X is red, Y is green and Z is blue. Positions follow the displayed pose.
 1. Select a visible, unparented `prop_dynamic` or `prop_dynamic_override`.
    For parenting, give it a unique **Name**.
 2. Enable **Authored models** and turn **Particle preview** off.
-3. Open **Entity → Model details…**. Choose an **Attachment**.
+3. Open **Entity → Assets → Model details…**. Choose an **Attachment**.
 4. Keep the window open. Select one other dynamic prop, `info_target`
    or `info_particle_system`. Check **Selected child**.
 5. Choose an action and click **Apply**. Use **Undo** to reverse it.
@@ -192,7 +193,7 @@ Use **Reload models** for changed geometry, tangents or model material directori
 Reloading geometry ends affected placement and selection reviews; start them again.
 Catalog sources describe current lookups. Model inspection retains the MDL,
 VVD and VTX origins captured when that cached model loaded; it does not verify
-that those files are still current. **Preview model** and **Use model** check
+that those files are still current. **Preview** and **Use model** check
 their bytes and winning source origins before accepting a model choice.
 
 ## Limits

@@ -30,7 +30,7 @@ fn try_session(document: &DocumentHandle) -> Result<MutexGuard<'_, Session>, Str
         Ok(session) => Ok(session),
         Err(TryLockError::Poisoned(error)) => Ok(error.into_inner()),
         Err(TryLockError::WouldBlock) => {
-            Err("The document is busy; wait and retry Save all named maps".into())
+            Err("The document is busy; wait and retry Save all".into())
         }
     }
 }
@@ -131,7 +131,7 @@ impl SaveAllRequest {
             {
                 target.result["status"] = json!("stale");
                 target.result["message"] = json!(
-                    "The map changed after Save all named maps was accepted; retry the current documents"
+                    "The map changed after Save all was accepted; retry the current documents"
                 );
                 continue;
             }
@@ -149,7 +149,7 @@ impl SaveAllRequest {
                 {
                     "Apply or cancel this map's pending reviews, then use Save as… before retrying"
                 } else {
-                    "Apply or cancel this map's pending reviews, then retry Save all named maps"
+                    "Apply or cancel this map's pending reviews, then retry Save all"
                 });
                 continue;
             }
@@ -221,7 +221,7 @@ impl SaveAllRequest {
             .count();
         json!({"status":if complete {"complete"}else{"not_complete"},"complete":complete,
             "saved":saved,"unchanged":unchanged,"not_saved":not_saved,"documents":documents,
-            "message":format!("Save all named maps {}: {saved} saved, {unchanged} unchanged, {not_saved} need attention",if complete {"complete"}else{"not complete"}),
+            "message":format!("Save all {}: {saved} saved, {unchanged} unchanged, {not_saved} need attention",if complete {"complete"}else{"not complete"}),
             "policy":"Fixed admitted document set; sequential per-document save results, not an atomic workspace snapshot. Clean named maps verify their original source identity without writing. Unnamed clean maps are retained without a file; unnamed dirty maps require Save as. Pending reviews are preserved and block that document. No destination selection, focus, window presentation or automatic retry."})
     }
 }

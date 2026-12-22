@@ -1,18 +1,21 @@
 import { Theme } from "theme.slint";
 import { Button, CheckBox, LineEdit } from "widgets.slint";
+import { FieldRow, MutedText } from "kit.slint";
 
 export component ColorCorrectionWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Color correction - HammeRR";
-    preferred-width: 720px;
-    preferred-height: 460px;
+    preferred-width: 620px;
+    preferred-height: 340px;
+    min-width: 520px;
     in-out property <string> source;
     in-out property <bool> preview-enabled;
     in-out property <string> weight: "1";
     in property <string> status;
     in property <string> message;
     callback load();
+    callback browse();
     callback apply();
     callback clear();
     callback dismiss();
@@ -21,32 +24,28 @@ export component ColorCorrectionWindow inherits Window {
         width: parent.width; height: parent.height;
         key-pressed(event) => { if event.text == Key.Escape { root.dismiss(); accept } else { reject } }
         VerticalLayout {
-            padding: Theme.space-xl; spacing: 16px;
+            padding: Theme.space-xl; spacing: Theme.space-lg;
             Text { text: "Color correction"; font-size: Theme.font-display; font-weight: 600; }
             if root.status != "": Text { text: root.status; wrap: word-wrap; color: Theme.text-muted; }
-            Text { text: "Source .raw LUT path"; font-weight: 600; }
-            HorizontalLayout {
-                spacing: 10px;
-                LineEdit { text <=> root.source; accessible-label: "Source .raw LUT path"; }
-                Button { text: "Load LUT"; clicked => { root.load(); } }
+            FieldRow {
+                label: "Color table"; label-width: 96px; inset: false;
+                LineEdit { text <=> root.source; accessible-label: "Color table path"; placeholder-text: "Path to a .raw file"; horizontal-stretch: 1; accepted => { root.load(); } }
+                Button { text: "Browse…"; clicked => { root.browse(); } }
+                Button { text: "Load"; clicked => { root.load(); } }
+            }
+            FieldRow {
+                label: "Weight"; label-width: 96px; inset: false;
+                LineEdit { width: 80px; text <=> root.weight; accessible-label: "Color correction weight, 0 to 1"; }
+                Text { text: "0 to 1"; color: Theme.text-muted; vertical-alignment: center; horizontal-stretch: 1; }
             }
             CheckBox { text: "Enable color correction"; checked <=> root.preview-enabled; }
-            HorizontalLayout {
-                spacing: 10px;
-                Text { text: "Weight"; vertical-alignment: center; }
-                LineEdit { text <=> root.weight; accessible-label: "Color-correction weight"; }
-                Text { text: "0 to 1"; color: Theme.text-muted; vertical-alignment: center; }
-            }
-            Text {
-                text: "Load a Source .raw LUT, then set the weight and apply the preview. Loading turns the preview off.\n\nThe whole viewport is affected. HDR, volumes and multiple LUTs are unavailable.";
-                wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font;
-            }
+            MutedText { text: "Load a .raw color table, set its weight and apply the preview. It changes the whole viewport. HDR and several tables at once are unavailable."; }
             if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {
-                spacing: 10px;
+                spacing: Theme.space;
                 Button { text: "Close"; clicked => { root.dismiss(); } }
-                Button { text: "Clear LUT"; clicked => { root.clear(); } }
+                Button { text: "Clear"; clicked => { root.clear(); } }
                 Rectangle { horizontal-stretch: 1; }
                 Button { text: "Apply preview"; primary: true; clicked => { root.apply(); } }
             }

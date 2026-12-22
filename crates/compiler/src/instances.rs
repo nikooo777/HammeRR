@@ -881,7 +881,7 @@ pub(crate) struct StaticPropMetadata<'a> {
     pub lighting_origins: Option<&'a StaticPropBindings>,
 }
 
-pub const BRUSH_MODEL_PREPARATION_DEFERRED: &str = "Source-only resolution defers child brush-model pivots, initial poses and local bounds. Refresh instance contents or compile with mounted materials to resolve them.";
+pub const BRUSH_MODEL_PREPARATION_DEFERRED: &str = "Source-only resolution defers child brush-model pivots, initial poses and local bounds. Load contents or compile with mounted materials to resolve them.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrushModelPreparation {

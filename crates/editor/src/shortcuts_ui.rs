@@ -6,7 +6,8 @@ use editor_core::shortcuts::{
 use slint::{ComponentHandle, Model, VecModel};
 
 use crate::{
-    AppWindow, ShortcutBinding, ShortcutLabels, ShortcutRow, ShortcutStroke, ShortcutsWindow,
+    AppWindow, PreferencesWindow, ShortcutBinding, ShortcutLabels, ShortcutPrefs, ShortcutRow,
+    ShortcutStroke,
     runtime::DocumentAccess,
     session::{Actor, Session},
 };
@@ -21,7 +22,7 @@ struct Form {
 }
 
 pub struct Controller {
-    pub window: ShortcutsWindow,
+    window: PreferencesWindow,
     form: Rc<RefCell<Form>>,
 }
 
@@ -55,22 +56,30 @@ fn load_slot(binding: Option<&Binding>) -> ShortcutBinding {
     }
 }
 
-fn load_selected(window: &ShortcutsWindow, form: &Form) {
-    window.set_selected(
+fn load_selected(window: &PreferencesWindow, form: &Form) {
+    window.global::<ShortcutPrefs>().set_selected(
         serde_json::to_value(form.selected)
             .unwrap()
             .as_str()
             .unwrap()
             .into(),
     );
-    window.set_selected_label(form.selected.label().into());
-    window.set_selected_camera(form.selected.is_camera());
+    window
+        .global::<ShortcutPrefs>()
+        .set_selected_label(form.selected.label().into());
+    window
+        .global::<ShortcutPrefs>()
+        .set_selected_camera(form.selected.is_camera());
     let slots = form.bindings.slots(form.selected);
-    window.set_primary(load_slot(slots[0].as_ref()));
-    window.set_alternate(load_slot(slots[1].as_ref()));
+    window
+        .global::<ShortcutPrefs>()
+        .set_primary(load_slot(slots[0].as_ref()));
+    window
+        .global::<ShortcutPrefs>()
+        .set_alternate(load_slot(slots[1].as_ref()));
 }
 
-fn refresh(window: &ShortcutsWindow, session: &Session, form: &RefCell<Form>) {
+fn refresh(window: &PreferencesWindow, session: &Session, form: &RefCell<Form>) {
     refresh_with_snapshot(
         window,
         session,
@@ -95,7 +104,7 @@ fn command_rows(rows: Vec<CommandRow>) -> Vec<ShortcutRow> {
 }
 
 fn refresh_with_snapshot(
-    window: &ShortcutsWindow,
+    window: &PreferencesWindow,
     session: &Session,
     snapshot: &Snapshot,
     form: &RefCell<Form>,
@@ -107,14 +116,19 @@ fn refresh_with_snapshot(
         current.edit_error = None;
         load_selected(window, &current);
     }
-    match session.find_editor_commands(&window.get_search(), Some(&current.bindings)) {
+    match session.find_editor_commands(
+        &window.global::<ShortcutPrefs>().get_search(),
+        Some(&current.bindings),
+    ) {
         Ok(result) => {
-            window.set_search_error("".into());
-            window.set_result_count(
+            window.global::<ShortcutPrefs>().set_search_error("".into());
+            window.global::<ShortcutPrefs>().set_result_count(
                 format!("{} of {} commands", result.matched, result.total).into(),
             );
-            window.set_has_matches(!result.commands.is_empty());
-            window.set_selected_visible(
+            window
+                .global::<ShortcutPrefs>()
+                .set_has_matches(!result.commands.is_empty());
+            window.global::<ShortcutPrefs>().set_selected_visible(
                 result
                     .commands
                     .iter()
@@ -131,26 +145,31 @@ fn refresh_with_snapshot(
                 }
             }
         }
-        Err(error) => window.set_search_error(error.into()),
+        Err(error) => window
+            .global::<ShortcutPrefs>()
+            .set_search_error(error.into()),
     }
     let state = snapshot.report();
     let stale = current.snapshot != snapshot.stamp();
     let validation = current.bindings.clone().validated();
-    window.set_can_save(
+    window.global::<ShortcutPrefs>().set_problem(
+        snapshot.error.is_some() || stale || current.edit_error.is_some() || validation.is_err(),
+    );
+    window.global::<ShortcutPrefs>().set_can_save(
         current.dirty
             && !stale
             && state["ready"] == true
             && validation.is_ok()
             && current.edit_error.is_none(),
     );
-    window.set_storage(
+    window.global::<ShortcutPrefs>().set_storage(
         format!(
-            "Storage: {}",
+            "Saved in {}",
             state["path"].as_str().unwrap_or("unavailable")
         )
         .into(),
     );
-    window.set_status(if let Some(error) = &snapshot.error {
+    window.global::<ShortcutPrefs>().set_status(if let Some(error) = &snapshot.error {
         format!("Saved shortcuts unavailable: {error}. Current valid bindings remain active. Reload saved must succeed or explicitly Reset saved shortcuts before Save.")
     } else if stale {
         "Shortcuts changed in another editor. Reload saved discards this form and loads the current saved bindings.".into()
@@ -159,13 +178,13 @@ fn refresh_with_snapshot(
     } else if let Err(error) = validation {
         error
     } else if current.dirty {
-        "Form changes are ready. Save shortcuts writes and activates all command bindings together.".into()
+        "You have unsaved changes.".into()
     } else {
-        "Current shortcuts are active. Changing this form leaves them unchanged until Save shortcuts.".into()
+        String::new()
     }.into());
 }
 
-fn adopt(window: &ShortcutsWindow, session: &Session, form: &RefCell<Form>) {
+fn adopt(window: &PreferencesWindow, session: &Session, form: &RefCell<Form>) {
     let snapshot = session.keyboard_shortcuts_snapshot();
     let mut current = form.borrow_mut();
     current.bindings = snapshot.current.clone();
@@ -200,11 +219,13 @@ fn read_slot(binding: ShortcutBinding) -> Result<Option<Binding>, String> {
 }
 
 impl Controller {
-    pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
-        let window = ShortcutsWindow::new()?;
+    pub fn new(window: &PreferencesWindow, access: &DocumentAccess) -> Self {
+        let window = window.clone_strong();
         let bindings = Bindings::default();
         let rows = Rc::new(VecModel::from(command_rows(bindings.command_rows())));
-        window.set_commands(rows.clone().into());
+        window
+            .global::<ShortcutPrefs>()
+            .set_commands(rows.clone().into());
         let form = Rc::new(RefCell::new(Form {
             bindings,
             rows,
@@ -213,9 +234,13 @@ impl Controller {
             dirty: false,
             edit_error: None,
         }));
-        window.set_logical_keys(key_model(LOGICAL_KEYS));
-        window.set_physical_keys(key_model(PHYSICAL_KEYS));
-        window.on_filter_commands({
+        window
+            .global::<ShortcutPrefs>()
+            .set_logical_keys(key_model(LOGICAL_KEYS));
+        window
+            .global::<ShortcutPrefs>()
+            .set_physical_keys(key_model(PHYSICAL_KEYS));
+        window.global::<ShortcutPrefs>().on_filter_commands({
             let (window, target, form) = (window.as_weak(), access.downgrade(), form.clone());
             move || {
                 let Some(window) = window.upgrade() else {
@@ -228,11 +253,11 @@ impl Controller {
                     })
                 });
                 if let Err(error) = result {
-                    window.set_message(error.into());
+                    window.global::<ShortcutPrefs>().set_message(error.into());
                 }
             }
         });
-        window.on_choose({
+        window.global::<ShortcutPrefs>().on_choose({
             let (window, target, form) = (window.as_weak(), access.downgrade(), form.clone());
             move |command| {
                 let Some(window) = window.upgrade() else {
@@ -251,11 +276,11 @@ impl Controller {
                     })
                 });
                 if let Err(error) = result {
-                    window.set_message(error.into());
+                    window.global::<ShortcutPrefs>().set_message(error.into());
                 }
             }
         });
-        window.on_edited({
+        window.global::<ShortcutPrefs>().on_edited({
             let (window, target, form) = (window.as_weak(), access.downgrade(), form.clone());
             move || {
                 let Some(window) = window.upgrade() else {
@@ -265,9 +290,11 @@ impl Controller {
                     access.with_session(|session| {
                         let mut current = form.borrow_mut();
                         let command = current.selected;
-                        let bindings = read_slot(window.get_primary()).and_then(|primary| {
-                            read_slot(window.get_alternate()).map(|alternate| [primary, alternate])
-                        });
+                        let bindings = read_slot(window.global::<ShortcutPrefs>().get_primary())
+                            .and_then(|primary| {
+                                read_slot(window.global::<ShortcutPrefs>().get_alternate())
+                                    .map(|alternate| [primary, alternate])
+                            });
                         match bindings {
                             Ok(bindings) => {
                                 *current.bindings.slots_mut(command) = bindings;
@@ -282,7 +309,7 @@ impl Controller {
                     })
                 });
                 if let Err(error) = result {
-                    window.set_message(error.into());
+                    window.global::<ShortcutPrefs>().set_message(error.into());
                 }
             }
         });
@@ -304,10 +331,10 @@ impl Controller {
                         match session.change_keyboard_shortcuts(Actor::User, &snapshot, action, bindings) {
                             Ok(state) => {
                                 adopt(&window, session, &form);
-                                window.set_message(if state["write_committed"] == true && state["ready"] != true { "Shortcuts were written and activated, but saved storage could not reload. Review its error." } else if action == "reload" && state["stored"] != true { "Factory shortcuts activated; no saved file." } else if action == "reload" { "Saved shortcuts loaded and activated." } else { "Keyboard shortcuts saved and activated." }.into());
+                                window.global::<ShortcutPrefs>().set_message(if state["write_committed"] == true && state["ready"] != true { "Shortcuts were written and activated, but saved storage could not reload. Review its error." } else if action == "reload" && state["stored"] != true { "Factory shortcuts activated; no saved file." } else if action == "reload" { "Saved shortcuts loaded and activated." } else { "Keyboard shortcuts saved and activated." }.into());
                             }
                             Err(error) => {
-                                window.set_message(error.into());
+                                window.global::<ShortcutPrefs>().set_message(error.into());
                                 refresh(&window, session, &form);
                             }
                         }
@@ -315,35 +342,26 @@ impl Controller {
                     })
                 });
                 if let Err(error) = result {
-                    window.set_message(error.into());
+                    window.global::<ShortcutPrefs>().set_message(error.into());
                 }
             };
             match action {
-                "save" => window.on_save(callback),
-                "reload" => window.on_reload(callback),
-                _ => window.on_reset(callback),
+                "save" => window.global::<ShortcutPrefs>().on_save(callback),
+                "reload" => window.global::<ShortcutPrefs>().on_reload(callback),
+                _ => window.global::<ShortcutPrefs>().on_reset(callback),
             }
         }
-        window.on_cancel({
-            let window = window.as_weak();
-            move || {
-                if let Some(window) = window.upgrade() {
-                    let _ = window.hide();
-                }
-            }
-        });
-        Ok(Self { window, form })
+        Self { window, form }
     }
 
-    pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
+    pub fn open(&self, session: &Session) {
         if self.window.window().is_visible() {
             refresh(&self.window, session, &self.form);
         } else {
-            self.window.set_message("".into());
-            self.window.set_search("".into());
+            self.window.global::<ShortcutPrefs>().set_message("".into());
+            self.window.global::<ShortcutPrefs>().set_search("".into());
             adopt(&self.window, session, &self.form);
         }
-        self.window.show()
     }
 
     pub fn refresh(&self, session: &Session) {

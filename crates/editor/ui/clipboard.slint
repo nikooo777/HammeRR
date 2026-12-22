@@ -1,54 +1,14 @@
 import { Theme } from "theme.slint";
-import { Button, CheckBox, ComboBox, LineEdit, ScrollView } from "widgets.slint";
-import { FieldRow, SectionHeader } from "kit.slint";
-
-component PasteVectorRow inherits FieldRow {
-    in-out property <string> x-value;
-    in-out property <string> y-value;
-    in-out property <string> z-value;
-    in property <bool> inputs-enabled: true;
-    callback edited();
-    inset: false;
-    label-width: 144px;
-    Text { text: "X"; vertical-alignment: center; color: Theme.text-muted; }
-    LineEdit {
-        text <=> root.x-value;
-        enabled: root.inputs-enabled;
-        input-type: decimal;
-        min-width: Theme.placement-field-min-width;
-        horizontal-stretch: 1;
-        accessible-label: root.label + " X";
-        edited => { root.edited(); }
-    }
-    Text { text: "Y"; vertical-alignment: center; color: Theme.text-muted; }
-    LineEdit {
-        text <=> root.y-value;
-        enabled: root.inputs-enabled;
-        input-type: decimal;
-        min-width: Theme.placement-field-min-width;
-        horizontal-stretch: 1;
-        accessible-label: root.label + " Y";
-        edited => { root.edited(); }
-    }
-    Text { text: "Z"; vertical-alignment: center; color: Theme.text-muted; }
-    LineEdit {
-        text <=> root.z-value;
-        enabled: root.inputs-enabled;
-        input-type: decimal;
-        min-width: Theme.placement-field-min-width;
-        horizontal-stretch: 1;
-        accessible-label: root.label + " Z";
-        edited => { root.edited(); }
-    }
-}
+import { Button, CheckBox, ScrollView } from "widgets.slint";
+import { FieldRow, MutedText, SectionHeader, Segmented, VectorRow } from "kit.slint";
 
 export component PasteWindow inherits Window {
+    preferred-width: 600px;
+    preferred-height: 540px;
+    min-width: 520px;
+    min-height: 420px;
     default-font-size: Theme.font;
-    title: "Paste objects · HammeRR";
-    preferred-width: 760px;
-    preferred-height: 690px;
-    min-width: 560px;
-    min-height: 460px;
+    title: "Paste objects - HammeRR";
     background: Theme.panel;
     in property <string> destination;
     in property <string> payload;
@@ -86,7 +46,7 @@ export component PasteWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: Theme.space-lg;
+            spacing: Theme.space;
             Text { text: "Paste objects"; font-size: Theme.font-display; font-weight: 600; }
             Text { text: root.destination; wrap: word-wrap; color: Theme.text-muted; }
             ScrollView {
@@ -96,80 +56,73 @@ export component PasteWindow inherits Window {
                 VerticalLayout {
                     alignment: start;
                     padding-right: Theme.space-lg;
-                    spacing: Theme.space-lg;
-                    Text { text: root.payload; wrap: word-wrap; }
+                    spacing: Theme.space;
                     HorizontalLayout {
                         spacing: Theme.space;
-                        Button { text: "Read system clipboard"; clicked => { root.read-system(); } }
-                        Button { text: "Publish to system clipboard"; enabled: root.has-payload; clicked => { root.publish-system(); } }
-                        Rectangle { horizontal-stretch: 1; }
+                        Text { text: root.payload; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                        VerticalLayout { alignment: start; Button { text: "Read clipboard"; clicked => { root.read-system(); } } }
+                        VerticalLayout { alignment: start; Button { text: "Copy to clipboard"; enabled: root.has-payload; clicked => { root.publish-system(); } } }
                     }
                     FieldRow {
                         inset: false;
                         label: "Placement";
-                        label-width: 144px;
-                        ComboBox {
-                            model: ["In place", "Offset"];
-                            current-index <=> root.placement;
-                            horizontal-stretch: 1;
-                            accessible-label: "Paste placement";
-                            selected => { root.invalidate(); }
-                        }
+                        label-width: 104px;
+                        Segmented { label: "Placement"; options: ["Same place", "Moved"]; current: root.placement; activated(index) => { root.placement = index; root.invalidate(); } }
+                        Rectangle { horizontal-stretch: 1; }
                     }
-                    PasteVectorRow {
-                        label: "Offset (units)";
-                        x-value <=> root.offset-x;
-                        y-value <=> root.offset-y;
-                        z-value <=> root.offset-z;
-                        inputs-enabled: root.placement == 1;
+                    if root.placement == 1: VectorRow {
+                        label: "Move by";
+                            label-width: 104px;
+                        x-text <=> root.offset-x;
+                        y-text <=> root.offset-y;
+                        z-text <=> root.offset-z;
                         edited => { root.invalidate(); }
                     }
                     SectionHeader {
                         inset: false;
-                        text: "Transform placement";
+                        text: "Rotate and scale";
                         expanded <=> root.transform-expanded;
                     }
                     if root.transform-expanded: VerticalLayout {
                         spacing: Theme.space;
-                        PasteVectorRow {
-                            label: "Rotation (degrees)";
-                            x-value <=> root.rotation-x;
-                            y-value <=> root.rotation-y;
-                            z-value <=> root.rotation-z;
+                        VectorRow {
+                            label: "Rotation (°)";
+                            label-width: 104px;
+                            angles: true;
+                            x-text <=> root.rotation-x;
+                            y-text <=> root.rotation-y;
+                            z-text <=> root.rotation-z;
                             edited => { root.invalidate(); }
                         }
-                        PasteVectorRow {
-                            label: "Scale (1 = unchanged)";
-                            x-value <=> root.scale-x;
-                            y-value <=> root.scale-y;
-                            z-value <=> root.scale-z;
+                        VectorRow {
+                            label: "Scale";
+                            label-width: 104px;
+                            x-text <=> root.scale-x;
+                            y-text <=> root.scale-y;
+                            z-text <=> root.scale-z;
                             edited => { root.invalidate(); }
                         }
                         FieldRow {
                             inset: false;
-                            label: "Source pivot";
-                            label-width: 144px;
-                            ComboBox {
-                                model: ["Bounds center", "Custom"];
-                                current-index <=> root.pivot-mode;
-                                horizontal-stretch: 1;
-                                accessible-label: "Paste source pivot";
-                                selected => { root.invalidate(); }
-                            }
+                            label: "Rotate around";
+                            label-width: 104px;
+                            Segmented { label: "Pivot"; options: ["Center", "Custom"]; current: root.pivot-mode; activated(index) => { root.pivot-mode = index; root.invalidate(); } }
+                            Rectangle { horizontal-stretch: 1; }
                         }
-                        if root.pivot-mode == 1: PasteVectorRow {
-                            label: "Pivot (units)";
-                            x-value <=> root.pivot-x;
-                            y-value <=> root.pivot-y;
-                            z-value <=> root.pivot-z;
+                        if root.pivot-mode == 1: VectorRow {
+                            label: "Pivot";
+                            label-width: 104px;
+                            x-text <=> root.pivot-x;
+                            y-text <=> root.pivot-y;
+                            z-text <=> root.pivot-z;
                             edited => { root.invalidate(); }
                         }
-                        Text { text: "Scale then rotate around the source pivot in world XYZ; add the offset last. Scale factors must be positive."; wrap: word-wrap; color: Theme.text-muted; }
+                        MutedText { text: "Scales first, then rotates, then moves."; }
                     }
                     CheckBox { text: "Keep textures attached"; checked <=> root.texture-lock; toggled => { root.invalidate(); } }
-                    CheckBox { text: "Keep external links by name"; checked <=> root.keep-external; toggled => { root.invalidate(); } }
-                    CheckBox { text: "Restore cut names"; checked <=> root.restore-names; enabled: root.can-restore; toggled => { root.invalidate(); } }
-                    Text { text: root.can-restore ? "Cut names can reconnect incoming links while this map remains unchanged." : "Copies receive unique names. Internal links follow the pasted objects."; color: Theme.text-muted; wrap: word-wrap; }
+                    CheckBox { text: "Keep links to objects outside the copy"; checked <=> root.keep-external; toggled => { root.invalidate(); } }
+                    CheckBox { text: "Give cut objects their old names back"; checked <=> root.restore-names; enabled: root.can-restore; toggled => { root.invalidate(); } }
+                    MutedText { text: root.can-restore ? "Old names also bring back links from the rest of the map." : "Copies get new names, and links between them follow."; }
                     if root.details != "": Text { text: root.details; wrap: word-wrap; color: Theme.text; }
                 }
             }
@@ -178,7 +131,7 @@ export component PasteWindow inherits Window {
                 spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.cancel(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Preview paste"; enabled: root.has-payload; clicked => { root.preview(); } }
+                Button { text: "Preview"; enabled: root.has-payload; clicked => { root.preview(); } }
                 Button { text: "Apply paste"; primary: true; enabled: root.ready; clicked => { root.apply(); } }
             }
         }

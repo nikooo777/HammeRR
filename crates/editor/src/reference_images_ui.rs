@@ -7,6 +7,7 @@ use serde_json::Value;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::ReferenceImagesWindow;
+use crate::path_picker::{Picker, Target};
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use crate::session::{Actor, Session};
 
@@ -51,7 +52,10 @@ fn choose(window: &ReferenceImagesWindow, data: &Data) {
     window.set_path(image["path"].as_str().unwrap().into());
     window.set_position(vector("position").into());
     window.set_rotation(vector("rotation").into());
-    window.set_size(vector("size").into());
+    let size = vector("size");
+    let (width, height) = size.split_once(' ').unwrap_or((&size, &size));
+    window.set_image_width(width.into());
+    window.set_image_height(height.into());
     window.set_image_opacity(settings["opacity"].to_string().into());
     window.set_flip_x(settings["flip"][0] == true);
     window.set_flip_y(settings["flip"][1] == true);
@@ -132,7 +136,11 @@ fn settings(window: &ReferenceImagesWindow) -> Result<Settings, String> {
         name: window.get_image_name().to_string(),
         position: vector(&window.get_position())?,
         rotation: vector(&window.get_rotation())?,
-        size: vector(&window.get_size())?,
+        size: vector(&format!(
+            "{} {}",
+            window.get_image_width(),
+            window.get_image_height()
+        ))?,
         opacity: window
             .get_image_opacity()
             .parse()
@@ -253,6 +261,25 @@ impl Controller {
                 if let Some(window) = window.upgrade() {
                     choose(&window, &data.borrow());
                 }
+            }
+        });
+        window.on_browse({
+            let window = window.as_weak();
+            move || {
+                let Some(view) = window.upgrade() else {
+                    return;
+                };
+                let window = window.clone();
+                Picker {
+                    title: "Choose a reference image",
+                    target: Target::File,
+                    filter: Some(("PNG image", "png")),
+                }
+                .open(&view.get_path(), move |path| {
+                    if let Some(window) = window.upgrade() {
+                        window.set_path(path.to_string_lossy().into_owned().into());
+                    }
+                });
             }
         });
         let run = {

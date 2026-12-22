@@ -441,7 +441,7 @@ impl LightingSettings {
             if self.light_order.is_some()
                 && self.modulation_profile != ModulationProfile::NativeDetail
             {
-                return Err("Light order requires Native detail modulation".into());
+                return Err("Light order requires Like the game blending".into());
             }
             lights
                 .validate_preview(self.spot_falloff, self.light_order.as_deref())
@@ -651,9 +651,9 @@ impl BakedLighting {
         let styles = settings
             .map_start_styles
             .as_ref()
-            .ok_or("Native detail modulation requires Map-start styles")?;
+            .ok_or("Like the game blending requires Patterns of the map")?;
         if prop.kind > 3 {
-            return Err("Native detail modulation requires supported model or card records".into());
+            return Err("Like the game blending requires supported model or card records".into());
         }
         let base_scale = native_texlight_scale(prop.lighting.exponent);
         let base = prop.lighting.rgb.map(|byte| f32::from(byte) * base_scale);
@@ -808,7 +808,7 @@ impl BakedLighting {
         if settings.modulation_profile == ModulationProfile::NativeDetail
             && records.props.is_empty()
         {
-            return Err("Native detail modulation requires compiled detail records".into());
+            return Err("Like the game blending requires compiled detail records".into());
         }
         let available = self.available_styles(records);
         if settings

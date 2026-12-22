@@ -1,5 +1,6 @@
 use super::*;
 use crate::InstanceExtractionWindow;
+use crate::path_picker::{Picker, Target};
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use session::instance_extraction::Pivot;
 use source_formats::vmf::{format_number, format_vec3, parse_vec3};
@@ -81,7 +82,7 @@ impl Controller {
             }
             let pivot_label = match mode {
                 Some(0) => "World origin",
-                Some(1) => "Selection centre",
+                Some(1) => "Selection center",
                 Some(2) => "Custom",
                 _ => "Unavailable",
             };
@@ -112,7 +113,7 @@ impl Controller {
             .filter(|point| point.is_finite())
             .map(Pivot::Custom)
             .ok_or_else(|| "Custom pivot requires finite X, Y and Z coordinates".into()),
-            _ => Err("Choose World origin, Selection centre or Custom pivot".into()),
+            _ => Err("Choose World origin, Selection center or Custom pivot".into()),
         }
     }
 
@@ -176,6 +177,43 @@ impl Controller {
         });
     }
 
+    fn browse(self: &Rc<Self>) {
+        let parent = self
+            .with_shared(true, |shared| lock(shared).path().map(Path::to_owned))
+            .flatten();
+        let Some(folder) = parent.as_deref().and_then(Path::parent).map(Path::to_owned) else {
+            self.window
+                .set_message("Save this map first. The new map goes in the same folder.".into());
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        Picker {
+            title: "Create an instance map",
+            target: Target::NewFile,
+            filter: Some(("Valve Map File", "vmf")),
+        }
+        .open(&folder.clone().to_string_lossy(), move |path| {
+            let Some(controller) = weak.upgrade() else {
+                return;
+            };
+            match path.with_extension("vmf").strip_prefix(&folder) {
+                Ok(relative) => {
+                    controller
+                        .window
+                        .set_file(relative.to_string_lossy().into_owned().into());
+                    controller.window.set_message("".into());
+                }
+                Err(_) => controller.window.set_message(
+                    format!(
+                        "Choose a file in {} or a folder below it.",
+                        folder.display()
+                    )
+                    .into(),
+                ),
+            }
+        });
+    }
+
     fn cancel(&self) {
         let accepted = self.with_shared(true, |shared| {
             if self.window.get_owned()
@@ -205,6 +243,14 @@ impl Controller {
             move || {
                 if let Some(controller) = weak.upgrade() {
                     controller.start(false);
+                }
+            }
+        });
+        controller.window.on_browse({
+            let weak = Rc::downgrade(&controller);
+            move || {
+                if let Some(controller) = weak.upgrade() {
+                    controller.browse();
                 }
             }
         });

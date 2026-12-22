@@ -1,16 +1,17 @@
 import { Theme } from "theme.slint";
-import { Button, ComboBox, LineEdit, ScrollView } from "widgets.slint";
+import { FieldRow, Icon, IconButton, ListFrame, MutedText, Pager } from "kit.slint";
+import { Button, ComboBox, LineEdit, ListView } from "widgets.slint";
 
 export struct ComparisonRow { title: string, detail: string }
 export component ExternalComparisonWindow inherits Window {
+    preferred-width: 820px;
+    preferred-height: 620px;
+    min-width: 680px;
+    min-height: 480px;
     default-font-size: Theme.font;
     background: Theme.panel;
-    title: "Compare external map - HammeRR";
-    preferred-width: 940px;
-    preferred-height: 820px;
-    min-width: 760px;
-    min-height: 660px;
-    in property <string> file: "Choose an external VMF";
+    title: "Compare with another map - HammeRR";
+    in property <string> file;
     in property <string> summary;
     in property <string> message;
     in property <string> page-summary;
@@ -42,54 +43,52 @@ export component ExternalComparisonWindow inherits Window {
         }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 10px;
-            Text { text: "Compare external map"; font-size: Theme.font-display; font-weight: 600; }
-            Text { text: "Compare authored world brushes and whole entities by their stored IDs. Hidden content participates. This does not merge maps or establish geometric equivalence."; wrap: word-wrap; color: Theme.text-muted; }
-            HorizontalLayout {
-                spacing: 8px;
-                Button { text: "Choose VMF…"; enabled: !root.busy; clicked => { root.choose-file(); } }
-                Button { text: "Compare"; enabled: !root.busy; clicked => { root.compare(); } }
-                Rectangle { horizontal-stretch: 1; }
+            spacing: Theme.space;
+            Text { text: "Compare with another map"; font-size: Theme.font-display; font-weight: 600; }
+            MutedText { text: "Finds brushes and entities that differ, matched by ID. It does not merge the maps."; }
+            FieldRow {
+                label: "Other map"; label-width: 76px; inset: false;
+                Text { text: root.file == "" ? "Choose a VMF" : root.file; color: root.file == "" ? Theme.text-faint : Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                Button { text: "Choose map…"; enabled: !root.busy; clicked => { root.choose-file(); } }
+                Button { text: "Compare"; primary: !root.can-act; enabled: !root.busy; clicked => { root.compare(); } }
             }
-            Text { text: root.file; wrap: word-wrap; color: Theme.text-muted; }
-            if root.summary != "": Text { text: root.summary; wrap: word-wrap; }
             HorizontalLayout {
-                spacing: 8px;
-                ComboBox { model: ["All statuses", "Identical", "Changed", "Current only", "External only", "Ambiguous"]; current-value <=> root.status; enabled: !root.busy; selected => { root.filter-changed(); } }
-                LineEdit { text <=> root.search; placeholder-text: "Search displayed labels or IDs"; enabled: !root.busy; edited => { root.filter-changed(); } accessible-label: "Search comparison rows"; }
-                Button { text: "Refresh page"; enabled: root.active && root.owned && !root.busy; clicked => { root.refresh(); } }
+                spacing: Theme.space;
+                LineEdit { text <=> root.search; placeholder-text: "Search names or IDs…"; horizontal-stretch: 1; enabled: !root.busy; edited => { root.filter-changed(); } accessible-label: "Search comparison rows"; }
+                ComboBox { width: 160px; model: ["All statuses", "Identical", "Changed", "Current only", "External only", "Ambiguous"]; current-value <=> root.status; enabled: !root.busy; accessible-label: "Status"; selected => { root.filter-changed(); } }
+                IconButton { icon: Icon.refresh; tooltip: "Refresh"; enabled: root.active && root.owned && !root.busy; clicked => { root.refresh(); } }
             }
-            Text { text: root.page-summary; wrap: word-wrap; }
-            ScrollView {
-                content-width: self.width;
+            if root.summary != "": Text { text: root.summary; wrap: word-wrap; color: Theme.text-muted; }
+            ListFrame {
                 vertical-stretch: 1;
                 min-height: 140px;
-                VerticalLayout {
-                    spacing: 8px;
+                empty: root.rows.length == 0;
+                empty-text: root.busy ? "Comparing…" : root.active ? "Nothing matches." : "Choose the other map, then compare.";
+                ListView {
                     for row in root.rows: VerticalLayout {
-                        padding: 8px;
-                        Text { text: row.title; font-weight: 600; wrap: word-wrap; }
-                        Text { text: row.detail; wrap: word-wrap; color: Theme.text-muted; }
+                        padding: Theme.space;
+                        spacing: 2px;
+                        Text { text: row.title; color: Theme.text; wrap: word-wrap; }
+                        if row.detail != "": Text { text: row.detail; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font-small; }
                     }
                 }
             }
             HorizontalLayout {
-                spacing: 8px;
-                Button { text: "Previous page"; enabled: root.previous && !root.busy && root.owned; clicked => { root.page(-1); } }
-                Button { text: "Next page"; enabled: root.next && !root.busy && root.owned; clicked => { root.page(1); } }
+                spacing: Theme.space;
+                Pager { previous: root.previous && !root.busy && root.owned; next: root.next && !root.busy && root.owned; label: root.page-summary; turn(step) => { root.page(step); } }
                 Rectangle { horizontal-stretch: 1; }
                 ComboBox { width: 120px; model: ["Replace", "Add", "Remove", "Toggle"]; current-value <=> root.mode; enabled: !root.busy; accessible-label: "Selection mode"; }
-                Button { text: "Select current matches"; enabled: root.can-act && !root.busy && root.owned; clicked => { root.select-current(); } }
-                Button { text: "Frame current matches"; enabled: root.can-act && !root.busy && root.owned; clicked => { root.frame-current(); } }
+                Button { text: "Select all matches"; enabled: root.can-act && !root.busy && root.owned; clicked => { root.select-current(); } }
+                Button { text: "Show all matches"; enabled: root.can-act && !root.busy && root.owned; clicked => { root.frame-current(); } }
             }
-            Text { text: "Actions use every unambiguous current object matching these filters, across all pages. External-only and ambiguous rows have no current action. Each request rechecks the original external file; captured rows are not continuously watched. Map settings and expanded instances are outside this comparison."; wrap: word-wrap; color: Theme.text-muted; }
+            MutedText { text: "Objects that exist only in the other map cannot be selected."; }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.warning; }
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Theme.space;
                 Button { text: "Close"; clicked => { root.close-dialog(); } }
-                Button { text: "Cancel"; enabled: root.active && root.owned; clicked => { root.cancel(); } }
+                if root.active && root.owned: Button { text: root.busy ? "Cancel comparison" : "Clear results"; clicked => { root.cancel(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Review shared comparison"; enabled: root.active && !root.busy && !root.owned; clicked => { root.review(); } }
+                if root.active && !root.busy && !root.owned: Button { text: "Show shared comparison"; clicked => { root.review(); } }
             }
         }
     }

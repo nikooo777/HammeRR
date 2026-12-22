@@ -246,7 +246,7 @@ fn current(window: &BakedPropVerticesWindow, session: &Session, state: &RefCell<
     clear(window, state);
     window.set_build_state(build_text(&observation).into());
     state.borrow_mut().observation = Some(observation);
-    window.set_diagnostics("Build/source/settings changed. Refresh inspection before selecting a retained row or page.".into());
+    window.set_diagnostics("The map or build changed. Refresh before choosing a row.".into());
     false
 }
 

@@ -13,32 +13,32 @@ models, FGD helper geometry, icons and property defaults as ordinary placement.
 2. Search by class name or description, then choose **Search**. **Previous**
    and **Next** browse every matching class in pages of 32. Classes that need
    surface-specific authoring or an instance source show why they are unavailable.
-3. Check the classes to include, or choose **Select page**. Selection stays
-   across pages and searches. **Clear selection** empties it. A batch contains
+3. Check the classes to include, or choose **Check all shown**. Checks stay
+   across pages and searches. **Uncheck all** clears them. A batch contains
    at most 32 distinct classes.
 4. For a checked class with a model property, optionally enter an
    **Example model** path such as `models/props_c17/oildrum001.mdl`.
    The asset must exist in the mounted game content.
-5. Set **First cell X/Y/Z**, **Columns** and **Gap**. The first cell is centered
+5. Set **First cell**, **Columns** and **Gap**. The first cell is centered
    at X/Y and rests on Z. Further cells run along positive X, then positive Y.
    Cell dimensions fit the largest model, icon or helper box, with the chosen gap.
-6. Choose **Preview selected**. The main viewport frames the arrangement.
-   **Reviewed examples** identifies every class, row, column, origin and visual
+6. Choose **Preview**. The main viewport frames the arrangement.
+   **Examples to place** identifies every class, row, column, origin and visual
    diagnostic. Use **Frame preview** or an example's **Frame example** button
    to inspect it again. Ordinary viewport navigation still works.
 7. Review missing resources, unsupported helpers and suppressed visuals.
    Existing **Overlays** switches control entity images and FGD model guides.
    A class without an authored image or model uses its FGD box or editor marker.
-8. Choose **Place reviewed examples** to create the complete batch in one
-   Undo step and select its entities. **Cancel preview**, **Close** or Escape
-   discards your preview. Changing settings requires **Preview selected** again.
+8. Choose **Place all** to create the complete batch in one
+   Undo step and select its entities. **Discard preview**, **Close** or Escape
+   discards your preview. Changing settings requires **Preview** again.
 
 ![Lights, player model guides and props in a gallery preview](images/entity-gallery.png)
 
 ## Shared gallery previews
 
 An agent's gallery appears in the same viewport and review list. Choose
-**Review shared gallery** to take ownership before placing, replacing or
+**Show shared draft** to take ownership before placing, replacing or
 cancelling it. Review returns a new token, so the previous owner's actions
 cannot apply the replaced review. Framing a shared preview does not take
 ownership.

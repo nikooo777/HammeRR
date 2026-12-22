@@ -49,7 +49,7 @@ pub fn refresh(window: &RenameWindow, session: &Session) {
         format!(
             "{} · {}",
             session.rename_entity_label(entity.id),
-            crate::inspector::title(entity.classname().unwrap_or("Custom entity")),
+            entity.classname().unwrap_or("unknown class"),
         )
         .into(),
     );
@@ -143,7 +143,7 @@ pub fn refresh(window: &RenameWindow, session: &Session) {
         plan.error
             .unwrap_or_else(|| {
                 if plan.new_name == plan.old_name && !window.get_can_apply() && review == 0 {
-                    "Inspect references below, or enter a new name.".into()
+                    String::new()
                 } else if review > 0 && !draft.accept_review {
                     "Check the fields below, then choose whether to keep them unchanged.".into()
                 } else {

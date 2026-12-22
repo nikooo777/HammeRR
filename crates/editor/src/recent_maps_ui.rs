@@ -11,7 +11,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock};
 use crate::session::{Actor, Session, recent::Request};
-use crate::{RecentMapRow, RecentMapsWindow};
+use crate::{RecentMapItem, RecentMapRow, RecentMapsWindow};
 
 struct WorkResult {
     result: Result<Value, String>,
@@ -23,6 +23,43 @@ fn map_guard(session: &Session) -> String {
     session.buffer_replacement_review().token()
 }
 
+const MENU_ENTRIES: usize = 10;
+
+pub fn menu_items(session: &Session) -> ModelRc<RecentMapItem> {
+    let current = session.path();
+    let items = session
+        .recent_maps_snapshot()
+        .entries
+        .iter()
+        .filter(|entry| Some(entry.path.as_path()) != current)
+        .take(MENU_ENTRIES)
+        .map(|entry| {
+            let part = |part: Option<&std::ffi::OsStr>| {
+                part.unwrap_or_default().to_string_lossy().into_owned()
+            };
+            RecentMapItem {
+                path: entry.path.display().to_string().into(),
+                title: format!(
+                    "{} · {}",
+                    part(entry.path.file_name()),
+                    part(entry.path.parent().and_then(Path::file_name))
+                )
+                .into(),
+            }
+        })
+        .collect::<Vec<_>>();
+    ModelRc::new(VecModel::from(items))
+}
+
+fn saved_ago(path: &Path) -> String {
+    std::fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|time| format!("Saved {}", crate::recovery_ui::age(time.as_millis() as u64)))
+        .unwrap_or_default()
+}
+
 fn build_description(value: &Value) -> String {
     serde_json::from_value::<BuildSettings>(value.clone())
         .map_err(|error| error.to_string())
@@ -32,7 +69,7 @@ fn build_description(value: &Value) -> String {
 
 fn optional_path(path: Option<&PathBuf>) -> String {
     path.map(|path| path.display().to_string())
-        .unwrap_or_else(|| "Discovery".into())
+        .unwrap_or_else(|| "found automatically".into())
 }
 
 fn entry_detail(entry: &Value) -> String {
@@ -44,29 +81,29 @@ fn entry_detail(entry: &Value) -> String {
         format!("Open: {reopen}\nFile: {path}")
     };
     if let Some(error) = entry["availability_error"].as_str() {
-        detail.push_str(&format!("\nUnavailable: {error}"));
+        detail.push_str(&format!("\n{error}"));
     }
     if entry["context_mode"] == "full_content" {
         match serde_json::from_value::<Config>(entry["content"].clone()) {
             Ok(config) => detail.push_str(&format!(
-                "\n\nCaptured content\ngameinfo.txt: {}\nFGD: {}\nCS:S root: {}\nSteam root: {}\n\nBuild: {}\n\nOpening restores this captured context. Later profile changes do not alter it.",
+                "\n\ngameinfo.txt: {}\nFGD: {}\nCS:S folder: {}\nSteam folder: {}\nBuild: {}",
                 config.gameinfo.display(),
                 optional_path(config.fgd.as_ref()),
                 optional_path(config.engine_root.as_ref()),
                 optional_path(config.steam_root.as_ref()),
                 build_description(&entry["build_settings"]),
             )),
-            Err(error) => detail.push_str(&format!("\nRemembered content is unavailable: {error}")),
+            Err(error) => detail.push_str(&format!("\nIts game content is unavailable: {error}")),
         }
     } else {
         detail.push_str(&format!(
-            "\n\nLegacy context · no captured game, definitions or launch paths\nGame directory: {}\n\nBuild: {}\n\n{}",
+            "\n\nGame folder: {}\nBuild: {}\n{}",
             entry["game_directory"].as_str().unwrap_or("Unavailable"),
             build_description(&entry["build_settings"]),
             if entry["context_compatible"] == true {
-                "Opening keeps current content and definitions, and restores the remembered build settings."
+                "Keeps the current game content and restores these build settings."
             } else {
-                "Opening keeps current content, definitions and build settings because the remembered game differs."
+                "Keeps the current game content and build settings, because this map used another game folder."
             },
         ));
     }
@@ -100,7 +137,7 @@ pub fn refresh(window: &RecentMapsWindow, session: &Session) {
     window.set_warning(warning.into());
     window.set_summary(
         format!(
-            "{} / {} recent maps",
+            "{} of {}",
             listing["entries"].as_array().map_or(0, Vec::len),
             crate::recent_maps::MAX_RECENT_MAPS
         )
@@ -118,19 +155,11 @@ pub fn refresh(window: &RecentMapsWindow, session: &Session) {
         rows.push(RecentMapRow {
             path: path.into(),
             title: entry["title"].as_str().unwrap_or(path).into(),
-            detail: format!(
-                "{} · {}",
-                if entry["available"] == true {
-                    "Available"
-                } else {
-                    "Missing or unavailable"
-                },
-                if entry["context_mode"] == "full_content" {
-                    "Captured content and build settings"
-                } else {
-                    "Legacy build context"
-                }
-            )
+            detail: if entry["available"] == true {
+                saved_ago(Path::new(path))
+            } else {
+                "File not found".into()
+            }
             .into(),
         });
         if selected.as_str() == path {
@@ -152,7 +181,7 @@ pub fn refresh(window: &RecentMapsWindow, session: &Session) {
         None => {
             window.set_selected_path("".into());
             window.set_list_serial(current_serial.into());
-            window.set_selected_detail("Select a map to inspect its remembered context.".into());
+            window.set_selected_detail("".into());
         }
     }
     let own_work = !window.get_worker_token().is_empty();
@@ -167,7 +196,7 @@ pub fn refresh(window: &RecentMapsWindow, session: &Session) {
     } else if own_work {
         window.get_worker_action()
     } else if active {
-        "Validating a recent map operation…".into()
+        "Checking a map…".into()
     } else {
         "".into()
     });
@@ -204,17 +233,12 @@ fn finish(window: &RecentMapsWindow, session: &Session, result: Result<Value, St
             );
             window.set_list_serial(serial(&result["recent_maps"]).into());
             window.set_message(
-                "Map location updated. Open selected map restores its remembered context.".into(),
+                "Location updated. Open map restores what the map was opened with.".into(),
             );
             false
         }
         Ok(result) => {
-            window.set_message(
-                result["message"]
-                    .as_str()
-                    .unwrap_or("Map and remembered context opened.")
-                    .into(),
-            );
+            window.set_message(result["message"].as_str().unwrap_or("Map opened.").into());
             window.set_selected_path("".into());
             true
         }
@@ -255,7 +279,7 @@ fn spawn(
             let _ = worker_window.upgrade_in_event_loop(|window| window.invoke_worker_finished());
         });
     if let Err(error) = spawned {
-        let error = format!("Could not start recent map validation: {error}");
+        let error = format!("Could not open the map: {error}");
         lock(shared).fail_recent_map(token, error.clone());
         finish(window, &lock(shared), Err(error));
     }
@@ -265,7 +289,7 @@ fn cancel_owned(window: &RecentMapsWindow, session: &mut Session) {
     if let Ok(token) = window.get_worker_token().parse() {
         let result = session.cancel_recent_map(Actor::User, token);
         window.set_message(match result {
-            Ok(_) => "Cancellation requested. The operation is draining.".into(),
+            Ok(_) => "Cancelling…".into(),
             Err(error) => error.into(),
         });
         refresh(window, session);
@@ -297,13 +321,7 @@ fn open(
                     Some(serial),
                 )?
             };
-            spawn(
-                &window,
-                shared,
-                completion,
-                request,
-                "Opening map and validating remembered context…",
-            );
+            spawn(&window, shared, completion, request, "Opening the map…");
             Ok(())
         })
     });
@@ -358,7 +376,7 @@ fn locate(
                 return Err("The selected recent entry changed while choosing a replacement. Select it again.".into());
             }
             let request = lock(shared).begin_relocate_recent_map(&old_path, chosen.path(), Some(serial))?;
-            spawn(&window, shared, &completion, request, "Validating replacement map and updating its saved location…");
+            spawn(&window, shared, &completion, request, "Checking the new location…");
             Ok(())
         }));
         if let Err(error) = result { window.set_message(error.into()); }
@@ -429,7 +447,7 @@ pub fn bind_with_access(
                 window.set_message(match result {
                     Ok(listing) => {
                         window.set_list_serial(serial(&listing).into());
-                        "Saved list reloaded; the current map is unchanged.".into()
+                        "".into()
                     }
                     Err(error) => error.into(),
                 });
@@ -467,7 +485,7 @@ pub fn bind_with_access(
                 let result =
                     session.remove_recent_map(Path::new(window.get_selected_path().as_str()));
                 window.set_message(match result {
-                    Ok(()) => "Removed from recent maps; the file is unchanged.".into(),
+                    Ok(()) => "Removed from the list. The file is still on disk.".into(),
                     Err(error) => error.into(),
                 });
                 refresh(window, session);
@@ -479,12 +497,12 @@ pub fn bind_with_access(
         move || {
             with_session(&window, &access, |window, session| {
                 if !window.get_confirm_clear() {
-                    window.set_message("Select Confirm clear list first.".into());
+                    window.set_message("Select Remove every map first.".into());
                     return;
                 }
                 let result = session.clear_recent_maps();
                 window.set_message(match result {
-                    Ok(()) => "Recent maps cleared; map files are unchanged.".into(),
+                    Ok(()) => "List cleared. The files are still on disk.".into(),
                     Err(error) => error.into(),
                 });
                 window.set_confirm_clear(false);

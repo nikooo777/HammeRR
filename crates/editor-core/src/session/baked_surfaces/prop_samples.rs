@@ -35,7 +35,7 @@ impl Session {
         let props = ready
             .props
             .as_ref()
-            .ok_or("Prepare with Compiled static props enabled first")?;
+            .ok_or("Prepare with Static props enabled first")?;
         let sample =
             props
                 .scene
@@ -150,7 +150,7 @@ impl Session {
         let control = Control::default();
         let (_, _, current) = self.baked_surface_current(&control)?;
         if !current {
-            return Err("Prepared prop samples require the current owned build and unchanged preview assets; prepare again".into());
+            return Err("Lighting samples require the current owned build and unchanged preview assets; prepare again".into());
         }
         let ready = self
             .baked_surfaces
@@ -160,7 +160,7 @@ impl Session {
         let props = ready
             .props
             .as_ref()
-            .ok_or("Prepare with Compiled static props enabled first")?;
+            .ok_or("Prepare with Static props enabled first")?;
         let info = props
             .scene
             .props()

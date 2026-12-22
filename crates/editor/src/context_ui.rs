@@ -137,9 +137,11 @@ pub fn refresh(window: &ContextWindow, session: &Session) {
     match listing(window, session) {
         Ok((notes, total)) => {
             window.set_has_next(total > (window.get_page().max(0) as usize + 1) * PAGE_SIZE);
-            window.set_page_summary(
-                format!("{total} matching notes · page {}", window.get_page() + 1).into(),
-            );
+            window.set_page_summary(if total == 0 {
+                slint::SharedString::default()
+            } else {
+                format!("{total} · page {}", window.get_page() + 1).into()
+            });
             window.set_rows(ModelRc::new(VecModel::from(
                 notes
                     .iter()

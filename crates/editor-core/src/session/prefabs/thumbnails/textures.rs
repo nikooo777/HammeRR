@@ -81,26 +81,26 @@ pub(super) fn limits() -> Value {
 
 pub(super) fn verify(game: &GameFs, assets: &Assets) -> Result<(), String> {
     if let Some(guard) = &assets.guard {
-        guard.verify_metadata().map_err(|error|format!("Textured prefab thumbnail source changed: {error}. Refresh thumbnail to load current assets."))?;
+        guard.verify_metadata().map_err(|error|format!("Textured prefab thumbnail source changed: {error}. Refresh picture to load current assets."))?;
     }
     let mut reader = Reader::default();
     for identity in &assets.identities {
         let bytes = reader
             .read(game, &identity.path, identity.bytes)
-            .map_err(|error| format!("{error}. Refresh thumbnail to load current assets."))?;
+            .map_err(|error| format!("{error}. Refresh picture to load current assets."))?;
         let current = &reader.identities[&identity.path];
         if bytes.len() != identity.bytes
             || current.origin != identity.origin
             || current.digest != identity.digest
         {
             return Err(format!(
-                "Textured prefab thumbnail source changed: {}. Refresh thumbnail to load current assets.",
+                "Textured prefab thumbnail source changed: {}. Refresh picture to load current assets.",
                 identity.path
             ));
         }
     }
     if let Some(guard) = &assets.guard {
-        guard.verify_metadata().map_err(|error|format!("Textured prefab thumbnail source changed: {error}. Refresh thumbnail to load current assets."))?;
+        guard.verify_metadata().map_err(|error|format!("Textured prefab thumbnail source changed: {error}. Refresh picture to load current assets."))?;
     }
     Ok(())
 }

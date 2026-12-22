@@ -83,7 +83,7 @@ fn association_text(row: &WorldLightRow, historical: bool, compact: bool) -> Str
     let prefix = if historical {
         "Historical source: "
     } else {
-        "Captured source: "
+        "Placed by: "
     };
     match &row.source_association {
         SourceAssociation::Available { source } => {
@@ -241,10 +241,7 @@ fn current(window: &CompiledLightsWindow, session: &Session, state: &RefCell<Sta
     }
     clear(window, state);
     window.set_build_state("Inspection needs refresh".into());
-    window.set_diagnostics(
-        "Build, document or settings changed. Refresh inspection before using retained records."
-            .into(),
-    );
+    window.set_diagnostics("The map or build changed. Refresh to list the lights again.".into());
     state.borrow_mut().observation = Some(observation);
     false
 }
@@ -371,7 +368,7 @@ fn current_light(
     state: &RefCell<State>,
 ) -> Result<(String, Channel, usize), String> {
     if !current(window, session, state) {
-        return Err("Refresh inspection before acting on a compiled light".into());
+        return Err("Refresh before acting on a compiled light".into());
     }
     selected_light(window, state)
 }

@@ -14,7 +14,7 @@ Scroll while flying to adjust the same setting.
 
 ## Save the speed
 
-1. Choose **Edit → Preferences → Navigation defaults…**.
+1. Choose **Edit → Preferences… → Navigation**.
 2. Click **Save current as defaults**.
 
 Use **Apply saved defaults** to restore saved speed now.

@@ -163,9 +163,6 @@ impl Controller {
     pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
         let access = access.downgrade();
         let window = PlacementWindow::new()?;
-        window
-            .window()
-            .set_size(slint::LogicalSize::new(640.0, 720.0));
         let context = Rc::new(RefCell::new(None::<Context>));
         let token = Rc::new(Cell::new(None));
         let picking = Rc::new(Cell::new(false));
@@ -270,7 +267,7 @@ impl Controller {
                         validate(session, &context, token.get())?;
                         session.apply_surface_placement(
                             Actor::User,
-                            token.get().ok_or("Preview placement first")?,
+                            token.get().ok_or("Click Preview placement first")?,
                         )
                     })();
                     match result {

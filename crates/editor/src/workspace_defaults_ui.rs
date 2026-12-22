@@ -5,7 +5,7 @@ use serde_json::Value;
 use slint::{ComponentHandle, VecModel};
 
 use crate::{
-    AppWindow, WorkspaceDefaultRow, WorkspaceDefaultsWindow,
+    AppWindow, DefaultRow, PreferencesWindow, WorkspacePrefs,
     runtime::DocumentAccess,
     session::{Actor, Session},
 };
@@ -19,7 +19,7 @@ struct State {
 }
 
 pub struct Controller {
-    pub window: WorkspaceDefaultsWindow,
+    window: PreferencesWindow,
     state: Rc<RefCell<State>>,
 }
 
@@ -41,7 +41,7 @@ fn display_value(value: &Value) -> slint::SharedString {
 }
 
 fn refresh(
-    window: &WorkspaceDefaultsWindow,
+    window: &PreferencesWindow,
     app: &AppWindow,
     session: &Session,
     state: &RefCell<State>,
@@ -55,16 +55,26 @@ fn refresh(
         .is_none_or(|loaded| layout(window).is_ok_and(|value| value == loaded));
     if reset_fields
         || (pristine
-            && !window.get_editing_size()
+            && !window.global::<WorkspacePrefs>().get_editing_size()
             && !state.borrow().preserve_fields
             && state.borrow().layout_snapshot != layout_snapshot)
     {
         let layout = session.workspace_layout();
-        window.set_dock_visible(layout.dock_visible);
-        window.set_dock_width(i32::from(layout.dock_width));
-        window.set_agent_visible(layout.agent_visible);
-        window.set_agent_height(i32::from(layout.agent_height));
-        window.set_tool_rail_visible(layout.tool_rail_visible);
+        window
+            .global::<WorkspacePrefs>()
+            .set_dock_visible(layout.dock_visible);
+        window
+            .global::<WorkspacePrefs>()
+            .set_dock_width(i32::from(layout.dock_width));
+        window
+            .global::<WorkspacePrefs>()
+            .set_agent_visible(layout.agent_visible);
+        window
+            .global::<WorkspacePrefs>()
+            .set_agent_height(i32::from(layout.agent_height));
+        window
+            .global::<WorkspacePrefs>()
+            .set_tool_rail_visible(layout.tool_rail_visible);
         let mut state = state.borrow_mut();
         state.loaded = Some(layout);
         state.layout_snapshot = layout_snapshot.clone();
@@ -82,22 +92,24 @@ fn refresh(
         ("tool_rail_visible", "Tool rail"),
     ]
     .into_iter()
-    .map(|(key, label)| WorkspaceDefaultRow {
+    .map(|(key, label)| DefaultRow {
         label: label.into(),
         current: display_value(&report["current"][key]),
         defaults: display_value(&report["defaults"][key]),
     })
     .collect::<Vec<_>>();
-    window.set_rows(Rc::new(VecModel::from(rows)).into());
-    window.set_fit(
+    window
+        .global::<WorkspacePrefs>()
+        .set_rows(Rc::new(VecModel::from(rows)).into());
+    window.global::<WorkspacePrefs>().set_fit(
         format!(
-            "Rendered fit · Dock {:.0} px wide · Agent feed {:.0} px high",
+            "The dock is {:.0} px wide and the Agent feed {:.0} px high now",
             app.get_workspace_dock_actual_width(),
             app.get_workspace_agent_actual_height(),
         )
         .into(),
     );
-    window.set_defaults(
+    window.global::<WorkspacePrefs>().set_defaults(
         if report["ready"] != true {
             "Saved defaults could not load. Live layout controls remain available."
         } else if report["stored"] == true {
@@ -107,38 +119,43 @@ fn refresh(
         }
         .into(),
     );
-    window.set_storage(
+    window.global::<WorkspacePrefs>().set_storage(
         format!(
-            "Storage: {}",
+            "Saved in {}",
             report["path"].as_str().unwrap_or("unavailable")
         )
         .into(),
     );
-    let mut status = report["error"].as_str().or(report["storage_error"].as_str())
-        .unwrap_or("Only Save current as defaults and Reset saved defaults write preferences. Reload defaults keeps the current layout.").to_owned();
+    let mut status = report["error"]
+        .as_str()
+        .or(report["storage_error"].as_str())
+        .unwrap_or_default()
+        .to_owned();
     if state.borrow().layout_snapshot != layout_snapshot {
         status.push_str(
-            " Applied layout changed. Reload current layout to replace the staged fields.",
+            "The layout changed outside this page. Reload current layout to load it here.",
         );
     }
-    window.set_status(status.into());
-    window.set_ready(report["ready"] == true);
+    window.global::<WorkspacePrefs>().set_status(status.into());
+    window
+        .global::<WorkspacePrefs>()
+        .set_ready(report["ready"] == true);
 }
 
-fn layout(window: &WorkspaceDefaultsWindow) -> Result<Layout, String> {
+fn layout(window: &PreferencesWindow) -> Result<Layout, String> {
     Ok(Layout {
-        dock_visible: window.get_dock_visible(),
-        dock_width: u16::try_from(window.get_dock_width())
+        dock_visible: window.global::<WorkspacePrefs>().get_dock_visible(),
+        dock_width: u16::try_from(window.global::<WorkspacePrefs>().get_dock_width())
             .map_err(|_| "Preferred dock width must be between 240 and 640 logical pixels")?,
-        agent_visible: window.get_agent_visible(),
-        agent_height: u16::try_from(window.get_agent_height())
+        agent_visible: window.global::<WorkspacePrefs>().get_agent_visible(),
+        agent_height: u16::try_from(window.global::<WorkspacePrefs>().get_agent_height())
             .map_err(|_| "Preferred Agent height must be between 96 and 480 logical pixels")?,
-        tool_rail_visible: window.get_tool_rail_visible(),
+        tool_rail_visible: window.global::<WorkspacePrefs>().get_tool_rail_visible(),
     })
 }
 
 fn act(
-    window: &WorkspaceDefaultsWindow,
+    window: &PreferencesWindow,
     app: &AppWindow,
     session: &mut Session,
     state: &RefCell<State>,
@@ -154,9 +171,9 @@ fn act(
     let reset_fields = result.is_ok() && matches!(action, "layout" | "apply");
     match result {
         Ok(report) if report["write_committed"] == true && report["ready"] != true => {
-            window.set_message("Workspace defaults were written but could not reload. Review the storage error before continuing.".into());
+            window.global::<WorkspacePrefs>().set_message("Workspace defaults were written but could not reload. Review the storage error before continuing.".into());
         }
-        Ok(_) => window.set_message(
+        Ok(_) => window.global::<WorkspacePrefs>().set_message(
             match action {
                 "layout" => "Layout applied. Saved defaults are unchanged.",
                 "save" => "Applied layout saved for future document windows.",
@@ -168,18 +185,15 @@ fn act(
         ),
         Err(error) => {
             state.borrow_mut().preserve_fields = true;
-            window.set_message(error.into());
+            window.global::<WorkspacePrefs>().set_message(error.into());
         }
     }
     refresh(window, app, session, state, reset_fields);
 }
 
 impl Controller {
-    pub fn new_with_access(
-        app: &AppWindow,
-        access: &DocumentAccess,
-    ) -> Result<Self, slint::PlatformError> {
-        let window = WorkspaceDefaultsWindow::new()?;
+    pub fn new(app: &AppWindow, window: &PreferencesWindow, access: &DocumentAccess) -> Self {
+        let window = window.clone_strong();
         let state = Rc::new(RefCell::new(State::default()));
         let callback = |action: &'static str| {
             let (window, app, target, state) = (
@@ -196,7 +210,9 @@ impl Controller {
                     access.with_session(|session| {
                         if action == "reload_layout" {
                             refresh(&window, &app, session, &state, true);
-                            window.set_message("Current layout loaded into the fields.".into());
+                            window
+                                .global::<WorkspacePrefs>()
+                                .set_message("Current layout loaded into the fields.".into());
                         } else {
                             act(&window, &app, session, &state, action);
                         }
@@ -204,34 +220,37 @@ impl Controller {
                     })
                 });
                 if let Err(error) = result {
-                    window.set_message(error.into());
+                    window.global::<WorkspacePrefs>().set_message(error.into());
                 }
             }
         };
-        window.on_apply_layout(callback("layout"));
-        window.on_reload_layout(callback("reload_layout"));
-        window.on_save(callback("save"));
-        window.on_apply(callback("apply"));
-        window.on_reload(callback("reload"));
-        window.on_reset(callback("reset"));
-        window.on_cancel({
-            let window = window.as_weak();
-            move || {
-                if let Some(window) = window.upgrade() {
-                    let _ = window.hide();
-                }
-            }
-        });
-        Ok(Self { window, state })
+        window
+            .global::<WorkspacePrefs>()
+            .on_apply_layout(callback("layout"));
+        window
+            .global::<WorkspacePrefs>()
+            .on_reload_layout(callback("reload_layout"));
+        window.global::<WorkspacePrefs>().on_save(callback("save"));
+        window
+            .global::<WorkspacePrefs>()
+            .on_apply(callback("apply"));
+        window
+            .global::<WorkspacePrefs>()
+            .on_reload(callback("reload"));
+        window
+            .global::<WorkspacePrefs>()
+            .on_reset(callback("reset"));
+        Self { window, state }
     }
 
     pub fn refresh(&self, app: &AppWindow, session: &Session) {
         refresh(&self.window, app, session, &self.state, false);
     }
 
-    pub fn show(&self, app: &AppWindow, session: &Session) -> Result<(), slint::PlatformError> {
-        self.window.set_message("".into());
+    pub fn open(&self, app: &AppWindow, session: &Session) {
+        self.window
+            .global::<WorkspacePrefs>()
+            .set_message("".into());
         refresh(&self.window, app, session, &self.state, true);
-        self.window.show()
     }
 }

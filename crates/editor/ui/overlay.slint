@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { SelectableRow, Segmented, FieldRow } from "kit.slint";
+import { FieldRow, ListFrame, MutedText, SectionHeader, Segmented, SelectableRow } from "kit.slint";
 import { Button, LineEdit, ListView, ScrollView, SpinBox } from "widgets.slint";
 
 export struct OverlayTargetRow {
@@ -13,8 +13,8 @@ export component OverlayWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Overlay - HammeRR";
-    preferred-width: 780px;
-    preferred-height: 790px;
+    preferred-width: 700px;
+    preferred-height: 620px;
     in-out property <string> material;
     in-out property <bool> water-transition;
     in-out property <string> targetname;
@@ -63,6 +63,7 @@ export component OverlayWindow inherits Window {
     in property <string> rebind-target;
     in property <bool> overlay-previous;
     in property <bool> overlay-next;
+    in-out property <bool> show-existing;
     callback search-overlays();
     callback overlay-page-change(int);
     callback choose-overlay(string);
@@ -86,29 +87,28 @@ export component OverlayWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 10px;
-            Text { text: root.corners-mode ? "Edit overlay corners" : root.rebind-mode ? "Rebind existing overlay" : root.refit-mode ? "Refit existing overlay" : root.water-transition ? "Fit a water transition to faces" : "Fit an overlay to faces"; font-size: Theme.font-display; font-weight: 600; }
+            spacing: Theme.space;
+            Text { text: root.corners-mode ? "Edit overlay corners" : root.rebind-mode ? "Move overlay to other faces" : root.refit-mode ? "Refit overlay" : root.water-transition ? "Add a water transition" : "Add an overlay"; font-size: Theme.font-display; font-weight: 600; }
             if root.source-label != "": Text { text: root.source-label; wrap: word-wrap; color: Theme.text-muted; }
-            HorizontalLayout {
+            if root.can-edit-corners || root.can-refit: HorizontalLayout {
                 spacing: Theme.space;
-                Button { text: "Edit selected corners"; enabled: root.can-edit-corners; clicked => { root.edit-corners(); } }
-                Button { text: "Refit selected overlay"; enabled: root.can-refit; clicked => { root.refit(); } }
-                Button { text: "Preview rebind"; enabled: root.can-rebind; clicked => { root.rebind(); } }
+                Button { text: "Edit corners"; enabled: root.can-edit-corners; clicked => { root.edit-corners(); } }
+                Button { text: "Refit to its faces"; enabled: root.can-refit; clicked => { root.refit(); } }
                 Rectangle { horizontal-stretch: 1; }
             }
-            if root.source-count > 1: Text { text: "One projection spans the bound faces. Native rendering clips it to each face and leaves gaps clear. Corner editing keeps the stored axes and every binding. Rebind uses the selected destination set and its first eligible quad; multi-face refit requires an explicit reference quad."; wrap: word-wrap; color: Theme.text-muted; }
+            if root.source-count > 1: MutedText { text: "One overlay can span several faces."; }
             ScrollView {
                 vertical-stretch: 1;
                 content-width: self.visible-width;
                 VerticalLayout {
-                    spacing: 10px;
+                    spacing: Theme.space;
                     alignment: start;
                     padding-right: Theme.space-lg;
                     if root.reference-required: VerticalLayout {
-                        spacing: 6px;
-                        Text { text: "Reference face"; font-weight: 600; }
+                        spacing: Theme.space-sm;
+                        SectionHeader { text: "REFERENCE FACE"; collapsible: false; inset: false; }
                         Text { text: root.refit-reference-label; wrap: word-wrap; }
-                        Text { text: "Its current edges set the projection axes. Refit, then review the new outline."; wrap: word-wrap; color: Theme.text-muted; }
+                        MutedText { text: "Its current edges set the projection axes. Refit, then review the new outline."; }
                         ListView {
                             height: min(root.refit-references.length * 36px, 144px);
                             for entry in root.refit-references: SelectableRow {
@@ -120,40 +120,11 @@ export component OverlayWindow inherits Window {
                             }
                         }
                     }
-                    if !root.corners-mode: VerticalLayout {
-                        spacing: 10px;
-                        Text { text: "Existing overlay · rebind to the selected destination faces"; font-weight: 600; wrap: word-wrap; }
-                        LineEdit { text <=> root.overlay-search; placeholder-text: "Search overlay names or materials"; accessible-label: "Search existing overlays"; edited => { root.search-overlays(); } }
-                        ListView {
-                            height: root.overlay-targets.length > 0 ? 140px : 0px;
-                            for entry in root.overlay-targets: SelectableRow {
-                                height: 46px;
-                                label: entry.label;
-                                enabled: entry.eligible;
-                                clicked => { root.choose-overlay(entry.entity); }
-                                VerticalLayout {
-                                    padding-left: Theme.space;
-                                    padding-right: Theme.space;
-                                    alignment: center;
-                                    spacing: 2px;
-                                    Text { text: entry.label; color: Theme.text; overflow: elide; }
-                                    Text { text: entry.detail; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
-                                }
-                            }
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Button { text: "Previous overlays"; enabled: root.overlay-previous; clicked => { root.overlay-page-change(-1); } }
-                            Text { text: root.overlay-page; vertical-alignment: center; horizontal-stretch: 1; }
-                            Button { text: "Next overlays"; enabled: root.overlay-next; clicked => { root.overlay-page-change(1); } }
-                        }
-                        Text { text: root.rebind-target; wrap: word-wrap; color: Theme.text-muted; }
-                    }
                     HorizontalLayout {
-                        spacing: 16px;
+                        spacing: Theme.space-xl;
                         VerticalLayout {
-                            spacing: 5px;
-                            Text { text: root.corners-mode || root.source-count > 1 ? "Projection outline" : "Source face outline"; font-weight: 600; }
+                            spacing: Theme.space-xs;
+                            Text { text: root.corners-mode || root.source-count > 1 ? "Outline" : "Outline on the face"; color: Theme.text-muted; }
                             Rectangle {
                                 min-width: 320px; min-height: 180px; background: Theme.field; border-color: Theme.border; border-width: 1px; border-radius: 4px;
                                 if root.outline != "": Path {
@@ -165,15 +136,14 @@ export component OverlayWindow inherits Window {
                                     stroke: Theme.info; stroke-width: 2px; fill: Theme.info-soft;
                                 }
                                 if root.outline == "": Text {
-                                    text: "Fit / Preview to check the four corners";
+                                    text: "Press Fit to faces to see the outline.";
                                     horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; color: Theme.text-muted;
                                 }
                             }
-                            Text { text: "Face plane · original proportions"; font-size: Theme.font; color: Theme.text-muted; }
                         }
                         VerticalLayout {
-                            width: 220px; spacing: 5px;
-                            Text { text: "Material thumbnail"; font-weight: 600; }
+                            width: 220px; spacing: Theme.space-xs;
+                            Text { text: "Material"; color: Theme.text-muted; }
                             Rectangle {
                                 height: 180px; background: Theme.field; border-color: Theme.border; border-width: 1px; border-radius: 4px;
                                 Image { width: parent.width; height: parent.height; source: root.material-image; image-fit: contain; }
@@ -182,45 +152,45 @@ export component OverlayWindow inherits Window {
                         }
                     }
                     if root.corners-mode: VerticalLayout {
-                        spacing: 8px;
-                        Text { text: "Projection corners · local world units"; font-weight: 600; }
-                        Text { text: "U and V follow the existing projection axes. Keep corners 0–3 in perimeter order. Texture ranges below are separate."; wrap: word-wrap; color: Theme.text-muted; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: "Corner 0"; width: 76px; vertical-alignment: center; }
-                            Text { text: "U"; vertical-alignment: center; }
+                        spacing: Theme.space;
+                        SectionHeader { text: "PROJECTION CORNERS"; collapsible: false; inset: false; }
+                        MutedText { text: "Keep corners 0 to 3 in order around the edge. The texture ranges are set below."; }
+                        FieldRow {
+                            label: "Corner 0"; label-width: 72px; inset: false;
+                            Text { text: "U"; color: Theme.text-muted; vertical-alignment: center; }
                             LineEdit { text <=> root.corner-0-u; input-type: decimal; accessible-label: "Overlay corner 0 U"; edited => { root.corners-edited(); } }
-                            Text { text: "V"; vertical-alignment: center; }
+                            Text { text: "V"; color: Theme.text-muted; vertical-alignment: center; }
                             LineEdit { text <=> root.corner-0-v; input-type: decimal; accessible-label: "Overlay corner 0 V"; edited => { root.corners-edited(); } }
                         }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: "Corner 1"; width: 76px; vertical-alignment: center; }
-                            Text { text: "U"; vertical-alignment: center; }
+                        FieldRow {
+                            label: "Corner 1"; label-width: 72px; inset: false;
+                            Text { text: "U"; color: Theme.text-muted; vertical-alignment: center; }
                             LineEdit { text <=> root.corner-1-u; input-type: decimal; accessible-label: "Overlay corner 1 U"; edited => { root.corners-edited(); } }
-                            Text { text: "V"; vertical-alignment: center; }
+                            Text { text: "V"; color: Theme.text-muted; vertical-alignment: center; }
                             LineEdit { text <=> root.corner-1-v; input-type: decimal; accessible-label: "Overlay corner 1 V"; edited => { root.corners-edited(); } }
                         }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: "Corner 2"; width: 76px; vertical-alignment: center; }
-                            Text { text: "U"; vertical-alignment: center; }
+                        FieldRow {
+                            label: "Corner 2"; label-width: 72px; inset: false;
+                            Text { text: "U"; color: Theme.text-muted; vertical-alignment: center; }
                             LineEdit { text <=> root.corner-2-u; input-type: decimal; accessible-label: "Overlay corner 2 U"; edited => { root.corners-edited(); } }
-                            Text { text: "V"; vertical-alignment: center; }
+                            Text { text: "V"; color: Theme.text-muted; vertical-alignment: center; }
                             LineEdit { text <=> root.corner-2-v; input-type: decimal; accessible-label: "Overlay corner 2 V"; edited => { root.corners-edited(); } }
                         }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: "Corner 3"; width: 76px; vertical-alignment: center; }
-                            Text { text: "U"; vertical-alignment: center; }
+                        FieldRow {
+                            label: "Corner 3"; label-width: 72px; inset: false;
+                            Text { text: "U"; color: Theme.text-muted; vertical-alignment: center; }
                             LineEdit { text <=> root.corner-3-u; input-type: decimal; accessible-label: "Overlay corner 3 U"; edited => { root.corners-edited(); } }
-                            Text { text: "V"; vertical-alignment: center; }
+                            Text { text: "V"; color: Theme.text-muted; vertical-alignment: center; }
                             LineEdit { text <=> root.corner-3-v; input-type: decimal; accessible-label: "Overlay corner 3 V"; edited => { root.corners-edited(); } }
                         }
                         Text { text: root.corner-frame; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-                        Button { text: "Preview corners"; enabled: root.can-preview-corners; clicked => { root.preview-corners(); } }
-                        Button { text: "Viewport handles"; enabled: root.can-handle-corners; clicked => { root.handle-corners(); } }
-                        Text { text: "Preview corners, then drag a cyan corner in the viewport. Release to review with Apply corners. Escape or Cancel handles restores the draft from before the drag. Motion is unsnapped in the fixed projection plane."; wrap: word-wrap; color: Theme.text-muted; }
+                        HorizontalLayout {
+                            spacing: Theme.space;
+                            Button { text: "Preview corners"; enabled: root.can-preview-corners; clicked => { root.preview-corners(); } }
+                            Button { text: "Drag in the viewport"; enabled: root.can-handle-corners; clicked => { root.handle-corners(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        MutedText { text: "Preview the corners, then drag a cyan corner in the viewport. Escape restores the last position."; }
                     }
                     if !root.refit-mode: FieldRow {
                         label: "Type"; label-width: 72px; inset: false;
@@ -235,50 +205,80 @@ export component OverlayWindow inherits Window {
                     FieldRow {
                         label: "Material"; label-width: 72px; inset: false;
                         LineEdit { enabled: !root.refit-mode; text <=> root.material; horizontal-stretch: 1; accessible-label: "Overlay material"; edited => { root.edited(); } }
-                        Button { text: "Browse materials…"; enabled: !root.refit-mode; clicked => { root.browse-material(); } }
+                        Button { text: "Browse…"; enabled: !root.refit-mode; clicked => { root.browse-material(); } }
                     }
-                    if !root.water-transition: HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "Name"; width: 72px; vertical-alignment: center; color: Theme.text-muted; }
-                        LineEdit { enabled: !root.refit-mode; text <=> root.targetname; placeholder-text: "Optional runtime name"; accessible-label: "Overlay name"; horizontal-stretch: 1; edited => { root.edited(); } }
-                        Text { text: "Render order"; vertical-alignment: center; }
+                    if !root.water-transition: FieldRow {
+                        label: "Name"; label-width: 72px; inset: false;
+                        LineEdit { enabled: !root.refit-mode; text <=> root.targetname; placeholder-text: "Optional"; accessible-label: "Overlay name"; horizontal-stretch: 1; edited => { root.edited(); } }
+                        Text { text: "Render order"; color: Theme.text-muted; vertical-alignment: center; }
                         SpinBox { enabled: !root.refit-mode; minimum: 0; maximum: 3; value <=> root.render-order; accessible-label: "Overlay render order"; edited => { root.edited(); } }
                     }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "Texture"; width: 72px; vertical-alignment: center; color: Theme.text-muted; }
-                        Text { text: "U start"; vertical-alignment: center; }
+                    FieldRow {
+                        label: "Texture"; label-width: 72px; inset: false;
+                        Text { text: "U start"; color: Theme.text-muted; vertical-alignment: center; }
                         LineEdit { enabled: !root.refit-mode; text <=> root.u-start; width: 80px; input-type: decimal; accessible-label: "Overlay U start"; edited => { root.edited(); } }
-                        Text { text: "U end"; vertical-alignment: center; }
+                        Text { text: "U end"; color: Theme.text-muted; vertical-alignment: center; }
                         LineEdit { enabled: !root.refit-mode; text <=> root.u-end; width: 80px; input-type: decimal; accessible-label: "Overlay U end"; edited => { root.edited(); } }
-                        Text { text: "V start"; vertical-alignment: center; }
+                        Text { text: "V start"; color: Theme.text-muted; vertical-alignment: center; }
                         LineEdit { enabled: !root.refit-mode; text <=> root.v-start; width: 80px; input-type: decimal; accessible-label: "Overlay V start"; edited => { root.edited(); } }
-                        Text { text: "V end"; vertical-alignment: center; }
+                        Text { text: "V end"; color: Theme.text-muted; vertical-alignment: center; }
                         LineEdit { enabled: !root.refit-mode; text <=> root.v-end; width: 80px; input-type: decimal; accessible-label: "Overlay V end"; edited => { root.edited(); } }
                     }
-                    Text { text: root.water-transition ? "Water transitions use render order 0. Projection edits preserve the material and texture ranges." : root.refit-mode ? "Existing-overlay edits preserve the material, name, texture ranges, render order and fades." : "Fit resets U and V to 0–1. Reverse a range to mirror. Higher render orders draw later."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-                    if !root.water-transition: HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "Fade"; width: 72px; vertical-alignment: center; color: Theme.text-muted; }
-                        Text { text: "Start distance"; vertical-alignment: center; }
+                    Text { text: root.water-transition ? "Water transitions always use render order 0." : root.refit-mode ? "Material, name, texture range, order and fade stay the same." : "Fit to faces resets U and V to 0–1. Swap start and end to mirror. A higher render order draws on top."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                    if !root.water-transition: FieldRow {
+                        label: "Fade"; label-width: 72px; inset: false;
+                        Text { text: "From"; color: Theme.text-muted; vertical-alignment: center; }
                         LineEdit { enabled: !root.refit-mode; text <=> root.fade-min; input-type: decimal; accessible-label: "Overlay fade start distance"; edited => { root.edited(); } }
-                        Text { text: "End distance"; vertical-alignment: center; }
+                        Text { text: "To"; color: Theme.text-muted; vertical-alignment: center; }
                         LineEdit { enabled: !root.refit-mode; text <=> root.fade-max; input-type: decimal; accessible-label: "Overlay fade end distance"; edited => { root.edited(); } }
                     }
-                    if !root.water-transition: Text { text: "World units · end 0 disables fading; start -1 lets the game choose the start."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+                    if !root.water-transition: MutedText { text: "In units from the camera. 0 as the end means no fade; -1 as the start lets the game choose."; }
+                    if !root.corners-mode: VerticalLayout {
+                        spacing: Theme.space;
+                        SectionHeader { text: "MOVE AN EXISTING OVERLAY HERE"; inset: false; expanded <=> root.show-existing; }
+                        if root.show-existing: LineEdit { text <=> root.overlay-search; placeholder-text: "Search names or materials"; accessible-label: "Search existing overlays"; edited => { root.search-overlays(); } }
+                        if root.show-existing: ListFrame {
+                            height: 150px;
+                            empty: root.overlay-targets.length == 0;
+                            empty-text: "No overlays found.";
+                            ListView {
+                                for entry in root.overlay-targets: SelectableRow {
+                                    height: 46px;
+                                    label: entry.label;
+                                    enabled: entry.eligible;
+                                    clicked => { root.choose-overlay(entry.entity); }
+                                    VerticalLayout {
+                                        padding-left: Theme.space;
+                                        padding-right: Theme.space;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: entry.label; color: Theme.text; overflow: elide; }
+                                        Text { text: entry.detail; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
+                                    }
+                                }
+                            }
+                        }
+                        if root.show-existing: HorizontalLayout {
+                            spacing: Theme.space;
+                            if root.overlay-previous || root.overlay-next: Button { text: "Previous"; enabled: root.overlay-previous; clicked => { root.overlay-page-change(-1); } }
+                            if root.overlay-previous || root.overlay-next: Button { text: "Next"; enabled: root.overlay-next; clicked => { root.overlay-page-change(1); } }
+                            Text { text: root.overlay-page; vertical-alignment: center; horizontal-stretch: 1; color: Theme.text-faint; overflow: elide; }
+                            Button { text: "Preview move"; enabled: root.can-rebind; clicked => { root.rebind(); } }
+                        }
+                        if root.rebind-target != "": MutedText { text: root.rebind-target; }
+                    }
                     if root.draft-label != "": Text { text: root.draft-label; wrap: word-wrap; font-weight: 600; }
-                    Text { text: "Cyan lines mark the projection corners. Textured view shows supported projection materials."; wrap: word-wrap; color: Theme.text-muted; }
                 }
             }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.warning; }
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.cancel(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Review current draft"; enabled: root.can-review; clicked => { root.review(); } }
-                Button { text: "Fit / Preview"; enabled: root.can-preview; clicked => { root.fit(); } }
-                Button { text: "Preview settings"; enabled: root.can-preview; clicked => { root.preview(); } }
-                Button { text: root.corners-mode ? "Apply corners" : root.rebind-mode ? "Apply rebind" : root.refit-mode ? "Apply refit" : root.water-transition ? "Apply water transition" : "Apply overlay"; primary: true; enabled: root.ready; clicked => { root.apply(); } }
+                Button { text: "Show draft"; enabled: root.can-review; clicked => { root.review(); } }
+                Button { text: "Fit to faces"; enabled: root.can-preview; clicked => { root.fit(); } }
+                Button { text: "Preview"; enabled: root.can-preview; clicked => { root.preview(); } }
+                Button { text: root.corners-mode ? "Apply corners" : root.rebind-mode ? "Move overlay" : root.refit-mode ? "Apply refit" : root.water-transition ? "Apply water transition" : "Apply overlay"; primary: true; enabled: root.ready; clicked => { root.apply(); } }
             }
         }
     }

@@ -6,7 +6,7 @@ Compile supported contents of saved child VMFs into a parent map.
 
 1. Save the child assembly inside the parent's directory tree.
 2. Create an [instance reference](instance-authoring.md).
-3. Open **Instance contents…** and click **Refresh instance contents**.
+3. Open **Instance contents…** and click **Load contents**.
 4. Resolve reported path, content or dependency errors.
 5. Compile the parent.
 6. Inspect **Instances**, **Files**, **Nesting depth** and diagnostics in **Build details…**.
@@ -41,8 +41,8 @@ Click geometry to select its outer reference.
 
 1. Select the visible references and open **Edit instance reference…**.
 2. Apply or cancel any edited reference fields first.
-3. Set **Collapse scope** to **All visible references** or **Selected references**.
-4. Click **Preview collapse references…**.
+3. Set **Collapse** to **All visible references** or **Selected references**.
+4. Click **Preview collapse…**.
 5. Inspect **Reviewed contents**, its content counts and source routes.
 6. Click **Apply collapse**, or **Cancel collapse** to discard the preview.
 
@@ -140,7 +140,7 @@ explicit diagnostic while the complete reviewed plan and counts remain available
 
 1. Open the child VMF and [save named atlas regions](atlas-texturing.md#save-and-reuse-named-regions).
 2. Save the child, then return to the parent.
-3. Open **Instance contents…** and click **Refresh instance contents**.
+3. Open **Instance contents…** and click **Load contents**.
 4. Compile the parent normally.
 
 Each child catalog uses the same bounded version and validation as the atlas dialog.
@@ -162,7 +162,7 @@ Keep a gap between the box and other geometry in the assembled map.
 ## Include a stationary wall
 
 1. Open the child VMF as a normal map and select its ordinary solid brushes.
-2. Click **Tie to entity…**, choose `func_wall`, then click **Tie selected brushes to entity**.
+2. Click **Tie to entity…**, choose `func_wall`, then click **Tie brushes**.
 3. Enable **Advanced properties**.
 4. Enter `origin` under **Property key** and a finite source pivot, such as `16 8 4`, under **Value**, then press Enter.
 5. Keep the render fields at their neutral defaults and **Name** and **Global Entity Name** empty.
@@ -206,7 +206,7 @@ Moving brush models, parenting and named brush models remain unsupported.
 Eligible child `func_brush` models with **Shadows → Yes** can cast [cutout or partial-transparency shadows](brush-texture-shadows.md#cast-from-a-stationary-child-brush-model) when **Brush texture shadows** is enabled in a lit build. **Colored texture shadows** adds base-RGB transport through admitted fractional materials. Without a global request, supported child texture shadows affect only lit receivers in the same model. General translucent effects remain unsupported. Effective origins and initial poses use the same lowering described above.
 Eligible requested stationary children also [reflect their assembled baked maps](compile-and-play.md#bounced-light), with the existing bounce and material settings. Unrequested children do not become reflected sources.
 The compiled entity does not retain the child's original angle value.
-Use **Refresh instance contents** to see the posed body in the parent.
+Use **Load contents** to see the posed body in the parent.
 
 ## Brush materials per reference
 
@@ -215,7 +215,7 @@ Use **Refresh instance contents** to see the posed body in the parent.
 3. Open the parent. Select the reference.
 4. Set **Property key** to an unused slot, for example `replace01`.
 5. Set **Value** to `$Finish brick/brickwall001a`. Press <kbd>Enter</kbd>.
-6. Repeat for each placement. Use **Refresh instance contents** and enable
+6. Repeat for each placement. Use **Load contents** and enable
    **Instance contents** in **Textured** view.
 
 Use a complete material name without `materials/`, a file extension or wildcards.
@@ -233,7 +233,7 @@ for a nested child.
    `$Arrow` in an overlay's `material` field. Save the child.
 2. In the parent, select the reference. Set `replace01` to
    `$Arrow decals/arrow_left`. Use a free slot for each additional value.
-3. Click **Refresh instance contents**. Compile the parent.
+3. Click **Load contents**. Compile the parent.
 
 | Child | Bind these values |
 | --- | --- |
@@ -263,7 +263,7 @@ Use one assembly with different models, skins or collision settings.
 4. In the parent, select the reference. Set `replace01` to
    `$Part models/props_c17/oildrum001.mdl` and `replace02` to `$Finish 0`.
 5. Set the values on each other reference. Use a skin that the model has.
-6. Click **Refresh instance contents**. Enable **Instance contents** in
+6. Click **Load contents**. Enable **Instance contents** in
    **Overlays** to see the result. Compile the parent.
 
 You can also bind `solid` (0, 2 or 6), `ignorenormals`, `disableshadows`,

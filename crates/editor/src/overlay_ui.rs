@@ -366,9 +366,7 @@ fn choose_overlay(window: &OverlayWindow, session: &Session, form: &RefCell<Form
         )
         .into(),
     );
-    window.set_message(
-        "Preview rebind checks the destination and preserves existing settings.".into(),
-    );
+    window.set_message("Preview move checks the new faces. The overlay keeps its settings.".into());
     refresh_material(window, session);
     refresh(window, session, form);
 }
@@ -432,7 +430,7 @@ fn preview_rebind(window: &OverlayWindow, session: &mut Session, form: &RefCell<
     match result {
         Ok(state) => {
             adopt(window, &state, form);
-            window.set_message("Review the destination outline, then Apply rebind. The existing overlay keeps its ID and settings.".into());
+            window.set_message("Check the outline, then click Move overlay. The overlay keeps its ID and settings.".into());
         }
         Err(error) => window.set_message(error.into()),
     }
@@ -535,7 +533,7 @@ fn refresh(window: &OverlayWindow, session: &Session, form: &RefCell<Form>) {
         }
     } else if matches && draft["operation"] == "rebind" {
         format!(
-            "Rebind {} · Apply rebind moves this existing overlay to the destination",
+            "Rebind {} · Move overlay moves this existing overlay to the destination",
             draft["entity"].as_str().unwrap_or("overlay")
         )
         .into()
@@ -567,7 +565,7 @@ fn refresh(window: &OverlayWindow, session: &Session, form: &RefCell<Form>) {
             .into()
         }
     } else {
-        "A shared draft is available · Review current draft to use it".into()
+        "A shared draft is available · Show draft to use it".into()
     });
     let display_source = if matches && draft["valid"] == true && form.reviewed.is_some() {
         &draft["source"]
@@ -643,7 +641,7 @@ fn refresh(window: &OverlayWindow, session: &Session, form: &RefCell<Form>) {
     };
     window.set_outline(outline(corners).unwrap_or_default().into());
     if form.snapshot != snapshot {
-        window.set_message("Map, selection or shared draft changed. Review current draft, or reopen Overlay to use the selected face or overlay.".into());
+        window.set_message("The map or selection changed. Click Show draft, or reopen Overlay to use the selected face or overlay.".into());
     } else if context_refreshed && window.get_ready() {
         window.set_message("".into());
     }
@@ -740,7 +738,7 @@ fn preview(window: &OverlayWindow, session: &mut Session, form: &RefCell<Form>) 
         let (source, additional_sources, snapshot) = {
             let form = form.borrow();
             if form.refit {
-                return Err("Existing-overlay updates preserve settings. Use Preview rebind, Apply or Cancel.".into());
+                return Err("An existing overlay keeps its settings here. Use Preview move, Apply or Cancel.".into());
             }
             (
                 form.source
@@ -845,7 +843,7 @@ fn preview_corners(window: &OverlayWindow, session: &mut Session, form: &RefCell
     let result = (|| {
         let current = form.borrow();
         if !current.corners {
-            return Err("Choose Edit selected corners first".into());
+            return Err("Choose Edit corners first".into());
         }
         let id = current
             .target
@@ -1060,7 +1058,7 @@ impl Controller {
                     match session.review_overlay(Actor::User, token) {
                         Ok(state) => {
                             adopt(&window, &state, &form);
-                            window.set_message(if state["draft"]["operation"] == "corners" { "Corner draft loaded. Apply corners updates the existing projection; Cancel discards this reviewed draft." } else if state["draft"]["operation"] == "rebind" { "Rebind draft loaded. Apply rebind updates the existing entity to the reviewed destination; Cancel discards this draft." } else if state["draft"]["operation"] == "refit" { "Refit draft loaded. Apply refit updates the existing entity; Cancel discards this reviewed draft." } else { "Current draft loaded. Apply overlay confirms it; Cancel discards this reviewed draft." }.into());
+                            window.set_message(if state["draft"]["operation"] == "corners" { "Corner draft loaded. Apply corners updates the overlay; Cancel discards the draft." } else if state["draft"]["operation"] == "rebind" { "Draft loaded. Move overlay puts the overlay on the outlined faces; Cancel discards the draft." } else if state["draft"]["operation"] == "refit" { "Refit draft loaded. Apply refit updates the existing entity; Cancel discards this reviewed draft." } else { "Current draft loaded. Apply overlay confirms it; Cancel discards this reviewed draft." }.into());
                         }
                         Err(error) => window.set_message(error.into()),
                     }
@@ -1084,7 +1082,7 @@ impl Controller {
                     let Some(token) = token else {
                         window.set_ready(false);
                         window.set_message(
-                            "Preview or Review current draft before applying.".into(),
+                            "Preview or Show draft before applying.".into(),
                         );
                         return;
                     };
@@ -1173,9 +1171,8 @@ impl Controller {
     pub fn discard_handles(&self, session: &mut Session) -> Result<(), String> {
         let state = session.cancel_overlay_corner_handles(Actor::User, self.handle_token()?)?;
         adopt(&self.window, &state, &self.form);
-        self.window.set_message(
-            "Viewport handles cancelled. The exact pre-handle corner draft is restored.".into(),
-        );
+        self.window
+            .set_message("Dragging cancelled. The corners are back where they were.".into());
         refresh(&self.window, session, &self.form);
         Ok(())
     }
@@ -1205,7 +1202,7 @@ impl Controller {
         self.window
             .set_water_transition(state["selected_overlay"]["water_transition"] == true);
         self.window.set_material(material.into());
-        self.window.set_message(if state["selected_overlay"]["reference_required"] == true { "Edit selected corners uses the stored projection axes. For Refit selected overlay, choose a reference face whose current edges set the new axes." } else if !state["selected_overlay"].is_null() { "Edit selected corners adjusts the current projection; Refit selected overlay fits its full bound face." } else { if idle_hint(&state, session).is_some() { "" } else { "Choose a material, then Fit / Preview. Review current draft loads a shared overlay preview." } }.into());
+        self.window.set_message(if state["selected_overlay"]["reference_required"] == true { "Edit corners uses the stored projection axes. For Refit to its faces, choose a reference face whose current edges set the new axes." } else if !state["selected_overlay"].is_null() { "Edit corners adjusts the current projection; Refit to its faces fits its full bound face." } else { if idle_hint(&state, session).is_some() { "" } else { "Choose a material, then Fit / Preview. Show draft loads a shared overlay preview." } }.into());
         refresh_material(&self.window, session);
         refresh(&self.window, session, &self.form);
         self.window.show()

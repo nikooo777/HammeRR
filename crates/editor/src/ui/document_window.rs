@@ -353,17 +353,13 @@ impl Ui {
             saved_views,
             history,
             measurements,
-            grid_defaults,
-            pivot_defaults,
-            preview_defaults,
             content_profiles,
             content_refresh,
             portable_map,
-            workspace_defaults,
-            selection_defaults,
-            navigation_defaults,
-            shortcuts,
         );
+        if let Some(preferences) = &self.preferences {
+            hide_window("Preferences", preferences.window.window(), errors);
+        }
         if let Some(comparison) = &self.external_comparison {
             comparison.retire(errors);
         }

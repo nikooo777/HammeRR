@@ -430,7 +430,7 @@ impl Controller {
     }
 
     fn load_child_page(&self, session: &Session, direction: i32) -> Result<(), String> {
-        let token = self.token.get().ok_or("Refresh instance contents")?;
+        let token = self.token.get().ok_or("Load contents")?;
         let file = self
             .window
             .get_child_files()
@@ -466,7 +466,7 @@ impl Controller {
         let child = self.child.borrow();
         session.begin_instance_source_preview(
             Actor::User,
-            self.token.get().ok_or("Refresh instance contents")?,
+            self.token.get().ok_or("Load contents")?,
             child.file.clone(),
             child.selected.iter().copied().collect(),
             ChildPage::change(&self.window)?,

@@ -99,7 +99,7 @@ Eligible **Shadows → Yes** child models also supply reflected light from their
 ## Shade another brush in the same child model
 
 1. Open the child VMF and select the textured shadow brush and its receiving brushes.
-2. Click **Tie to entity…**, choose `func_brush`, then click **Tie selected brushes to entity**.
+2. Click **Tie to entity…**, choose `func_brush`, then click **Tie brushes**.
 3. Use an eligible unnamed, unparented model with a finite origin or supported origin brush, and save the child.
 4. In the parent map, open **Build settings…**, choose **Direct LDR** or **Direct LDR + HDR**, and enable **Brush texture shadows**.
 5. Compile and inspect **Diagnostics** in **Build details…**.

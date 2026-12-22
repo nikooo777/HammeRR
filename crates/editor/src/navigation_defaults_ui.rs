@@ -1,15 +1,15 @@
 use std::{cell::RefCell, rc::Rc};
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, VecModel};
 
 use crate::{
-    AppWindow, NavigationDefaultsWindow,
+    AppWindow, DefaultRow, NavigationPrefs, PreferencesWindow,
     runtime::DocumentAccess,
     session::{Actor, Session},
 };
 
 pub struct Controller {
-    pub window: NavigationDefaultsWindow,
+    window: PreferencesWindow,
     snapshot: Rc<RefCell<String>>,
 }
 
@@ -65,18 +65,21 @@ pub fn wheel_speed(
     Ok(true)
 }
 
-fn refresh(window: &NavigationDefaultsWindow, session: &Session, snapshot: &RefCell<String>) {
+fn refresh(window: &PreferencesWindow, session: &Session, snapshot: &RefCell<String>) {
     let state = session.navigation_preferences_state();
     *snapshot.borrow_mut() = state["snapshot"].as_str().unwrap().into();
-    window.set_current(format!("{} units/s", session.fly_speed()).into());
-    window.set_saved(
-        state["defaults"]["fly_speed"]
-            .as_f64()
-            .map(|speed| format!("{speed} units/s"))
-            .unwrap_or_else(|| "Unavailable".into())
-            .into(),
+    window.global::<NavigationPrefs>().set_rows(
+        Rc::new(VecModel::from(vec![DefaultRow {
+            label: "Fly speed".into(),
+            current: format!("{} units/s", session.fly_speed()).into(),
+            defaults: state["defaults"]["fly_speed"].as_f64().map_or_else(
+                || "Unavailable".into(),
+                |speed| format!("{speed} units/s").into(),
+            ),
+        }]))
+        .into(),
     );
-    window.set_defaults(
+    window.global::<NavigationPrefs>().set_defaults(
         if state["ready"] != true {
             "Saved defaults could not load."
         } else if state["stored"] == true {
@@ -86,27 +89,35 @@ fn refresh(window: &NavigationDefaultsWindow, session: &Session, snapshot: &RefC
         }
         .into(),
     );
-    window.set_storage(
+    window.global::<NavigationPrefs>().set_storage(
         format!(
-            "Storage: {}",
+            "Saved in {}",
             state["path"].as_str().unwrap_or("unavailable")
         )
         .into(),
     );
-    window.set_status(state["error"].as_str().or(state["storage_error"].as_str()).unwrap_or("Startup uses these defaults. Apply saved defaults changes only fly speed; active map previews and picks remain available.").into());
-    window.set_ready(state["ready"] == true);
+    window.global::<NavigationPrefs>().set_status(
+        state["error"]
+            .as_str()
+            .or(state["storage_error"].as_str())
+            .unwrap_or_default()
+            .into(),
+    );
+    window
+        .global::<NavigationPrefs>()
+        .set_ready(state["ready"] == true);
 }
 
 fn act(
-    window: &NavigationDefaultsWindow,
+    window: &PreferencesWindow,
     session: &mut Session,
     snapshot: &RefCell<String>,
     action: &str,
 ) {
     let result = session.change_navigation_preferences(Actor::User, action, &snapshot.borrow());
     match result {
-        Ok(state) if state["write_committed"] == true && state["ready"] != true => window.set_message("Navigation defaults were written but could not reload. Review the storage error before continuing.".into()),
-        Ok(_) => window.set_message(
+        Ok(state) if state["write_committed"] == true && state["ready"] != true => window.global::<NavigationPrefs>().set_message("Navigation defaults were written but could not reload. Review the storage error before continuing.".into()),
+        Ok(_) => window.global::<NavigationPrefs>().set_message(
             match action {
                 "save" => "Current navigation settings saved for future startups.",
                 "apply" => "Saved navigation settings applied to this session.",
@@ -115,14 +126,14 @@ fn act(
             }
             .into(),
         ),
-        Err(error) => window.set_message(error.into()),
+        Err(error) => window.global::<NavigationPrefs>().set_message(error.into()),
     }
     refresh(window, session, snapshot);
 }
 
 impl Controller {
-    pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
-        let window = NavigationDefaultsWindow::new()?;
+    pub fn new(window: &PreferencesWindow, access: &DocumentAccess) -> Self {
+        let window = window.clone_strong();
         let snapshot = Rc::new(RefCell::new(String::new()));
         let callback = |action: &'static str| {
             let (window, target, snapshot) =
@@ -138,30 +149,31 @@ impl Controller {
                     })
                 });
                 if let Err(error) = result {
-                    window.set_message(error.into());
+                    window.global::<NavigationPrefs>().set_message(error.into());
                 }
             }
         };
-        window.on_save(callback("save"));
-        window.on_apply(callback("apply"));
-        window.on_reload(callback("reload"));
-        window.on_reset(callback("reset"));
-        window.on_close_dialog({
-            let window = window.as_weak();
-            move || {
-                let _ = window.unwrap().hide();
-            }
-        });
-        Ok(Self { window, snapshot })
+        window.global::<NavigationPrefs>().on_save(callback("save"));
+        window
+            .global::<NavigationPrefs>()
+            .on_apply(callback("apply"));
+        window
+            .global::<NavigationPrefs>()
+            .on_reload(callback("reload"));
+        window
+            .global::<NavigationPrefs>()
+            .on_reset(callback("reset"));
+        Self { window, snapshot }
     }
 
     pub fn refresh(&self, session: &Session) {
         refresh(&self.window, session, &self.snapshot);
     }
 
-    pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
-        self.window.set_message("".into());
+    pub fn open(&self, session: &Session) {
+        self.window
+            .global::<NavigationPrefs>()
+            .set_message("".into());
         self.refresh(session);
-        self.window.show()
     }
 }

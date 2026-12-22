@@ -9,14 +9,14 @@ Apply a profile to one open document. The map and Undo history stay intact.
 
 1. Choose **File → Content profiles…**.
 2. Click **Use current content**, or enter the content paths.
-3. Enter a **Profile name** and the full **gameinfo.txt** path.
+3. Enter a **Profile name** and choose **gameinfo.txt** with **Browse…**.
 4. Set optional paths as needed:
 
    | Field | Purpose |
    | --- | --- |
    | **FGD (optional)** | Entity definitions. Empty uses discovery for the selected content. |
-   | **CS:S root** | Installed game folder for engine physics and native reflections. Set this for a detached mod folder; content still comes from **gameinfo.txt**. |
-   | **Steam root** | Steam client folder. Empty uses normal discovery. |
+   | **CS:S folder** | Installed game folder for engine physics and native reflections. Set this for a detached mod folder; content still comes from **gameinfo.txt**. |
+   | **Steam folder** | Steam client folder. Empty uses normal discovery. |
 
 5. To change the captured build settings, open **Build settings…**, then click **Use current Build settings**.
 6. Click **Save new**. To update a saved profile, select it and click **Replace selected**.

@@ -7,7 +7,9 @@ use crate::session::{
     Actor, ConnectionBatchAction, ConnectionFields, ConnectionPatch, ConnectionRecord,
     ConnectionRowTarget, Session,
 };
-use crate::{BatchConnectionRow, ConnectionBatchWindow, ConnectionRow, ConnectionWindow};
+use crate::{
+    BatchConnectionRow, ConnectionBatchWindow, ConnectionRow, ConnectionWindow, Suggestion,
+};
 
 fn source(window: &ConnectionWindow) -> Result<u32, String> {
     match parse_id(window.get_source_id().as_str())? {
@@ -38,7 +40,11 @@ fn draft_guard(window: &ConnectionWindow, session: &Session) -> Result<(), Strin
     )
 }
 
-fn rows(records: Vec<ConnectionRecord>, incoming: bool) -> ModelRc<ConnectionRow> {
+fn rows(
+    records: Vec<ConnectionRecord>,
+    senders: Option<&Session>,
+    edited: Option<(u32, usize)>,
+) -> ModelRc<ConnectionRow> {
     ModelRc::new(VecModel::from(
         records
             .into_iter()
@@ -46,22 +52,13 @@ fn rows(records: Vec<ConnectionRecord>, incoming: bool) -> ModelRc<ConnectionRow
                 let (label, detail) = record
                     .spec
                     .map(|spec| {
-                        let count = match spec.times {
-                            -1 => "unlimited".into(),
-                            1 => "once".into(),
-                            times => format!("{times} times"),
-                        };
+                        let mut detail = timing(spec.delay, spec.times);
+                        if !spec.parameter.is_empty() {
+                            detail.push_str(&format!(" · with {}", spec.parameter));
+                        }
                         (
                             format!("{} → {} · {}", spec.output, spec.target, spec.input),
-                            format!(
-                                "After {} s · {count}{}",
-                                spec.delay,
-                                if spec.parameter.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!(" · parameter: {}", spec.parameter)
-                                }
-                            ),
+                            detail,
                         )
                     })
                     .unwrap_or_else(|| {
@@ -73,24 +70,59 @@ fn rows(records: Vec<ConnectionRecord>, incoming: bool) -> ModelRc<ConnectionRow
                 ConnectionRow {
                     source: id_string(ObjectId::Entity(record.source)).into(),
                     index: record.index as i32,
-                    label: if incoming {
-                        format!("entity:{} · {label}", record.source).into()
-                    } else {
-                        label.into()
-                    },
+                    label: match senders {
+                        Some(session) => {
+                            format!("{} · {label}", session.rename_entity_label(record.source))
+                        }
+                        None => label,
+                    }
+                    .into(),
                     detail: detail.into(),
                     warning: record.warnings.join("\n").into(),
+                    selected: edited == Some((record.source, record.index)),
                 }
             })
             .collect::<Vec<_>>(),
     ))
 }
 
-fn strings(values: impl IntoIterator<Item = String>) -> ModelRc<SharedString> {
+pub fn timing(delay: f32, times: i32) -> String {
+    let count = match times {
+        -1 => "Every time".to_owned(),
+        1 => "Only once".to_owned(),
+        times => format!("{times} times"),
+    };
+    if delay == 0.0 {
+        count
+    } else {
+        format!("{count} · after {delay} s")
+    }
+}
+
+fn suggestions(values: Vec<(String, String)>, typed: &str) -> ModelRc<Suggestion> {
+    let typed = typed.trim().to_lowercase();
+    let show_all = typed.is_empty() || values.iter().any(|(name, _)| name.to_lowercase() == typed);
+    let mut matches = values
+        .into_iter()
+        .filter(|(name, detail)| {
+            show_all
+                || name.to_lowercase().contains(&typed)
+                || detail.to_lowercase().contains(&typed)
+        })
+        .collect::<Vec<_>>();
+    if !show_all {
+        matches.sort_by_key(|(name, _)| {
+            let name = name.to_lowercase();
+            (!name.starts_with(&typed), !name.contains(&typed))
+        });
+    }
     ModelRc::new(VecModel::from(
-        std::iter::once("Suggestions".to_owned())
-            .chain(values)
-            .map(SharedString::from)
+        matches
+            .into_iter()
+            .map(|(name, detail)| Suggestion {
+                name: name.into(),
+                detail: detail.into(),
+            })
             .collect::<Vec<_>>(),
     ))
 }
@@ -138,18 +170,23 @@ pub fn refresh(window: &ConnectionWindow, session: &Session) {
         )
         .into(),
     );
+    let edited = session
+        .connection_draft()
+        .and_then(|draft| Some((draft.source, draft.index?)));
     window.set_outgoing(rows(
         session.connection_records(source).unwrap_or_default(),
-        false,
+        None,
+        edited,
     ));
     window.set_incoming(rows(
         session.incoming_connections(source).unwrap_or_default(),
-        true,
+        Some(session),
+        edited,
     ));
     let Some(draft) = session.connection_draft() else {
         window.set_editing(false);
         window.set_can_apply(false);
-        window.set_message("Each applied connection is one undo step.".into());
+        window.set_message("".into());
         window.set_warnings("".into());
         return;
     };
@@ -185,8 +222,20 @@ pub fn refresh(window: &ConnectionWindow, session: &Session) {
             .unwrap_or_default()
             .into(),
     );
-    window.set_outputs(strings(outputs.into_iter().map(|io| io.name)));
-    window.set_inputs(strings(inputs.into_iter().map(|io| io.name)));
+    window.set_outputs(suggestions(
+        outputs
+            .into_iter()
+            .map(|io| (io.name, io.description))
+            .collect(),
+        &fields.output,
+    ));
+    window.set_inputs(suggestions(
+        inputs
+            .into_iter()
+            .map(|io| (io.name, io.description))
+            .collect(),
+        &fields.input,
+    ));
     let targets = session.connection_targets("");
     window.set_target_help(
         targets
@@ -196,16 +245,11 @@ pub fn refresh(window: &ConnectionWindow, session: &Session) {
             .unwrap_or_default()
             .into(),
     );
-    window.set_targets(strings(
-        session
-            .connection_targets(window.get_target_filter().as_str())
-            .into_iter()
-            .map(|(name, _)| name),
-    ));
+    window.set_targets(suggestions(targets, &fields.target));
     let (error, warnings) = session.connection_draft_feedback();
     window.set_can_apply(error.is_none());
-    window.set_message(error.unwrap_or_else(|| "Ready to apply".into()).into());
-    window.set_warnings(warnings.join("\n\n").into());
+    window.set_message(error.unwrap_or_default().into());
+    window.set_warnings(warnings.join("\n").into());
 }
 
 fn batch_source_ids(window: &ConnectionBatchWindow) -> Result<Vec<u32>, String> {
@@ -226,7 +270,7 @@ fn clear_batch_capture(window: &ConnectionBatchWindow) {
     window.set_current_capture(false);
     window.set_can_apply(false);
     window.set_sources_label(
-        "Select whole source entities, then choose Use selected sources.".into(),
+        "Select whole source entities, then choose Use selected entities.".into(),
     );
 }
 
@@ -247,7 +291,36 @@ fn report_source_ids(report: &serde_json::Value) -> Result<Vec<u32>, String> {
         .collect()
 }
 
-fn capture_report(window: &ConnectionBatchWindow, report: &serde_json::Value) {
+fn batch_row_label(session: &Session, row: &serde_json::Value) -> String {
+    let source = row["source"].as_str().unwrap_or_default();
+    let sender = match crate::identity::parse_id(source) {
+        Ok(ObjectId::Entity(id)) => session.rename_entity_label(id),
+        _ => source.to_owned(),
+    };
+    format!(
+        "{sender} · {} → {} · {}",
+        row["fields"]["output"].as_str().unwrap_or_default(),
+        row["fields"]["target"].as_str().unwrap_or_default(),
+        row["fields"]["input"].as_str().unwrap_or_default()
+    )
+}
+
+fn batch_row_detail(row: &serde_json::Value) -> String {
+    let field = |name: &str| row["fields"][name].as_str().unwrap_or_default();
+    let (Ok(delay), Ok(times)) = (field("delay").parse(), field("times").parse()) else {
+        return row["raw"]
+            .as_str()
+            .unwrap_or_default()
+            .replace('\u{1b}', " | ");
+    };
+    let mut detail = timing(delay, times);
+    if !field("parameter").is_empty() {
+        detail.push_str(&format!(" · with {}", field("parameter")));
+    }
+    detail
+}
+
+fn capture_report(window: &ConnectionBatchWindow, session: &Session, report: &serde_json::Value) {
     let sources = report["sources"]
         .as_array()
         .into_iter()
@@ -257,11 +330,14 @@ fn capture_report(window: &ConnectionBatchWindow, report: &serde_json::Value) {
         .collect::<Vec<_>>();
     window.set_sources_label(
         format!(
-            "Selected {} source entities: {}",
-            sources.len(),
+            "{} · {}",
+            crate::count::count(sources.len(), "entity", "entities"),
             sources
                 .iter()
-                .map(SharedString::as_str)
+                .map(|source| match crate::identity::parse_id(source) {
+                    Ok(ObjectId::Entity(id)) => session.rename_entity_label(id),
+                    _ => source.to_string(),
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         )
@@ -287,22 +363,8 @@ fn capture_report(window: &ConnectionBatchWindow, report: &serde_json::Value) {
                     source: source.into(),
                     identity: identity.into(),
                     selected: selected.contains(identity),
-                    label: format!(
-                        "{source} · row {} · {} → {} · {}",
-                        row["index"],
-                        row["fields"]["output"].as_str().unwrap_or_default(),
-                        row["fields"]["target"].as_str().unwrap_or_default(),
-                        row["fields"]["input"].as_str().unwrap_or_default()
-                    )
-                    .into(),
-                    detail: format!(
-                        "Raw: {}",
-                        row["raw"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .replace('\u{1b}', " | ")
-                    )
-                    .into(),
+                    label: batch_row_label(session, row).into(),
+                    detail: batch_row_detail(row).into(),
                 }
             })
             .collect::<Vec<_>>(),
@@ -316,9 +378,11 @@ pub fn load_batch_selection(window: &ConnectionBatchWindow, session: &Session) {
     }
     match session.connection_batch_state(None) {
         Ok(report) => {
-            capture_report(window, &report);
+            capture_report(window, session, &report);
             refresh_batch(window, session);
-            window.set_message("Source entities selected. Add one connection per source, or highlight exact rows to edit or remove.".into());
+            window.set_message(
+                "Add one connection to every entity, or mark rows to edit or remove them.".into(),
+            );
         }
         Err(error) => {
             clear_batch_capture(window);
@@ -336,9 +400,7 @@ pub fn refresh_batch(window: &ConnectionBatchWindow, session: &Session) {
     if report.is_null() {
         if !window.get_current_capture() && !window.get_snapshot().is_empty() {
             clear_batch_capture(window);
-            window.set_message(
-                "Map or definitions changed; select the source entities again.".into(),
-            );
+            window.set_message("The map changed. Click Use selected entities to continue.".into());
         }
         window.set_draft_token("".into());
         window.set_warnings("".into());
@@ -353,14 +415,12 @@ pub fn refresh_batch(window: &ConnectionBatchWindow, session: &Session) {
     } else {
         Err(report["error"]
             .as_str()
-            .unwrap_or(
-                "The connection batch is stale; cancel it and select the source entities again",
-            )
+            .unwrap_or("The map changed. Discard this and select the entities again")
             .to_owned())
     };
     let row_error = match rows {
         Ok(state) => {
-            capture_report(window, &state);
+            capture_report(window, session, &state);
             None
         }
         Err(error) => {
@@ -374,10 +434,17 @@ pub fn refresh_batch(window: &ConnectionBatchWindow, session: &Session) {
     window.set_remove_plan(report["action"] == "remove");
     window.set_summary(
         format!(
-            "{} · {} exact affected rows across {} selected source entities",
-            report["action"].as_str().unwrap_or("Connections"),
-            report["affected_rows"],
-            report["sources"].as_array().map_or(0, Vec::len)
+            "{} on {}",
+            crate::count::count(
+                report["affected_rows"].as_u64().unwrap_or_default() as usize,
+                "connection",
+                "connections"
+            ),
+            crate::count::count(
+                report["sources"].as_array().map_or(0, Vec::len),
+                "entity",
+                "entities"
+            )
         )
         .into(),
     );
@@ -425,9 +492,7 @@ pub fn refresh_batch(window: &ConnectionBatchWindow, session: &Session) {
         row_error
             .as_deref()
             .or_else(|| report["error"].as_str())
-            .unwrap_or(
-                "Review every affected row and the per-source warnings, then Apply or Cancel plan.",
-            )
+            .unwrap_or("Check the affected rows and warnings, then Apply or Discard.")
             .into(),
     );
     if row_error.is_some() {
@@ -576,7 +641,7 @@ pub fn bind_batch_with_access(window: &ConnectionBatchWindow, access: &DocumentA
                 let report = session.commit_connection_batch(Actor::User, token)?;
                 let rows = report_source_ids(&report).and_then(|sources|session.connection_batch_state(Some(&sources)));
                 let row_error = match rows {
-                    Ok(state) => { capture_report(window,&state); None },
+                    Ok(state) => { capture_report(window, session, &state); None },
                     Err(error) => { clear_batch_capture(window); Some(error) },
                 };
                 window.set_message(
@@ -727,12 +792,6 @@ pub fn bind_with_access(window: &ConnectionWindow, access: &DocumentAccess) {
                 });
                 result(window, session, edit);
             });
-        }
-    });
-    window.on_filter_changed({
-        let (window, access) = (window.as_weak(), access.clone());
-        move || {
-            with_connection(&window, &access, |window, session| refresh(window, session));
         }
     });
     window.on_apply({

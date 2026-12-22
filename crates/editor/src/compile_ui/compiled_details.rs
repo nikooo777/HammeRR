@@ -435,7 +435,7 @@ fn present(
     show_appearance(window, &report["appearance"])?;
     show_style(window, state);
     let lighting_state = if report["lighting"]["baked_ldr_available"].is_null() {
-        "Prepare details to inspect lighting".to_owned()
+        "Prepare to inspect lighting".to_owned()
     } else {
         match state.lighting.mode {
             Lighting::EditorShading => "Editor shading".to_owned(),
@@ -453,7 +453,7 @@ fn present(
                         if state.lighting.modulation_profile == ModulationProfile::NativeDetail {
                             "Native detail"
                         } else if style_time_seconds.is_some() {
-                            "Map-start styles"
+                            "Patterns of the map"
                         } else {
                             "Manual gains"
                         }
@@ -659,7 +659,7 @@ fn perform(
                             ),
                         )
                     }
-                    _ => return Err("Choose Fixed or Per shape for the sway direction".into()),
+                    _ => return Err("Choose The same or Random for the sway direction".into()),
                 };
             session.set_compiled_detail_appearance(
                 Actor::User,
@@ -818,7 +818,7 @@ impl Form {
             show_style(&self.window, &state);
         }
         self.window
-            .set_lighting_state("Refresh inspection to check channels and styles".into());
+            .set_lighting_state("Refresh to check channels and styles".into());
         self.state.borrow_mut().token = observation["token"]
             .as_str()
             .and_then(|token| token.parse::<u64>().ok())
@@ -835,7 +835,8 @@ impl Form {
             )
             .into(),
         );
-        self.window.set_build_state("State changed. Refresh inspection to check source/output freshness and show native records.".into());
+        self.window
+            .set_build_state("The map or build changed. Refresh to list the details again.".into());
         self.window.set_message(
             observation["error"]
                 .as_str()

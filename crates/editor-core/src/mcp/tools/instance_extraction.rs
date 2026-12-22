@@ -52,7 +52,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Extract visible world brushes, whole func_detail entities and existing func_instance references into a new relative child VMF. Select complete group and visibility layer trees. Object notes move too. Prepare with file, optional pivot (world_origin by default) and optional background. Extraction verifies placement, native projections, name scopes, dependencies and compiler order. It refuses unsupported metadata, partitions, inbound bindings, direct terrain or runtime selections, and depth over four. The new wrapper uses None for name fixup. Use extract with the owned token to publish without overwrite. Review transfers ownership. Cancel releases staging. Undo restores the parent only. Refresh instance contents before using edit_instance_source."
+        description = "Extract visible world brushes, whole func_detail entities and existing func_instance references into a new relative child VMF. Select complete group and visibility layer trees. Object notes move too. Prepare with file, optional pivot (world_origin by default) and optional background. Extraction verifies placement, native projections, name scopes, dependencies and compiler order. It refuses unsupported metadata, partitions, inbound bindings, direct terrain or runtime selections, and depth over four. The new wrapper uses None for name fixup. Use extract with the owned token to publish without overwrite. Review transfers ownership. Cancel releases staging. Undo restores the parent only. Load contents before using edit_instance_source."
     )]
     pub(in crate::mcp) fn set_instance_extraction(
         &self,

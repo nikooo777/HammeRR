@@ -31,7 +31,7 @@ working region. They do not count display-category switches or tool-material hid
 ## Save defaults
 
 1. Set the switches under **Overlays**.
-2. Open **Edit → Preferences → Preview defaults…**.
+2. Open **Edit → Preferences… → Preview**.
 3. Choose **Save current as defaults**. Use **Apply saved defaults** to restore them.
 
 ## MCP

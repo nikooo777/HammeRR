@@ -8,29 +8,28 @@ Save and reuse brush/entity assemblies as VMF files.
 
 1. Select whole objects.
 2. Open **Prefabs…**.
-3. Click **Save selection…**.
-4. Enter **Prefab name**.
+3. Click **Save selection as prefab…**.
+4. Enter a **Name**.
 5. Click **Save prefab**.
 
 ## Browse previews
 
-1. Type in **Search names, categories and tags**.
-2. Choose **Flat** or **Textured**.
-3. Click **Render page**.
-4. Select a card.
+1. Open **Prefabs…**. The pictures on the page are drawn for you.
+2. Type in **Search names, categories and tags** to narrow the list.
+3. Select a card to see a larger picture and its size.
 
 Use **Previous** and **Next** for other pages.
-**Refresh thumbnail** rereads the current preview.
-Unavailable materials remain reported.
+Choose **Textured** and click **Render pictures** to see materials.
+A material that cannot be shown gives an error instead of a picture.
 
 Use **All categories**, **Uncategorized** or **Exact category** to filter the library.
-Enter required tags under **Required tags · one per line**. Each tag must match.
+Enter required tags under **Tags · one per line**. Each tag must match.
 Search also matches categories and tags.
 
 ## Organize an assembly
 
 1. Select a prefab.
-2. Click **Category and tags…**.
+2. Click **Category, tags…**.
 3. Enter **Category** and **Tags · one per line**. Leave Category blank for Uncategorized.
 4. Click **Save category and tags**.
 
@@ -41,7 +40,7 @@ Categories and tags stay with the library VMF. Rename keeps them.
 
 1. Select the new assembly objects in the map.
 2. Open **Prefabs…** and choose the saved entry.
-3. Click **Replace selected…**.
+3. Click **Update from selection…**.
 4. Review the entry name, then click **Replace prefab**.
 
 Replacement keeps the name, category and tags. Placed copies stay unchanged.
@@ -51,12 +50,12 @@ If the source file changes, refresh the library and review it again before editi
 ## Place an assembly
 
 1. Select the prefab.
-2. Set **Placement position · world units**.
-3. Set **Rotation · world XYZ degrees**.
-4. Set **Scale · positive XYZ factors**.
-5. Choose **Source origin** when the VMF origin must align with the destination.
+2. Set **Position** in world units.
+3. Set **Rotation** in degrees.
+4. Set **Scale**.
+5. Set **Pivot** to **Original origin** when the VMF origin must align with the destination.
 6. Review external links.
-7. Click **Preview placement…**.
+7. Click **Place in map…**.
 8. Inspect the shared paste preview.
 9. Click **Apply paste**.
 

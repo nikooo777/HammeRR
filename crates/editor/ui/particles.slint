@@ -1,85 +1,103 @@
 import { Theme } from "theme.slint";
-import { SelectableRow } from "kit.slint";
-import {Button, ComboBox, LineEdit, ListView, ScrollView} from "widgets.slint";
+import { AssetGroup, AssetGroupList, AssetRow, EmptyListMessage, MutedText, SectionHeader } from "kit.slint";
+import { Button, LineEdit, ListView, ScrollView } from "widgets.slint";
 
-export struct ParticleChoiceRow {name:string,detail:string}
+export struct ParticleChoiceRow { name: string, detail: string }
 
 export component ParticleBrowserWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
-    title:"Choose particle effect - HammeRR";
-    preferred-width:1000px;preferred-height:720px;
+    title: "Choose particle effect - HammeRR";
+    preferred-width: 1080px;
+    preferred-height: 700px;
+    min-width: 820px;
+    min-height: 520px;
     in-out property <string> query;
-    in property <[string]> groups;
-    in-out property <int> group-index;
+    in property <[AssetGroup]> groups;
+    in-out property <string> group: "all";
     in property <[ParticleChoiceRow]> rows;
-    in property <string> page-info;
-    in property <bool> can-previous;
-    in property <bool> can-next;
+    in property <int> total;
+    in property <string> catalog-label;
     in property <string> value;
     in property <string> target;
     in property <[string]> source-values;
     in property <string> details;
     in property <bool> can-apply;
     in property <string> message;
-    callback search();callback group-changed();callback page(int);callback choose(string);
-    callback reload();callback apply();callback cancel();
-    forward-focus:dialog-focus;
-    dialog-focus:=FocusScope {
-        key-pressed(event)=>{if event.text==Key.Escape{root.cancel();accept}else{reject}}
+    in property <string> hint;
+    callback search();
+    callback load-more();
+    callback choose(string);
+    callback reload();
+    callback apply();
+    callback cancel();
+    function restart() {
+        list.content-y = 0px;
+        root.search();
+    }
+    forward-focus: dialog-focus;
+    dialog-focus := FocusScope {
+        key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
-            padding: Theme.space-xl;spacing:12px;
-            Text {text:"Choose a particle effect";font-size: Theme.font-display;font-weight:600;}
-            Text {text:root.target;wrap:word-wrap;color:Theme.text-muted;}
+            padding: Theme.space-xl;
+            spacing: Theme.space-lg;
+            LineEdit { text <=> root.query; placeholder-text: "Search effects, particle files or materials"; edited => { root.restart(); } }
             HorizontalLayout {
-                spacing:10px;
-                LineEdit {text<=>root.query;placeholder-text:"Search system names, particle files or materials";horizontal-stretch:1;edited=>{root.search();}}
-                ComboBox {width:330px;model:root.groups;current-index<=>root.group-index;selected=>{root.group-changed();}}
-            }
-            HorizontalLayout {
-                spacing:16px;vertical-stretch:1;
+                spacing: Theme.space-xl;
+                vertical-stretch: 1;
+                AssetGroupList {
+                    groups: root.groups;
+                    current: root.group;
+                    chosen(group) => { root.group = group; root.restart(); }
+                }
                 VerticalLayout {
-                    horizontal-stretch:1;spacing:10px;
-                    ListView {
-                        for row in root.rows:SelectableRow {
-                            height:64px;label:row.name;selected:row.name==root.value;
-                            clicked=>{root.choose(row.name);}
-                            VerticalLayout {
-                                padding:8px;spacing:4px;
-                                Text {text:row.name;color:Theme.text;overflow:elide;}
-                                Text {text:row.detail;color:Theme.text-faint;font-size: Theme.font-small;overflow:elide;}
+                    horizontal-stretch: 1;
+                    spacing: Theme.space;
+                    Text { text: root.catalog-label; color: Theme.text-muted; }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: Theme.base;
+                        border-radius: Theme.radius;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        clip: true;
+                        list := ListView {
+                            property <bool> near-end: root.rows.length > 0 && -self.content-y + self.visible-height > self.content-height - 240px;
+                            changed near-end => { if self.near-end && root.rows.length < root.total { root.load-more(); } }
+                            for row in root.rows: AssetRow {
+                                name: row.name;
+                                detail: row.detail;
+                                selected: row.name == root.value;
+                                clicked => { root.choose(row.name); }
+                                double-clicked => { if root.can-apply { root.apply(); } }
                             }
                         }
-                    }
-                    HorizontalLayout {
-                        spacing:8px;
-                        Button {text:"Previous";enabled:root.can-previous;clicked=>{root.page(-1);}}
-                        Text {text:root.page-info;horizontal-alignment:center;vertical-alignment:center;horizontal-stretch:1;color:Theme.text-muted;}
-                        Button {text:"Next";enabled:root.can-next;clicked=>{root.page(1);}}
+                        if root.rows.length == 0: EmptyListMessage { text: "No effects match. Clear the search or choose another group."; }
                     }
                 }
                 ScrollView {
-                    width:420px;
-                    content-width:self.width;
+                    width: 340px;
+                    content-width: self.width;
+                    horizontal-scrollbar-policy: always-off;
                     VerticalLayout {
-                        alignment:start;padding-right:Theme.space-lg;spacing:12px;
-                        Text {text:"Captured source values";font-size:Theme.font-heading;}
-                        for source in root.source-values:Text {text:source;wrap:word-wrap;color:Theme.text-muted;}
-                        Text {text:"Chosen definition";font-size:Theme.font-heading;}
-                        Text {text:root.value=="" ? "Select a particle system to inspect it" : root.value;wrap:word-wrap;font-size: Theme.font-heading;}
-                        Text {text:root.details;wrap:word-wrap;color:Theme.text-muted;}
+                        alignment: start;
+                        padding-right: Theme.space-lg;
+                        spacing: Theme.space-lg;
+                        Text { text: root.value == "" ? "Choose an effect" : root.value; color: Theme.text; wrap: char-wrap; font-size: Theme.font-heading; font-weight: 600; }
+                        if root.details != "": MutedText { text: root.details; }
+                        SectionHeader { text: "VALUES IN THE MAP NOW"; collapsible: false; inset: false; }
+                        for source in root.source-values: MutedText { text: source; }
                     }
                 }
             }
-            Text {text:"Use Overlays → Particles to preview supported effects in the viewport.";wrap:word-wrap;color:Theme.text-faint;}
-            Text {text:"Global active manifest · DMX binary 2 / PCF 1 · map manifests and includes are unsupported";font-size: Theme.font;wrap:word-wrap;color:Theme.text-faint;}
-            if root.message != "":Text {text:root.message;wrap:word-wrap;color:Theme.text-muted;}
+            if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.warning; }
+            MutedText { text: root.target + (root.hint == "" ? "" : " · " + root.hint); }
             HorizontalLayout {
-                spacing:8px;
-                Button {text:"Cancel";clicked=>{root.cancel();}}
-                Button {text:"Reload particles";clicked=>{root.reload();}}
-                Rectangle {horizontal-stretch:1;}
-                Button {text:"Apply";primary:true;enabled:root.can-apply;clicked=>{root.apply();}}
+                spacing: Theme.space;
+                Button { text: "Cancel"; clicked => { root.cancel(); } }
+                Button { text: "Reload particles"; clicked => { root.reload(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Use effect"; primary: true; enabled: root.can-apply; clicked => { root.apply(); } }
             }
         }
     }

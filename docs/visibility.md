@@ -7,25 +7,25 @@ Inspect leaves, portals and visibility sets from the last successful build.
 1. Open **Build → Build settings…** and choose **Visibility quality → Fast (conservative)**
    or **Detailed (portal clipping)**. Click **Close**, then **Compile**. Open
    **Build details… → Compiled visibility…**.
-2. Choose **Target → Summary**. Select a leaf row to inspect its native bounds,
+2. Choose **Summary**. Select an area to inspect its native bounds,
    cluster, visibility area, liquid region and incident portals.
-3. Choose **PVS** for potentially visible clusters or **PAS** for potentially audible clusters. Click
-   **Inspect target**. Select a destination row to inspect its member leaves.
-4. Use **Previous rows**, **Next rows**, **Previous destinations** and
-   **Next destinations** to change pages. For a known target, choose **Leaf**,
-   **Cluster** or **Portal**, enter its **Ordinal**, then click **Inspect target**.
-5. Select a leaf or portal. Click **Frame selection** or **Show selected guide**.
+3. Choose **Seen (PVS)** for clusters it might see or **Heard (PAS)** for clusters it
+   might hear. They appear under **Reaches these clusters**. Select one to inspect
+   its leaves.
+4. Use **Previous** and **Next** to change pages. For a known target, choose
+   **Leaf**, **Cluster** or **Portal**, enter its **Number**, then click **Show**.
+5. Select a leaf or portal. Click **Frame area** or **Show guide**.
    **Clear guide** removes the cyan bounds box or portal ring.
-6. Enter **World position X**, **Y** and **Z**, then click **Inspect position**.
-   **Inspect camera position** uses the Perspective camera eye. The result shows
+6. Under **At a point**, enter the **Position**, then click **Show at this point**.
+   **Show at the camera** uses the Perspective camera eye. The result shows
    the native leaf, cluster, visibility area, liquid region, solid/exterior state
    and effective coordinates.
-7. With a clustered leaf or cluster selected, click **Show PVS bounds** or
-   **Show PAS bounds**. The complete potential destination set appears as native
+7. With a clustered leaf or cluster selected, click **Show seen areas** or
+   **Show heard areas**. The complete potential destination set appears as native
    world-leaf bounds. The readout gives the source cluster, destination cluster
    count and leaf count. Inspection pages do not limit the guide. To use the
-   camera as source, click **Inspect camera position** first.
-8. Use **Clear guide** to remove either guide, and **Refresh inspection** after
+   camera as source, click **Show at the camera** first.
+8. Use **Clear guide** to remove either guide, and **Refresh** after
    another build or source change.
 
 Area and liquid-region IDs belong to the captured build. Liquid region −1 means
@@ -47,12 +47,12 @@ culling without changing these stored rows.
 
 ## Inspect a light source
 
-1. Open **Build details… → Compiled lights…**. Choose **Channel** and
+1. Open **Build details… → Compiled lights…**. Choose **LDR** or **HDR** and
    select a **point**, **spot** or **surface** row.
-2. Click **Inspect source visibility**. The visibility inspector shows the
+2. Click **Show visibility…**. The visibility inspector shows the
    selected light, channel and stored source cluster from the same BSP.
-3. Choose **PVS** or **PAS**, then click **Inspect target**. Use **Show PVS bounds**
-   or **Show PAS bounds** to show the complete destination set.
+3. Choose **Seen (PVS)** or **Heard (PAS)**. Use **Show seen areas**
+   or **Show heard areas** to show the complete destination set.
 
 This uses the stored cluster without a position lookup. A surface centroid can
 lie on a boundary where a position lookup selects another cluster. Historical

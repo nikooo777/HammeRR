@@ -5,19 +5,19 @@
 Find a sound, listen to a short preview, and assign it to an entity.
 
 1. Place `ambient_generic`, or select entities with a common writable sound field.
-2. Click **Browse…** beside **Sound Name**, or open **Entity → Choose sounds…**.
+2. Click **Browse…** beside **Sound Name**, or open **Entity → Assets → Choose sounds…**.
    If several fields are available, choose the **Sound field**.
-3. Search by filename, folder or sound-script name.
-4. Select a result. For scripts, choose an **Audition variant**.
-5. Set **Preview volume**, then click **Play**.
+3. Search by file, folder or script name, or choose a group on the left.
+4. Click a sound. For a script with several sounds, choose a **Variant**.
+5. Set **Volume**, then click **Play** or double-click the sound.
 6. Click **Stop** to stop playback.
-7. Click **Use sound** to assign it to every captured entity in one Undo step,
+7. Click **Use sound** to assign it to every selected entity in one Undo step,
    or **Cancel** to discard the choice.
 
-The browser lists captured source values. Mixed values do not choose an asset.
+The line above the buttons shows the current value. If the entities differ, it says so.
 Changing **Sound field** clears the pending choice.
 
-Nothing plays automatically. Preview volume does not change the entity's game volume.
+Nothing plays automatically. **Volume** does not change the entity's game volume.
 Use **Reload sounds** after changing files or scripts, then reopen the browser.
 
 ## Set a soundscape

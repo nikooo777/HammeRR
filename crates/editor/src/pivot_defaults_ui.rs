@@ -1,10 +1,10 @@
 use std::{cell::RefCell, rc::Rc};
 
 use serde_json::Value;
-use slint::ComponentHandle;
+use slint::{ComponentHandle, VecModel};
 
 use crate::{
-    AppWindow, PivotDefaultsWindow,
+    AppWindow, DefaultRow, PivotPrefs, PreferencesWindow,
     runtime::DocumentAccess,
     session::{Actor, Session, transform_pivot::AttachmentInfo},
 };
@@ -14,7 +14,7 @@ pub fn refresh_status(app: &AppWindow, session: &Session) {
 }
 
 pub struct Controller {
-    pub window: PivotDefaultsWindow,
+    window: PreferencesWindow,
     snapshot: Rc<RefCell<String>>,
 }
 
@@ -77,12 +77,12 @@ pub(crate) fn attachment_summary(attachment: &AttachmentInfo) -> String {
     }
 }
 
-fn refresh(window: &PivotDefaultsWindow, session: &Session, snapshot: &RefCell<String>) {
+fn refresh(window: &PreferencesWindow, session: &Session, snapshot: &RefCell<String>) {
     let state = session.pivot_preferences_state();
     *snapshot.borrow_mut() = state["snapshot"].as_str().unwrap().into();
     let attachment = session.transform_pivot_attachment_state();
-    window.set_current(if let Some(binding) = &attachment.attachment {
-        let mut current = format!("Current document: {}", attachment_summary(binding));
+    let current: slint::SharedString = if let Some(binding) = &attachment.attachment {
+        let mut current = attachment_summary(binding);
         if let Some(point) = attachment.effective_pivot {
             current.push_str(&format!(
                 "\nResolved · X {:.3} · Y {:.3} · Z {:.3}",
@@ -101,47 +101,71 @@ fn refresh(window: &PivotDefaultsWindow, session: &Session, snapshot: &RefCell<S
         }
         current.into()
     } else {
-        format!("Current document: {}", pivot(&state["current"])).into()
-    });
-    window.set_defaults(if state["ready"] != true {
-        "Saved defaults could not load.".into()
-    } else {
-        format!(
-            "{}: {}",
-            if state["stored"] == true {
-                "Saved defaults"
+        pivot(&state["current"]).into()
+    };
+    window.global::<PivotPrefs>().set_rows(
+        Rc::new(VecModel::from(vec![DefaultRow {
+            label: "Transform pivot".into(),
+            current,
+            defaults: if state["ready"] == true {
+                pivot(&state["defaults"]).into()
             } else {
-                "Factory defaults · no saved file"
+                "Unavailable".into()
             },
-            pivot(&state["defaults"])
-        )
-        .into()
-    });
-    window.set_storage(
+        }]))
+        .into(),
+    );
+    window.global::<PivotPrefs>().set_defaults(
+        if state["ready"] != true {
+            "Saved defaults could not load."
+        } else if state["stored"] == true {
+            "Saved startup defaults"
+        } else {
+            "Factory defaults · no saved file"
+        }
+        .into(),
+    );
+    window.global::<PivotPrefs>().set_storage(
         format!(
-            "Storage: {}",
+            "Saved in {}",
             state["path"].as_str().unwrap_or("unavailable")
         )
         .into(),
     );
-    window.set_status(state["error"].as_str().or(state["storage_error"].as_str()).unwrap_or("New document windows use these defaults. Apply changes only this document’s pivot.").into());
-    window.set_ready(state["ready"] == true);
-    window.set_can_save(state["ready"] == true && state["save_error"].is_null());
-    window.set_save_status(state["save_error"].as_str().unwrap_or("").into());
-    window.set_can_apply(state["ready"] == true && state["apply_error"].is_null());
-    window.set_apply_status(state["apply_error"].as_str().unwrap_or("").into());
+    window.global::<PivotPrefs>().set_status(
+        state["error"]
+            .as_str()
+            .or(state["storage_error"].as_str())
+            .unwrap_or_default()
+            .into(),
+    );
+    window
+        .global::<PivotPrefs>()
+        .set_ready(state["ready"] == true);
+    window
+        .global::<PivotPrefs>()
+        .set_can_save(state["ready"] == true && state["save_error"].is_null());
+    window
+        .global::<PivotPrefs>()
+        .set_save_status(state["save_error"].as_str().unwrap_or("").into());
+    window
+        .global::<PivotPrefs>()
+        .set_can_apply(state["ready"] == true && state["apply_error"].is_null());
+    window
+        .global::<PivotPrefs>()
+        .set_apply_status(state["apply_error"].as_str().unwrap_or("").into());
 }
 
 fn act(
-    window: &PivotDefaultsWindow,
+    window: &PreferencesWindow,
     session: &mut Session,
     snapshot: &RefCell<String>,
     action: &str,
 ) {
     let result = session.change_pivot_preferences(Actor::User, action, &snapshot.borrow());
     match result {
-        Ok(state) if state["write_committed"]==true && state["ready"]!=true=>window.set_message("Transform pivot defaults were written but could not reload. Review the storage error before continuing.".into()),
-        Ok(_) => window.set_message(
+        Ok(state) if state["write_committed"]==true && state["ready"]!=true=>window.global::<PivotPrefs>().set_message("Transform pivot defaults were written but could not reload. Review the storage error before continuing.".into()),
+        Ok(_) => window.global::<PivotPrefs>().set_message(
             match action {
                 "save" => "Current pivot saved for future document startups.",
                 "apply" => "Saved pivot applied to this document.",
@@ -150,14 +174,14 @@ fn act(
             }
             .into(),
         ),
-        Err(error) => window.set_message(error.into()),
+        Err(error) => window.global::<PivotPrefs>().set_message(error.into()),
     }
     refresh(window, session, snapshot);
 }
 
 impl Controller {
-    pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
-        let window = PivotDefaultsWindow::new()?;
+    pub fn new(window: &PreferencesWindow, access: &DocumentAccess) -> Self {
+        let window = window.clone_strong();
         let snapshot = Rc::new(RefCell::new(String::new()));
         let callback = |action: &'static str| {
             let (window, target, snapshot) =
@@ -173,30 +197,23 @@ impl Controller {
                     })
                 });
                 if let Err(error) = result {
-                    window.set_message(error.into());
+                    window.global::<PivotPrefs>().set_message(error.into());
                 }
             }
         };
-        window.on_save(callback("save"));
-        window.on_apply(callback("apply"));
-        window.on_reload(callback("reload"));
-        window.on_reset(callback("reset"));
-        window.on_close_dialog({
-            let window = window.as_weak();
-            move || {
-                let _ = window.unwrap().hide();
-            }
-        });
-        Ok(Self { window, snapshot })
+        window.global::<PivotPrefs>().on_save(callback("save"));
+        window.global::<PivotPrefs>().on_apply(callback("apply"));
+        window.global::<PivotPrefs>().on_reload(callback("reload"));
+        window.global::<PivotPrefs>().on_reset(callback("reset"));
+        Self { window, snapshot }
     }
 
     pub fn refresh(&self, session: &Session) {
         refresh(&self.window, session, &self.snapshot);
     }
 
-    pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
-        self.window.set_message("".into());
+    pub fn open(&self, session: &Session) {
+        self.window.global::<PivotPrefs>().set_message("".into());
         self.refresh(session);
-        self.window.show()
     }
 }

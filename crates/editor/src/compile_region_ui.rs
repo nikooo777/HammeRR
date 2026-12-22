@@ -223,7 +223,7 @@ fn update(window: &CompileRegionWindow, state: &Value, form: &RefCell<Form>) {
     if form.token.is_some() && draft["token"].as_u64() != form.token {
         form.token = None;
         form.reviewed = None;
-        window.set_message("The shared draft was closed or replaced. Preview your fields again, or Review current draft.".into());
+        window.set_message("The shared draft was closed or replaced. Preview your fields again, or Show the current draft.".into());
     } else if form.reviewed.is_some() && draft["valid"] != true {
         form.reviewed = None;
         window.set_message("The map changed. Preview the region again.".into());

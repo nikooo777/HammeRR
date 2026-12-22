@@ -4,10 +4,10 @@
 
 Place external PNG images as editor-only tracing planes.
 
-1. Open **View → Reference images…**.
-2. Enter **Name** and **PNG path**, then click **Add image**.
-3. Choose the entry in **Reference image**. Set **Position XYZ**,
-   **Rotation XYZ**, **Width / height** and **Opacity 0–1**. Separate vector values with spaces.
+1. Open **View → Previews → Reference images…**.
+2. Enter **Name**, choose the **PNG file** with **Browse…**, then click **Add image**.
+3. Choose the entry in **Reference image**. Set **Position**,
+   **Rotation**, **Size** and **Opacity (0–1)**. Separate the X, Y and Z values with spaces.
 4. Use **Top plane**, **Front plane** or **Side plane** for standard rotations.
    Set **Flip horizontally**, **Flip vertically** and the **Show in** projections.
 5. Click **Apply settings**, then save the map. **Undo** and **Redo** restore metadata.
@@ -22,7 +22,7 @@ and image up is +Y before rotation. Edge-on planes have no visible area.
 ## Update or remove an image
 
 1. After editing a source file, choose its entry and click **Reload image**.
-2. To relink it, enter the new **PNG path**, then click **Reload image**.
+2. To relink it, choose the new **PNG file**, then click **Reload image**.
 3. Use **Delete image** to remove the reference without deleting its source file.
 
 Missing or changed sources show **(unavailable)** until explicit reload.

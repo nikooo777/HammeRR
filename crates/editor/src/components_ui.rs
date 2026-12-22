@@ -88,7 +88,7 @@ fn ridge_cubemap_cost(report: &serde_json::Value) -> String {
 fn partition_picking_hint(report: &serde_json::Value) -> String {
     report["picking_error"]
         .as_str()
-        .map(|error| format!("{error}. Use the piece list or Frame highlighted pieces.\n"))
+        .map(|error| format!("{error}. Use the piece list or Frame pieces.\n"))
         .unwrap_or_default()
 }
 
@@ -434,7 +434,7 @@ pub fn refresh(window: &ComponentsWindow, session: &Session) {
                     .map(str::to_string)
                     .unwrap_or_else(|| {
                         if entry["kind"] == "free_edges" {
-                            return "Free face cuts · resume to inspect, edit or apply".into();
+                            return "Face cuts · continue to inspect, edit or apply".into();
                         }
                         let parameters = &entry["edge_parameters"];
                         if parameters == &serde_json::json!([0.5, 0.5]) {
@@ -675,7 +675,7 @@ pub fn refresh(window: &ComponentsWindow, session: &Session) {
         Ok(shapes) => shapes,
         Err(error) => {
             window.set_rows(Rc::new(VecModel::default()).into());
-            window.set_summary(format!("{error}. Choose a brush in Brush scope above.").into());
+            window.set_summary(format!("{error}. Choose a brush above.").into());
             window.set_ready(false);
             return;
         }
@@ -1067,9 +1067,9 @@ pub fn refresh(window: &ComponentsWindow, session: &Session) {
         } else if rise == 0.0 {
             format!("{} flat pieces staged. The source face is unchanged.\nKeep the pieces for later, raise their shared ridge, or Cancel.",count*2).into()
         } else if preview["partition"]["neighbor_texture_lock"] == true {
-            format!("Source brushes: {} · shared ridge raised {} units.\n{}{}Extended neighbor textures follow the convex brush pieces.\n{}The map is unchanged until Apply.",count,number(rise),ridge_brush_cost(&preview["partition"]),ridge_cubemap_cost(&preview["crease"]),partition_picking_hint(&preview["partition"])).into()
+            format!("Brushes: {} · ridge raised {} units.\n{}{}Extended neighbor textures follow the convex brush pieces.\n{}The map is unchanged until Apply.",count,number(rise),ridge_brush_cost(&preview["partition"]),ridge_cubemap_cost(&preview["crease"]),partition_picking_hint(&preview["partition"])).into()
         } else {
-            format!("{} pieces · shared ridge raised {} units.\n{}The map is unchanged until Apply.",count*2,number(rise),ridge_cubemap_cost(&preview["crease"])).into()
+            format!("{} pieces · ridge raised {} units.\n{}The map is unchanged until Apply.",count*2,number(rise),ridge_cubemap_cost(&preview["crease"])).into()
         }
     } else if crease {
         let count = preview["crease"]["changes"].as_array().unwrap().len();
@@ -1089,7 +1089,7 @@ pub fn refresh(window: &ComponentsWindow, session: &Session) {
         let changes = preview["weld"].as_array().unwrap();
         let merged: u64 = changes.iter().map(|change|change["merged_vertices"].as_u64().unwrap()).sum();
         let removed: usize = changes.iter().map(|change|change["removed_sides"].as_array().unwrap().len()).sum();
-        let target = if preview["weld_target"]["mode"] == "mean" { "Average selected corners in each brush".into() } else if changes.len() == 1 {
+        let target = if preview["weld_target"]["mode"] == "mean" { "Between the selected corners in each brush".into() } else if changes.len() == 1 {
             let values = &changes[0]["position"];
             format!("Target: {}",position(DVec3::new(values[0].as_f64().unwrap(),values[1].as_f64().unwrap(),values[2].as_f64().unwrap())))
         } else { "One shared world-space target".into() };

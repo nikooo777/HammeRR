@@ -402,7 +402,7 @@ impl Session {
         let id = self
             .sky3d_preview
             .camera
-            .ok_or("Choose an existing sky_camera before recording Sky fog")?;
+            .ok_or("Choose a sky camera before recording sky fog")?;
         if self
             .sky3d_preview
             .ready
@@ -437,7 +437,7 @@ impl Session {
     ) -> Result<Value, String> {
         self.ensure_not_closing()?;
         if enabled && camera.is_none() {
-            return Err("Choose an existing sky_camera; no camera is selected".into());
+            return Err("Choose a sky camera first".into());
         }
         if let Some(camera) = camera {
             sky_region::camera(self.document.vmf(), camera).map_err(|error| bounded(&error))?;
@@ -467,7 +467,7 @@ impl Session {
         let camera = self
             .sky3d_preview
             .camera
-            .ok_or("Choose an existing sky_camera; no camera is selected")?;
+            .ok_or("Choose a sky camera first")?;
         sky_region::camera(self.document.vmf(), camera).map_err(|error| bounded(&error))?;
         if let Some(error) = &self.game_error {
             let error = format!("Game content is unavailable: {}", bounded(error));
@@ -554,7 +554,7 @@ impl Session {
                     "failed"
                 };
                 self.sky3d_preview.issue = Some(if completed.control.cancelled() {
-                    "3D sky preview preparation cancelled".into()
+                    "Preparation cancelled".into()
                 } else {
                     bounded(&result.err().unwrap_or_default())
                 });
@@ -592,7 +592,7 @@ impl Session {
         }
         self.sky3d_preview.ready = None;
         self.sky3d_preview.status = "cancelled";
-        self.sky3d_preview.issue = Some("3D sky preview preparation cancelled".into());
+        self.sky3d_preview.issue = Some("Preparation cancelled".into());
         self.scene_serial += 1;
         self.view_serial += 1;
         Ok(self.sky3d_preview_state())
@@ -770,14 +770,14 @@ impl Session {
         };
         let summary = issue.clone().unwrap_or_else(|| {
             match status {
-                "ready" if !view.sky3d_preview => "3D sky preview prepared; display is off",
-                "ready" => "3D sky preview ready · perspective Textured view",
-                "loading" => "Preparing 3D sky preview…",
-                "cancelled" => "3D sky preview preparation cancelled",
-                "stale" => "3D sky preview changed; prepare again",
-                "failed" => "3D sky preview preparation failed",
-                _ if self.sky3d_preview.camera.is_none() => "Choose an existing sky_camera",
-                _ => "Prepare the selected sky_camera to display its miniature",
+                "ready" if !view.sky3d_preview => "Ready. Turn it on to see it",
+                "ready" => "Shown in the textured 3D view",
+                "loading" => "Preparing the 3D sky…",
+                "cancelled" => "Preparation cancelled",
+                "stale" => "The sky room changed. Prepare it again",
+                "failed" => "Preparation failed",
+                _ if self.sky3d_preview.camera.is_none() => "Choose a sky camera",
+                _ => "Prepare the 3D sky to see it",
             }
             .into()
         });

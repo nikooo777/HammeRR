@@ -1,3 +1,4 @@
+use map_core::references::{Location, Reference};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::runtime::{DocumentAccess, DocumentContinuation};
@@ -12,12 +13,49 @@ fn token(window: &BulkRenameWindow) -> Result<u64, String> {
     window
         .get_draft_token()
         .parse()
-        .map_err(|_| "Capture the entity rename set again".into())
+        .map_err(|_| "Close this window and select the entities again".into())
 }
 
 fn failed(window: &BulkRenameWindow, error: String) {
     window.set_can_apply(false);
     window.set_status(error.into());
+}
+
+fn reference_field(session: &Session, reference: &Reference) -> String {
+    match &reference.location {
+        Location::Property { key, .. } => key.clone(),
+        Location::Connection {
+            index,
+            output,
+            field,
+        } => {
+            let input = session
+                .document()
+                .entity(reference.source)
+                .and_then(|entity| entity.connections.as_ref()?.get(*index))
+                .and_then(|connection| connection.fields().nth(1))
+                .unwrap_or_default();
+            if *field == 0 {
+                format!("{output} → {input}")
+            } else {
+                format!("{output} → {input} parameter")
+            }
+        }
+    }
+}
+
+fn number_names(window: &BulkRenameWindow, base: &str) {
+    let base = base.trim().trim_end_matches('_');
+    if base.is_empty() {
+        return;
+    }
+    let names = window.get_names();
+    for (index, mut row) in names.iter().enumerate() {
+        row.new_name = format!("{base}_{}", index + 1).into();
+        names.set_row_data(index, row);
+    }
+    window.invoke_names_edited();
+    window.invoke_preview();
 }
 
 fn show_plan(window: &BulkRenameWindow, session: &Session, reset_names: bool) {
@@ -42,8 +80,7 @@ fn show_plan(window: &BulkRenameWindow, session: &Session, reset_names: bool) {
                         .document()
                         .entity(name.entity)
                         .and_then(|entity| entity.classname())
-                        .map(crate::inspector::title)
-                        .unwrap_or_else(|| "Custom entity".into())
+                        .unwrap_or("unknown class")
                         .into(),
                     old_name: name.old_name.clone().unwrap_or_default().into(),
                     new_name: name.new_name.clone().into(),
@@ -63,49 +100,43 @@ fn show_plan(window: &BulkRenameWindow, session: &Session, reset_names: bool) {
         .filter(|change| change.changed)
         .count();
     let review = if plan.error.is_some() {
-        "reference review blocked".to_owned()
+        String::new()
     } else {
-        format!("{rewrites} reference field updates")
+        format!(
+            " · {}",
+            crate::count::count(rewrites, "link to update", "links to update")
+        )
     };
     window.set_summary(
         format!(
-            "{} captured entities · {renamed} name changes · {review}",
-            plan.names.len()
+            "{}{review}",
+            crate::count::count(renamed, "new name", "new names")
         )
         .into(),
     );
     window.set_references(ModelRc::new(VecModel::from(
         plan.references
             .iter()
+            .filter(|change| change.changed)
             .map(|change| {
-                use map_core::references::Location;
-                let field = match &change.reference.location {
-                    Location::Property { key, .. } => format!("property {key}"),
-                    Location::Connection {
-                        index,
-                        output,
-                        field,
-                    } => format!(
-                        "{output} #{} {}",
-                        index + 1,
-                        if *field == 0 { "target" } else { "parameter" }
-                    ),
-                };
+                let after = plan
+                    .names
+                    .iter()
+                    .find(|name| {
+                        name.old_name
+                            .as_deref()
+                            .is_some_and(|old| old.eq_ignore_ascii_case(&change.reference.target))
+                    })
+                    .map_or(change.after.as_str(), |name| name.new_name.as_str());
                 BulkRenameReferenceRow {
                     label: format!(
-                        "entity:{} · {field}{}",
-                        change.reference.source,
-                        if change.reference.hidden {
-                            " · hidden"
-                        } else {
-                            ""
-                        }
+                        "{} · {}",
+                        session.rename_entity_label(change.reference.source),
+                        reference_field(session, &change.reference)
                     )
                     .into(),
-                    before: change.reference.value.clone().into(),
-                    after: change.after.clone().into(),
-                    reason: change.reason.clone().into(),
-                    changed: change.changed,
+                    before: change.reference.target.clone().into(),
+                    after: after.into(),
                 }
             })
             .collect::<Vec<_>>(),
@@ -140,7 +171,15 @@ impl Controller {
                     window.set_dirty(true);
                     window.set_can_apply(false);
                     window.set_references(ModelRc::default());
-                    window.set_status("Preview all names to review this proposal.".into());
+                    window.set_status("".into());
+                }
+            }
+        });
+        window.on_number_names({
+            let window = window.as_weak();
+            move |base| {
+                if let Some(window) = window.upgrade() {
+                    number_names(&window, &base);
                 }
             }
         });
@@ -155,9 +194,9 @@ impl Controller {
                             let id = row
                                 .entity
                                 .strip_prefix("entity:")
-                                .ok_or("Capture the entity rename set again")?
+                                .ok_or("Close this window and select the entities again")?
                                 .parse()
-                                .map_err(|_| "Invalid captured entity identity")?;
+                                .map_err(|_| "Close this window and select the entities again")?;
                             Ok((id, row.new_name.to_string()))
                         })
                         .collect::<Result<Vec<_>, String>>()?;
@@ -173,7 +212,7 @@ impl Controller {
             move || {
                 with_session(&window, &access, |window, session| {
                     if window.get_dirty() {
-                        return Err("Preview all names before Apply renames".into());
+                        return Err("Preview before Apply renames".into());
                     }
                     session.commit_entity_rename_batch(Actor::User, token(window)?)?;
                     window.set_draft_token("".into());
@@ -189,11 +228,9 @@ impl Controller {
                         session.cancel_entity_rename_batch(token(window)?)?;
                         window.set_draft_token("".into());
                     }
-                    window.hide().map_err(|error| {
-                        format!(
-                            "The rename plan is closed, but the window could not be hidden: {error}"
-                        )
-                    })
+                    window
+                        .hide()
+                        .map_err(|error| format!("The window could not be closed: {error}"))
                 });
             }
         });

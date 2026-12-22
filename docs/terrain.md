@@ -7,6 +7,7 @@ Create, sculpt and paint displacement surfaces. Compile them with lighting and c
 ## Create terrain
 
 1. Click **Faces** in the toolbar and select world quad faces.
+   The terrain tools are in the Inspector and under **Brush → Terrain**.
 2. Choose **Terrain grid**: 5 × 5, 9 × 9 or 17 × 17.
 3. Choose **Start corner** to set grid orientation.
 4. Click **Create terrain**.
@@ -29,8 +30,8 @@ Use ordinary world brushes to seal playable areas.
 
 1. Select terrain faces and click **Edit terrain…**.
 2. Choose **Raise / lower**, **Flatten**, **Smooth** or **Noise** under **Operation**.
-3. Set **Brush center · world coordinates**, or use **Pick center in viewport…**.
-4. Set **Brush direction**, **Radius · world units** and the operation's amount or strength.
+3. Set the brush **Center**, or use **Pick in the viewport…**.
+4. Set **Direction**, **Radius** and the operation's amount or strength.
 5. Click **Preview**.
 6. Inspect the shape, then click **Apply** or **Cancel**.
 
@@ -60,7 +61,7 @@ Blend values run from 0 to 255. **Fill blend** changes the complete selected sco
 
 1. Choose a sculpting or blend operation in **Edit terrain…**.
 2. Set the brush controls.
-3. Click **Draw stroke in viewport…**.
+3. Click **Draw stroke…**.
 4. Drag over visible selected terrain.
 5. Release, inspect the draft, then click **Apply** or **Cancel**.
 
@@ -70,11 +71,11 @@ Escape or **Cancel stroke** discards the owned stroke.
 ## Select vertices and triangles
 
 1. Open **Terrain triangles…** for selected terrain faces.
-2. Choose **Selection type** and **Surface**.
-3. Check IDs, or use **Pick vertex in viewport…** or **Pick triangle in viewport…**.
+2. Under **Select**, choose **Triangles** or **Vertices**. Then choose the **Surface**.
+3. Check IDs, or use **Pick in the viewport…**.
 4. Use **Frame selected** to inspect the selection.
-5. Click **Use selection** to retain a vertex mask.
-6. Enable **Affect only selected terrain vertices** in **Edit terrain…**.
+5. Click **Use as brush mask** to keep the checked rows and close the window.
+6. Enable **Only the selected vertices** in **Edit terrain…**.
 
 ![Selected terrain samples with move handles](images/terrain-vertex-handles.png)
 
@@ -83,11 +84,11 @@ Use **Select a volume… → Preview matches**, then **Select in volume**, for a
 
 For exact movement:
 
-1. Retain a mask with **Use selection**.
+1. Keep a mask with **Use as brush mask**.
 2. Open **Edit terrain… → Operation → Move selected vertices**.
-3. Enter **World offset · units**, then click **Preview** and **Apply**.
+3. Enter **Move by**, then click **Preview** and **Apply**.
 
-For dragging, click **Move with handles…** in the same operation.
+For dragging, click **Drag in the viewport…** in the same operation.
 Review the displacement before applying. **Undo** restores the previous grid.
 Accepted **New** or **Open…** discards the old move handles. Retained inspection
 masks can remain stale; make a new selection before editing another map.
@@ -95,12 +96,12 @@ masks can remain stale; make a new selection before editing another map.
 ## Set exact vertex heights
 
 1. Open **Terrain triangles…** for the selected terrain faces.
-2. Choose **Vertices · exact positions & brush masks** under **Selection type**.
+2. Under **Select**, choose **Vertices**.
 3. Check the vertices to change.
-4. Enter **Set checked vertices to world Z · units** and click **Preview height**.
+4. Enter **Height (Z)** and click **Preview height**.
 5. Inspect the terrain and **World** coordinates, then click **Apply** or **Cancel**.
 
-X and Y stay fixed. To supply different heights, enter **Height CSV file path**
+X and Y stay fixed. To supply different heights, choose a file under **From a CSV**
 and click **Preview CSV**. Use the exact header and native vertex IDs:
 
 ```csv
@@ -129,7 +130,7 @@ Mixed triangle tags, restricted masks and unsupported caches can prevent resizin
 ## Subdivide connected terrain
 
 1. Select terrain on the base faces to round.
-2. Choose **Edit terrain… → Operation → Subdivide base cage**.
+2. Choose **Edit terrain… → Operation → Subdivide surfaces**.
 3. Click **Preview** and review the shape and work summary.
 4. Click **Apply** or **Cancel**.
 
@@ -154,7 +155,7 @@ again or **Cancel**. Child maps remain unchanged.
 
 1. Select adjacent terrain faces.
 2. Choose **Edit terrain… → Operation → Sew borders & corners**.
-3. Enable **Also sew blend values** if required.
+3. Enable **Also match the texture blend** if required.
 4. Click **Preview**, then **Apply** or **Cancel**.
 
 Shared borders and corners average their original positions. Fine border points follow the coarse edge.
@@ -163,21 +164,21 @@ Interior samples stay fixed. Sewing can remove fine border detail.
 ## Collision and triangle classes
 
 1. Choose **Edit terrain… → Operation → Collision**.
-2. Set **Physics collision**, **Player collision** and **Ray collision**.
+2. Set **Physics props**, **Players** and **Shots and rays**.
 3. Click **Preview**, then **Apply** or **Cancel**.
 
-For triangle classes, open **Terrain triangles…**, choose **Operation → Classifications**,
-select IDs, and set **Walkability** and **Buildability**.
+For triangle classes, open **Terrain triangles…**, choose **Change walking and building**,
+select IDs, and set what **Players can** do there.
 These classes do not disable collision or create holes.
 
 ## Remove selected triangles
 
 1. Select terrain faces and open **Terrain triangles…**.
-2. Under **Selection type**, choose **Triangles · classifications & brush masks**.
-3. Choose **Operation → Remove selected triangles**.
-4. Select triangles in the list or use **Pick triangle in viewport…**. Selections remain when changing **Surface**.
-5. Choose **Blend samples**. **Exact fields** is the default; **Native float** and **Nearest byte** allow the reported paint-sampling error.
-6. Enable **Partition selected neighbors** only to authorize required neighbors among the captured surfaces, including surfaces with no checked triangles.
+2. Under **Select**, choose **Triangles**.
+3. Under **Operation**, choose **Remove them**.
+4. Select triangles in the list or use **Pick in the viewport…**. Selections remain when changing **Surface**.
+5. Choose **Texture blend**. **Keep exact** is the default; **Allow tiny rounding** and **Round to whole steps** allow the reported paint-sampling error.
+6. Enable **Split neighboring terrain as well** only to allow changes to required neighbors among the captured surfaces, including surfaces with no checked triangles.
 7. Click **Preview removal** and inspect the retained patches and counts.
 8. Click **Apply**, **Discard preview** or **Cancel**. Apply records one **Undo** step.
 
@@ -190,7 +191,7 @@ of a brush entity is refused. **Remove terrain** instead restores the parent's
 solid volume.
 
 The list keeps original source IDs while the viewport shows the retained patches.
-Source outlines are hidden during removal preview. **Pick triangle in viewport…**,
+Source outlines are hidden during removal preview. **Pick in the viewport…**,
 **Frame selected** and **Select in volume** discard this dialog's removal draft
 before using source geometry. Failed requests preserve the last valid draft.
 A stale draft cannot be applied; **Discard preview** and **Cancel** remain available.
@@ -207,7 +208,7 @@ Native geometry, materials, LOD, contacts and metadata must pass the shared chec
 
 1. Choose **Edit terrain… → Operation → Border smoothing**.
 2. Select **Automatic**, **Hard borders** or **Angle limit**.
-3. For Angle limit, set **Maximum angle · degrees** from 0 to 180.
+3. For Angle limit, set **Up to angle (°)** from 0 to 180.
 4. Click **Preview**, then **Apply** or **Cancel**.
 
 Full edges, half edges and corner-only joins use the same area-weighted shading

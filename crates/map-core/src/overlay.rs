@@ -769,7 +769,7 @@ fn validate_editable_projection(
                 || point.abs().max_element() > SOURCE_COORDINATE_LIMIT as f32
         })
     {
-        return Err("Overlay corners must lie on the existing source projection plane at native precision; use Refit selected overlay after moving its source".into());
+        return Err("Overlay corners must lie on the existing source projection plane at native precision; use Refit to its faces after moving its source".into());
     }
     if native_points
         .iter()
@@ -780,7 +780,7 @@ fn validate_editable_projection(
                 .abs_diff_eq(DVec3::from_array(authored), ON_EPSILON)
         })
     {
-        return Err("Overlay corner frame differs from native projection precision; use Refit selected overlay before editing corners".into());
+        return Err("Overlay corner frame differs from native projection precision; use Refit to its faces before editing corners".into());
     }
     let mut turn = 0.0f64;
     for index in 0..4 {
@@ -844,7 +844,7 @@ pub fn edit_corners(
 pub fn fit_rebind(vmf: &Vmf, id: u32, source: FaceId) -> Result<Definition, String> {
     let (previous, existing) = fit_existing(vmf, id)?;
     if previous == source {
-        return Err("Choose a different destination face, or use Refit selected overlay".into());
+        return Err("Choose a different destination face, or use Refit to its faces".into());
     }
     fit(vmf, source, existing.options)
 }
@@ -873,7 +873,7 @@ pub fn fit_rebind_faces(
     if previous.iter().copied().collect::<BTreeSet<_>>()
         == sources.iter().copied().collect::<BTreeSet<_>>()
     {
-        return Err("Choose different destination faces, or use Refit selected overlay".into());
+        return Err("Choose different destination faces, or use Refit to its faces".into());
     }
     Ok((previous, definition))
 }

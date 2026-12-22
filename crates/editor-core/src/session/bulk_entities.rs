@@ -341,7 +341,7 @@ impl Session {
             return Err(errors.join("\n"));
         }
         if !changed {
-            return Err("Every captured entity already has this class".into());
+            return Err("Every selected entity already has this class".into());
         }
         Ok((Plan::Class { classname, changes }, rows))
     }

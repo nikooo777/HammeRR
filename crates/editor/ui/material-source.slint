@@ -1,14 +1,15 @@
 import { Theme } from "theme.slint";
+import { MutedText, SectionHeader } from "kit.slint";
 import { Button, TextEdit } from "widgets.slint";
 
 export component MaterialSourceWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Material source - HammeRR";
-    preferred-width: 900px;
-    preferred-height: 820px;
-    min-width: 650px;
-    min-height: 650px;
+    preferred-width: 820px;
+    preferred-height: 680px;
+    min-width: 600px;
+    min-height: 540px;
     in property <string> material;
     in property <string> provenance;
     in property <string> resolved;
@@ -25,26 +26,21 @@ export component MaterialSourceWindow inherits Window {
     }
     VerticalLayout {
         padding: Theme.space-xl;
-        spacing: 10px;
+        spacing: Theme.space;
         Text { text: "Material source"; font-size: Theme.font-display; font-weight: 600; }
-        Text { text: root.material; wrap: word-wrap; }
-        Text { text: "Mounted source and Patch includes"; font-weight: 600; }
-        TextEdit { text: root.provenance; read-only: true; wrap: word-wrap; height: 145px; accessible-label: "Material source provenance"; }
-        TextEdit { text: root.resolved; read-only: true; wrap: word-wrap; height: 180px; accessible-label: "Resolved material declarations"; }
+        if root.material != "": MutedText { text: root.material; }
+        SectionHeader { text: "SOURCE FILES"; collapsible: false; inset: false; }
+        TextEdit { text: root.provenance; read-only: true; wrap: word-wrap; height: 88px; accessible-label: "Material source provenance"; }
+        TextEdit { text: root.resolved; read-only: true; wrap: word-wrap; height: 130px; accessible-label: "Resolved material declarations"; }
         if root.status != "": Text { text: root.status; wrap: word-wrap; color: Theme.text-muted; }
-        Text { text: "Selected VMT source"; font-weight: 600; }
+        SectionHeader { text: "VMT SOURCE"; collapsible: false; inset: false; }
         TextEdit { text: root.source; read-only: true; font-family: "monospace"; wrap: word-wrap; vertical-stretch: 1; accessible-label: "Raw VMT source"; }
-        Text {
-            text: "Read-only inspection of current mounted files. Ordinary shader and texture names are declarations. The Water section checks a bounded SDK-qualified file inventory and VTF headers, not rendering or map portability. Material previews refresh separately through Reload material assets.";
-            wrap: word-wrap;
-            color: Theme.text-muted;
-            font-size: Theme.font;
-        }
+        MutedText { text: "Read-only. After you change a file, use Reload material assets."; }
         HorizontalLayout {
-            spacing: 8px;
-            Button { text: "Refresh source"; clicked => { root.refresh-source(); } }
-            Rectangle { horizontal-stretch: 1; }
+            spacing: Theme.space;
             Button { text: "Close"; clicked => { root.close-dialog(); } }
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: "Refresh"; clicked => { root.refresh-source(); } }
         }
     }
 }

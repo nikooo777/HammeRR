@@ -1,5 +1,5 @@
-import { Button, ScrollView } from "widgets.slint";
-import { Theme, MutedText, SectionHeader, SelectableRow } from "kit.slint";
+import { Button, ListView, ScrollView } from "widgets.slint";
+import { Icon, IconButton, ListFrame, MutedText, Pager, SectionHeader, SelectableRow, Theme } from "kit.slint";
 
 export struct BakedPropSampleRow {
     title: string,
@@ -7,13 +7,13 @@ export struct BakedPropSampleRow {
 }
 
 export component BakedPropSamplesWindow inherits Window {
+    preferred-width: 620px;
+    preferred-height: 560px;
+    min-width: 520px;
+    min-height: 440px;
     background: Theme.panel;
     title: "Baked prop samples - HammeRR";
     default-font-size: Theme.font;
-    preferred-width: 780px;
-    preferred-height: 700px;
-    min-width: 580px;
-    min-height: 540px;
     in property <[BakedPropSampleRow]> rows;
     in property <int> selected: -1;
     in property <string> summary;
@@ -46,45 +46,37 @@ export component BakedPropSamplesWindow inherits Window {
         VerticalLayout {
             padding: Theme.space-xl;
             spacing: Theme.space-lg;
-            Text { text: "Baked prop samples"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
-            if root.summary != "": MutedText { text: root.summary; }
             HorizontalLayout {
                 spacing: Theme.space;
-                Button { text: "Refresh inspection"; clicked => { root.refresh-inspection(); } }
+                Text { text: "Baked prop samples"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
-                Text { text: root.page; color: Theme.text-muted; vertical-alignment: center; }
+                IconButton { icon: Icon.refresh; tooltip: "Refresh"; clicked => { root.refresh-inspection(); } }
             }
-            ScrollView {
-                content-width: self.width;
-                horizontal-scrollbar-policy: always-off;
+            if root.summary != "": MutedText { text: root.summary; }
+            ListFrame {
                 vertical-stretch: 1;
                 min-height: 120px;
-                VerticalLayout {
-                    alignment: start;
-                    padding-right: Theme.space-lg;
-                    spacing: Theme.space-xs;
+                empty: root.rows.length == 0;
+                empty-text: "No lighting samples. Prepare baked surfaces with static props first.";
+                ListView {
                     for row[index] in root.rows: SelectableRow {
+                        height: 44px;
                         label: row.title;
                         selected: root.selected == index;
-                        min-height: 58px;
                         clicked => { root.choose-sample(index); }
                         VerticalLayout {
-                            padding: Theme.space;
-                            spacing: Theme.space-xs;
+                            padding-left: Theme.space;
+                            padding-right: Theme.space;
+                            alignment: center;
+                            spacing: 2px;
                             Text { text: row.title; color: Theme.text; overflow: elide; }
-                            Text { text: row.position; color: Theme.text-muted; overflow: elide; }
+                            Text { text: row.position; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
                         }
                     }
-                    if root.rows.length == 0: MutedText { text: "No retained sample page."; }
                 }
             }
-            HorizontalLayout {
-                spacing: Theme.space;
-                Button { text: "Previous"; enabled: root.previous; clicked => { root.page-samples(-1); } }
-                Button { text: "Next"; enabled: root.next; clicked => { root.page-samples(1); } }
-                Rectangle { horizontal-stretch: 1; }
-            }
-            ScrollView {
+            if root.previous || root.next || root.page != "": Pager { previous: root.previous; next: root.next; label: root.page; turn(step) => { root.page-samples(step); } }
+            if root.selected >= 0: ScrollView {
                 content-width: self.width;
                 horizontal-scrollbar-policy: always-off;
                 vertical-stretch: 0;
@@ -94,24 +86,23 @@ export component BakedPropSamplesWindow inherits Window {
                     alignment: start;
                     padding-right: Theme.space-lg;
                     spacing: Theme.space;
-                    SectionHeader { text: "Selected sample"; inset: false; collapsible: false; }
+                    SectionHeader { text: "SELECTED SAMPLE"; inset: false; collapsible: false; }
                     MutedText { text: root.details; }
-                    technical-header := SectionHeader { text: "Technical details"; inset: false; expanded: false; }
+                    technical-header := SectionHeader { text: "TECHNICAL DETAILS"; inset: false; expanded: false; }
                     if technical-header.expanded: MutedText { text: root.technical-details; }
-                    sections-header := SectionHeader { text: "Prepared sections"; inset: false; expanded: false; }
+                    sections-header := SectionHeader { text: "PREPARED PARTS"; inset: false; expanded: false; }
                     if sections-header.expanded: MutedText { text: root.sections; }
                 }
             }
             if root.guide-status != "": Text { text: root.guide-status; color: Theme.text-muted; wrap: word-wrap; }
             if root.availability != "": Text { text: root.availability; color: Theme.warning; wrap: word-wrap; }
             if root.message != "": Text { text: root.message; color: Theme.danger; wrap: word-wrap; }
-            MutedText { text: "Closing keeps the guide. Use Clear guide to remove it."; font-size: Theme.font-small; }
             HorizontalLayout {
                 spacing: Theme.space;
                 Button { text: "Close"; clicked => { root.close-dialog(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Clear guide"; enabled: root.can-clear-guide; clicked => { root.clear-guide(); } }
-                Button { text: "Show sample guide"; enabled: root.can-show-guide; clicked => { root.show-guide(); } }
+                if root.can-clear-guide: Button { text: "Hide guide"; clicked => { root.clear-guide(); } }
+                Button { text: "Show guide"; enabled: root.can-show-guide; clicked => { root.show-guide(); } }
                 Button { text: "Frame sample"; primary: true; enabled: root.can-frame; clicked => { root.frame-sample(); } }
             }
         }

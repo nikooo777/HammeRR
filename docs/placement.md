@@ -8,7 +8,7 @@ Align a selection with a floor, ceiling or picked surface.
 2. Click **Place on surface…**.
 3. Choose **Floor**, **Ceiling** or **Pick surface** under **Target**.
 4. Enter **Offset**.
-5. Enable **Align local up to surface** if rotation is required.
+5. Enable **Align to the surface** if rotation is required.
 6. Choose **Keep textures attached** for brushes.
 7. For **Floor** or **Ceiling**, click **Preview placement**.
 8. For **Pick surface**, click **Pick surface**, then click the target.
@@ -24,12 +24,12 @@ Positive offsets leave space above the surface. Negative offsets embed the selec
 
 1. Select unparented props or ragdolls at scale 1. Include the floor and
    other support brushes. Only selected objects take part.
-2. Choose **Entity → Arrange with physics…**. Click **Prepare selection**.
+2. Choose **Edit → Arrange → Arrange with physics…**. Click **Prepare preview**.
 3. To pose a prop, select its row and a **Body**. Enter **Pitch yaw roll**
    in world degrees. Click **Pose**. Child bodies turn with the parent.
-4. To drop props, check **Fixed** for props that must stay in place.
+4. To drop props, check **Hold still** for props that must stay in place.
    Set **Seconds** and click **Simulate**. Each run starts from rest.
-5. Check **Bake** for the results to keep. Click **Bake selected**.
+5. Check **Keep** for the results to use. Click **Apply positions**.
    This makes one Undo step. **Cancel** discards the preview.
 
 ![A ragdoll stays fixed while the crates, stool and oil drum settle](images/physics-arrangement.png)
@@ -38,8 +38,8 @@ The editor uses the model's PHY hulls, masses and joint limits. Use flat
 convex brushes for supports. Select at most 32 props and 128 prop bodies.
 Each model needs an MDL, VVD, DX90 VTX and matching PHY.
 
-**Manual pose** means the ragdoll uses joint friction. You can pose and bake
-it. The editor locks **Fixed** during simulation. Include another moving
+**Manual pose** means the ragdoll uses joint friction. You can pose and keep
+it. The editor locks **Hold still** during simulation. Include another moving
 prop to use **Simulate**.
 
 On supported ragdolls, corrective bones follow the joint rotation. They
@@ -69,7 +69,7 @@ The selection translates as one group, without grid rounding or rotation.
 ## Magnetic translation
 
 1. Select the objects or individual brush-entity solids to move, including a flat brush.
-2. Choose **Brush → Magnetic snapping…**.
+2. Choose **Edit → Arrange → Magnetic snapping…**.
 3. Click **Refresh magnetic sources** (the refresh button beside **Source corner**), then choose a corner.
 4. Enable **Magnetic snapping**, enter **Capture radius**, then click **Apply magnetic settings**.
 5. Choose **Move** handles and drag an axis, plane or view handle over a visible target.

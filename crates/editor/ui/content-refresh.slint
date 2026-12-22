@@ -1,14 +1,14 @@
 import { Button, CheckBox, ScrollView } from "widgets.slint";
-import { Theme, MutedText, SectionHeader } from "kit.slint";
+import { MutedText, Theme } from "kit.slint";
 
 export component ContentRefreshWindow inherits Window {
+    preferred-width: 560px;
+    preferred-height: 360px;
+    min-width: 460px;
+    min-height: 300px;
     background: Theme.panel;
     title: "Content refresh - HammeRR";
     default-font-size: Theme.font;
-    preferred-width: 660px;
-    preferred-height: 500px;
-    min-width: 500px;
-    min-height: 380px;
     in property <string> current-path;
     in property <string> status;
     in property <string> blocker;
@@ -40,15 +40,14 @@ export component ContentRefreshWindow inherits Window {
                     alignment: start;
                     padding-right: Theme.space-lg;
                     spacing: Theme.space-lg;
-                    SectionHeader { text: "Current content"; inset: false; collapsible: false; }
                     MutedText { text: root.current-path; }
                     CheckBox {
-                        text: "Watch for content changes";
+                        text: "Tell me when content files change";
                         checked <=> root.watching;
                         enabled: !root.busy;
                         toggled => { root.watch-changed(self.checked); }
                     }
-                    MutedText { text: "Changed files stay pending until Reload content. Your map and edits are preserved."; }
+                    MutedText { text: "Reloading keeps your map, edits and undo history."; }
                     if root.status != "": Text { text: root.status; color: Theme.text; wrap: word-wrap; }
                     if root.blocker != "": Text { text: root.blocker; color: Theme.warning; wrap: word-wrap; }
                     if root.error != "": Text { text: root.error; color: Theme.danger; wrap: word-wrap; }
@@ -58,7 +57,7 @@ export component ContentRefreshWindow inherits Window {
             }
             HorizontalLayout {
                 spacing: Theme.space;
-                Button { text: "Cancel"; clicked => { root.close-dialog(); } }
+                Button { text: "Close"; clicked => { root.close-dialog(); } }
                 Rectangle { horizontal-stretch: 1; }
                 Button { text: "Reload content"; primary: true; enabled: root.can-reload && !root.busy; clicked => { root.reload-content(); } }
             }

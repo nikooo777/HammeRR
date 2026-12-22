@@ -28,9 +28,9 @@ If a binding has no valid receiver, change the binding or keep the wall.
 
 1. Select cutters and targets.
 2. Open **Carve brushes…**.
-3. Choose **Cutter · shape to subtract** and **Target brushes**.
+3. Choose the **Cutter**, and check the brushes to cut under **Target brushes**.
 4. Enable **Use multiple cutter brushes** for more than one cutter.
-5. Under **New cut faces**, choose cutter settings, corresponding target settings, or a named material.
+5. Under **New faces**, take the material **From the cutter**, **From the matching outer face**, or use a **Material name**.
 6. For a named material, enter its name or click **Browse materials…**.
 7. Click **Preview carve** and inspect the targets.
 8. Click **Apply carve**.
@@ -62,7 +62,7 @@ Cutters act on the displaced surface, including parts above or outside its cage.
 A cutter that touches only the backing cage does not remove terrain. Interior
 holes use new native patches. The operation does not create walls beneath them.
 Retained terrain keeps its material, texture mapping, paint and collision fields.
-**New cut faces** changes ordinary cut faces and terrain carrier metadata; it
+**New faces** changes ordinary cut faces and terrain carrier metadata; it
 does not repaint retained terrain.
 
 ![An opening through a terrain surface above a separate carved brick base](images/terrain-carved-hole.png)

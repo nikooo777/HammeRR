@@ -3,22 +3,16 @@ use std::{
     rc::Rc,
 };
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 
 use crate::{
     SoundBrowserWindow, SoundChoiceRow,
+    asset_catalog::{self, ALL, PAGE_SIZE},
     runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock},
     session::{Actor, Session},
 };
 
-const PAGE_SIZE: usize = 60;
 type Choice = (u64, String, usize, u64);
-
-#[derive(Default)]
-struct Catalog {
-    groups: Vec<String>,
-    offset: usize,
-}
 
 pub struct Controller {
     pub window: SoundBrowserWindow,
@@ -26,7 +20,6 @@ pub struct Controller {
     seen: Rc<RefCell<Option<Choice>>>,
     dirty: Rc<Cell<bool>>,
     fields: Rc<RefCell<Vec<String>>>,
-    catalog: Rc<RefCell<Catalog>>,
     owned_playback: Rc<Cell<Option<u64>>>,
     displayed_playback: Rc<Cell<Option<u64>>>,
 }
@@ -82,24 +75,24 @@ fn present_target(window: &SoundBrowserWindow, report: &serde_json::Value) {
         .unwrap_or("Choose a sound field");
     window.set_target(
         format!(
-            "{count} captured {} · {label}",
+            "{count} {} · {label}",
             if count == 1 { "entity" } else { "entities" }
         )
         .into(),
     );
     window.set_field_selected(report["key"].is_string());
     window.set_source_summary(if report["key"].is_null() {
-        "Choose a common FGD sound field before inspecting a sound.".into()
+        "Choose the sound field to change first".into()
     } else if report["mixed"] == true {
-        "Source values: mixed".into()
+        "They differ now. Your choice applies to all of them".into()
     } else if let Some(value) = report["source_fields"][0]["value"].as_str() {
         if value.is_empty() {
-            "Source value: empty".into()
+            "Now empty".into()
         } else {
-            format!("Source value: {value}").into()
+            format!("Now {value}").into()
         }
     } else {
-        "Source value: not authored".into()
+        "Not set now".into()
     });
 }
 
@@ -139,16 +132,8 @@ fn reset_choice(
     window.set_script_info("".into());
     window.set_can_apply(false);
     *seen.borrow_mut() = None;
-    window.set_message(
-        if report["key"].is_null() {
-            "Select the sound field to edit on every captured entity."
-        } else if report["mixed"] == true {
-            "Source values are mixed. Choose one sound for all captured entities."
-        } else {
-            "Choose a sound; nothing plays until Play."
-        }
-        .into(),
-    );
+    window.set_message("".into());
+    window.set_hint("".into());
 }
 
 fn present(
@@ -198,17 +183,13 @@ fn present(
         ("sound_level", "Game level"),
     ]
     .into_iter()
-    .filter_map(|(key, label)| {
-        sound[key]
-            .as_str()
-            .map(|value| format!("{label} · {value}"))
-    })
+    .filter_map(|(key, label)| sound[key].as_str().map(|value| format!("{label}: {value}")))
     .collect::<Vec<_>>()
     .join("\n");
     let audio_source = &sound["audio_source"];
     let source = audio_source["mount"].as_str().map(|mount| {
         format!(
-            "Captured audio source · {} · {mount}",
+            "Found in: {} · {mount}",
             audio_source["kind"].as_str().unwrap_or("unknown")
         )
     });
@@ -221,7 +202,15 @@ fn present(
             .into(),
     );
     window.set_can_apply(true);
-    window.set_message(if sound["kind"]=="script" {"Use sound applies this script name to every captured field. The audition variant is a preview choice; the game selects its own variant.".into()}else{"Inspect and Play leave the map unchanged. Use sound applies this file to every captured field.".into()});
+    window.set_message("".into());
+    window.set_hint(
+        if sound["kind"] == "script" && window.get_waves().row_count() > 1 {
+            "The game picks a random variant"
+        } else {
+            ""
+        }
+        .into(),
+    );
     *seen.borrow_mut() = Some(key);
 }
 
@@ -257,84 +246,48 @@ fn inspect(
     }
 }
 
-fn catalog(window: &SoundBrowserWindow, session: &mut Session, state: &mut Catalog) {
-    let group = state
-        .groups
-        .get(window.get_group_index().max(0) as usize)
-        .map_or("all", String::as_str)
-        .to_owned();
-    let result = session.browse_sounds(&window.get_query(), &group, state.offset, PAGE_SIZE);
-    let report = match result {
+fn load_catalog(window: &SoundBrowserWindow, session: &mut Session, start: usize) {
+    let group = window.get_group().to_string();
+    let report = match session.browse_sounds(&window.get_query(), &group, start, PAGE_SIZE) {
         Ok(report) => report,
         Err(error) => {
-            window.set_rows(slint::ModelRc::new(slint::VecModel::from(Vec::<
-                SoundChoiceRow,
-            >::new(
-            ))));
-            window.set_can_previous(false);
-            window.set_can_next(false);
-            window.set_page_info("Sound catalog unavailable".into());
+            window.set_rows(Default::default());
+            window.set_total(0);
+            window.set_catalog_label("The sound list is unavailable".into());
             window.set_message(error.into());
             return;
         }
     };
-    state.groups = report["groups"]
+    if !asset_catalog::has_group(&report, &group) {
+        window.set_group(ALL.into());
+        load_catalog(window, session, 0);
+        return;
+    }
+    window.set_groups(asset_catalog::report_group_rows(&report));
+    let rows = report["entries"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|row| row["id"].as_str().unwrap().into())
-        .collect();
-    window.set_groups(slint::ModelRc::new(slint::VecModel::from(
-        report["groups"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| format!("{} ({})", row["label"].as_str().unwrap(), row["count"]).into())
-            .collect::<Vec<slint::SharedString>>(),
-    )));
-    let index = state
-        .groups
-        .iter()
-        .position(|candidate| candidate == &group)
-        .unwrap_or(0);
-    window.set_group_index(index as i32);
-    if state.groups[index] != group {
-        state.offset = 0;
-        catalog(window, session, state);
-        return;
-    }
-    window.set_rows(slint::ModelRc::new(slint::VecModel::from(
-        report["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| {
-                let value = row["value"].as_str().unwrap();
-                SoundChoiceRow {
-                    value: value.into(),
-                    name: if row["kind"] == "file" {
-                        value.rsplit('/').next().unwrap_or(value).into()
-                    } else {
-                        value.into()
-                    },
-                    detail: row["source"].as_str().unwrap_or(value).into(),
+        .map(|row| {
+            let value = row["value"].as_str().unwrap();
+            let is_file = row["kind"] == "file";
+            let (folder, name) = value.rsplit_once('/').unwrap_or(("", value));
+            SoundChoiceRow {
+                value: value.into(),
+                name: if is_file { name } else { value }.into(),
+                detail: if is_file {
+                    folder
+                } else {
+                    row["source"].as_str().unwrap_or_default()
                 }
-            })
-            .collect::<Vec<_>>(),
-    )));
-    let total = report["total"].as_u64().unwrap() as usize;
-    window.set_can_previous(state.offset > 0);
-    window.set_can_next(state.offset.saturating_add(PAGE_SIZE) < total);
-    window.set_page_info(if total == 0 {
-        "No sounds".into()
-    } else {
-        format!(
-            "{}–{} of {total}",
-            state.offset + 1,
-            (state.offset + PAGE_SIZE).min(total)
-        )
-        .into()
-    });
+                .into(),
+            }
+        })
+        .collect();
+    window.set_rows(asset_catalog::extend_rows(window.get_rows(), start, rows));
+    let total = asset_catalog::total(&report);
+    window.set_total(total as i32);
+    window.set_catalog_label(asset_catalog::count_label(total, "sound", "sounds"));
     if let Some(warning) = report["warnings"]
         .as_array()
         .unwrap()
@@ -349,45 +302,26 @@ impl Controller {
     pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
         let target = access.downgrade();
         let window = SoundBrowserWindow::new()?;
-        window
-            .window()
-            .set_size(slint::LogicalSize::new(960.0, 700.0));
         let token = Rc::new(Cell::new(None));
         let seen = Rc::new(RefCell::new(None));
         let dirty = Rc::new(Cell::new(false));
         let fields = Rc::new(RefCell::new(Vec::<String>::new()));
-        let catalog_state = Rc::new(RefCell::new(Catalog::default()));
         let owned_playback = Rc::new(Cell::new(None::<u64>));
         let displayed_playback = Rc::new(Cell::new(None::<u64>));
         window.on_search({
-            let (window, target, state) = (window.as_weak(), target.clone(), catalog_state.clone());
+            let (window, target) = (window.as_weak(), target.clone());
             move || {
                 admitted(&window, &target, |window, shared| {
-                    let mut state = state.borrow_mut();
-                    state.offset = 0;
-                    catalog(&window, &mut lock(shared), &mut state);
+                    load_catalog(&window, &mut lock(shared), 0);
                 })
             }
         });
-        window.on_group_changed({
-            let window = window.as_weak();
+        window.on_load_more({
+            let (window, target) = (window.as_weak(), target.clone());
             move || {
-                if let Some(window) = window.upgrade() {
-                    window.invoke_search();
-                }
-            }
-        });
-        window.on_page({
-            let (window, target, state) = (window.as_weak(), target.clone(), catalog_state.clone());
-            move |direction| {
                 admitted(&window, &target, |window, shared| {
-                    let mut state = state.borrow_mut();
-                    state.offset = if direction < 0 {
-                        state.offset.saturating_sub(PAGE_SIZE)
-                    } else {
-                        state.offset + PAGE_SIZE
-                    };
-                    catalog(&window, &mut lock(shared), &mut state);
+                    let start = window.get_rows().row_count();
+                    load_catalog(&window, &mut lock(shared), start);
                 })
             }
         });
@@ -486,7 +420,7 @@ impl Controller {
                 };
                 dirty.set(true);
                 window.set_can_apply(false);
-                window.set_message("Inspect the sound before applying it.".into());
+                window.set_message("Press Check to look up this sound.".into());
             }
         });
         window.on_volume_changed({
@@ -632,7 +566,6 @@ impl Controller {
             seen,
             dirty,
             fields,
-            catalog: catalog_state,
             owned_playback,
             displayed_playback,
         })
@@ -663,9 +596,8 @@ impl Controller {
         self.dirty.set(false);
         reset_choice(&self.window, &report, &self.fields, &self.seen);
         self.window.set_query("".into());
-        self.window.set_group_index(0);
-        *self.catalog.borrow_mut() = Catalog::default();
-        catalog(&self.window, session, &mut self.catalog.borrow_mut());
+        self.window.set_group(ALL.into());
+        load_catalog(&self.window, session, 0);
         if !report["sound"].is_null() {
             present(&self.window, &report, &self.seen);
         } else if report["key"].is_string() && !self.window.get_value().is_empty() {
@@ -707,7 +639,7 @@ impl Controller {
         self.window.set_can_stop(!report["token"].is_null());
         self.window
             .set_playback(match report["state"].as_str().unwrap() {
-                "idle" => "Not playing".into(),
+                "idle" => "".into(),
                 "failed" if report["error"].is_string() => {
                     format!("Preview failed: {}", report["error"].as_str().unwrap()).into()
                 }

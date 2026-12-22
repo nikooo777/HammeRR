@@ -413,8 +413,8 @@ fn update_input(window: &FogWindow, form: &Form) {
         target
             .and_then(|target| target["id"].as_str())
             .map_or_else(
-                || "Choose an input target".to_owned(),
-                |controller| format!("{controller} · Preview only"),
+                || "Choose a controller".to_owned(),
+                |controller| format!("{controller}"),
             )
             .into(),
     );
@@ -521,7 +521,7 @@ fn retain_choice(choices: &mut Vec<Value>, previous: Option<&Value>) {
     {
         let mut missing = previous.clone();
         missing["ready"] = false.into();
-        missing["detail"] = "This choice is no longer available. Refresh choices.".into();
+        missing["detail"] = "This choice is no longer available. Refresh the choices.".into();
         choices.push(missing);
     }
 }
@@ -638,9 +638,9 @@ fn settings_detail(report: &Value) -> String {
     if lines.is_empty() {
         lines.push(
             if report["issue"].is_string() {
-                "No current fog profile. Inspect the reported issue."
+                "No fog to show."
             } else {
-                "Choose an authored env_fog_controller, then Apply preview."
+                "Choose a fog controller, then Apply preview."
             }
             .into(),
         );
@@ -654,7 +654,7 @@ fn settings_detail(report: &Value) -> String {
         })
         && let Some(label) = rule["label"].as_str()
     {
-        lines.insert(0, format!("Initial rule: {label}"));
+        lines.push(format!("Starts with: {label}"));
     }
     lines.join("\n")
 }
@@ -701,11 +701,11 @@ fn present_scene_display(window: &FogWindow, session: &Session) {
     window.set_scene_display_requested(
         if requested_hdr {
             format!(
-                "HDR · Scene exposure EV {}",
+                "HDR · exposure {} EV",
                 scalar_text(&report["requested_exposure_ev"])
             )
         } else {
-            "Legacy · component exposures".to_owned()
+            "LDR".to_owned()
         }
         .into(),
     );
@@ -931,7 +931,7 @@ fn present(window: &FogWindow, form: &RefCell<Form>, session: &Session) -> Resul
         }
         set_catalog(
             &targets,
-            Some("Choose an input target"),
+            Some("Choose a controller"),
             &mut form.input_target_labels,
             |model| window.set_input_controllers(model),
         );
@@ -1005,14 +1005,11 @@ fn present(window: &FogWindow, form: &RefCell<Form>, session: &Session) -> Resul
             .as_f64()
             .ok_or("Fog preview has no time bound")? as f32,
     );
-    window.set_time_label(format!("Current time {:.2} s", clock.time_seconds).into());
-    window.set_time_limits(
-        format!(
-            "0–{} s · {} / {} authored events",
-            report["max_time_seconds"], report["event_count"], report["limits"]["events"]
-        )
-        .into(),
-    );
+    window.set_time_label(format!("At {:.2} s", clock.time_seconds).into());
+    window.set_time_limits(match report["event_count"].as_u64().unwrap_or_default() {
+        0 => "".into(),
+        events => crate::count::count(events as usize, "event", "events").into(),
+    });
     if !window.get_scrub_dirty() {
         window.set_time_value(clock.time_seconds as f32);
     }
@@ -1413,6 +1410,11 @@ impl Controller {
         self.form.borrow_mut().action_error = None;
         if let Err(error) = present(&self.window, &self.form, session) {
             unavailable(&self.window, &error);
+        }
+        if self.window.get_controller_index() == 0 && self.form.borrow().choices.len() == 1 {
+            self.window.set_controller_index(1);
+            self.window.set_selection_dirty(true);
+            self.window.invoke_choice_changed();
         }
         self.window.show()
     }

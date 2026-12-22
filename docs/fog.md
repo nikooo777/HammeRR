@@ -11,7 +11,7 @@ For independent static `sky_camera` fog, use [miniature fog](sky.md#preview-mini
 1. Use **Entity…** to place `env_fog_controller`.
 2. Set `fogcolor`, `fogstart`, `fogend`, `fogmaxdensity` and `fogenable` in **Inspector**.
 3. Choose **Perspective** and **Textured**.
-4. Open **View → Fog preview…**. Expand **Environment** and choose **Explicit controller**.
+4. Open **View → Previews → Fog preview…**. Expand **Environment** and choose **Explicit controller**.
 5. Choose an **Initial controller** and **LDR** under **Channel**.
 6. Enable **Enable fog preview**, then click **Apply preview**.
 7. Read **Current settings** and any reported issue. The window stays open.
@@ -24,7 +24,7 @@ Use `fogradial` for radial distance. For directional color blending, set
 `fogblend`, `fogcolor2` and `fogdir`; `use_angles` uses the controller's world
 orientation instead. Author `farz` for a far clip.
 
-Use **Refresh choices** after source edits or changes from another interface.
+Use the **Refresh the choices** button after source edits or changes from another interface.
 To disable fog, clear **Enable fog preview**, then click **Apply preview**.
 Source or content changes invalidate the preview. Reapply to capture a new
 baseline and clear the event sequence; prepare the environment again when used.
@@ -32,7 +32,7 @@ baseline and clear the event sequence; prepare the environment again when used.
 ## Use HDR scene display
 
 1. Choose **Perspective** and **Textured** in the intended pane.
-2. Open **View → Fog preview…** and expand **Scene display**.
+2. Open **View → Previews → Fog preview…** and expand **Scene display**.
 3. Set **Display mode → HDR**.
 4. Set **Scene exposure EV** from −8 to +8.
 5. Click **Apply scene display**.
@@ -292,7 +292,7 @@ Child maps keep a separate static LDR subset.
 1. Open the child VMF normally and use **Entity…** to place `env_fog_controller`.
 2. Set literal `fogcolor`, `fogstart`, `fogend`, `fogmaxdensity` and `fogenable` values in its properties.
 3. Keep `fogblend`, `use_angles`, `foglerptime` and `spawnflags` at `0`. Leave the controller unnamed and unparented.
-4. Save the child. In the parent, create or select its **Instance reference…**, then use **Instance contents… → Refresh instance contents** or compile.
+4. Save the child. In the parent, create or select its **Instance reference…**, then use **Instance contents… → Load contents** or compile.
 
 Child controllers require `0 ≤ fogstart < fogend` and `fogmaxdensity` in 0–1.
 They support static LDR settings. If authored, `fogradial` must be `0`,

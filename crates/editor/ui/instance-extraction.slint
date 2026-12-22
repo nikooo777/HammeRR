@@ -1,13 +1,14 @@
 import { Theme } from "theme.slint";
 import { Button, ComboBox, LineEdit, ScrollView } from "widgets.slint";
+import { FieldRow, MutedText } from "kit.slint";
 
 export component InstanceExtractionWindow inherits Window {
     default-font-size: Theme.font;
     title: "Extract selection to instance - HammeRR";
-    preferred-width: 760px;
-    preferred-height: 650px;
-    min-height: 510px;
-    min-width: 620px;
+    preferred-width: 640px;
+    preferred-height: 480px;
+    min-height: 420px;
+    min-width: 540px;
     background: Theme.panel;
     in-out property <string> file;
     in-out property <int> pivot-mode;
@@ -21,6 +22,7 @@ export component InstanceExtractionWindow inherits Window {
     in property <bool> ready;
     in property <bool> busy;
     callback prepare();
+    callback browse();
     callback extract();
     callback review();
     callback cancel();
@@ -29,19 +31,21 @@ export component InstanceExtractionWindow inherits Window {
       key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
     VerticalLayout {
         padding: Theme.space-xl;
-        spacing: 14px;
+        spacing: Theme.space-lg;
         Text { text: "Extract selection to instance"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
-        Text { text: "New child VMF · explicit relative path under the saved parent"; color: Theme.text-muted; }
-        LineEdit { text <=> root.file; enabled: !root.active; placeholder-text: "assemblies/platform.vmf"; }
-        HorizontalLayout {
-            spacing: 8px;
-            Text { text: "Pivot"; color: Theme.text-muted; vertical-alignment: center; }
-            ComboBox { model: ["World origin (0, 0, 0)", "Selection centre", "Custom"]; current-index <=> root.pivot-mode; enabled: !root.active; accessible-label: "Extraction pivot"; horizontal-stretch: 1; }
+        FieldRow {
+            label: "New map"; label-width: 80px; inset: false;
+            LineEdit { text <=> root.file; enabled: !root.active; placeholder-text: "assemblies/platform.vmf"; accessible-label: "New map path, relative to this map"; horizontal-stretch: 1; }
+            Button { text: "Browse…"; enabled: !root.active; clicked => { root.browse(); } }
+        }
+        FieldRow {
+            label: "Pivot"; label-width: 80px; inset: false;
+            ComboBox { model: ["World origin (0, 0, 0)", "Selection center", "Custom"]; current-index <=> root.pivot-mode; enabled: !root.active; accessible-label: "Extraction pivot"; horizontal-stretch: 1; }
         }
         if root.pivot-mode == 2 || root.active: HorizontalLayout {
-            spacing: 8px;
+            spacing: Theme.space;
             for label[index] in ["X", "Y", "Z"]: VerticalLayout {
-                spacing: 4px;
+                spacing: Theme.space-xs;
                 Text { text: label; color: Theme.text-muted; }
                 LineEdit {
                     enabled: !root.active && root.pivot-mode == 2;
@@ -55,21 +59,21 @@ export component InstanceExtractionWindow inherits Window {
                 }
             }
         }
-        Text { text: "Use child coordinates relative to the pivot. Cancel to change a prepared pivot."; color: Theme.text-muted; wrap: word-wrap; }
+        MutedText { text: "The new map is saved in or below the folder of this map. The pivot becomes its origin."; }
         ScrollView {
             content-width: self.width;
             vertical-stretch: 1;
             VerticalLayout { alignment: start; padding-right: Theme.space-lg; Text { text: root.summary; color: Theme.text-muted; wrap: word-wrap; } }
         }
         if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
-        Text { text: "Undo restores the parent. The child file stays on disk. Refresh instance contents after extraction."; color: Theme.text-muted; wrap: word-wrap; }
+        MutedText { text: "Undo restores this map. The new file stays on disk."; }
         HorizontalLayout {
-            spacing: 10px;
+            spacing: Theme.space;
             Button { text: "Cancel"; clicked => { root.cancel(); } }
             Rectangle { horizontal-stretch: 1; background: transparent; }
-            Button { text: "Review shared extraction"; enabled: root.active && !root.owned && !root.busy; clicked => { root.review(); } }
-            Button { text: "Prepare extraction"; enabled: !root.active; clicked => { root.prepare(); } }
-            Button { text: "Extract"; primary: true; enabled: root.ready && root.owned && !root.busy; clicked => { root.extract(); } }
+            if root.active && !root.owned: Button { text: "Review shared extraction"; enabled: !root.busy; clicked => { root.review(); } }
+            Button { text: "Prepare"; primary: !root.active; enabled: !root.active; clicked => { root.prepare(); } }
+            Button { text: "Extract"; primary: root.active; enabled: root.ready && root.owned && !root.busy; clicked => { root.extract(); } }
         }
     }
     }

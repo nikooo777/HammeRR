@@ -48,22 +48,86 @@ fn command_keys(bindings: &Bindings, id: &str) -> String {
     shortcut_command(id).map_or_else(String::new, |command| bindings.label(command))
 }
 
+fn search_terms(id: &str) -> &'static str {
+    match id {
+        "browse-materials" => "browser texture",
+        "browse-model" => "browse browser prop mesh",
+        "browse-sound" => "browse browser audio wav",
+        "browse-particle" => "browse browser effect",
+        "preferences" => "settings options",
+        "world-settings" => "map properties skybox worldspawn",
+        "face-textures" => "alignment uv texture application fit justify",
+        "overlay" => "decal",
+        "layers" => "visgroup",
+        "working-region" => "cordon radius culling",
+        "compile-region" => "cordon",
+        "reshape" => "vertex edge corner ridge",
+        "clip" => "slice cut split",
+        "carve" => "subtract boolean",
+        "hollow" => "room",
+        "tie" => "brush entity func_detail door",
+        "place-entity" => "add light prop spawn",
+        "repeat-array" => "duplicate copies pattern",
+        "surface-scatter" => "random foliage",
+        "object-report" => "search entity report go to id",
+        "map-checks" => "problems errors validate",
+        "pointfile" => "leak",
+        "leak-path" => "pointfile",
+        "run-map" => "play test launch game",
+        "compile" => "bsp vbsp vvis vrad",
+        "build-settings" => "compile options quality",
+        "compiled-visibility" => "pvs vis portals leaf",
+        "baked-lightmaps" => "lighting vrad",
+        "sky3d" => "skybox",
+        "prefabs" => "library",
+        "connections" => "inputs outputs i/o",
+        "bulk-connections" => "inputs outputs i/o",
+        "references" => "targetname",
+        "arrange-physics" => "drop simulate settle ragdoll",
+        "measurements" => "ruler distance dimensions",
+        "create-terrain" => "displacement",
+        "edit-terrain" => "displacement sculpt noise smooth blend",
+        "terrain-triangles" => "displacement walkable vertices",
+        "remove-terrain" => "displacement",
+        "manual" => "help documentation",
+        "undo" | "redo" => "history",
+        "recovery" => "autosave backup crash",
+        "frame-selection" => "center zoom focus",
+        _ => "",
+    }
+}
+
+fn word_stem(word: &str) -> &str {
+    ["ing", "ers", "er", "es", "e", "s"]
+        .iter()
+        .find_map(|suffix| word.strip_suffix(suffix).filter(|stem| stem.len() >= 4))
+        .unwrap_or(word)
+}
+
 fn command_rows(app: &AppWindow, session: &Session, query: &str) -> Vec<PaletteRow> {
     let bindings = session.keyboard_shortcuts_snapshot().current;
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    let mut ranked: Vec<(bool, PaletteRow)> = app
+    let mut ranked: Vec<((usize, bool), PaletteRow)> = app
         .get_palette_commands()
         .iter()
         .filter_map(|command| {
             let title = command.title.to_lowercase();
-            let text = format!("{title} {}", command.group.to_lowercase());
+            let text = format!(
+                "{title} {} {}",
+                command.group.to_lowercase(),
+                search_terms(&command.id)
+            );
             words
                 .iter()
-                .all(|word| text.contains(word.as_str()))
+                .all(|word| text.contains(word_stem(word)))
                 .then(|| {
-                    let leading = words
-                        .first()
-                        .is_some_and(|word| title.starts_with(word.as_str()));
+                    let distance = if title.starts_with(words.first().map_or("", String::as_str)) {
+                        0
+                    } else if words.iter().all(|word| title.contains(word_stem(word))) {
+                        1
+                    } else {
+                        2
+                    };
                     let row = PaletteRow {
                         object: false,
                         keys: command_keys(&bindings, &command.id).into(),
@@ -77,11 +141,11 @@ fn command_rows(app: &AppWindow, session: &Session, query: &str) -> Vec<PaletteR
                         kind: Default::default(),
                         enabled: command.enabled,
                     };
-                    (leading, row)
+                    ((distance, !row.enabled), row)
                 })
         })
         .collect();
-    ranked.sort_by_key(|(leading, row)| (!leading, !row.enabled));
+    ranked.sort_by_key(|(rank, _)| *rank);
     ranked.into_iter().map(|(_, row)| row).collect()
 }
 

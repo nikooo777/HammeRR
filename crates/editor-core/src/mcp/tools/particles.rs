@@ -32,7 +32,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Capture an owned effect_name choice for 1–64 whole info_particle_system point entities. Use id or ids; omit both for the exact current selection. Rejects incompatible members, duplicate or malformed target fields, unavailable/read-only definitions and active geometry previews without replacing the prior draft. Returns exact captured entities, actual stored source values and explicit mixed state; mixed values never select a default effect. resume=true reuses only a valid identical target set. Shared with Entity → Choose particles… and inspector Browse…. Source/history/camera remain unchanged until Apply."
+        description = "Capture an owned effect_name choice for 1–64 whole info_particle_system point entities. Use id or ids; omit both for the exact current selection. Rejects incompatible members, duplicate or malformed target fields, unavailable/read-only definitions and active geometry previews without replacing the prior draft. Returns exact captured entities, actual stored source values and explicit mixed state; mixed values never select a default effect. resume=true reuses only a valid identical target set. Shared with Entity → Assets → Choose particles… and inspector Browse…. Source/history/camera remain unchanged until Apply."
     )]
     pub(in crate::mcp) fn begin_particle_choice(
         &self,

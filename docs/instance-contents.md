@@ -6,14 +6,14 @@ View and edit shared objects while the parent map stays open.
 
 1. Create a saved [instance reference](instance-authoring.md).
 2. Open **Instance contents…**.
-3. Click **Refresh instance contents**.
+3. Click **Load contents**.
 4. Read dependency, content and unsupported-feature diagnostics.
 5. Enable **Instance contents** in **Overlays**.
-6. Click **Frame instance contents** to inspect the resolved geometry.
+6. Click **Frame** to inspect the resolved geometry.
 
 Refresh reads the saved VMFs. It checks brush-model materials, pivots and initial poses.
 Display, picking and framing load supported static-prop assets through the normal model cache.
-**Cancel refresh** stops the owned refresh. **Clear** removes the prepared reference display.
+**Cancel loading** stops the read. **Clear** removes the prepared reference display.
 
 ![Three transformed references to one arch assembly](images/instance-assemblies.png)
 
@@ -44,7 +44,7 @@ to select the outer reference.
 
 1. In **Overlays**, enable **Entity helpers**. Enable **Entity images** for icons.
 2. Select the reference to see its spotlight cones and sun direction.
-3. Click **Frame instance contents**. This also works for a child that has only markers.
+3. Click **Frame**. This also works for a child that has only markers.
 
 Markers include lights, spotlight targets, lighting origins, player starts,
 fog controllers and cubemap samples. Player starts show markers only.
@@ -53,10 +53,10 @@ fog controllers and cubemap samples. Player starts show markers only.
 
 1. Save supported `prop_static` entities in the child. Set any
    [prop values](instances.md#static-props-per-reference) on the parent reference.
-2. Return to the parent and click **Refresh instance contents**.
+2. Return to the parent and click **Load contents**.
 3. Enable **Instance contents** in **Overlays**.
 4. Click a displayed prop to select its outer containing reference.
-5. Click **Frame instance contents** to include the posed model bounds.
+5. Click **Frame** to include the posed model bounds.
 
 Repeated and nested references show the same supported meshes, skins and materials as root props.
 Use **Reload models** after model files change. Use **Reload material assets** after material files change.
@@ -65,17 +65,17 @@ Use **Reload models** after model files change. Use **Reload material assets** a
 
 ## Edit a child in the parent
 
-1. Click **Refresh instance contents**. Enable **Instance contents** in **Overlays**.
-2. Click **Edit child**. Select a **Child VMF**, including a nested file.
+1. Click **Load contents**. Enable **Instance contents** in **Overlays**.
+2. Expand **Edit instance map**. Select a **Map**, including a nested file.
 3. Select up to 64 objects. Click a selected row to remove it.
 4. Choose a **Change**. Use the child's XYZ axes. For **Rotate** or
-   **Scale brushes**, enter a local **Pivot XYZ**.
-5. Click **Preview**. Check all placements. Use **Frame instance contents**
+   **Scale brushes**, enter a local **Pivot**.
+5. Click **Preview**. Check all placements. Use **Frame**
    to see them in the parent.
-6. Click **Save child** or **Discard preview**. Refresh the references.
+6. Click **Save instance map** or **Discard preview**. Refresh the references.
 
 > [!WARNING]
-> **Save child** replaces the shared VMF on disk. This affects every map
+> **Save instance map** replaces the shared VMF on disk. This affects every map
 > that uses the file. Parent **Undo** cannot restore it.
 
 Move or rotate visible world brushes, whole detail entities, static props
@@ -83,7 +83,7 @@ and nested references. Scale applies to brushes and detail entities.
 For other objects, open the child separately.
 
 To change a nested reference's name scope, select it alone. Choose
-**Prefix names** or **Postfix names**. Enter a **Fix Up Name** or leave it
+**Prefix names** or **Postfix names**. Enter a **Text** or leave it
 empty for [automatic names](instances.md#names-and-parameters).
 A nested name can also use a whole token such as `$Wing`. Supply its
 value on each containing reference.

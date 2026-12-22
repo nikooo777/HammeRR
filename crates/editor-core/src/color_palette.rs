@@ -70,7 +70,7 @@ impl Store {
             file_name: FILE_NAME,
             lock_name: ".color-palette.lock",
             label: "Color palette",
-            reload: "Reload palette",
+            reload: "Reload the palette",
             saved_description: "saved colors",
             max_bytes: MAX_FILE_BYTES,
         }
@@ -200,7 +200,7 @@ pub(crate) fn change_entries(
     match action {
         "save" => {
             if entries.contains_key(name) {
-                return Err("This color name exists; choose Replace saved color explicitly".into());
+                return Err("This color name exists; choose Replace explicitly".into());
             }
             if entries.len() == MAX_ENTRIES {
                 return Err(format!(
@@ -360,7 +360,7 @@ impl Authority {
             let source = state
                 .source
                 .as_ref()
-                .ok_or("Reload palette before writing")?;
+                .ok_or("Reload the palette before writing")?;
             store.save(&entries, source)
         };
         match publication {
@@ -453,15 +453,15 @@ impl State {
     fn check_source(&mut self) -> Result<(), String> {
         if !self.ready {
             return Err(self.error().unwrap_or_else(|| {
-                "Color palette is unavailable; repair storage and Reload palette".into()
+                "Color palette is unavailable; repair storage and Reload the palette".into()
             }));
         }
         self.write_committed = false;
         let result = self.store.as_ref().map_err(Clone::clone).and_then(|store| {
-            let expected = self.source.as_ref().ok_or("Reload palette before using saved colors")?;
+            let expected = self.source.as_ref().ok_or("Reload the palette before using saved colors")?;
             let current = store.target().observe_from(expected)?;
             if current.source != expected.source {
-                return Err("Color palette changed outside this editor; Reload palette before using or changing it".into());
+                return Err("Color palette changed outside this editor; Reload the palette before using or changing it".into());
             }
             Ok(())
         });
@@ -475,6 +475,6 @@ impl State {
             "error":self.error(),"path":self.store.as_ref().ok().map(|store|store.directory.join(FILE_NAME).display().to_string()),
             "reload_available":self.store.is_ok(),"write_committed":self.write_committed,
             "limits":{"entries":MAX_ENTRIES,"name_characters":MAX_NAME_CHARACTERS,"name_bytes":MAX_NAME_BYTES,"file_bytes":MAX_FILE_BYTES},
-            "policy":"One shared user palette of exact normalized RGB colors. Choose the map source for undoable map-local saved colors. Brightness is independent. Explicit palette writes persist even when a map color draft is Cancelled. No gamma conversion or automatic file reload. Participating Linux writers coordinate; external changes require Reload palette."})
+            "policy":"One shared user palette of exact normalized RGB colors. Choose the map source for undoable map-local saved colors. Brightness is independent. Explicit palette writes persist even when a map color draft is Cancelled. No gamma conversion or automatic file reload. Participating Linux writers coordinate; external changes require Reload the palette."})
     }
 }

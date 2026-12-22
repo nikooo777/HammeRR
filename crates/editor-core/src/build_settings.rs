@@ -161,7 +161,7 @@ impl BuildSettings {
         .filter_map(|(enabled, label)| enabled.then_some(label))
         .collect::<Vec<_>>();
         let mut description = format!(
-            "{} · {} · {} · {} · {} · {} · {} · {}° brush smoothing · {} lighting work units",
+            "{} · {} · {} · {} · {} · {} · {} · {}° brush smoothing",
             options.lighting.label(),
             options.terrain_lighting_normals.label(),
             options.physics.label(),
@@ -170,8 +170,13 @@ impl BuildSettings {
             options.sky_quality.label(),
             compiler::bounce_label(options.bounces),
             options.smoothing_angle,
-            options.lighting_work_limit,
         );
+        if options.lighting_work_limit != compiler::DEFAULT_LIGHTING_WORK_LIMIT {
+            description.push_str(&format!(
+                " · {} lighting work units",
+                options.lighting_work_limit
+            ));
+        }
         if !enabled.is_empty() {
             description.push_str(" · ");
             description.push_str(&enabled.join(", "));

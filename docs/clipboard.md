@@ -10,18 +10,18 @@ Transfer a detached set of objects within or between maps.
 4. Open the destination map if required.
 5. Click **Paste…**.
 6. Check **Destination** and the object counts.
-7. Choose **In place** or **Offset** under **Placement**.
-8. If needed, expand **Transform placement** and set **Rotation (degrees)** and **Scale (1 = unchanged)** for X, Y and Z.
-9. Leave **Source pivot** at **Bounds center**, or choose **Custom** and enter **Pivot (units)**.
+7. Under **Placement**, choose **Same place**, or **Moved** and enter **Move by**.
+8. If needed, expand **Rotate and scale** and set **Rotation (°)** and **Scale**.
+9. Leave **Rotate around** at **Center**, or choose **Custom** and enter **Pivot**.
 10. Set **Keep textures attached** as required.
 11. Review external links.
-12. Click **Preview paste**.
+12. Click **Preview**.
 13. Inspect the result.
 14. Click **Apply paste**.
 
 Scale and rotation use world XYZ axes around the source pivot, with positive scale first.
 Custom pivot coordinates belong to the copied map.
-**Offset (units)** adds the final world translation; **In place** adds none.
+**Move by** is added last, in world units.
 Saved face partitions transfer with their materials and texture plans.
 
 ![Source module and a rotated, scaled paste](images/clipboard-placement.png)
@@ -35,13 +35,13 @@ Cancel discards the paste preview; a completed Cut remains a separate Undo step.
 ## References
 
 Supported internal references follow the new unique names.
-External references require **Keep external links by name**.
-For an unchanged same-map Cut, **Restore cut names** can reconnect incoming references.
+External references require **Keep links to objects outside the copy**.
+For an unchanged same-map Cut, **Give cut objects their old names back** can reconnect incoming references.
 An intervening edit, Undo or definition reload invalidates that receipt.
 
 ## Between editors
 
-**Read system clipboard** and **Publish to system clipboard** use UTF-8 VMF text for HammeRR.
+**Read clipboard** and **Copy to clipboard** use UTF-8 VMF text for HammeRR.
 Hammer/Hammer++ keeps copied map objects in process; ordinary VMF text is not its native object-paste format.
 Use a VMF file to hand objects between these editors.
 

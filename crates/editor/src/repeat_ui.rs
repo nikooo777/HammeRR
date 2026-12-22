@@ -102,7 +102,7 @@ fn options(window: &RepeatWindow) -> Result<Request, String> {
     let local = match window.get_space_index() {
         0 => false,
         1 => true,
-        _ => return Err("Choose World or Source local".into()),
+        _ => return Err("Choose World or Object".into()),
     };
     let (pivot_source, pivot) = pivot_options(window)?;
     Ok(Request {
@@ -399,13 +399,13 @@ fn present(window: &RepeatWindow, report: &Value) {
     } else {
         if preview["space"] == "local" {
             lines.push(format!(
-                "Source local · fixed frame from {}",
+                "Along the object’s own axes · {}",
                 preview["frame_source"].as_str().unwrap_or_default()
             ));
         }
         let scale = &preview["scale"];
         lines.push(format!(
-            "Scale factor per copy · X {} · Y {} · Z {}",
+            "Scale by {} · {} · {}",
             scale[0], scale[1], scale[2]
         ));
     }
@@ -451,9 +451,6 @@ fn with_window<R>(
 impl Controller {
     pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
         let window = RepeatWindow::new()?;
-        window
-            .window()
-            .set_size(slint::LogicalSize::new(720.0, 860.0));
         let context: Rc<RefCell<Option<Context>>> = Rc::new(RefCell::new(None));
         let token = Rc::new(Cell::new(None));
         let prepared = Rc::new(RefCell::new(None));

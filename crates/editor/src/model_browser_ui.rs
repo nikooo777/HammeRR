@@ -5,93 +5,65 @@ use slint::{ComponentHandle, Model};
 
 use crate::{
     ModelBodygroupRow, ModelBrowserWindow, ModelChoiceRow,
+    asset_catalog::{self, ALL, PAGE_SIZE},
     model_preview::PreviewRenderer,
     runtime::{DocumentAccess, DocumentContinuation},
     session::{Actor, Session},
 };
 
-const PAGE_SIZE: usize = 60;
-
 pub struct Controller {
     pub window: ModelBrowserWindow,
     token: Rc<Cell<Option<u64>>>,
-    catalog: Rc<RefCell<Catalog>>,
+    sources: Rc<RefCell<Vec<String>>>,
     preview: Rc<RefCell<Preview>>,
 }
 
-#[derive(Default)]
-struct Catalog {
-    groups: Vec<String>,
-    sources: Vec<String>,
-    offset: usize,
+fn mesh_count(count: u64) -> String {
+    match count {
+        1 => "1 mesh".to_owned(),
+        count => format!("{count} meshes"),
+    }
 }
 
-fn refresh_catalog(window: &ModelBrowserWindow, session: &mut Session, state: &mut Catalog) {
-    let group = state
-        .groups
-        .get(window.get_group_index() as usize)
-        .map_or("all", String::as_str)
-        .to_owned();
-    let source = state
-        .sources
+fn load_catalog(
+    window: &ModelBrowserWindow,
+    session: &mut Session,
+    sources: &mut Vec<String>,
+    start: usize,
+) {
+    let group = window.get_group().to_string();
+    let source = sources
         .get(window.get_source_index() as usize)
-        .map_or("all", String::as_str)
+        .map_or(ALL, String::as_str)
         .to_owned();
-    let result = session.browse_models_filtered(
+    let report = match session.browse_models_filtered(
         &window.get_query(),
         &group,
-        state.offset,
+        start,
         PAGE_SIZE,
         Some(&source),
-    );
-    let report = match result {
+    ) {
         Ok(report) => report,
         Err(error) => {
-            window.set_rows(slint::ModelRc::new(slint::VecModel::from(Vec::<
-                ModelChoiceRow,
-            >::new(
-            ))));
-            window.set_can_previous(false);
-            window.set_can_next(false);
-            window.set_page_info("Model catalog unavailable".into());
+            window.set_rows(Default::default());
+            window.set_total(0);
+            window.set_catalog_label("The model list is unavailable".into());
             window.set_message(error.into());
             return;
         }
     };
-    state.groups = report["groups"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| row["id"].as_str().unwrap().into())
-        .collect();
-    window.set_groups(slint::ModelRc::new(slint::VecModel::from(
-        report["groups"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| format!("{} ({})", row["label"].as_str().unwrap(), row["count"]).into())
-            .collect::<Vec<slint::SharedString>>(),
-    )));
-    let index = state
-        .groups
-        .iter()
-        .position(|candidate| candidate == &group)
-        .unwrap_or(0);
-    window.set_group_index(index as i32);
+    window.set_groups(asset_catalog::report_group_rows(&report));
     let mut source_labels = vec![
         "All sources".into(),
         "Directories".into(),
         "VPK archives".into(),
         "Unavailable".into(),
     ];
-    state.sources = vec![
-        "all".into(),
-        "directory".into(),
-        "vpk".into(),
-        "unavailable".into(),
-    ];
+    *sources = [ALL, "directory", "vpk", "unavailable"]
+        .map(str::to_owned)
+        .to_vec();
     for row in report["sources"].as_array().unwrap() {
-        state.sources.push(row["id"].as_str().unwrap().into());
+        sources.push(row["id"].as_str().unwrap().into());
         source_labels.push(
             format!(
                 "{} · {}",
@@ -103,57 +75,38 @@ fn refresh_catalog(window: &ModelBrowserWindow, session: &mut Session, state: &m
     }
     window.set_source_labels(slint::ModelRc::new(slint::VecModel::from(source_labels)));
     window.set_source_index(
-        state
-            .sources
+        sources
             .iter()
             .position(|candidate| candidate == &source)
             .unwrap_or(0) as i32,
     );
-    if state.groups[index] != group {
-        state.offset = 0;
-        refresh_catalog(window, session, state);
+    if !asset_catalog::has_group(&report, &group) {
+        window.set_group(ALL.into());
+        load_catalog(window, session, sources, 0);
         return;
     }
-    window.set_rows(slint::ModelRc::new(slint::VecModel::from(
-        report["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| ModelChoiceRow {
-                path: row["path"].as_str().unwrap().into(),
-                name: row["name"].as_str().unwrap().into(),
-                folder: row["folder"]
-                    .as_str()
-                    .unwrap()
-                    .trim_start_matches("models/")
-                    .into(),
-                source: row["source"]["mount"].as_str().map_or_else(
-                    || "Current MDL source unavailable".into(),
-                    |mount| {
-                        format!(
-                            "Current MDL: {} · {mount}",
-                            row["source"]["kind"].as_str().unwrap()
-                        )
-                        .into()
-                    },
-                ),
-            })
-            .collect::<Vec<_>>(),
-    )));
-    let total = report["total"].as_u64().unwrap() as usize;
-    window.set_can_previous(state.offset > 0);
-    window.set_can_next(state.offset.saturating_add(PAGE_SIZE) < total);
-    window.set_page_info(if total == 0 {
-        "No models".into()
-    } else {
-        format!(
-            "{}–{} of {}",
-            state.offset + 1,
-            (state.offset + PAGE_SIZE).min(total),
-            total
-        )
-        .into()
-    });
+    let rows = report["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| ModelChoiceRow {
+            path: row["path"].as_str().unwrap().into(),
+            name: row["name"]
+                .as_str()
+                .unwrap()
+                .trim_end_matches(".mdl")
+                .into(),
+            folder: row["folder"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("models/")
+                .into(),
+        })
+        .collect();
+    window.set_rows(asset_catalog::extend_rows(window.get_rows(), start, rows));
+    let total = asset_catalog::total(&report);
+    window.set_total(total as i32);
+    window.set_catalog_label(asset_catalog::count_label(total, "model", "models"));
 }
 
 type PreviewKey = (u64, String, usize, u32, u64);
@@ -179,24 +132,6 @@ fn choice_key(report: &serde_json::Value, generation: u64) -> Option<PreviewKey>
     })
 }
 
-fn fit_window(window: &ModelBrowserWindow, groups: usize) {
-    let height = (750.0
-        + groups as f32 * 70.0
-        + if window.get_show_materials() {
-            100.0
-        } else {
-            0.0
-        })
-    .min(900.0);
-    let size = window.window().size();
-    let scale = window.window().scale_factor();
-    if size.height as f32 / scale < height {
-        window
-            .window()
-            .set_size(slint::LogicalSize::new(size.width as f32 / scale, height));
-    }
-}
-
 fn present_targets(window: &ModelBrowserWindow, report: &serde_json::Value) {
     let count = report["count"].as_u64().unwrap();
     let source = &report["source_fields"][0];
@@ -220,7 +155,7 @@ fn present_targets(window: &ModelBrowserWindow, report: &serde_json::Value) {
         .join(" · ");
     window.set_source_summary(
         format!(
-            "{count} captured {} · {fields}",
+            "{count} {} · {fields}",
             if count == 1 { "entity" } else { "entities" }
         )
         .into(),
@@ -279,24 +214,25 @@ fn present(
             selected: group["selected"].as_u64().unwrap() as i32,
         })
         .collect::<Vec<_>>();
-    fit_window(window, rows.len());
     window.set_bodygroups(slint::ModelRc::new(slint::VecModel::from(rows)));
     window.set_geometry(if asset["blank"] == true {
-        "No model geometry · entity helper".into()
+        "No visible geometry".into()
     } else {
         format!(
-            "{} triangles · {} vertices · {} meshes",
-            asset["triangles"], asset["vertices"], asset["meshes"]
+            "{} triangles · {} vertices · {}",
+            asset["triangles"],
+            asset["vertices"],
+            mesh_count(asset["meshes"].as_u64().unwrap_or_default())
         )
         .into()
     });
     window.set_dimensions(if asset["blank"] == true {
-        "Blank body selection".into()
+        "This body is empty".into()
     } else {
         let low = &asset["local_bounds"][0];
         let high = &asset["local_bounds"][1];
         format!(
-            "Size · {:.1} × {:.1} × {:.1} units",
+            "{:.0} × {:.0} × {:.0} units",
             high[0].as_f64().unwrap() - low[0].as_f64().unwrap(),
             high[1].as_f64().unwrap() - low[1].as_f64().unwrap(),
             high[2].as_f64().unwrap() - low[2].as_f64().unwrap()
@@ -315,10 +251,10 @@ fn present(
     );
     window.set_material_count(asset["materials"].as_array().unwrap().len() as i32);
     window.set_provenance(asset["sources"].as_array().map_or_else(
-        || "Cached model origins unavailable".into(),
+        || "The source files are unknown".into(),
         |sources| {
             format!(
-                "Captured at model load; current files unverified\n{}",
+                "{}",
                 sources
                     .iter()
                     .map(|source| format!(
@@ -363,9 +299,14 @@ fn present(
     preview.dirty = false;
     window.set_has_preview(true);
     window.set_can_apply(true);
-    window.set_message(if let Some(error) = asset["material_error"].as_str() {
-        format!("Model materials unavailable: {error}").into()
-    } else if asset["blank"]==true {"Blank bodygroups show an editor helper. Use model applies this choice to every captured entity.".into()}else if asset["pose"]=="reference" {"Reference pose; animation sequences are not played. Viewports preview every captured visible entity. Use model applies the choice together.".into()}else{"Viewports preview every captured visible entity. Use model applies model, skin and bodygroups to the captured set together.".into()});
+    window.set_message(
+        asset["material_error"]
+            .as_str()
+            .map(|error| format!("The materials are unavailable: {error}"))
+            .unwrap_or_default()
+            .into(),
+    );
+    window.set_hint("The viewport previews your choice".into());
 }
 
 fn preview(
@@ -428,51 +369,25 @@ impl Controller {
     pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
         let continuation = access.downgrade();
         let window = ModelBrowserWindow::new()?;
-        window
-            .window()
-            .set_size(slint::LogicalSize::new(960.0, 750.0));
         let token = Rc::new(Cell::new(None));
-        let catalog = Rc::new(RefCell::new(Catalog::default()));
+        let sources = Rc::new(RefCell::new(Vec::new()));
         let renderer = Rc::new(RefCell::new(Preview::default()));
-        window.on_resize_details({
-            let window = window.as_weak();
-            move || {
-                if let Some(window) = window.upgrade() {
-                    fit_window(&window, window.get_bodygroups().row_count());
-                }
-            }
-        });
         window.on_search({
-            let (window, continuation, catalog) =
-                (window.as_weak(), continuation.clone(), catalog.clone());
+            let (window, continuation, sources) =
+                (window.as_weak(), continuation.clone(), sources.clone());
             move || {
                 callback(&window, &continuation, |window, session| {
-                    let mut state = catalog.borrow_mut();
-                    state.offset = 0;
-                    refresh_catalog(&window, session, &mut state);
+                    load_catalog(&window, session, &mut sources.borrow_mut(), 0);
                 })
             }
         });
-        window.on_group_changed({
-            let window = window.as_weak();
+        window.on_load_more({
+            let (window, continuation, sources) =
+                (window.as_weak(), continuation.clone(), sources.clone());
             move || {
-                if let Some(window) = window.upgrade() {
-                    window.invoke_search();
-                }
-            }
-        });
-        window.on_page({
-            let (window, continuation, catalog) =
-                (window.as_weak(), continuation.clone(), catalog.clone());
-            move |direction| {
                 callback(&window, &continuation, |window, session| {
-                    let mut state = catalog.borrow_mut();
-                    state.offset = if direction < 0 {
-                        state.offset.saturating_sub(PAGE_SIZE)
-                    } else {
-                        state.offset.saturating_add(PAGE_SIZE)
-                    };
-                    refresh_catalog(&window, session, &mut state);
+                    let start = window.get_rows().row_count();
+                    load_catalog(&window, session, &mut sources.borrow_mut(), start);
                 })
             }
         });
@@ -564,7 +479,7 @@ impl Controller {
                     window.set_materials("".into());
                     window.set_material_count(0);
                     window.set_bodygroups(Default::default());
-                    window.set_message("Preview the model path before applying it.".into());
+                    window.set_message("Press Preview to check this path.".into());
                 }
             }
         });
@@ -648,7 +563,7 @@ impl Controller {
         Ok(Self {
             window,
             token,
-            catalog,
+            sources,
             preview: renderer,
         })
     }
@@ -668,10 +583,10 @@ impl Controller {
         }
         self.token.set(Some(token));
         self.window.set_query("".into());
-        self.window.set_group_index(0);
+        self.window.set_group(ALL.into());
         self.window.set_source_index(0);
-        *self.catalog.borrow_mut() = Catalog::default();
-        refresh_catalog(&self.window, session, &mut self.catalog.borrow_mut());
+        self.sources.borrow_mut().clear();
+        load_catalog(&self.window, session, &mut self.sources.borrow_mut(), 0);
         present_targets(&self.window, &report);
         self.window
             .set_path(report["path"].as_str().unwrap_or_default().into());
@@ -697,13 +612,16 @@ impl Controller {
         self.window.set_provenance("".into());
         self.window.set_materials("".into());
         self.window.set_material_count(0);
-        self.window.set_show_materials(false);
-        self.window
-            .set_message(if self.window.get_source_mixed() {
-                "Source fields are mixed. Choose a model and common skin/bodygroups for the captured entities."
+        self.window.set_show_files(false);
+        self.window.set_message("".into());
+        self.window.set_hint(
+            if self.window.get_source_mixed() {
+                "They differ now. Your choice applies to all of them"
             } else {
-                "Choose a model. Use model applies it to every captured entity."
-            }.into());
+                ""
+            }
+            .into(),
+        );
         if !report["asset"].is_null() {
             present(
                 &self.window,

@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { Icon, IconButton, MaterialField, SectionHeader } from "kit.slint";
 import {Button,CheckBox,ComboBox,LineEdit,ScrollView} from "widgets.slint";
 
 export struct PolygonCorner { label:string, u:string, v:string, x:float, y:float }
@@ -6,7 +7,10 @@ export struct PolygonCorner { label:string, u:string, v:string, x:float, y:float
 export component PolygonWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
-    title:"Draw polygon - HammeRR";preferred-width:900px;preferred-height:740px;
+    title:"Draw polygon - HammeRR";preferred-width: 860px;
+    preferred-height: 680px;
+    min-width: 760px;
+    min-height: 620px;
     in-out property <int> axis:2;
     in-out property <string> base:"0";
     in-out property <string> depth:"64";
@@ -32,11 +36,11 @@ export component PolygonWindow inherits Window {
     dialog-focus:=FocusScope {
         key-pressed(event)=>{if event.text==Key.Escape{root.cancel();accept}else{reject}}
         VerticalLayout {
-            padding: Theme.space-xl;spacing:12px;
-            Text {text:"Draw a polygon, then give it depth";font-size: Theme.font-display;font-weight:600;}
-            Text {text:"Click corners in boundary order. The last corner closes to the first automatically.";wrap:word-wrap;color:Theme.text-muted;}
+            padding: Theme.space-xl;spacing:Theme.space-lg;
+            Text {text:"Draw polygon";font-size: Theme.font-display;font-weight:600;}
+            Text {text:"Click the corners in order around the outline. It closes by itself.";wrap:word-wrap;color:Theme.text-muted;}
             HorizontalLayout {
-                spacing:10px;
+                spacing:Theme.space;
                 Text {text:"Plane";vertical-alignment:center;color:Theme.text-muted;}
                 ComboBox {width:200px;model:["YZ · depth along X","XZ · depth along Y","XY · depth along Z"];current-index<=>root.axis;selected=>{root.edited();}}
                 Rectangle {horizontal-stretch:1;}
@@ -47,9 +51,9 @@ export component PolygonWindow inherits Window {
                 CheckBox {text:"Snap corners to grid";checked<=>root.snap;toggled=>{root.edited();}}
             }
             HorizontalLayout {
-                spacing:16px;vertical-stretch:1;
+                spacing:Theme.space-xl;vertical-stretch:1;
                 VerticalLayout {
-                    spacing:8px;horizontal-stretch:1;
+                    spacing:Theme.space;horizontal-stretch:1;
                     Rectangle {
                         background:Theme.control;border-width:1px;border-color:Theme.border-strong;clip:true;
                         min-height:320px;vertical-stretch:1;
@@ -67,7 +71,7 @@ export component PolygonWindow inherits Window {
                         }
                     }
                     HorizontalLayout {
-                        spacing:7px;
+                        spacing:Theme.space;
                         Text {text:"View center";vertical-alignment:center;color:Theme.text-muted;}
                         LineEdit {width:90px;text<=>root.center-u;input-type:decimal;edited=>{root.view-edited();}}
                         LineEdit {width:90px;text<=>root.center-v;input-type:decimal;edited=>{root.view-edited();}}
@@ -75,57 +79,42 @@ export component PolygonWindow inherits Window {
                         LineEdit {width:90px;text<=>root.span;input-type:decimal;edited=>{root.view-edited();}}
                     }
                     HorizontalLayout {
-                        spacing:8px;
+                        spacing:Theme.space;
                         Button {text:"Undo corner";enabled:root.corners.length>0;clicked=>{root.undo-corner();}}
                         Button {text:"Clear outline";enabled:root.corners.length>0;clicked=>{root.clear-corners();}}
                         Rectangle {horizontal-stretch:1;}
                     }
                 }
                 VerticalLayout {
-                    width:300px;horizontal-stretch:0;spacing:8px;
-                    Text {text:root.axis==0 ? "Corners · Y / Z" : root.axis==1 ? "Corners · X / Z" : "Corners · X / Y";font-weight:600;}
+                    width:300px;horizontal-stretch:0;spacing:Theme.space;
+                    SectionHeader { text: root.axis == 0 ? "CORNERS · Y / Z" : root.axis == 1 ? "CORNERS · X / Z" : "CORNERS · X / Y"; collapsible: false; inset: false; }
                     ScrollView {
                         vertical-stretch:1;
                         VerticalLayout {
-                            spacing:5px;
+                            spacing:Theme.space-xs;
                             for corner[index] in root.corners:HorizontalLayout {
-                                spacing:5px;min-height:32px;max-height:32px;
+                                spacing:Theme.space-xs;min-height:32px;max-height:32px;
                                 Text {text:corner.label;vertical-alignment:center;width:22px;}
                                 LineEdit {width:90px;text:corner.u;input-type:decimal;accepted=>{root.change-corner(index,self.text,corner.v);}}
                                 LineEdit {width:90px;text:corner.v;input-type:decimal;accepted=>{root.change-corner(index,corner.u,self.text);}}
-                                Button {text:"×";width:28px;clicked=>{root.remove-corner(index);}}
+                                IconButton { icon: Icon.trash; tooltip: "Remove corner"; clicked => { root.remove-corner(index); } }
                             }
                         }
                     }
                     HorizontalLayout {
-                        spacing:5px;
+                        spacing:Theme.space-xs;
                         LineEdit {width:85px;text<=>root.corner-u;input-type:decimal;}
                         LineEdit {width:85px;text<=>root.corner-v;input-type:decimal;}
                         Button {text:"Add corner";width:90px;clicked=>{root.add-corner();}}
                     }
-                    Text {text:"Exact corner changes use Enter. Concave outlines become several editable convex brushes.";wrap:word-wrap;color:Theme.text-muted;}
+                    Text {text:"Press Enter to apply a changed corner. A concave outline becomes several brushes.";wrap:word-wrap;color:Theme.text-faint;}
                 }
             }
-            HorizontalLayout {
-                spacing:10px;
-                Rectangle {
-                    width:48px;height:48px;background:Theme.field;border-radius:Theme.radius-sm;border-width:1px;border-color:Theme.border;
-                    Image {source:root.material-image;width:parent.width;height:parent.height;image-fit:contain;}
-                }
-                VerticalLayout {
-                    spacing:3px;alignment:center;
-                    Text {text:"Material";color:Theme.text-muted;}
-                    HorizontalLayout {
-                        spacing:Theme.space;
-                        LineEdit {text<=>root.material;accessible-label:"Material";edited=>{root.edited();}}
-                        Button {text:"Browse materials…";clicked=>{root.browse-material();}}
-                    }
-                }
-            }
+            MaterialField { thumbnail: root.material-image; material <=> root.material; edited => { root.edited(); } browse => { root.browse-material(); } }
             if root.summary!="": Text {text:root.summary;wrap:word-wrap;}
             if root.message!="": Text {text:root.message;wrap:word-wrap;color:Theme.text-muted;}
             HorizontalLayout {
-                spacing:10px;
+                spacing:Theme.space;
                 Button {text:"Cancel";clicked=>{root.cancel();}}
                 Rectangle {horizontal-stretch:1;}
                 Button {text:"Preview polygon";enabled:root.corners.length>=3;clicked=>{root.preview();}}

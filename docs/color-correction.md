@@ -4,9 +4,9 @@
 
 Preview one Source color lookup table (LUT) across the complete editor viewport.
 
-1. Open **Color correction…** in the viewport controls.
-2. Enter an explicit file path in **Source .raw LUT path**.
-3. Click **Load LUT**. Check the source status. Loading turns the preview off.
+1. Open **View → Previews → Color correction…**.
+2. Click **Browse…** and choose a `.raw` color table. To use a path, enter it and click **Load**.
+3. Check the source status. Loading turns the preview off.
 4. Select **Enable color correction**.
 5. Set **Weight** from `0` to `1`. Use `0` for the original display colors and `1` for full correction.
 6. Click **Apply preview**.
@@ -14,7 +14,7 @@ Preview one Source color lookup table (LUT) across the complete editor viewport.
 ![A map viewport with color correction](images/color-correction-preview.png)
 
 To disable the preview, clear **Enable color correction** and click **Apply preview**.
-**Clear LUT** disables the preview and clears its source and error. **Close** closes
+**Clear** disables the preview and clears its source and error. **Close** closes
 the window; it does not undo a completed load or applied settings.
 
 ## Limits

@@ -1,14 +1,14 @@
 import { Theme } from "theme.slint";
-import { Button, ComboBox, LineEdit, ScrollView } from "widgets.slint";
-import { FieldRow, Segmented, SelectableRow } from "kit.slint";
+import { Button, ComboBox, LineEdit, ListView, ScrollView } from "widgets.slint";
+import { FieldRow, ListFrame, MutedText, Pager, Segmented, SelectableRow } from "kit.slint";
 
 export component InstanceContentsWindow inherits Window {
+    preferred-width: 640px;
+    preferred-height: 480px;
+    min-width: 520px;
+    min-height: 380px;
     default-font-size: Theme.font;
     title: "Instance contents - HammeRR";
-    preferred-width: 850px;
-    preferred-height: 690px;
-    min-width: 630px;
-    min-height: 510px;
     background: Theme.panel;
     in-out property <bool> editing;
     in property <[string]> child-files;
@@ -55,14 +55,14 @@ export component InstanceContentsWindow inherits Window {
       key-pressed(event) => { if event.text == Key.Escape { root.close-dialog(); accept } else { reject } }
     VerticalLayout {
         padding: Theme.space-xl;
-        spacing: 12px;
+        spacing: Theme.space-lg;
         HorizontalLayout {
             spacing: Theme.space;
             Text { text: "Instance contents"; font-size: Theme.font-display; font-weight: 600; color: Theme.text; vertical-alignment: center; }
             Rectangle { horizontal-stretch: 1; }
             if !root.preview: Segmented {
                 label: "Instance view";
-                options: ["References", "Edit child"];
+                options: ["Contents", "Edit instance map"];
                 current: root.editing ? 1 : 0;
                 enabled: root.child-files.length > 0 && !root.loading;
                 activated(index) => {
@@ -73,70 +73,51 @@ export component InstanceContentsWindow inherits Window {
         }
         if !root.editing && !root.preview: HorizontalLayout {
             spacing: Theme.space;
-            Button { text: "Refresh instance contents"; enabled: !root.loading; clicked => { root.refresh-contents(); } }
-            if root.loading: Button { text: "Cancel refresh"; enabled: root.cancellable; clicked => { root.cancel-refresh(); } }
+            Button { text: "Load contents"; enabled: !root.loading; clicked => { root.refresh-contents(); } }
+            if root.loading: Button { text: "Cancel loading"; enabled: root.cancellable; clicked => { root.cancel-refresh(); } }
             if !root.loading: Button { text: "Clear"; enabled: root.can-clear; clicked => { root.clear-contents(); } }
             Rectangle { horizontal-stretch: 1; }
-            Button { text: "Frame instance contents"; enabled: root.can-frame; clicked => { root.frame-contents(); } }
+            Button { text: "Frame"; enabled: root.can-frame; clicked => { root.frame-contents(); } }
         }
         if root.editing && !root.preview: FieldRow {
-            label: "Child VMF";
+            label: "Map";
             inset: false;
             ComboBox {
                 model: root.child-files;
                 current-index <=> root.child-index;
-                accessible-label: "Child VMF";
+                accessible-label: "Map";
                 selected(value) => { root.load-child(0); }
             }
         }
         if root.preview-status != "": Text { text: root.preview-status; color: Theme.info; wrap: word-wrap; }
-        if root.editing && !root.preview: ScrollView {
-            content-width: self.width;
+        if root.editing && !root.preview: ListFrame {
             vertical-stretch: 1;
-            VerticalLayout {
-                spacing: Theme.space-xs;
-                alignment: start;
-                padding-right: Theme.space-lg;
-                if root.child-rows.length == 0: Text {
-                    text: "No editable brushes, detail entities, static props or nested references.";
-                    color: Theme.text-muted;
-                    wrap: word-wrap;
-                }
+            min-height: 120px;
+            empty: root.child-rows.length == 0;
+            empty-text: "No editable brushes, detail entities, static props or nested instances.";
+            ListView {
                 for row[i] in root.child-rows: SelectableRow {
                     label: row;
                     selected: root.child-chosen[i];
-                    height: Theme.control-height + Theme.space;
+                    height: 32px;
                     clicked => { root.toggle-child(i); }
-                    Text {
-                        x: Theme.space;
-                        width: parent.width - 2 * Theme.space;
-                        vertical-alignment: center;
-                        text: row;
-                        color: Theme.text;
-                        overflow: elide;
-                    }
+                    Text { x: Theme.space; width: parent.width - 2 * Theme.space; vertical-alignment: center; text: row; color: Theme.text; overflow: elide; }
                 }
             }
         }
-        if root.editing && !root.preview: HorizontalLayout {
-            spacing: Theme.space;
-            Button { text: "Previous"; enabled: root.child-previous; clicked => { root.load-child(-1); } }
-            Text { text: root.child-selection == "" ? "Select one or more objects" : root.child-selection;
-                vertical-alignment: center; color: Theme.text-muted; horizontal-stretch: 1; overflow: elide; }
-            Button { text: "Next"; enabled: root.child-next; clicked => { root.load-child(1); } }
-        }
+        if root.editing && !root.preview: Pager { previous: root.child-previous; next: root.child-next; label: root.child-selection == "" ? "Choose one or more objects." : root.child-selection; turn(step) => { root.load-child(step); } }
         if root.editing && !root.preview: FieldRow {
             label: "Change";
             inset: false;
             ComboBox {
                 model: ["Move", "Rotate", "Scale brushes", "Prefix names", "Postfix names", "No name fixup"];
                 current-index <=> root.operation;
-                accessible-label: "Child change";
+                accessible-label: "Change";
                 selected(value) => { root.operand = ""; }
             }
         }
         if root.editing && !root.preview && root.operation != 5: FieldRow {
-            label: root.operation == 0 ? "Offset XYZ" : root.operation == 1 ? "Degrees XYZ" : root.operation == 2 ? "Scale XYZ" : "Fix Up Name";
+            label: root.operation == 0 ? "Offset" : root.operation == 1 ? "Degrees" : root.operation == 2 ? "Scale" : "Text";
             inset: false;
             LineEdit {
                 text <=> root.operand;
@@ -145,9 +126,9 @@ export component InstanceContentsWindow inherits Window {
             }
         }
         if root.editing && !root.preview && (root.operation == 1 || root.operation == 2): FieldRow {
-            label: "Pivot XYZ";
+            label: "Pivot";
             inset: false;
-            LineEdit { text <=> root.pivot; accessible-label: "Pivot XYZ"; }
+            LineEdit { text <=> root.pivot; accessible-label: "Pivot"; }
         }
         if !root.editing || root.preview: ScrollView {
             content-width: self.width;
@@ -156,6 +137,7 @@ export component InstanceContentsWindow inherits Window {
                 spacing: Theme.space-lg;
                 alignment: start;
                 padding-right: Theme.space-lg;
+                if !root.preview && root.summary == "" && root.owners == "" && root.diagnostics == "": MutedText { text: "Load the contents to see what the instances in this map contain."; }
                 if root.preview: Text { text: root.child-preview; color: Theme.accent; wrap: word-wrap; }
                 if root.summary != "": Text { text: root.summary; color: Theme.text-muted; wrap: word-wrap; }
                 if root.source != "": Text { text: root.source; color: Theme.text-faint; wrap: word-wrap; }
@@ -163,24 +145,18 @@ export component InstanceContentsWindow inherits Window {
                 if root.diagnostics != "": Text { text: root.diagnostics; color: Theme.warning; wrap: word-wrap; }
             }
         }
-        if !root.editing && !root.preview: HorizontalLayout {
-            spacing: Theme.space;
-            Button { text: "Previous"; enabled: root.has-previous; clicked => { root.previous(); } }
-            Text { text: root.page-summary; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; }
-            Button { text: "Next"; enabled: root.has-next; clicked => { root.next(); } }
-        }
-        if root.preview: Text { text: "Save child writes to the shared VMF. This affects all maps that use it. Parent Undo cannot restore it."; color: Theme.warning; wrap: word-wrap; }
-        if root.editing && !root.preview: Text { text: "Use child coordinates. Preview updates all placements in this parent."; color: Theme.text-muted; wrap: word-wrap; }
+        if !root.editing && !root.preview && (root.has-previous || root.has-next || root.page-summary != ""): Pager { previous: root.has-previous; next: root.has-next; label: root.page-summary; turn(step) => { if step < 0 { root.previous(); } else { root.next(); } } }
+        if root.preview: Text { text: "Saving changes the shared map file, so every map that uses it changes too. Undo cannot bring it back."; color: Theme.warning; wrap: word-wrap; }
+        if root.editing && !root.preview: Text { text: "Enter X Y Z in the coordinates of the instance map. The preview updates every placement in this map."; color: Theme.text-muted; wrap: word-wrap; }
         if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
         HorizontalLayout {
             spacing: Theme.space;
-            if root.editing || root.preview: Button { text: "Close"; clicked => { root.close-dialog(); } }
+            Button { text: "Close"; clicked => { root.close-dialog(); } }
             if root.preview: Button { text: "Discard preview"; clicked => { root.discard-child(); } }
             Rectangle { horizontal-stretch: 1; }
-            if root.preview: Button { text: "Frame instance contents"; enabled: root.can-frame; clicked => { root.frame-contents(); } }
-            if root.preview: Button { text: "Save child"; primary: true; enabled: root.can-save; clicked => { root.save-child(); } }
+            if root.preview: Button { text: "Frame"; enabled: root.can-frame; clicked => { root.frame-contents(); } }
+            if root.preview: Button { text: "Save instance map"; primary: true; enabled: root.can-save; clicked => { root.save-child(); } }
             if root.editing && !root.preview: Button { text: "Preview"; primary: true; enabled: root.child-selection != ""; clicked => { root.preview-child(); } }
-            if !root.editing && !root.preview: Button { text: "Close"; clicked => { root.close-dialog(); } }
         }
     }
     }

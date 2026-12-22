@@ -47,7 +47,7 @@ not a force or a tension measurement.
 
 ## Preview a rope
 
-1. Choose **Textured**, then open **View → Rope preview…** and enable
+1. Choose **Textured**, then open **View → Previews → Rope preview…** and enable
    **Enable rope preview**.
 2. Click **Prepare preview**. Read **Spans**, **Material**, **Attachments**,
    **Physics** and any **Needs attention** messages.

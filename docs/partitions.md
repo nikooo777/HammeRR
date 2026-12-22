@@ -9,9 +9,9 @@ Divide a brush face before raising, extruding or texturing its pieces.
 1. Open **Reshape brushes…**.
 2. Choose **Faces**.
 3. Select one convex face per brush.
-4. Choose **Flat partition**.
-5. Choose **Boundary cut**, then two connecting edges or **Trim corner**.
-6. Click **Stage flat partition**.
+4. Set **Tool** to **Cut a face**.
+5. Choose **Between two edges**, then the two edges to connect or **Trim corner**.
+6. Click **Preview flat pieces**.
 
 The dividing line appears without changing the brush.
 Use **Highlight pieces** or click pieces in the viewport to choose them.
@@ -19,7 +19,7 @@ Use **Highlight pieces** or click pieces in the viewport to choose them.
 
 ## Move the dividing line
 
-1. Enable **Adjust dividing edge**.
+1. Enable **Move the cut**.
 2. Set both endpoint percentages.
 3. Click **Preview cut**.
 
@@ -30,10 +30,10 @@ The line must stay inside the face and produce valid pieces.
 ![A closed face cut with independent skewed tile mapping](images/free-face-cuts.png)
 
 1. Open **Reshape brushes…**, choose **Faces**, and select one face.
-2. Choose **Flat partition**, then **Free face cuts** from the cut method list.
+2. Set **Tool** to **Cut a face**, then choose **Between two points**.
 3. Enter **Start** and **End** in world XYZ coordinates.
-4. Click **Stage face cut**.
-5. Enter another segment and click **Add cut segment**, if required.
+4. Click **Preview cut**.
+5. Enter another segment and click **Add another cut**, if required.
 6. Highlight triangle pieces and set their materials or texture placement.
 7. Inspect **Output brushes** and **Added brushes**.
 8. Click **Apply face cuts**, or **Keep flat pieces** to save the plan.
@@ -55,7 +55,7 @@ plan. Invalid changes retain the current plan.
 1. Set the ridge height.
 2. Optionally enable **Keep roof texture at corners** or **Keep neighboring textures at corners**.
 3. Click **Preview ridge** and inspect the shape and brush counts.
-4. Click **Apply raised partition**.
+4. Click **Apply ridge**.
 
 Ridges require two four-corner pieces.
 Neighbor attachment uses convex brush pieces with triangular exterior faces;
@@ -66,7 +66,7 @@ attachment. Fragmented bindings follow all replacement exterior triangles;
 the preview shows changed sample and binding counts. Retained instance
 ordering keeps world-brush fragments in their source compilation slots.
 For a neighbor-attached preview, highlight with the piece list and use **Frame
-highlighted pieces**. Return to flat before picking pieces in the viewport.
+pieces**. Return to flat before picking pieces in the viewport.
 See [Roof ridge](components.md#roof-ridge).
 
 ## Extrude pieces
@@ -85,25 +85,25 @@ See [Roof ridge](components.md#roof-ridge).
 
 1. Highlight the required pieces.
 2. Choose their top material.
-3. Enable **Top texture placement** to change offsets, scale or rotation.
-4. Click **Preview placement**, **Fit each piece** or **Preview justification**.
+3. Enable **Change the top texture placement** to change offsets, scale or rotation.
+4. Click **Preview placement**, **Fit each piece** or **Preview alignment**.
 5. Inspect the pieces.
 
-**Use source placement** restores inherited texture placement.
+**Use original** restores inherited texture placement.
 **Keep flat pieces** saves the division without changing geometry.
 Raising or extruding applies the stored top settings.
 
 ### Set explicit texture axes
 
-1. Enable **Top texture placement**.
-2. Enable **Explicit U/V axes**.
+1. Enable **Change the top texture placement**.
+2. Enable **Set the texture axes directly**.
 3. Enter world-space XYZ vectors in **U axis** and **V axis**.
 4. Set the offsets and signed scales.
 5. Click **Preview placement**.
 
-Explicit vectors control projection direction and skew. **Rotation metadata ·
-degrees** stores the native rotation value; it does not rotate those vectors.
-Disable **Explicit U/V axes** to use source-derived directions.
+Explicit vectors control projection direction and skew. **Rotation**
+stores the native rotation value; it does not rotate those vectors.
+Disable **Set the texture axes directly** to use source-derived directions.
 Fit and justification retain explicit directions. Saved plans follow texture
 locks through transforms, Duplicate, arrays and clipboard placement.
 

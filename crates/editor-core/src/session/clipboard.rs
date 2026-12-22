@@ -363,7 +363,7 @@ impl Session {
         self.ensure_partitions_resolved()?;
         if options.restore_names && !self.can_restore_cut_names() {
             return Err(
-                "Restore cut names requires an unchanged same-map Cut; use unique names".into(),
+                "Give cut objects their old names back requires an unchanged same-map Cut; use unique names".into(),
             );
         }
         let mut document = self.document.preview_snapshot();

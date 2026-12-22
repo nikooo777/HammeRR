@@ -152,7 +152,7 @@ impl Session {
         let converted = palette::prepare_change(action, name, color, new_name)?;
         if action == "reload" {
             if property_token.is_some() {
-                return Err("Refresh palette does not accept property_token".into());
+                return Err("Reload does not accept property_token".into());
             }
             self.map_color_palette()?;
             return Ok(self.color_palette_state_for(source));

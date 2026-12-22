@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { ListFrame, MutedText, Pager, SelectableRow } from "kit.slint";
 import { Button, ListView, ScrollView } from "widgets.slint";
 
 export struct HistoryRow {
@@ -10,13 +11,13 @@ export struct HistoryRow {
 }
 
 export component HistoryWindow inherits Window {
+    preferred-width: 620px;
+    preferred-height: 540px;
+    min-width: 480px;
+    min-height: 400px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "History - HammeRR";
-    preferred-width: 850px;
-    preferred-height: 730px;
-    min-width: 670px;
-    min-height: 620px;
     in property <string> document-title;
     in property <string> position;
     in property <[HistoryRow]> rows;
@@ -43,62 +44,61 @@ export component HistoryWindow inherits Window {
     }
     VerticalLayout {
         padding: Theme.space-xl;
-        spacing: 10px;
+        spacing: Theme.space;
         Text { text: "History"; font-size: Theme.font-display; font-weight: 600; }
-        Text { text: root.document-title; wrap: word-wrap; }
-        Text { text: root.position; wrap: word-wrap; color: Theme.text-muted; }
+        MutedText { text: root.document-title + (root.position == "" ? "" : " · " + root.position); }
         HorizontalLayout {
-            spacing: 8px;
-            Button { text: "Initial state"; clicked => { root.choose("0"); } }
+            spacing: Theme.space;
+            Button { text: "Go to the start…"; clicked => { root.choose("0"); } }
             Button { text: "Refresh"; clicked => { root.refresh-history(); } }
             Rectangle { horizontal-stretch: 1; }
-            Button { text: "Newer"; enabled: root.has-newer; clicked => { root.newer(); } }
-            Text { text: root.page; vertical-alignment: center; }
-            Button { text: "Older"; enabled: root.has-older; clicked => { root.older(); } }
+            Pager { previous: root.has-newer; next: root.has-older; label: root.page; turn(step) => { if step < 0 { root.newer(); } else { root.older(); } } }
         }
-        ListView {
+        ListFrame {
             vertical-stretch: 1;
-            for row in root.rows: Rectangle {
-                height: 90px;
-                background: row.state == root.selected-state ? Theme.selection : row.current ? Theme.success-soft : Theme.control-strong;
-                border-radius: 4px;
-                accessible-role: button;
-                accessible-label: "Inspect " + row.title;
-                accessible-action-default => { root.choose(row.state); }
-                VerticalLayout {
-                    padding: 10px;
-                    spacing: 3px;
-                    Text { text: row.title; overflow: elide; font-weight: 600; }
-                    Text { text: row.status; color: Theme.text-muted; overflow: elide; }
-                    Text { text: row.summary; color: Theme.text-muted; overflow: elide; }
-                }
-                TouchArea {
+            min-height: 160px;
+            empty: root.rows.length == 0;
+            empty-text: "No edits yet.";
+            ListView {
+                for row in root.rows: SelectableRow {
+                    height: 48px;
+                    label: "Inspect " + row.title;
+                    selected: row.state == root.selected-state;
                     clicked => { root.choose(row.state); }
+                    HorizontalLayout {
+                        padding-left: Theme.space;
+                        padding-right: Theme.space;
+                        spacing: Theme.space;
+                        Rectangle { width: 3px; background: row.current ? Theme.accent : transparent; }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            Text { text: row.title; color: Theme.text; overflow: elide; }
+                            Text { text: row.summary; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
+                        }
+                        Text { text: row.status; color: row.current ? Theme.accent : Theme.text-faint; vertical-alignment: center; }
+                    }
                 }
             }
         }
-        if root.rows.length == 0: Text { text: "No transactions in this document yet."; color: Theme.text-muted; }
-        ScrollView {
-            height: 110px;
-            if root.detail != "": Text { text: root.detail; wrap: word-wrap; }
+        if root.detail != "": ScrollView {
+            height: min(130px, detail-text.preferred-height + Theme.space);
+            content-width: self.width;
+            VerticalLayout {
+                alignment: start;
+                padding-right: Theme.space-lg;
+                detail-text := Text { text: root.detail; wrap: word-wrap; }
+            }
         }
         if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
-        Text {
-            text: "Choose a transaction to inspect its changes and the state after it. Going to a state keeps the redo chain. New edits replace that chain. History is kept only while this document is open.";
-            wrap: word-wrap;
-            font-size: Theme.font;
-            color: Theme.text-muted;
-        }
+        MutedText { text: "Choose a step to see what changed. You can go back and forward until you make a new edit. History is kept while the map is open."; }
         HorizontalLayout {
-            spacing: 8px;
-            Button {
-                text: "Go to selected state";
-                enabled: root.can-navigate;
-                clicked => { root.navigate(); }
-            }
-            Button { text: "Cancel selection"; enabled: root.selected-state != ""; clicked => { root.cancel(); } }
-            Rectangle { horizontal-stretch: 1; }
+            spacing: Theme.space;
             Button { text: "Close"; clicked => { root.close-dialog(); } }
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: "Clear choice"; enabled: root.selected-state != ""; clicked => { root.cancel(); } }
+            Button { text: "Go to this step"; primary: true; enabled: root.can-navigate; clicked => { root.navigate(); } }
         }
     }
 }

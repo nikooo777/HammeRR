@@ -179,7 +179,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Enable shared move handles for retained terrain vertices or triangle-union vertices. Requires mask_token; faces default to selected faces. Captures source, mask and shared grid snapping. Rejects active geometry previews. UI: Edit terrain… → Move selected vertices → Move with handles…. Returns token for drag lifecycle."
+        description = "Enable shared move handles for retained terrain vertices or triangle-union vertices. Requires mask_token; faces default to selected faces. Captures source, mask and shared grid snapping. Rejects active geometry previews. UI: Edit terrain… → Move selected vertices → Drag in the viewport…. Returns token for drag lifecycle."
     )]
     pub(in crate::mcp) fn enable_terrain_move_handles(
         &self,
@@ -286,7 +286,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Generate a rounded terrain preview from up to 16 selected/explicit base quad cages. Replaces sculpted positions; retains powers, start corners, blend values, flags/tags, materials and mapping. Uses four Catmull-Clark rounds and fixed base boundary edges. Matching full/whole-to-half networks can span multiple grid densities within checked aggregate work limits. Inconsistent densities, other fractional or ambiguous contacts and non-manifold/corner-only networks reject atomically, retaining the previous preview. Returns a shared summary and work report with source face IDs/cage cells, seed/refinement/final quads, sample slots and limits. Saved explicit grids remain editable unless unsupported caches are present. Visible instances use a saved parent and guarded assembled terrain context, reported in state.terrain_context. Changed child sources make the draft stale; render and Apply refuse while exact-token Cancel remains available. Inspect get_terrain_grids(preview=true), then commit/cancel_face_preview with state.preview_token. UI: Edit terrain… → Subdivide base cage. Returns handle and state.handle with kind=face_preview and a decimal-string token, or null when closed. Changed selection and competing geometry previews invalidate the shared face draft."
+        description = "Generate a rounded terrain preview from up to 16 selected/explicit base quad cages. Replaces sculpted positions; retains powers, start corners, blend values, flags/tags, materials and mapping. Uses four Catmull-Clark rounds and fixed base boundary edges. Matching full/whole-to-half networks can span multiple grid densities within checked aggregate work limits. Inconsistent densities, other fractional or ambiguous contacts and non-manifold/corner-only networks reject atomically, retaining the previous preview. Returns a shared summary and work report with source face IDs/cage cells, seed/refinement/final quads, sample slots and limits. Saved explicit grids remain editable unless unsupported caches are present. Visible instances use a saved parent and guarded assembled terrain context, reported in state.terrain_context. Changed child sources make the draft stale; render and Apply refuse while exact-token Cancel remains available. Inspect get_terrain_grids(preview=true), then commit/cancel_face_preview with state.preview_token. UI: Edit terrain… → Subdivide surfaces. Returns handle and state.handle with kind=face_preview and a decimal-string token, or null when closed. Changed selection and competing geometry previews invalidate the shared face draft."
     )]
     pub(in crate::mcp) fn preview_terrain_subdivision(
         &self,
@@ -306,7 +306,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Begin a bounded terrain brush stroke without editing source/history. Supply exactly one sculpt or blend object using the same arguments as preview_terrain_sculpt/blend; blend must be paint. Selected/explicit faces and optional mask_token are captured. An active geometry preview rejects rather than replacing it. Flatten keeps the supplied center plane; other brush centers follow the path. Returns stroke token, spacing and limits. UI: Edit terrain… → Draw stroke in viewport…. handle identifies kind=terrain_stroke with a decimal-string token. Changed selection cancels an existing face draft and makes a drawn stroke stale; competing geometry previews can replace its owned face draft. Closed or stale strokes have handle=null."
+        description = "Begin a bounded terrain brush stroke without editing source/history. Supply exactly one sculpt or blend object using the same arguments as preview_terrain_sculpt/blend; blend must be paint. Selected/explicit faces and optional mask_token are captured. An active geometry preview rejects rather than replacing it. Flatten keeps the supplied center plane; other brush centers follow the path. Returns stroke token, spacing and limits. UI: Edit terrain… → Draw stroke…. handle identifies kind=terrain_stroke with a decimal-string token. Changed selection cancels an existing face draft and makes a drawn stroke stale; competing geometry previews can replace its owned face draft. Closed or stale strokes have handle=null."
     )]
     pub(in crate::mcp) fn begin_terrain_stroke(
         &self,
@@ -428,7 +428,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Inspect row-major terrain vertex IDs on 1–16 selected/explicit faces. Returns power, grid size and each vertex's row, column, world position, base position and alpha. preview=false (default) also returns source generation/revision for preview_terrain_vertex_set. preview=true reads draft geometry and returns source=null. IDs match get_terrain_grids and native triangle indices; start-corner rotation changes their world placement. No source/history change. UI: Terrain triangles… → Selection type → Vertices · exact positions & brush masks.",
+        description = "Inspect row-major terrain vertex IDs on 1–16 selected/explicit faces. Returns power, grid size and each vertex's row, column, world position, base position and alpha. preview=false (default) also returns source generation/revision for preview_terrain_vertex_set. preview=true reads draft geometry and returns source=null. IDs match get_terrain_grids and native triangle indices; start-corner rotation changes their world placement. No source/history change. UI: Terrain triangles… → Selection type → Vertices.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn get_terrain_vertices(
@@ -465,7 +465,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Pick the nearest vertex of the visible native terrain triangle hit by a finite world ray. faces defaults to selected terrain (1–16). Uses normalized rays, rendered drafts, front faces, nearest brush-face occlusion, hidden owners and tool-material visibility. Stable vertex-ID ties; returns hit=null when blocked/missed. Returns vertex, power, position, hit point and ray distance. Read-only; retain with highlight_terrain_vertices. UI: Vertices mode → Pick vertex in viewport….",
+        description = "Pick the nearest vertex of the visible native terrain triangle hit by a finite world ray. faces defaults to selected terrain (1–16). Uses normalized rays, rendered drafts, front faces, nearest brush-face occlusion, hidden owners and tool-material visibility. Stable vertex-ID ties; returns hit=null when blocked/missed. Returns vertex, power, position, hit point and ray distance. Read-only; retain with highlight_terrain_vertices. UI: Vertices mode → Pick in the viewport….",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn pick_terrain_vertex(
@@ -515,7 +515,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Preview exact world XYZ movement of a retained terrain vertex mask. offset=[x,y,z] is within±4096 per axis; mask_token from get_terrain_vertex_mask is required; faces defaults to selected terrain(1–16). Explicit vertices or triangle-derived unions work. Writes selected offset rows only; base/start corners, IDs, alpha, normals/distances, material/mapping, tags and flags remain. Zero is an exact no-op. Invalid coordinates/caches/stale or replaced tokens preserve the last valid preview. Inspect get_terrain_vertices(preview=true), then commit/cancel_face_preview with state.preview_token. Apply refreshes its matching selection and makes one Undo step. UI: Edit terrain… → Move selected vertices → World offset · units."
+        description = "Preview exact world XYZ movement of a retained terrain vertex mask. offset=[x,y,z] is within±4096 per axis; mask_token from get_terrain_vertex_mask is required; faces defaults to selected terrain(1–16). Explicit vertices or triangle-derived unions work. Writes selected offset rows only; base/start corners, IDs, alpha, normals/distances, material/mapping, tags and flags remain. Zero is an exact no-op. Invalid coordinates/caches/stale or replaced tokens preserve the last valid preview. Inspect get_terrain_vertices(preview=true), then commit/cancel_face_preview with state.preview_token. Apply refreshes its matching selection and makes one Undo step. UI: Edit terrain… → Move selected vertices → Move by."
     )]
     pub(in crate::mcp) fn preview_terrain_vertex_move(
         &self,
@@ -647,7 +647,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Preview removing selected original terrain triangles through real native patches with open borders. First get_terrain_triangles(preview=false) and pass its source generation/revision plus targets=[{face:{solid,side},triangles:[inspection fan IDs]}]. IDs are distinct from VMF row-major tags and generated child IDs. Each source has one displaced face, power2–4, up to16 faces. Removing every triangle deletes its parent brush; empty brush entities refuse. blend_mode is exact(default), native_float or nearest_byte, with certified bounds reported. partition_neighbors defaults false; true authorizes only supplied faces, including explicit empty triangle rows, for required neighbor partition. Empty rows with false and an all-empty batch refuse. Retains source terrain material/UV/paint/editing fields under the shared native/resource proofs; no removal flag, carrier cage substitution or fallback mode. Invalid inputs or changed sources preserve the previous valid draft/map/IDs/history. render_view shares the draft; get_terrain_triangle_removal reports actual output lineage. Apply/cancel require its owned token. UI: Terrain triangles… → Operation → Remove selected triangles."
+        description = "Preview removing selected original terrain triangles through real native patches with open borders. First get_terrain_triangles(preview=false) and pass its source generation/revision plus targets=[{face:{solid,side},triangles:[inspection fan IDs]}]. IDs are distinct from VMF row-major tags and generated child IDs. Each source has one displaced face, power2–4, up to16 faces. Removing every triangle deletes its parent brush; empty brush entities refuse. blend_mode is exact(default), native_float or nearest_byte, with certified bounds reported. partition_neighbors defaults false; true authorizes only supplied faces, including explicit empty triangle rows, for required neighbor partition. Empty rows with false and an all-empty batch refuse. Retains source terrain material/UV/paint/editing fields under the shared native/resource proofs; no removal flag, carrier cage substitution or fallback mode. Invalid inputs or changed sources preserve the previous valid draft/map/IDs/history. render_view shares the draft; get_terrain_triangle_removal reports actual output lineage. Apply/cancel require its owned token. UI: Terrain triangles… → Operation → Remove them."
     )]
     pub(in crate::mcp) fn preview_terrain_triangle_removal(
         &self,
@@ -775,7 +775,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Inspect explicit selected vertices or highlighted triangles as a deduplicated native vertex mask within selected/explicit terrain faces. Optional token guards the current highlight. Returns token, vertex count and per-face vertex IDs/triangle counts. Empty/stale/replaced selections reject. Use token as mask_token on preview_terrain_sculpt/blend. Only these vertices change. UI: Affect only selected terrain vertices.",
+        description = "Inspect explicit selected vertices or highlighted triangles as a deduplicated native vertex mask within selected/explicit terrain faces. Optional token guards the current highlight. Returns token, vertex count and per-face vertex IDs/triangle counts. Empty/stale/replaced selections reject. Use token as mask_token on preview_terrain_sculpt/blend. Only these vertices change. UI: Only the selected vertices.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn get_terrain_vertex_mask(
@@ -838,7 +838,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Pick a native terrain triangle from a finite world ray, normalized internally. faces defaults to selected terrain faces (1–16). Uses rendered preview geometry, front faces, hidden owners, tool-material visibility and nearest visible brush-face occlusion. Returns hit=null if blocked or missed. IDs follow get_terrain_triangles(preview=true). Read-only: use highlight_terrain_triangles for guides and preview_terrain_triangle_tags for edits. UI: Pick triangle in viewport….",
+        description = "Pick a native terrain triangle from a finite world ray, normalized internally. faces defaults to selected terrain faces (1–16). Uses rendered preview geometry, front faces, hidden owners, tool-material visibility and nearest visible brush-face occlusion. Returns hit=null if blocked or missed. IDs follow get_terrain_triangles(preview=true). Read-only: use highlight_terrain_triangles for guides and preview_terrain_triangle_tags for edits. UI: Pick in the viewport….",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn pick_terrain_triangle(

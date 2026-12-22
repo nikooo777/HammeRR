@@ -854,7 +854,7 @@ pub(super) fn command_key(app: &AppWindow, ui: &SharedUi, text: &str, shift: boo
                 }
             } else {
                 app.set_message(
-                    "Review shared gallery in Entity → Point-entity gallery… before cancelling it."
+                    "Show shared draft in Entity → Point-entity gallery… before cancelling it."
                         .into(),
                 );
             }

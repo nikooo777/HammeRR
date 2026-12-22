@@ -1,7 +1,6 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use glam::DVec3;
-use serde_json::Value;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::{
@@ -36,13 +35,11 @@ fn selection_summary(window: &EntityGalleryWindow, state: &State) {
         .cloned()
         .collect::<Vec<_>>()
         .join(", ");
-    window.set_selection_summary(
-        format!(
-            "{} / {MAX_EXAMPLES} selected · {names}",
-            state.selected.len()
-        )
-        .into(),
-    );
+    window.set_selection_summary(if names.is_empty() {
+        format!("Choose up to {MAX_EXAMPLES} classes.").into()
+    } else {
+        format!("{} of {MAX_EXAMPLES}: {names}", state.selected.len()).into()
+    });
 }
 
 fn browse(
@@ -68,33 +65,10 @@ fn browse(
                 .map(String::as_str)
                 .or_else(|| class["defaults"]["model"].as_str())
                 .unwrap_or_default();
-            let helpers = class["helpers"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|helper| {
-                    let arguments = helper["arguments"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    format!("{}({arguments})", helper["name"].as_str().unwrap())
-                })
-                .collect::<Vec<_>>()
-                .join(" · ");
             EntityGalleryClassRow {
                 classname: classname.into(),
                 description: class["description"].as_str().unwrap_or_default().into(),
-                detail: class["reason"]
-                    .as_str()
-                    .unwrap_or(if helpers.is_empty() {
-                        "Editor origin marker"
-                    } else {
-                        &helpers
-                    })
-                    .into(),
+                detail: class["reason"].as_str().unwrap_or_default().into(),
                 checked: properties.is_some(),
                 available: class["placeable"] == true,
                 has_model,
@@ -103,15 +77,8 @@ fn browse(
         })
         .collect::<Vec<_>>();
     window.set_classes(ModelRc::new(VecModel::from(rows)));
-    window.set_page_summary(
-        format!(
-            "{} matching point classes · page {} · {} shown",
-            report["total"],
-            state.page + 1,
-            report["classes"].as_array().unwrap().len()
-        )
-        .into(),
-    );
+    window
+        .set_page_summary(format!("{} classes · page {}", report["total"], state.page + 1).into());
     window.set_has_previous(state.page > 0);
     window.set_has_next(report["has_next"] == true);
     state.snapshot = report["snapshot"].as_str().unwrap().into();
@@ -140,15 +107,15 @@ fn present(window: &EntityGalleryWindow, state: &RefCell<State>, session: &Sessi
         .map(|example| {
             let origin = &example["origin"];
             let model = if let Some(error) = example["model_error"].as_str() {
-                format!(" · Model unavailable: {error}")
+                format!(" · {error}")
             } else if example["model_state"] == "not_configured" {
-                " · No model configured; set Example model to inspect one".into()
+                " · no model chosen".into()
             } else {
                 String::new()
             };
             EntityGalleryPreviewRow {
                 title: format!(
-                    "{} · row {}, column {} · ({:.1}, {:.1}, {:.1})",
+                    "{} · row {}, column {} · {:.0} {:.0} {:.0}",
                     example["classname"].as_str().unwrap(),
                     example["row"].as_u64().unwrap() + 1,
                     example["column"].as_u64().unwrap() + 1,
@@ -169,18 +136,32 @@ fn present(window: &EntityGalleryWindow, state: &RefCell<State>, session: &Sessi
         .collect::<Vec<_>>();
     let count = examples.len();
     window.set_examples(ModelRc::new(VecModel::from(examples)));
-    window.set_preview_summary(if count == 0 {"No preview. Examples appear in the main viewport.".into()}else{format!("{count} examples in the main viewport · {} columns · {}-unit gap · cell {}. Bounds fit models, icons and helper boxes; radius/line guides may overlap.",draft["columns"],draft["gap"],draft["cell_size"]).into()});
-    window.set_message(if let Some(error) = draft["error"].as_str() {error.into()}
-        else if !own {"Review shared gallery to take ownership before applying or cancelling.".into()}
-        else if state.dirty {"Settings changed. Preview selected again before placing.".into()}
-        else if count > 0 {"Review every example and asset warning in the viewport. Place reviewed examples adds one Undo step.".into()}
-        else {"Select up to 32 classes. Missing model/icon resources remain explicit in the review.".into()});
+    window.set_preview_summary(if count == 0 {
+        "".into()
+    } else {
+        format!(
+            "{} in the viewport.",
+            crate::count::count(count, "example", "examples")
+        )
+        .into()
+    });
+    window.set_message(if let Some(error) = draft["error"].as_str() {
+        error.into()
+    } else if !own {
+        "Show shared draft to take ownership before applying or cancelling.".into()
+    } else if state.dirty {
+        "Settings changed. Preview again before placing.".into()
+    } else if count > 0 {
+        "Check the examples and warnings in the viewport. Place all adds one Undo step.".into()
+    } else {
+        "".into()
+    });
 }
 
 fn invalidate(window: &EntityGalleryWindow, state: &RefCell<State>) {
     state.borrow_mut().dirty = true;
     window.set_ready(false);
-    window.set_message("Settings changed. Preview selected again before placing.".into());
+    window.set_message("Settings changed. Preview again before placing.".into());
 }
 
 fn callback<R>(

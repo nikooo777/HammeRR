@@ -1,4 +1,4 @@
-import { Theme, FieldRow, SectionHeader, SelectableRow } from "kit.slint";
+import { FieldRow, SectionHeader, SelectableRow, Theme } from "kit.slint";
 import { Button, LineEdit, ListView, ScrollView, Slider, Switch } from "widgets.slint";
 
 export struct RopePreviewRow {
@@ -210,14 +210,13 @@ export component RopePreviewWindow inherits Window {
                     }
                 }
             }
-            Text { text: "Edit rope entity fields in Inspector."; color: Theme.text-faint; font-size: Theme.font-small; }
             if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
             HorizontalLayout {
                 spacing: Theme.space;
+                Button { text: "Close"; clicked => { root.close-dialog(); } }
                 Button { text: "Refresh"; clicked => { root.refresh(); } }
                 if root.can-cancel: Button { text: "Cancel work"; clicked => { root.cancel-work(); } }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: "Close"; clicked => { root.close-dialog(); } }
+                Text { text: "Edit the rope itself in the Inspector."; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
             }
         }
     }

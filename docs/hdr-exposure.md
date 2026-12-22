@@ -8,10 +8,10 @@ For the editor's manual scene exposure, use [HDR scene display](fog.md#use-hdr-s
 1. Place one `env_tonemap_controller`.
 2. Set its name to `map_exposure`.
 3. Place `logic_auto` and open **Connections… → Add connection**.
-4. Set **When this output fires** to `OnMapSpawn`.
+4. Set **When this fires** to `OnMapSpawn`.
 5. Set **Send to** to `map_exposure`.
 6. Set **Run this input** to `SetAutoExposureMin`.
-7. Set **With parameter** to `0.375`, **Delay (seconds)** to `1`, and **Fire** to **Once**.
+7. Set **With parameter** to `0.375`, **Delay (seconds)** to `1`, and **How often** to **Only once**.
 8. Click **Apply connection**.
 9. Add the same connection for `SetAutoExposureMax`.
 10. Choose **Build lighting → Direct LDR + HDR** in **Build settings…**.

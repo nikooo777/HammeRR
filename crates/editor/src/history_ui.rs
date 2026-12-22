@@ -27,8 +27,7 @@ fn cancel(window: &HistoryWindow, form: &RefCell<Form>) {
     form.borrow_mut().selected = None;
     window.set_selected_state("".into());
     window.set_can_navigate(false);
-    window
-        .set_detail("Select a transaction to inspect its changes, or choose Initial state.".into());
+    window.set_detail("Choose a step to see what it changed, or click Go to the start.".into());
 }
 
 fn update_navigation(window: &HistoryWindow, session: &Session, form: &Form) {
@@ -44,7 +43,7 @@ fn update_navigation(window: &HistoryWindow, session: &Session, form: &Form) {
                     "Already at this state. No changes will be made.".into()
                 } else {
                     format!(
-                        "Go to selected state will {} {} transaction(s), from state {} to state {}. The map will remain unsaved until you save it.",
+                        "Go to this step will {} {} edit(s), from step {} to step {}. Save the map to keep the result.",
                         plan.direction, plan.steps, plan.from, plan.to
                     )
                 }
@@ -190,7 +189,10 @@ fn choose(window: &HistoryWindow, session: &Session, form: &RefCell<Form>, targe
         return;
     }
     let detail = if target == INITIAL_STATE {
-        Some("Initial state: the document before its first retained transaction. Opening a map starts a new history.".to_owned())
+        Some(
+            "Start: the map before its first recorded edit. Opening a map starts a new history."
+                .to_owned(),
+        )
     } else {
         form.borrow().report.as_ref().and_then(|report| {
             report

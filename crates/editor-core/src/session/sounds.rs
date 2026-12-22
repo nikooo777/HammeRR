@@ -317,7 +317,7 @@ impl Session {
             });
         }
         if fields.is_empty() {
-            return Err("Captured entities have no common writable FGD sound field".into());
+            return Err("The selected entities have no sound setting to change. Select an ambient_generic or another entity with a sound".into());
         }
         Ok(fields.into_values().collect())
     }
@@ -526,7 +526,7 @@ impl Session {
                 .map(crate::inspector::title)
                 .unwrap_or("Entity".into())
         } else {
-            format!("{} captured entities", draft.entities.len())
+            format!("{} entities", draft.entities.len())
         };
         Ok(json!({"token":token,"valid":true,
             "state":if draft.key.is_none() {"choose_field"} else if draft.choice.is_some() {"chosen"} else {"captured"},

@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Button, ListView, ScrollView } from "widgets.slint";
-import { SelectableRow } from "kit.slint";
+import { Icon, IconButton, ListFrame, MutedText, SelectableRow } from "kit.slint";
 
 export struct OpenDocumentRow {
     selector: string,
@@ -11,10 +11,12 @@ export struct OpenDocumentRow {
 }
 
 export component OpenDocumentsWindow inherits Window {
+    preferred-width: 720px;
+    preferred-height: 480px;
+    min-width: 560px;
+    min-height: 380px;
     default-font-size: Theme.font;
     title: "Open documents - HammeRR";
-    preferred-width: 820px;
-    preferred-height: 540px;
     background: Theme.panel;
     in property <[OpenDocumentRow]> rows;
     in property <string> summary;
@@ -43,84 +45,91 @@ export component OpenDocumentsWindow inherits Window {
     callback close-document(string);
     callback refresh();
     callback close-list();
-    VerticalLayout {
-        padding: Theme.space-xl; spacing: Theme.space-lg;
-        Text { text: "Open documents"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
-        if root.summary != "": Text { text: root.summary; color: Theme.text-muted; wrap: word-wrap; }
-        if !root.quit-review && !root.restore-review: Text { text: "Each tab keeps its own selection, Undo, drafts and views. New map / Open… replace only that tab's map."; color: Theme.text-muted; wrap: word-wrap; }
-        if !root.quit-review && !root.restore-review: HorizontalLayout {
-            spacing: 10px;
-            Button { text: "New document"; enabled: root.can-create && !root.busy; clicked => { root.new-document(); } }
-            Button { text: "Open document…"; enabled: root.can-create && !root.busy; clicked => { root.open-document(); } }
-            Button { text: "Save all named maps"; enabled: root.can-save-all && !root.busy; clicked => { root.save-all-named-maps(); } }
-            Button { text: "Quit all…"; enabled: root.can-quit-all && !root.busy && !root.quit-review && !root.restore-review; clicked => { root.quit-all(); } }
-            Rectangle { horizontal-stretch: 1; }
-        }
-        if !root.quit-review && !root.restore-review: HorizontalLayout {
-            spacing: 10px;
-            Button { text: "Save workspace"; enabled: !root.busy; clicked => { root.save-workspace(); } }
-            Button { text: "Restore workspace…"; enabled: !root.busy; clicked => { root.review-restore-workspace(); } }
-            Button { text: "Refresh"; enabled: !root.busy; clicked => { root.refresh(); } }
-            Rectangle { horizontal-stretch: 1; }
-        }
-        if root.quit-review: VerticalLayout {
-            spacing: 10px;
-            Text { text: "Quit every open map and exit the editor?"; color: Theme.text; font-size: Theme.font-heading; font-weight: 600; }
-            ScrollView {
-                vertical-stretch: 1; min-height: 90px; content-width: self.width;
-                VerticalLayout { alignment: start; padding-right: Theme.space-lg; spacing: Theme.space; Text { text: root.quit-description; color: Theme.warning; wrap: word-wrap; } }
-            }
-            Text { text: "This includes hidden maps. Owned game and sound playback will stop, and owned work will be cancelled and drained. Changes after this review require a fresh review."; color: Theme.text-muted; wrap: word-wrap; }
-            HorizontalLayout {
-                spacing: 10px;
-                Button { text: "Cancel quit"; enabled: !root.busy; clicked => { root.cancel-quit-all(); } }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: root.quit-discard-required ? "Discard reviewed changes and quit all" : "Quit all reviewed documents"; enabled: !root.busy; clicked => { root.confirm-quit-all(); } }
-            }
-        }
-        if root.restore-review: VerticalLayout {
-            spacing: 10px;
-            Text { text: "Restore the saved workspace?"; color: Theme.text; font-size: Theme.font-heading; font-weight: 600; }
-            ScrollView {
-                vertical-stretch: 1; min-height: 90px; content-width: self.width;
-                VerticalLayout { alignment: start; padding-right: Theme.space-lg; spacing: Theme.space; Text { text: root.restore-description; color: Theme.text-muted; wrap: word-wrap; } }
-            }
-            HorizontalLayout {
-                spacing: 10px;
-                Button { text: "Cancel restore"; enabled: !root.busy; clicked => { root.cancel-restore-workspace(); } }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: "Restore reviewed workspace"; primary: true; enabled: !root.busy; clicked => { root.confirm-restore-workspace(); } }
-            }
-        }
-        if !root.quit-review && !root.restore-review: ListView {
-            for row in root.rows: HorizontalLayout {
-                padding-right: Theme.space-lg;
-                padding-bottom: Theme.space-xs;
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => { if event.text == Key.Escape { root.quit-review ? root.cancel-quit-all() : root.restore-review ? root.cancel-restore-workspace() : root.close-list(); accept } else { reject } }
+        VerticalLayout {
+            padding: Theme.space-xl; spacing: Theme.space;
+            Text { text: "Open documents"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
+            if root.summary != "": Text { text: root.summary; color: Theme.text-muted; wrap: word-wrap; }
+            if !root.quit-review && !root.restore-review: HorizontalLayout {
                 spacing: Theme.space;
-                SelectableRow {
-                    label: row.title;
-                    selected: row.active;
-                    enabled: row.live && !root.busy;
-                    horizontal-stretch: 1;
-                    clicked => { root.show-document(row.selector); }
-                    VerticalLayout {
-                        padding: Theme.space; spacing: Theme.space-xs;
-                        Text { text: row.title; color: Theme.text; font-weight: 600; overflow: elide; }
-                        Text { text: row.detail; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
+                Button { text: "New document"; enabled: root.can-create && !root.busy; clicked => { root.new-document(); } }
+                Button { text: "Open document…"; enabled: root.can-create && !root.busy; clicked => { root.open-document(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Save all"; enabled: root.can-save-all && !root.busy; clicked => { root.save-all-named-maps(); } }
+                IconButton { icon: Icon.refresh; tooltip: "Refresh"; enabled: !root.busy; clicked => { root.refresh(); } }
+            }
+            if root.quit-review: VerticalLayout {
+                spacing: Theme.space;
+                Text { text: "Close every map and quit?"; color: Theme.text; font-size: Theme.font-heading; font-weight: 600; }
+                ScrollView {
+                    vertical-stretch: 1; min-height: 90px; content-width: self.width;
+                    VerticalLayout { alignment: start; padding-right: Theme.space-lg; spacing: Theme.space; Text { text: root.quit-description; color: Theme.warning; wrap: word-wrap; } }
+                }
+                Text { text: "This includes hidden maps, and stops a running game."; color: Theme.text-muted; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: Theme.space;
+                    Button { text: "Cancel"; enabled: !root.busy; clicked => { root.cancel-quit-all(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: root.quit-discard-required ? "Discard changes and quit" : "Quit all"; primary: true; enabled: !root.busy; clicked => { root.confirm-quit-all(); } }
+                }
+            }
+            if root.restore-review: VerticalLayout {
+                spacing: Theme.space;
+                Text { text: "Restore the saved workspace?"; color: Theme.text; font-size: Theme.font-heading; font-weight: 600; }
+                ScrollView {
+                    vertical-stretch: 1; min-height: 90px; content-width: self.width;
+                    VerticalLayout { alignment: start; padding-right: Theme.space-lg; spacing: Theme.space; Text { text: root.restore-description; color: Theme.text-muted; wrap: word-wrap; } }
+                }
+                HorizontalLayout {
+                    spacing: Theme.space;
+                    Button { text: "Cancel"; enabled: !root.busy; clicked => { root.cancel-restore-workspace(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Button { text: "Restore workspace"; primary: true; enabled: !root.busy; clicked => { root.confirm-restore-workspace(); } }
+                }
+            }
+            if !root.quit-review && !root.restore-review: ListFrame {
+                vertical-stretch: 1;
+                empty: root.rows.length == 0;
+                empty-text: "No maps are open.";
+                ListView {
+                    for row in root.rows: HorizontalLayout {
+                        padding-right: Theme.space-xs;
+                        spacing: Theme.space-xs;
+                        SelectableRow {
+                            label: row.title;
+                            selected: row.active;
+                            enabled: row.live && !root.busy;
+                            horizontal-stretch: 1;
+                            clicked => { root.show-document(row.selector); }
+                            VerticalLayout {
+                                padding: Theme.space; spacing: 2px;
+                                Text { text: row.title; color: Theme.text; overflow: elide; }
+                                Text { text: row.detail; color: Theme.text-faint; font-size: Theme.font-small; wrap: word-wrap; }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton { icon: Icon.eye; tooltip: "Switch without raising the window"; enabled: row.live && !row.active && !root.busy; clicked => { root.show-silent(row.selector); } }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton { icon: Icon.close; tooltip: "Close document"; enabled: row.live && !root.busy; clicked => { root.close-document(row.selector); } }
+                        }
                     }
                 }
-                VerticalLayout {
-                    alignment: center;
-                    Button { text: "Select silently"; enabled: row.live && !root.busy; clicked => { root.show-silent(row.selector); } }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Button { text: "Close document"; enabled: row.live && !root.busy; clicked => { root.close-document(row.selector); } }
-                }
+            }
+            if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
+            if !root.quit-review && !root.restore-review: MutedText { text: "Click a map to switch to it. Maps opened by an agent stay hidden until you do."; }
+            if !root.quit-review && !root.restore-review: HorizontalLayout {
+                spacing: Theme.space;
+                Button { text: "Close list"; clicked => { root.close-list(); } }
+                Button { text: "Save workspace"; enabled: !root.busy; clicked => { root.save-workspace(); } }
+                Button { text: "Restore workspace…"; enabled: !root.busy; clicked => { root.review-restore-workspace(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Quit all…"; enabled: root.can-quit-all && !root.busy; clicked => { root.quit-all(); } }
             }
         }
-        if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
-        if !root.quit-review && !root.restore-review: Text { text: "Click a row to select its tab. MCP-created and restored documents stay hidden until selected. Quit all… reviews every map, including hidden documents."; color: Theme.text-faint; wrap: word-wrap; font-size: Theme.font-small; }
-        HorizontalLayout { spacing: Theme.space; Rectangle { horizontal-stretch: 1; } Button { text: "Close list"; clicked => { root.close-list(); } } }
     }
 }

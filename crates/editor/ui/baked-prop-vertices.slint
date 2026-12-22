@@ -1,15 +1,15 @@
 import { Theme } from "theme.slint";
-import { SelectableRow } from "kit.slint";
-import { Button, ComboBox, ListView, ScrollView, SpinBox, TextEdit } from "widgets.slint";
+import { Icon, IconButton, ListFrame, MutedText, Pager, SectionHeader, Segmented, SelectableRow } from "kit.slint";
+import { Button, ListView } from "widgets.slint";
 
 export component BakedPropVerticesWindow inherits Window {
+    preferred-width: 920px;
+    preferred-height: 640px;
+    min-width: 760px;
+    min-height: 520px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Baked prop vertices - HammeRR";
-    preferred-width: 1020px;
-    preferred-height: 900px;
-    min-width: 720px;
-    min-height: 520px;
     in-out property <string> channel: "LDR";
     in-out property <int> prop-limit: 32;
     in property <float> aspect: 1;
@@ -52,95 +52,76 @@ export component BakedPropVerticesWindow inherits Window {
     keys := FocusScope {
         key-pressed(event) => { if event.text == Key.Escape { root.close-dialog(); accept } else { reject } }
         VerticalLayout {
-            ScrollView {
-                content-width: self.width;
+            padding: Theme.space-xl;
+            spacing: Theme.space;
+            HorizontalLayout {
+                spacing: Theme.space;
+                Text { text: "Baked prop vertices"; font-size: Theme.font-display; font-weight: 600; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Segmented { label: "Light channel"; options: ["LDR", "HDR"]; current: root.channel == "HDR" ? 1 : 0; activated(index) => { root.channel = index == 1 ? "HDR" : "LDR"; root.change-channel(); } }
+                IconButton { icon: Icon.refresh; tooltip: "Refresh"; clicked => { root.refresh-inspection(); } }
+            }
+            if root.build-state != "": Text { text: root.build-state; wrap: word-wrap; color: Theme.warning; }
+            if root.channels != "": MutedText { text: root.channels; }
+            HorizontalLayout {
+                spacing: Theme.space-xl;
+                vertical-stretch: 1;
                 VerticalLayout {
-                    padding: Theme.space-xl;
-                    spacing: 10px;
-                    Text { text: "Baked prop vertices"; font-size: Theme.font-display; font-weight: 600; }
-                    if root.build-state != "": Text { text: root.build-state; wrap: word-wrap; color: Theme.warning; }
-                    if root.channels != "": Text { text: root.channels; wrap: word-wrap; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text { text: "Channel"; vertical-alignment: center; }
-                        ComboBox { width: 100px; model: ["LDR", "HDR"]; current-value <=> root.channel; selected(value) => { root.change-channel(); } }
-                        Text { text: "Props per page"; vertical-alignment: center; }
-                        SpinBox { width: 110px; minimum: 1; maximum: 32; value <=> root.prop-limit; edited => { root.refresh-inspection(); } }
-                        Button { text: "Refresh inspection"; clicked => { root.refresh-inspection(); } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                    Text { text: "Compiled props"; font-size: Theme.font-heading; font-weight: 600; }
-                    Text { text: root.prop-page; }
-                    ListView {
-                        height: 110px;
-                        for row[i] in root.prop-rows: SelectableRow {
-                            height: 26px;
-                            label: row;
-                            clicked => { root.inspect-prop(i); }
-                            Text { x: Theme.space; width: parent.width - 2 * Theme.space; text: row; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                    horizontal-stretch: 1;
+                    spacing: Theme.space;
+                    SectionHeader { text: "PROPS IN THE BUILD"; detail: root.prop-page; collapsible: false; inset: false; }
+                    ListFrame {
+                        vertical-stretch: 2;
+                        min-height: 110px;
+                        empty: root.prop-rows.length == 0;
+                        empty-text: "No props with baked colors.";
+                        ListView {
+                            for row[i] in root.prop-rows: SelectableRow { height: 28px; label: row; clicked => { root.inspect-prop(i); } Text { x: Theme.space; width: parent.width - 2 * Theme.space; text: row; color: Theme.text; vertical-alignment: center; overflow: elide; } }
                         }
                     }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Button { text: "Previous props"; enabled: root.previous-props; clicked => { root.page-props(-1); } }
-                        Button { text: "Next props"; enabled: root.next-props; clicked => { root.page-props(1); } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                    Text { text: "Hardware sections"; font-size: Theme.font-heading; font-weight: 600; }
-                    Text { text: root.section-page; }
-                    ListView {
-                        height: 85px;
-                        for row[i] in root.section-rows: SelectableRow {
-                            height: 26px;
-                            label: row;
-                            clicked => { root.inspect-section(i); }
-                            Text { x: Theme.space; width: parent.width - 2 * Theme.space; text: row; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                    if root.previous-props || root.next-props: Pager { previous: root.previous-props; next: root.next-props; turn(step) => { root.page-props(step); } }
+                    SectionHeader { text: "PARTS OF THE MODEL"; detail: root.section-page; collapsible: false; inset: false; }
+                    ListFrame {
+                        vertical-stretch: 1;
+                        min-height: 80px;
+                        empty: root.section-rows.length == 0;
+                        empty-text: "Choose a prop.";
+                        ListView {
+                            for row[i] in root.section-rows: SelectableRow { height: 28px; label: row; clicked => { root.inspect-section(i); } Text { x: Theme.space; width: parent.width - 2 * Theme.space; text: row; color: Theme.text; vertical-alignment: center; overflow: elide; } }
                         }
                     }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Button { text: "Previous sections"; enabled: root.previous-sections; clicked => { root.page-sections(-1); } }
-                        Button { text: "Next sections"; enabled: root.next-sections; clicked => { root.page-sections(1); } }
-                        Rectangle { horizontal-stretch: 1; }
+                    if root.previous-sections || root.next-sections: Pager { previous: root.previous-sections; next: root.next-sections; turn(step) => { root.page-sections(step); } }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: Theme.space;
+                    SectionHeader { text: "VERTEX COLORS"; detail: root.vertex-page; collapsible: false; inset: false; }
+                    MutedText { text: "Vertex · mesh vertex · red · green · blue · alpha"; }
+                    ListFrame {
+                        vertical-stretch: 1;
+                        min-height: 160px;
+                        empty: root.vertex-rows.length == 0;
+                        empty-text: "Choose a part.";
+                        ListView {
+                            for row in root.vertex-rows: HorizontalLayout { padding-left: Theme.space; height: 20px; Text { text: row; font-family: "monospace"; vertical-alignment: center; } }
+                        }
                     }
-                    if root.selected != "": Text { text: root.selected; wrap: word-wrap; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Button { text: "Frame prop origin"; enabled: root.can-frame; clicked => { root.frame-prop-origin(); } }
-                        if root.source-selection-label != "": Button { text: root.source-selection-label; enabled: root.can-select-source; clicked => { root.select-source(); } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                    Text { text: "Frames a 32-unit box around the emitted native origin, not model or collision bounds. Selection stays unchanged."; wrap: word-wrap; color: Theme.text-muted; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Button { text: "Show leaf bounds"; enabled: root.can-show-leaf-bounds; clicked => { root.show-leaf-bounds(); } }
-                        Button { text: "Clear leaf bounds"; enabled: root.can-clear-leaf-bounds; clicked => { root.clear-leaf-bounds(); } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                    if root.leaf-bounds-state != "": Text { text: root.leaf-bounds-state; wrap: word-wrap; }
-                    Text { text: "Purple boxes show every native leaf membership bound for this prop. These conservative bounds do not show its exact mesh or runtime visibility. The cyan visibility guide is separate."; wrap: word-wrap; color: Theme.text-muted; }
-                    Text { text: "Vertex colors"; font-size: Theme.font-heading; font-weight: 600; }
-                    Text { text: "Local index · hardware index · R · G · B · A"; }
-                    Text { text: root.vertex-page; }
-                    ListView {
-                        height: 150px;
-                        for row in root.vertex-rows: Text { text: row; font-family: "monospace"; }
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Button { text: "Previous vertices"; enabled: root.previous-vertices; clicked => { root.page-vertices(-1); } }
-                        Button { text: "Next vertices"; enabled: root.next-vertices; clicked => { root.page-vertices(1); } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                    Text { text: root.statistics; wrap: word-wrap; }
-                    Text { text: "Stored encoded RGB bytes, range 0–255. HDR is baked independently with the same byte encoding. Values do not measure linear irradiance or game screen brightness. Native ordinals and hardware rows belong to this build. Source addresses describe captured authored entities and helper routes. Select source replaces selection with the current root entity or its outer containing reference in Objects mode; it does not expand groups, unhide objects or open children. Reading rows and framing preserve selection."; wrap: word-wrap; color: Theme.text-muted; }
-                    TextEdit { text: root.diagnostics; read-only: true; min-height: 65px; max-height: 100px; }
+                    if root.previous-vertices || root.next-vertices: Pager { previous: root.previous-vertices; next: root.next-vertices; turn(step) => { root.page-vertices(step); } }
+                    if root.statistics != "": MutedText { text: root.statistics; }
                 }
             }
+            if root.selected != "": Text { text: root.selected; wrap: word-wrap; }
+            if root.leaf-bounds-state != "": MutedText { text: root.leaf-bounds-state; }
+            if root.diagnostics != "": MutedText { text: root.diagnostics; }
+            MutedText { text: "Purple boxes show the visibility areas of the prop. Colors run from 0 to 255 and are not the brightness you see in the game."; }
             HorizontalLayout {
-                padding: Theme.space-xl;
-                Rectangle { horizontal-stretch: 1; }
+                spacing: Theme.space;
                 Button { text: "Close"; clicked => { root.close-dialog(); } }
+                Rectangle { horizontal-stretch: 1; }
+                if root.can-clear-leaf-bounds: Button { text: "Hide visibility areas"; clicked => { root.clear-leaf-bounds(); } }
+                Button { text: "Show visibility areas"; enabled: root.can-show-leaf-bounds; clicked => { root.show-leaf-bounds(); } }
+                if root.source-selection-label != "": Button { text: root.source-selection-label; enabled: root.can-select-source; clicked => { root.select-source(); } }
+                Button { text: "Frame prop"; primary: true; enabled: root.can-frame; clicked => { root.frame-prop-origin(); } }
             }
         }
     }

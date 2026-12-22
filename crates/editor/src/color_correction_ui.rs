@@ -5,6 +5,7 @@ use std::rc::Rc;
 use slint::ComponentHandle;
 
 use crate::ColorCorrectionWindow;
+use crate::path_picker::{Picker, Target};
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use crate::session::Session;
 
@@ -55,12 +56,32 @@ impl Controller {
                 })
             }
         });
+        window.on_browse({
+            let window = window.as_weak();
+            move || {
+                let Some(view) = window.upgrade() else {
+                    return;
+                };
+                let window = window.clone();
+                Picker {
+                    title: "Choose a color table",
+                    target: Target::File,
+                    filter: Some(("Color table", "raw")),
+                }
+                .open(&view.get_source(), move |path| {
+                    if let Some(window) = window.upgrade() {
+                        window.set_source(path.to_string_lossy().into_owned().into());
+                        window.invoke_load();
+                    }
+                });
+            }
+        });
         window.on_apply({
             let (window, target, identity) = (window.as_weak(), target.clone(), identity.clone());
             move || {
                 callback(&window, &target, &identity, |window, session| {
                     if window.get_preview_enabled() && identity.get().is_none() {
-                        return Err("Load or review a LUT before enabling color correction".into());
+                        return Err("Load a color table before you enable color correction".into());
                     }
                     let weight = window
                         .get_weight()

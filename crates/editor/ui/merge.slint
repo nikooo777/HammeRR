@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { ListFrame, MutedText, SectionHeader } from "kit.slint";
 import { Button, CheckBox, ListView } from "widgets.slint";
 
 export struct MergeRow { solid: string, label: string, selected: bool }
@@ -7,7 +8,10 @@ export component MergeWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Merge brushes - HammeRR";
-    preferred-width: 780px; preferred-height: 580px;
+    preferred-width: 560px;
+    preferred-height: 460px;
+    min-width: 480px;
+    min-height: 360px;
     in property <[MergeRow]> sources;
     in property <string> source;
     in property <string> stamp;
@@ -26,30 +30,33 @@ export component MergeWindow inherits Window {
         width: parent.width; height: parent.height;
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
-            padding: Theme.space-xl; spacing: 14px;
-            Text { text: "Merge into one convex brush"; font-size: Theme.font-display; font-weight: 600; }
-            Text { text: "Choose brushes whose combined shape is convex and has no gaps. Preview checks the complete volume before replacing the source brushes."; wrap: word-wrap; color: Theme.text-muted; }
-            Text { text: "Source brushes"; font-size: Theme.font-heading; font-weight: 600; }
-            ListView {
-                vertical-stretch: 1; min-height: 150px;
-                for source in root.sources: CheckBox {
-                    text: source.label;
-                    checked: source.selected;
-                    min-height: 38px;
-                    toggled => { root.choose-source(source.solid); }
+            padding: Theme.space-xl; spacing: Theme.space-lg;
+            Text { text: "Merge brushes"; font-size: Theme.font-display; font-weight: 600; }
+            MutedText { text: "Choose brushes that form one convex shape without gaps."; }
+            SectionHeader { text: "BRUSHES"; collapsible: false; inset: false; }
+            ListFrame {
+                vertical-stretch: 1;
+                min-height: 120px;
+                empty: root.sources.length == 0;
+                empty-text: "Select two or more brushes that touch.";
+                ListView {
+                    for source in root.sources: HorizontalLayout {
+                        height: 30px;
+                        padding-left: Theme.space;
+                        CheckBox { text: source.label; checked: source.selected; toggled => { root.choose-source(source.solid); } }
+                    }
                 }
             }
-            if root.summary != "": Text { text: root.summary; font-size: Theme.font-heading; font-weight: 600; wrap: word-wrap; }
-            Text { text: "The lowest brush ID keeps its ID and brush metadata. Outer faces keep their original material, world texture projection and lighting. On shared planes, the lowest brush ID wins."; wrap: word-wrap; color: Theme.text-muted; }
-            Text { text: "2–16 convex brushes · world brushes or one brush entity · no displacements. Nonconvex shapes and gaps are rejected."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
+            if root.summary != "": Text { text: root.summary; font-weight: 600; wrap: word-wrap; }
+            MutedText { text: "The brush with the lowest ID stays and takes the combined shape. Outer faces keep their materials. Works with 2 to 16 brushes from the world or one entity, without terrain."; }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.warning; }
             HorizontalLayout {
-                spacing: 10px;
+                spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.cancel(); } }
                 Button { text: "Discard preview"; enabled: root.token != ""; clicked => { root.discard(); } }
                 Rectangle { horizontal-stretch: 1; }
                 Button { text: "Preview merge"; enabled: root.can-preview; clicked => { root.preview-edit(); } }
-                Button { text: "Apply merge"; enabled: root.ready; clicked => { root.apply(); } }
+                Button { text: "Apply merge"; primary: true; enabled: root.ready; clicked => { root.apply(); } }
             }
         }
     }

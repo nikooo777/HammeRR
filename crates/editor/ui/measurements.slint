@@ -1,19 +1,50 @@
-import { Theme, SectionHeader, MutedText, SelectableRow } from "kit.slint";
-import { Button, CheckBox, LineEdit, ScrollView } from "widgets.slint";
+import { FieldRow, ListFrame, MutedText, SectionHeader, SelectableRow, Theme, VectorRow } from "kit.slint";
+import { Button, CheckBox, LineEdit, ListView, ScrollView } from "widgets.slint";
 
 export struct MeasurementRow { id: string, name: string, detail: string }
 
-component GuideVectorRow inherits HorizontalLayout {
+component RulerEnd inherits VerticalLayout {
     in property <string> label;
-    in-out property <string> value-x;
-    in-out property <string> value-y;
-    in-out property <string> value-z;
+    in property <bool> editable;
+    in property <bool> attached;
+    in property <bool> can-attach;
+    in property <bool> can-pick;
+    in property <bool> can-pick-plane;
+    in property <string> status;
+    in-out property <string> object;
+    in-out property <string> x-text;
+    in-out property <string> y-text;
+    in-out property <string> z-text;
     callback edited();
+    callback pick();
+    callback pick-plane();
+    callback attach-surface();
+    callback attach-origin();
+    callback attach-local();
+    callback detach();
+    callback use-world();
     spacing: Theme.space;
-    Text { text: root.label; width: Theme.guide-field-label-width; color: Theme.text-muted; vertical-alignment: center; }
-    LineEdit { text <=> root.value-x; accessible-label: root.label + " X"; edited => { root.edited(); } }
-    LineEdit { text <=> root.value-y; accessible-label: root.label + " Y"; edited => { root.edited(); } }
-    LineEdit { text <=> root.value-z; accessible-label: root.label + " Z"; edited => { root.edited(); } }
+    VectorRow { label: root.label; label-width: 60px; enabled: root.editable && !root.attached; x-text <=> root.x-text; y-text <=> root.y-text; z-text <=> root.z-text; edited => { root.edited(); } }
+    if !root.attached: FieldRow {
+        label: ""; label-width: 60px; inset: false;
+        Button { text: "Pick " + root.label.to-lowercase() + "…"; enabled: root.can-pick; clicked => { root.pick(); } }
+        Button { text: "Pick on plane…"; enabled: root.can-pick && root.can-pick-plane; clicked => { root.pick-plane(); } }
+        Button { text: "Attach to surface"; enabled: root.can-attach; clicked => { root.attach-surface(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if !root.attached: FieldRow {
+        label: ""; label-width: 60px; inset: false;
+        LineEdit { text <=> root.object; placeholder-text: "Selected object, or entity:<id>"; accessible-label: root.label + " object"; enabled: root.can-attach; horizontal-stretch: 1; }
+        Button { text: "Attach to origin"; enabled: root.can-attach; clicked => { root.attach-origin(); } }
+        Button { text: "Attach here"; enabled: root.can-attach; clicked => { root.attach-local(); } }
+    }
+    if root.attached: FieldRow {
+        label: ""; label-width: 60px; inset: false;
+        Button { text: "Detach"; enabled: root.can-attach; clicked => { root.detach(); } }
+        Button { text: "Use stored position"; enabled: root.can-attach; clicked => { root.use-world(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if root.status != "": MutedText { text: root.status; }
 }
 
 export component MeasurementsWindow inherits Window {
@@ -127,139 +158,82 @@ export component MeasurementsWindow inherits Window {
                     rulers := SectionHeader { inset: false; text: "RULERS"; }
                     if rulers.expanded: VerticalLayout {
                         spacing: Theme.space;
-                        Text { text: "Persistent rulers · fixed world points or attached entity, brush and terrain points · X red, Y green, Z blue"; color: Theme.text-muted; wrap: word-wrap; }
-                        Rectangle {
-                            background: Theme.hover;
-                            border-radius: Theme.radius;
-                            height: 220px;
-                            VerticalLayout {
-                                padding: Theme.space;
-                                spacing: Theme.space;
-                                ScrollView {
-                                    vertical-stretch: 1;
-                                    min-height: 135px;
+                        ListFrame {
+                            height: 130px;
+                            empty: root.measurements.length == 0;
+                            empty-text: "No rulers yet. Enter two points and preview.";
+                            ListView {
+                                for measurement in root.measurements: SelectableRow {
+                                    height: 44px;
+                                    label: measurement.name;
+                                    selected: root.selected-id == measurement.id;
+                                    clicked => { root.choose(measurement.id); }
+                                    double-clicked => { root.choose(measurement.id); root.frame(); }
                                     VerticalLayout {
-                                        spacing: Theme.space-sm;
-                                        alignment: start;
-                                        for measurement in root.measurements: SelectableRow {
-                                            label: measurement.name;
-                                            selected: root.selected-id == measurement.id;
-                                            clicked => { root.choose(measurement.id); }
-                                            VerticalLayout {
-                                                padding: Theme.space;
-                                                spacing: Theme.space-xs;
-                                                Text { text: measurement.name; color: Theme.text; font-weight: 600; overflow: elide; }
-                                                Text { text: measurement.detail; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
-                                            }
-                                        }
-                                        if root.measurements.length == 0: Text { text: "No saved measurements. Enter two endpoints, then Preview."; color: Theme.text-muted; wrap: word-wrap; }
+                                        padding-left: Theme.space;
+                                        padding-right: Theme.space;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text { text: measurement.name; color: Theme.text; overflow: elide; }
+                                        Text { text: measurement.detail; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
                                     }
-                                }
-                                HorizontalLayout {
-                                    spacing: Theme.space;
-                                    Button { text: "New measurement"; enabled: root.editable; clicked => { root.new-measurement(); } }
-                                    Rectangle { horizontal-stretch: 1; }
-                                    Button { text: "Frame"; enabled: root.can-frame; clicked => { root.frame(); } }
-                                    Button { text: "Delete"; enabled: root.can-delete; clicked => { root.delete-measurement(); } }
                                 }
                             }
                         }
                         HorizontalLayout {
                             spacing: Theme.space;
-                            Text { text: "Name"; width: 50px; vertical-alignment: center; }
-                            LineEdit { enabled: root.editable; text <=> root.measurement-name; accessible-label: "Measurement name"; edited => { root.edited(); } }
-                        }
-                        HorizontalLayout {
-                            spacing: Theme.space;
-                            Rectangle { width: 50px; }
-                            Text { horizontal-stretch: 1; text: "X"; color: Theme.axis-x; }
-                            Text { horizontal-stretch: 1; text: "Y"; color: Theme.axis-y; }
-                            Text { horizontal-stretch: 1; text: "Z"; color: Theme.axis-z; }
-                        }
-                        HorizontalLayout {
-                            spacing: Theme.space;
-                            Text { text: "Start"; width: 50px; vertical-alignment: center; }
-                            LineEdit { enabled: root.editable && !root.start-attached; text <=> root.start-x; accessible-label: "Start X"; edited => { root.edited(); } }
-                            LineEdit { enabled: root.editable && !root.start-attached; text <=> root.start-y; accessible-label: "Start Y"; edited => { root.edited(); } }
-                            LineEdit { enabled: root.editable && !root.start-attached; text <=> root.start-z; accessible-label: "Start Z"; edited => { root.edited(); } }
-                        }
-                        HorizontalLayout {
-                            spacing: Theme.space;
-                            Text { text: "End"; width: 50px; vertical-alignment: center; }
-                            LineEdit { enabled: root.editable && !root.end-attached; text <=> root.end-x; accessible-label: "End X"; edited => { root.edited(); } }
-                            LineEdit { enabled: root.editable && !root.end-attached; text <=> root.end-y; accessible-label: "End Y"; edited => { root.edited(); } }
-                            LineEdit { enabled: root.editable && !root.end-attached; text <=> root.end-z; accessible-label: "End Z"; edited => { root.edited(); } }
-                        }
-                        HorizontalLayout {
-                            spacing: Theme.space;
-                            LineEdit { text <=> root.start-origin-object; placeholder-text: "entity:<id> or selection"; accessible-label: "Start origin object"; enabled: root.can-attach; }
-                            Button { text: "Attach start origin"; enabled: root.can-attach; clicked => { root.attach-start-origin(); } }
-                            Button { text: "Attach start local"; enabled: root.can-attach; clicked => { root.attach-start-local(); } }
-                            Button { text: "Detach start"; enabled: root.can-attach && root.start-attached; clicked => { root.detach-start-origin(); } }
-                            Button { text: "Use start world"; enabled: root.can-attach && root.start-attached; clicked => { root.world-start(); } }
-                        }
-                        if root.start-origin-status != "": Text { text: root.start-origin-status; color: Theme.text-muted; wrap: word-wrap; }
-                        HorizontalLayout {
-                            spacing: Theme.space;
-                            LineEdit { text <=> root.end-origin-object; placeholder-text: "entity:<id> or selection"; accessible-label: "End origin object"; enabled: root.can-attach; }
-                            Button { text: "Attach end origin"; enabled: root.can-attach; clicked => { root.attach-end-origin(); } }
-                            Button { text: "Attach end local"; enabled: root.can-attach; clicked => { root.attach-end-local(); } }
-                            Button { text: "Detach end"; enabled: root.can-attach && root.end-attached; clicked => { root.detach-end-origin(); } }
-                            Button { text: "Use end world"; enabled: root.can-attach && root.end-attached; clicked => { root.world-end(); } }
-                        }
-                        if root.end-origin-status != "": Text { text: root.end-origin-status; color: Theme.text-muted; wrap: word-wrap; }
-                        HorizontalLayout {
-                            spacing: Theme.space;
-                            Button { text: "Attach start surface"; enabled: root.can-attach; clicked => { root.attach-start-surface(); } }
-                            Button { text: "Attach end surface"; enabled: root.can-attach; clicked => { root.attach-end-surface(); } }
+                            Button { text: "New ruler"; enabled: root.editable; clicked => { root.new-measurement(); } }
                             Rectangle { horizontal-stretch: 1; }
+                            Button { text: "Frame"; enabled: root.can-frame; clicked => { root.frame(); } }
+                            Button { text: "Delete"; enabled: root.can-delete; clicked => { root.delete-measurement(); } }
                         }
-                        MutedText { text: "Pick a brush or terrain surface, then attach that point. Fixed world points do not follow geometry."; }
-                        HorizontalLayout {
-                            spacing: Theme.space;
-                            Button { text: "Pick start"; enabled: root.can-pick && !root.start-attached; clicked => { root.pick-start(); } }
-                            Button { text: "Pick end"; enabled: root.can-pick && !root.end-attached; clicked => { root.pick-end(); } }
-                            if root.picking: Button { text: "Cancel picking"; clicked => { root.cancel-pick(); } }
-                            MutedText { text: "Visible surfaces · fixed world points · no snapping"; horizontal-stretch: 1; vertical-alignment: center; }
+                        FieldRow {
+                            label: "Name"; label-width: 60px; inset: false;
+                            LineEdit { horizontal-stretch: 1; enabled: root.editable; text <=> root.measurement-name; accessible-label: "Ruler name"; edited => { root.edited(); } }
                         }
-                        HorizontalLayout {
-                            spacing: Theme.space;
-                            Button { text: "Pick start on plane"; enabled: root.can-pick && root.plane-can-pick && !root.start-attached; clicked => { root.pick-start-plane(); } }
-                            Button { text: "Pick end on plane"; enabled: root.can-pick && root.plane-can-pick && !root.end-attached; clicked => { root.pick-end-plane(); } }
-                            if !root.plane-can-pick: MutedText { text: "Enable and apply the reference plane first."; horizontal-stretch: 1; vertical-alignment: center; }
+                        RulerEnd {
+                            label: "Start"; editable: root.editable; attached: root.start-attached; can-attach: root.can-attach; can-pick: root.can-pick; can-pick-plane: root.plane-can-pick; status: root.start-origin-status;
+                            object <=> root.start-origin-object; x-text <=> root.start-x; y-text <=> root.start-y; z-text <=> root.start-z;
+                            edited => { root.edited(); } pick => { root.pick-start(); } pick-plane => { root.pick-start-plane(); } attach-surface => { root.attach-start-surface(); }
+                            attach-origin => { root.attach-start-origin(); } attach-local => { root.attach-start-local(); } detach => { root.detach-start-origin(); } use-world => { root.world-start(); }
                         }
-                        if root.result != "": Text { text: root.result; font-size: Theme.font-heading; font-weight: 600; wrap: word-wrap; }
-                        if root.preview-status != "": Text { text: root.preview-status; wrap: word-wrap; }
-                        Text { text: "128 rulers · 80 characters per name · ±65536 per coordinate · Ruler guides are not surface-pick targets."; color: Theme.text-muted; font-size: Theme.font; wrap: word-wrap; }
+                        RulerEnd {
+                            label: "End"; editable: root.editable; attached: root.end-attached; can-attach: root.can-attach; can-pick: root.can-pick; can-pick-plane: root.plane-can-pick; status: root.end-origin-status;
+                            object <=> root.end-origin-object; x-text <=> root.end-x; y-text <=> root.end-y; z-text <=> root.end-z;
+                            edited => { root.edited(); } pick => { root.pick-end(); } pick-plane => { root.pick-end-plane(); } attach-surface => { root.attach-end-surface(); }
+                            attach-origin => { root.attach-end-origin(); } attach-local => { root.attach-end-local(); } detach => { root.detach-end-origin(); } use-world => { root.world-end(); }
+                        }
+                        MutedText { text: "Attached points follow the object. Preview the ruler to attach its points."; }
+                        if root.picking: Button { text: "Cancel picking"; clicked => { root.cancel-pick(); } }
+                        if root.result != "": Text { text: root.result; font-weight: 600; wrap: word-wrap; }
+                        if root.preview-status != "": Text { text: root.preview-status; wrap: word-wrap; color: Theme.text-muted; }
                     }
                     plane := SectionHeader { inset: false; text: "REFERENCE PLANE"; expanded: false; }
                     if plane.expanded: VerticalLayout {
                         spacing: Theme.space;
-                        MutedText { text: "Temporary 3D guide and plane-pick grid. Apply plane leaves map geometry and Undo history unchanged."; }
+                        MutedText { text: "A temporary grid you can draw and measure on. It does not change the map."; }
                         if root.plane-status != "": Text { text: root.plane-status; color: Theme.text-muted; wrap: word-wrap; }
                         HorizontalLayout {
                             spacing: Theme.space;
-                            CheckBox { text: "Enable plane"; checked <=> root.plane-enabled; toggled => { root.plane-edited(); } }
-                            CheckBox { text: "Show plane grid"; checked <=> root.plane-show; toggled => { root.plane-edited(); } }
-                            CheckBox { text: "Snap plane picks"; checked <=> root.plane-snap; toggled => { root.plane-edited(); } }
+                            CheckBox { text: "Use the plane"; checked <=> root.plane-enabled; toggled => { root.plane-edited(); } }
+                            CheckBox { text: "Show its grid"; checked <=> root.plane-show; toggled => { root.plane-edited(); } }
+                            CheckBox { text: "Snap to its grid"; checked <=> root.plane-snap; toggled => { root.plane-edited(); } }
                         }
-                        HorizontalLayout {
-                            spacing: Theme.space;
-                            Text { text: "Orientation"; width: Theme.guide-field-label-width; color: Theme.text-muted; vertical-alignment: center; }
+                        FieldRow {
+                            label: "Orientation"; label-width: Theme.guide-field-label-width; inset: false;
                             Button { text: "XY"; clicked => { root.plane-preset(0); } }
                             Button { text: "XZ"; clicked => { root.plane-preset(1); } }
                             Button { text: "YZ"; clicked => { root.plane-preset(2); } }
                             Rectangle { horizontal-stretch: 1; }
                         }
-                        GuideVectorRow { label: "Origin"; value-x <=> root.plane-origin-x; value-y <=> root.plane-origin-y; value-z <=> root.plane-origin-z; edited => { root.plane-edited(); } }
-                        GuideVectorRow { label: "Normal"; value-x <=> root.plane-normal-x; value-y <=> root.plane-normal-y; value-z <=> root.plane-normal-z; edited => { root.plane-edited(); } }
-                        GuideVectorRow { label: "Grid X axis"; value-x <=> root.plane-tangent-x; value-y <=> root.plane-tangent-y; value-z <=> root.plane-tangent-z; edited => { root.plane-edited(); } }
-                        MutedText { text: "Normal points out of the plane. Grid X axis sets its orientation and must be perpendicular to the normal."; }
-                        HorizontalLayout {
-                            spacing: Theme.space;
-                            Text { text: "Grid spacing"; width: Theme.guide-field-label-width; color: Theme.text-muted; vertical-alignment: center; }
+                        VectorRow { label: "Origin"; label-width: Theme.guide-field-label-width; x-text <=> root.plane-origin-x; y-text <=> root.plane-origin-y; z-text <=> root.plane-origin-z; edited => { root.plane-edited(); } }
+                        VectorRow { label: "Normal"; label-width: Theme.guide-field-label-width; x-text <=> root.plane-normal-x; y-text <=> root.plane-normal-y; z-text <=> root.plane-normal-z; edited => { root.plane-edited(); } }
+                        VectorRow { label: "Grid X axis"; label-width: Theme.guide-field-label-width; x-text <=> root.plane-tangent-x; y-text <=> root.plane-tangent-y; z-text <=> root.plane-tangent-z; edited => { root.plane-edited(); } }
+                        MutedText { text: "Normal points out of the plane. Grid X axis turns the grid and must be perpendicular to it."; }
+                        FieldRow {
+                            label: "Grid spacing"; label-width: Theme.guide-field-label-width; inset: false;
                             LineEdit { text <=> root.plane-grid; accessible-label: "Plane grid spacing"; edited => { root.plane-edited(); } }
-                            Text { text: "Half extent"; color: Theme.text-muted; vertical-alignment: center; }
+                            Text { text: "Size"; color: Theme.text-muted; vertical-alignment: center; }
                             LineEdit { text <=> root.plane-extent; accessible-label: "Plane half extent"; edited => { root.plane-edited(); } }
                         }
                         if root.plane-stale: Text { text: "Reference plane changed. Reload plane before applying these fields."; color: Theme.warning; wrap: word-wrap; }
@@ -269,9 +243,9 @@ export component MeasurementsWindow inherits Window {
                             Button { text: "Reload plane"; clicked => { root.plane-reload(); } }
                             Button { text: "Reset plane"; enabled: !root.plane-stale; clicked => { root.plane-reset(); } }
                             Rectangle { horizontal-stretch: 1; }
-                            Button { text: "Apply plane"; primary: true; enabled: !root.plane-stale; clicked => { root.plane-apply(); } }
+                            Button { text: "Apply plane"; enabled: !root.plane-stale; clicked => { root.plane-apply(); } }
                         }
-                        MutedText { text: "Half extent limits the displayed grid; plane picks use the whole plane and create fixed world endpoints. Surface picks use visible geometry. Closing discards unapplied plane fields."; }
+                        MutedText { text: "Size is the distance from the center to the edge of the drawn grid. Picks work on the whole plane."; }
                     }
                 }
             }
@@ -280,9 +254,9 @@ export component MeasurementsWindow inherits Window {
                 spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.cancel(); } }
                 Rectangle { horizontal-stretch: 1; }
-                if root.can-review: Button { text: "Review preview"; clicked => { root.review(); } }
+                if root.can-review: Button { text: "Show draft"; clicked => { root.review(); } }
                 Button { text: "Preview"; enabled: root.can-preview; clicked => { root.preview(); } }
-                Button { text: "Apply"; enabled: root.ready; clicked => { root.apply(); } }
+                Button { text: "Apply"; primary: true; enabled: root.ready; clicked => { root.apply(); } }
             }
         }
     }

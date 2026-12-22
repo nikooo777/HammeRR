@@ -1,14 +1,15 @@
 import { Theme } from "theme.slint";
+import { FieldRow, Icon, IconButton, ListFrame, MutedText, Pager, SectionHeader, Segmented, VectorRow } from "kit.slint";
 import { Button, ComboBox, LineEdit, ScrollView, StandardTableView, TextEdit } from "widgets.slint";
 
 export component CompiledVisibilityWindow inherits Window {
+    preferred-width: 760px;
+    preferred-height: 680px;
+    min-width: 680px;
+    min-height: 520px;
     default-font-size: Theme.font;
     background: Theme.panel;
-    title: "Visibility inspection - HammeRR";
-    preferred-width: 1000px;
-    preferred-height: 880px;
-    min-width: 780px;
-    min-height: 720px;
+    title: "Compiled visibility - HammeRR";
     in-out property <string> target-kind: "Summary";
     in-out property <string> world-light-channel: "LDR";
     in-out property <string> ordinal: "0";
@@ -62,91 +63,96 @@ export component CompiledVisibilityWindow inherits Window {
         VerticalLayout {
             padding: Theme.space-xl;
             spacing: Theme.space-lg;
-            Text { text: "Visibility inspection"; font-size: Theme.font-display; font-weight: 600; }
+            HorizontalLayout {
+                spacing: Theme.space;
+                Text { text: "Compiled visibility"; font-size: Theme.font-display; font-weight: 600; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                IconButton { icon: Icon.refresh; tooltip: "Refresh"; clicked => { root.refresh-inspection(); } }
+            }
+            MutedText { text: "Shows which areas of the build can see or hear each other. It does not show how far light reaches."; }
             ScrollView {
                 content-width: self.width;
                 vertical-stretch: 1;
                 VerticalLayout {
                     alignment: start;
                     padding-right: Theme.space-lg;
-                    spacing: 9px;
+                    spacing: Theme.space;
                     if root.build-state != "": Text { text: root.build-state; wrap: word-wrap; color: Theme.warning; }
-                    if root.summary != "": Text { text: root.summary; wrap: word-wrap; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text { text: "Target"; vertical-alignment: center; }
-                        ComboBox { model: ["Summary", "Leaf", "Cluster", "Portal", "Position", "World light"]; current-value <=> root.target-kind; }
-                        if root.target-kind == "World light": ComboBox { model: ["LDR", "HDR"]; current-value <=> root.world-light-channel; accessible-label: "Native light channel"; }
-                        Text { text: "Ordinal"; vertical-alignment: center; }
-                        LineEdit { text <=> root.ordinal; preferred-width: 110px; accessible-label: "Native leaf, cluster or light ordinal, or retained portal slot"; }
-                        ComboBox { model: ["PVS", "PAS"]; current-value <=> root.visibility-kind; }
-                        Button { text: "Inspect target"; clicked => { root.inspect-target(); } }
-                        Button { text: "Refresh inspection"; clicked => { root.refresh-inspection(); } }
+                    if root.summary != "": MutedText { text: root.summary; }
+                    VectorRow { label: "At a point"; label-width: 84px; x-text <=> root.position-x; y-text <=> root.position-y; z-text <=> root.position-z; }
+                    FieldRow {
+                        label: ""; label-width: 84px; inset: false;
+                        Button { text: "Show at the camera"; clicked => { root.inspect-camera-position(); } }
+                        Button { text: "Show at this point"; clicked => { root.inspect-position(); } }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    FieldRow {
+                        label: "Or look up"; label-width: 84px; inset: false;
+                        ComboBox { width: 130px; model: ["Summary", "Leaf", "Cluster", "Portal", "Position", "World light"]; current-value <=> root.target-kind; accessible-label: "What to look up"; }
+                        if root.target-kind == "World light": ComboBox { width: 80px; model: ["LDR", "HDR"]; current-value <=> root.world-light-channel; accessible-label: "Light channel"; }
+                        if root.target-kind != "Summary" && root.target-kind != "Position": Text { text: "Number"; color: Theme.text-muted; vertical-alignment: center; }
+                        if root.target-kind != "Summary" && root.target-kind != "Position": LineEdit { text <=> root.ordinal; width: 90px; accessible-label: "Number of the leaf, cluster, portal or light"; }
+                        Segmented { label: "Visibility kind"; options: ["Seen (PVS)", "Heard (PAS)"]; current: root.visibility-kind == "PAS" ? 1 : 0; activated(index) => { root.visibility-kind = index == 1 ? "PAS" : "PVS"; } }
+                        Button { text: "Show"; clicked => { root.inspect-target(); } }
+                        Rectangle { horizontal-stretch: 1; }
                     }
                     if root.world-light-result != "": Text { text: root.world-light-result; wrap: word-wrap; color: Theme.warning; }
-                    Text { text: "Stored compiler PVS/PAS describes potential visibility, not native light selection, falloff or ray visibility."; wrap: word-wrap; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text { text: "World position"; vertical-alignment: center; }
-                        Text { text: "X"; vertical-alignment: center; }
-                        LineEdit { text <=> root.position-x; preferred-width: 76px; min-width: 55px; horizontal-stretch: 1; accessible-label: "World position X"; }
-                        Text { text: "Y"; vertical-alignment: center; }
-                        LineEdit { text <=> root.position-y; preferred-width: 76px; min-width: 55px; horizontal-stretch: 1; accessible-label: "World position Y"; }
-                        Text { text: "Z"; vertical-alignment: center; }
-                        LineEdit { text <=> root.position-z; preferred-width: 76px; min-width: 55px; horizontal-stretch: 1; accessible-label: "World position Z"; }
-                        Button { text: "Inspect position"; clicked => { root.inspect-position(); } }
-                        Button { text: "Inspect camera position"; clicked => { root.inspect-camera-position(); } }
-                    }
                     if root.position-result != "": Text { text: root.position-result; wrap: word-wrap; color: Theme.warning; }
-                    if root.page-label != "": Text { text: root.page-label; }
-                    StandardTableView {
-                        rows: root.rows;
-                        columns <=> root.columns;
-                        current-row <=> root.current-row;
-                        min-height: 130px;
-                        preferred-height: 175px;
+                    SectionHeader { text: "AREAS"; detail: root.page-label; collapsible: false; inset: false; }
+                    ListFrame {
+                        min-height: 120px;
+                        preferred-height: 150px;
                         vertical-stretch: 1;
-                        current-row-changed(row) => { root.inspect-row(row); }
-                        sort-ascending(column) => { root.reset-sort(); }
-                        sort-descending(column) => { root.reset-sort(); }
-                        accessible-label: "Compiled world leaves, cluster members or incident portals";
+                        empty: root.rows.length == 0;
+                        empty-text: "Nothing to show. Build the map with visibility first.";
+                        StandardTableView {
+                            rows: root.rows;
+                            columns <=> root.columns;
+                            current-row <=> root.current-row;
+                            current-row-changed(row) => { root.inspect-row(row); }
+                            sort-ascending(column) => { root.reset-sort(); }
+                            sort-descending(column) => { root.reset-sort(); }
+                            accessible-label: "Areas, cluster members or portals";
+                        }
+                    }
+                    if root.previous-rows || root.next-rows: Pager { previous: root.previous-rows; next: root.next-rows; turn(step) => { root.page-rows(step); } }
+                    SectionHeader { text: "REACHES THESE CLUSTERS"; detail: root.visibility-label; collapsible: false; inset: false; }
+                    ListFrame {
+                        min-height: 90px;
+                        preferred-height: 110px;
+                        vertical-stretch: 1;
+                        empty: root.visibility-rows.length == 0;
+                        empty-text: "Choose an area above.";
+                        StandardTableView {
+                            rows: root.visibility-rows;
+                            columns <=> root.visibility-columns;
+                            current-row <=> root.current-destination;
+                            current-row-changed(row) => { root.inspect-destination(row); }
+                            sort-ascending(column) => { root.reset-sort(); }
+                            sort-descending(column) => { root.reset-sort(); }
+                            accessible-label: "Clusters that can be seen or heard";
+                        }
                     }
                     HorizontalLayout {
-                        spacing: 8px;
-                        Button { text: "Previous rows"; enabled: root.previous-rows; clicked => { root.page-rows(-1); } }
-                        Button { text: "Next rows"; enabled: root.next-rows; clicked => { root.page-rows(1); } }
+                        spacing: Theme.space;
+                        Pager { previous: root.previous-destinations; next: root.next-destinations; turn(step) => { root.page-destinations(step); } }
                         Rectangle { horizontal-stretch: 1; }
-                        Button { text: "Frame selection"; enabled: root.can-frame; clicked => { root.frame-selection(); } }
-                        Button { text: "Show selected guide"; enabled: root.can-frame; clicked => { root.show-guide(); } }
-                        Button { text: "Clear guide"; clicked => { root.clear-guide(); } }
+                        Button { text: "Show seen areas"; enabled: root.can-show-destinations; clicked => { root.show-pvs-bounds(); } }
+                        Button { text: "Show heard areas"; enabled: root.can-show-destinations; clicked => { root.show-pas-bounds(); } }
                     }
-                    if root.guide-state != "": Text { text: root.guide-state; wrap: word-wrap; }
-                    if root.visibility-label != "": Text { text: root.visibility-label; }
-                    StandardTableView {
-                        rows: root.visibility-rows;
-                        columns <=> root.visibility-columns;
-                        current-row <=> root.current-destination;
-                        min-height: 80px;
-                        preferred-height: 120px;
-                        vertical-stretch: 1;
-                        current-row-changed(row) => { root.inspect-destination(row); }
-                        sort-ascending(column) => { root.reset-sort(); }
-                        sort-descending(column) => { root.reset-sort(); }
-                        accessible-label: "Native PVS or PAS destination clusters";
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Button { text: "Previous destinations"; enabled: root.previous-destinations; clicked => { root.page-destinations(-1); } }
-                        Button { text: "Next destinations"; enabled: root.next-destinations; clicked => { root.page-destinations(1); } }
-                        Rectangle { horizontal-stretch: 1; }
-                        Button { text: "Show PVS bounds"; enabled: root.can-show-destinations; clicked => { root.show-pvs-bounds(); } }
-                        Button { text: "Show PAS bounds"; enabled: root.can-show-destinations; clicked => { root.show-pas-bounds(); } }
-                    }
-                    TextEdit { text: root.details; read-only: true; wrap: word-wrap; min-height: 90px; preferred-height: 150px; vertical-stretch: 1; accessible-label: "Exact selected visibility record and portal vertices"; }
-                    if root.diagnostics != "": TextEdit { text: root.diagnostics; read-only: true; wrap: word-wrap; min-height: 55px; max-height: 85px; accessible-label: "Visibility inspection diagnostics"; }
+                    if root.details != "": TextEdit { text: root.details; read-only: true; wrap: word-wrap; height: 120px; accessible-label: "Details of the chosen area"; }
+                    if root.guide-state != "": MutedText { text: root.guide-state; }
+                    if root.diagnostics != "": MutedText { text: root.diagnostics; }
                 }
             }
-            HorizontalLayout { spacing: Theme.space; Rectangle { horizontal-stretch: 1; } Button { text: "Close"; clicked => { root.close-dialog(); } } }
+            HorizontalLayout {
+                spacing: Theme.space;
+                Button { text: "Close"; clicked => { root.close-dialog(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Clear guide"; clicked => { root.clear-guide(); } }
+                Button { text: "Show guide"; enabled: root.can-frame; clicked => { root.show-guide(); } }
+                Button { text: "Frame area"; primary: true; enabled: root.can-frame; clicked => { root.frame-selection(); } }
+            }
         }
     }
 }

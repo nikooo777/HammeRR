@@ -234,13 +234,7 @@ fn refresh(window: &ObjectGroupsWindow, session: &Session, state: &RefCell<Form>
             Err(error) => window.set_message(error.into()),
         }
     } else {
-        window.set_summary(
-            format!(
-                "{} selected objects · choose a group to inspect",
-                session.selected_ids().len()
-            )
-            .into(),
-        );
+        window.set_summary("".into());
         window.set_members(Default::default());
         window.set_member_page_label("".into());
     }
@@ -516,9 +510,7 @@ impl Controller {
     }
 
     pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
-        self.window.set_message(
-            "Choose a group to inspect, or select objects and choose New from selection.".into(),
-        );
+        self.window.set_message("".into());
         refresh(&self.window, session, &self.form, true);
         self.window.show()
     }

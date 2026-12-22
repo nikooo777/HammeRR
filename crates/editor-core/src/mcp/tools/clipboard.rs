@@ -65,7 +65,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Import bounded UTF-8 VMF text into the shared object clipboard with get_clipboard.snapshot. Provide text OR system:true to explicitly read the computer clipboard. Geometry, history and selection stay unchanged; invalid import retains the old payload and preview. Whole VMF text transfers brushes/entities, their native group ancestors/object notes and resolvable saved partitions; map world settings, cameras, regions and unrelated map metadata are excluded. System reads bound text before parsing, use the configured Wayland or X11 backend without fallback and time out explicitly. Hammer object clipboard data is process-local; import VMF files through Open instead. UI: Paste… → Read system clipboard."
+        description = "Import bounded UTF-8 VMF text into the shared object clipboard with get_clipboard.snapshot. Provide text OR system:true to explicitly read the computer clipboard. Geometry, history and selection stay unchanged; invalid import retains the old payload and preview. Whole VMF text transfers brushes/entities, their native group ancestors/object notes and resolvable saved partitions; map world settings, cameras, regions and unrelated map metadata are excluded. System reads bound text before parsing, use the configured Wayland or X11 backend without fallback and time out explicitly. Hammer object clipboard data is process-local; import VMF files through Open instead. UI: Paste… → Read clipboard."
     )]
     pub(in crate::mcp) fn import_clipboard(
         &self,
@@ -81,7 +81,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Export the exact get_clipboard.payload.content_revision as UTF-8 VMF text. destination response (default) returns text for cross-session import; system explicitly publishes to the computer clipboard. Retains native clipboard ownership for the editor lifetime. No map/history changes. UI: Paste… → Publish to system clipboard."
+        description = "Export the exact get_clipboard.payload.content_revision as UTF-8 VMF text. destination response (default) returns text for cross-session import; system explicitly publishes to the computer clipboard. Retains native clipboard ownership for the editor lifetime. No map/history changes. UI: Paste… → Copy to clipboard."
     )]
     pub(in crate::mcp) fn export_clipboard(
         &self,
@@ -99,7 +99,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Preview the detached clipboard in the current map using get_clipboard.snapshot. Defaults paste in place. Positive world XYZ scale applies before world X/Y/Z rotation in degrees about pivot (default source bounds centre); offset is the final world translation. MDL entities require uniform scale and preserve native modelscale admission. Unsupported spatial properties/opaque posed metadata refuse. texture_lock defaults true and keeps textures attached. Allocates fresh object/side/group/layer IDs, preserves nested groups/layers, object notes and resolvable saved partitions with attached planned textures, and remaps exact internal references to unique names. External links reject unless keep_external_links:true; inspect payload.external_links first. restore_cut_names is permitted only for an unchanged same-map Cut; otherwise unique names apply. render_view/topology share the draft; saving and compiling use committed geometry. Invalid requests keep the last valid preview. UI: Paste… → Preview paste."
+        description = "Preview the detached clipboard in the current map using get_clipboard.snapshot. Defaults paste in place. Positive world XYZ scale applies before world X/Y/Z rotation in degrees about pivot (default source bounds centre); offset is the final world translation. MDL entities require uniform scale and preserve native modelscale admission. Unsupported spatial properties/opaque posed metadata refuse. texture_lock defaults true and keeps textures attached. Allocates fresh object/side/group/layer IDs, preserves nested groups/layers, object notes and resolvable saved partitions with attached planned textures, and remaps exact internal references to unique names. External links reject unless keep_external_links:true; inspect payload.external_links first. restore_cut_names is permitted only for an unchanged same-map Cut; otherwise unique names apply. render_view/topology share the draft; saving and compiling use committed geometry. Invalid requests keep the last valid preview. UI: Paste… → Preview."
     )]
     pub(in crate::mcp) fn preview_paste(
         &self,
@@ -181,7 +181,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Render one prefab as a 320×240 PNG through Prefabs… → Render thumbnail / Refresh thumbnail's shared Session renderer. Optional style: flat (default) or textured; inspect_prefab_thumbnail reports exact admission limits. Both use detached real geometry/helpers and include hidden objects. Textured admits bounded static opaque base images with fixed editor shading; no normal maps, authored lighting, sky or native pixel-parity claim. Unsupported or missing assets return an error without an image or automatic Flat substitution; choose flat explicitly. Eight cached images total are keyed by source and style, rechecked against exact prefab/asset bytes, winning mounted sources and content/FGD epochs. refresh:true regenerates the requested style with current assets. No map, clipboard, selection, camera, draft or history changes.",
+        description = "Render one prefab as a 320×240 PNG through Prefabs… → Render picture / Refresh picture's shared Session renderer. Optional style: flat (default) or textured; inspect_prefab_thumbnail reports exact admission limits. Both use detached real geometry/helpers and include hidden objects. Textured admits bounded static opaque base images with fixed editor shading; no normal maps, authored lighting, sky or native pixel-parity claim. Unsupported or missing assets return an error without an image or automatic Flat substitution; choose flat explicitly. Eight cached images total are keyed by source and style, rechecked against exact prefab/asset bytes, winning mounted sources and content/FGD epochs. refresh:true regenerates the requested style with current assets. No map, clipboard, selection, camera, draft or history changes.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn render_prefab_thumbnail(
@@ -210,7 +210,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Render one reviewed prefab library page as up to eight 320×240 PNG cards. Requires get_prefabs.snapshot and the same query/category/all-tags filters and offset; limit is1–8 (default8), style flat (default) or textured. Omitted category means all; empty string uncategorized. Uses the same lazy Session renderer and eight-image cache as Prefabs… → Render page. Source bytes, assets, filters and final catalog are rechecked before returning. Unreadable organization stays null with organization_error; complete/catalog_complete/filter_warning disclose incomplete coverage. Unsupported or malformed entries have individual errors and no image; Textured never substitutes Flat. A stale catalog rejects the whole page. The first text block contains ordered entries with name and image_content_index into this result's content array, or an error. No map, clipboard, selection, placement review, camera or history changes.",
+        description = "Render one reviewed prefab library page as up to eight 320×240 PNG cards. Requires get_prefabs.snapshot and the same query/category/all-tags filters and offset; limit is1–8 (default8), style flat (default) or textured. Omitted category means all; empty string uncategorized. Uses the same lazy Session renderer and eight-image cache as Prefabs… → Render pictures. Source bytes, assets, filters and final catalog are rechecked before returning. Unreadable organization stays null with organization_error; complete/catalog_complete/filter_warning disclose incomplete coverage. Unsupported or malformed entries have individual errors and no image; Textured never substitutes Flat. A stale catalog rejects the whole page. The first text block contains ordered entries with name and image_content_index into this result's content array, or an error. No map, clipboard, selection, placement review, camera or history changes.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn render_prefab_gallery(
@@ -265,7 +265,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Save committed whole objects as a new named portable VMF prefab with get_prefabs.snapshot. ids defaults to current object selection. Names use1–80 UTF-8 bytes of letters/numbers/spaces/dashes/underscores. Captures the checked clipboard scope, groups/layers, notes and supported references; no map/history/clipboard change. Existing files are never overwritten. UI: Prefabs… → Save selection… → Save prefab."
+        description = "Save committed whole objects as a new named portable VMF prefab with get_prefabs.snapshot. ids defaults to current object selection. Names use1–80 UTF-8 bytes of letters/numbers/spaces/dashes/underscores. Captures the checked clipboard scope, groups/layers, notes and supported references; no map/history/clipboard change. Existing files are never overwritten. UI: Prefabs… → Save selection as prefab… → Save prefab."
     )]
     pub(in crate::mcp) fn save_prefab(
         &self,
@@ -293,7 +293,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Set an exact prefab entry's category and tags using get_prefabs.snapshot. Category is at most 48 UTF-8 bytes; up to 8 unique case-insensitive tags, at most 32 bytes each. Spaces and commas are allowed inside tags. Empty category means uncategorized; an empty tags array clears tags. Shared validation trims values and rejects controls/duplicates. Organization stays in library VMF metadata and is excluded from placed geometry. Stale library/source state rejects; reports committed-but-unverified writes explicitly. No map/history/clipboard change. UI: Prefabs… → Category and tags… → Save category and tags; Cancel preserves the organization."
+        description = "Set an exact prefab entry's category and tags using get_prefabs.snapshot. Category is at most 48 UTF-8 bytes; up to 8 unique case-insensitive tags, at most 32 bytes each. Spaces and commas are allowed inside tags. Empty category means uncategorized; an empty tags array clears tags. Shared validation trims values and rejects controls/duplicates. Organization stays in library VMF metadata and is excluded from placed geometry. Stale library/source state rejects; reports committed-but-unverified writes explicitly. No map/history/clipboard change. UI: Prefabs… → Category, tags… → Save category and tags; Cancel preserves the organization."
     )]
     pub(in crate::mcp) fn organize_prefab(
         &self,
@@ -310,7 +310,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Preview a library assembly with get_prefabs.snapshot. position (world XYZ, default0,0,0) receives the source pivot (default original authored bounds center; optional custom pivot). Positive XYZ scale applies before world XYZ rotation in degrees. Plain point origins follow independent XYZ scale. MDL point entities require uniform scale and compose native-float modelscale within 1/64–64. Scaling native static/detail models to nonunit modelscale, nonuniform MDL deformation and non-MDL model references refuse. Unit-scale placement remains unchanged. Unsupported spatial properties and opaque geometry/entity blocks reject rotated/scaled placement. Textures stay attached. Privately validates before replacing clipboard/drafts; source files/map/history remain unchanged. Returned paste.preview.token uses shared apply_paste/cancel_paste/render_view. IDs/names/references/groups/layers/notes remap; external links require keep_external_links:true. UI: Prefabs… → Preview placement…."
+        description = "Preview a library assembly with get_prefabs.snapshot. position (world XYZ, default0,0,0) receives the source pivot (default original authored bounds center; optional custom pivot). Positive XYZ scale applies before world XYZ rotation in degrees. Plain point origins follow independent XYZ scale. MDL point entities require uniform scale and compose native-float modelscale within 1/64–64. Scaling native static/detail models to nonunit modelscale, nonuniform MDL deformation and non-MDL model references refuse. Unit-scale placement remains unchanged. Unsupported spatial properties and opaque geometry/entity blocks reject rotated/scaled placement. Textures stay attached. Privately validates before replacing clipboard/drafts; source files/map/history remain unchanged. Returned paste.preview.token uses shared apply_paste/cancel_paste/render_view. IDs/names/references/groups/layers/notes remap; external links require keep_external_links:true. UI: Prefabs… → Place in map…."
     )]
     pub(in crate::mcp) fn preview_prefab(
         &self,

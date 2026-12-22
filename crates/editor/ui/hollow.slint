@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { FieldRow, ListFrame, MutedText, SectionHeader } from "kit.slint";
 import { Button, CheckBox, ComboBox, LineEdit, ListView, SpinBox } from "widgets.slint";
 
 export struct OpeningRow { key: string, label: string, open: bool }
@@ -7,7 +8,10 @@ export component HollowWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Hollow brushes - HammeRR";
-    preferred-width: 820px; preferred-height: 690px;
+    preferred-width: 560px;
+    preferred-height: 580px;
+    min-width: 460px;
+    min-height: 440px;
     in property <[OpeningRow]> faces;
     in property <string> source;
     in property <string> stamp;
@@ -33,48 +37,46 @@ export component HollowWindow inherits Window {
         width: parent.width; height: parent.height;
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
-            padding: Theme.space-xl; spacing: 16px;
+            padding: Theme.space-xl; spacing: Theme.space-lg;
             Text { text: "Hollow brushes"; font-size: Theme.font-display; font-weight: 600; }
-            Text { text: root.selection-label; color: Theme.text-muted; wrap: word-wrap; }
-            HorizontalLayout {
-                spacing: 16px;
-                VerticalLayout {
-                    spacing: 6px;
-                    Text { text: "Wall thickness · units"; font-weight: 600; }
-                    LineEdit { text <=> root.thickness; input-type: decimal; accessible-label: "Wall thickness"; edited => { root.edited(); } }
-                }
-                VerticalLayout {
-                    spacing: 6px;
-                    Text { text: "Build walls"; font-weight: 600; }
-                    ComboBox { model: ["Inside the original size", "Outside the original size"]; current-index <=> root.direction; selected => { root.edited(); } }
-                }
-            }
-            Text { text: root.direction == 0 ? "The outer shape stays the same. Walls reduce the space inside." : "The original shape becomes the empty space. Walls grow outward."; color: Theme.text-muted; wrap: word-wrap; }
-            HorizontalLayout {
-                spacing: 12px;
-                Text { text: "Openings"; font-size: Theme.font-heading; font-weight: 600; vertical-alignment: center; }
+            if root.selection-label != "": MutedText { text: root.selection-label; }
+            FieldRow {
+                label: "Wall thickness"; label-width: 104px; inset: false;
+                LineEdit { width: 90px; text <=> root.thickness; input-type: decimal; accessible-label: "Wall thickness"; edited => { root.edited(); } }
+                Text { text: "units"; color: Theme.text-muted; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Close all openings"; enabled: root.faces.length > 0; clicked => { root.close-openings(); } }
             }
-            Text { text: "Check faces to leave open. Unchecked faces become walls. Keep at least one wall per brush."; color: Theme.text-muted; wrap: word-wrap; }
-            ListView {
-                vertical-stretch: 1; min-height: 150px;
-                for face in root.faces: VerticalLayout {
-                    padding-top: 4px; padding-bottom: 4px;
-                    CheckBox { text: face.label; checked: face.open; toggled => { root.choose-opening(face.key); } }
+            FieldRow {
+                label: "Build walls"; label-width: 104px; inset: false;
+                ComboBox { horizontal-stretch: 1; model: ["Inside the original size", "Outside the original size"]; current-index <=> root.direction; accessible-label: "Build walls"; selected => { root.edited(); } }
+            }
+            HorizontalLayout {
+                SectionHeader { text: "OPENINGS"; collapsible: false; inset: false; horizontal-stretch: 1; }
+                Button { text: "Close all"; enabled: root.faces.length > 0; clicked => { root.close-openings(); } }
+            }
+            MutedText { text: "Check the faces to leave open. Every brush needs at least one wall."; }
+            ListFrame {
+                vertical-stretch: 1;
+                min-height: 120px;
+                empty: root.faces.length == 0;
+                empty-text: "Select the brushes to hollow.";
+                ListView {
+                    for face in root.faces: HorizontalLayout {
+                        height: 30px;
+                        padding-left: Theme.space;
+                        CheckBox { text: face.label; checked: face.open; toggled => { root.choose-opening(face.key); } }
+                    }
                 }
             }
-            if root.summary != "": Text { text: root.summary; font-size: Theme.font-heading; font-weight: 600; wrap: word-wrap; }
+            if root.summary != "": Text { text: root.summary; font-weight: 600; wrap: word-wrap; }
             HorizontalLayout {
-                spacing: 10px;
-                if root.cavities > 1: Text { text: "Cavity"; vertical-alignment: center; }
-                if root.cavities > 1: SpinBox { minimum: 1; maximum: max(1,root.cavities); value <=> root.cavity; }
+                spacing: Theme.space;
                 Button { text: "Look inside"; enabled: root.token != ""; clicked => { root.look-inside(); } }
-                Rectangle { horizontal-stretch: 1; }
+                if root.cavities > 1: Text { text: "Room"; color: Theme.text-muted; vertical-alignment: center; }
+                if root.cavities > 1: SpinBox { width: 90px; minimum: 1; maximum: max(1, root.cavities); value <=> root.cavity; }
+                Text { text: "Moves the camera into the preview."; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
             }
-            Text { text: "Look inside moves the camera into the preview. Use Wireframe for an outside view of the walls. Cancel keeps the camera position."; color: Theme.text-muted; wrap: word-wrap; font-size: Theme.font; }
             if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
-            Rectangle { vertical-stretch: 1; }
             HorizontalLayout {
                 spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.cancel(); } }

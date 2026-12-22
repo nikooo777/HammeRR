@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
-import { Button, ComboBox, ScrollView, StandardTableView, TextEdit } from "widgets.slint";
+import { Icon, IconButton, ListFrame, MutedText, Pager, SectionHeader, Segmented } from "kit.slint";
+import { Button, ScrollView, StandardTableView } from "widgets.slint";
 
 export struct CompiledLightDetails {
     record: string,
@@ -31,13 +32,13 @@ component DetailField inherits VerticalLayout {
 }
 
 export component CompiledLightsWindow inherits Window {
+    preferred-width: 860px;
+    preferred-height: 640px;
+    min-width: 760px;
+    min-height: 520px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Compiled lights - HammeRR";
-    preferred-width: 1100px;
-    preferred-height: 900px;
-    min-width: 880px;
-    min-height: 720px;
     in-out property <string> channel: "LDR";
     in property <string> build-state;
     in property <string> channels;
@@ -72,65 +73,55 @@ export component CompiledLightsWindow inherits Window {
         }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 10px;
-            Text { text: "Compiled lights"; font-size: Theme.font-display; font-weight: 600; }
-            if root.build-state != "": Text { text: root.build-state; wrap: word-wrap; color: Theme.warning; }
-            if root.channels != "": Text { text: root.channels; wrap: word-wrap; }
+            spacing: Theme.space;
             HorizontalLayout {
-                spacing: 8px;
-                Text { text: "Channel"; vertical-alignment: center; }
-                ComboBox { model: ["LDR", "HDR"]; current-value <=> root.channel; selected(value) => { root.change-channel(); } }
-                Button { text: "Refresh inspection"; clicked => { root.refresh-inspection(); } }
+                spacing: Theme.space;
+                Text { text: "Compiled lights"; font-size: Theme.font-display; font-weight: 600; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
+                Segmented { label: "Light channel"; options: ["LDR", "HDR"]; current: root.channel == "HDR" ? 1 : 0; activated(index) => { root.channel = index == 1 ? "HDR" : "LDR"; root.change-channel(); } }
+                IconButton { icon: Icon.refresh; tooltip: "Refresh"; clicked => { root.refresh-inspection(); } }
             }
-            Text { text: root.light-page; }
-            StandardTableView {
-                rows: root.light-rows;
-                columns <=> root.light-columns;
-                current-row <=> root.current-row;
+            if root.build-state != "": Text { text: root.build-state; wrap: word-wrap; color: Theme.warning; }
+            if root.channels != "": MutedText { text: root.channels; }
+            ListFrame {
                 min-height: 160px;
                 preferred-height: 240px;
                 vertical-stretch: 1;
-                current-row-changed(row) => { root.inspect-light(row); }
-                sort-ascending(column) => { root.reset-sort(); }
-                sort-descending(column) => { root.reset-sort(); }
-                accessible-label: "Compiled lights in native record order";
+                empty: root.light-rows.length == 0;
+                empty-text: "No lights to show. Build the map with lighting first.";
+                StandardTableView {
+                    rows: root.light-rows;
+                    columns <=> root.light-columns;
+                    current-row <=> root.current-row;
+                    current-row-changed(row) => { root.inspect-light(row); }
+                    sort-ascending(column) => { root.reset-sort(); }
+                    sort-descending(column) => { root.reset-sort(); }
+                    accessible-label: "Compiled lights in build order";
+                }
             }
-            HorizontalLayout {
-                spacing: 8px;
-                Button { text: "Previous lights"; enabled: root.previous-lights; clicked => { root.page-lights(-1); } }
-                Button { text: "Next lights"; enabled: root.next-lights; clicked => { root.page-lights(1); } }
-                Rectangle { horizontal-stretch: 1; }
-                Text { text: "Native record order"; vertical-alignment: center; color: Theme.text-muted; }
-            }
-            HorizontalLayout {
-                Text { text: root.has-selection ? "Selected record " + root.details.record : "Select a light to inspect its fields"; font-size: Theme.font-heading; font-weight: 600; }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: "Inspect source visibility"; enabled: root.can-inspect-source-visibility; clicked => { root.inspect-source-visibility(); } }
-                Button { text: "Frame light"; enabled: root.can-frame; clicked => { root.frame-light(); } }
-                Button { text: root.source-selection-label; enabled: root.can-select-source; clicked => { root.select-source(); } }
-            }
-            if root.has-selection && !root.can-inspect-source-visibility: Text { text: "Source visibility is available only for point, spot and surface records. Directional sky and unknown kinds have no supported source-cluster target."; wrap: word-wrap; color: Theme.warning; }
+            if root.previous-lights || root.next-lights || root.light-page != "": Pager { previous: root.previous-lights; next: root.next-lights; label: root.light-page; turn(step) => { root.page-lights(step); } }
+            if root.has-selection: SectionHeader { text: "LIGHT " + root.details.record; collapsible: false; inset: false; }
+            if root.has-selection && !root.can-inspect-source-visibility: MutedText { text: "Visibility is available for point, spot and surface lights only."; }
             if root.has-selection: ScrollView {
                 content-width: self.width;
                 min-height: 170px;
                 preferred-height: 240px;
                 vertical-stretch: 1;
                 VerticalLayout {
-                    spacing: 10px;
-                    DetailField { label: "Source association"; value: root.details.source-association; }
+                    spacing: Theme.space;
+                    DetailField { label: "Comes from"; value: root.details.source-association; }
                     HorizontalLayout {
-                        spacing: 20px;
+                        spacing: Theme.space-xl;
                         VerticalLayout {
-                            spacing: 8px;
-                            DetailField { label: "Kind (native code)"; value: root.details.kind; }
+                            spacing: Theme.space;
+                            DetailField { label: "Kind"; value: root.details.kind; }
                             DetailField { label: "Origin"; value: root.details.origin; }
-                            DetailField { label: "Intensity (native RGB)"; value: root.details.intensity; }
+                            DetailField { label: "Intensity"; value: root.details.intensity; }
                             DetailField { label: "Normal"; value: root.details.normal; }
                             DetailField { label: "Style"; value: root.details.style; }
                         }
                         VerticalLayout {
-                            spacing: 8px;
+                            spacing: Theme.space;
                             DetailField { label: "Inner cone dot"; value: root.details.stop-dot; }
                             DetailField { label: "Outer cone dot"; value: root.details.stop-dot2; }
                             DetailField { label: "Exponent"; value: root.details.exponent; }
@@ -138,23 +129,26 @@ export component CompiledLightsWindow inherits Window {
                             DetailField { label: "Cluster"; value: root.details.cluster; }
                         }
                         VerticalLayout {
-                            spacing: 8px;
+                            spacing: Theme.space;
                             DetailField { label: "Constant attenuation"; value: root.details.constant-attenuation; }
                             DetailField { label: "Linear attenuation"; value: root.details.linear-attenuation; }
                             DetailField { label: "Quadratic attenuation"; value: root.details.quadratic-attenuation; }
-                            DetailField { label: "Flags (signed / hexadecimal)"; value: root.details.flags; }
+                            DetailField { label: "Flags"; value: root.details.flags; }
                             DetailField { label: "Texinfo"; value: root.details.texinfo; }
                             DetailField { label: "Owner"; value: root.details.owner; }
                         }
                     }
                 }
             }
-            Text { text: "Surface lights are emitting-triangle centroid point approximations. Frame light frames a stored point/spot origin or surface centroid, without changing selection. Directional sky records have no frameable native point; select their authored source, then use Frame in the viewport."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-            Text { text: "Captured sources and ordered instance occurrence paths belong to this build. Source selection replaces selection with one root face in Faces mode, or one root entity or outer containing reference in Objects mode. It does not expand groups, reveal hidden objects or open children. Native values are not screen brightness. Unapplied drafts are not baked."; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-            if root.diagnostics != "": TextEdit { text: root.diagnostics; read-only: true; wrap: word-wrap; min-height: 55px; max-height: 90px; accessible-label: "Compiled light inspection diagnostics"; }
+            MutedText { text: "A surface light is shown at the center of its triangle. Sky light has no position; select its source instead."; }
+            if root.diagnostics != "": MutedText { text: root.diagnostics; }
             HorizontalLayout {
-                Rectangle { horizontal-stretch: 1; }
+                spacing: Theme.space;
                 Button { text: "Close"; clicked => { root.close-dialog(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Show visibility…"; enabled: root.can-inspect-source-visibility; clicked => { root.inspect-source-visibility(); } }
+                Button { text: root.source-selection-label; enabled: root.can-select-source; clicked => { root.select-source(); } }
+                Button { text: "Frame light"; primary: true; enabled: root.can-frame; clicked => { root.frame-light(); } }
             }
         }
     }

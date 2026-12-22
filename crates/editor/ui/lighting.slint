@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { MutedText, SectionHeader } from "kit.slint";
 import { Button, CheckBox, ComboBox, LineEdit, SpinBox } from "widgets.slint";
 
 export struct LightingGroup {
@@ -11,8 +12,10 @@ export component LightingWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Face lighting - HammeRR";
-    preferred-width: 720px;
-    preferred-height: 710px;
+    preferred-width: 600px;
+    preferred-height: 580px;
+    min-width: 540px;
+    min-height: 540px;
     in property <string> selection-label;
     in property <string> message;
     in property <bool> stale;
@@ -36,22 +39,22 @@ export component LightingWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: 12px;
+            spacing: Theme.space-lg;
             Text { text: "Face lighting"; font-size: Theme.font-display; font-weight: 600; }
-            Text { text: root.selection-label; color: Theme.text-muted; }
-            Text { text: "Lightmap scale · world units per lighting pixel"; font-weight: 600; }
+            if root.selection-label != "": MutedText { text: root.selection-label; }
+            SectionHeader { text: "LIGHTMAP SCALE · UNITS PER PIXEL"; collapsible: false; inset: false; }
             HorizontalLayout {
-                spacing: 10px;
+                spacing: Theme.space;
                 LineEdit { text <=> root.lightmap-scale; input-type: number; placeholder-text: "Mixed · keep each value"; edited => { root.edited(); } }
                 for scale in [8, 16, 32, 64]: Button {
                     text: "\{scale}";
                     clicked => { root.lightmap-scale = "\{scale}"; root.edited(); }
                 }
             }
-            Text { text: "Smaller values give finer lighting detail. Blank keeps existing values. Range: 1–1024."; color: Theme.text-muted; wrap: word-wrap; }
-            Text { text: "Smoothing groups · 1–24"; font-weight: 600; }
+            MutedText { text: "Smaller values give sharper shadows and slower builds. Leave blank to keep each value."; }
+            SectionHeader { text: "SMOOTHING GROUPS · 1–24"; collapsible: false; inset: false; }
             for row in 3: HorizontalLayout {
-                spacing: 4px;
+                spacing: Theme.space-xs;
                 for col in 8: CheckBox {
                     property <int> index: row * 8 + col;
                     text: "\{root.groups[self.index].number}" + (root.groups[self.index].state < 0 ? " −" : "");
@@ -59,9 +62,9 @@ export component LightingWindow inherits Window {
                     toggled => { root.toggle-group(self.index, self.checked); }
                 }
             }
-            Text { text: "Hard-edge groups · 25–32"; font-weight: 600; }
+            Text { text: "Hard edges · 25–32"; color: Theme.text-muted; }
             HorizontalLayout {
-                spacing: 4px;
+                spacing: Theme.space-xs;
                 for col in 8: CheckBox {
                     property <int> index: 24 + col;
                     text: "\{root.groups[self.index].number}" + (root.groups[self.index].state < 0 ? " −" : "");
@@ -69,25 +72,23 @@ export component LightingWindow inherits Window {
                     toggled => { root.toggle-group(self.index, self.checked); }
                 }
             }
-            Text { text: "− means mixed membership. Toggling one group preserves the others. Shared hard-edge groups prevent smoothing; unassigned faces keep flat brush normals."; color: Theme.text-muted; wrap: word-wrap; }
+            MutedText { text: "− means the faces differ. Faces that share a smoothing group shade as one curve; hard groups keep the edge sharp."; }
             HorizontalLayout {
-                spacing: 10px;
+                spacing: Theme.space;
                 Button { text: "Clear all groups"; clicked => { root.clear-groups(); } }
                 Button { text: "Reset group changes"; clicked => { root.reset-groups(); } }
                 Rectangle { horizontal-stretch: 1; }
             }
-            Text { text: "Viewport inspection"; font-weight: 600; }
+            SectionHeader { text: "SHOW IN THE VIEWPORT"; collapsible: false; inset: false; }
             HorizontalLayout {
-                spacing: 10px;
-                ComboBox { width: 220px; model: ["Textured", "Flat shading", "Wireframe", "Lightmap density", "Group membership"]; current-index <=> root.view-mode; selected => { root.view-changed(); } }
-                if root.view-mode == 4: SpinBox { width: 110px; minimum: 1; maximum: 32; value <=> root.view-group; edited => { root.view-changed(); } }
+                spacing: Theme.space;
+                ComboBox { width: 200px; model: ["Textured", "Flat shading", "Wireframe", "Lightmap density", "Group membership"]; current-index <=> root.view-mode; accessible-label: "Viewport view"; selected => { root.view-changed(); } }
+                if root.view-mode == 4: SpinBox { width: 100px; minimum: 1; maximum: 32; value <=> root.view-group; accessible-label: "Group"; edited => { root.view-changed(); } }
                 Rectangle { horizontal-stretch: 1; }
             }
-            Text {
-                text: root.view-mode == 3 ? "One grid cell per lighting pixel · blue ≤8, green ≤16, orange ≤32, red >32. Magenta marks invalid values." : root.view-mode == 4 ? "Cyan marks faces in group \{root.view-group}; gray marks other faces." : "Choose a view mode to inspect surfaces in any projection.";
-                color: Theme.text-muted; wrap: word-wrap;
+            if root.view-mode >= 3: MutedText {
+                text: root.view-mode == 3 ? "One cell is one lighting pixel. Blue is 8 or less, green 16, orange 32, red more. Magenta is invalid." : "Cyan marks faces in group \{root.view-group}; gray marks other faces.";
             }
-            Text { text: "These settings are saved in the VMF. Direct LDR bakes assigned smoothing on world brushes and brush entities. Terrain uses its own smooth normals."; color: Theme.text-muted; wrap: word-wrap; }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {

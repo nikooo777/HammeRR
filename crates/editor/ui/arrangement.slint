@@ -1,14 +1,14 @@
 import { Theme } from "theme.slint";
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView } from "widgets.slint";
-import { FieldRow, SectionHeader, SelectableRow } from "kit.slint";
+import { FieldRow, ListFrame, SectionHeader, SelectableRow } from "kit.slint";
 
 export component ArrangementWindow inherits Window {
+    preferred-width: 620px;
+    preferred-height: 560px;
+    min-width: 540px;
+    min-height: 460px;
     title: "Arrange with physics - HammeRR";
     default-font-size: Theme.font;
-    preferred-width: 694px;
-    preferred-height: 600px;
-    min-width: 560px;
-    min-height: 480px;
     background: Theme.panel;
 
     in property <string> selection;
@@ -45,21 +45,10 @@ export component ArrangementWindow inherits Window {
             spacing: Theme.space;
             Text { text: "Arrange with physics"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
             Text { text: root.selection; color: Theme.text-muted; wrap: word-wrap; }
-            if !root.active: VerticalLayout {
-                spacing: Theme.space;
-                alignment: center;
+            if !root.active: ListFrame {
                 vertical-stretch: 1;
-                Text { text: "Select props and their supports"; color: Theme.text; font-weight: 600; }
-                Text {
-                    text: "Select the props or ragdolls to arrange. Include the floor and other brushes they can hit. Only selected objects take part.";
-                    color: Theme.text;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: "The preview uses the model’s physics file. Brushes stay fixed. You can pose a body, run a short simulation or do both.";
-                    color: Theme.text-muted;
-                    wrap: word-wrap;
-                }
+                empty: true;
+                empty-text: "Select the props or ragdolls to move, plus the floor and walls they can hit. Then prepare the preview to pose them or let them fall.";
             }
             if root.active && root.names.length > 0: VerticalLayout {
                 spacing: Theme.space;
@@ -67,8 +56,8 @@ export component ArrangementWindow inherits Window {
                 HorizontalLayout {
                     spacing: Theme.space;
                     Text { text: "Prop or ragdoll"; color: Theme.text; font-weight: 600; horizontal-stretch: 1; }
-                    Text { text: "Fixed"; width: 56px; horizontal-alignment: center; color: Theme.text-muted; }
-                    Text { text: "Bake"; width: 56px; horizontal-alignment: center; color: Theme.text-muted; }
+                    Text { text: "Hold still"; width: 64px; horizontal-alignment: center; color: Theme.text-muted; }
+                    Text { text: "Keep"; width: 64px; horizontal-alignment: center; color: Theme.text-muted; }
                     Rectangle { width: Theme.space-lg; }
                 }
                 ScrollView {
@@ -92,7 +81,7 @@ export component ArrangementWindow inherits Window {
                             }
                             for kind in [false, true]: HorizontalLayout {
                                 spacing: 0px;
-                                width: 56px;
+                                width: 64px;
                                 alignment: center;
                                 CheckBox {
                                     accessible-label: (kind ? "Bake " : "Keep fixed ") + item;
@@ -135,7 +124,7 @@ export component ArrangementWindow inherits Window {
                     Button { text: "Simulate"; enabled: root.ready && root.can-simulate; clicked => { root.simulate(); } }
                 }
                 Text {
-                    text: "Earth gravity. Limbs of the same ragdoll do not collide. Bake keeps only the checked results.";
+                    text: "Hold still pins a prop in place. Keep chooses which results go into the map.";
                     wrap: word-wrap;
                     color: Theme.text-muted;
                 }
@@ -146,8 +135,8 @@ export component ArrangementWindow inherits Window {
                 spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.discard(); } }
                 Rectangle { horizontal-stretch: 1; }
-                if !root.active: Button { text: "Prepare selection"; primary: true; enabled: !root.busy; clicked => { root.prepare(); } }
-                if root.active: Button { text: "Bake selected"; primary: true; enabled: root.ready && root.can-bake; clicked => { root.apply(); } }
+                if !root.active: Button { text: "Prepare preview"; primary: true; enabled: !root.busy; clicked => { root.prepare(); } }
+                if root.active: Button { text: "Apply positions"; primary: true; enabled: root.ready && root.can-bake; clicked => { root.apply(); } }
             }
         }
     }

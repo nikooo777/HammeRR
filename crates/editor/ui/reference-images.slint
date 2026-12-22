@@ -19,7 +19,8 @@ export component ReferenceImagesWindow inherits Window {
     in-out property <string> image-name;
     in-out property <string> position: "0 0 0";
     in-out property <string> rotation: "0 0 0";
-    in-out property <string> size: "256 256";
+    in-out property <string> image-width: "256";
+    in-out property <string> image-height: "256";
     in-out property <string> image-opacity: "0.5";
     in-out property <bool> flip-x;
     in-out property <bool> flip-y;
@@ -28,6 +29,7 @@ export component ReferenceImagesWindow inherits Window {
     in-out property <bool> side: true;
     in-out property <bool> perspective: true;
     callback choose();
+    callback browse();
     callback refresh();
     callback add();
     callback apply();
@@ -57,7 +59,7 @@ export component ReferenceImagesWindow inherits Window {
                     padding-right: Theme.space-lg;
                     spacing: Theme.space-lg;
                     FieldRow { inset: false; label: "Name"; label-width: 108px; LineEdit { text <=> root.image-name; accessible-label: "Reference image name"; } }
-                    FieldRow { inset: false; label: "PNG path"; label-width: 108px; LineEdit { text <=> root.path; accessible-label: "Reference PNG path"; } }
+                    FieldRow { inset: false; label: "PNG file"; label-width: 108px; LineEdit { text <=> root.path; accessible-label: "Reference PNG path"; horizontal-stretch: 1; } Button { text: "Browse…"; clicked => { root.browse(); } } }
                     HorizontalLayout {
                         spacing: Theme.space;
                         Button { text: "Add image"; clicked => { root.add(); } }
@@ -66,8 +68,8 @@ export component ReferenceImagesWindow inherits Window {
                         Rectangle { horizontal-stretch: 1; }
                     }
                     if root.source-status != "": Text { text: root.source-status; color: Theme.text-muted; wrap: word-wrap; }
-                    FieldRow { inset: false; label: "Position XYZ"; label-width: 108px; LineEdit { text <=> root.position; accessible-label: "Reference image position XYZ"; } }
-                    FieldRow { inset: false; label: "Rotation XYZ"; label-width: 108px; LineEdit { text <=> root.rotation; accessible-label: "Reference image rotation XYZ degrees"; } }
+                    FieldRow { inset: false; label: "Position"; label-width: 108px; LineEdit { text <=> root.position; accessible-label: "Reference image position XYZ"; } }
+                    FieldRow { inset: false; label: "Rotation"; label-width: 108px; LineEdit { text <=> root.rotation; accessible-label: "Reference image rotation XYZ degrees"; } }
                     HorizontalLayout {
                         spacing: Theme.space;
                         Button { text: "Top plane"; clicked => { root.rotation = "0 0 0"; } }
@@ -75,8 +77,8 @@ export component ReferenceImagesWindow inherits Window {
                         Button { text: "Side plane"; clicked => { root.rotation = "90 90 0"; } }
                         Rectangle { horizontal-stretch: 1; }
                     }
-                    FieldRow { inset: false; label: "Width / height"; label-width: 108px; LineEdit { text <=> root.size; accessible-label: "Reference image width and height in units"; } }
-                    FieldRow { inset: false; label: "Opacity 0–1"; label-width: 108px; LineEdit { text <=> root.image-opacity; accessible-label: "Reference image opacity"; } }
+                    FieldRow { inset: false; label: "Size"; label-width: 108px; LineEdit { text <=> root.image-width; accessible-label: "Reference image width in units"; } Text { text: "×"; color: Theme.text-muted; vertical-alignment: center; } LineEdit { text <=> root.image-height; accessible-label: "Reference image height in units"; } }
+                    FieldRow { inset: false; label: "Opacity (0–1)"; label-width: 108px; LineEdit { text <=> root.image-opacity; accessible-label: "Reference image opacity"; } }
                     HorizontalLayout { spacing: Theme.space-lg; CheckBox { text: "Flip horizontally"; checked <=> root.flip-x; } CheckBox { text: "Flip vertically"; checked <=> root.flip-y; } Rectangle { horizontal-stretch: 1; } }
                     HorizontalLayout {
                         spacing: Theme.space-lg;
@@ -87,8 +89,8 @@ export component ReferenceImagesWindow inherits Window {
                         CheckBox { text: "Perspective"; checked <=> root.perspective; }
                         Rectangle { horizontal-stretch: 1; }
                     }
-                    MutedText { text: "Position and size use Source units; rotation uses XYZ Euler degrees. Plane presets change the rotation fields. Apply settings to keep changes."; }
-                    MutedText { text: "Images stay external and editor-only. Save the map to keep references. Missing or changed PNG files require Reload image; they are never substituted or packaged into the game."; }
+                    MutedText { text: "Position and size are in map units and rotation in degrees. A plane preset fills in the rotation."; }
+                    MutedText { text: "Images are only shown in the editor. Save the map to keep the references. After changing a file, use Reload image."; }
                 }
             }
             if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }

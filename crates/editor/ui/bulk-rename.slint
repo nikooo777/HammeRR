@@ -1,4 +1,4 @@
-import { Theme, SectionHeader } from "kit.slint";
+import { ListFrame, SectionHeader, Theme } from "kit.slint";
 import { Button, LineEdit, ListView } from "widgets.slint";
 
 export struct BulkRenameNameRow {
@@ -12,18 +12,16 @@ export struct BulkRenameReferenceRow {
     label: string,
     before: string,
     after: string,
-    reason: string,
-    changed: bool,
 }
 
 export component BulkRenameWindow inherits Window {
-    default-font-size: Theme.font;
-    title: "Rename Selected Entities - HammeRR";
-    background: Theme.panel;
-    preferred-width: 900px;
-    preferred-height: 760px;
+    preferred-width: 760px;
+    preferred-height: 620px;
     min-width: 600px;
-    min-height: 580px;
+    min-height: 480px;
+    default-font-size: Theme.font;
+    title: "Rename selected entities - HammeRR";
+    background: Theme.panel;
     in-out property <[BulkRenameNameRow]> names;
     in property <[BulkRenameReferenceRow]> references;
     in property <string> draft-token;
@@ -35,6 +33,7 @@ export component BulkRenameWindow inherits Window {
     private property <length> name-column-width: 260px;
     callback names-edited();
     callback preview();
+    callback number-names(string);
     callback apply();
     callback cancel();
     forward-focus: dialog-focus;
@@ -46,63 +45,59 @@ export component BulkRenameWindow inherits Window {
         }
         VerticalLayout {
             padding: Theme.space-xl;
-            spacing: Theme.space-lg;
+            spacing: Theme.space;
             Text { text: "Rename selected entities"; font-size: Theme.font-display; font-weight: 600; }
             Text {
-                text: "Enter a distinct name for every captured entity. Preview all names to review reference updates; swaps and chains apply together.";
+                text: "Links to these entities follow their new names.";
                 wrap: word-wrap;
                 color: Theme.text-muted;
             }
             HorizontalLayout {
-                spacing: Theme.space-lg;
-                padding-right: Theme.space-lg;
-                Text { text: "Entity · current name"; width: root.name-column-width; font-weight: 600; }
-                Text { text: "New name"; horizontal-stretch: 1; font-weight: 600; }
+                spacing: Theme.space;
+                base-name := LineEdit { horizontal-stretch: 1; enabled: root.ready; placeholder-text: "Same name for all, with a number added"; accessible-label: "Name to number"; accepted(name) => { root.number-names(name); } }
+                Button { text: "Number names"; enabled: root.ready && base-name.text != ""; clicked => { root.number-names(base-name.text); } }
             }
-            if root.names.length == 0: Text {
-                text: "No captured entities. Select complete entities and reopen this window.";
-                wrap: word-wrap;
-            }
-            ListView {
+            ListFrame {
                 vertical-stretch: 2;
-                content-width: self.width;
-                for row in root.names: HorizontalLayout {
-                    spacing: Theme.space-lg;
-                    padding-bottom: Theme.space;
-                    padding-right: Theme.space-lg;
-                    VerticalLayout {
-                        width: root.name-column-width;
-                        spacing: Theme.space-xs;
-                        Text { text: row.label + " · " + row.entity; wrap: word-wrap; }
-                        Text { text: row.old-name == "" ? "Unnamed" : row.old-name; wrap: word-wrap; color: Theme.text-muted; }
-                    }
-                    LineEdit {
-                        horizontal-stretch: 1;
-                        text <=> row.new-name;
-                        enabled: root.ready;
-                        accessible-label: "New name for " + row.entity;
-                        edited => { root.names-edited(); }
+                empty: root.names.length == 0;
+                empty-text: "Select whole entities, then open this window again.";
+                ListView {
+                    for row in root.names: HorizontalLayout {
+                        spacing: Theme.space-lg;
+                        padding: Theme.space;
+                        VerticalLayout {
+                            width: root.name-column-width;
+                            alignment: center;
+                            spacing: 2px;
+                            Text { text: row.old-name == "" ? "Unnamed" : row.old-name; color: row.old-name == "" ? Theme.text-faint : Theme.text; overflow: elide; }
+                            Text { text: row.label + " · " + row.entity; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            LineEdit {
+                                text <=> row.new-name;
+                                enabled: root.ready;
+                                placeholder-text: "New name";
+                                accessible-label: "New name for " + row.entity;
+                                edited => { root.names-edited(); }
+                            }
+                        }
                     }
                 }
             }
-            if root.summary != "": Text { text: root.summary; wrap: word-wrap; font-weight: 600; }
-            SectionHeader { text: "Reference updates"; inset: false; collapsible: false; }
-            if root.references.length == 0 && root.names.length > 0: Text {
-                text: root.dirty ? "Preview all names to refresh reference updates." : root.status != "" ? "Reference review is unavailable. Resolve the reported issue, then preview all names." : "No affected references in this preview.";
-                wrap: word-wrap;
-                color: Theme.text-muted;
-            }
-            ListView {
+            SectionHeader { text: "What changes"; detail: root.summary; inset: false; collapsible: false; }
+            ListFrame {
                 vertical-stretch: 1;
-                content-width: self.width;
-                for row in root.references: VerticalLayout {
-                    spacing: Theme.space-xs;
-                    padding-bottom: Theme.space-lg;
-                    padding-right: Theme.space-lg;
-                    alignment: start;
-                    Text { text: row.label; wrap: word-wrap; font-weight: 600; }
-                    Text { text: row.changed ? row.before + " → " + row.after : row.before + " (unchanged)"; wrap: word-wrap; }
-                    Text { text: row.reason; wrap: word-wrap; color: Theme.text-muted; }
+                empty: root.references.length == 0;
+                empty-text: root.dirty ? "Click Preview to see which references change." : root.status != "" ? "Fix the problem below, then preview again." : "No links need to change.";
+                ListView {
+                    for row in root.references: VerticalLayout {
+                        spacing: 2px;
+                        padding: Theme.space;
+                        Text { text: row.label; wrap: word-wrap; }
+                        Text { text: row.before + " → " + row.after; wrap: word-wrap; color: Theme.text-muted; }
+                    }
                 }
             }
             if root.status != "": Text { text: root.status; wrap: word-wrap; color: Theme.warning; }
@@ -110,7 +105,7 @@ export component BulkRenameWindow inherits Window {
                 spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.cancel(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Preview all names"; enabled: root.ready && root.names.length > 0; clicked => { root.preview(); } }
+                Button { text: "Preview"; enabled: root.ready && root.names.length > 0; clicked => { root.preview(); } }
                 Button { text: "Apply renames"; primary: true; enabled: root.can-apply && !root.dirty; clicked => { root.apply(); } }
             }
         }

@@ -5,14 +5,14 @@
 Inspect user, agent and system edits. Return to an earlier state through Undo/Redo.
 
 1. Click **History…** beside **Undo** and **Redo**.
-2. Use **Newer** or **Older** to find a transaction.
-3. Select the transaction.
-4. Review the required Undo/Redo count.
-5. Click **Go to selected state**.
+2. Use **Previous** or **Next** to find a step.
+3. Select the step.
+4. Check how many steps will be undone or redone.
+5. Click **Go to this step**.
 
 The target is the state immediately after that transaction.
-**Initial state** selects the state before the first transaction.
-**Cancel selection** clears the target.
+**Go to the start…** selects the state before the first edit.
+**Clear choice** clears the target.
 **Refresh** reloads the list.
 
 ## Limits

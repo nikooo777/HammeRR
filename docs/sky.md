@@ -38,12 +38,12 @@ These controls do not change game tone mapping.
 4. Set **3D Skybox scale**; the default is 16.
 5. Choose **Perspective** and **Textured**.
 6. Open **3D sky preview…**.
-7. Choose **Sky camera**, or enter **Camera entity ID** and click **Use camera**.
+7. Choose **Sky camera**, or enter its ID and click **Use**.
 8. Click **Prepare 3D sky**.
-9. Check readiness, then enable **Enable 3D sky preview**.
+9. Check readiness, then enable **Show the 3D sky in the viewport**.
 
 Use **Cancel preparation** to stop the owned preparation.
-Use **Refresh status** after source changes. Changed consumed material, texture
+Use **Refresh** after source changes. Changed consumed material, texture
 or model sources retire readiness; prepare again. For changed VPK indexes or
 mounts, use **Reload content** first. Preparation errors remain explicit.
 Use **2D sky preview** to fill space behind the miniature.
@@ -58,7 +58,7 @@ Use **2D sky preview** to fill space behind the miniature.
 2. Keep its complete surface clear of walls and component boundaries.
 3. Use an opaque material with one base texture.
 4. Open **3D sky preview…** and click **Prepare 3D sky** again.
-5. Enable **Enable 3D sky preview**.
+5. Enable **Show the 3D sky in the viewport**.
 
 Whole patches use authored fine triangles, BASE texture coordinates and smooth
 vertex normals. Mixed grids share the main viewport's interpolated border shading.
@@ -73,7 +73,7 @@ Terrain does not seal the region.
 3. Choose **Skin** and set its position and angles.
 4. Leave clearance from walls and the floor. Preparation checks a conservative
    bound for every draw LOD; the visible mesh alone is not the bound.
-5. Click **Prepare 3D sky** again, then enable **Enable 3D sky preview**.
+5. Click **Prepare 3D sky** again, then enable **Show the 3D sky in the viewport**.
 
 Whole models retain LOD 0 geometry, selected skins, model UVs and source normals.
 Their materials must be opaque, single-base `VertexLitGeneric`.
@@ -101,7 +101,7 @@ cutoff; an omitted or zero reference uses 0.7.
    `glass/glasswindow001b` to the front face. Use `tools/toolsnodraw` on the other
    faces for a single glass layer.
 3. Click **Prepare 3D sky** again.
-4. Enable **Enable 3D sky preview**.
+4. Enable **Show the 3D sky in the viewport**.
 
 The glass can show other miniature geometry and the 2D sky. It uses the texture's
 alpha, with miniature fog before blending and HDR exposure after composition.
@@ -116,8 +116,8 @@ Glass does not seal the region.
 3. For directional colors, set **Fog Blend → Yes**, then set **Secondary Fog Color**
    and **Primary Fog Dir**. **Use Angles for Fog Dir → Yes** uses world orientation.
 4. Click **Prepare 3D sky** again after source changes, then enable
-   **Enable 3D sky preview**. Use **Perspective** and **Textured**.
-5. To change radial initialization, open **View → Fog preview…**, expand
+   **Show the 3D sky in the viewport**. Use **Perspective** and **Textured**.
+5. To change radial initialization, open **View → Previews → Fog preview…**, expand
    **Environment**, choose **Initial rule**, then click **Apply preview**.
    **Authored values** keeps the radial setting; **CS:S official-map rule** initializes
    it as radial. **Enable fog preview** can remain off.
@@ -142,9 +142,9 @@ even when world fog is off.
 ## Inspect mounted sky assets
 
 1. Open **Inspect applied sky…**.
-2. Inspect **LDR assets** and **HDR assets**.
-3. Check Right, Back, Left, Front, Up and Down.
-4. Use **Refresh sky assets** after asset changes.
+2. Select each face: Right, Back, Left, Front, Up and Down.
+3. Check its **LDR** and **HDR** state and the files on the right.
+4. Use **Refresh** after asset changes.
 
 Use **Reload material assets** to refresh cached sky display images.
 

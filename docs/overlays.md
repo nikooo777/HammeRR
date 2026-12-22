@@ -9,7 +9,7 @@ Project a material across selected map faces. Use a [decal](#place-a-decal) for 
 1. In face mode, select up to 64 world or `func_detail` faces. Include a quad to set the projection axes.
 2. Open **Overlay…**, then choose **Material** and an optional **Name**.
 3. Set **Render order**, texture ranges and fade distances.
-4. Click **Fit / Preview**. Check the projection and face count.
+4. Click **Fit to faces**. Check the projection and face count.
 5. Click **Apply overlay**. Use **Cancel** to discard the draft.
 
 Select coplanar faces that face the same direction. Joined or sculpted terrain can share an overlay when the base quads have a common plane. On sculpted terrain, the fit uses the base plane and the projection follows the displaced surface.
@@ -28,14 +28,14 @@ To fit the same faces again:
 
 1. Select one overlay and open **Overlay…**.
 2. For multiple bound faces, choose a quad under **Reference face**.
-3. Click **Refit selected overlay**, then **Apply refit**.
+3. Click **Refit to its faces**, then **Apply refit**.
 
 To use different faces:
 
 1. Select the destination faces and open **Overlay…**.
-2. Choose an overlay from the rebind list.
-3. Click **Preview rebind**. Check the old and new face counts.
-4. Click **Apply rebind**.
+2. Expand **Move an existing overlay here** and choose the overlay.
+3. Click **Preview move**. Check the old and new face counts.
+4. Click **Move overlay**.
 
 Both operations keep the overlay identity, settings and connections. Use **Undo** to restore the prior fit.
 
@@ -43,10 +43,10 @@ Both operations keep the overlay identity, settings and connections. Use **Undo*
 
 ## Edit corners
 
-1. Select one overlay and open **Overlay… → Edit selected corners**.
+1. Select one overlay and open **Overlay… → Edit corners**.
 2. Edit **Corner 0** through **Corner 3** in local U/V coordinates.
-3. Click **Preview corners**. To drag a cyan corner, click **Viewport handles**.
-4. Click **Apply corners**. **Cancel handles** restores the draft from before the drag.
+3. Click **Preview corners**. To drag a cyan corner, click **Drag in the viewport**.
+4. Click **Apply corners**. **Cancel** restores the draft from before the drag.
 
 Corner edits keep the bindings and projection axes. Crossed or collapsed corners fail.
 
@@ -55,7 +55,7 @@ Corner edits keep the bindings and projection axes. Crossed or collapsed corners
 1. Select the receiver faces, such as a bank beside a pool.
 2. Open **Overlay…** and set **Type** to **Water transition**.
 3. Choose **Material** and set the **Texture** U and V ranges.
-4. Click **Fit / Preview**, then **Apply water transition**.
+4. Click **Fit to faces**, then **Apply water transition**.
 5. Compile and play to check the transition.
 
 Each new helper stores one projection. Use the same refit, rebind and corner

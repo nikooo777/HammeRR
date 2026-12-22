@@ -22,7 +22,7 @@ Use **Compare external map…** to [compare authored objects with a chosen VMF](
 1. Open **Check map…**.
 2. Read the results. The first opening runs the checks for you.
 3. Select a result.
-4. Use **Select issue** or **Focus issue**.
+4. Use **Select** or **Show in view**. Double-clicking a result does both.
 5. Repair the source, then click **Run checks** again.
 
 Use **Review repair… → Apply repair** for supported reviewed repairs, such as duplicate IDs.
@@ -41,7 +41,7 @@ the SDK reference. Live entity use depends on the game.
 ### Asset dependencies
 
 1. Select **Check asset dependency** in the results.
-2. Read the resource path. Use **Focus issue** for an entity or face.
+2. Read the resource path. Use **Show in view** for an entity or face.
 3. Correct the reference or mount the missing content. Run checks again.
 
 Checks follow materials and textures, sky faces, models, physics
@@ -60,7 +60,7 @@ incomplete. Check dynamic scripts and actual playback in the game.
 ### Check an assembly
 
 1. Save the parent VMF. Use **Check map… → Run checks**.
-2. Read the child path and source IDs. **Focus issue** selects the
+2. Read the child path and source IDs. **Show in view** selects the
    parent instance. Edit the [child VMF](instances.md) to fix its content.
 3. Save the child and run checks again.
 
@@ -136,7 +136,7 @@ Check the radar and any team changes in the game.
 
 1. Open **Design context…**.
 2. Choose **Map brief**, **Note on selection** or **New region**.
-3. Enter **Summary** and **Intent, constraints and observations**. For a region, set **Minimum**, **Maximum** and **Guide color**.
+3. Enter a **Summary** and the note. For a region, set **Minimum**, **Maximum** and **Guide color**.
 4. Click **Save note**, or **Cancel edit** to discard the draft.
 5. Use the note filters or search, then **Focus in map** to locate an attachment. **Show region guides** controls editor-only region outlines.
 
@@ -155,11 +155,11 @@ Notes use checked, segmented VMF world properties. Old HammeRR root-block notes 
 
 1. Open **Recovery…**.
 2. Configure the available recovery settings, then click **Apply settings**.
-3. Use **Save snapshot now** for an explicit copy.
-4. Select a snapshot. Apply or cancel pending drafts first. To discard them, select **Discard unsaved edits and drafts to open this copy**.
-5. Click **Open recovered copy**.
+3. Use **Save a copy now** for an explicit copy.
+4. Select a copy. Apply or cancel pending drafts first. To discard them, select **Discard the unsaved changes in the current map**.
+5. Click **Open copy**.
 
-Use **Reload settings** after another editor changes recovery storage settings.
+Opening a copy never overwrites your map file.
 
 ## Limits
 

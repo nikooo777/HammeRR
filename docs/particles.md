@@ -5,14 +5,13 @@
 Assign a named particle system to an entity and preview supported effects.
 
 1. Select one or more `info_particle_system` entities.
-2. Click **Browse…** beside **Particle System Name**, or open **Entity → Choose particles…**.
-3. Search by system, particle file or material.
-4. Select a result to inspect its definition and child systems.
-5. Click **Apply** to assign the effect to every captured entity in one Undo
+2. Click **Browse…** beside **Particle System Name**, or open **Entity → Assets → Choose particles…**.
+3. Search by effect, particle file or material, or choose a group on the left.
+4. Click an effect to see its files, limits and child effects.
+5. Click **Use effect** to assign it to every selected entity in one Undo
    step, or **Cancel** to discard the choice.
 
-The browser lists each captured source value. Mixed values do not select an
-asset automatically.
+**VALUES IN THE MAP NOW** lists the effect of each selected entity.
 
 Use **Reload particles** after changing assets. Reopen the browser afterward.
 
@@ -170,16 +169,16 @@ at the last corner. Additional I/O on the train or corners is unavailable.
 
 1. Build with **Direct LDR** or **Direct LDR + HDR**.
 2. Open **Build → Inspect compiled map → Baked surfaces…**. Enable
-   **Compiled particle lighting**. Select **Particles only** to keep the
-   authored surfaces visible. Select **Fixed gains** or **Map-start styles**.
+   **Particle lighting**. Select **Particles only** to keep the authored
+   surfaces visible. Select **Fixed strength** or **Light patterns of the map**.
    Click **Prepare**, then **Show**.
-3. Choose an available **Channel**. In **Fixed gains**, set **Gain** for any
+3. Choose **LDR** or **HDR**. In **Fixed strength**, set the strength of any
    listed non-Normal style. Click **Apply lighting**.
 4. Turn on **Particles** and move **Particle time**. Effects such as
    `water_splash_01_surface4` take their tint from the compiled scene.
 
 The tint uses indexed probes, point lights, spotlights, native surface emitters
-and direct sun. In **Fixed gains**, Normal keeps gain 1 and other gains stay
+and direct sun. In **Fixed strength**, Normal keeps gain 1 and the others stay
 fixed as you seek.
 
 Standalone splashwake and water droplet effects can use compiled tint with
@@ -187,12 +186,12 @@ the supported moving attachments. Tint refreshes at the first emission and
 after the source moves 32 units. Each particle keeps its birth tint.
 See [Baked surfaces](baked-surfaces.md#tint-particles).
 
-**Map-start styles** also work at a fixed splashwake or droplet source.
+**Light patterns of the map** also works at a fixed splashwake or droplet source.
 The preview reads the initial patterns at 10 Hz and honors lights that
 start off. A fixed source samples once. A `water_splash_02_continuous`
 branch can use its parent's sampled tint at birth. Keep the source fixed
 or attach it to a supported straight tracktrain.
-Enable **Settled dynamic lights** to include compatible fixed
+Enable **Dynamic lights at rest** to include compatible fixed
 `light_dynamic` entities. Gameplay light changes and transient lights are
 unavailable.
 

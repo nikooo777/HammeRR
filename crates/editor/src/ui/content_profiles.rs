@@ -12,6 +12,7 @@ use editor_core::{
 use serde_json::Value;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
+use crate::path_picker::{Picker, Target};
 use crate::{
     AppWindow, ContentProfileRow, ContentProfilesWindow,
     runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock},
@@ -423,6 +424,60 @@ fn act(
     finish_action(window, session, form, action, result);
 }
 
+fn browse(window: &slint::Weak<ContentProfilesWindow>, field: i32) {
+    let Some(view) = window.upgrade() else {
+        return;
+    };
+    let (current, picker) = match field {
+        0 => (
+            view.get_gameinfo(),
+            Picker {
+                title: "Choose gameinfo.txt",
+                target: Target::File,
+                filter: Some(("Game information", "txt")),
+            },
+        ),
+        1 => (
+            view.get_fgd(),
+            Picker {
+                title: "Choose an entity definition file",
+                target: Target::File,
+                filter: Some(("Forge Game Data", "fgd")),
+            },
+        ),
+        2 => (
+            view.get_engine_root(),
+            Picker {
+                title: "Choose the Counter-Strike: Source folder",
+                target: Target::Folder,
+                filter: None,
+            },
+        ),
+        _ => (
+            view.get_steam_root(),
+            Picker {
+                title: "Choose the Steam folder",
+                target: Target::Folder,
+                filter: None,
+            },
+        ),
+    };
+    let window = window.clone();
+    picker.open(&current, move |path| {
+        let Some(window) = window.upgrade() else {
+            return;
+        };
+        let path = path.to_string_lossy().into_owned().into();
+        match field {
+            0 => window.set_gameinfo(path),
+            1 => window.set_fgd(path),
+            2 => window.set_engine_root(path),
+            _ => window.set_steam_root(path),
+        }
+        window.invoke_draft_changed();
+    });
+}
+
 impl Controller {
     pub(super) fn new_with_access(
         app: &AppWindow,
@@ -492,6 +547,10 @@ impl Controller {
                     present(window, &form.borrow(), &session.content_profiles_snapshot());
                 })
             }
+        });
+        window.on_browse({
+            let window = window.as_weak();
+            move |field| browse(&window, field)
         });
         window.on_use_current({
             let (window, target, form) = (window.as_weak(), access.downgrade(), form.clone());

@@ -479,9 +479,6 @@ impl Controller {
         let window = LinkedPathWindow::new()?;
         let access = access.downgrade();
         let viewport = Rc::new(Cell::new((1, 1)));
-        window
-            .window()
-            .set_size(slint::LogicalSize::new(980.0, 820.0));
         let form = Rc::new(RefCell::new(Form::default()));
         window.on_use_selected_train({
             let (window, access, form) = (window.as_weak(), access.clone(), form.clone());

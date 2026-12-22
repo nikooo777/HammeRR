@@ -1,28 +1,21 @@
 use crate::{
     ParticleBrowserWindow, ParticleChoiceRow,
+    asset_catalog::{self, ALL, PAGE_SIZE},
     runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock},
     session::{Actor, Session},
 };
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 
-const PAGE_SIZE: usize = 60;
 type Choice = (u64, String);
-
-#[derive(Default)]
-struct Catalog {
-    groups: Vec<String>,
-    offset: usize,
-}
 
 pub struct Controller {
     pub window: ParticleBrowserWindow,
     token: Rc<Cell<Option<u64>>>,
     seen: Rc<RefCell<Option<Choice>>>,
-    catalog: Rc<RefCell<Catalog>>,
 }
 
 fn admitted(
@@ -58,11 +51,11 @@ fn present_targets(window: &ParticleBrowserWindow, report: &serde_json::Value) {
     let count = report["count"].as_u64().unwrap();
     window.set_target(
         format!(
-            "{count} captured {} · {}{}",
+            "{count} {} · {}{}",
             if count == 1 { "entity" } else { "entities" },
             report["label"].as_str().unwrap(),
             if report["mixed"]["effect_name"] == true {
-                " · mixed source values"
+                " · They differ now. Your choice applies to all of them"
             } else {
                 ""
             }
@@ -75,9 +68,9 @@ fn present_targets(window: &ParticleBrowserWindow, report: &serde_json::Value) {
         .iter()
         .map(|source| {
             let value = match source["value"].as_str() {
-                None => "No stored override".to_owned(),
-                Some("") => "Explicit empty override".to_owned(),
-                Some(value) => format!("{value:?}"),
+                None => "Not set".to_owned(),
+                Some("") => "Empty".to_owned(),
+                Some(value) => value.to_owned(),
             };
             format!(
                 "{} · {value}{}",
@@ -108,14 +101,14 @@ fn present(
     let particle = &report["particle"];
     window.set_value(key.1.clone().into());
     let mut details = vec![
-        format!("Particle file · {}", particle["source"].as_str().unwrap()),
+        format!("File: {}", particle["source"].as_str().unwrap()),
         format!(
-            "Material · {}",
+            "Material: {}",
             particle["material"].as_str().unwrap_or("Unspecified")
         ),
-        format!("Authored maximum particles · {}", particle["max_particles"]),
+        format!("Maximum particles: {}", particle["max_particles"]),
         format!(
-            "Manifest precache marker · {}",
+            "Precached: {}",
             if particle["precache"] == true {
                 "Yes"
             } else {
@@ -155,134 +148,82 @@ fn present(
         ));
     }
     details.push(format!(
-        "{} elements · {:.1} KiB · DMX binary 2 / PCF 1",
+        "{} elements · {:.1} KiB",
         particle["elements"],
         particle["encoded_bytes"].as_u64().unwrap() as f64 / 1024.0
     ));
     window.set_details(details.join("\n\n").into());
     window.set_can_apply(true);
-    window.set_message("Apply sets Particle effect on every captured entity together. Search and inspection leave the map unchanged.".into());
+    window.set_message("".into());
+    window.set_hint("Set Overlays → Particles to see effects in the viewport".into());
     *seen.borrow_mut() = Some(key);
 }
 
-fn catalog(window: &ParticleBrowserWindow, session: &mut Session, state: &mut Catalog) {
-    let group = state
-        .groups
-        .get(window.get_group_index().max(0) as usize)
-        .map_or("all", String::as_str)
-        .to_owned();
-    let report =
-        match session.browse_particles(&window.get_query(), &group, state.offset, PAGE_SIZE) {
-            Ok(report) => report,
-            Err(error) => {
-                window.set_rows(Default::default());
-                window.set_can_previous(false);
-                window.set_can_next(false);
-                window.set_page_info("Particle catalog unavailable".into());
-                window.set_message(error.into());
-                return;
-            }
-        };
-    state.groups = report["groups"]
+fn load_catalog(window: &ParticleBrowserWindow, session: &mut Session, start: usize) {
+    let group = window.get_group().to_string();
+    let report = match session.browse_particles(&window.get_query(), &group, start, PAGE_SIZE) {
+        Ok(report) => report,
+        Err(error) => {
+            window.set_rows(Default::default());
+            window.set_total(0);
+            window.set_catalog_label("The effect list is unavailable".into());
+            window.set_message(error.into());
+            return;
+        }
+    };
+    if !asset_catalog::has_group(&report, &group) {
+        window.set_group(ALL.into());
+        load_catalog(window, session, 0);
+        return;
+    }
+    window.set_groups(asset_catalog::report_group_rows(&report));
+    let rows = report["entries"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|row| row["id"].as_str().unwrap().into())
+        .map(|row| ParticleChoiceRow {
+            name: row["name"].as_str().unwrap().into(),
+            detail: format!(
+                "{}{}",
+                row["source"]
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches("particles/"),
+                if row["ambiguous"] == true {
+                    " · duplicate name"
+                } else {
+                    ""
+                }
+            )
+            .into(),
+        })
         .collect();
-    window.set_groups(slint::ModelRc::new(slint::VecModel::from(
-        report["groups"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| format!("{} ({})", row["label"].as_str().unwrap(), row["count"]).into())
-            .collect::<Vec<slint::SharedString>>(),
-    )));
-    let index = state
-        .groups
-        .iter()
-        .position(|candidate| candidate == &group)
-        .unwrap_or(0);
-    window.set_group_index(index as i32);
-    if state.groups[index] != group {
-        state.offset = 0;
-        catalog(window, session, state);
-        return;
-    }
-    window.set_rows(slint::ModelRc::new(slint::VecModel::from(
-        report["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| ParticleChoiceRow {
-                name: row["name"].as_str().unwrap().into(),
-                detail: format!(
-                    "{} · {}{}",
-                    row["source"].as_str().unwrap(),
-                    row["material"].as_str().unwrap_or("No material"),
-                    if row["ambiguous"] == true {
-                        " · duplicate name"
-                    } else {
-                        ""
-                    }
-                )
-                .into(),
-            })
-            .collect::<Vec<_>>(),
-    )));
-    let total = report["total"].as_u64().unwrap() as usize;
-    window.set_can_previous(state.offset > 0);
-    window.set_can_next(state.offset.saturating_add(PAGE_SIZE) < total);
-    window.set_page_info(if total == 0 {
-        "No particle systems".into()
-    } else {
-        format!(
-            "{}–{} of {total}",
-            state.offset + 1,
-            (state.offset + PAGE_SIZE).min(total)
-        )
-        .into()
-    });
+    window.set_rows(asset_catalog::extend_rows(window.get_rows(), start, rows));
+    let total = asset_catalog::total(&report);
+    window.set_total(total as i32);
+    window.set_catalog_label(asset_catalog::count_label(total, "effect", "effects"));
 }
 
 impl Controller {
     pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
         let target = access.downgrade();
         let window = ParticleBrowserWindow::new()?;
-        window
-            .window()
-            .set_size(slint::LogicalSize::new(1000.0, 720.0));
         let token = Rc::new(Cell::new(None));
         let seen = Rc::new(RefCell::new(None));
-        let catalog_state = Rc::new(RefCell::new(Catalog::default()));
         window.on_search({
-            let (window, target, state) = (window.as_weak(), target.clone(), catalog_state.clone());
+            let (window, target) = (window.as_weak(), target.clone());
             move || {
                 admitted(&window, &target, |window, shared| {
-                    let mut state = state.borrow_mut();
-                    state.offset = 0;
-                    catalog(&window, &mut lock(shared), &mut state);
+                    load_catalog(&window, &mut lock(shared), 0);
                 })
             }
         });
-        window.on_group_changed({
-            let window = window.as_weak();
+        window.on_load_more({
+            let (window, target) = (window.as_weak(), target.clone());
             move || {
-                if let Some(window) = window.upgrade() {
-                    window.invoke_search();
-                }
-            }
-        });
-        window.on_page({
-            let (window, target, state) = (window.as_weak(), target.clone(), catalog_state.clone());
-            move |direction| {
                 admitted(&window, &target, |window, shared| {
-                    let mut state = state.borrow_mut();
-                    state.offset = if direction < 0 {
-                        state.offset.saturating_sub(PAGE_SIZE)
-                    } else {
-                        state.offset.saturating_add(PAGE_SIZE)
-                    };
-                    catalog(&window, &mut lock(shared), &mut state);
+                    let start = window.get_rows().row_count();
+                    load_catalog(&window, &mut lock(shared), start);
                 })
             }
         });
@@ -395,7 +336,6 @@ impl Controller {
             window,
             token,
             seen,
-            catalog: catalog_state,
         })
     }
 
@@ -410,21 +350,14 @@ impl Controller {
         *self.seen.borrow_mut() = None;
         present_targets(&self.window, &report);
         self.window.set_query("".into());
-        self.window.set_group_index(0);
-        *self.catalog.borrow_mut() = Catalog::default();
+        self.window.set_group(ALL.into());
         self.window
             .set_value(report["value"].as_str().unwrap_or("").into());
         self.window.set_details("".into());
         self.window.set_can_apply(false);
-        self.window.set_message(
-            if report["mixed"]["effect_name"] == true {
-                "Source particle effects are mixed. Choose a common named system explicitly."
-            } else {
-                "Choose a named system to inspect its definition."
-            }
-            .into(),
-        );
-        catalog(&self.window, session, &mut self.catalog.borrow_mut());
+        self.window.set_message("".into());
+        self.window.set_hint("".into());
+        load_catalog(&self.window, session, 0);
         if !report["particle"].is_null() {
             present(&self.window, &report, &self.seen);
         } else if report["mixed"]["effect_name"] != true && !self.window.get_value().is_empty() {

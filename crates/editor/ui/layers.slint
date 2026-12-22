@@ -1,13 +1,15 @@
 import { Theme } from "theme.slint";
-import { SelectableRow } from "kit.slint";
-import {Button,CheckBox,ComboBox,LineEdit,ListView,SpinBox} from "widgets.slint";
+import { FieldRow, Icon, IconButton, ListFrame, MutedText, Pager, SelectableRow } from "kit.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ListView, SpinBox } from "widgets.slint";
 export struct LayerRow {id:string,label:string,detail:string,color:color}
 export component LayersWindow inherits Window {
+    preferred-width: 820px;
+    preferred-height: 620px;
+    min-width: 720px;
+    min-height: 520px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title:"Layers - HammeRR";
-    preferred-width:1040px;
-    preferred-height:780px;
     in property <[LayerRow]> layers;
     in property <[string]> members;
     in property <[string]> parents;
@@ -52,116 +54,120 @@ export component LayersWindow inherits Window {
         width:parent.width;height:parent.height;
         key-pressed(event)=>{if event.text==Key.Escape {root.close-dialog();accept}else{reject}}
         VerticalLayout {
-            padding: Theme.space-xl;spacing:12px;
+            padding: Theme.space-xl;spacing:Theme.space-lg;
             Text {text:"Layers";font-size: Theme.font-display;font-weight:600;}
-            Text {text:"Organize a map into named, colored layers. Objects can belong to several layers.";color:Theme.text-muted;wrap:word-wrap;}
+            MutedText { text: "Organize a map into named, colored layers. Objects can belong to several layers."; }
             HorizontalLayout {
-                spacing:8px;
+                spacing:Theme.space;
                 Button {text:"New layer";enabled:!root.editing;clicked=>{root.begin(0);}}
                 Button {text:"Edit layer";enabled:!root.editing&&root.selected!="";clicked=>{root.begin(1);}}
                 Button {text:"Delete layer…";enabled:!root.editing&&root.selected!="";clicked=>{root.begin(2);}}
-                Button {text:"Review pending edit";enabled:root.pending&&!root.editing;clicked=>{root.review-pending();}}
+                if root.pending && !root.editing: Button { text: "Show draft"; clicked => { root.review-pending(); } }
                 Rectangle {horizontal-stretch:1;}
             }
             HorizontalLayout {
-                spacing:20px;
+                spacing:Theme.space-xl;
                 VerticalLayout {
-                    width:330px;spacing:8px;
+                    width:330px;spacing:Theme.space;
                     LineEdit {text<=>root.query;placeholder-text:"Find a layer by name or ID";enabled:!root.editing;edited=>{root.search();}}
-                    ListView {
+                    ListFrame {
                         min-height:260px;
-                        for layer in root.layers: SelectableRow {
-                            height:52px;
-                            label:layer.label;
-                            selected:root.selected==layer.id;
-                            enabled:!root.editing;
-                            fill:transparent;
-                            clicked=>{root.choose(layer.id);}
-                            HorizontalLayout {
-                                padding:Theme.space;spacing:Theme.space;
-                                Rectangle {width:4px;border-radius:2px;background:layer.color;}
-                                VerticalLayout {
-                                    alignment:center;spacing:2px;
-                                    Text {text:layer.label;color:Theme.text;overflow:elide;}
-                                    Text {text:layer.detail;color:Theme.text-faint;font-size:Theme.font-small;overflow:elide;}
+                        empty: root.layers.length == 0;
+                        empty-text: root.query == "" ? "No layers yet." : "No layers match.";
+                        ListView {
+                            for layer in root.layers: SelectableRow {
+                                height:52px;
+                                label:layer.label;
+                                selected:root.selected==layer.id;
+                                enabled:!root.editing;
+                                fill:transparent;
+                                clicked=>{root.choose(layer.id);}
+                                HorizontalLayout {
+                                    padding:Theme.space;spacing:Theme.space;
+                                    Rectangle {width:4px;border-radius:2px;background:layer.color;}
+                                    VerticalLayout {
+                                        alignment:center;spacing:2px;
+                                        Text {text:layer.label;color:Theme.text;overflow:elide;}
+                                        Text {text:layer.detail;color:Theme.text-faint;font-size:Theme.font-small;overflow:elide;}
+                                    }
                                 }
                             }
                         }
                     }
-                    HorizontalLayout {
-                        spacing:6px;
-                        Button {text:"Previous";enabled:root.previous&&!root.editing;clicked=>{root.page(-1);}}
-                        Text {text:root.page-label;vertical-alignment:center;horizontal-stretch:1;}
-                        Button {text:"Next";enabled:root.next&&!root.editing;clicked=>{root.page(1);}}
+                    if (root.previous&&!root.editing) || (root.next&&!root.editing) || root.page-label != "": Pager { previous: root.previous&&!root.editing; next: root.next&&!root.editing; label: root.page-label; turn(step) => { root.page(step); } }
+                    if !root.editing: CheckBox { text: "Include child layers"; checked <=> root.recursive; }
+                    if !root.editing: HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        Button { text: "Hide"; enabled: root.selected != ""; clicked => { root.visibility("hide"); } }
+                        Button { text: "Show"; enabled: root.selected != ""; clicked => { root.visibility("show"); } }
+                        Rectangle { horizontal-stretch: 1; }
                     }
-                    CheckBox {text:"Include child layers";checked<=>root.recursive;}
-                    CheckBox {text:"Select hidden members too";checked<=>root.include-hidden;}
-                    HorizontalLayout {
-                        spacing:6px;
-                        ComboBox {model:["Replace selection","Add to selection","Remove from selection","Toggle selection"];current-index<=>root.selection-mode;accessible-label:"Selection mode";}
-                        Button {text:"Select members";enabled:root.selected!="";clicked=>{root.select-members();}}
+                    if !root.editing: HorizontalLayout {
+                        spacing: Theme.space-sm;
+                        ComboBox { horizontal-stretch: 1; model: ["Replace selection", "Add to selection", "Remove from selection", "Toggle selection"]; current-index <=> root.selection-mode; accessible-label: "Selection mode"; }
+                        Button { text: "Select members"; enabled: root.selected != ""; clicked => { root.select-members(); } }
                     }
-                    HorizontalLayout {
-                        spacing:6px;
-                        Button {text:"Hide members";enabled:!root.editing&&root.selected!="";clicked=>{root.visibility("hide");}}
-                        Button {text:"Show members";enabled:!root.editing&&root.selected!="";clicked=>{root.visibility("show");}}
-                        Rectangle {horizontal-stretch:1;}
-                    }
+                    if !root.editing: CheckBox { text: "Select hidden members too"; checked <=> root.include-hidden; }
                 }
                 VerticalLayout {
-                    horizontal-stretch:1;spacing:10px;
+                    horizontal-stretch:1;spacing:Theme.space;
                     if root.summary!="": Text {text:root.summary;wrap:word-wrap;font-weight:600;}
                     if root.editing&&!root.deleting: VerticalLayout {
-                        spacing:8px;
-                        Text {text:"Layer name";}
-                        LineEdit {text<=>root.layer-name;placeholder-text:"Architecture";edited=>{root.ready=false;}}
-                        Text {text:"Layer color · RGB";}
-                        HorizontalLayout {
-                            spacing:6px;
-                            Text {text:"R";vertical-alignment:center;}
-                            SpinBox {minimum:0;maximum:255;value<=>root.red;edited=>{root.ready=false;}}
-                            Text {text:"G";vertical-alignment:center;}
-                            SpinBox {minimum:0;maximum:255;value<=>root.green;edited=>{root.ready=false;}}
-                            Text {text:"B";vertical-alignment:center;}
-                            SpinBox {minimum:0;maximum:255;value<=>root.blue;edited=>{root.ready=false;}}
-                            Rectangle {width:30px;background:rgb(root.red,root.green,root.blue);}
+                        spacing:Theme.space;
+                        FieldRow {
+                            label: "Name"; label-width: 60px; inset: false;
+                            LineEdit { horizontal-stretch: 1; text <=> root.layer-name; placeholder-text: "Architecture"; accessible-label: "Layer name"; edited => { root.ready = false; } }
                         }
-                        Text {text:"Parent layer";}
-                        ComboBox {model:root.parents;current-index<=>root.parent-index;selected(value)=>{root.ready=false;}}
+                        FieldRow {
+                            label: "Color"; label-width: 60px; inset: false;
+                            Rectangle { width: 28px; height: 28px; border-radius: Theme.radius-sm; border-width: 1px; border-color: Theme.border; background: rgb(root.red, root.green, root.blue); }
+                            Text { text: "R"; color: Theme.text-muted; vertical-alignment: center; }
+                            SpinBox { minimum: 0; maximum: 255; value <=> root.red; accessible-label: "Red"; edited => { root.ready = false; } }
+                            Text { text: "G"; color: Theme.text-muted; vertical-alignment: center; }
+                            SpinBox { minimum: 0; maximum: 255; value <=> root.green; accessible-label: "Green"; edited => { root.ready = false; } }
+                            Text { text: "B"; color: Theme.text-muted; vertical-alignment: center; }
+                            SpinBox { minimum: 0; maximum: 255; value <=> root.blue; accessible-label: "Blue"; edited => { root.ready = false; } }
+                        }
+                        FieldRow {
+                            label: "Inside"; label-width: 60px; inset: false;
+                            ComboBox { horizontal-stretch: 1; model: root.parents; current-index <=> root.parent-index; accessible-label: "Parent layer"; selected(value) => { root.ready = false; } }
+                        }
                     }
-                    if root.deleting: Text {text:"Delete this layer's record and memberships. Child layers move to its parent. All map objects remain.";wrap:word-wrap;color:Theme.warning;}
-                    Text {text:root.member-label;font-weight:600;wrap:word-wrap;}
-                    ListView {
+                    if root.deleting: Text {text:"Deletes this layer only. Its objects stay, and child layers move to the parent.";wrap:word-wrap;color:Theme.warning;}
+                    if root.member-label != "": Text { text: root.member-label; color: Theme.text-muted; wrap: word-wrap; }
+                    ListFrame {
                         min-height:120px;
-                        for member in root.members: HorizontalLayout {
-                            spacing:8px;padding-bottom:5px;
-                            Text {text:member;horizontal-stretch:1;vertical-alignment:center;}
-                            if root.editing&&!root.deleting: Button {text:"Remove";clicked=>{root.remove(member);}}
+                        empty: root.members.length == 0;
+                        empty-text: root.selected == "" && !root.editing ? "Choose a layer." : "No members.";
+                        ListView {
+                            for member in root.members: HorizontalLayout {
+                                height: 30px;
+                                padding-left: Theme.space;
+                                padding-right: Theme.space-sm;
+                                spacing: Theme.space;
+                                Text { text: member; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                if root.editing&&!root.deleting: VerticalLayout { alignment: center; IconButton { icon: Icon.trash; tooltip: "Remove from the layer"; clicked => { root.remove(member); } } }
+                            }
                         }
                     }
-                    HorizontalLayout {
-                        spacing:6px;
-                        Button {text:"Previous members";enabled:root.member-previous;clicked=>{root.member-page(-1);}}
-                        Rectangle {horizontal-stretch:1;}
-                        Button {text:"Next members";enabled:root.member-next;clicked=>{root.member-page(1);}}
-                    }
+                    if root.member-previous || root.member-next: Pager { previous: root.member-previous; next: root.member-next; turn(step) => { root.member-page(step); } }
                     if root.editing&&!root.deleting: HorizontalLayout {
-                        spacing:6px;
-                        Button {text:"Use current selection";clicked=>{root.selection(0);}}
-                        Button {text:"Add current selection";clicked=>{root.selection(1);}}
-                        Button {text:"Remove current selection";clicked=>{root.selection(2);}}
+                        spacing:Theme.space-sm;
+                        Button {text:"Use map selection";clicked=>{root.selection(0);}}
+                        Button {text:"Add map selection";clicked=>{root.selection(1);}}
+                        Button {text:"Remove map selection";clicked=>{root.selection(2);}}
                         Rectangle {horizontal-stretch:1;}
                     }
                 }
             }
-            Text {text:"Hide also omits members from builds. A layer link on an entity-owned brush selects or hides the whole entity. Use Faces mode to assign individual owned brushes.";wrap:word-wrap;color:Theme.text-muted;font-size: Theme.font;}
+            MutedText { text: "Hidden members are left out of the build. A brush that belongs to an entity selects or hides the whole entity."; }
             if root.message!="": Text {text:root.message;wrap:word-wrap;color:Theme.text-muted;}
             HorizontalLayout {
-                spacing:8px;
-                Button {text:"Close";clicked=>{root.close-dialog();}}
+                spacing:Theme.space;
+                if !root.editing: Button { text: "Close"; clicked => { root.close-dialog(); } }
                 if root.editing: Button {text:"Cancel";clicked=>{root.cancel();}}
                 Rectangle {horizontal-stretch:1;}
-                if root.editing&&!root.deleting: Button {text:"Review changes";clicked=>{root.review();}}
+                if root.editing&&!root.deleting: Button {text:"Preview changes";clicked=>{root.review();}}
                 if root.editing: Button {text:root.deleting?"Delete layer":"Apply changes";primary:true;enabled:root.ready;clicked=>{root.apply();}}
             }
         }

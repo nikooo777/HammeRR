@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
-import { Button, TextEdit } from "widgets.slint";
+import { Icon, IconButton, ListFrame, MutedText, SelectableRow } from "kit.slint";
+import { Button, ListView, ScrollView, TextEdit } from "widgets.slint";
 
 export struct SkyAssetFaceRow {
     label: string,
@@ -9,94 +10,82 @@ export struct SkyAssetFaceRow {
 }
 
 export component SkyAssetsWindow inherits Window {
+    preferred-width: 820px;
+    preferred-height: 620px;
+    min-width: 680px;
+    min-height: 480px;
     default-font-size: Theme.font;
     background: Theme.panel;
     title: "Sky assets - HammeRR";
-    preferred-width: 980px;
-    preferred-height: 860px;
-    min-width: 840px;
-    min-height: 720px;
     in property <string> family;
     in property <string> summary;
     in property <string> issues;
     in property <[SkyAssetFaceRow]> faces;
     in-out property <int> selected-face;
-    out property <string> report: root.faces.length > 0 ? root.faces[root.selected-face].detail : "No sky faces inspected. Set a valid mounted family in World settings and apply it, then refresh.";
+    out property <string> report: root.faces.length > 0 ? root.faces[root.selected-face].detail : "";
     in property <string> read-summary;
     in property <string> scope;
     callback refresh-assets();
     callback close-dialog();
     forward-focus: keys;
     keys := FocusScope {
-        key-pressed(event) => {
-            if event.text == Key.Escape { root.close-dialog(); return accept; }
-            return reject;
-        }
-    }
-    VerticalLayout {
-        padding: Theme.space-xl;
-        spacing: 10px;
-        Text { text: "Sky assets"; font-size: Theme.font-display; font-weight: 600; }
-        Text { text: root.family; wrap: word-wrap; }
-        if root.summary != "": Text { text: root.summary; wrap: word-wrap; font-weight: 600; }
-        if root.issues != "": TextEdit {
-            text: root.issues;
-            read-only: true;
-            wrap: word-wrap;
-            height: 70px;
-            accessible-label: "Sky family issues";
-        }
-        HorizontalLayout {
-            spacing: 16px;
-            vertical-stretch: 1;
-            VerticalLayout {
-                spacing: 6px;
-                width: 310px;
-                HorizontalLayout {
-                    spacing: 6px;
-                    Text { text: "Face"; width: 110px; font-weight: 600; }
-                    Text { text: "LDR assets"; width: 90px; font-weight: 600; }
-                    Text { text: "HDR assets"; width: 90px; font-weight: 600; }
-                }
-                for face[index] in root.faces: HorizontalLayout {
-                    spacing: 6px;
-                    Button {
-                        text: face.label;
-                        width: 110px;
-                        accessible-label: face.label;
-                        primary: root.selected-face == index;
-                        clicked => { root.selected-face = index; }
-                    }
-                    Text { text: face.ldr-status; width: 90px; color: face.ldr-status == "ready" ? Theme.success : Theme.warning; }
-                    Text { text: face.hdr-status; width: 90px; color: face.hdr-status == "ready" ? Theme.success : Theme.warning; }
-                }
-                Rectangle { vertical-stretch: 1; }
+        key-pressed(event) => { if event.text == Key.Escape { root.close-dialog(); accept } else { reject } }
+        VerticalLayout {
+            padding: Theme.space-xl;
+            spacing: Theme.space;
+            HorizontalLayout {
+                spacing: Theme.space;
+                Text { text: "Sky assets"; font-size: Theme.font-display; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                IconButton { icon: Icon.refresh; tooltip: "Refresh"; clicked => { root.refresh-assets(); } }
             }
-            VerticalLayout {
-                spacing: 6px;
-                Text { text: root.faces.length > 0 ? root.faces[root.selected-face].label : "Face details"; font-weight: 600; }
+            if root.family != "": Text { text: root.family; wrap: word-wrap; color: Theme.text; }
+            if root.summary != "": MutedText { text: root.summary; }
+            if root.issues != "": ScrollView {
+                content-width: self.visible-width;
+                height: min(90px, issue-text.preferred-height);
+                VerticalLayout { alignment: start; padding-right: Theme.space-lg; issue-text := Text { text: root.issues; wrap: word-wrap; color: Theme.warning; accessible-label: "Sky problems"; } }
+            }
+            HorizontalLayout {
+                spacing: Theme.space-lg;
+                vertical-stretch: 1;
+                ListFrame {
+                    width: 250px;
+                    empty: root.faces.length == 0;
+                    empty-text: "No sky loaded. Set the sky name in World settings, apply it, then refresh.";
+                    ListView {
+                        for face[index] in root.faces: SelectableRow {
+                            height: 44px;
+                            label: face.label;
+                            selected: root.selected-face == index;
+                            clicked => { root.selected-face = index; }
+                            VerticalLayout {
+                                padding-left: Theme.space;
+                                padding-right: Theme.space;
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: face.label; color: Theme.text; overflow: elide; }
+                                HorizontalLayout {
+                                    spacing: Theme.space;
+                                    Text { text: "LDR " + face.ldr-status; color: face.ldr-status == "ready" ? Theme.text-faint : Theme.warning; font-size: Theme.font-small; }
+                                    Text { text: "HDR " + face.hdr-status; color: face.hdr-status == "ready" ? Theme.text-faint : Theme.warning; font-size: Theme.font-small; horizontal-stretch: 1; }
+                                }
+                            }
+                        }
+                    }
+                }
                 TextEdit {
                     text: root.report;
                     read-only: true;
                     wrap: word-wrap;
-                    vertical-stretch: 1;
-                    accessible-label: "Sky material and texture inspection";
+                    accessible-label: "Sky face details";
                 }
             }
-        }
-        if root.read-summary != "": Text { text: root.read-summary; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-        Text { text: root.scope; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
-        Text {
-            text: "Inspects the applied world skyname. Apply properties before inspecting pending sky changes. Viewport Sky channel selects LDR or a stricter HDR editor preview. Structural readiness does not validate HDR pixel radiance. This inspection does not pack custom sky assets.";
-            wrap: word-wrap;
-            color: Theme.text-muted;
-            font-size: Theme.font;
-        }
-        HorizontalLayout {
-            spacing: 8px;
-            Button { text: "Refresh sky assets"; clicked => { root.refresh-assets(); } }
-            Rectangle { horizontal-stretch: 1; }
-            Button { text: "Close"; clicked => { root.close-dialog(); } }
+            if root.read-summary != "": Text { text: root.read-summary; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font-small; }
+            if root.scope != "": Text { text: root.scope; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font-small; }
+            HorizontalLayout {
+                Button { text: "Close"; clicked => { root.close-dialog(); } }
+                Rectangle { horizontal-stretch: 1; }
+            }
         }
     }
 }

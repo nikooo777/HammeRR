@@ -266,7 +266,23 @@ pub(super) fn widget_number(value: f64) -> f32 {
 }
 
 pub(super) fn refresh_entity_window(window: &EntityWindow, session: &Session) {
-    window.set_catalog_status(session.entity_definitions_report().status().into());
+    let report = session.entity_definitions_report();
+    let outdated = report
+        .versions
+        .iter()
+        .filter(|version| version.diagnostic.is_some())
+        .count();
+    window.set_catalog_status(
+        match (&report.error, outdated) {
+            (Some(error), _) => format!("FGD problem: {error}"),
+            (None, 0) => format!("{} classes loaded", report.classes),
+            (None, _) => format!(
+                "{} classes loaded · {outdated} FGD version warnings",
+                report.classes
+            ),
+        }
+        .into(),
+    );
     let kind = if window.get_brush_mode() {
         ClassKind::Solid
     } else {
@@ -281,61 +297,72 @@ pub(super) fn refresh_entity_window(window: &EntityWindow, session: &Session) {
         })
         .collect();
     window.set_classes(ModelRc::new(VecModel::from(classes)));
-    let definition = match session.definitions().class(&window.get_classname()) {
-        Some(class) => entity_class_preview(class),
-        None => "Custom class. You can place it and edit its raw properties. Load an FGD for property definitions.".into(),
-    };
-    window.set_definition(definition.into());
+    let class = session.definitions().class(&window.get_classname());
+    window.set_definition(
+        class
+            .map_or(
+                "Not in the loaded FGD. You can still place it and set its properties by hand.",
+                |class| class.description.as_str(),
+            )
+            .into(),
+    );
+    let members = class.map(class_members).unwrap_or_default();
+    window.set_definition_rows(ModelRc::new(VecModel::from(members)));
 }
 
-pub(super) fn entity_class_preview(class: &source_formats::fgd::Class) -> String {
-    let mut text = format!(
-        "{} ({})\n\n{}\n\nProperties\n",
-        class.name,
-        class.kind.label(),
-        class.description
-    );
-    for property in &class.properties {
-        text += &format!(
-            "\n{} — {} ({}){}\n",
-            property.label,
-            property.name,
-            property.kind,
-            if property.read_only {
-                " [read-only]"
-            } else {
-                ""
-            }
-        );
-        if let Some(default) = property.default_value() {
-            text += &format!("Default: {default}\n");
+fn class_members(class: &source_formats::fgd::Class) -> Vec<ClassMemberRow> {
+    let mut rows = Vec::new();
+    for property in class
+        .properties
+        .iter()
+        .filter(|property| !property.label.is_empty() || !property.name.is_empty())
+    {
+        let mut note = vec![property.name.clone()];
+        if let Some(default) = property.default_value().filter(|value| !value.is_empty()) {
+            let choice = property
+                .choices
+                .iter()
+                .find(|choice| choice.value == default);
+            note.push(format!(
+                "default {}",
+                choice.map_or(default.as_str(), |choice| choice.label.as_str())
+            ));
         }
-        if !property.description.is_empty() {
-            text += &format!("{}\n", property.description);
-        }
-        for choice in &property.choices {
-            text += &format!(
-                "  {}: {}{}\n",
-                choice.value,
-                choice.label,
-                if choice.selected { " [default]" } else { "" }
-            );
+        let title = if property.label.is_empty() {
+            note.remove(0)
+        } else {
+            property.label.clone()
+        };
+        rows.push(ClassMemberRow {
+            section: section_label("PROPERTIES", rows.is_empty()),
+            title: title.into(),
+            note: note.join(" · ").into(),
+            detail: property.description.clone().into(),
+        });
+    }
+    for (label, members) in [("INPUTS", &class.inputs), ("OUTPUTS", &class.outputs)] {
+        for (index, member) in members.iter().enumerate() {
+            rows.push(ClassMemberRow {
+                section: section_label(label, index == 0),
+                title: member.name.clone().into(),
+                note: if member.kind == "void" {
+                    SharedString::default()
+                } else {
+                    member.kind.clone().into()
+                },
+                detail: member.description.clone().into(),
+            });
         }
     }
-    for (label, members) in [("Inputs", &class.inputs), ("Outputs", &class.outputs)] {
-        text += &format!("\n{label}\n");
-        for member in members {
-            text += &format!(
-                "{} ({}) — {}\n",
-                member.name, member.kind, member.description
-            );
-        }
+    rows
+}
+
+fn section_label(label: &str, first: bool) -> SharedString {
+    if first {
+        label.into()
+    } else {
+        SharedString::default()
     }
-    text += "\nHelpers\n";
-    for helper in &class.helpers {
-        text += &format!("{}({})\n", helper.name, helper.arguments.join(", "));
-    }
-    text
 }
 
 fn start_fgd_load(app: &slint::Weak<AppWindow>, ui: &SharedUi, path: &Path) {

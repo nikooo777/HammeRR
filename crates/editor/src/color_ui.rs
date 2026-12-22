@@ -251,7 +251,7 @@ pub fn refresh_palette(window: &ColorWindow, session: &Session) {
     }
     if state["write_committed"] == true && state["ready"] != true {
         status.push_str(
-            "\nThe palette was written but could not be verified. Reload palette before using it.",
+            "\nThe palette was written but could not be verified. Reload the palette before using it.",
         );
     }
     if palette_source(window) == PaletteSource::Map {

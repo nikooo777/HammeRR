@@ -127,7 +127,7 @@ map source, saved visibility, Undo history or compilation.
 4. Inspect the result, then click **Apply textures**.
 
 Blank mixed fields preserve each face's value. Fit uses the material's actual image size.
-For direct projection control, enable **Advanced U/V world vectors** under **Edit texture settings**.
+For direct projection control, enable **Set the texture axes directly** under **Edit texture settings**.
 See [atlas-region texturing](atlas-texturing.md) for padded pixel rectangles fitted independently or continuously across coplanar faces.
 
 Zero scales and collapsed mappings stop compilation. Invalid imported faces
@@ -138,7 +138,7 @@ Use **Check map… → Review repair…** to repair supported mapping errors.
 
 1. Select one face and click **Sample face texture**.
 2. Select target faces and open **Edit face textures…**.
-3. Choose **Paint sampled material**, **Copy sampled projection**, **Wrap across a shared edge** or **Wrap connected faces**.
+3. Choose **Paint the sampled material**, **Copy material and placement**, **Wrap across a shared edge** or **Wrap connected faces**.
 4. Preview, then apply.
 
 Connected wrapping accepts up to 256 target faces. Disconnected or inconsistent closed chains reject.
@@ -157,7 +157,7 @@ Sampling another face cancels an open stroke.
 ## Vary texture offsets
 
 1. Open **Edit face textures… → Vary texture offsets**.
-2. Enter **Seed** and **Maximum shift · texels** for U and V.
+2. Enter **Seed** and how far to shift U and V under **Up to**, in texture pixels.
 3. Click **Preview variation**, then **Apply textures**.
 
 The same seed and source reproduce the same offsets. Applying again adds another shift.
@@ -207,7 +207,7 @@ It does not reload model geometry, remount content or refresh a running game.
 
 1. Save the changed assets, archives, `gameinfo.txt` or FGD files.
 2. Open **File → Content refresh…**.
-3. Optionally enable **Watch for content changes** to report pending changes in the current mounted content and effective FGD sources.
+3. Optionally enable **Tell me when content files change** to report pending changes in the current mounted content and effective FGD sources.
 4. Finish conflicting drafts and stop any managed build or game, then click **Reload content**.
 5. Read the refresh status and watch-coverage errors. Repair failed sources before retrying.
 

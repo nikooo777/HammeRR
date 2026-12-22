@@ -88,7 +88,7 @@ impl Session {
         if draft.owner != actor {
             return Some(if self.checked_overlay(draft.token).is_ok() {
                 format!(
-                    "Overlay handles belong to {}. Open Overlay… and Review current draft to take ownership.",
+                    "Overlay handles belong to {}. Open Overlay… and Show draft to take ownership.",
                     draft.owner.label()
                 )
             } else {
@@ -137,7 +137,7 @@ impl Session {
         let handles = draft
             .handles
             .as_ref()
-            .ok_or("Choose Viewport handles first")?;
+            .ok_or("Choose Drag in the viewport first")?;
         if !handles.context.is_current(self) {
             return Err(
                 "Scene, view or camera changed; cancel viewport handles and start again".into(),
@@ -311,7 +311,7 @@ impl Session {
         let drag = handles.drag.as_ref().ok_or("Pick a corner handle first")?;
         let draft = self.overlay.draft.as_ref().unwrap();
         let Operation::Corners(id) = draft.operation else {
-            return Err("Viewport handles require an existing overlay corner draft".into());
+            return Err("Drag in the viewport require an existing overlay corner draft".into());
         };
         let position = drag.base + (local_position(&draft.definition, ray)? - drag.initial);
         let mut corners = draft.definition.uv_points.map(|point| [point[0], point[1]]);

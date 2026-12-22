@@ -1,5 +1,5 @@
-import { Button, CheckBox, ComboBox, LineEdit, ScrollView } from "widgets.slint";
-import { Theme, Icon, IconButton, FieldRow, SectionHeader, MutedText } from "kit.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView, SpinBox } from "widgets.slint";
+import { FieldRow, Icon, IconButton, MutedText, Pager, SectionHeader, Segmented, Theme } from "kit.slint";
 
 export struct EntityGraphRow { title: string, details: string }
 export struct EntityGraphNode { id: string, owner: string, title: string, subtitle: string, x: float, y: float, is-root: bool, virtual-node: bool }
@@ -117,16 +117,16 @@ export component EntityGraphWindow inherits Window {
     min-height: 640px;
     in-out property <string> roots;
     in property <string> root-summary;
-    in-out property <string> direction: "Outgoing";
-    in-out property <string> depth: "2";
-    in-out property <string> scope: "Authored";
+    in-out property <int> direction;
+    in-out property <int> depth: 2;
+    in-out property <bool> expand-instances;
     in-out property <string> activator;
     in-out property <string> caller;
     in-out property <bool> caller-unbound;
     in-out property <string> search;
-    in-out property <string> section: "Nodes";
+    in-out property <int> section;
     in-out property <string> mode: "Replace";
-    in-out property <string> presentation: "Canvas";
+    property <bool> as-list;
     in property <string> summary;
     in property <string> message;
     in property <string> page-summary;
@@ -164,6 +164,7 @@ export component EntityGraphWindow inherits Window {
     callback inspect();
     callback fields-changed();
     callback roots-from-selection();
+    callback roots-from-map();
     callback change-section();
     callback page(int);
     callback select-connected();
@@ -184,7 +185,7 @@ export component EntityGraphWindow inherits Window {
         root.zoom = next;
         root.view-pending = true;
     }
-    function fit-view() {
+    public function fit-view() {
         if root.canvas-width <= 64px || root.canvas-height <= 64px { return; }
         let graph-width = max(1, root.graph-right - root.graph-left);
         let graph-height = max(1, root.graph-bottom - root.graph-top);
@@ -194,6 +195,12 @@ export component EntityGraphWindow inherits Window {
         root.pan-y = (root.canvas-height / 1px - graph-height * next) / 2 - root.graph-top * next;
         root.view-pending = false;
         root.change-view(root.pan-x, root.pan-y, root.zoom);
+    }
+    in-out property <bool> fit-due;
+    Timer {
+        interval: 16ms;
+        running: root.fit-due && root.canvas-ready && root.canvas-width > 64px;
+        triggered => { root.fit-due = false; root.fit-view(); }
     }
     Timer {
         interval: 160ms;
@@ -215,7 +222,7 @@ export component EntityGraphWindow inherits Window {
             VerticalLayout {
                 spacing: Theme.space-xs;
                 Text { text: "Entity graph"; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
-                MutedText { text: "Inspect committed I/O. Expanded instance nodes are read-only source views; selection maps to their authored owner. Unapplied drafts and saved-hidden entities are excluded."; }
+                MutedText { text: "Which entities trigger which. Hidden entities are left out."; }
             }
             HorizontalLayout {
                 spacing: Theme.space-xl;
@@ -228,36 +235,31 @@ export component EntityGraphWindow inherits Window {
                         alignment: start;
                         padding-right: Theme.space-lg;
                         spacing: Theme.space;
-                        SectionHeader { text: "Roots"; inset: false; collapsible: false; }
-                        Button { text: "Use selected entities"; clicked => { root.roots-from-selection(); } }
+                        SectionHeader { text: "Start from"; inset: false; collapsible: false; }
                         if root.root-summary != "": Text { text: root.root-summary; color: Theme.text; wrap: word-wrap; }
-                        VerticalLayout {
-                            spacing: Theme.space-xs;
-                            Text { text: "Root IDs (advanced)"; color: Theme.text-muted; }
-                            LineEdit { text <=> root.roots; placeholder-text: "entity:12, entity:34"; edited => { root.fields-changed(); } accessible-label: "Graph root entity IDs"; }
+                        HorizontalLayout {
+                            spacing: Theme.space-sm;
+                            Button { text: "Use selected entities"; clicked => { root.roots-from-selection(); } }
+                            Button { text: "Whole map"; clicked => { root.roots-from-map(); } }
                         }
-                        SectionHeader { text: "Traversal"; inset: false; collapsible: false; }
-                        FieldRow {
-                            inset: false;
+                        LineEdit { text <=> root.roots; placeholder-text: "entity:12, entity:34"; edited => { root.fields-changed(); } accepted => { root.inspect(); } accessible-label: "Entities the graph starts from"; }
+                        SectionHeader { text: "Follow"; inset: false; collapsible: false; }
+                        Segmented {
                             label: "Direction";
-                            label-width: 72px;
-                            ComboBox { model: ["Outgoing", "Incoming", "Both"]; current-value <=> root.direction; horizontal-stretch: 1; selected => { root.fields-changed(); } }
+                            options: ["Outgoing", "Incoming", "Both"];
+                            current: root.direction;
+                            activated(index) => { root.direction = index; root.inspect(); }
                         }
                         FieldRow {
                             inset: false;
-                            label: "Depth";
+                            label: "Steps";
                             label-width: 72px;
-                            LineEdit { text <=> root.depth; input-type: number; horizontal-stretch: 1; edited => { root.fields-changed(); } accessible-label: "Graph depth"; }
+                            SpinBox { value <=> root.depth; minimum: 1; maximum: 16; accessible-label: "Steps from the start"; edited => { root.inspect(); } }
                         }
-                        FieldRow {
-                            inset: false;
-                            label: "Scope";
-                            label-width: 72px;
-                            ComboBox { model: ["Authored", "Expanded instances"]; current-value <=> root.scope; horizontal-stretch: 1; selected => { root.fields-changed(); } }
-                        }
+                        CheckBox { text: "Look inside instances"; checked <=> root.expand-instances; toggled => { root.inspect(); } }
                         scenario := SectionHeader {
-                            text: "Lookup scenario";
-                            detail: root.activator != "" || root.caller != "" || root.caller-unbound ? "Custom" : "Output owners";
+                            text: "Special targets";
+                            detail: root.activator != "" || root.caller != "" || root.caller-unbound ? "Custom" : "";
                             inset: false;
                             expanded: false;
                         }
@@ -265,32 +267,31 @@ export component EntityGraphWindow inherits Window {
                             spacing: Theme.space;
                             FieldRow {
                                 inset: false;
-                                label: "Activator ID";
+                                label: "!activator";
                                 label-width: 72px;
-                                LineEdit { text <=> root.activator; placeholder-text: "Optional source ID"; horizontal-stretch: 1; edited => { root.fields-changed(); } accessible-label: "Graph activator source ID"; }
+                                LineEdit { text <=> root.activator; placeholder-text: "Unknown, or entity:12"; horizontal-stretch: 1; edited => { root.fields-changed(); } accepted => { root.inspect(); } accessible-label: "Entity that !activator stands for"; }
                             }
                             FieldRow {
                                 inset: false;
-                                label: "Caller ID";
+                                label: "!caller";
                                 label-width: 72px;
-                                LineEdit { text <=> root.caller; enabled: !root.caller-unbound; placeholder-text: "Blank uses output owner"; horizontal-stretch: 1; edited => { root.fields-changed(); } accessible-label: "Graph caller source ID"; }
+                                LineEdit { text <=> root.caller; enabled: !root.caller-unbound; placeholder-text: "The entity with the output"; horizontal-stretch: 1; edited => { root.fields-changed(); } accepted => { root.inspect(); } accessible-label: "Entity that !caller stands for"; }
                             }
-                            CheckBox { text: "Unbound caller"; checked <=> root.caller-unbound; toggled => { root.fields-changed(); } }
-                            MutedText { text: "Activator requires an ID. Context describes one lookup scenario, without simulating event propagation."; font-size: Theme.font-small; }
+                            CheckBox { text: "!caller is unknown"; checked <=> root.caller-unbound; toggled => { root.inspect(); } }
+                            MutedText { text: "Choose who these names stand for. Nothing is run."; font-size: Theme.font-small; }
                         }
-                        Button { text: "Inspect graph"; primary: true; clicked => { root.inspect(); } }
+                        if !root.can-act: Button { text: "Show graph"; primary: true; clicked => { root.inspect(); } }
                         if root.summary != "": MutedText { text: root.summary; }
                         if root.selection-details != "": VerticalLayout {
                             spacing: Theme.space;
-                            SectionHeader { text: root.chosen-node != "" ? "Selected node" : "Selected relationship"; inset: false; collapsible: false; }
+                            SectionHeader { text: root.chosen-node != "" ? "Entity" : "Connection"; inset: false; collapsible: false; }
                             if root.selection-details != "": Text { text: root.selection-details; color: Theme.text; wrap: word-wrap; }
                             if root.chosen-node != "": HorizontalLayout {
                                 spacing: Theme.space;
-                                Button { text: "Select owner"; enabled: root.can-act; clicked => { root.select-node(); } }
-                                Button { text: "Frame node"; enabled: root.can-act; clicked => { root.frame-node(); } }
+                                Button { text: "Select in map"; enabled: root.can-act; clicked => { root.select-node(); } }
+                                Button { text: "Show in view"; enabled: root.can-act; clicked => { root.frame-node(); } }
                                 Rectangle { horizontal-stretch: 1; }
                             }
-                            if root.chosen-node != "": MutedText { text: "Captured roots stay fixed when selection changes."; font-size: Theme.font-small; }
                         }
                     }
                 }
@@ -299,20 +300,18 @@ export component EntityGraphWindow inherits Window {
                     spacing: Theme.space;
                     HorizontalLayout {
                         spacing: Theme.space;
-                        ComboBox { width: 104px; model: ["Canvas", "List"]; current-value <=> root.presentation; accessible-label: "Graph presentation"; }
-                        if root.presentation == "Canvas": ComboBox { width: 112px; model: ["Layered", "Grid"]; current-value <=> root.layout; accessible-label: "Graph layout"; }
-                        if root.presentation == "Canvas": Button { text: "Arrange"; enabled: root.canvas-ready; clicked => { root.arrange(); } }
-                        if root.presentation == "Canvas": Button { text: "Reset diagram"; enabled: root.canvas-ready; clicked => { root.reset-diagram(); } }
-                        if root.presentation == "Canvas": Rectangle { horizontal-stretch: 1; }
-                        if root.presentation == "Canvas": IconButton { icon: Icon.minus; tooltip: "Zoom graph out"; enabled: root.canvas-ready; clicked => { root.zoom-at(1 / 1.2, root.canvas-width / 2px, root.canvas-height / 2px); } }
-                        if root.presentation == "Canvas": Text { text: round(root.zoom * 100) + "%"; min-width: 40px; horizontal-alignment: center; vertical-alignment: center; color: Theme.text-muted; }
-                        if root.presentation == "Canvas": IconButton { icon: Icon.plus; tooltip: "Zoom graph in"; enabled: root.canvas-ready; clicked => { root.zoom-at(1.2, root.canvas-width / 2px, root.canvas-height / 2px); } }
-                        if root.presentation == "Canvas": IconButton { icon: Icon.frame; tooltip: "Fit graph"; enabled: root.canvas-ready; clicked => { root.fit-view(); } }
-                        if root.presentation == "List": Text { text: "Search rows"; vertical-alignment: center; color: Theme.text-muted; }
-                        if root.presentation == "List": LineEdit { text <=> root.search; placeholder-text: "Name, class, entity ID, output or input"; horizontal-stretch: 1; edited => { root.fields-changed(); } accessible-label: "Search graph rows"; }
-                        if root.presentation == "List": ComboBox { width: 196px; model: ["Nodes", "Relationships", "Unresolved (whole map)"]; current-value <=> root.section; selected => { root.change-section(); } }
+                        Segmented { label: "Show as"; options: ["Diagram", "List"]; current: root.as-list ? 1 : 0; activated(index) => { root.as-list = index == 1; } }
+                        if !root.as-list: ComboBox { width: 112px; model: ["Layered", "Grid"]; current-value <=> root.layout; accessible-label: "Arrange as"; selected => { root.arrange(); } }
+                        if !root.as-list: Button { text: "Reset layout"; enabled: root.canvas-ready; clicked => { root.reset-diagram(); } }
+                        if !root.as-list: Rectangle { horizontal-stretch: 1; }
+                        if !root.as-list: IconButton { icon: Icon.minus; tooltip: "Zoom out"; enabled: root.canvas-ready; clicked => { root.zoom-at(1 / 1.2, root.canvas-width / 2px, root.canvas-height / 2px); } }
+                        if !root.as-list: Text { text: round(root.zoom * 100) + "%"; min-width: 40px; horizontal-alignment: center; vertical-alignment: center; color: Theme.text-muted; }
+                        if !root.as-list: IconButton { icon: Icon.plus; tooltip: "Zoom in"; enabled: root.canvas-ready; clicked => { root.zoom-at(1.2, root.canvas-width / 2px, root.canvas-height / 2px); } }
+                        if !root.as-list: IconButton { icon: Icon.frame; tooltip: "Fit everything"; enabled: root.canvas-ready; clicked => { root.fit-view(); } }
+                        if root.as-list: LineEdit { text <=> root.search; placeholder-text: "Search names, classes, outputs and inputs"; horizontal-stretch: 1; edited => { root.inspect(); } accessible-label: "Search graph rows"; }
+                        if root.as-list: Segmented { label: "Rows"; options: ["Entities", "Connections", "Unknown targets"]; current: root.section; activated(index) => { root.section = index; root.change-section(); } }
                     }
-                    if root.presentation == "Canvas": Rectangle {
+                    if !root.as-list: Rectangle {
                         background: Theme.canvas;
                         border-width: 1px;
                         border-color: Theme.border-strong;
@@ -369,14 +368,14 @@ export component EntityGraphWindow inherits Window {
                             drop-shadow-offset-y: 2px;
                             drop-shadow-color: Theme.scrim;
                             VerticalLayout {
-                                padding-left: 12px * root.zoom;
-                                padding-right: 12px * root.zoom;
+                                padding-left: Theme.space-lg * root.zoom;
+                                padding-right: Theme.space-lg * root.zoom;
                                 alignment: center;
                                 spacing: 3px * root.zoom;
                                 Text { text: node.title; color: Theme.text; font-weight: 600; font-size: max(8px, Theme.font-title * root.zoom); overflow: elide; }
                                 Text { text: node.subtitle; color: Theme.text-muted; font-size: max(8px, Theme.font-small * root.zoom); overflow: elide; }
                                 Text {
-                                    text: node.virtual-node ? "Read-only instance source" : node.is-root ? "Captured root" : node.id;
+                                    text: node.virtual-node ? "Inside an instance" : node.is-root ? "Start · " + node.id : node.id;
                                     color: node.virtual-node ? Theme.agent-text : node.is-root ? Theme.info : Theme.text-faint;
                                     font-size: max(8px, Theme.font-small * root.zoom);
                                     overflow: elide;
@@ -418,9 +417,9 @@ export component EntityGraphWindow inherits Window {
                             horizontal-alignment: center;
                         }
                     }
-                    if root.presentation == "Canvas": MutedText { text: "Drag empty space to pan · wheel or +/− to zoom · drag nodes to place · click an edge label for I/O details. Layout and view are session-local."; font-size: Theme.font-small; }
-                    if root.presentation == "List": Text { text: root.page-summary; color: Theme.text-muted; }
-                    if root.presentation == "List": ScrollView {
+                    if !root.as-list: MutedText { text: "Drag the background to pan and scroll to zoom. Click a box or a label for details."; font-size: Theme.font-small; }
+                    if root.as-list: Text { text: root.page-summary; color: Theme.text-muted; }
+                    if root.as-list: ScrollView {
                         content-width: self.width;
                         horizontal-scrollbar-policy: always-off;
                         vertical-stretch: 1;
@@ -439,26 +438,20 @@ export component EntityGraphWindow inherits Window {
                                     Text { text: row.details; color: Theme.text-muted; font-size: Theme.font-small; wrap: word-wrap; }
                                 }
                             }
-                            if root.rows.length == 0: MutedText { text: "No rows on this page."; }
+                            if root.rows.length == 0: MutedText { text: "Nothing here."; }
                         }
                     }
-                    if root.presentation == "List": HorizontalLayout {
-                        spacing: Theme.space;
-                        Button { text: "Previous page"; enabled: root.has-previous; clicked => { root.page(-1); } }
-                        Button { text: "Next page"; enabled: root.has-next; clicked => { root.page(1); } }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
+                    if root.as-list && (root.has-previous || root.has-next): Pager { previous: root.has-previous; next: root.has-next; turn(step) => { root.page(step); } }
                 }
             }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.warning; }
             HorizontalLayout {
                 spacing: Theme.space;
-                Text { text: "Reached nodes"; vertical-alignment: center; color: Theme.text-muted; }
-                ComboBox { width: 112px; model: ["Replace", "Add", "Remove", "Toggle"]; current-value <=> root.mode; accessible-label: "Connected selection mode"; }
-                Button { text: "Select connected"; enabled: root.can-act; clicked => { root.select-connected(); } }
-                Button { text: "Frame connected"; enabled: root.can-act; clicked => { root.frame-connected(); } }
-                Rectangle { horizontal-stretch: 1; }
                 Button { text: "Close"; clicked => { root.close-dialog(); } }
+                Rectangle { horizontal-stretch: 1; }
+                ComboBox { width: 112px; model: ["Replace", "Add", "Remove", "Toggle"]; current-value <=> root.mode; accessible-label: "How to change the selection"; }
+                Button { text: "Select all shown"; enabled: root.can-act; clicked => { root.select-connected(); } }
+                Button { text: "Show all in view"; enabled: root.can-act; clicked => { root.frame-connected(); } }
             }
         }
     }

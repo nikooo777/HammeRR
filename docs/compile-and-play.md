@@ -35,7 +35,7 @@ that file, cleanup reports the change and leaves the replacement in place.
 | **Inspect compiled map** | **Build** menu | Open baked lightmaps, surfaces, prop vertices, lights, visibility or details. |
 | **Compile** | Toolbar | Build without launching the game. |
 | **Run map** | Toolbar | Build and play. |
-| **Build details…** | Build status bar | Open the same **Results** view. |
+| **Build results…** | Build status bar | Open the same **Results** view. |
 | **Play built map** | Build status bar | Launch the last successful compatible output. |
 | **Cancel build** | Build status bar | Cancel the owned job and wait for cleanup. |
 | **Stop map** | Toolbar, while the game runs | Stop the owned game process. |
@@ -52,9 +52,9 @@ Unused runtime assets are outside this guard.
 ## Frame a build diagnostic
 
 1. Click **Compile** and wait for the build to finish.
-2. Open **Build details…** below the toolbar.
+2. Open **Build results…** below the toolbar.
 3. Expand a grouped warning if shown. Find a diagnostic with a recorded world position.
-4. Click **Frame recorded position** to move the viewport camera there.
+4. Click **Show in viewport** to move the camera there.
 5. Enable **Full report** to copy the complete retained report.
 
 Framing preserves selection and map edits. Coordinates belong to that build;
@@ -69,7 +69,7 @@ origins, unclassified positions and model-local positions remain unavailable.
 This action does not select or resolve an authored object.
 
 Repeated reflection warnings share **Map reflections are not generated**. Expand
-the heading to see each object and its **Frame recorded position** action.
+the heading to see each object and its **Show in viewport** action.
 **Full report** keeps every individual message.
 
 ## Build settings
@@ -104,7 +104,7 @@ Use [build recipes](build-recipes.md) to retain settings.
 plan beneath it for stages skipped by the current lighting and physics settings.
 Geometry and visibility stay first. Packing, radar generation, reflection capture and publication
 keep their fixed order afterward. A failed stage stops the build and preserves
-the previous published BSP. **Build details…** retains the job's captured plan.
+the previous published BSP. **Build results…** retains the job's captured plan.
 
 With **Pack sky assets**, **Checking sky assets** validates dependencies before
 lighting or physics; final packing and publication still follow those stages,
@@ -135,7 +135,7 @@ Choose the normal field used to bake terrain lighting.
 2. Set **Build lighting** to **Direct LDR** or **Direct LDR + HDR**.
 3. Under **Terrain lighting normals**, choose **Authored smoothing** or
    **Native client normals**. The setting applies to the next build.
-4. Compile, then open **Build details…**. Read the captured mode and terrain
+4. Compile, then open **Build results…**. Read the captured mode and terrain
    normal input report. Native mode includes its CPU and arithmetic settings.
 
 **Authored smoothing** is the default. It preserves terrain **Automatic**,
@@ -307,7 +307,7 @@ and colored material forms.
 3. Choose **Direct LDR** or **Direct LDR + HDR** in **Build settings…**.
 4. Choose one to four bounces under **Indirect light**. Enable **Brush texture shadows** for admitted alpha materials and **Colored texture shadows** when needed.
 5. For a child model, save the child and compile its parent. For a root model, compile the current map.
-6. Inspect the result through **Build details… → Baked surfaces… → Prepare → Show**.
+6. Inspect the result through **Build results… → Baked surfaces… → Prepare → Show**.
 
 Enable **Bake static-prop vertex lighting** for static-prop receivers.
 Map and vertex receivers keep the chosen zero-to-four bounce depth. Ambient and
@@ -347,7 +347,7 @@ sky, ambient probes, detail/prop vertex receivers and material-emission transpor
 Coverage adds across casters up to full blocking. Enable **Colored texture shadows**
 to use base RGB for per-channel coverage through fractional textures; white,
 clear, opaque and binary-cutout behavior stays unchanged.
-Open **Build details… → Baked surfaces…**, then **Prepare** and **Show** to inspect
+Open **Build → Inspect compiled map → Baked surfaces…**, then **Prepare** and **Show** to inspect
 the compiled receiver lighting and supported texture opacity.
 See [brush texture shadows](brush-texture-shadows.md) for setup and limits.
 See [prop mesh shadows](prop-shadows.md) for static models.
@@ -379,7 +379,7 @@ not guarantee an improvement.
 If no candidate is accepted, diagnostics identify the channel, leaf and cluster.
 They count first rejections by cell bounds, world brushes, prop bounds and terrain
 above. Up to eight leaf locations are shown per channel; the summary reports any
-omitted locations. **Frame recorded position** goes to the cell's reference point,
+omitted locations. **Show in viewport** goes to the cell's reference point,
 not to a valid probe. The warning does not prove that every possible native grid
 position is blocked.
 
@@ -485,7 +485,7 @@ Use **Previous**, **Next** and **Go to point** to inspect points. **Unload path*
 
 ## Inspect baked output
 
-Open **Build details…** after a lit build:
+Open **Build results…** after a lit build:
 
 - [**Baked lightmaps…**](baked-lightmaps.md) shows face samples and source contributors.
 - [**Baked prop vertices…**](baked-prop-vertices.md) shows prop vertex colors.

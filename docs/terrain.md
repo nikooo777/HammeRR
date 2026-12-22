@@ -6,12 +6,14 @@ Create, sculpt and paint displacement surfaces. Compile them with lighting and c
 
 ## Create terrain
 
-1. Click **Faces** in the toolbar and select world quad faces.
-   The terrain tools are in the Inspector and under **Brush → Terrain**.
-2. Choose **Terrain grid**: 5 × 5, 9 × 9 or 17 × 17.
-3. Choose **Start corner** to set grid orientation.
-4. Click **Create terrain**.
-5. Use **Browse materials…** to change the surface material.
+1. Click **Faces** in the toolbar and click a brush face with four corners.
+2. Click **Sculpt and paint terrain** in the tool rail, or choose **Brush → Terrain → Sculpt and paint terrain…**.
+3. Choose a **Grid**: 5 × 5, 9 × 9 or 17 × 17. A finer grid holds more detail.
+4. Click **Create terrain**. The brush tools appear in the same panel.
+
+The **Terrain** section of the Inspector also creates terrain. Use it to choose
+the start corner of the grid. Set the material as for any other face; use a blend
+material if you want to paint two textures.
 
 The base face must form part of the brush surface. For imported terrain,
 keep the start position within 0.02 units of a base corner.
@@ -26,72 +28,67 @@ For cutout or partial-transparency terrain, enable [Brush texture shadows](brush
 in a lit build. Texture opacity does not remove collision triangles.
 Use ordinary world brushes to seal playable areas.
 
-## Sculpt heights
+## Sculpt and paint
 
-1. Select terrain faces and click **Edit terrain…**.
-2. Choose **Raise / lower**, **Flatten**, **Smooth** or **Noise** under **Operation**.
-3. Set the brush **Center**, or use **Pick in the viewport…**.
-4. Set **Direction**, **Radius** and the operation's amount or strength.
-5. Click **Preview**.
-6. Inspect the shape, then click **Apply** or **Cancel**.
+1. Open **Sculpt and paint terrain** in the tool rail.
+2. Click a terrain surface. Ctrl+click adds more, up to 16.
+3. Choose **Brush**, then a brush:
+
+| Brush | What it does |
+| --- | --- |
+| **Raise** | Pushes the terrain **Up** or **Down** by the chosen height. |
+| **Flatten** | Levels the terrain to the height where you start. |
+| **Smooth** | Evens out bumps. |
+| **Noise** | Adds random bumps. The same seed gives the same bumps. |
+| **Paint** | Paints between the two textures of a blend material. |
+
+4. Set the **Radius** and the height, strength or blend.
+5. Drag on the terrain. The white ring shows the brush.
+
+Each stroke is applied when you let go. **Undo** takes it back. Press Esc while
+dragging to drop the stroke. If the pointer leaves the terrain, the stroke goes on
+where it comes back.
 
 ![Sculpted terrain with connected hills](images/terrain-sculpted.png)
 
-Flatten targets the plane through the brush center. Smooth uses neighboring samples.
-Noise repeats with the same source and seed.
+**Direction** is **Vertical** for ground. Choose **Out of the face** for walls and
+ceilings. To use the brush once at known coordinates, open **At an exact position**,
+type the center, check the preview and click **Apply**.
 
-Textures follow the flat base grid. Sculpting and XYZ vertex movement retain
-each sample's grid UVs; changing resolution retains the same continuous grid
-mapping. Nonlinear world projection onto sculpted positions is not represented
-by Source's terrain format.
+Painting goes from 0, the first texture, to 255, the second. The panel tells you
+when the material has only one texture.
 
-## Paint blends
+![A brush paints a dirt path from the lanterns to the graves](images/tool-terrain.png)
 
-1. Apply a supported two-base blend material.
-2. Open **Edit terrain…** and choose **Paint blend**.
-3. Set the brush center, radius, strength and blend value.
-4. Click **Preview**, then **Apply**.
+Textures follow the flat base grid and keep their place when you sculpt or change
+the grid. Source terrain cannot store a mapping projected onto the sculpted shape.
 
-![A painted dirt path across sculpted hills](images/terrain-blended.png)
+## Move single points
 
-Blend values run from 0 to 255. **Fill blend** changes the complete selected scope.
-**Invert blend** reverses its values.
-
-## Draw a stroke
-
-1. Choose a sculpting or blend operation in **Edit terrain…**.
-2. Set the brush controls.
-3. Click **Draw stroke…**.
-4. Drag over visible selected terrain.
-5. Release, inspect the draft, then click **Apply** or **Cancel**.
-
-The white circle shows the radius. Leaving the surface breaks the path.
-Escape or **Cancel stroke** discards the owned stroke.
-
-## Select vertices and triangles
-
-1. Open **Terrain triangles…** for selected terrain faces.
-2. Under **Select**, choose **Triangles** or **Vertices**. Then choose the **Surface**.
-3. Check IDs, or use **Pick in the viewport…**.
-4. Use **Frame selected** to inspect the selection.
-5. Click **Use as brush mask** to keep the checked rows and close the window.
-6. Enable **Only the selected vertices** in **Edit terrain…**.
+1. In the **Terrain** panel, choose **Points**.
+2. Click a point. Ctrl+click adds or removes points; **All** takes every point.
+3. Drag an arrow, or type the distance in **Move by** and click **Apply**.
 
 ![Selected terrain samples with move handles](images/terrain-vertex-handles.png)
 
-Triangle masks include all three vertices. Explicit vertex masks include only checked samples.
-To use a box, open **Select in a box…**, set its corners, then click **Select in volume** here.
+A drag is applied when you let go and follows the grid size and **Snap**.
+Turn on **Only the selected points** in **Brush** to keep a stroke inside your
+selection.
 
-For exact movement:
+## Select points and triangles
 
-1. Keep a mask with **Use as brush mask**.
-2. Open **Edit terrain… → Operation → Move selected vertices**.
-3. Enter **Move by**, then click **Preview** and **Apply**.
+Use this window for selections by list, by triangle or by box.
 
-For dragging, click **Drag in the viewport…** in the same operation.
-Review the displacement before applying. **Undo** restores the previous grid.
-Accepted **New** or **Open…** discards the old move handles. Retained inspection
-masks can remain stale; make a new selection before editing another map.
+1. Choose **Points → Triangles and exact heights…**, or **Brush → Terrain → Terrain triangles…**.
+2. Under **Select**, choose **Triangles** or **Vertices**. Then choose the **Surface**.
+3. Check rows, or use **Pick in the viewport…**.
+4. Use **Frame selected** to see the selection.
+5. Click **Use as brush mask** to keep the checked rows and close the window.
+6. The points are now selected in the **Terrain** panel. Move them there, or turn on
+   **Only the selected points** for the brushes.
+
+Triangles include all three of their points. To use a box, open **Select in a box…**,
+set its corners, then click **Select in volume** here.
 
 ## Set exact vertex heights
 
@@ -116,11 +113,24 @@ last valid preview. Supply matching border heights to keep a seam joined.
 Limits: 16 faces, 289 vertices per face, 512 KiB per CSV file, coordinates within
 ±65536 units. No interpolation or automatic sewing occurs.
 
+## Change whole surfaces
+
+Choose **Whole surface** in the **Terrain** panel, then a **Change**. The preview
+shows at once. Click **Apply** to keep it or **Cancel** to drop it.
+
+| Change | What it does |
+| --- | --- |
+| **Fill the blend** | Gives the surface one blend value. |
+| **Swap the textures** | Exchanges the first and second texture. |
+| **Grid resolution** | Changes the number of points. |
+| **Round the shape** | Rounds connected surfaces from their flat shape. |
+| **Sew borders** | Joins the borders of neighboring surfaces. |
+| **Border shading** | Sets how light is shaded across borders. |
+| **Collision** | Sets what physics props, players and shots hit. |
+
 ## Change grid resolution
 
-1. Open **Edit terrain…** and choose **Grid resolution**.
-2. Choose 5 × 5, 9 × 9 or 17 × 17.
-3. Click **Preview**, then **Apply** or **Cancel**.
+Choose **Whole surface → Grid resolution** and a grid.
 
 ![Adjacent terrain grids at different resolutions](images/terrain-mixed-grids.png)
 
@@ -130,9 +140,8 @@ Mixed triangle tags, restricted masks and unsupported caches can prevent resizin
 ## Subdivide connected terrain
 
 1. Select terrain on the base faces to round.
-2. Choose **Edit terrain… → Operation → Subdivide surfaces**.
-3. Click **Preview** and review the shape and work summary.
-4. Click **Apply** or **Cancel**.
+2. Choose **Whole surface → Round the shape**.
+3. Check the shape, then click **Apply**.
 
 Subdivision replaces sculpted positions with a rounded base-cage surface.
 Coherent full/full and whole/half chains can join across several cage densities.
@@ -153,19 +162,19 @@ again or **Cancel**. Child maps remain unchanged.
 
 ## Sew borders and corners
 
-1. Select adjacent terrain faces.
-2. Choose **Edit terrain… → Operation → Sew borders & corners**.
-3. Enable **Also match the texture blend** if required.
-4. Click **Preview**, then **Apply** or **Cancel**.
+1. Select neighboring terrain surfaces.
+2. Choose **Whole surface → Sew borders**.
+3. Turn on **Also match the texture blend** if you want that too.
+4. Click **Apply**.
 
 Shared borders and corners average their original positions. Fine border points follow the coarse edge.
 Interior samples stay fixed. Sewing can remove fine border detail.
 
 ## Collision and triangle classes
 
-1. Choose **Edit terrain… → Operation → Collision**.
-2. Set **Physics props**, **Players** and **Shots and rays**.
-3. Click **Preview**, then **Apply** or **Cancel**.
+1. Choose **Whole surface → Collision**.
+2. Set **Physics props**, **Players** and **Shots and rays**. **Keep** leaves a setting as it is.
+3. Click **Apply**.
 
 For triangle classes, open **Terrain triangles…**, choose **Change walking and building**,
 select IDs, and set what **Players can** do there.
@@ -206,17 +215,17 @@ Native geometry, materials, LOD, contacts and metadata must pass the shared chec
 
 ## Control border shading
 
-1. Choose **Edit terrain… → Operation → Border smoothing**.
-2. Select **Automatic**, **Hard borders** or **Angle limit**.
-3. For Angle limit, set **Up to angle (°)** from 0 to 180.
-4. Click **Preview**, then **Apply** or **Cancel**.
+1. Choose **Whole surface → Border shading**.
+2. Select **Automatic**, **Hard borders** or **Smooth up to an angle**.
+3. For the last one, set the **Angle**.
+4. Click **Apply**.
 
 Full edges, half edges and corner-only joins use the same area-weighted shading
 in the viewport and with **Terrain lighting normals → Authored smoothing** in
 the compiler. Both surfaces must permit smoothing; the smaller
 angle limit applies. Mixed grids also check samples between common border
 vertices. Their shared field continues across coarse and fine triangles.
-**Detail · per-fragment** lighting uses that field. **Fast · vertex** lighting
+**Detail** lighting uses that field. **Fast** lighting
 remains an approximation. Heights and collision geometry stay fixed.
 
 ![Shared shading across coarse flat terrain and a finer ramp](images/terrain-mixed-border.png)
@@ -243,7 +252,7 @@ Conflicting or cancelling border support stops preparation.
 
 Use matching full edges or exact whole-to-half borders. Keep common coarse heights aligned.
 Choose **Direct LDR** and **CS:S engine physics** in **Build settings…**, then compile.
-Inspect **Half-edge pairs**, **Mixed-power pairs** and diagnostics in **Build details…**.
+Inspect **Half-edge pairs**, **Mixed-power pairs** and diagnostics in **Build results…**.
 
 Compiled LOD snapping can reduce detail near coarse neighbors. Source grids remain unchanged.
 Saved explicit grids can compile through supported multilevel full/half chains without running base-cage subdivision.
@@ -258,7 +267,7 @@ checks. These rules do not move authored samples or base cages.
 
 Clipping, carving, triangle removal and subdivision need matching exact and
 native topology in the affected context. Align the parent base corners before
-these edits. **Sew borders & corners** repairs displaced borders, not base gaps.
+these edits. **Sew borders** repairs displaced borders, not base gaps.
 The checked context can include up to 128 neighboring faces.
 
 ## Compile terrain as detail
@@ -269,14 +278,14 @@ Consumed detail helpers contribute world terrain. Runtime brush-model terrain re
 ## Preview authored lighting
 
 1. Choose **Textured** in the viewport header.
-2. Open **Overlays** and enable **Unshadowed authored lighting**.
-3. Set **Quality** to **Detail · per-fragment** for local light pools.
+2. Open **Overlays** and enable **Map lights, no shadows**.
+3. Set **Quality** to **Detail** for local light pools.
 
 ![Cyan, orange and pink lights on painted rock-and-sand terrain](images/terrain-blend-lighting.png)
 Supported opaque single-base terrain and plain two-base `WorldVertexTransition`
 terrain receive this preview. Paint blends both color and normal layers. For
-normal-mapped terrain, enable **Normal map preview** and use
-**Detail · per-fragment**. See [Normal-map preview](normal-maps.md).
+normal-mapped terrain, enable **Normal maps** and use
+**Detail**. See [Normal-map preview](normal-maps.md).
 Base display overrides, unsupported transforms, detail, blend modulation,
 proxies and translucent effects remain excluded.
 See [lighting preview](lighting-preview.md).

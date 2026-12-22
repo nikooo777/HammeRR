@@ -38,7 +38,7 @@ models, FGD helper geometry, icons and property defaults as ordinary placement.
 ## Shared gallery previews
 
 An agent's gallery appears in the same viewport and review list. Choose
-**Show shared draft** to take ownership before placing, replacing or
+**Take over** before placing, replacing or
 cancelling it. Review returns a new token, so the previous owner's actions
 cannot apply the replaced review. Framing a shared preview does not take
 ownership.

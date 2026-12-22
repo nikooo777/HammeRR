@@ -138,13 +138,13 @@ export component CompileRegionWindow inherits Window {
                         if !root.removing: HorizontalLayout { padding-left: 84px + Theme.space; Button { text: "Use selection or map bounds"; clicked => { root.use-bounds(); } } Rectangle { horizontal-stretch: 1; } }
                     }
                     if root.saved-error == "" && !root.removing: MutedText { text: "The preview draws the region in orange."; }
-                    if root.scope-help != "" && !root.removing: Text { text: root.scope-help; wrap: word-wrap; color: Theme.warning; }
+                    if root.scope-help != "" && !root.removing: Text { text: root.scope-help; wrap: word-wrap; color: Theme.text-muted; }
                 }
             }
             if !root.removing || root.can-frame-removal: HorizontalLayout {
                 spacing: Theme.space;
                 if root.saved-error == "": Button { text: "Show in view"; clicked => { root.frame(); } }
-                if !root.removing && root.can-review: Button { text: "Show the current draft"; clicked => { root.review(); } }
+                if !root.removing && root.can-review: Button { text: "Show the current preview"; clicked => { root.review(); } }
                 Rectangle { horizontal-stretch: 1; }
             }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: root.removing ? Theme.warning : Theme.text-muted; }

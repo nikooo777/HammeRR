@@ -258,7 +258,10 @@ impl Session {
             && view.normal_maps
             && view.lighting_quality == render::lighting::Quality::Fast
         {
-            return Err("Fast authored lighting does not support normal maps; choose Detail or disable Normal map preview".into());
+            return Err(
+                "Fast quality does not support normal maps; choose Detail or turn off Normal maps"
+                    .into(),
+            );
         }
         let view = self.sky_preview_options_for_render(
             view,

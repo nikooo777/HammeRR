@@ -4,10 +4,10 @@
 
 Choose the surface view, images and guides used at startup.
 
-1. Set **Selection outlines**, **Selection tint**, **Selection bounds**, **Authored models**, **Sprite resources**, **Entity helpers**, **Entity images** and **Entity model guides** under **Overlays**.
-2. Set **Rope preview** and **2D sky preview** as required.
+1. Set **Selection outlines**, **Selection tint**, **Selection bounds**, **Models**, **Sprites**, **Entity helpers**, **Entity icons** and **Guide models** under **Overlays**.
+2. Set **Rope preview** and **2D sky** as required.
 3. Choose a mode under **View → Shading** and set **View → Tool textures**.
-4. Set **Overlays → Directional surface shading** as required.
+4. Set **Overlays → Slope shading** as required.
 5. Choose **Edit → Preferences… → Preview**.
 6. Click **Save current as defaults**.
 

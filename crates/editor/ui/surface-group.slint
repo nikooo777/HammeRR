@@ -1,70 +1,57 @@
 import { Theme } from "theme.slint";
-import { FieldRow, MaterialField, MutedText } from "kit.slint";
+import { FieldRow, MaterialBlock, MutedText, ToolPanel } from "kit.slint";
 import { Button, ComboBox, LineEdit } from "widgets.slint";
 
-export component SurfaceGroupWindow inherits Window {
-    default-font-size: Theme.font;
-    background: Theme.panel;
-    title: "Map textures together - HammeRR";
-    preferred-width: 540px;
-    preferred-height: 400px;
-    min-width: 480px;
-    min-height: 360px;
-    in property <string> selection-label;
-    in property <string> message;
-    in property <bool> stale;
-    in property <bool> can-apply: true;
+export global GroupTextureTool {
+    in property <int> faces;
     in property <[string]> references;
     in-out property <int> reference-index;
     in-out property <int> projection;
     in-out property <string> material;
-    in property <image> material-preview;
-    private property <image> no-image;
-    in property <string> preview-material;
+    in property <image> material-image;
     in-out property <string> repeats-u: "1";
     in-out property <string> repeats-v: "1";
-    callback edited();
-    callback load-material();
-    callback browse();
-    callback preview-edit();
+    in property <bool> ready;
+    in property <string> summary;
+    in property <string> message;
+    in-out property <bool> preview-due;
+    callback material-changed();
+    callback browse-material();
+    callback preview();
     callback apply();
     callback cancel();
-    forward-focus: keys;
-    keys := FocusScope {
-        width: parent.width;
-        height: parent.height;
-        key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
-        VerticalLayout {
-            padding: Theme.space-xl;
-            spacing: Theme.space-lg;
-            Text { text: "Map textures together"; font-size: Theme.font-display; font-weight: 600; }
-            if root.selection-label != "": MutedText { text: root.selection-label; }
-            FieldRow {
-                label: "Method"; label-width: 104px; inset: false;
-                ComboBox { horizontal-stretch: 1; model: ["Fit faces together", "Project along current view"]; current-index <=> root.projection; accessible-label: "Method"; selected => { root.edited(); } }
-            }
-            MutedText { text: root.projection == 0 ? "Fits one texture across faces on the same plane." : "Projects one texture onto the faces from your point of view. Preview again after you move the camera."; }
-            if root.projection == 0: FieldRow {
-                label: "Direction from"; label-width: 104px; inset: false;
-                ComboBox { horizontal-stretch: 1; model: root.references; current-index <=> root.reference-index; accessible-label: "Texture direction"; selected => { root.edited(); } }
-            }
-            MaterialField { label-width: 104px; thumbnail: root.material == root.preview-material ? root.material-preview : root.no-image; placeholder: "One material for these faces"; material <=> root.material; edited => { root.edited(); } accepted => { root.load-material(); } browse => { root.browse(); } }
-            FieldRow {
-                label: "Tiles across"; label-width: 104px; inset: false;
-                LineEdit { text <=> root.repeats-u; input-type: decimal; accessible-label: "Horizontal tiles"; edited => { root.edited(); } }
-                Text { text: "×"; color: Theme.text-muted; vertical-alignment: center; }
-                LineEdit { text <=> root.repeats-v; input-type: decimal; accessible-label: "Vertical tiles"; edited => { root.edited(); } }
-            }
-            MutedText { text: "Horizontal × vertical, for the whole surface. 1 × 1 shows the texture once."; }
-            if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
-            Rectangle { vertical-stretch: 1; }
-            HorizontalLayout {
-                spacing: Theme.space;
-                Button { text: "Cancel"; clicked => { root.cancel(); } }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: "Preview mapping"; enabled: !root.stale; clicked => { root.preview-edit(); } }
-                Button { text: "Apply mapping"; primary: true; enabled: !root.stale && root.can-apply; clicked => { root.apply(); } }
-            }
-        }
+}
+
+export component GroupTexturePanel inherits ToolPanel {
+    title: "Map textures together";
+    hint: GroupTextureTool.faces == 0 ? "Click the faces to cover. Ctrl+click adds more."
+        : GroupTextureTool.faces == 1 ? "1 face selected. Ctrl+click adds more."
+        : "One texture runs across " + GroupTextureTool.faces + " faces.";
+    summary: GroupTextureTool.summary;
+    message: GroupTextureTool.message;
+    ready: GroupTextureTool.ready;
+    preview-due <=> GroupTextureTool.preview-due;
+    preview => { GroupTextureTool.preview(); }
+    apply => { GroupTextureTool.apply(); }
+    cancel => { GroupTextureTool.cancel(); }
+    MaterialBlock { thumbnail: GroupTextureTool.material-image; material <=> GroupTextureTool.material; edited => { GroupTextureTool.material-changed(); root.preview-due = true; } browse => { GroupTextureTool.browse-material(); } }
+    FieldRow {
+        label: "Method"; inset: false;
+        ComboBox { horizontal-stretch: 1; min-width: 0px; model: ["Fit flat faces", "Project from the view"]; current-index <=> GroupTextureTool.projection; accessible-label: "Method"; selected => { root.preview-due = true; } }
     }
+    if GroupTextureTool.projection == 0: FieldRow {
+        label: "Direction"; inset: false;
+        ComboBox { horizontal-stretch: 1; min-width: 0px; model: GroupTextureTool.references; current-index <=> GroupTextureTool.reference-index; accessible-label: "Direction from"; selected => { root.preview-due = true; } }
+    }
+    if GroupTextureTool.projection == 1: HorizontalLayout {
+        Button { text: "Project from here"; enabled: GroupTextureTool.faces > 0; clicked => { root.preview-due = true; } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    FieldRow {
+        label: "Tiles"; inset: false;
+        LineEdit { horizontal-stretch: 1; min-width: 40px; preferred-width: 0px; text <=> GroupTextureTool.repeats-u; input-type: decimal; accessible-label: "Horizontal tiles"; edited => { root.preview-due = true; } }
+        Text { text: "×"; color: Theme.text-muted; vertical-alignment: center; }
+        LineEdit { horizontal-stretch: 1; min-width: 40px; preferred-width: 0px; text <=> GroupTextureTool.repeats-v; input-type: decimal; accessible-label: "Vertical tiles"; edited => { root.preview-due = true; } }
+    }
+    MutedText { text: GroupTextureTool.projection == 0 ? "The faces must lie in one plane. 1 × 1 shows the texture once." : "The texture faces your camera. Move the camera, then click Project from here."; }
 }

@@ -275,7 +275,7 @@ export component OverlayWindow inherits Window {
                 spacing: Theme.space;
                 Button { text: "Cancel"; clicked => { root.cancel(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Show draft"; enabled: root.can-review; clicked => { root.review(); } }
+                Button { text: "Show preview"; enabled: root.can-review; clicked => { root.review(); } }
                 Button { text: "Fit to faces"; enabled: root.can-preview; clicked => { root.fit(); } }
                 Button { text: "Preview"; enabled: root.can-preview; clicked => { root.preview(); } }
                 Button { text: root.corners-mode ? "Apply corners" : root.rebind-mode ? "Move overlay" : root.refit-mode ? "Apply refit" : root.water-transition ? "Apply water transition" : "Apply overlay"; primary: true; enabled: root.ready; clicked => { root.apply(); } }

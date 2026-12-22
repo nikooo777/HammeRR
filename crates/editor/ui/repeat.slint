@@ -36,7 +36,7 @@ export global RepeatTool {
     in-out property <string> pivot-z: "0";
     in-out property <string> seed: "1";
     in-out property <bool> align: true;
-    in-out property <bool> automatic-anchor: true;
+    in-out property <int> stand-on: 0;
     in-out property <string> heading-min: "0";
     in-out property <string> heading-max: "360";
     in-out property <string> uniform-scale-min: "1";
@@ -108,12 +108,15 @@ export component RepeatPanel inherits ToolPanel {
         label: "Along"; inset: false;
         ComboBox { horizontal-stretch: 1; model: ["World axes", "The object's own axes"]; current-index <=> RepeatTool.space-index; accessible-label: "Along"; selected => { RepeatTool.invalidate(); } }
     }
-    if RepeatTool.scatter-mode: CheckBox { text: "Stand on the origin or center"; checked <=> RepeatTool.automatic-anchor; toggled => { RepeatTool.invalidate(); } }
-    if !RepeatTool.scatter-mode || !RepeatTool.automatic-anchor: FieldRow {
-        label: "Pivot"; inset: false;
-        ComboBox { horizontal-stretch: 1; model: ["Selection center", "Current transform pivot", "World point"]; current-index <=> RepeatTool.pivot-source; accessible-label: "Pivot"; selected => { RepeatTool.invalidate(); } }
+    if RepeatTool.scatter-mode: FieldRow {
+        label: "Stand on"; inset: false;
+        ComboBox { horizontal-stretch: 1; model: ["Bottom", "Origin", "Center", "Transform pivot", "World point"]; current-index <=> RepeatTool.stand-on; accessible-label: "Stand on"; selected => { RepeatTool.invalidate(); } }
     }
-    if (!RepeatTool.scatter-mode || !RepeatTool.automatic-anchor) && RepeatTool.pivot-source == 2: VectorRow { label: "Point"; label-width: 56px; x-text <=> RepeatTool.pivot-x; y-text <=> RepeatTool.pivot-y; z-text <=> RepeatTool.pivot-z; edited => { RepeatTool.invalidate(); } }
+    if !RepeatTool.scatter-mode: FieldRow {
+        label: "Pivot"; inset: false;
+        ComboBox { horizontal-stretch: 1; model: ["Selection center", "Current transform pivot", "World point", "Selection bottom"]; current-index <=> RepeatTool.pivot-source; accessible-label: "Pivot"; selected => { RepeatTool.invalidate(); } }
+    }
+    if RepeatTool.scatter-mode ? RepeatTool.stand-on == 4 : RepeatTool.pivot-source == 2: VectorRow { label: "Point"; label-width: 56px; x-text <=> RepeatTool.pivot-x; y-text <=> RepeatTool.pivot-y; z-text <=> RepeatTool.pivot-z; edited => { RepeatTool.invalidate(); } }
     CheckBox { text: "Keep textures attached"; checked <=> RepeatTool.texture-lock; toggled => { RepeatTool.invalidate(); } }
     if !RepeatTool.scatter-mode && RepeatTool.last-settings-available: HorizontalLayout {
         alignment: start;

@@ -15,8 +15,8 @@ Draw a path of linked nodes and set up a brush train on it.
 
 ## Edit a path
 
-1. Select a path node and open **Entity → Edit linked path…**.
-2. Click **Load selected path**.
+1. Select a path node and open **Entity → Edit linked path…**. The window shows that path.
+2. To switch to another path, select one of its nodes and click **Load selected path**.
 3. Change the point coordinates. Use **Add point**, **Remove point**, **Move up** and **Move down** to set the order.
 4. Set **Closed loop**. Do not repeat the first point.
 5. Click **Preview**. Cyan arrows show the link direction. Inspect the nodes, then click **Apply** or **Cancel**.
@@ -39,9 +39,9 @@ Use **Pick…** to place a point on a visible surface. **Cancel position pick** 
 
 1. Create the train brushes. Use **Tie to entity…** to make a `func_train` for `path_corner`, or a `func_tracktrain` for `path_track`.
 2. Give the train a unique name.
-3. Select a path node. Open **Entity → Edit linked path…** and click **Load selected path**.
-4. Choose **Set up train** under **Operation**.
-5. Enter **Train entity ID**, or select the train and click **Use selected train**.
+3. Select a path node. Open **Entity → Edit linked path…**.
+4. Click **Set up train**.
+5. Enter the entity ID under **Train**, or select the train and click **Use selected train**.
 6. Set **Speed** and **Start moving**.
 7. Click **Preview**, inspect the train and any startup helper, then **Apply**.
 
@@ -49,10 +49,10 @@ A named `func_train` uses an explicit `logic_auto` helper for automatic startup.
 
 ## Duplicate a path
 
-1. Load the path. Choose **Duplicate path** under **Operation**.
-2. Set **Offset** and **Name suffix**.
-3. Enable **Include train** if required and choose its **Train entity ID**.
-4. Choose **Reject external references** or **Keep external references**.
+1. Open the path and click **Duplicate path**.
+2. Set **Name suffix** and **Offset**.
+3. Turn on **Copy the train too** if you need it, and set **Train**.
+4. Under **Other links**, choose whether to stop or keep links to other entities.
 5. Click **Preview**, inspect new names and links, then **Apply** or **Cancel**.
 
 Internal links point to the copies. External incoming controls keep their original targets and appear in the preview report.

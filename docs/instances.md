@@ -9,7 +9,7 @@ Compile supported contents of saved child VMFs into a parent map.
 3. Open **Instance contents…** and click **Load contents**.
 4. Resolve reported path, content or dependency errors.
 5. Compile the parent.
-6. Inspect **Instances**, **Files**, **Nesting depth** and diagnostics in **Build details…**.
+6. Inspect **Instances**, **Files**, **Nesting depth** and diagnostics in **Build results…**.
 
 Use [Check map…](map-tools.md#check-an-assembly) to find missing child
 assets and blocked team spawns before compilation.

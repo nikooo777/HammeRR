@@ -34,13 +34,13 @@ export component Sky3dWindow inherits Window {
         VerticalLayout {
             padding: Theme.space-xl; spacing: Theme.space-lg;
             Text { text: "3D sky preview"; font-size: Theme.font-display; font-weight: 600; }
-            if root.summary != "": Text { text: root.summary; wrap: word-wrap; color: Theme.text-muted; }
-            CheckBox { text: "Show the 3D sky in the viewport"; checked <=> root.preview-enabled; toggled => { root.settings-changed(); } }
-            FieldRow {
+            if root.summary != "" && root.cameras.length > 1: Text { text: root.summary; wrap: word-wrap; color: Theme.text-muted; }
+            if root.cameras.length > 1: CheckBox { text: "Show the 3D sky in the viewport"; checked <=> root.preview-enabled; toggled => { root.settings-changed(); } }
+            if root.cameras.length > 1: FieldRow {
                 label: "Sky camera"; label-width: 84px; inset: false;
                 ComboBox { horizontal-stretch: 1; model: root.cameras; current-index <=> root.camera-index; accessible-label: "Sky camera"; selected => { root.settings-changed(); } }
             }
-            FieldRow {
+            if root.cameras.length > 1: FieldRow {
                 label: "Or by ID"; label-width: 84px; inset: false;
                 LineEdit { horizontal-stretch: 1; accessible-label: "Camera entity ID"; text <=> root.camera-entity; placeholder-text: "entity:123"; accepted => { root.use-camera(); } }
                 Button { text: "Use"; clicked => { root.use-camera(); } }
@@ -54,7 +54,7 @@ export component Sky3dWindow inherits Window {
                     spacing: Theme.space-lg;
                     if root.detail != "": Text { text: root.detail; wrap: word-wrap; }
                     if root.diagnostics != "": Text { text: root.diagnostics; wrap: word-wrap; color: Theme.warning; }
-                    MutedText { text: "Works in the textured 3D view. Prepare the sky again after you change the sky room. The game can look slightly different."; }
+                    if root.cameras.length > 1: MutedText { text: "Works in the textured 3D view. Prepare the sky again after you change the sky room. The game can look slightly different."; }
                 }
             }
             if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }

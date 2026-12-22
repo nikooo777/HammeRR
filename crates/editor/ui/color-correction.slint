@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Button, CheckBox, LineEdit } from "widgets.slint";
+import { Button, LineEdit, Slider, Switch } from "widgets.slint";
 import { FieldRow, MutedText } from "kit.slint";
 
 export component ColorCorrectionWindow inherits Window {
@@ -7,13 +7,14 @@ export component ColorCorrectionWindow inherits Window {
     background: Theme.panel;
     title: "Color correction - HammeRR";
     preferred-width: 620px;
-    preferred-height: 340px;
+    preferred-height: 300px;
     min-width: 520px;
     in-out property <string> source;
     in-out property <bool> preview-enabled;
-    in-out property <string> weight: "1";
-    in property <string> status;
+    in-out property <float> weight: 1;
+    in property <string> issue;
     in property <string> message;
+    in property <bool> loaded;
     callback load();
     callback browse();
     callback apply();
@@ -25,29 +26,31 @@ export component ColorCorrectionWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape { root.dismiss(); accept } else { reject } }
         VerticalLayout {
             padding: Theme.space-xl; spacing: Theme.space-lg;
-            Text { text: "Color correction"; font-size: Theme.font-display; font-weight: 600; }
-            if root.status != "": Text { text: root.status; wrap: word-wrap; color: Theme.text-muted; }
+            VerticalLayout {
+                spacing: Theme.space-xs;
+                Text { text: "Color correction"; font-size: Theme.font-display; font-weight: 600; }
+                MutedText { text: "Shows the whole view through a color table. HDR and several tables at once are not shown."; }
+            }
             FieldRow {
                 label: "Color table"; label-width: 96px; inset: false;
                 LineEdit { text <=> root.source; accessible-label: "Color table path"; placeholder-text: "Path to a .raw file"; horizontal-stretch: 1; accepted => { root.load(); } }
                 Button { text: "Browse…"; clicked => { root.browse(); } }
                 Button { text: "Load"; clicked => { root.load(); } }
             }
+            Switch { text: "Show color correction"; enabled: root.loaded; checked <=> root.preview-enabled; toggled => { root.apply(); } }
             FieldRow {
                 label: "Weight"; label-width: 96px; inset: false;
-                LineEdit { width: 80px; text <=> root.weight; accessible-label: "Color correction weight, 0 to 1"; }
-                Text { text: "0 to 1"; color: Theme.text-muted; vertical-alignment: center; horizontal-stretch: 1; }
+                Slider { horizontal-stretch: 1; enabled: root.loaded; minimum: 0; maximum: 1; value <=> root.weight; accessible-label: "Color correction weight"; changed => { root.apply(); } }
+                Text { width: 44px; text: round(root.weight * 100) + "%"; color: Theme.text-muted; vertical-alignment: center; horizontal-alignment: right; }
             }
-            CheckBox { text: "Enable color correction"; checked <=> root.preview-enabled; }
-            MutedText { text: "Load a .raw color table, set its weight and apply the preview. It changes the whole viewport. HDR and several tables at once are unavailable."; }
             if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
+            if root.message == "" && root.issue != "": Text { text: root.issue; color: Theme.warning; wrap: word-wrap; }
             Rectangle { vertical-stretch: 1; }
             HorizontalLayout {
                 spacing: Theme.space;
                 Button { text: "Close"; clicked => { root.dismiss(); } }
-                Button { text: "Clear"; clicked => { root.clear(); } }
                 Rectangle { horizontal-stretch: 1; }
-                Button { text: "Apply preview"; primary: true; clicked => { root.apply(); } }
+                Button { text: "Remove color table"; enabled: root.loaded; clicked => { root.clear(); } }
             }
         }
     }

@@ -11,10 +11,10 @@ For independent static `sky_camera` fog, use [miniature fog](sky.md#preview-mini
 1. Use **Place entity** to place `env_fog_controller`.
 2. Set `fogcolor`, `fogstart`, `fogend`, `fogmaxdensity` and `fogenable` in **Inspector**.
 3. Choose **Perspective** and **Textured**.
-4. Open **View → Previews → Fog preview…**. Expand **Environment** and choose **Explicit controller**.
-5. Choose an **Initial controller** and **LDR** under **Channel**.
-6. Enable **Enable fog preview**, then click **Apply preview**.
-7. Read **Current settings** and any reported issue. The window stays open.
+4. Open **View → Previews → Fog preview…**. The only controller in a map is chosen for you.
+   With several, choose one under **Initial controller**.
+5. Turn on **Show fog**. The view changes at once, and later choices apply as you make them.
+6. Read **Current settings** and any reported issue. The window can stay open.
 
 | Fog off | Fog on |
 | --- | --- |
@@ -24,23 +24,23 @@ Use `fogradial` for radial distance. For directional color blending, set
 `fogblend`, `fogcolor2` and `fogdir`; `use_angles` uses the controller's world
 orientation instead. Author `farz` for a far clip.
 
-Use the **Refresh the choices** button after source edits or changes from another interface.
-To disable fog, clear **Enable fog preview**, then click **Apply preview**.
-Source or content changes invalidate the preview. Reapply to capture a new
-baseline and clear the event sequence; prepare the environment again when used.
+To hide the fog, turn off **Show fog**.
+With **Explicit controller**, the preview follows your edits: change the fog in
+**Inspector** and the view updates. A change to a fog controller or fog trigger
+also clears the event sequence.
+Prepare the environment again after an edit when the preview uses it. Until
+then, the view shows no fog.
 
 ## Use HDR scene display
 
 1. Choose **Perspective** and **Textured** in the intended pane.
 2. Open **View → Previews → Fog preview…** and expand **Scene display**.
 3. Set **Display mode → HDR**.
-4. Set **Scene exposure EV** from −8 to +8.
-5. Click **Apply scene display**.
-6. Read **Requested**, **Active pane**, **Exposure owner** and **Availability**.
-7. To use HDR world fog, choose **Channel → HDR**, enable
-   **Enable fog preview**, then click **Apply preview**.
+4. Set **Scene exposure EV** from −8 to +8 and press **Enter**.
+5. Read **Requested**, **Active pane**, **Exposure owner** and **Availability**.
+6. To use HDR world fog, choose **Channel → HDR** and turn on **Show fog**.
 
-**Scene display** works with **Enable fog preview** off. It does not enable
+**Scene display** works with **Show fog** off. It does not enable
 fog, lighting, sky or compiled layers, change their channels or clear fog events.
 Select and prepare each required source through its own preview controls.
 
@@ -58,10 +58,9 @@ In an HDR pane, those controls refer to **Scene exposure EV**; their stored
 values remain available in panes that use Legacy display. Changing scene
 exposure does not rewrite them.
 
-Choose **Display mode → Legacy** and click **Apply scene display** to restore
-component exposure. Enabled HDR fog requires HDR scene display. First choose
-**Channel → LDR** or clear **Enable fog preview**, then click **Apply preview**
-before returning to Legacy. Disabled fog can retain its HDR channel.
+Choose **Display mode → Legacy** to restore component exposure. Visible HDR
+fog requires HDR scene display. First choose **Channel → LDR** or turn off
+**Show fog** before returning to Legacy. Hidden fog can retain its HDR channel.
 Clearing or disabling fog does not reset scene display.
 
 | Scene exposure −1 EV | Scene exposure +1 EV |
@@ -73,15 +72,14 @@ Clearing or disabling fog does not reset scene display.
 1. Expand **Environment** and choose an **Initial rule**:
    **Authored values** keeps each controller's and sky camera's `fogradial`, while
    **CS:S official-map rule** initially makes them radial.
-2. Click **Apply preview**.
-3. Use controller inputs normally. A later `SetRadial` overrides the initial rule.
+2. Use controller inputs normally. A later `SetRadial` overrides the initial rule.
 
 Changing the rule pauses playback and clears preview events and time, while
 retaining the prepared environment. **Reset** restores the selected rule's
 baseline. The choice is explicit; source filenames and private build names
 do not select a rule or identify the running game map.
 The rule also applies to the independent miniature profile. You can apply it
-with **Enable fog preview** cleared; world controller inputs do not change sky fog.
+with **Show fog** off; world controller inputs do not change sky fog.
 
 ## Use a fixed parent
 
@@ -107,8 +105,7 @@ controller's **Target**. Send inputs to another controller without changing
 the initial selection or the current player controller. An input target does
 not need a `targetname`.
 
-For a transition, first set a positive `foglerptime` in **Inspector**, refresh
-and apply the preview. Use `SetColorLerpTo`, `SetColorSecondaryLerpTo`,
+For a transition, first set a positive `foglerptime` in **Inspector**. Use `SetColorLerpTo`, `SetColorSecondaryLerpTo`,
 `SetStartDistLerpTo` and `SetEndDistLerpTo` to stage the intended targets.
 Then send `StartFogTransition`, which takes no value.
 
@@ -116,7 +113,7 @@ Then send `StartFogTransition`, which takes no value.
 
 1. Give each destination controller a unique literal `targetname` in **Inspector**.
    Set its `foglerptime` for the switch duration; `0` switches immediately.
-2. Apply an initial controller with **Apply preview**. Prepare the environment
+2. Choose an **Initial controller** and turn on **Show fog**. Prepare the environment
    if selected. Use **Reset** if you want to clear earlier preview events.
 3. Expand **Player controller**, choose **Target**, then click **Switch player fog**.
 4. Use **Play**, **Pause** and **Seek** to inspect the result. Choose another
@@ -159,7 +156,7 @@ refuse.
 
 **Initial controller** selection remains an immediate manual snap. Changing that
 selection, the environment selection mode or the initial rule clears all events,
-resets time and pauses. Source edits also clear the sequence.
+resets time and pauses. Edits to fog controllers or triggers also clear the sequence.
 
 ## Preview authored fog triggers
 
@@ -171,7 +168,7 @@ resets time and pauses. Source edits also clear the sequence.
    `SetFogController` as its input and the destination controller's unique
    literal `targetname` as its parameter. Set the delay and firing count, then
    click **Apply connection**.
-3. In **Fog preview…**, enable **Enable fog preview** and apply a ready initial
+3. In **Fog preview…**, turn on **Show fog** with a ready initial
    controller.
 4. Expand **Trigger touches**, choose **Source**, then click **Enter**.
 5. Read **Inside** or **Outside**, **Generated actions** and the pending/fired
@@ -224,9 +221,8 @@ document tab is inactive.
 ## Use the map environment
 
 1. Expand **Environment** and choose **Environment**.
-2. Click **Apply preview**.
-3. Click **Prepare environment** and wait for the reported result.
-4. Move the camera between dry space and prepared liquid volumes. Read
+2. Click **Prepare environment** and wait for the reported result.
+3. Move the camera between dry space and prepared liquid volumes. Read
    **Current settings** to see the selected controller and underwater material.
 
 Initial selection uses the first authored root controller, or the last one
@@ -241,8 +237,7 @@ controller is disabled. The current controller also supplies its far clip.
 ## Record water radial history
 
 1. Expand **Environment**. Choose **Environment** and
-   **Water radial → Recorded pass history**. Enable **Enable fog preview**,
-   then click **Apply preview**.
+   **Water radial → Recorded pass history**. Turn on **Show fog**.
 2. Use **Prepare environment** if the water context is not ready.
 3. Choose **Setup → Reset shader state**, then click **Record setup**.
    Check that **Recorded radial** is **Axial**.
@@ -270,7 +265,7 @@ established value without a world controller; no world far clip is added then.
 For **Sky fog**, choose **Sky camera** in **3D sky preview…**. The capture uses
 that current, qualified camera; preparing its miniature display is optional.
 An unavailable or stale source refuses recording. **World fog** requires
-**Enable fog preview**. `fogenable` controls whether the sampled fog writes its
+**Show fog**. `fogenable` controls whether the sampled fog writes its
 radial value; an enabled setup still writes when maximum density is zero.
 Sky fog does not supply the world's far clip.
 
@@ -280,7 +275,7 @@ keep their order. **Seek**, inspection, rendering and camera movement do not add
 records. The history models declared fog-setup writes for the preview. Native
 render-pass execution and automatic pass-order discovery remain outside it.
 
-Changing **Water radial** and clicking **Apply preview** pauses playback and
+Changing **Water radial** pauses playback and
 clears all preview events and time. The prepared environment remains.
 **Reset** clears the history back to **Unknown**; **Reset shader state** with
 **Record setup** instead adds an axial writer. **Cancel work** preserves records.

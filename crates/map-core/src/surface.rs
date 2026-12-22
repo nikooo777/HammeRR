@@ -33,6 +33,25 @@ pub struct SurfaceEdit {
     pub smoothing_remove: u32,
 }
 
+impl SurfaceEdit {
+    pub fn changes_only_lighting(&self) -> bool {
+        self.terrain.is_none()
+            && self.material.is_none()
+            && self.shift_u.is_none()
+            && self.shift_v.is_none()
+            && self.scale_u.is_none()
+            && self.scale_v.is_none()
+            && self.rotation.is_none()
+            && self.u_axis.is_none()
+            && self.v_axis.is_none()
+            && self.fit.is_none()
+            && self.projection.is_none()
+            && self.alignment.is_none()
+            && self.justify_u.is_none()
+            && self.justify_v.is_none()
+    }
+}
+
 pub const MAX_LIGHTMAP_SCALE: u32 = 1024;
 pub const HARD_EDGE_GROUPS: u32 = 0xff00_0000;
 

@@ -35,7 +35,7 @@ example, `0.5 -0.5 20 40` places the lower edge 20 units above the origin.
 
 ## Terrain blends
 
-Paint terrain alpha with **Edit terrain… → Paint blend** or **Fill blend**.
+Paint the terrain blend with the **Paint** brush of [Sculpt and paint terrain](terrain.md#sculpt-and-paint).
 The material's detail dictionary groups determine how that alpha affects generated choices.
 Geometry, source materials and authored blend rows remain unchanged by compilation.
 For a [compile-region cut](compile-regions.md#include-terrain-and-liquids),

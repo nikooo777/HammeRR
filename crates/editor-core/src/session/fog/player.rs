@@ -133,7 +133,7 @@ impl Session {
             );
         }
         if !self.fog_preview.settings.enabled {
-            return Err("Enable Fog preview before switching the player controller".into());
+            return Err("Turn the fog preview on before switching the player controller".into());
         }
         if let Some(player) = &self.fog_preview.player {
             let frame = if self.fog_preview.trigger_expansion.is_some() {

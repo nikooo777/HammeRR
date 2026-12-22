@@ -59,7 +59,7 @@ impl Session {
             );
         }
         if !authored_models {
-            return Some("Enable Authored models to display compiled prop samples");
+            return Some("Turn on Models to display compiled prop samples");
         }
         let Some(ready) = &self.baked_surfaces.ready else {
             return Some("The prepared baked surfaces were retired");

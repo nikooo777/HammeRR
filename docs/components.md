@@ -4,77 +4,74 @@
 
 Reshape a brush through its corners, edges or faces.
 
-## Pick components
+## Pick corners, edges and faces
 
-1. Select brushes.
-2. Open **Reshape brushes…**.
-3. Set **Brush** to one brush or **All selected**.
-4. Choose **Corners**, **Edges** or **Faces**.
-5. Click **Pick in the viewport**.
-6. Click components to select them.
+1. Select one or more brushes.
+2. Click **Reshape brushes** in the tool rail. The **Reshape** panel opens beside the viewport.
+3. Choose **Edges**, **Corners** or **Faces** next to **Pick**.
+4. Click the parts in the viewport.
 
-<kbd>Ctrl</kbd>+click toggles a component. Empty space clears the selection.
-Choosing a brush can **Work on it**, **Add it** or **Leave it out**, so you can build your own set of brushes.
-**Stop picking** returns to object picking.
+<kbd>Ctrl</kbd>+click adds or removes a part. Empty space clears the selection.
+Blue corners and edges can be picked through surfaces. A face click takes the
+visible surface. Open the list at the bottom of the panel to choose parts by name.
+
+With several brushes selected, **Brush** limits the tool to one of them. **All**
+returns to every selected brush.
 
 ## Move
 
-1. Choose **Move**.
-2. Enter **Move by**.
-3. Click **Preview move**.
-4. Click **Apply move**.
+1. Set **Action** to **Move**.
+2. Drag an arrow or a square in the viewport. Release it to apply the move.
 
-**Show move handles in the viewport** lets you drag instead. Release a drag to apply it.
-**Snap to the grid** controls component snapping.
-Enable **Keep textures at corners** to attach textures during the change.
+To move by an exact distance, enter **Move by**, check the preview, then press
+<kbd>Enter</kbd> or click **Apply move**.
+
+**Snap to the grid** controls snapping. Enable **Keep textures at corners** to
+attach textures during the change.
 
 A face must remain flat, and the brush must remain convex.
 Moving one box corner often fails; move an edge or the entire face instead.
 
 ## Scale and rotate
 
-1. Choose **Scale** or **Rotate**.
-2. Enter positive scale factors or world-axis rotation angles.
-3. Under **Pivot**, choose **Center of the selection** or **World position**.
-4. Preview the result.
-5. Apply the result.
+1. Set **Action** to **Scale** or **Rotate**.
+2. Enter scale factors above 0, or angles around the world axes. The viewport shows the result.
+3. Set **Around** to **Center of the selection** or **World position**.
+4. Click **Apply scale** or **Apply rotation**.
 
-Unselected corners remain fixed.
-**Discard preview** restores the prior component selection.
+Corners that are not selected stay in place.
 
 ## Merge corners
 
-1. Choose **Merge corners**.
+1. Set **Action** to **Merge corners**.
 2. Select at least two corners per brush.
-3. Choose **Between the selected corners**, **Another corner of the brush** or **World position**.
-4. Click **Preview merge**.
-5. Click **Merge corners**.
+3. Choose **Between the corners**, **Another corner** or **World position**.
+4. Click **Merge corners**. To check the shape first, click **Preview**.
 
 Collapsed faces are removed. Surviving faces retain their IDs and materials.
 **Keep textures at corners** preserves supported texture attachment.
 
 ## Split and raise
 
-1. Choose **Split and raise**.
-2. Select one face or edge per brush.
+1. Set **Action** to **Split and raise**.
+2. Select one face or edge per brush. The preview appears.
 3. Set **Raise**.
-4. Click **Preview split**.
-5. Click **Apply split**.
+4. Click **Split and raise**.
 
 A raised center or midpoint creates new triangular faces.
-The original corners remain fixed.
+The original corners remain fixed. While a preview is shown, click
+**Discard preview** to choose other parts.
 
 ## Roof ridge
 
-1. Choose **Roof ridge**.
-2. Select a four-corner face.
+1. Set **Action** to **Roof ridge**.
+2. Select a four-corner face. The preview appears, with the ridge along the longer side.
 3. Choose the ridge direction.
 4. Set its height.
 5. Optionally enable **Keep roof texture at corners** or **Keep neighboring textures at corners**.
-6. Click **Preview ridge** and inspect the shape and brush counts.
-7. Click **Apply ridge**.
+6. Check the shape and the brush count, then click **Apply ridge**.
 
-![A flat brick top raised into two tiled roof slopes](images/roof-ridge.png)
+![A chapel roof raised from a flat block, with its height set in the Reshape panel](images/tool-reshape.png)
 
 **Keep roof texture at corners** attaches the original texture to both slopes.
 **Keep neighboring textures at corners** independently attaches the extended

@@ -42,28 +42,28 @@ impl Default for State {
 
 fn load(path: &Path) -> Result<(String, Loaded), String> {
     let absolute = std::path::absolute(path).map_err(|error| error.to_string())?;
-    let label = absolute.to_str().ok_or("LUT path must be valid UTF-8")?;
+    let label = absolute.to_str().ok_or("The path must be valid UTF-8")?;
     if label.len() > MAX_PATH_BYTES {
-        return Err(format!("LUT path exceeds {MAX_PATH_BYTES} bytes"));
+        return Err(format!("The path exceeds {MAX_PATH_BYTES} bytes"));
     }
     if !absolute
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("raw"))
     {
-        return Err("Choose a Source .raw color-correction LUT".into());
+        return Err("Choose a .raw color table".into());
     }
     let source = Source::capture(&absolute, color_correction::RAW_BYTES as u64)
-        .map_err(|error| format!("Could not open LUT: {error}"))?;
+        .map_err(|error| format!("Could not open the color table: {error}"))?;
     let bytes = source
         .clone()
         .read()
-        .map_err(|error| format!("Could not read LUT: {error}"))?;
+        .map_err(|error| format!("Could not read the color table: {error}"))?;
     let sha256 = format!("{:x}", Sha256::digest(&bytes));
     let lut = Arc::new(Lut::from_raw(bytes)?);
     source
         .verify()
-        .map_err(|error| format!("LUT source changed: {error}"))?;
+        .map_err(|error| format!("The color table changed: {error}"))?;
     Ok((
         label.to_owned(),
         Loaded {
@@ -118,16 +118,15 @@ impl Session {
                     .as_ref()
                     .is_none_or(|loaded| loaded.lut.identity() != expected)
             }) {
-                return Err(
-                    "Loaded LUT changed; inspect color correction again before applying preview"
-                        .into(),
-                );
+                return Err("The color table changed. Load it again.".into());
             }
             self.check_color_correction_source(true)?;
             if self.color_correction.loaded.is_none() {
-                return Err(self.color_correction.error.clone().unwrap_or_else(|| {
-                    "Load a Source .raw LUT before enabling color correction".into()
-                }));
+                return Err(self
+                    .color_correction
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "Load a .raw color table first.".into()));
             }
         }
         if self.color_correction.enabled != enabled || self.color_correction.weight != weight {
@@ -158,14 +157,14 @@ impl Session {
                     if bytes == loaded.lut.raw() {
                         Ok(())
                     } else {
-                        Err("LUT bytes changed since loading".into())
+                        Err("the file changed after it was loaded".into())
                     }
                 })
         } else {
             loaded.source.verify().map_err(|error| error.to_string())
         };
         if let Err(error) = result {
-            let error = format!("Color-correction LUT is unavailable: {error}. Load the LUT again");
+            let error = format!("Color correction stopped: {error}. Load the color table again.");
             self.fail_color_correction(error.clone());
             return Err(error);
         }
@@ -193,7 +192,7 @@ impl Session {
             self.color_correction
                 .error
                 .clone()
-                .unwrap_or_else(|| "Color-correction LUT is unavailable; load it again".into())
+                .unwrap_or_else(|| "The color table is unavailable. Load it again.".into())
         })?;
         Ok(Some(Preview {
             lut: loaded.lut.clone(),
@@ -221,9 +220,7 @@ impl Session {
                 .as_ref()
                 .is_none_or(|loaded| loaded.lut.identity() != preview.lut.identity())
         {
-            return Err(
-                "Color-correction settings or LUT changed during rendering; render again".into(),
-            );
+            return Err("The color table changed during rendering; render again".into());
         }
         self.check_color_correction_source(true)
     }
@@ -234,8 +231,6 @@ impl Session {
             error.clone()
         } else if state.enabled {
             format!("Color correction enabled · weight {}", state.weight)
-        } else if state.loaded.is_some() {
-            "Color correction is off · LUT loaded".into()
         } else {
             "Color correction is off".into()
         };

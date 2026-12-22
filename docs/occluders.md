@@ -9,7 +9,7 @@ Compile invisible blockers that can hide covered renderable objects in the game.
 3. Use `tools/toolsnodraw` on unused faces.
 4. Select the brushes and use **Tie to entity… → func_occluder**.
 5. Set **Advanced properties → Start Active** to **Yes** or **No**.
-6. Click **Compile**, then open **Build details…**.
+6. Click **Compile**, then open **Build results…**.
 7. Read **Occluders**, **Polygons**, **Vertex references** and **Diagnostics**.
 
 The compiler builds one exterior boundary across all admitted helpers.

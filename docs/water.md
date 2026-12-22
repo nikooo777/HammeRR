@@ -12,7 +12,7 @@ Create horizontal world-liquid volumes with native depth, inward surfaces and op
 4. Apply a water material to the horizontal top face.
 5. Open **Build settings…**.
 6. Choose **Physics bodies → CS:S engine physics** for floating physics objects.
-7. Compile, then inspect **Build details… → Diagnostics**.
+7. Compile, then inspect **Build results… → Diagnostics**.
 8. Play the built map to inspect reflection, refraction and the underwater view.
 
 ![A compiled pool with native reflection and refraction](images/showcase-native-water.png)
@@ -57,7 +57,7 @@ this preview. Compile and play for the wider native effects.
 3. Click **Faces** in the toolbar.
 4. Apply a supported opaque slime material to the horizontal top face.
 5. Choose **Physics bodies → CS:S engine physics** in **Build settings…** for floating physics objects.
-6. Compile and inspect **Build details… → Diagnostics**.
+6. Compile and inspect **Build results… → Diagnostics**.
 
 ![A compiled opaque slime volume in CS:S](images/slime-native.png)
 
@@ -85,7 +85,7 @@ Inspection does not pack assets.
 
 1. Use a supported static Water declaration or opaque slime material and dependencies.
 2. Enable **Pack liquid assets** in **Build settings…**.
-3. Compile and inspect **Liquid assets** in **Build details…**.
+3. Compile and inspect **Liquid assets** in **Build results…**.
 
 Packing supports a checked static subset, not every animated stock Water shader.
 Static envmaps require matching supported LDR and HDR cubemap files. Unsupported dependencies fail explicitly.
@@ -102,7 +102,7 @@ Assets outside the packed closure must remain mounted in the game.
 3. Open **Build settings…**.
 4. Choose **Build lighting → Direct LDR + HDR**.
 5. Enable **Generate reflections** and **Pack liquid assets**.
-6. Click **Compile**, then inspect the reflection and liquid results in **Build details…**.
+6. Click **Compile**, then inspect the reflection and liquid results in **Build results…**.
 
 The build packs both captured cube channels and the original material dependencies.
 Steam must be running. Original inputs must remain unchanged until the build finishes.

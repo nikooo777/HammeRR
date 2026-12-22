@@ -8,13 +8,13 @@ Show a sprite image at its authored size while editing.
 2. Click **Browse…** beside **Sprite Name**.
 3. Choose a supported Sprite material, then click **Use material**.
 4. Under **Advanced properties**, enter a positive **Scale**.
-5. Enable **Sprite resources** in **Overlays**.
+5. Enable **Sprites** in **Overlays**.
 6. Check the helper status for resource or sizing errors.
 
 ## Preview the authored appearance
 
 1. Select a sprite. Set **Render Mode** explicitly.
-2. Turn on **Overlays → Sprite appearance**.
+2. Turn on **Overlays → Sprite colors and glow**.
 3. For **Color**, **Texture** or **Solid**, set **FX Color (R G B)**
    and **FX Amount (0 - 255)**. **Additive** uses the material color
    and texture alpha.
@@ -30,7 +30,7 @@ Show a sprite image at its authored size while editing.
 ## Play an animated sprite
 
 1. Select an `env_sprite`. Try `sprites/gunsmoke.spr` in **Additive** mode.
-2. Enable **Sprite resources** and **Sprite appearance**.
+2. Enable **Sprites** and **Sprite colors and glow**.
 3. Set **Framerate** from 0 to 60. Use **Start on** if the sprite has a name.
 4. Under **Surfaces**, set **Material time** to 0. Click **Play**.
    Click **Pause** to check the frame.
@@ -43,7 +43,7 @@ sprite reaches frame 12 at 3 seconds and frame 1 at 3.375 seconds.
 ## Preview a glow
 
 1. Set **Sprite Name** to `sprites/glow01.spr` on an `env_sprite`.
-2. Choose **Perspective**. Enable **Sprite resources** and **Sprite appearance**.
+2. Choose **Perspective**. Enable **Sprites** and **Sprite colors and glow**.
 3. Set **Render Mode** to **Glow** or **World Space Glow**.
 4. Set **Size of Glow Proxy Geometry.** to control how much of the
    scene the visibility check covers. Move behind a wall edge.

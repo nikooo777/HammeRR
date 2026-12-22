@@ -161,7 +161,7 @@ pub struct TransformArgs {
     pub reflection: Option<[bool; 3]>,
     /// Shift one coordinate by factor times another about the pivot, after scale/reflection and before rotation. Supports admitted brushes, terrain, origin-only points and untargeted directional lights; complete point/model/instance frames reject nonzero shear. Factor range -64..64.
     pub shear: Option<ShearArgs>,
-    /// selection_center, current_transform_pivot or custom_world_point. Omitted with no pivot retains the selection-center default; omitted with pivot means a custom world point.
+    /// selection_center, selection_bottom, current_transform_pivot or custom_world_point. Omitted with no pivot retains the selection-center default; omitted with pivot means a custom world point.
     pub pivot_source: Option<crate::session::transform_pivot::PivotSource>,
     /// World point for custom_world_point; required for that source and incompatible with other explicit sources.
     pub pivot: Option<[f64; 3]>,

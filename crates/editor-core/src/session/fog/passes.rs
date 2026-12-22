@@ -98,7 +98,7 @@ impl Session {
             )),
             RenderPassKind::World => {
                 if !self.fog_preview.settings.enabled {
-                    return Err("Enable Fog preview before recording World fog".into());
+                    return Err("Turn the fog preview on before recording World fog".into());
                 }
                 let selected =
                     self.selected_fog_state(&self.camera(), self.fog_preview.settings)?;

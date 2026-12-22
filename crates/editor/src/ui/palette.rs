@@ -90,7 +90,7 @@ fn search_terms(id: &str) -> &'static str {
         "sky3d" => "skybox",
         "prefabs" => "library",
         "connections" => "inputs outputs i/o",
-        "bulk-connections" => "inputs outputs i/o",
+        "bulk-connections" => "bulk several inputs outputs i/o",
         "references" => "targetname",
         "arrange-physics" => "drop simulate settle ragdoll",
         "measurements" => "measurements saved ruler grid workplane",
@@ -134,8 +134,10 @@ fn command_rows(app: &AppWindow, session: &Session, query: &str) -> Vec<PaletteR
                         0
                     } else if words.iter().all(|word| title.contains(word_stem(word))) {
                         1
-                    } else {
+                    } else if words.iter().any(|word| title.contains(word_stem(word))) {
                         2
+                    } else {
+                        3
                     };
                     let row = PaletteRow {
                         object: false,

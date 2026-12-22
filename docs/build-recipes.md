@@ -44,7 +44,7 @@ Use **Rename recipe** or **Delete recipe** to manage it.
 - Up to 32 custom recipes; names are 1–80 UTF-8 bytes.
 - Recipes store build values, not map content, machine runtime paths or compile regions.
 - Applying a recipe does not start a build or change a running job.
-- Active builds freeze settings and recipe edits. Build details retain the
+- Active builds freeze settings and recipe edits. Build results keep the
   settings and postprocess plan captured when that job started.
 - External commands and arbitrary compiler-stage ordering are unavailable.
 - Stale or unreadable storage rejects writes until reloaded or repaired.

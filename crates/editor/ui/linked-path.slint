@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Icon, IconButton, SectionHeader, VectorRow } from "kit.slint";
+import { FieldRow, Icon, IconButton, MutedText, SectionHeader, Segmented, VectorRow } from "kit.slint";
 import {Button, CheckBox, ComboBox, LineEdit, ScrollView} from "widgets.slint";
 
 export struct LinkedPathPoint { label: string, x: string, y: string, z: string, link: string, id: string, name: string }
@@ -68,14 +68,11 @@ export component LinkedPathWindow inherits Window {
                 Rectangle { horizontal-stretch: 1; }
             }
             if root.existing: HorizontalLayout {
-                spacing: Theme.space;
-                Text { text: "Operation"; vertical-alignment: center; }
-                ComboBox {
+                Segmented {
                     enabled: root.editable;
-                    model: ["Edit path", "Set up train", "Duplicate path"];
-                    current-index <=> root.operation-index;
-                    accessible-label: "Operation";
-                    selected => { root.edited(); }
+                    options: ["Edit path", "Set up train", "Duplicate path"];
+                    current: root.operation-index;
+                    activated(index) => { root.operation-index = index; root.edited(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
@@ -87,26 +84,28 @@ export component LinkedPathWindow inherits Window {
                 LineEdit { enabled: root.editable; horizontal-stretch: 1; placeholder-text: "path"; text <=> root.prefix; accessible-label: "Name prefix"; edited => { root.edited(); } }
                 CheckBox { enabled: root.editable; text: "Closed loop"; checked <=> root.closed; toggled => { root.edited(); } }
             }
-            if root.existing: HorizontalLayout {
-                spacing: Theme.space;
-                Text { text: "Train entity ID"; vertical-alignment: center; }
-                LineEdit { enabled: root.editable; text <=> root.train-id; placeholder-text: "entity:123"; accessible-label: "Train entity ID"; edited => { if root.operation-index != 0 { root.edited(); } } }
+            if root.existing && root.operation-index == 2: CheckBox { enabled: root.editable; text: "Copy the train too"; checked <=> root.duplicate-train; toggled => { root.edited(); } }
+            if root.existing && (root.operation-index == 1 || (root.operation-index == 2 && root.duplicate-train)): FieldRow {
+                label: "Train"; inset: false;
+                LineEdit { enabled: root.editable; horizontal-stretch: 1; text <=> root.train-id; placeholder-text: "entity:123"; accessible-label: "Train entity ID"; edited => { root.edited(); } }
                 Button { text: "Use selected train"; enabled: root.editable; clicked => { root.use-selected-train(); } }
-                if root.operation-index == 1: Text { text: "Speed"; vertical-alignment: center; }
-                if root.operation-index == 1: LineEdit { enabled: root.editable; text <=> root.train-speed; input-type: decimal; accessible-label: "Train speed"; edited => { root.edited(); } }
-                if root.operation-index == 1: CheckBox { enabled: root.editable; text: "Start moving"; checked <=> root.train-start-on; toggled => { root.edited(); } }
-                if root.operation-index == 2: CheckBox { enabled: root.editable; text: "Include train"; checked <=> root.duplicate-train; toggled => { root.edited(); } }
             }
-            if root.existing && root.train-summary != "": Text { text: root.train-summary; color: Theme.text-muted; wrap: word-wrap; }
-            if root.existing && root.operation-index == 2: VerticalLayout {
-                spacing: Theme.space-sm;
-                HorizontalLayout {
-                    spacing: Theme.space;
-                    Text { text: "Name suffix"; vertical-alignment: center; }
-                    LineEdit { enabled: root.editable; text <=> root.duplicate-suffix; accessible-label: "Name suffix"; edited => { root.edited(); } }
-                    ComboBox { enabled: root.editable; model: ["Reject external references", "Keep external references"]; current-index <=> root.external-index; accessible-label: "External references"; selected => { root.edited(); } }
-                }
-                VectorRow { label: "Offset"; enabled: root.editable; x-text <=> root.offset-x; y-text <=> root.offset-y; z-text <=> root.offset-z; edited => { root.edited(); } }
+            if root.existing && root.operation-index == 1: FieldRow {
+                label: "Speed"; inset: false;
+                LineEdit { enabled: root.editable; width: 130px; text <=> root.train-speed; input-type: decimal; accessible-label: "Train speed"; edited => { root.edited(); } }
+                CheckBox { enabled: root.editable; text: "Start moving"; checked <=> root.train-start-on; toggled => { root.edited(); } }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if root.existing && root.train-summary != "": MutedText { text: root.train-summary; }
+            if root.existing && root.operation-index == 2: FieldRow {
+                label: "Name suffix"; inset: false;
+                LineEdit { enabled: root.editable; width: 130px; text <=> root.duplicate-suffix; accessible-label: "Name suffix"; edited => { root.edited(); } }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if root.existing && root.operation-index == 2: VectorRow { label: "Offset"; enabled: root.editable; x-text <=> root.offset-x; y-text <=> root.offset-y; z-text <=> root.offset-z; edited => { root.edited(); } }
+            if root.existing && root.operation-index == 2: FieldRow {
+                label: "Other links"; inset: false;
+                ComboBox { enabled: root.editable; horizontal-stretch: 1; model: ["Stop if the path links to other entities", "Keep links to other entities"]; current-index <=> root.external-index; accessible-label: "Links to other entities"; selected => { root.edited(); } }
             }
             if root.operation-index != 0: Text {
                 text: "Path: " + (root.class-index == 0 ? "path_corner" : "path_track") + " · " + root.points.length + " nodes · " + (root.closed ? "closed loop" : "open path");
@@ -170,8 +169,12 @@ export component LinkedPathWindow inherits Window {
                                     Button { text: "Pick…"; width: 100px; enabled: root.ready && root.operation-index == 0; clicked => { root.pick-position(index); } }
                                     Button { text: "Move…"; width: 100px; enabled: root.ready && root.operation-index == 0; clicked => { root.move-handles(index); } }
                                 }
-                                if root.existing: Text { text: point.id == "" ? (point.name == "" ? "New node · assigned at Preview" : point.name + " · new node") : point.name + " · " + point.id; color: Theme.text; font-size: Theme.font; wrap: word-wrap; }
-                                if point.link != "": Text { text: point.link; color: Theme.text-muted; font-size: Theme.font; wrap: word-wrap; }
+                                if root.existing || point.link != "": HorizontalLayout {
+                                    padding-left: 28px + Theme.space-sm;
+                                    spacing: Theme.space-lg;
+                                    if root.existing: Text { text: point.id == "" ? (point.name == "" ? "New node · named at Preview" : point.name + " · new node") : point.name + " · " + point.id; color: Theme.text; }
+                                    Text { text: point.link; color: Theme.text-muted; horizontal-stretch: 1; overflow: elide; }
+                                }
                             }
                             if root.removed-nodes.length > 0: Text { text: "Will remove · " + root.removed-nodes.length + " nodes"; color: Theme.danger; font-weight: 600; }
                             for name in root.removed-nodes: Text { text: name; color: Theme.danger; wrap: word-wrap; }
@@ -184,6 +187,7 @@ export component LinkedPathWindow inherits Window {
                     }
                 }
             }
+            if root.operation-index != 0: Rectangle { vertical-stretch: 1; }
             if root.preview-status != "": Text { text: root.preview-status; wrap: word-wrap; }
             if root.message != "": Text { text: root.message; color: Theme.text-muted; wrap: word-wrap; }
             if root.picking || root.handling: HorizontalLayout {

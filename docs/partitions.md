@@ -6,12 +6,11 @@ Divide a brush face before raising, extruding or texturing its pieces.
 
 ## Divide a face
 
-1. Open **Reshape brushes…**.
-2. Choose **Faces**.
-3. Select one convex face per brush.
-4. Set **Tool** to **Cut a face**.
-5. Choose **Between two edges**, then the two edges to connect or **Trim corner**.
-6. Click **Preview flat pieces**.
+1. Select brushes and click **Reshape brushes** in the tool rail.
+2. Set **Action** to **Cut a face**.
+3. Click one convex face per brush.
+4. Choose **Between two edges**, then the two edges to connect or **Trim corner**.
+5. Click **Preview cut**.
 
 The dividing line appears without changing the brush.
 Use **Highlight pieces** or click pieces in the viewport to choose them.
@@ -29,20 +28,20 @@ The line must stay inside the face and produce valid pieces.
 
 ![A closed face cut with independent skewed tile mapping](images/free-face-cuts.png)
 
-1. Open **Reshape brushes…**, choose **Faces**, and select one face.
-2. Set **Tool** to **Cut a face**, then choose **Between two points**.
+1. Open **Reshape brushes…** and set **Action** to **Cut a face**.
+2. Click one face, then choose **Between two points**.
 3. Enter **Start** and **End** in world XYZ coordinates.
 4. Click **Preview cut**.
 5. Enter another segment and click **Add another cut**, if required.
 6. Highlight triangle pieces and set their materials or texture placement.
 7. Inspect **Output brushes** and **Added brushes**.
-8. Click **Apply face cuts**, or **Keep flat pieces** to save the plan.
+8. Click **Apply cuts**, or **Keep flat pieces** to save the plan.
 
 Endpoints can be inside the face or on its boundary. Crossings create shared
 vertices. Solid lines show cuts and boundaries; dashed lines show generated
 diagonals. Each triangle is a separate piece. Open segments stay open.
 
-**Apply face cuts** replaces each source with convex brush pieces. Materials,
+**Apply cuts** replaces each source with convex brush pieces. Materials,
 projections, supported cubemap bindings and retained instance order follow the
 result. One Undo restores the source. **Keep flat pieces** leaves native geometry
 unchanged; resume the saved plan before Apply.
@@ -73,7 +72,7 @@ See [Roof ridge](components.md#roof-ridge).
 
 1. Highlight the required pieces.
 2. Choose **Outward · add brushes** or **Inward · cut source**.
-3. Enter **Extrusion depth**.
+3. Enter **Depth**.
 4. Enable **Choose wall material** if required.
 5. Click **Preview extrusion**.
 6. Click **Apply extrusion**.

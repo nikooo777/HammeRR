@@ -1,4 +1,4 @@
-import { FieldRow, Icon, IconButton, SectionHeader, Theme } from "kit.slint";
+import { FieldRow, Icon, IconButton, MutedText, SectionHeader, Theme } from "kit.slint";
 import { Button, ComboBox, LineEdit, ScrollView, Slider, Switch } from "widgets.slint";
 
 export component FogWindow inherits Window {
@@ -144,7 +144,7 @@ export component FogWindow inherits Window {
             HorizontalLayout {
                 spacing: Theme.space;
                 Switch {
-                    text: "Enable fog preview";
+                    text: "Show fog";
                     checked <=> root.preview-enabled;
                     enabled: root.available;
                     toggled => { root.selection-dirty = true; root.choice-changed(); }
@@ -163,6 +163,7 @@ export component FogWindow inherits Window {
                 }
                 if root.environment-automatic: Text { text: root.effective-controller; color: Theme.text-muted; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
             }
+            if root.controllers.length == 1 && !root.environment-automatic: MutedText { text: "This map has no fog. Place an env_fog_controller to preview it here."; }
             FieldRow {
                 inset: false; label: "Channel"; label-width: 128px;
                 ComboBox {
@@ -185,7 +186,7 @@ export component FogWindow inherits Window {
                     spacing: Theme.space-sm;
                     VerticalLayout {
                         spacing: Theme.space;
-                        SectionHeader { text: "Scene display"; inset: false; expanded <=> root.scene-display-expanded; detail: root.scene-display-dirty ? "Unapplied display" : root.scene-display-requested; }
+                        SectionHeader { text: "Scene display"; inset: false; expanded <=> root.scene-display-expanded; detail: root.scene-display-dirty ? "Not applied yet" : root.scene-display-requested; }
                         if root.scene-display-expanded: VerticalLayout {
                             spacing: Theme.space;
                         FieldRow {
@@ -195,7 +196,7 @@ export component FogWindow inherits Window {
                                 current-index <=> root.scene-display-mode-index;
                                 enabled: root.scene-display-available;
                                 accessible-label: "Scene display mode";
-                                selected => { root.scene-display-dirty = true; root.scene-display-changed(); }
+                                selected => { root.scene-display-dirty = true; root.scene-display-changed(); root.apply-scene-display(); }
                             }
                         }
                         FieldRow {
@@ -210,9 +211,9 @@ export component FogWindow inherits Window {
                                 accepted => { root.apply-scene-display(); }
                             }
                         }
-                        HorizontalLayout {
+                        if root.scene-display-dirty: HorizontalLayout {
                             spacing: Theme.space;
-                            Button { text: "Apply scene display"; enabled: root.scene-display-available && root.scene-display-dirty; clicked => { root.apply-scene-display(); } }
+                            Button { text: "Apply scene display"; enabled: root.scene-display-available; clicked => { root.apply-scene-display(); } }
                             Rectangle { horizontal-stretch: 1; }
                         }
                         FieldRow { inset: false; label: "Requested"; label-width: 128px; Text { text: root.scene-display-requested; wrap: word-wrap; color: Theme.text-muted; } }
@@ -411,7 +412,7 @@ export component FogWindow inherits Window {
                 Button { text: "Clear preview"; enabled: root.available; clicked => { root.clear-preview(); } }
                 if root.environment-busy: Button { text: "Cancel work"; clicked => { root.cancel-work(); } }
                 Text { text: "Edit the fog itself in the Inspector."; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                Button { text: "Apply preview"; enabled: root.can-apply; primary: true; clicked => { root.apply(); } }
+                if root.selection-dirty: Button { text: "Apply preview"; enabled: root.can-apply; primary: true; clicked => { root.apply(); } }
             }
         }
     }

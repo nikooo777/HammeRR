@@ -20,7 +20,7 @@ Capture scene cubemaps and pack them into the published BSP.
 6. Enable **Generate reflections**.
 7. Check the capture runtime readiness message.
 8. Close settings, then click **Compile** or **Run map**.
-9. Read capture and verification progress in **Build details…**.
+9. Read capture and verification progress in **Build results…**.
 
 Progress counts each sample once per channel: up to 32 visits for LDR,
 or 64 visits for paired LDR/HDR capture.
@@ -46,7 +46,7 @@ Unused detail models and sprite atlases are not required.
 
 ## Preview a capture
 
-1. After compilation, open **Build details… → Baked surfaces…**.
+1. After compilation, open **Build → Inspect compiled map → Baked surfaces…**.
 2. Click **Prepare**, then **Show**.
 3. Choose **Channel** and click **Apply lighting**.
 4. Move the camera. Each reflective face uses its assigned sample from the BSP.

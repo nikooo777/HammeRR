@@ -330,6 +330,7 @@ impl Session {
                 self.resolve_transform_pivot_request(sources, request.pivot_source, request.pivot)?,
                 match PivotSource::from_request(request.pivot_source, request.pivot)? {
                     PivotSource::SelectionCenter => "selection_center",
+                    PivotSource::SelectionBottom => "selection_bottom",
                     PivotSource::CurrentTransformPivot => "current_transform_pivot",
                     PivotSource::CustomWorldPoint => "custom_world_point",
                 },

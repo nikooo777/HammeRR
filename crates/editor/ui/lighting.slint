@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
-import { MutedText, SectionHeader } from "kit.slint";
-import { Button, CheckBox, ComboBox, LineEdit, SpinBox } from "widgets.slint";
+import { FieldRow, MutedText, SectionHeader, Segmented, ToolPanel } from "kit.slint";
+import { Button, LineEdit, SpinBox } from "widgets.slint";
 
 export struct LightingGroup {
     number: int,
@@ -8,96 +8,109 @@ export struct LightingGroup {
     action: int,
 }
 
-export component LightingWindow inherits Window {
-    default-font-size: Theme.font;
-    background: Theme.panel;
-    title: "Face lighting - HammeRR";
-    preferred-width: 600px;
-    preferred-height: 580px;
-    min-width: 540px;
-    min-height: 540px;
-    in property <string> selection-label;
-    in property <string> message;
-    in property <bool> stale;
-    in property <bool> can-apply: true;
+export global LightingTool {
+    in property <int> faces;
     in-out property <string> lightmap-scale;
     in-out property <[LightingGroup]> groups;
     in-out property <int> view-mode;
     in-out property <int> view-group: 1;
-    callback edited();
-    callback toggle-group(int, bool);
+    in property <bool> ready;
+    in property <string> summary;
+    in property <string> message;
+    in-out property <bool> preview-due;
+    callback toggle-group(int);
     callback clear-groups();
-    callback reset-groups();
     callback view-changed();
-    callback preview-edit();
+    callback preview();
     callback apply();
     callback cancel();
-    forward-focus: keys;
-    keys := FocusScope {
-        width: parent.width;
-        height: parent.height;
-        key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
-        VerticalLayout {
-            padding: Theme.space-xl;
-            spacing: Theme.space-lg;
-            Text { text: "Face lighting"; font-size: Theme.font-display; font-weight: 600; }
-            if root.selection-label != "": MutedText { text: root.selection-label; }
-            SectionHeader { text: "LIGHTMAP SCALE · UNITS PER PIXEL"; collapsible: false; inset: false; }
-            HorizontalLayout {
-                spacing: Theme.space;
-                LineEdit { text <=> root.lightmap-scale; input-type: number; placeholder-text: "Mixed · keep each value"; edited => { root.edited(); } }
-                for scale in [8, 16, 32, 64]: Button {
-                    text: "\{scale}";
-                    clicked => { root.lightmap-scale = "\{scale}"; root.edited(); }
-                }
-            }
-            MutedText { text: "Smaller values give sharper shadows and slower builds. Leave blank to keep each value."; }
-            SectionHeader { text: "SMOOTHING GROUPS · 1–24"; collapsible: false; inset: false; }
-            for row in 3: HorizontalLayout {
-                spacing: Theme.space-xs;
-                for col in 8: CheckBox {
-                    property <int> index: row * 8 + col;
-                    text: "\{root.groups[self.index].number}" + (root.groups[self.index].state < 0 ? " −" : "");
-                    checked: root.groups[self.index].state == 1;
-                    toggled => { root.toggle-group(self.index, self.checked); }
-                }
-            }
-            Text { text: "Hard edges · 25–32"; color: Theme.text-muted; }
-            HorizontalLayout {
-                spacing: Theme.space-xs;
-                for col in 8: CheckBox {
-                    property <int> index: 24 + col;
-                    text: "\{root.groups[self.index].number}" + (root.groups[self.index].state < 0 ? " −" : "");
-                    checked: root.groups[self.index].state == 1;
-                    toggled => { root.toggle-group(self.index, self.checked); }
-                }
-            }
-            MutedText { text: "− means the faces differ. Faces that share a smoothing group shade as one curve; hard groups keep the edge sharp."; }
-            HorizontalLayout {
-                spacing: Theme.space;
-                Button { text: "Clear all groups"; clicked => { root.clear-groups(); } }
-                Button { text: "Reset group changes"; clicked => { root.reset-groups(); } }
-                Rectangle { horizontal-stretch: 1; }
-            }
-            SectionHeader { text: "SHOW IN THE VIEWPORT"; collapsible: false; inset: false; }
-            HorizontalLayout {
-                spacing: Theme.space;
-                ComboBox { width: 200px; model: ["Textured", "Flat shading", "Wireframe", "Lightmap density", "Group membership"]; current-index <=> root.view-mode; accessible-label: "Viewport view"; selected => { root.view-changed(); } }
-                if root.view-mode == 4: SpinBox { width: 100px; minimum: 1; maximum: 32; value <=> root.view-group; accessible-label: "Group"; edited => { root.view-changed(); } }
-                Rectangle { horizontal-stretch: 1; }
-            }
-            if root.view-mode >= 3: MutedText {
-                text: root.view-mode == 3 ? "One cell is one lighting pixel. Blue is 8 or less, green 16, orange 32, red more. Magenta is invalid." : "Cyan marks faces in group \{root.view-group}; gray marks other faces.";
-            }
-            if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
-            Rectangle { vertical-stretch: 1; }
-            HorizontalLayout {
-                spacing: Theme.space;
-                Button { text: "Cancel"; clicked => { root.cancel(); } }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: "Preview settings"; enabled: !root.stale; clicked => { root.preview-edit(); } }
-                Button { text: "Apply settings"; primary: true; enabled: !root.stale && root.can-apply; clicked => { root.apply(); } }
-            }
+}
+
+component GroupToggle inherits Rectangle {
+    in property <LightingGroup> group;
+    callback toggled();
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    min-width: 0px;
+    height: 26px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: root.group.state != 0 ? Theme.accent : Theme.border-strong;
+    background: root.group.state > 0 ? Theme.accent-soft : touch.has-hover ? Theme.hover : Theme.field;
+    opacity: touch.enabled ? 1 : 0.5;
+    accessible-role: checkbox;
+    accessible-label: "Smoothing group " + root.group.number;
+    accessible-checked: root.group.state > 0;
+    accessible-action-default => { root.toggled(); }
+    Text { text: root.group.number; color: root.group.state != 0 ? Theme.accent : Theme.text-muted; }
+    touch := TouchArea { enabled: LightingTool.faces > 0; clicked => { root.toggled(); } }
+}
+
+component GroupRows inherits VerticalLayout {
+    in property <int> first;
+    in property <int> rows;
+    spacing: Theme.space-xs;
+    for row in root.rows: HorizontalLayout {
+        spacing: Theme.space-xs;
+        for column in 8: GroupToggle {
+            property <int> index: root.first + row * 8 + column;
+            group: LightingTool.groups[self.index];
+            toggled => { LightingTool.toggle-group(self.index); }
         }
+    }
+}
+
+export component LightingPanel inherits ToolPanel {
+    title: "Face lighting";
+    hint: LightingTool.faces == 0 ? "Click a face in the viewport. Ctrl+click adds more."
+        : (LightingTool.faces == 1 ? "1 face selected." : LightingTool.faces + " faces selected.") + " Changes are kept when you click another face.";
+    summary: LightingTool.summary;
+    message: LightingTool.message;
+    cancel-text: LightingTool.ready ? "Cancel" : "Done";
+    ready: LightingTool.ready;
+    preview-due <=> LightingTool.preview-due;
+    preview => { LightingTool.preview(); }
+    apply => { LightingTool.apply(); }
+    cancel => { LightingTool.cancel(); }
+    FieldRow {
+        label: "Show"; inset: false;
+        Segmented {
+            options: ["Textures", "Density", "Group"];
+            current: LightingTool.view-mode;
+            activated(index) => { LightingTool.view-mode = index; LightingTool.view-changed(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if LightingTool.view-mode == 1: MutedText { text: "One cell is one lighting pixel. Blue is 8 or less, green 16, orange 32, red more."; }
+    if LightingTool.view-mode == 2: FieldRow {
+        label: "Group"; inset: false;
+        SpinBox { horizontal-stretch: 1; minimum: 1; maximum: 32; value <=> LightingTool.view-group; accessible-label: "Group to show"; edited => { LightingTool.view-changed(); } }
+        Text { text: "in cyan"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    FieldRow {
+        label: "Lightmap"; inset: false;
+        LineEdit { enabled: LightingTool.faces > 0; horizontal-stretch: 1; text <=> LightingTool.lightmap-scale; input-type: number; placeholder-text: "Mixed"; accessible-label: "Lightmap scale"; edited => { root.preview-due = true; } }
+        Text { text: "units per pixel"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        for scale in [4, 8, 16, 32, 64]: Button {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            min-width: 0px;
+            enabled: LightingTool.faces > 0;
+            text: scale;
+            clicked => { LightingTool.lightmap-scale = scale; root.preview-due = true; }
+        }
+    }
+    MutedText { text: "Smaller values give sharper shadows and slower builds."; }
+    SectionHeader { text: "Smoothing groups"; inset: false; collapsible: false; }
+    MutedText { text: "Faces that share a group shade as one curve. An outline means only some faces are in the group."; }
+    GroupRows { first: 0; rows: 3; }
+    MutedText { text: "Hard edges"; }
+    GroupRows { first: 24; rows: 1; }
+    HorizontalLayout {
+        Button { text: "Clear all groups"; enabled: LightingTool.faces > 0; clicked => { LightingTool.clear-groups(); } }
+        Rectangle { horizontal-stretch: 1; }
     }
 }

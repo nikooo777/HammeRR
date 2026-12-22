@@ -193,7 +193,7 @@ impl From<Fog> for Profile {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ParsedController {
     pub profile: Profile,
     pub defaults: Vec<&'static str>,

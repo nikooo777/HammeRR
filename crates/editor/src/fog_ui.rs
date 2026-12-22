@@ -138,9 +138,11 @@ fn update_choice(window: &FogWindow, form: &Form) {
             .as_ref()
             .is_some_and(|snapshot| snapshot != &form.snapshot)
         {
-            "Context changed · refresh choices"
+            "The map changed. Refresh the choices."
+        } else if window.get_preview_enabled() && explicit && controller.is_none() {
+            "Choose a controller to show its fog."
         } else {
-            "Unapplied selection"
+            "Not applied yet"
         }
         .into(),
     );
@@ -168,7 +170,7 @@ fn update_choice(window: &FogWindow, form: &Form) {
     );
     window.set_environment_detail(
         if window.get_selection_dirty() && window.get_environment_automatic() {
-            "Apply preview before preparing environment."
+            "Finish the choices above, then prepare the environment."
         } else {
             selection
                 .and_then(|selection| selection["detail"].as_str())
@@ -863,18 +865,18 @@ fn present(window: &FogWindow, form: &RefCell<Form>, session: &Session) -> Resul
         form.selections = selections;
         form.initial_rules = initial_rules;
         form.water_radial_contexts = water_radial_contexts;
-        window.set_controller_index(
-            index_of(
-                &form.choices,
-                if dirty {
-                    controller
-                        .as_ref()
-                        .map_or(&Value::Null, |choice| &choice["id"])
-                } else {
-                    &report["configured_controller"]
-                },
-            ) + 1,
-        );
+        let chosen = index_of(
+            &form.choices,
+            if dirty {
+                controller
+                    .as_ref()
+                    .map_or(&Value::Null, |choice| &choice["id"])
+            } else {
+                &report["configured_controller"]
+            },
+        ) + 1;
+        let only_choice = i32::from(form.choices.len() == 1);
+        window.set_controller_index(chosen.max(only_choice));
         window.set_channel_index(index_of(
             &form.channels,
             channel
@@ -1239,8 +1241,16 @@ fn close(window: &FogWindow, form: &RefCell<Form>, target: &DocumentContinuation
         return;
     }
     let result = access
-        .with_session(|session| Ok(session.fog_preview_clock().snapshot))
-        .and_then(|snapshot| access.fog_preview(Actor::User, &snapshot, Command::Pause, false));
+        .with_session(|session| {
+            let clock = session.fog_preview_clock();
+            Ok(clock.playing.then_some(clock.snapshot))
+        })
+        .and_then(|playing| match playing {
+            Some(snapshot) => access
+                .fog_preview(Actor::User, &snapshot, Command::Pause, false)
+                .map(drop),
+            None => Ok(()),
+        });
     match result {
         Ok(_) => hide(window, form),
         Err(_) if retired(&access) => hide(window, form),
@@ -1333,12 +1343,16 @@ impl Controller {
             }
         });
         window.on_choice_changed({
-            let (window, form) = (window.as_weak(), form.clone());
+            let (window, form, target) = (window.as_weak(), form.clone(), access.downgrade());
             move || {
                 if let Some(window) = window.upgrade() {
-                    let mut form = form.borrow_mut();
-                    form.selection_snapshot = Some(form.snapshot.clone());
-                    update_choice(&window, &form);
+                    let mut state = form.borrow_mut();
+                    state.selection_snapshot = Some(state.snapshot.clone());
+                    update_choice(&window, &state);
+                    drop(state);
+                    if window.get_can_apply() {
+                        run(&window, &form, &target, Action::Apply);
+                    }
                 }
             }
         });
@@ -1410,11 +1424,6 @@ impl Controller {
         self.form.borrow_mut().action_error = None;
         if let Err(error) = present(&self.window, &self.form, session) {
             unavailable(&self.window, &error);
-        }
-        if self.window.get_controller_index() == 0 && self.form.borrow().choices.len() == 1 {
-            self.window.set_controller_index(1);
-            self.window.set_selection_dirty(true);
-            self.window.invoke_choice_changed();
         }
         self.window.show()
     }

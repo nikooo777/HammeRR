@@ -13,6 +13,7 @@ pub const MAX_TOTAL_TARGET_NAME_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_NAMESPACE_PROPERTIES: usize = 4 * 1024 * 1024;
 pub const MAX_NAMESPACE_MATCH_BYTES: usize = 128 * 1024 * 1024;
 
+#[derive(PartialEq)]
 pub(super) struct Controller {
     pub targetname: Option<String>,
     pub parsed: Result<ParsedController, String>,
@@ -32,6 +33,7 @@ impl Controller {
     }
 }
 
+#[derive(PartialEq)]
 pub(super) struct Catalog {
     pub controllers: BTreeMap<u32, Controller>,
     pub triggers: Result<BTreeMap<u32, super::triggers::Trigger>, String>,

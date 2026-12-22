@@ -2,10 +2,10 @@
 
 # Compiled lights
 
-Read native light records and their captured authored sources from the last successful build.
+See every light in the last build, with its stored values and the object that made it.
 
 1. Compile with **Direct LDR** or **Direct LDR + HDR**.
-2. Open **Build details… → Compiled lights…**.
+2. Open **Build → Inspect compiled map → Compiled lights…**.
 3. Choose **LDR** or **HDR**.
 4. Read each light's kind, style, position and intensity in the list.
 5. Select a row to see where it **Comes from**, including an emitting face's original material, and its other stored fields.
@@ -17,7 +17,7 @@ Read native light records and their captured authored sources from the last succ
     to open its stored source cluster in the [visibility inspector](visibility.md).
 
 Use **Refresh** after changing sources or building again.
-The inspector is also available from **Build settings…** and explains when no build output is available.
+The window also opens from **Build results…**. Without a build, it asks you to compile first.
 
 **Frame light** keeps the current projection and frames a 32-unit box around the native origin. It rechecks the owned build and source guards when clicked. Map selection, history, settings and ordinary unapplied drafts remain unchanged. Finish or cancel an active viewport gesture or block preview before framing.
 

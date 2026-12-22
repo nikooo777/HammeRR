@@ -109,18 +109,28 @@ fn pivot_options(tool: &RepeatTool) -> Result<(Option<PivotSource>, Option<DVec3
         0 => PivotSource::SelectionCenter,
         1 => PivotSource::CurrentTransformPivot,
         2 => PivotSource::CustomWorldPoint,
+        3 => PivotSource::SelectionBottom,
         _ => return Err("Choose a pivot source".into()),
     };
-    let pivot = if pivot_source == PivotSource::CustomWorldPoint {
-        Some(vector([
-            tool.get_pivot_x(),
-            tool.get_pivot_y(),
-            tool.get_pivot_z(),
-        ])?)
-    } else {
-        None
+    Ok((Some(pivot_source), custom_pivot(tool, pivot_source)?))
+}
+
+fn custom_pivot(tool: &RepeatTool, source: PivotSource) -> Result<Option<DVec3>, String> {
+    if source != PivotSource::CustomWorldPoint {
+        return Ok(None);
+    }
+    vector([tool.get_pivot_x(), tool.get_pivot_y(), tool.get_pivot_z()]).map(Some)
+}
+
+fn standing_point(tool: &RepeatTool) -> Result<(Option<PivotSource>, Option<DVec3>), String> {
+    let source = match tool.get_stand_on() {
+        0 => PivotSource::SelectionBottom,
+        1 => return Ok((None, None)),
+        2 => PivotSource::SelectionCenter,
+        3 => PivotSource::CurrentTransformPivot,
+        _ => PivotSource::CustomWorldPoint,
     };
-    Ok((Some(pivot_source), pivot))
+    Ok((Some(source), custom_pivot(tool, source)?))
 }
 
 fn options(tool: &RepeatTool) -> Result<Request, String> {
@@ -148,11 +158,7 @@ fn options(tool: &RepeatTool) -> Result<Request, String> {
 }
 
 fn scatter_options(tool: &RepeatTool, generation: u64) -> Result<ScatterRequest, String> {
-    let (pivot_source, pivot) = if tool.get_automatic_anchor() {
-        (None, None)
-    } else {
-        pivot_options(tool)?
-    };
+    let (pivot_source, pivot) = standing_point(tool)?;
     Ok(ScatterRequest {
         count: u32::try_from(tool.get_count()).map_err(|_| "Choose a positive copy count")?,
         seed: tool
@@ -198,11 +204,18 @@ fn load_policies(tool: &RepeatTool, policies: &Policies) {
 }
 
 fn load_pivot(tool: &RepeatTool, source: Option<PivotSource>, pivot: Option<DVec3>) {
-    tool.set_automatic_anchor(source.is_none());
+    tool.set_stand_on(match source {
+        Some(PivotSource::SelectionBottom) => 0,
+        None => 1,
+        Some(PivotSource::SelectionCenter) => 2,
+        Some(PivotSource::CurrentTransformPivot) => 3,
+        Some(PivotSource::CustomWorldPoint) => 4,
+    });
     tool.set_pivot_source(match source.unwrap_or_default() {
         PivotSource::SelectionCenter => 0,
         PivotSource::CurrentTransformPivot => 1,
         PivotSource::CustomWorldPoint => 2,
+        PivotSource::SelectionBottom => 3,
     });
     let pivot = pivot.unwrap_or_default();
     tool.set_pivot_x(pivot.x.to_string().into());
@@ -217,6 +230,7 @@ fn report_pivot(
     let source = match request["pivot_source"].as_str() {
         None if automatic && request["pivot_source"].is_null() => None,
         Some("selection_center") => Some(PivotSource::SelectionCenter),
+        Some("selection_bottom") => Some(PivotSource::SelectionBottom),
         Some("current_transform_pivot") => Some(PivotSource::CurrentTransformPivot),
         Some("custom_world_point") => Some(PivotSource::CustomWorldPoint),
         _ => return Err("Could not read placement pivot source".into()),
@@ -476,7 +490,7 @@ fn scatter_defaults(session: &Session) -> ScatterRequest {
         scale: [1.0, 1.0],
         normal_offset: 0.0,
         texture_lock: session.transform_tool().texture_lock,
-        pivot_source: None,
+        pivot_source: Some(PivotSource::SelectionBottom),
         pivot: None,
         policies: Policies::default(),
         source_generation: session.document_generation(),

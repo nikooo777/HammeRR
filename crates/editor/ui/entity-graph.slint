@@ -416,6 +416,12 @@ export component EntityGraphWindow inherits Window {
                                 scroll-event(event) => { root.zoom-at(event.delta-y > 0px ? 1.15 : 1 / 1.15, (card.x + self.mouse-x) / 1px, (card.y + self.mouse-y) / 1px); accept }
                             }
                         }
+                        if root.canvas-ready && root.graph-edges.length == 0: MutedText {
+                            y: parent.height - self.height - Theme.space-xl;
+                            width: parent.width;
+                            text: "Nothing connects here. Follow Both, or start from the whole map.";
+                            horizontal-alignment: center;
+                        }
                         if !root.canvas-ready: Text {
                             x: 32px;
                             width: parent.width - 64px;

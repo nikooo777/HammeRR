@@ -5,11 +5,11 @@
 Place external PNG images as editor-only tracing planes.
 
 1. Open **View → Previews → Reference images…**.
-2. Enter **Name**, choose the **PNG file** with **Browse…**, then click **Add image**.
-3. Choose the entry in **Reference image**. Set **Position**,
-   **Rotation**, **Size** and **Opacity (0–1)**. Separate the X, Y and Z values with spaces.
-4. Use **Top plane**, **Front plane** or **Side plane** for standard rotations.
-   Set **Flip horizontally**, **Flip vertically** and the **Show in** projections.
+2. Choose the **PNG file** with **Browse…**, check the **Name**, then click **Add image**.
+3. Set **Position**, **Rotation (°)**, **Size** and **Opacity**. With several
+   images, first choose one in **Image**.
+4. Beside **Lay flat in**, click **Top view**, **Front view** or **Side view** for a standard rotation.
+   Set **Flip** and **Show in**.
 5. Click **Apply settings**, then save the map. **Undo** and **Redo** restore metadata.
 6. Use **Frame image** to inspect the saved pose.
 
@@ -23,11 +23,11 @@ and image up is +Y before rotation. Edge-on planes have no visible area.
 
 1. After editing a source file, choose its entry and click **Reload image**.
 2. To relink it, choose the new **PNG file**, then click **Reload image**.
-3. Use **Delete image** to remove the reference without deleting its source file.
+3. Use **Delete** to remove the reference without deleting its source file.
 
 Missing or changed sources show **(unavailable)** until explicit reload.
 Reload preserves pose and display settings. Undo restores metadata, not external
-file bytes. **Refresh list** replaces unsaved form fields; **Close** discards
+file bytes. **Refresh** replaces unsaved form fields; **Close** discards
 unfinished form changes. Applied actions remain undoable.
 
 ## Limits

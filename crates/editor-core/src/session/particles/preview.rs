@@ -110,9 +110,7 @@ impl ParentModels<'_> {
                 .filter(|_| direct)
                 .ok_or("Animated particle parents need a direct name,attachment binding")?;
             if !self.view.authored_models {
-                return Err(
-                    "Turn on Authored models to preview an animated particle parent".into(),
-                );
+                return Err("Turn on Models to preview an animated particle parent".into());
             }
             let id = ObjectId::Entity(parent.id);
             let (animated, _) = self

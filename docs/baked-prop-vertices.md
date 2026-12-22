@@ -2,7 +2,7 @@
 
 # Baked prop vertices
 
-Inspect captured static-prop sources, native leaf membership and baked vertex colors.
+See which baked colors each static prop has, where it came from and which visibility areas hold it.
 Use [Baked surfaces](baked-surfaces.md) to view these colors on final models and frame their mesh bounds.
 For exact world positions, point framing and a normal guide, use
 [Lighting samples…](baked-surfaces.md#locate-a-baked-prop-sample) after preparing **Static props**.
@@ -10,11 +10,11 @@ For exact world positions, point framing and a normal guide, use
 1. To read colors, enable **Bake static-prop vertex lighting** in **Build settings…**.
    Choose **Direct LDR** or **Direct LDR + HDR**.
 2. Compile. Source addresses, framing and leaf bounds also work without baked colors.
-3. Open **Build details… → Baked prop vertices…**.
+3. Open **Build → Inspect compiled map → Baked prop vertices…**.
 4. Choose a compiled prop. For colors, choose **LDR** or **HDR** and a part of the model.
-5. Read the captured source and **Vertex colors**.
+5. Read where the prop comes from and its **Vertex colors**.
 6. Click **Frame prop** to center its compiled position.
-7. For an available current source, click **Select source** or **Select containing reference**.
+7. To find the prop in the map, click **Select source** or **Select containing reference**.
 8. Click **Show visibility areas** to show every compiled leaf that holds the prop.
    Click **Hide visibility areas** to remove the purple guide.
 
@@ -27,7 +27,7 @@ Root sources show their authored entity ID. Instance sources show the outer help
 every nested helper/file occurrence, the original leaf entity ID and the expanded
 ID used by that build. Repeated references to the same child remain distinct.
 Disabled props retain their source address even when they have no stored colors.
-**Historical source** describes the captured build after source changes.
+**At build time, placed by** means that the map changed after the build.
 
 **Frame prop** centers a 32-unit point box. It keeps projection,
 selection, history and ordinary drafts. It works for disabled or unbaked props

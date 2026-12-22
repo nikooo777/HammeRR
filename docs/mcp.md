@@ -1933,7 +1933,7 @@ New/Open clear the attachment, retaining its resolved world point or using
 selection-center mode if it was unavailable.
 
 `transform_objects` accepts `pivot_source:"selection_center"`,
-`"current_transform_pivot"` or `"custom_world_point"`. Current-transform-pivot
+`"selection_bottom"` (the lowest point below the center), `"current_transform_pivot"` or `"custom_world_point"`. Current-transform-pivot
 uses the shared resolver, including attachments. Custom source requires `pivot`;
 the other explicit sources reject coordinates. Omitted source and pivot retain
 the legacy selection-center behavior; an explicit legacy `pivot` selects a
@@ -1986,7 +1986,7 @@ See [collision and pose limits](placement.md#arrange-with-physics).
 ## Repeated placement
 
 Call `get_repeat_array`, then `preview_repeat_array` with its `snapshot` and
-`count`. `pivot_source` uses the same three values and coordinate rules as
+`count`. `pivot_source` uses the same values and coordinate rules as
 `transform_objects`. A preview captures the resolved world pivot once, separately
 from its requested pivot intent. `space:"local"` captures fresh source-local
 axes once for all copies. Inspect the preview, then use `apply_repeat_array` or
@@ -2045,8 +2045,8 @@ to `true`. Heading is in degrees within ±360; scale factors are positive.
 Alignment maps the first stable source's captured local +Z to the sampled normal.
 Heading rotates around that normal when aligned and world Z otherwise. The
 offset follows the sampled normal. A lone point source uses its origin as the default pivot; other
-assemblies use their bounds center. Explicit `pivot_source`/`pivot` use the
-array rules.
+assemblies use their bounds center. Pass `pivot_source:"selection_bottom"` to stand
+copies on their lowest point. Explicit `pivot_source`/`pivot` use the array rules.
 
 The same admitted inputs and seed reproduce the poses. Inspect the preview's
 kind, actual poses and sampled face/triangle/point/normal with `get_repeat_array`,
@@ -2940,7 +2940,7 @@ Use `set_baked_surfaces` with `action:"frame_prop_sample"`, the same `token`,
 leaves an explicitly requested guide in place. These operations reuse the
 prepared source/material/output guards; unavailable or stale samples reject
 without moving the camera or changing map/history/selection.
-One guide is allowed. It requires a shown Baked surfaces layer, **Authored models**
+One guide is allowed. It requires a shown Baked surfaces layer, **Models**
 and a prop inside the working region. Hide/context suppression retain the request;
 preparation retirement clears it.
 Raw `inspect_baked_prop_vertices` remains available independently of preparation.
@@ -3461,7 +3461,7 @@ receiver, before source RGB, brightness and lightmap scaling. Bounds exclude
 legacy native angular arithmetic, native prefix sums before the first rational
 contribution and final lighting scaling. They are not full RGB, BSP quantization
 or native image error bounds.
-In **Build details…**, **Emission visibility policy** reads **Exact byte coverage ·
+In **Build results…**, **Emission visibility policy** reads **Exact byte coverage ·
 native axial / rational oblique integration**. The separate rows are
 **Native fragment conversion bound (dimensionless)**,
 **Rational numerical enclosure bound, before radiance** and

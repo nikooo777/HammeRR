@@ -9,10 +9,10 @@ Visible placements share the parent light limits.
 1. Use **Place entity** to add `light`, `light_spot` or `light_environment`.
 2. Set the light color, brightness and direction.
 3. Choose **Textured** in the viewport header, then open **Overlays**.
-4. Under **Lighting**, enable **Unshadowed authored lighting**.
+4. Under **Lighting**, enable **Map lights, no shadows**.
 5. Set **Channel** to **LDR** or **HDR**. The default is **LDR**.
 6. Enable **Include sky ambient** to add constant, unoccluded ambient light from the eligible sun.
-7. Set **Quality** to **Detail · per-fragment** for small light pools and normal maps.
+7. Set **Quality** to **Detail** for small light pools and normal maps.
 8. In Legacy display, set **Exposure EV** from −8 to 8. For HDR scene display,
    use **Fog preview… → Scene display → Scene exposure EV**, then click
    **Apply scene display**.
@@ -22,7 +22,7 @@ Visible placements share the parent light limits.
 | --- | --- |
 | ![Warm light on the left and blue on the right](images/authored-lighting-ldr.png) | ![HDR overrides put blue on the left and warm light on the right](images/authored-lighting-hdr.png) |
 
-**Fast · vertex** quality evaluates vertices. It can miss light pools between vertices.
+**Fast** quality evaluates vertices. It can miss light pools between vertices.
 HDR uses the compiler's `_lightHDR`, `_ambientHDR`, `_lightscaleHDR` and `_AmbientScaleHDR` rules.
 Absent HDR colors and supported negative-RGB sentinels inherit the compiler's corresponding values; HDR gains still apply.
 The selected channel remains visible when the preview is off.
@@ -52,9 +52,9 @@ Use **Reload material assets** after changing materials.
 - Parenting, switching, patterns and initially dark lights are unsupported.
 - Supported opaque brush faces, terrain and authored model meshes receive either channel.
 - Two-base terrain needs both exact declared static single-frame 2D color textures in RGB888, BGR888, RGBA8888, BGRA8888 or DXT1/3/5 format, with repeat sampling. `%tooltexture` cannot replace either base.
-- Single- and two-base terrain support [normal-map preview](normal-maps.md) in **Detail · per-fragment** quality. Enable **Normal map preview** for bumped two-base materials.
+- Single- and two-base terrain support [normal-map preview](normal-maps.md) in **Detail** quality. Enable **Normal maps** for bumped two-base materials.
 - Supported [static detail layers and base transforms](textures.md#preview-static-material-layers) act before lighting. Other material transforms, proxies, transparency and alpha tests remain unavailable.
-- Supported [model highlights](normal-maps.md#preview-model-highlights) use direct lights in **Detail · per-fragment**. Constant sky ambient adds diffuse light only.
+- Supported [model highlights](normal-maps.md#preview-model-highlights) use direct lights in **Detail**. Constant sky ambient adds diffuse light only.
 - Excluded receivers keep their ordinary display and report a reason.
 - Exceeding the light or radiance budget disables the preview with an error.
 - No native exposure adaptation or brightness and tone-map match. Compile to inspect game lighting.

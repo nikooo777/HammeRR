@@ -598,6 +598,7 @@ impl Viewport {
             );
             return frames;
         }
+        session.preflight_fog_preview();
         let mut drawing = [false; MAX_PANES];
         let mut options = [None; MAX_PANES];
         let mut displays = [None; MAX_PANES];
@@ -622,6 +623,7 @@ impl Viewport {
                 display,
             ) {
                 Ok(fog) => pane_view.fog = fog.fog,
+                Err(_) if session.fog_preview_waiting() => pane_view.fog = None,
                 Err(error) => {
                     frames.push(self.unavailable(request.index, error, false));
                     continue;

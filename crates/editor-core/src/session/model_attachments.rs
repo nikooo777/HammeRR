@@ -40,7 +40,7 @@ pub(super) fn check_parent_offset(frame: DAffine3, origin: DVec3) -> Result<(), 
 
 pub(super) fn validate_model_view(view: render::ViewOptions) -> Result<(), String> {
     if !view.authored_models || view.particle_preview != render::particle_preview::Scope::Off {
-        return Err("Turn Authored models on and particle preview off".into());
+        return Err("Turn Models on and Particles off".into());
     }
     Ok(())
 }

@@ -515,7 +515,7 @@ fn refresh(window: &OverlayWindow, session: &Session, form: &RefCell<Form>) {
     window.set_draft_label(if draft.is_null() {
         "Nothing is being previewed.".into()
     } else if draft["valid"] != true {
-        "The shared draft is stale · reopen Overlay to preview the current source".into()
+        "The map changed. Reopen this window to preview again.".into()
     } else if matches && draft["operation"] == "corners" {
         if form.additional_sources.is_empty() {
             format!(
@@ -565,7 +565,7 @@ fn refresh(window: &OverlayWindow, session: &Session, form: &RefCell<Form>) {
             .into()
         }
     } else {
-        "A shared draft is available · Show draft to use it".into()
+        "Another overlay preview is open. Click Show preview to use it.".into()
     });
     let display_source = if matches && draft["valid"] == true && form.reviewed.is_some() {
         &draft["source"]
@@ -623,9 +623,7 @@ fn refresh(window: &OverlayWindow, session: &Session, form: &RefCell<Form>) {
         .into()
     } else {
         idle_hint(&state, session)
-            .unwrap_or(
-                "Select world/detail faces or terrain patches with a common projection plane",
-            )
+            .unwrap_or("Select faces or terrain that lie in one plane.")
             .into()
     });
     let corners = if matches && draft["valid"] == true && form.reviewed.is_some() {
@@ -742,7 +740,7 @@ fn preview(window: &OverlayWindow, session: &mut Session, form: &RefCell<Form>) 
             }
             (
                 form.source
-                    .ok_or("Select world/detail faces or terrain patches with a common projection plane, including a quad, and reopen Fit overlays to faces")?,
+                    .ok_or("Select faces or terrain that lie in one plane, with at least one four-sided face, then reopen this window.")?,
                 form.additional_sources.clone(),
                 form.snapshot.clone(),
             )

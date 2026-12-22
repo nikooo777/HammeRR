@@ -49,126 +49,145 @@ See the [tool index and setup](docs/mcp.md).
 
 Menus, a tool rail, a selection-driven Inspector and a live Agent feed. See [Editor basics](docs/basics.md).
 
+### Tools beside the view
+
+Tools open in the side panel, so the map stays visible while you work. Previews are live. **Enter** applies and **Esc** cancels.
+
+| [Carve](docs/brush-tools.md#carve) | [Reshape](docs/components.md) |
+| --- | --- |
+| ![Three blocks cut window openings into a chapel wall, with the result outlined](docs/images/tool-carve.png) | ![A chapel roof raised from a flat block, with its height set in the Reshape panel](docs/images/tool-reshape.png) |
+| See every cut before you make it. | Raise a roof ridge, move corners, cut and merge faces. |
+
+| [Terrain](docs/terrain.md) | [Scatter](docs/repeated-placement.md) |
+| --- | --- |
+| ![A brush paints a dirt path from the lanterns to the graves](docs/images/tool-terrain.png) | ![Gravestones spread over a hill beside the chapel](docs/images/tool-scatter.png) |
+| Sculpt and paint by dragging on the ground. | Spread copies over surfaces, or repeat them in rows and rings. |
+
+| [Material browser](docs/textures.md) | [Four views](docs/basics.md#coordinated-views) |
+| --- | --- |
+| ![Stone, crate, door and grass materials in the material browser](docs/images/material-browser.png) | ![The chapel in a lit 3D view beside top, front and side wireframes](docs/images/coordinated-views.png) |
+| Browse every mounted material by kind, folder or name. | Edit in 3D and in flat views at the same time. |
+
+| [Command search](docs/basics.md#search-commands) | [Entity graph](docs/entities.md#inspect-connected-logic) |
+| --- | --- |
+| ![Searching for a command by name over the dimmed viewport](docs/images/command-search.png) | ![Buttons, triggers and doors joined by labeled connections](docs/images/entity-graph-canvas.png) |
+| Press **Ctrl+K** and type what you want to do. | See which entity triggers which. |
+
 ## Feature tour
+
+### Shapes and textures
 
 | [Brush shapes](docs/brushes.md) | [Hollow rooms](docs/brush-tools.md) |
 | --- | --- |
 | ![An arch, cylinder, cone, sphere, wedge and prism under colored lights](docs/images/primitive-gallery.png) | ![A lit hollow brick room with props inside](docs/images/hollow-room.png) |
 | Build exact shapes or import block batches. | Turn solids into rooms with selected openings. |
 
-| [Carved openings](docs/brush-tools.md#carve) | [Clip planes](docs/brush-tools.md#clip) |
+| [Clip planes](docs/brush-tools.md#clip) | [Grid snapping](docs/brushes.md#snap-objects-to-grid) |
 | --- | --- |
-| ![A terrain opening above carved brick walls](docs/images/terrain-carved-hole.png) | ![A sculpted hill and brick wall clipped and pulled apart](docs/images/clip-planes.png) |
-| Subtract shapes from brushes and terrain. | Cut brushes, planar surfaces and folded terrain. |
+| ![A sculpted hill and brick wall clipped and pulled apart](docs/images/clip-planes.png) | ![Separate objects aligned to the grid](docs/images/independent-grid-snapping.png) |
+| Cut brushes, planar surfaces and folded terrain. | Align objects together or snap each object separately. |
 
-| [Component editing](docs/components.md) | [Arrays and surface scatter](docs/repeated-placement.md) |
+| [Materials](docs/textures.md) | [Atlas texturing](docs/atlas-texturing.md) |
 | --- | --- |
-| ![A roof ridge raised on a brick cottage with attached textures](docs/images/roof-ridge.png) | ![Scaled crates follow sculpted hills](docs/images/surface-scatter.png) |
-| Cut face patterns and reshape components with attached textures. | Repeat or scatter assemblies with checked pivots, scale and references. |
+| ![Different materials on one brush](docs/images/face-materials.png) | ![Face islands automatically packed into one Source trim sheet](docs/images/atlas-packing.png) |
+| Browse materials, inspect blend layers and preview surface glow. | Pack face islands and fit named, padded atlas regions. |
 
-| [Materials](docs/textures.md) | [Normal maps](docs/normal-maps.md) |
+| [Normal maps](docs/normal-maps.md) | [Overlays](docs/overlays.md) |
 | --- | --- |
-| ![Different materials on one brush](docs/images/face-materials.png) | ![Cyan and orange light catching normal-mapped cobbles on curved terrain](docs/images/normal-maps-on.png) |
-| Browse materials, inspect blend layers and preview surface glow. | Preview normal detail on brushes, painted terrain and models. |
+| ![Cyan and orange light catching normal-mapped cobbles on curved terrain](docs/images/normal-maps-on.png) | ![Ivy placed on the chapel tower from the overlay panel](docs/images/tool-overlay.png) |
+| Preview normal detail on brushes, painted terrain and models. | Click a surface to add ivy, signs or stains, place decals and blend shorelines. |
 
-| [Atlas texturing](docs/atlas-texturing.md) | [Grid snapping](docs/brushes.md#snap-objects-to-grid) |
-| --- | --- |
-| ![Face islands automatically packed into one Source trim sheet](docs/images/atlas-packing.png) | ![Separate objects aligned to the grid](docs/images/independent-grid-snapping.png) |
-| Pack face islands and fit named, padded atlas regions. | Align objects together or snap each object separately. |
-
-| [Terrain](docs/terrain.md) | [Compiled terrain](docs/terrain.md#compile-split-borders) |
-| --- | --- |
-| ![Sculpted hills with a painted dirt path](docs/images/terrain-blended.png) | ![Terrain running in CS:S](docs/images/terrain-native.png) |
-| Sculpt, paint and light terrain; join borders and cut openings. | Compile connected terrain with lighting and collision. |
-
-| [Lighting preview](docs/lighting-preview.md) | [Baked lighting](docs/compile-and-play.md#lighting) |
-| --- | --- |
-| ![HDR authored lighting on brick and concrete](docs/images/authored-lighting-hdr.png) | ![Red and blue translucent terrain casts colored baked shadows](docs/images/texture-shadows-colored.png) |
-| Inspect unshadowed LDR/HDR point, spot and sun lighting. | Bake LDR/HDR, colored shadows, emission and brush/prop bounces. |
+### Props, entities and prefabs
 
 | [Models and bulk editing](docs/bulk-entities.md) | [Surface placement](docs/placement.md) |
 | --- | --- |
 | ![Six barrels replaced by flower barrels together](docs/images/bulk-entities.png) | ![Barrels and a crate aligned with a wooden ramp](docs/images/slope-placement.png) |
 | Choose models, skins and bodygroups. [Play model sequences](docs/models.md#play-a-model-animation). | Place objects on floors, ceilings or picked surfaces. |
 
-| [Point-entity gallery](docs/entity-gallery.md) | [Selection modes](docs/selection.md#choose-the-object-selection-unit) |
+| [Magnetic snapping](docs/placement.md#magnetic-translation) | [Arrange with physics](docs/placement.md#arrange-with-physics) |
 | --- | --- |
-| ![Real FGD light, player and prop examples before placement](docs/images/entity-gallery.png) | ![One child brush selected inside a brush entity](docs/images/solid-selection.png) |
-| Preview loaded classes and place reviewed batches in one Undo step. | Pick groups, whole objects or individual brushes inside entities. |
+| ![A dragged brush corner pulled onto a neighbor's corner by magnetic capture](docs/images/magnetic-snapping.png) | ![A posed ragdoll beside crates, a stool and an oil drum after simulation](docs/images/physics-arrangement.png) |
+| Capture visible brush, terrain and model vertices while moving. | Pose ragdolls, drop props and bake the results you choose. |
 
-| [Entity property guides](docs/entities.md#inspect-property-guides) | [Content refresh](docs/textures.md#reload-mounted-content-and-definitions) |
+| [Point-entity gallery](docs/entity-gallery.md) | [Entity property guides](docs/entities.md#inspect-property-guides) |
 | --- | --- |
-| ![Path cylinders, a wire box and a spotlight cone beside a cottage](docs/images/entity-property-guides.png) | ![Updated loose-file and VPK materials on the same panels](docs/images/asset-reload-after.png) |
-| Inspect bound properties and linked endpoints beside brush and model geometry. | Watch for changes and refresh mounts, definitions and assets. |
+| ![Real FGD light, player and prop examples before placement](docs/images/entity-gallery.png) | ![Path cylinders, a wire box and a spotlight cone beside a cottage](docs/images/entity-property-guides.png) |
+| Preview loaded classes and place reviewed batches in one Undo step. | Inspect bound properties and linked endpoints beside brush and model geometry. |
 
-| [Reference images](docs/reference-images.md) | [Magnetic snapping](docs/placement.md#magnetic-translation) |
+| [Linked paths and trains](docs/path-authoring.md) | [Particle previews](docs/particles.md#preview-in-the-viewport) |
 | --- | --- |
-| ![A blueprint reference plane standing behind the compound](docs/images/reference-images.png) | ![A dragged brush corner pulled onto a neighbor's corner by magnetic capture](docs/images/magnetic-snapping.png) |
-| Trace PNG references with shared pose and display controls. | Capture visible brush, terrain and model vertices while moving. |
+| ![A directed path loop with a node move handle](docs/images/linked-path-handles.png) | ![A ripple ring and a patch of froth in a lit basin](docs/images/particle-preview.jpg) |
+| Edit path nodes, configure trains and duplicate linked assemblies. | Seek particle effects, moving attachments and compiled tint in the viewport. |
 
-| [Water and slime](docs/water.md) | [Ropes](docs/ropes.md) |
+| [Prefab library](docs/prefabs.md) | [Assemblies](docs/instances.md) |
 | --- | --- |
-| ![A compiled reflecting pool](docs/images/water-native.png) | ![Ropes hung between lantern-lit posts](docs/images/rope-placement.png) |
-| Preview water reflections and refraction. Build water or slime with fluid physics. | Place ropes between surfaces and preview their motion, materials and world contact. |
+| ![One cottage prefab placed at three scales](docs/images/prefab-assemblies.png) | ![Two references to one arch use different baked light colors](docs/images/instance-light-colors.png) |
+| Organize saved assemblies, replace their content and place scaled copies. | Extract nested assemblies and edit shared objects in the parent. |
+
+| [Editable instances](docs/instances.md#collapse-references-into-editable-geometry) | [Portable VMFs](docs/portable-maps.md) |
+| --- | --- |
+| ![Editable brush arches after instance collapse](docs/images/collapsed-assembly.png) | ![Custom brick walls restored from one shared VMF](docs/images/portable-map-assets.png) |
+| Convert all references or a selected subset into editable map objects. | Share one VMF with compressed custom assets that mount on Open. |
+
+### Sky, water and mood
 
 | [3D sky terrain](docs/sky.md#add-terrain-to-the-miniature) | [3D sky models and materials](docs/sky.md#add-fixed-models-to-the-miniature) |
 | --- | --- |
 | ![A miniature hill fills the sky behind foreground props](docs/images/miniature-terrain.png) | ![Glass panes and a grate reveal miniature crates and sky](docs/images/miniature-glass.png) |
 | Preview whole terrain patches with their authored mapping and smooth normals. | Preview models, grates and glass with miniature camera fog. |
 
-| [Fog](docs/fog.md) | [Spatial guides](docs/measurements.md) |
+| [Water and slime](docs/water.md) | [Ropes](docs/ropes.md) |
 | --- | --- |
-| ![Distance fog in a metal hall](docs/images/fog-on.png) | ![An oblique reference grid and rulers beside a cottage](docs/images/spatial-guides.png) |
-| Preview world and sky fog with timed histories and one HDR scene exposure. | Attach rulers to surfaces and snap picks to 3D reference planes. |
+| ![A compiled reflecting pool](docs/images/water-native.png) | ![Ropes hung between lantern-lit posts](docs/images/rope-placement.png) |
+| Preview water reflections and refraction. Build water or slime with fluid physics. | Place ropes between surfaces and preview their motion, materials and world contact. |
 
-| [Color correction](docs/color-correction.md) | [Visibility profiles](docs/working-region.md#saved-rule-profiles) |
+| [Fog](docs/fog.md) | [Color correction](docs/color-correction.md) |
 | --- | --- |
-| ![A map viewport with color correction](docs/images/color-correction-preview.png) | ![A saved Architecture profile showing detail owners](docs/images/visibility-profile.png) |
-| Preview one Source color LUT with an adjustable weight. | Save queries that isolate the parts of a map you need. |
+| ![The chapel hill without fog on the left and with fog on the right](docs/images/fog-comparison.png) | ![The chapel hill in its own colors on the left and through a warm color table on the right](docs/images/color-correction-comparison.png) |
+| See the fog while you edit it, and play its transitions. | Look at the map through a color table and blend its weight. |
 
-| [Overlays](docs/overlays.md) | [Assemblies](docs/instances.md) |
-| --- | --- |
-| ![One projection spans two panels with a clear gap](docs/images/overlay-native.png) | ![Two references to one arch use different baked light colors](docs/images/instance-light-colors.png) |
-| Fit projections across faces and terrain, place decals and blend shorelines with water transitions. | Extract nested assemblies and edit shared objects in the parent. |
+### Finding your way around
 
-| [Compiler visibility](docs/visibility.md) | [Editable instances](docs/instances.md#collapse-references-into-editable-geometry) |
+| [Selection modes](docs/selection.md#choose-the-object-selection-unit) | [Visibility profiles](docs/working-region.md#saved-rule-profiles) |
 | --- | --- |
-| ![Complete PVS destination bounds in a three-room map](docs/images/visibility-pvs.png) | ![Editable brush arches after instance collapse](docs/images/collapsed-assembly.png) |
-| Inspect native leaves, portals and complete PVS/PAS bounds. | Convert all references or a selected subset into editable map objects. |
+| ![One child brush selected inside a brush entity](docs/images/solid-selection.png) | ![A saved Architecture profile showing detail owners](docs/images/visibility-profile.png) |
+| Pick groups, whole objects or individual brushes inside entities. | Save queries that isolate the parts of a map you need. |
 
-| [Prop leaf bounds](docs/baked-prop-vertices.md) | [Final compiled details](docs/compiled-details.md) |
+| [Reference images](docs/reference-images.md) | [Spatial guides](docs/measurements.md) |
 | --- | --- |
-| ![Complete native static-prop leaf bounds](docs/images/prop-leaf-bounds.png) | ![Final details use baked HDR style colours](docs/images/compiled-detail-radiance.png) |
-| Show every compiled leaf bound assigned to a static prop. | Preview final models and cards with baked LDR/HDR styles. |
-
-| [Baked surfaces](docs/baked-surfaces.md) | [Map comparison](docs/map-comparison.md) |
-| --- | --- |
-| ![Baked lighting on arches, terrain, stairs and wooden props](docs/images/baked-surfaces.png) | ![Changed objects selected after an external-map comparison](docs/images/external-map-comparison.png) |
-| View final baked surfaces and locate exact prop-lighting samples. | Compare stored objects and select or frame current matches. |
+| ![A blueprint reference plane standing behind the compound](docs/images/reference-images.png) | ![An oblique reference grid and rulers beside a cottage](docs/images/spatial-guides.png) |
+| Trace PNG references with shared pose and display controls. | Attach rulers to surfaces and snap picks to 3D reference planes. |
 
 | [Document tabs and workspaces](docs/open-documents.md) | [Content profiles](docs/content-profiles.md) |
 | --- | --- |
 | ![A lit chapel scene open beside a second map tab](docs/images/document-tabs.png) | ![The same map rendered with a mod material profile](docs/images/content-profile-mod.png) |
 | Keep independent maps open and restore saved content, cameras and layouts. | Switch content per document and restore it when reopening maps. |
 
-| [Prefab library](docs/prefabs.md) | [Coordinated views](docs/basics.md#coordinated-views) |
+| [Content refresh](docs/textures.md#reload-mounted-content-and-definitions) | [Map comparison](docs/map-comparison.md) |
 | --- | --- |
-| ![One cottage prefab placed at three scales](docs/images/prefab-assemblies.png) | ![Four interactive views of the chapel share the selected pumpkin](docs/images/coordinated-views.png) |
-| Organize saved assemblies, replace their content and place scaled copies. | Edit through independent cameras with linked orthographic navigation. |
+| ![Updated loose-file and VPK materials on the same panels](docs/images/asset-reload-after.png) | ![Changed objects selected after an external-map comparison](docs/images/external-map-comparison.png) |
+| Watch for changes and refresh mounts, definitions and assets. | Compare stored objects and select or frame current matches. |
 
-| [Linked paths and trains](docs/path-authoring.md) | [Entity graphs](docs/entities.md#inspect-connected-logic) |
-| --- | --- |
-| ![A directed path loop with a node move handle](docs/images/linked-path-handles.png) | ![Directed logic with prepared instance lights](docs/images/entity-graph-canvas.png) |
-| Edit path nodes, configure trains and duplicate linked assemblies. | Trace logic, arrange nodes and inspect instance sources. |
+### Compile and inspect
 
-| [Portable VMFs](docs/portable-maps.md) | [Radar overview](docs/compile-and-play.md#radar-overview) |
+| [Lighting preview](docs/lighting-preview.md) | [Baked lighting](docs/compile-and-play.md#lighting) |
 | --- | --- |
-| ![Custom brick walls restored from one shared VMF](docs/images/portable-map-assets.png) | ![An indoor map cutaway with corridors and raised steps](docs/images/radar-overview.png) |
-| Share one VMF with compressed custom assets that mount on Open. | Generate and pack a CS:S minimap during compilation. |
+| ![HDR authored lighting on brick and concrete](docs/images/authored-lighting-hdr.png) | ![Red and blue translucent terrain casts colored baked shadows](docs/images/texture-shadows-colored.png) |
+| Inspect unshadowed LDR/HDR point, spot and sun lighting. | Bake LDR/HDR, colored shadows, emission and brush/prop bounces. |
 
-| [Particle previews](docs/particles.md#preview-in-the-viewport) | [Arrange with physics](docs/placement.md#arrange-with-physics) |
+| [Compiled terrain](docs/terrain.md#compile-split-borders) | [Baked surfaces](docs/baked-surfaces.md) |
 | --- | --- |
-| ![A ripple ring and a patch of froth in a lit basin](docs/images/particle-preview.jpg) | ![A posed ragdoll beside crates, a stool and an oil drum after simulation](docs/images/physics-arrangement.png) |
-| Seek particle effects, moving attachments and compiled tint in the viewport. | Pose ragdolls, drop props and bake the results you choose. |
+| ![Terrain running in CS:S](docs/images/terrain-native.png) | ![Baked lighting on arches, terrain, stairs and wooden props](docs/images/baked-surfaces.png) |
+| Compile connected terrain with lighting and collision. | View final baked surfaces and locate exact prop-lighting samples. |
+
+| [Compiler visibility](docs/visibility.md) | [Prop leaf bounds](docs/baked-prop-vertices.md) |
+| --- | --- |
+| ![Complete PVS destination bounds in a three-room map](docs/images/visibility-pvs.png) | ![Complete native static-prop leaf bounds](docs/images/prop-leaf-bounds.png) |
+| Inspect native leaves, portals and complete PVS/PAS bounds. | Show every compiled leaf bound assigned to a static prop. |
+
+| [Final compiled details](docs/compiled-details.md) | [Radar overview](docs/compile-and-play.md#radar-overview) |
+| --- | --- |
+| ![Final details use baked HDR style colours](docs/images/compiled-detail-radiance.png) | ![An indoor map cutaway with corridors and raised steps](docs/images/radar-overview.png) |
+| Preview final models and cards with baked LDR/HDR styles. | Generate and pack a CS:S minimap during compilation. |
 
 Counter-Strike: Source and its assets are not included.

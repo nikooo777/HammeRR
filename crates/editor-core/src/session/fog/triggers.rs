@@ -16,6 +16,7 @@ use crate::session::Session;
 
 pub(super) const MAX_GENERATED_ACTIONS: usize = map_core::fog::MAX_TRIGGER_ACTIONS;
 
+#[derive(PartialEq)]
 pub(super) struct Trigger {
     label: String,
     definition: Result<TriggerDefinition, String>,
@@ -185,7 +186,7 @@ impl Session {
     fn trigger_touch_admission(&self, trigger: u32, touch: TriggerTouchKind) -> Result<(), String> {
         self.fog_event_admission()?;
         if !self.fog_preview.settings.enabled {
-            return Err("Enable Fog preview before declaring a trigger touch".into());
+            return Err("Turn the fog preview on before declaring a trigger touch".into());
         }
         self.initial_player_controller()?;
         let catalog = self

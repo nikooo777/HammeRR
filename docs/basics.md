@@ -28,6 +28,8 @@ Commands that open a dialog end with "…". Hover a toolbar or rail icon to see 
 2. Type part of a command, menu name, object ID, class, name or material.
 3. Use the arrow keys to choose a result, then press <kbd>Enter</kbd>.
 
+![Searching for a command by name over the dimmed viewport](images/command-search.png)
+
 Commands run exactly like their menu items and show their current keyboard shortcut. Unavailable commands appear dimmed.
 Objects select and frame the chosen object. <kbd>Esc</kbd> or a click outside closes the search.
 
@@ -49,7 +51,7 @@ Highlighted rows contain the current selection. Large groups show their first 50
 | Planar pan / zoom | Right-drag / mouse wheel. |
 | Change projection | Use the projection menu in the viewport header: **Perspective**, **Top · XY**, **Front · XZ**, **Side · YZ**. |
 | Frame the selection | The physical <kbd>F</kbd> position, or **Frame selection** in the viewport header. With no selection, frame the map. |
-| Select / toggle | Click / <kbd>Ctrl</kbd>+click. |
+| Select / toggle | Click / <kbd>Ctrl</kbd>+click. A flat view takes the smallest object under the pointer and skips sky brushes. |
 | Select an area | Drag on empty space; release to select. |
 | Duplicate / delete | <kbd>Ctrl</kbd>+<kbd>D</kbd> / <kbd>Del</kbd>. |
 | Undo / redo | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd>. |
@@ -66,9 +68,11 @@ Set **Fly speed** under **Overlays → Camera**, or scroll while flying.
 4. Click a pane to make it active. An orange outline marks it, and its header adds shading, **Overlays**, framing and saved views. Edit, pick or navigate there.
 5. Choose **View → Frame all views** to frame the selection in each visible pane. With no selection, frame the map.
 
-![Four views of the chapel share the selected pumpkin](images/coordinated-views.png)
+![The chapel in a lit 3D view beside top, front and side wireframes](images/coordinated-views.png)
 
-All panes share map edits, selection, Undo, shading and display switches. Each pane keeps its own camera.
+All panes share map edits, selection, Undo and display switches. Each pane keeps its own camera.
+Top, front and side views start as wireframes, so the sky and ceilings do not cover the map.
+The shading menu of a flat view changes all flat views. The 3D view keeps its own shading.
 Enable **View → View layout → Link orthographic pan and zoom** to move and zoom orthographic cameras together. Perspective cameras stay independent.
 
 Finish or cancel a captured drag or pick before changing panes or layouts.
@@ -113,6 +117,8 @@ Choose a mode in the viewport header, or under **View → Shading**.
 | **Lightmap density** | Authored lighting sample spacing. |
 | **Smoothing groups** | Membership in the selected smoothing group. |
 
+The 3D view and the flat views remember their own mode. Flat views start in **Wireframe**.
+
 | Flat shading | Wireframe |
 | --- | --- |
 | ![Courtyard geometry without textures](images/courtyard-flat.png) | ![Courtyard brush edges](images/courtyard-wireframe.png) |
@@ -125,7 +131,7 @@ previews, authored lighting, sky, ropes and instance contents. The most common
 switches are also in the **View** menu. Click outside the panel to close it.
 
 Clear **Tool textures** to hide tool brushes from display and picking.
-Enable **Directional surface shading** to make slopes easier to see.
+Enable **Slope shading** to make slopes easier to see.
 This fixed editor light does not show baked lighting.
 
 ## Selection outlines

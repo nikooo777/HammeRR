@@ -25,7 +25,7 @@ mod terrain;
 
 pub const BRUSH_MODEL_PREVIEW_REASON: &str = "Refresh resolves child func_brush and func_wall pivots and initial poses from the saved solids and mounted materials. Picking and framing use the posed bodies. Origin brushes and invisible water volumes have no reference geometry.";
 pub const STATIC_PROP_PREVIEW_REASON: &str = "Refresh checks static-prop sources without reading models. Enable Instance contents to load supported models for display, root-reference picking and framing. Models use the shared model cache; Reload models refreshes assets.";
-pub const ENVIRONMENT_LIGHT_PREVIEW_REASON: &str = "Enable Instance contents to see light markers. Select the reference to show spotlight cones and sun direction. Unshadowed authored lighting in Textured view shares the parent's light and sun limits.";
+pub const ENVIRONMENT_LIGHT_PREVIEW_REASON: &str = "Enable Instance contents to see light markers. Select the reference to show spotlight cones and sun direction. Map lights in Textured view shares the parent's light and sun limits.";
 pub const FOG_PREVIEW_REASON: &str = "Child fog markers select and frame with their outer reference. Child controllers cannot drive the parent's Fog preview.";
 pub const LIGHTING_ORIGIN_PREVIEW_REASON: &str =
     "Lighting-origin markers select and frame with their outer reference.";
@@ -37,7 +37,7 @@ pub const OVERLAY_PREVIEW_REASON: &str = "Enable Instance contents in Textured v
 pub const CUBEMAP_PREVIEW_REASON: &str =
     "Cubemap sample markers select and frame with their outer reference.";
 
-const SPRITE_PREVIEW_REASON: &str = "Enable Sprite resources. Use a centered sprite with zero final angles and an env_sprite FGD. Select the image to pick the reference.";
+const SPRITE_PREVIEW_REASON: &str = "Turn on Sprites. Use a centered sprite with zero final angles and an env_sprite FGD. Select the image to pick the reference.";
 
 pub const HELPER_PREVIEWS: [(&str, &str, &str, &str); 8] = [
     (

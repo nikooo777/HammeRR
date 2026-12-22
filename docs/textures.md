@@ -15,6 +15,8 @@ Apply materials and control their placement on brush faces.
 
 ![Different materials on the faces of one brush](images/face-materials.png)
 
+![Stone, crate, door and grass materials in the material browser](images/material-browser.png)
+
 **Cancel** preserves the previous choice. Object mode applies the material to complete brushes.
 The browser includes **Used in this map**, **Recently applied** and **Favorites**.
 
@@ -175,12 +177,15 @@ The same seed and source reproduce the same offsets. Applying again adds another
 
 ## Map faces together
 
-1. Open **Map textures together…** for the selected faces.
-2. Choose **Fit faces together** or **Project along current view**.
-3. Choose a material and tile counts.
-4. Click **Preview mapping**, then **Apply mapping**.
+1. Choose **Brush → Materials → Map textures together…**. The panel opens beside the view.
+2. Click the first face, then Ctrl+click the others.
+3. Under **Method**, choose **Fit flat faces** or **Project from the view**.
+4. Choose a material and the number of **Tiles** across and down.
+5. Check the preview in the view, then click **Apply**.
 
-Grouped fitting requires coplanar faces. View projection rejects edge-on faces.
+**Fit flat faces** needs faces that lie in one plane.
+**Project from the view** uses your camera direction and rejects faces seen edge-on.
+After moving the camera, click **Project from here**.
 
 ## Replace a material
 
@@ -195,9 +200,14 @@ Texture placement and face lighting remain unchanged. Source changes require ano
 
 ## Face lighting
 
-1. Select faces and open **Face lighting…**.
-2. Set lightmap scale and smoothing groups.
-3. Click **Preview settings**, then **Apply settings**.
+1. Choose **Brush → Materials → Face lighting…**. The panel opens beside the view.
+2. Click a face. Ctrl+click adds more.
+3. Set **Lightmap** or click one of the common sizes.
+4. Click the smoothing groups the faces should belong to.
+5. Click **Apply**, or click another face to keep the changes and go on.
+
+An outlined group number means only some of the faces are in that group.
+**Show** colors the map by lightmap **Density** or by one smoothing **Group** while the panel is open.
 
 Smaller lightmap scale adds samples and increases build work.
 Faces that share a smoothing group can blend corner normals.

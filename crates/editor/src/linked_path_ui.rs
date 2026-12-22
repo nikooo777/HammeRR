@@ -474,6 +474,29 @@ fn with_session<R>(
     }
 }
 
+fn load_selected(
+    window: &LinkedPathWindow,
+    session: &Session,
+    form: &RefCell<Form>,
+) -> Result<(), String> {
+    if form.borrow().generation != session.document_generation() {
+        return Err("Map changed; reopen Edit linked path…".into());
+    }
+    let selected = session.selected_ids();
+    let [map_core::ObjectId::Entity(id)] = selected.as_slice() else {
+        return Err("Select one existing path_corner or path_track node".into());
+    };
+    let state = session.inspect_existing_linked_path(*id)?;
+    load_preview(window, &state)?;
+    form.borrow_mut().existing_seed = preview_seed(&state)?;
+    form.borrow_mut().existing_snapshot = state["snapshot"].as_str().map(str::to_owned);
+    load_source(form, &state);
+    window.set_operation_index(0);
+    form.borrow_mut().dirty = true;
+    window.set_message("".into());
+    Ok(())
+}
+
 impl Controller {
     pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
         let window = LinkedPathWindow::new()?;
@@ -600,24 +623,7 @@ impl Controller {
             let (window, access, form) = (window.as_weak(), access.clone(), form.clone());
             move || {
                 with_session(&window, &access, |window, session| {
-                    let result = (|| {
-                        if form.borrow().generation != session.document_generation() {
-                            return Err("Map changed; reopen Edit linked path…".into());
-                        }
-                        let selected = session.selected_ids();
-                        let [map_core::ObjectId::Entity(id)] = selected.as_slice() else {
-                            return Err("Select one existing path_corner or path_track node".into());
-                        };
-                        let state = session.inspect_existing_linked_path(*id)?;
-                        load_preview(window, &state)?;
-                        form.borrow_mut().existing_seed = preview_seed(&state)?;
-                        form.borrow_mut().existing_snapshot = state["snapshot"].as_str().map(str::to_owned);
-                        load_source(&form, &state);
-                        window.set_operation_index(0);
-                        form.borrow_mut().dirty = true;
-                        window.set_message("Preview changes to review their links. Class or loop conversion keeps the original nodes; finish membership edits in a separate Apply.".into());
-                        Ok::<_, String>(())
-                    })();
+                    let result = load_selected(window, session, &form);
                     if let Err(error) = result {
                         window.set_message(error.into());
                     }
@@ -1023,6 +1029,9 @@ impl Controller {
                     &self.window,
                     vec![point_row(origin, 0), point_row(origin + DVec3::X * step, 1)],
                 );
+                if session.selected_ids().len() == 1 {
+                    let _ = load_selected(&self.window, session, &self.form);
+                }
             } else if let Err(error) = load_preview(&self.window, &state["preview"]) {
                 self.window.set_message(error.into());
             } else if let Ok(Some(seed)) = preview_seed(&state["preview"])

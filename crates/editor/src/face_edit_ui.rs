@@ -1,7 +1,11 @@
-use crate::session::{Actor, Session};
-use map_core::surface::FaceId;
+use std::cell::{Cell, RefCell};
 
-#[derive(Clone)]
+use map_core::surface::{self, FaceId};
+
+use crate::docked_tool::HiddenTint;
+use crate::session::{Actor, Session};
+
+#[derive(Clone, PartialEq)]
 pub(crate) struct Context {
     pub(crate) faces: Vec<FaceId>,
     generation: u64,
@@ -27,6 +31,92 @@ impl Context {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct FaceDraft {
+    source: RefCell<Option<Context>>,
+    token: Cell<Option<u64>>,
+    tint: HiddenTint,
+}
+
+impl FaceDraft {
+    pub(crate) fn open(&self, session: &mut Session) {
+        session.cancel_face_preview();
+        session.select_faces_of_selection();
+        self.tint.hide(session);
+    }
+
+    pub(crate) fn is_current(&self, session: &Session) -> bool {
+        self.source.borrow().as_ref() == Some(&Context::capture(session, session.selected_faces()))
+    }
+
+    pub(crate) fn follow(&self, session: &Session) -> Vec<FaceId> {
+        let faces = session.selected_faces();
+        self.token.set(None);
+        self.source
+            .replace(Some(Context::capture(session, faces.clone())));
+        faces
+    }
+
+    pub(crate) fn remember(&self, session: &Session) -> bool {
+        self.token.set(session.face_preview_token());
+        self.token.get().is_some()
+    }
+
+    pub(crate) fn discard(&self, session: &mut Session) {
+        cancel_preview(session, &mut self.token.take());
+    }
+
+    pub(crate) fn commit(&self, session: &mut Session) -> Result<Option<usize>, String> {
+        let Some(token) = self.token.take() else {
+            return Ok(None);
+        };
+        session.check_face_preview_token(Some(token))?;
+        session.commit_face_preview(Actor::User).map(Some)
+    }
+
+    pub(crate) fn close(&self, session: &mut Session) {
+        self.discard(session);
+        self.source.take();
+        self.tint.restore(session);
+    }
+}
+
+pub(crate) fn shared_material(session: &Session, faces: &[FaceId]) -> String {
+    let mut names = faces
+        .iter()
+        .filter_map(|face| surface::side(session.document(), *face))
+        .map(|side| side.material.to_ascii_lowercase());
+    let Some(first) = names.next() else {
+        return String::new();
+    };
+    if names.all(|name| name == first) {
+        first
+    } else {
+        String::new()
+    }
+}
+
+pub(crate) fn number(value: &str, name: &str) -> Result<Option<f64>, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
+        .map(Some)
+        .ok_or_else(|| format!("Enter the {name} as a number."))
+}
+
+pub(crate) fn lightmap_scale(value: &str) -> Result<Option<u32>, String> {
+    Ok(number(value, "lightmap scale")?.map(|scale| {
+        scale
+            .round()
+            .clamp(1.0, f64::from(surface::MAX_LIGHTMAP_SCALE)) as u32
+    }))
+}
+
 pub(crate) fn foreign_preview(session: &Session, token: Option<u64>) -> bool {
     session.face_preview_token().is_some() && session.face_preview_token() != token
 }
@@ -36,20 +126,4 @@ pub(crate) fn cancel_preview(session: &mut Session, token: &mut Option<u64>) {
         session.cancel_face_preview();
     }
     *token = None;
-}
-
-pub(crate) fn commit_preview(
-    session: &mut Session,
-    token: Option<u64>,
-    preview: bool,
-    message: &str,
-) -> Result<Option<usize>, String> {
-    if !preview && foreign_preview(session, token) {
-        return Err(message.into());
-    }
-    if !preview && token.is_some() {
-        session.check_face_preview_token(token)?;
-        return session.commit_face_preview(Actor::User).map(Some);
-    }
-    Ok(None)
 }

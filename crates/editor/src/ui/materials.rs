@@ -1363,7 +1363,7 @@ fn bind_material_choice(window: &MaterialWindow, app: &AppWindow, ui: &SharedUi)
                     }
                 } else if ui.borrow().material_for_group {
                     if let Some(controller) = &ui.borrow().surface_group {
-                        controller.choose_material(&mut session, &material);
+                        controller.choose_material(&session, &material);
                     }
                 } else if ui.borrow().material_for_faces {
                     if let Some(surface) = &ui.borrow().surface_window {
@@ -1536,11 +1536,9 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
             .get_material()
             .to_string()
     } else if key == "@group" {
-        ui.borrow()
-            .surface_group
-            .as_ref()
-            .map(|controller| controller.window.get_material().to_string())
-            .unwrap_or_default()
+        app.global::<crate::GroupTextureTool>()
+            .get_material()
+            .to_string()
     } else if key == "@clip" {
         app.get_clip_material().to_string()
     } else if key == "@faces" {

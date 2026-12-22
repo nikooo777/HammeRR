@@ -69,13 +69,13 @@ behavior.
 1. Select the objects to copy and open **Edit → Arrange → Surface scatter…**.
 2. Click **Faces** in the toolbar and select the brush or terrain faces to cover. The preview appears.
 3. Set **Copies**. Click **Shuffle** for another layout; the **Layout** number brings the same one back.
-4. Set the ranges for **Turn (°)** and **Scale**, and the **Distance** from the surface.
+4. Set the ranges for **Turn (°)** and **Scale**, and set **Raise by** to lift the copies off the surface.
 5. Clear **Turn to match the surface** to keep the copies upright.
 6. Click **Create copies**.
 
 **Copy** and **Onto** show what is in use. Select other objects or faces to replace them.
 
-![Scaled crates follow sculpted hills](images/surface-scatter.png)
+![Gravestones spread over a hill beside the chapel](images/tool-scatter.png)
 
 Each copy repeats all the selected objects. The same layout number, objects,
 faces and settings always give the same result. Larger triangles
@@ -83,8 +83,9 @@ receive proportionally more samples. Terrain uses its prepared triangles.
 
 **Turn to match the surface** points the up axis of the first object away from
 the surface. **Turn (°)** rotates around that direction, or around world Z for
-upright copies. **Stand on the origin or center** uses the origin of a single
-point entity, or the center of anything else. Clear it to choose a **Pivot**.
+upright copies. **Stand on** chooses the part that touches the surface. **Bottom**
+is the lowest point. **Origin** is the origin of a single point entity, or the
+center of anything else.
 
 Each copy receives one uniform factor from the **Scale** range. Copies can
 overlap or enter geometry. Scatter does not settle objects with physics or keep

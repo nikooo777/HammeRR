@@ -16,7 +16,7 @@ See [Preview surface glow](#preview-surface-glow) for the editor display.
 4. Click **Apply properties**. **Cancel** discards the draft.
 5. Open **Build settings…** and choose **Direct LDR** or **Direct LDR + HDR**.
 6. Choose **Sampling quality**, then **Compile**.
-7. Open **Build details…**. Check **Diagnostics** for the emitted face count and errors.
+7. Open **Build results…**. Check **Diagnostics** for the emitted face count and errors.
 
 ![A white panel casts red baked light onto a surface and a prop in CS:S](images/material-emission-native.png)
 
@@ -46,7 +46,7 @@ comments are accepted. Duplicate material/channel assignments reject.
 
 1. Apply a supported material with `$selfillum 1`, such as `props/plasticexitsign001a`.
 2. Choose **Textured** in the viewport header.
-3. Open **Overlays** and enable **Unshadowed authored lighting** to check the surface under authored lights.
+3. Open **Overlays** and enable **Map lights, no shadows** to check the surface under authored lights.
 
 Plain opaque `LightmappedGeneric` and `VertexLitGeneric` materials use their
 base texture alpha as the glow mask and accept `$selfillumtint` as `[0–1]`
@@ -104,7 +104,7 @@ can use these emitters in the viewport.
 1. Open **World settings…** and set a nonblank **Emission file**.
 2. Enable **Native direct emission**.
 3. Click **Apply properties**, then compile with **Direct LDR** or **Direct LDR + HDR**.
-4. Check **Native emission surface lights** in **Build details…**.
+4. Check **Native emission surface lights** in **Build results…**.
 5. Open **Compiled lights…**, choose **LDR** or **HDR**, and select a row whose
    **Kind** is `surface`.
 6. Read **Comes from** for the captured original material and root face
@@ -148,7 +148,7 @@ Resolve opaque, cutout and supported scalar or RGB fractional shadows across the
 1. Open **World settings…** and set **Emission file**.
 2. Enable **Exact emission visibility**, then click **Apply properties**.
 3. Compile with **Direct LDR** or **Direct LDR + HDR**.
-4. Open **Build details…**. **Emission visibility policy** should read
+4. Open **Build results…**. **Emission visibility policy** should read
    **Exact byte coverage · native axial / rational oblique integration**.
    Check the conversion and numerical bounds below.
 
@@ -263,7 +263,7 @@ between regions with identical coverage when their exact union is convex.
 Shadow boundaries stay fixed. Narrow openings and complex cuts can still exceed
 numeric or work limits.
 
-**Build details…** separates **Native fragment conversion bound (dimensionless)**
+**Build results…** separates **Native fragment conversion bound (dimensionless)**
 from **Rational numerical enclosure bound, before radiance**. The
 **Conversion + rational enclosure bound, before radiance** combines them per
 LDR/HDR receiver. Individual source-triangle conversion or numerical enclosures

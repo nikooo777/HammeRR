@@ -228,10 +228,7 @@ impl Session {
 
     fn selected_overlay_source(&self) -> Result<(Vec<FaceId>, Definition), String> {
         if !self.face_mode || self.face_selection.is_empty() {
-            return Err(
-                "Select world/detail faces or terrain patches with a common projection plane"
-                    .into(),
-            );
+            return Err("Select faces or terrain that lie in one plane".into());
         }
         self.overlay_context()?;
         source_budget(self.face_selection.len())?;

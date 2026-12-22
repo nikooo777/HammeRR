@@ -530,7 +530,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Inspect shared authored-model, static Sprite resource, general-helper, FGD icon/model-guide display switches and bounded visual-resource diagnostics. Same settings as Overlays and set_view/render_view. These switches preserve geometric picking, exact bounds and selection ownership; hidden authored meshes retain wire bounds and known errors retain amber markers. Sprite resources show static images with optional authored color and sampled FX. Reported error counts cover the stated admitted-resource scope, not full map validation.",
+        description = "Inspect shared authored-model, static Sprite resource, general-helper, FGD icon/model-guide display switches and bounded visual-resource diagnostics. Same settings as Overlays and set_view/render_view. These switches preserve geometric picking, exact bounds and selection ownership; hidden authored meshes retain wire bounds and known errors retain amber markers. Sprites show static images with optional authored color and sampled FX. Reported error counts cover the stated admitted-resource scope, not full map validation.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn get_helper_presentation(&self) -> ToolResult {
@@ -598,6 +598,7 @@ impl EditorServer {
             session.preflight_compiled_details();
             session.preflight_baked_surfaces();
             session.preflight_compiled_prop_leaf_bounds();
+            session.preflight_fog_preview();
             let default_camera = CameraSpec::default();
             let camera_spec = args.camera.as_ref().unwrap_or(&default_camera);
             let camera_result = match args.pane {

@@ -148,7 +148,7 @@ fn present(window: &EntityGalleryWindow, state: &RefCell<State>, session: &Sessi
     window.set_message(if let Some(error) = draft["error"].as_str() {
         error.into()
     } else if !own {
-        "Show shared draft to take ownership before applying or cancelling.".into()
+        "Someone else opened these examples. Click Take over to place or cancel them.".into()
     } else if state.dirty {
         "Settings changed. Preview again before placing.".into()
     } else if count > 0 {

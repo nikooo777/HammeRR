@@ -8,8 +8,8 @@ Show [Baked surfaces](baked-surfaces.md) at the same time to include compiled
 brushes, terrain and static props. Channel and style controls remain separate.
 
 1. Click **Compile**.
-2. Open **Build details… → Compiled details…**. You can also use **Build → Inspect compiled map → Compiled details…**.
-3. Click **Prepare**. Use **Cancel preparation** to stop the reader.
+2. Open **Build → Inspect compiled map → Compiled details…**.
+3. Click **Prepare**. Use **Cancel** to stop the reader.
 4. Click **Show**. A missing asset or unsupported material stops the complete layer.
 5. Set **Lighting → Baked LDR** to show stored static colors. Use **Editor shading** for the normal preview.
 6. Use **Refresh**, **Previous** and **Next** to inspect placements and stored lighting.

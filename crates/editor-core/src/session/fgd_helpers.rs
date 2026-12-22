@@ -329,7 +329,7 @@ impl Session {
             }
             if preview.requested {
                 if let Some(error) = &preview.error {
-                    status += &format!(". Sprite appearance unavailable ({error})");
+                    status += &format!(". Sprite colors and glow unavailable ({error})");
                 }
                 for input in [
                     &preview.rendermode,

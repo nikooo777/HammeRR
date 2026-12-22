@@ -7,9 +7,9 @@ Control resource display and inspect the complete selection without changing map
 ## Choose display categories
 
 1. Open **Overlays** in the viewport header.
-2. Use **Authored models** for MDL meshes. Hidden meshes retain wire bounds.
-3. Use **Sprite resources** for static sprites, **Entity images** for FGD icons,
-   and **Entity model guides** for FGD studio resources.
+2. Use **Models** for MDL meshes. Hidden meshes retain wire bounds.
+3. Use **Sprites** for static sprites, **Entity icons** for FGD icons,
+   and **Guide models** for FGD studio resources.
 4. Use **Entity helpers** for ordinary point/light markers and FGD geometric guides.
 5. Keep **Selection tint** and **Selection outlines** on or off independently.
 

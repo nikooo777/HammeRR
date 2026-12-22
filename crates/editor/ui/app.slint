@@ -7,7 +7,7 @@ export { WorkspaceWindow } from "workspace-shell.slint";
 export { WorkspaceDocumentTab }
 import { ViewportPaneView, ViewportPane, ViewportPaneSize } from "viewport-pane.slint";
 export { ViewportPane, ViewportPaneSize }
-import { AssetGroup, AssetGroupList, Badge, DockTab, FieldRow, Icon, IconButton, ListFrame, MaterialField, MutedText, OverlayLink, OverlayNote, OverlaySwitch, Pager, SectionHeader, Segmented, SelectableRow, Separator, ToolTile, VectorRow, ToolPanel } from "kit.slint";
+import { AssetGroup, AssetGroupList, Badge, CheckRow, DockTab, FieldRow, Icon, IconButton, ListFrame, MaterialField, MutedText, OverlayLink, OverlayNote, OverlaySwitch, Pager, SectionHeader, Segmented, SelectableRow, Separator, ToolTile, VectorRow, ToolPanel } from "kit.slint";
 export { ExternalComparisonWindow, ComparisonRow } from "external-comparison.slint";
 export { EntityGalleryWindow, EntityGalleryClassRow, EntityGalleryPreviewRow } from "entity-gallery.slint";
 export { EntityGraphWindow, EntityGraphRow, EntityGraphNode, EntityGraphEdge } from "entity-graph.slint";
@@ -55,11 +55,13 @@ import { MeasurePanel, MeasureTool } from "measure-tool.slint";
 export { PathTool } from "path-tool.slint";
 export { MeasureTool } from "measure-tool.slint";
 export { VolumeTool } from "volume-tool.slint";
-export { SurfaceGroupWindow } from "surface-group.slint";
+import { GroupTexturePanel, GroupTextureTool } from "surface-group.slint";
+export { GroupTextureTool } from "surface-group.slint";
 export { MaterialReplaceWindow } from "material-replace.slint";
 import { ShapePanel, ShapeTool } from "shapes.slint";
 export { ShapeTool } from "shapes.slint";
-export { LightingWindow, LightingGroup } from "lighting.slint";
+import { LightingPanel, LightingTool } from "lighting.slint";
+export { LightingGroup, LightingTool } from "lighting.slint";
 export { ContextWindow, ContextRow } from "context.slint";
 export { TerrainTrianglesWindow, TerrainTriangleRow } from "terrain-triangles.slint";
 export {ModelWindow} from "models.slint";
@@ -1314,7 +1316,7 @@ component PropertyField inherits VerticalLayout {
     if root.show-help && root.detail != "": Text { text: root.detail; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font-small; }
     if root.field.control == "flags": VerticalLayout {
         spacing: 2px;
-        for flag in root.field.flags: CheckBox {
+        for flag in root.field.flags: CheckRow {
             text: flag.label;
             checked: flag.checked;
             enabled: !root.field.read-only;
@@ -2265,7 +2267,7 @@ component TransformVector inherits HorizontalLayout {
     LineEdit { enabled: root.enabled; min-width: 0px; preferred-width: 80px; horizontal-stretch: 1; text <=> root.z-value; input-type: decimal; accepted => { root.apply(); } }
 }
 
-export enum DockedTool { none, hollow, carve, merge, array, scatter, placement, shape, polygon, entity, rope, paste, volume, path, measure, overlay, texture, reshape, terrain }
+export enum DockedTool { none, hollow, carve, merge, array, scatter, placement, shape, polygon, entity, rope, paste, volume, path, measure, overlay, texture, group-texture, lighting, reshape, terrain }
 
 export component AppWindow inherits Window {
     title: (root.background-display ? "HammeRR background: " : "") + root.map-title + " - HammeRR";
@@ -2476,7 +2478,7 @@ export component AppWindow inherits Window {
     in property <string> lighting-error;
     in-out property <bool> normal-maps: false;
     in-out property <bool> surface-shading: false;
-    in property <string> normal-map-status: "Normal map preview is off";
+    in property <string> normal-map-status: "Normal maps are off";
     in-out property <int> sky-channel: 0;
     in-out property <string> sky-exposure-ev: "0";
     in property <string> sky-preview-error;
@@ -2763,6 +2765,8 @@ export component AppWindow inherits Window {
         : root.docked-tool == DockedTool.overlay ? "Overlay"
         : root.docked-tool == DockedTool.terrain ? "Terrain"
         : root.docked-tool == DockedTool.texture ? "Textures"
+        : root.docked-tool == DockedTool.group-texture ? "Map together"
+        : root.docked-tool == DockedTool.lighting ? "Lighting"
         : root.docked-tool == DockedTool.reshape ? "Reshape"
         : "Place";
     property <bool> viewport-tool: root.docked-tool == DockedTool.shape || root.docked-tool == DockedTool.polygon || root.docked-tool == DockedTool.entity || root.docked-tool == DockedTool.rope || root.docked-tool == DockedTool.paste || root.docked-tool == DockedTool.path || root.docked-tool == DockedTool.measure || root.docked-tool == DockedTool.overlay;
@@ -2782,7 +2786,8 @@ export component AppWindow inherits Window {
         : root.docked-tool == DockedTool.path ? "Click the points in order · Backspace removes the last one · Enter creates the path · Esc cancels"
         : root.docked-tool == DockedTool.reshape ? "Click to pick · Ctrl+click adds more · drag an arrow to move · Enter applies · Esc closes the tool"
         : root.docked-tool == DockedTool.terrain ? root.terrain-hint
-        : root.docked-tool == DockedTool.texture ? "Click a face to edit it · Ctrl+click adds more · Enter applies · Esc closes the tool"
+        : root.docked-tool == DockedTool.texture || root.docked-tool == DockedTool.lighting ? "Click a face to edit it · Ctrl+click adds more · Enter applies · Esc closes the tool"
+        : root.docked-tool == DockedTool.group-texture ? "Click a face · Ctrl+click adds more · Enter applies · Esc cancels"
         : root.docked-tool == DockedTool.overlay ? "Click a surface to place the overlay · Enter adds it · Esc cancels"
         : root.docked-tool == DockedTool.measure ? "Click two points to measure · Enter keeps the ruler · Esc closes the tool"
         : root.docked-tool == DockedTool.paste ? "Click to move the copy there · Enter pastes · Esc cancels"
@@ -2816,6 +2821,8 @@ export component AppWindow inherits Window {
         else if root.docked-tool == DockedTool.measure { MeasureTool.cancel(); }
         else if root.docked-tool == DockedTool.overlay { OverlayTool.cancel(); }
         else if root.docked-tool == DockedTool.texture { TextureTool.cancel(); }
+        else if root.docked-tool == DockedTool.group-texture { GroupTextureTool.cancel(); }
+        else if root.docked-tool == DockedTool.lighting { LightingTool.cancel(); }
         else if root.docked-tool == DockedTool.terrain { TerrainTool.cancel(); }
         else if root.docked-tool == DockedTool.reshape { ReshapeTool.cancel(); }
     }
@@ -2837,6 +2844,8 @@ export component AppWindow inherits Window {
         if root.docked-tool == DockedTool.volume && VolumeTool.ready { VolumeTool.apply(); return true; }
         if root.docked-tool == DockedTool.reshape && ReshapeTool.can-apply && !ReshapeTool.cutting { ReshapeTool.apply(); return true; }
         if root.docked-tool == DockedTool.texture && TextureTool.ready { TextureTool.apply(); return true; }
+        if root.docked-tool == DockedTool.group-texture && GroupTextureTool.ready { GroupTextureTool.apply(); return true; }
+        if root.docked-tool == DockedTool.lighting && LightingTool.ready { LightingTool.apply(); return true; }
         if root.docked-tool == DockedTool.terrain && TerrainTool.ready { TerrainTool.apply(); return true; }
         if root.docked-tool == DockedTool.overlay && OverlayTool.ready { OverlayTool.apply(); return true; }
         if root.docked-tool == DockedTool.path && PathTool.ready { PathTool.apply(); return true; }
@@ -2923,7 +2932,7 @@ export component AppWindow inherits Window {
         { id: "show-grid", title: root.grid-visible ? "Hide grid" : "Show grid", group: "View", enabled: true },
         { id: "snap", title: root.snap-grid ? "Turn off snap to grid" : "Turn on snap to grid", group: "View", enabled: true },
         { id: "selection-outlines", title: root.selection-outlines ? "Hide selection outlines" : "Show selection outlines", group: "View", enabled: true },
-        { id: "authored-lighting", title: root.lighting-preview ? "Turn off unshadowed authored lighting" : "Turn on unshadowed authored lighting", group: "View › Previews", enabled: true },
+        { id: "authored-lighting", title: root.lighting-preview ? "Turn off map lights" : "Turn on map lights", group: "View › Previews", enabled: true },
         { id: "sky3d", title: "3D sky preview…", group: "View › Previews", enabled: true },
         { id: "fog", title: "Fog preview…", group: "View › Previews", enabled: true },
         { id: "rope-preview", title: "Rope preview…", group: "View › Previews", enabled: true },
@@ -2973,8 +2982,8 @@ export component AppWindow inherits Window {
         { id: "sample-face", title: "Sample face texture", group: "Brush › Materials", enabled: root.can-sample-face, needs: "Select one face first" },
         { id: "textures", title: "Edit face textures…", group: "Brush › Materials", enabled: true },
         { id: "face-textures", title: "Wrap, copy or vary textures…", group: "Brush › Materials", enabled: root.has-faces, needs: "Select faces first (Faces mode)" },
-        { id: "map-textures", title: "Map textures together…", group: "Brush › Materials", enabled: root.has-faces, needs: "Select faces first (Faces mode)" },
-        { id: "face-lighting", title: "Face lighting…", group: "Brush › Materials", enabled: root.has-faces, needs: "Select faces first (Faces mode)" },
+        { id: "map-textures", title: "Map textures together…", group: "Brush › Materials", enabled: true },
+        { id: "face-lighting", title: "Face lighting…", group: "Brush › Materials", enabled: true },
         { id: "replace-materials", title: "Replace materials…", group: "Brush › Materials", enabled: true },
         { id: "place-overlay", title: "Place overlay…", group: "Brush › Materials", enabled: true },
         { id: "overlay", title: "Fit overlays to faces…", group: "Brush › Materials", enabled: true },
@@ -3323,7 +3332,7 @@ export component AppWindow inherits Window {
             MenuItem { title: root.with-keys("Selection outlines", root.keys.selection-outlines); checkable: true; checked <=> root.selection-outlines; activated => { root.options-changed(); } }
             Menu {
                 title: "Previews";
-                MenuItem { title: "Unshadowed authored lighting"; checkable: true; checked <=> root.lighting-preview; activated => { root.options-changed(); } }
+                MenuItem { title: "Map lights, no shadows"; checkable: true; checked <=> root.lighting-preview; activated => { root.options-changed(); } }
                 MenuItem { title: "3D sky preview…"; activated => { root.sky3d-preview(); } }
                 MenuItem { title: "Fog preview…"; activated => { root.fog-preview(); } }
                 MenuItem { title: "Rope preview…"; activated => { root.inspect-rope-preview(); } }
@@ -3376,8 +3385,8 @@ export component AppWindow inherits Window {
                 MenuItem { title: "Sample face texture"; enabled: root.can-sample-face; activated => { root.sample-face-texture(); } }
                 MenuItem { title: "Edit face textures…"; activated => { root.edit-textures(); } }
                 MenuItem { title: "Wrap, copy or vary textures…"; enabled: root.has-faces; activated => { root.edit-face-textures(); } }
-                MenuItem { title: "Map textures together…"; enabled: root.has-faces; activated => { root.map-face-group(); } }
-                MenuItem { title: "Face lighting…"; enabled: root.has-faces; activated => { root.edit-face-lighting(); } }
+                MenuItem { title: "Map textures together…"; activated => { root.map-face-group(); } }
+                MenuItem { title: "Face lighting…"; activated => { root.edit-face-lighting(); } }
                 MenuItem { title: "Replace materials…"; activated => { root.replace-materials(); } }
                 MenuItem { title: "Place overlay…"; activated => { root.place-overlay(); } }
                 MenuItem { title: "Fit overlays to faces…"; activated => { root.create-overlay(); } }
@@ -4005,12 +4014,12 @@ export component AppWindow inherits Window {
                                         SectionHeader { text: "ENTITIES"; expanded <=> root.overlay-entities-open; }
                                         if root.overlay-entities-open: VerticalLayout {
                                             spacing: 2px;
-                                            OverlaySwitch { text: "Authored models"; checked <=> root.authored-models; toggled => { root.options-changed(); } }
-                                            OverlaySwitch { text: "Sprite resources"; checked <=> root.sprite-resources; toggled => { root.options-changed(); } }
+                                            OverlaySwitch { text: "Models"; checked <=> root.authored-models; toggled => { root.options-changed(); } }
+                                            OverlaySwitch { text: "Sprites"; checked <=> root.sprite-resources; toggled => { root.options-changed(); } }
                                             OverlaySwitch { text: "Entity helpers"; checked <=> root.entity-helpers; toggled => { root.options-changed(); } }
-                                            OverlaySwitch { text: "Entity images"; checked <=> root.entity-images; toggled => { root.options-changed(); } }
-                                            OverlaySwitch { text: "Sprite appearance"; enabled: root.sprite-resources; checked <=> root.additive-sprite-guides; toggled => { root.options-changed(); } }
-                                            OverlaySwitch { text: "Entity model guides"; checked <=> root.entity-model-guides; toggled => { root.options-changed(); } }
+                                            OverlaySwitch { text: "Entity icons"; checked <=> root.entity-images; toggled => { root.options-changed(); } }
+                                            OverlaySwitch { text: "Sprite colors and glow"; enabled: root.sprite-resources; checked <=> root.additive-sprite-guides; toggled => { root.options-changed(); } }
+                                            OverlaySwitch { text: "Guide models"; checked <=> root.entity-model-guides; toggled => { root.options-changed(); } }
                                             OverlayNote { text: "Hidden guides keep their bounds and can still be picked"; }
                                             if root.helper-presentation-status != "": OverlayNote { text: root.helper-presentation-status; text-color: Theme.warning; }
                                             FieldRow {
@@ -4050,10 +4059,10 @@ export component AppWindow inherits Window {
                                         SectionHeader { text: "SURFACES"; expanded <=> root.overlay-surfaces-open; }
                                         if root.overlay-surfaces-open: VerticalLayout {
                                             spacing: 2px;
-                                            OverlaySwitch { text: "Normal map preview"; checked <=> root.normal-maps; toggled => { root.options-changed(); } }
+                                            OverlaySwitch { text: "Normal maps"; checked <=> root.normal-maps; toggled => { root.options-changed(); } }
                                             if root.normal-maps: OverlayNote { text: root.normal-map-status; }
-                                            OverlaySwitch { text: "Directional surface shading"; checked <=> root.surface-shading; toggled => { root.options-changed(); } }
-                                            if root.surface-shading: OverlayNote { text: root.surface-view == 0 ? "Stronger fixed editor light · authored lighting takes precedence" : "Directional surface shading requires Textured view"; }
+                                            OverlaySwitch { text: "Slope shading"; checked <=> root.surface-shading; toggled => { root.options-changed(); } }
+                                            if root.surface-shading: OverlayNote { text: root.surface-view == 0 ? "A fixed light from one side. Map lights replace it." : "Slope shading needs Textured view"; }
                                             if root.surface-view == 4: FieldRow {
                                                 label: "Highlight group";
                                                 SpinBox { minimum: 1; maximum: 32; value <=> root.smoothing-view-group; edited => { root.surface-view-changed(); } }
@@ -4118,7 +4127,7 @@ export component AppWindow inherits Window {
                                         SectionHeader { text: "LIGHTING"; expanded <=> root.overlay-lighting-open; }
                                         if root.overlay-lighting-open: VerticalLayout {
                                             spacing: 2px;
-                                            OverlaySwitch { text: "Unshadowed authored lighting"; checked <=> root.lighting-preview; toggled => { root.options-changed(); } }
+                                            OverlaySwitch { text: "Map lights, no shadows"; checked <=> root.lighting-preview; toggled => { root.options-changed(); } }
                                             FieldRow {
                                                 label: "Channel";
                                                 ComboBox { model: ["LDR", "HDR"]; current-index <=> root.lighting-channel; selected => { root.options-changed(); } }
@@ -4126,7 +4135,7 @@ export component AppWindow inherits Window {
                                             if root.lighting-preview: OverlaySwitch { text: "Include sky ambient"; checked <=> root.lighting-sky-ambient; toggled => { root.options-changed(); } }
                                             if root.lighting-preview: FieldRow {
                                                 label: "Quality";
-                                                ComboBox { model: ["Fast · vertex", "Detail · per-fragment"]; current-index <=> root.lighting-quality; selected => { root.options-changed(); } }
+                                                ComboBox { model: ["Fast", "Detail"]; current-index <=> root.lighting-quality; selected => { root.options-changed(); } }
                                             }
                                             if root.lighting-preview: FieldRow {
                                                 label: root.legacy-exposure-enabled ? "Exposure EV" : "Legacy EV";
@@ -4139,7 +4148,7 @@ export component AppWindow inherits Window {
                                         SectionHeader { text: "ENVIRONMENT"; expanded <=> root.overlay-environment-open; }
                                         if root.overlay-environment-open: VerticalLayout {
                                             spacing: 2px;
-                                            OverlaySwitch { text: "2D sky preview"; checked <=> root.sky-preview; toggled => { root.options-changed(); } }
+                                            OverlaySwitch { text: "2D sky"; checked <=> root.sky-preview; toggled => { root.options-changed(); } }
                                             if root.sky-preview: FieldRow {
                                                 label: "Sky channel";
                                                 ComboBox { model: ["LDR", "HDR · editor preview"]; current-index <=> root.sky-channel; selected => { root.options-changed(); } }
@@ -4777,6 +4786,8 @@ export component AppWindow inherits Window {
                         if root.dock-tab == 3 && root.docked-tool == DockedTool.reshape: ReshapePanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }
                         if root.dock-tab == 3 && root.docked-tool == DockedTool.terrain: TerrainPanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; can-create: root.has-faces && root.terrain-creation-error == ""; creation-error: root.has-faces ? root.terrain-creation-error : ""; create(power) => { root.create-terrain(power, root.terrain-corner-index); } }
                         if root.dock-tab == 3 && root.docked-tool == DockedTool.texture: TexturePanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }
+                        if root.dock-tab == 3 && root.docked-tool == DockedTool.group-texture: GroupTexturePanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }
+                        if root.dock-tab == 3 && root.docked-tool == DockedTool.lighting: LightingPanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }
                         if root.dock-tab == 3 && root.docked-tool == DockedTool.overlay: OverlayPanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }
                         if root.dock-tab == 3 && root.docked-tool == DockedTool.path: PathPanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }
                         if root.dock-tab == 3 && root.docked-tool == DockedTool.measure: MeasurePanel { vertical-stretch: 1; min-height: Theme.workspace-inspector-reserve; preferred-height: Theme.workspace-inspector-reserve; }

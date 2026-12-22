@@ -27,7 +27,7 @@ Use [surface placement](placement.md) to put the model on a floor or slope.
 ## Play a model animation
 
 1. Select one unparented `prop_dynamic` or `prop_dynamic_override`.
-2. Enable **Authored models** and set **Particle preview** to **Off**.
+2. Enable **Models** and set **Particles** to **Off**.
 3. Open **Entity → Assets → Model animation…**. Click **Prepare selection**.
 4. Select a sequence. Click **Preview**.
 5. If **Pose parameters** appears, select a **Parameter**. Enter a **Value**
@@ -157,7 +157,7 @@ X is red, Y is green and Z is blue. Positions follow the displayed pose.
 
 1. Select a visible, unparented `prop_dynamic` or `prop_dynamic_override`.
    For parenting, give it a unique **Name**.
-2. Enable **Authored models** and turn **Particle preview** off.
+2. Enable **Models** and turn **Particles** off.
 3. Open **Entity → Assets → Model details…**. Choose an **Attachment**.
 4. Keep the window open. Select one other dynamic prop, `info_target`
    or `info_particle_system`. Check **Selected child**.
@@ -176,15 +176,15 @@ for a moving effect. A prop child follows its parent in the game.
 
 ## Preview authored lighting
 
-1. Choose **Textured** and enable **Unshadowed authored lighting**.
-2. Under **Overlays → Lighting**, set **Quality** to **Detail · per-fragment** or **Fast · vertex**.
+1. Choose **Textured** and enable **Map lights, no shadows**.
+2. Under **Overlays → Lighting**, set **Quality** to **Detail** or **Fast**.
 3. Adjust **Exposure EV**.
 4. Check which models receive preview lighting.
 
 Supported opaque, single-base `VertexLitGeneric` meshes receive light.
 One unsupported selected material excludes the complete model and reports a reason.
-For supported bumped models, enable **Normal map preview** and use
-**Detail · per-fragment**. See [Normal-map preview](normal-maps.md).
+For supported bumped models, enable **Normal maps** and use
+**Detail**. See [Normal-map preview](normal-maps.md).
 
 ## Reload changed assets
 

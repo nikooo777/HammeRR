@@ -5,7 +5,7 @@
 Inspect face-lighting samples from the last successful build.
 
 1. Compile with **Direct LDR** or **Direct LDR + HDR**.
-2. Open **Build details… → Baked lightmaps…**.
+2. Open **Build → Inspect compiled map → Baked lightmaps…**.
 3. Choose **LDR** or **HDR**, and enter a **Compiled face**.
 4. Click **Show face**.
 5. Choose **Light style** and **Direction map**.
@@ -15,9 +15,8 @@ Inspect face-lighting samples from the last successful build.
 Use **From the selected face** to find compiled matches for the face selected in the map.
 Use **Previous** and **Next** for long lists. Set **Rows** from 1 to 32.
 If a list is too long to copy, lower **Rows** and click **Show face** again.
-Click an external contributor to find matches for its exact captured occurrence.
-Its details show each containing helper ID and relative source file, from root
-to leaf. Repeated uses of the same leaf face have distinct routes.
+Under **Map faces it came from**, click a face to find all compiled faces made from it.
+A face from an instance also shows the chain of instances that contain it.
 
 The preview follows the native rectangular lightmap grid. Its grid coordinates
 are not actual bake sampling points. Planar boundary samples can use covered
@@ -29,7 +28,7 @@ See [lightmap boundary sampling](compile-and-play.md#lightmap-boundary-sampling)
 - Physical paths that cannot be reported show stale provenance and omitted path fields.
 - Reads that build's BSP; it does not estimate lighting from the editor view.
 - Compiled face numbers belong to one build and can change after rebuilding.
-- Stale intact output remains historical. Missing, replaced or corrupt output is unavailable.
+- After a map change, a note asks you to compile again. The old data stays readable. Missing, replaced or corrupt output is unavailable.
 - Captured routes stay with that build. They do not identify current expanded objects or open source files.
 - Face-source storage caps at 8 MiB; contributor route copies cap at 512 KiB per page. A smaller contributor page can admit a refused route page.
 - Channel, style and directional-map availability depend on the build.

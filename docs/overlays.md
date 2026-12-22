@@ -15,6 +15,8 @@ Put a sign, poster, stain or road marking on a wall, floor or terrain. Use a [de
 An overlay that reaches past the edge continues on connected faces in the same plane.
 **Texture size** restores the size of the picture. Press **Esc** to discard the overlay and close the tool.
 
+![Ivy placed on the chapel tower from the Place overlay panel](images/tool-overlay.png)
+
 ## Cover whole faces
 
 1. In face mode, select up to 64 world or `func_detail` faces. Include a quad to set the projection axes.

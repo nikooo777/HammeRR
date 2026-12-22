@@ -1290,7 +1290,13 @@ impl Session {
                     "set terrain vertex positions"
                 }
             })
-            .unwrap_or("change face textures");
+            .unwrap_or_else(|| {
+                if edits.iter().all(|(_, patch)| patch.changes_only_lighting()) {
+                    "change face lighting"
+                } else {
+                    "change face textures"
+                }
+            });
         let changed = self.edit(actor, label, |tx| {
             let changed = edits.iter().try_fold(0, |count, (face, patch)| {
                 surface::edit_faces(tx, &[*face], patch).map(|changed| count + changed)
@@ -2612,6 +2618,18 @@ impl Session {
     }
 
     pub fn selection_pivot(&self, ids: &[ObjectId]) -> Result<DVec3, String> {
+        let (mins, maxs) = self.pivot_bounds(ids)?;
+        let center = (mins + maxs) * 0.5;
+        crate::pivot_preferences::validate_point(center)?;
+        Ok(center)
+    }
+
+    pub(super) fn selection_bottom(&self, ids: &[ObjectId]) -> Result<DVec3, String> {
+        let (mins, _) = self.pivot_bounds(ids)?;
+        Ok(self.selection_pivot(ids)?.with_z(mins.z))
+    }
+
+    fn pivot_bounds(&self, ids: &[ObjectId]) -> Result<(DVec3, DVec3), String> {
         if ids.is_empty() {
             return Err("Select objects to transform".into());
         }
@@ -2631,11 +2649,8 @@ impl Session {
             }
             bounds.push((mins, maxs));
         }
-        let (mins, maxs) =
-            map_core::query::union(bounds).ok_or("Selected objects have no valid bounds")?;
-        let center = (mins + maxs) * 0.5;
-        crate::pivot_preferences::validate_point(center)?;
-        Ok(center)
+        map_core::query::union(bounds)
+            .ok_or_else(|| "Selected objects have no valid bounds".to_owned())
     }
 
     fn transform_targets(ids: &[ObjectId]) -> Vec<ObjectId> {

@@ -6,9 +6,9 @@ Inspect leaves, portals and visibility sets from the last successful build.
 
 1. Open **Build → Build settings…** and choose **Visibility quality → Fast (conservative)**
    or **Detailed (portal clipping)**. Click **Close**, then **Compile**. Open
-   **Build details… → Compiled visibility…**.
-2. Choose **Summary**. Select an area to inspect its native bounds,
-   cluster, visibility area, liquid region and incident portals.
+   **Build → Inspect compiled map → Compiled visibility…**.
+2. Choose **Summary**. Select an area to see its cluster
+   and the portals around it. **Technical details** shows its bounds and stored values.
 3. Choose **Seen (PVS)** for clusters it might see or **Heard (PAS)** for clusters it
    might hear. They appear under **Reaches these clusters**. Select one to inspect
    its leaves.
@@ -18,8 +18,7 @@ Inspect leaves, portals and visibility sets from the last successful build.
    **Clear guide** removes the cyan bounds box or portal ring.
 6. Under **At a point**, enter the **Position**, then click **Show at this point**.
    **Show at the camera** uses the Perspective camera eye. The result shows
-   the native leaf, cluster, visibility area, liquid region, solid/exterior state
-   and effective coordinates.
+   the leaf, cluster and area, or says that the point is inside a wall or outside the map.
 7. With a clustered leaf or cluster selected, click **Show seen areas** or
    **Show heard areas**. The complete potential destination set appears as native
    world-leaf bounds. The readout gives the source cluster, destination cluster
@@ -47,7 +46,7 @@ culling without changing these stored rows.
 
 ## Inspect a light source
 
-1. Open **Build details… → Compiled lights…**. Choose **LDR** or **HDR** and
+1. Open **Build → Inspect compiled map → Compiled lights…**. Choose **LDR** or **HDR** and
    select a **point**, **spot** or **surface** row.
 2. Click **Show visibility…**. The visibility inspector shows the
    selected light, channel and stored source cluster from the same BSP.

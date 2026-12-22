@@ -34,7 +34,7 @@ and strict endpoints remain unchanged.
 The original emitting triangle plane automatically selects native analytic
 integration for axial planes or bounded rational-domain edge integrals for
 oblique planes. Source geometry and shadow points stay unchanged; no extra
-control is required. **Build details…** shows the native conversion bound, per-channel
+control is required. **Build results…** shows the native conversion bound, per-channel
 rational numerical bounds, cells and raw work. See the [integration limits](material-emission.md#exact-brush-shadows).
 
 ## Limits

@@ -41,13 +41,47 @@ impl Session {
         }
     }
 
-    pub(crate) fn preflight_fog_preview(&mut self) {
+    fn follow_fog_source(&mut self) -> bool {
+        let settings = self.fog_preview.settings;
+        if !settings.enabled
+            || settings.selection != SelectionMode::Explicit
+            || self.fog_preview.worker.busy()
+        {
+            return false;
+        }
+        let Ok(catalog) = Catalog::capture(self.render_document().vmf()) else {
+            return false;
+        };
+        let available = settings
+            .controller
+            .and_then(|id| catalog.controllers.get(&id))
+            .is_some_and(|controller| controller.parsed.is_ok());
+        if !available {
+            return false;
+        }
+        if !self.fog_preview.invalidated && self.fog_preview.catalog.as_ref() == Some(&catalog) {
+            self.fog_preview.key = Some(Key::capture(self));
+            return true;
+        }
+        self.fog_baseline(Some(catalog));
+        self.retire_fog_bounds_reviews();
+        self.fog_changed(true);
+        true
+    }
+
+    pub fn fog_preview_waiting(&self) -> bool {
+        self.fog_preview.invalidated
+            || (self.fog_preview.settings.selection == SelectionMode::Environment
+                && self.fog_preview.environment.is_none())
+    }
+
+    pub fn preflight_fog_preview(&mut self) {
         let stale = self
             .fog_preview
             .key
             .as_ref()
             .is_some_and(|key| !key.current(self));
-        if stale && !self.fog_preview.invalidated {
+        if stale && !self.follow_fog_source() && !self.fog_preview.invalidated {
             if let Some(pending) = &self.fog_preview.pending {
                 cancel(&pending.control);
             }
@@ -64,7 +98,7 @@ impl Session {
             self.fog_preview.playing = false;
             self.fog_preview.invalidated = true;
             self.fog_preview.error = Some(
-                "Fog source changed; apply settings or Reset to capture a new baseline".into(),
+                "The map changed. Apply the fog preview or prepare its environment again.".into(),
             );
             self.retire_fog_bounds_reviews();
             self.fog_changed(true);
@@ -297,7 +331,7 @@ impl Session {
             Command::Play => {
                 self.ensure_fog_baseline()?;
                 if !self.fog_preview.settings.enabled {
-                    return Err("Enable Fog preview before playing".into());
+                    return Err("Turn the fog preview on before playing".into());
                 }
                 if !self.fog_preview.presentation_active {
                     return Err(
@@ -380,7 +414,7 @@ impl Session {
             self.retire_fog_bounds_reviews();
         }
         self.fog_changed(true);
-        self.log(actor, format!("fog preview control: {command:?}"));
+        self.log(actor, command.activity());
         Ok(Update::State(self.fog_preview_state()))
     }
 

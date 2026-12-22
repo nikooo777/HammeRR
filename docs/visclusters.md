@@ -7,7 +7,7 @@ Group open leaves into one visibility cluster, including dry, wet and portal lea
 1. Draw one or more convex brushes over the intended open volume.
 2. Use **Tie to entity… → func_viscluster**.
 3. Click **Tie brushes**.
-4. Click **Compile**, then open **Build details…**.
+4. Click **Compile**, then open **Build results…**.
 5. Read **Visibility** and **Authored visclusters** for emitted clusters, helpers,
    effective groups and grouped leaves.
 

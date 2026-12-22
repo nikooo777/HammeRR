@@ -160,7 +160,7 @@ More in this section:
 <td width="33%" valign="top"><a href="baked-surfaces.md"><img src="images/thumbs/baked-surfaces.jpg" width="260" alt=""></a><br><a href="baked-surfaces.md"><b>Baked surfaces</b></a><br>Show final BSP surfaces with their stored lighting and compiled materials.</td>
 </tr>
 <tr>
-<td width="33%" valign="top"><a href="baked-prop-vertices.md"><img src="images/thumbs/prop-leaf-bounds.jpg" width="260" alt=""></a><br><a href="baked-prop-vertices.md"><b>Baked prop vertices</b></a><br>Inspect captured static-prop sources, native leaf membership and baked vertex colors.</td>
+<td width="33%" valign="top"><a href="baked-prop-vertices.md"><img src="images/thumbs/prop-leaf-bounds.jpg" width="260" alt=""></a><br><a href="baked-prop-vertices.md"><b>Baked prop vertices</b></a><br>See the baked colors of each static prop and which visibility areas hold it.</td>
 <td width="33%" valign="top"><a href="visibility.md"><img src="images/thumbs/visibility-portals.jpg" width="260" alt=""></a><br><a href="visibility.md"><b>Visibility inspection</b></a><br>Inspect leaves, portals and visibility sets from the last successful build.</td>
 <td width="33%" valign="top"><a href="model-detail-props.md"><img src="images/thumbs/detail-model-native.jpg" width="260" alt=""></a><br><a href="model-detail-props.md"><b>Model detail props</b></a><br>Compile decorative models without collision or runtime entities.</td>
 </tr>
@@ -178,7 +178,7 @@ More in this section:
 - [Generated reflections](reflections.md) — Capture scene cubemaps and pack them into the published BSP.
 - [Cubemap faces](cubemap-faces.md) — Inspect reflection assignments for root-authored faces and author manual bindings to root `env_cubemap` samples.
 - [Baked lightmaps](baked-lightmaps.md) — Inspect face-lighting samples from the last successful build.
-- [Compiled lights](compiled-lights.md) — Read native light records and their captured authored sources from the last successful build.
+- [Compiled lights](compiled-lights.md) — See every light in the last build, with its stored values and the object that made it.
 - [Detail sprites](detail-sprites.md) — Compile decorative atlas cards or fixed cross/tri shapes without collision.
 - [Material detail scattering](material-detail-scattering.md) — Generate noncolliding detail models and sprites from exposed ground materials.
 - [Occluders](occluders.md) — Compile invisible blockers that can hide covered renderable objects in the game.

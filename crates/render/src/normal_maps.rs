@@ -746,10 +746,10 @@ impl Report {
 
     pub fn summary(&self) -> String {
         if !self.requested {
-            return "Normal map preview is off for this view".into();
+            return "Normal maps are off for this view".into();
         }
         if !self.active {
-            return "Normal map preview requires Textured view; no normal assets were read".into();
+            return "Normal maps need Textured view".into();
         }
         let mut summary = format!(
             "Normal maps · {} brush polygons · {} terrain surfaces · {} model instances · {} unavailable",

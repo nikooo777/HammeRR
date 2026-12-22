@@ -13,7 +13,7 @@ Build collision bodies with the installed CS:S physics library.
 2. Open **Build settings…**.
 3. Choose **Physics bodies → CS:S engine physics**.
 4. Click **Close**, then **Compile**.
-5. Read **Build details… → Diagnostics**.
+5. Read **Build results… → Diagnostics**.
 
 Materials select contact properties through `$surfaceprop`.
 A valid material without that field uses the defined `default` surface property.

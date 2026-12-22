@@ -22,7 +22,7 @@ pub(super) const LIMITS: &str = concat!(
     "Distort and Hologram use sampled jitter for the FX blend. Hologram fades with forward camera depth. Sprite brightness still uses FX Amount. Explode has no extra sprite effect. ",
     "Modes 3 and 9 require env_sprite and Perspective. Displayed means eligible to draw. Settled visibility uses the proxy's coverage against preview depth and screen edges, without query latency, temporal fades or player zoom. Missing GlowProxySize defaults to 2. Multiplayer delivery clamps and rounds to whole units from 1 to 64. Modulation RGBA and world size precede glow adjustments. RGB uses FX blend, visibility and distance falloff. Mode 3 scales size by distance/200. Mode 9 keeps world size. Constant glow uses FX Amount in place of falloff and keeps world size in both modes. ",
     "Only env_sprite samples spawn state and animation. Missing Scale and Framerate start at zero. Server scale clamps to 0–64 and multiplayer snapshots use 0.25–64 in quarter steps. Named sprites require Start on. Play Once hides after the last frame. Material time samples one elapsed update from frame zero at 0–60 fps, with 20-bit frame delivery. Ordinary loops require at least three frames and wrap past the final frame index using that index as the period. No tick history, interpolation, I/O or orientation variants. ",
-    "Unsupported appearance retains a diagnosed raw image when sizing permits. HDRColorScale applies to RGB only in active HDR before exposure and tone mapping. Raw images stay in display space. Center-depth order within each pass, no depth writes or fog. Sprite resources is independent of Entity images. FGD bounds, picking and selection stay unchanged."
+    "Unsupported appearance retains a diagnosed raw image when sizing permits. HDRColorScale applies to RGB only in active HDR before exposure and tone mapping. Raw images stay in display space. Center-depth order within each pass, no depth writes or fog. Sprites is independent of Entity icons. FGD bounds, picking and selection stay unchanged."
 );
 
 #[derive(Debug, Clone, Serialize)]
@@ -552,7 +552,7 @@ pub(in crate::session) fn reference_row(
     let class = session
         .definitions()
         .class("env_sprite")
-        .ok_or("Load an FGD with an env_sprite definition to preview Sprite resources")?;
+        .ok_or("Load an FGD with an env_sprite definition to preview sprites")?;
     let facts = Facts::for_entity(entity, class, invalid_size);
     Ok(resolve(
         session,

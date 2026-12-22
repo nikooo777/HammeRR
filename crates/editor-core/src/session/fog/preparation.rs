@@ -159,27 +159,29 @@ impl Session {
         settings: Settings,
     ) -> Result<RenderGuard, String> {
         self.ensure_not_closing()?;
-        let environment = if settings.enabled {
-            if self
-                .fog_preview
-                .key
-                .as_ref()
-                .is_some_and(|key| !key.current(self))
-            {
-                return Err("Fog source changed; apply settings or Reset before rendering".into());
-            }
-            if settings.selection == SelectionMode::Environment {
-                Some(
-                    self.fog_preview.environment.clone().ok_or(
+        let environment =
+            if settings.enabled {
+                if self
+                    .fog_preview
+                    .key
+                    .as_ref()
+                    .is_some_and(|key| !key.current(self))
+                {
+                    return Err(
+                        "The map changed. Apply the fog preview or prepare its environment again."
+                            .into(),
+                    );
+                }
+                if settings.selection == SelectionMode::Environment {
+                    Some(self.fog_preview.environment.clone().ok_or(
                         "Prepare the fog environment before rendering automatic selection",
-                    )?,
-                )
+                    )?)
+                } else {
+                    None
+                }
             } else {
                 None
-            }
-        } else {
-            None
-        };
+            };
         Ok(RenderGuard {
             key: Key::capture(self),
             control_serial: self.fog_preview.control_serial,

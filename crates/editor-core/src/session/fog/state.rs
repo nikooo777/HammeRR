@@ -238,6 +238,33 @@ pub enum Command {
     Clear,
 }
 
+impl Command {
+    pub fn activity(self) -> String {
+        match self {
+            Self::Settings(settings) if settings.enabled => "show the fog preview".into(),
+            Self::Settings(_) => "hide the fog preview".into(),
+            Self::PrepareEnvironment => "prepare the fog environment".into(),
+            Self::Input { controller, .. } => {
+                format!("send an input to fog controller entity:{controller}")
+            }
+            Self::SwitchPlayerController { controller } => {
+                format!("give the player fog controller entity:{controller}")
+            }
+            Self::TriggerTouch { trigger, .. } => {
+                format!("touch fog trigger entity:{trigger}")
+            }
+            Self::RecordRenderPass { .. } => "record a fog render pass".into(),
+            Self::Play => "play the fog preview".into(),
+            Self::Pause => "pause the fog preview".into(),
+            Self::Seek { time_seconds } => format!("move the fog preview to {time_seconds:.2} s"),
+            Self::Advance { seconds } => format!("advance the fog preview by {seconds:.2} s"),
+            Self::Reset => "reset the fog preview".into(),
+            Self::Cancel => "cancel the fog preparation".into(),
+            Self::Clear => "clear the fog preview".into(),
+        }
+    }
+}
+
 pub struct FogView {
     pub fog: Option<render::fog::ViewFog>,
     pub report: serde_json::Value,

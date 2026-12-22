@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon } from "icons.slint";
-import { Button, LineEdit, ListView, ScrollView, Switch } from "widgets.slint";
+import { Button, CheckBox, LineEdit, ListView, ScrollView, Switch } from "widgets.slint";
 
 export { Theme, Icon }
 
@@ -513,6 +513,27 @@ export component MaterialField inherits HorizontalLayout {
             spacing: Theme.space;
             LineEdit { text <=> root.material; enabled: root.enabled; placeholder-text: root.placeholder; accessible-label: root.label; horizontal-stretch: 1; edited => { root.edited(); } accepted => { root.accepted(); } }
             Button { text: "Browse…"; enabled: root.enabled; clicked => { root.browse(); } }
+        }
+    }
+}
+
+export component CheckRow inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+    callback toggled();
+    spacing: Theme.space;
+    VerticalLayout {
+        alignment: start;
+        CheckBox { checked <=> root.checked; enabled: root.enabled; accessible-label: root.text; toggled => { root.toggled(); } }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        horizontal-stretch: 1;
+        clicked => { root.checked = !root.checked; root.toggled(); }
+        VerticalLayout {
+            alignment: center;
+            Text { text: root.text; color: root.enabled ? Theme.text : Theme.text-faint; wrap: word-wrap; min-width: 0px; }
         }
     }
 }

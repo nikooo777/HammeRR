@@ -17,6 +17,7 @@ pub const MAX_VIEWPORT_DIMENSION: u32 = super::viewport_pick::MAX_DIMENSION;
 pub enum PivotSource {
     #[default]
     SelectionCenter,
+    SelectionBottom,
     CurrentTransformPivot,
     CustomWorldPoint,
 }
@@ -205,6 +206,7 @@ impl Session {
     ) -> Result<DVec3, String> {
         match PivotSource::from_request(source, point)? {
             PivotSource::SelectionCenter => self.selection_pivot(ids),
+            PivotSource::SelectionBottom => self.selection_bottom(ids),
             PivotSource::CurrentTransformPivot => self.resolved_transform_pivot(ids),
             PivotSource::CustomWorldPoint => {
                 point.ok_or("Custom world pivot requires a point".into())

@@ -20,8 +20,8 @@ Display, picking and framing load supported static-prop assets through the norma
 ## Show surfaces and lights
 
 1. Set the view to **Textured**. Enable **Instance contents**.
-2. Use **Unshadowed authored lighting** to include child point, spot and sun lights.
-3. Select **Detail · per-fragment** to use normal maps with [authored lighting](lighting-preview.md).
+2. Use **Map lights, no shadows** to include child point, spot and sun lights.
+3. Select **Detail** to use normal maps with [authored lighting](lighting-preview.md).
 
 The parent and child share materials, light limits and surface shading.
 Each placement uses its own resolved values and spotlight targets.
@@ -33,7 +33,7 @@ Click a child brush, terrain patch, marker or model to select its outer referenc
 2. To change the image per placement, use [a parameter](instances.md#entity-values-per-reference) such as `$Image`.
    Set a parent slot to `$Image sprites/glow01.spr`.
 3. Save the child. Refresh the parent. Enable **Instance contents**,
-   **Sprite resources** and **Sprite appearance** in **Overlays**.
+   **Sprites** and **Sprite colors and glow** in **Overlays**.
 4. Use [Material time](sprite-guides.md#play-an-animated-sprite) to sample a frame.
 
 Use zero final angles and a centered sprite. The parent shares the
@@ -42,7 +42,7 @@ to select the outer reference.
 
 ## Show markers
 
-1. In **Overlays**, enable **Entity helpers**. Enable **Entity images** for icons.
+1. In **Overlays**, enable **Entity helpers**. Enable **Entity icons** for icons.
 2. Select the reference to see its spotlight cones and sun direction.
 3. Click **Frame**. This also works for a child that has only markers.
 

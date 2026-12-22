@@ -33,7 +33,7 @@ If a binding has no valid receiver, change the binding or keep the wall.
 4. Under **New faces**, take the material **From the cutter**, **From the nearest outer face**, or **Choose a material**.
 5. Check the preview and click **Carve**.
 
-![A doorway cut with a box and cylindrical cutter](images/carved-doorway.png)
+![Three blocks cut window openings into a chapel wall, with the result outlined](images/tool-carve.png)
 
 Cutters remain in the map. Move or delete them afterward.
 **From the nearest outer face** needs one outer face parallel to each new face,

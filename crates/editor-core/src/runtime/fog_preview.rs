@@ -197,7 +197,11 @@ pub(super) fn render_guard(
     overrides: Overrides,
     _operation: Option<DocumentOperation>,
 ) -> Result<FogRenderGuard, String> {
-    let guard = FogRenderGuard(lock(session).fog_preview_render_guard(overrides)?);
+    let guard = {
+        let mut session = lock(session);
+        session.preflight_fog_preview();
+        FogRenderGuard(session.fog_preview_render_guard(overrides)?)
+    };
     verify_guard(session, &guard, None)?;
     Ok(guard)
 }

@@ -36,7 +36,7 @@ Use supported opaque, cutout or translucent prop triangles to attenuate [materia
 3. Enable **Exact emission visibility**, then click **Apply properties**.
 4. Open **Build settings…** and choose **Direct LDR** or **Direct LDR + HDR**. For RGB transmission, enable **Brush texture shadows** and **Colored texture shadows**.
 5. Compile.
-6. Open **Build details…**. **Emission visibility policy** reads **Exact byte coverage · native axial / rational oblique integration**. Check **Diagnostics** and the separate conversion and numerical bounds.
+6. Open **Build results…**. **Emission visibility policy** reads **Exact byte coverage · native axial / rational oblique integration**. Check **Diagnostics** and the separate conversion and numerical bounds.
 
 Shadows use actual triangles from body 0 and LOD 0 with the selected **Skin**
 and compiled pose, including supported referenced props. Materials require plain
@@ -58,7 +58,7 @@ The emitting source triangle's original plane selects its kernel automatically:
 axial planes keep certified native fragments and analytic integration; oblique
 planes use exact rational domains, receiver-horizon clipping and bounded edge
 integrals with certified arithmetic and angular enclosures. Original source
-geometry, kernel and shadow points stay unchanged. **Build details…** reports
+geometry, kernel and shadow points stay unchanged. **Build results…** reports
 both cell counts, raw rational work and
 separate native conversion, rational numerical and combined bounds. The
 [source and receiver error limits](material-emission.md#exact-brush-shadows)
@@ -73,7 +73,7 @@ terrain still block light. Static props cannot emit intrinsic material light.
 
 1. Enable **Pack static prop assets** in **Build settings…**.
 2. Compile.
-3. Check **Static-prop assets** and diagnostics in **Build details…**.
+3. Check **Static-prop assets** and diagnostics in **Build results…**.
 
 Packing includes the checked model companions and supported material dependencies.
 Unsupported materials or missing required assets stop publication.
@@ -116,7 +116,7 @@ Use eligible vertex-lit static props as reflected style-0 light sources.
 2. Enable **Bake static-prop vertex lighting**.
 3. Enable **Reflect light from static props**.
 4. Choose **Direct only** or one to four diffuse bounces under **Indirect light**.
-5. Compile, then check **Reflected static-prop sources** in **Build details…**.
+5. Compile, then check **Reflected static-prop sources** in **Build results…**.
 
 Sources use their actual root-LOD triangles, selected skin and UVs, and generated
 vertex colors. Source counts include each admitted placed occurrence once.

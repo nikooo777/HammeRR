@@ -15,7 +15,7 @@ and adds no walls between adjoining boxes. The source map stays intact.
 5. Select **Build only this region**.
 6. Click **Preview**, then **Show in view**. Check the orange box.
 7. Click **Apply region**. Save the VMF to keep the regions.
-8. Compile. Check **Compile scope at build start** in **Build details…**.
+8. Compile. Check **Compile scope at build start** in **Build results…**.
 
 Adding or editing a box selects it alone. **Cancel** discards the preview.
 Compile regions are separate from the editor's [working region](working-region.md).
@@ -31,7 +31,7 @@ move in the BSP, align it to the grid or move it clear of nearby faces.
 2. Select **Build only the marked regions**. Click the rows to change the set.
 3. Click **Preview**, then **Show in view**. Check all orange boxes.
 4. Click **Apply set**. Save the VMF to keep the selection.
-5. Compile. Check the box coordinates in **Build details…**.
+5. Compile. Check the box coordinates in **Build results…**.
 
 Each box must include open space. Put a point entity in open space in
 each separate area. Walls can divide two boxes even if they touch.

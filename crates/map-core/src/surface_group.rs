@@ -110,7 +110,7 @@ pub fn project(
                 || (plane.dist - target.dist).abs() > 1e-4)
         {
             return Err(invalid(
-                "Fit together needs faces on the same plane and facing the same direction; use view projection for other surfaces",
+                "These faces do not lie in one plane, facing the same way. Project from the view instead.",
             ));
         }
         let area = projection

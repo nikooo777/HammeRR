@@ -17,10 +17,11 @@ pub struct Controller {
 fn refresh(window: &ColorCorrectionWindow, identity: &Cell<Option<u64>>, session: &mut Session) {
     let report = session.color_correction_state();
     identity.set(report["identity"].as_u64());
+    window.set_loaded(identity.get().is_some());
     window.set_source(report["source"].as_str().unwrap_or_default().into());
     window.set_preview_enabled(report["enabled"] == true);
-    window.set_weight(report["weight"].to_string().into());
-    window.set_status(report["summary"].as_str().unwrap_or_default().into());
+    window.set_weight(report["weight"].as_f64().unwrap_or(1.0) as f32);
+    window.set_issue(report["error"].as_str().unwrap_or_default().into());
 }
 
 fn callback(
@@ -52,6 +53,8 @@ impl Controller {
             move || {
                 callback(&window, &target, &identity, |window, session| {
                     session.load_color_correction(Path::new(window.get_source().as_str()))?;
+                    let loaded = session.color_correction_state()["identity"].as_u64();
+                    session.set_color_correction(true, window.get_weight(), loaded)?;
                     Ok(())
                 })
             }
@@ -80,16 +83,9 @@ impl Controller {
             let (window, target, identity) = (window.as_weak(), target.clone(), identity.clone());
             move || {
                 callback(&window, &target, &identity, |window, session| {
-                    if window.get_preview_enabled() && identity.get().is_none() {
-                        return Err("Load a color table before you enable color correction".into());
-                    }
-                    let weight = window
-                        .get_weight()
-                        .parse::<f32>()
-                        .map_err(|_| "Weight must be a number from 0 to 1")?;
                     session.set_color_correction(
                         window.get_preview_enabled(),
-                        weight,
+                        window.get_weight(),
                         identity.get(),
                     )?;
                     Ok(())

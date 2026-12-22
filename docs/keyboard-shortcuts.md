@@ -2,39 +2,35 @@
 
 # Keyboard shortcuts
 
-Assign two binding slots to each of 36 editor commands. Each slot can use one
-stroke or a two-stroke sequence, with logical keys or physical key positions.
+Give each of 36 editor commands up to two shortcuts.
 
 1. Choose **Edit → Preferences… → Keyboard shortcuts**.
-2. Enter a label, command ID or binding in **Search commands**.
-3. Select a command. Its **Primary** and **Alternate** slots appear below the
-   command list. Scroll to reach all controls.
-4. Set **Binding type** to **Single stroke** or **Two-stroke sequence**.
-   Choose **Unbound** to remove the slot.
-5. For **First stroke**, choose **Logical key** or **Physical key** under
-   **Key type**, then choose **Key**. Set **Ctrl**, **Shift**, **Alt** and
-   **Meta** as required.
-6. For a sequence, configure **Second stroke** the same way. Each stroke has
-   its own key type and exact modifiers.
-7. Resolve the reported incomplete, duplicate, ambiguous or reserved bindings.
-8. Click **Save shortcuts** to write and activate the complete form.
+2. Click a command. To find it, type its name or its keys in the search field.
+3. Click **Press keys…** next to **Shortcut** or **Second**, then press the keys.
+4. Click **Save shortcuts**.
 
-Logical keys follow the keyboard layout. Physical keys use the selected key
-position, such as **KeyW**, regardless of the character produced by that key.
-The command list and hints show the printed key, such as W.
-Changing **Key type** clears that stroke's **Key** selection; choose the key again.
-To enter a sequence, press its first stroke, release it, then press its second
-stroke within one second. **Escape** cancels a pending sequence. A mismatched
-second stroke, focus change, text editing, another dialog or changed shortcut
-settings also cancel it.
+**Remove** clears a shortcut. An orange shortcut in the list differs from the default.
+If two commands use the same keys, a warning names them and saving stays off until you change one.
 
-**Clear search** restores the full command list. Searching does not change the
-selected command or discard edits, including invalid or filtered-out bindings.
-A changed runtime configuration leaves a dirty form intact and blocks its save;
-**Reload saved** explicitly discards the form and loads saved bindings.
-**Reset saved shortcuts** writes and activates factory bindings. **Close**
-closes the window and discards unapplied edits; it does not undo a completed save,
-reload or reset.
+## Keys in a row and keys by position
+
+Click **Details** for more choices:
+
+1. Set **Kind** to **One combination** or **Two in a row**.
+2. Set **Key by** to **Letter** or **Position**, then choose the **Key**.
+3. Set **Ctrl**, **Shift**, **Alt** and **Meta** as required.
+
+**Letter** follows your keyboard layout. **Position** uses the place of the key,
+such as **KeyW**, whatever letter it types. The list shows the printed letter.
+Changing **Key by** clears the key; choose it again.
+
+For two combinations in a row, press the first, release it, then press the second
+within one second. **Escape** cancels. A different second key, a click, typing in
+a field or another dialog also cancels.
+
+**Reload saved** discards your changes here and loads the saved shortcuts.
+**Restore defaults** saves and uses the default shortcuts. **Close** discards
+changes that you did not save.
 
 ## Commands
 
@@ -49,19 +45,19 @@ reload or reset.
 | Transform | Select tool, Move handles, Rotate handles, Scale handles |
 | Authoring | Draw brush, Clip mode |
 
-File and clipboard factory bindings are <kbd>Ctrl</kbd>+<kbd>N</kbd>, <kbd>Ctrl</kbd>+<kbd>O</kbd>, <kbd>Ctrl</kbd>+<kbd>S</kbd>,
+The default file and clipboard shortcuts are <kbd>Ctrl</kbd>+<kbd>N</kbd>, <kbd>Ctrl</kbd>+<kbd>O</kbd>, <kbd>Ctrl</kbd>+<kbd>S</kbd>,
 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>X</kbd> and <kbd>Ctrl</kbd>+<kbd>V</kbd>, respectively. They run
 the same editor controls, including existing dialogs and review steps.
 
-Camera factory bindings use the physical positions **KeyW**, **KeyS**, **KeyA**,
+The default camera shortcuts use the physical positions **KeyW**, **KeyS**, **KeyA**,
 **KeyD**, **KeyE** and **KeyQ**, respectively. To switch a saved camera binding,
-choose **Physical key** under **Key type** and select the corresponding position.
+open **Details**, set **Key by** to **Position** and choose the key.
 Camera directions allow single strokes only. Hold <kbd>Shift</kbd> to boost
 movement speed. Release the original key to stop movement. **Frame selection**
 uses the physical position **KeyF** by default.
 
 **Undo** uses logical <kbd>Ctrl</kbd>+<kbd>Z</kbd> by default. To use the same key
-position across layouts, choose **Physical key**, **KeyZ** and **Ctrl** for
+position across layouts, choose **Position**, **KeyZ** and **Ctrl** under **Details** for
 **Undo**. Click the viewport before undoing a map edit. In a text field,
 <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes the last text edit.
 
@@ -86,7 +82,7 @@ position across layouts, choose **Physical key**, **KeyZ** and **Ctrl** for
 - Changing Objects/Faces clears obsolete selection and drafts. Faces also stops
   brush drawing and clipping. Display toggles do not save grid or preview defaults.
 - Invalid or changed storage requires **Reload saved** before another write,
-  or explicit **Reset saved shortcuts**. Failures preserve the current bindings
+  or **Restore defaults**. Failures preserve the current bindings
   and unsaved form values.
 - Saving bindings does not edit the map. Executing a command has the same effect
   as its editor control.

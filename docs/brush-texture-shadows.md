@@ -8,8 +8,8 @@ Use base-texture alpha to shape or soften baked shadows from brushes and terrain
 2. Set receiving-face [lightmap spacing](textures.md#face-lighting) small enough to resolve the pattern.
 3. Open **Build settings…** and choose **Direct LDR** or **Direct LDR + HDR**.
 4. Enable **Brush texture shadows**.
-5. Compile and inspect **Diagnostics** in **Build details…**.
-6. Open **Build details… → Baked surfaces…**, click **Prepare**, then **Show** to inspect compiled receivers and texture opacity.
+5. Compile and inspect **Diagnostics** in **Build results…**.
+6. Open **Build → Inspect compiled map → Baked surfaces…**, click **Prepare**, then **Show** to inspect compiled receivers and texture opacity.
 7. Click **Play built map** to inspect the shadow in the game.
 
 | Setting off | Setting on |
@@ -81,7 +81,7 @@ The existing model requests and direct/indirect receiver scopes still apply.
 2. Enable **Advanced properties** and set its finite **Origin (X Y Z)**.
 3. Set **Shadows** to **Yes**.
 4. Open **Build settings…**, choose **Direct LDR** or **Direct LDR + HDR**, and enable **Brush texture shadows**.
-5. Compile and inspect **Diagnostics** in **Build details…**.
+5. Compile and inspect **Diagnostics** in **Build results…**.
 
 The compiler applies the same cutout or partial-transparency sampler at the model's admitted stationary initial pose to world and other-model receivers. Eligible requested models also [reflect their baked maps](compile-and-play.md#bounced-light), including admitted opaque, cutout, fractional and colored forms.
 
@@ -91,7 +91,7 @@ The compiler applies the same cutout or partial-transparency sampler at the mode
 2. Enable **Advanced properties**, set its finite **Origin (X Y Z)**, and set **Shadows** to **Yes**. An existing supported origin brush may supply the effective pivot instead.
 3. Apply a supported cutout or translucent material and save the child.
 4. Open the parent map, open **Build settings…**, choose **Direct LDR** or **Direct LDR + HDR**, and enable **Brush texture shadows**.
-5. Compile and inspect **Diagnostics** in **Build details…**.
+5. Compile and inspect **Diagnostics** in **Build results…**.
 
 Compilation consumes the effective origin and lowers the child's admitted initial pose before applying containing reference transforms. Each occurrence casts through its own transformed geometry and attached texture coordinates. The parent reference preview remains unavailable for child models.
 Eligible **Shadows → Yes** child models also supply reflected light from their assembled baked maps.
@@ -102,7 +102,7 @@ Eligible **Shadows → Yes** child models also supply reflected light from their
 2. Click **Tie to entity…**, choose `func_brush`, then click **Tie brushes**.
 3. Use an eligible unnamed, unparented model with a finite origin or supported origin brush, and save the child.
 4. In the parent map, open **Build settings…**, choose **Direct LDR** or **Direct LDR + HDR**, and enable **Brush texture shadows**.
-5. Compile and inspect **Diagnostics** in **Build details…**.
+5. Compile and inspect **Diagnostics** in **Build results…**.
 
 Texture opacity affects only lit receivers in the same model when the global Shadows field is absent or zero. Only an eligible **Shadows → Yes** request extends casting into world or other-model lighting. Malformed Shadows values reject. The parent reference preview remains unavailable.
 

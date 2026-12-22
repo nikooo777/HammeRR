@@ -143,7 +143,10 @@ pub(super) fn prepare(
     }
     if view.normal_maps && view.lighting_quality == render::lighting::Quality::Fast {
         preview.report.active = false;
-        preview.report.unavailable = Some("Fast authored lighting does not support normal maps; choose Detail or disable Normal map preview".into());
+        preview.report.unavailable = Some(
+            "Fast quality does not support normal maps; choose Detail or turn off Normal maps"
+                .into(),
+        );
         return preview;
     }
     let root = vmf

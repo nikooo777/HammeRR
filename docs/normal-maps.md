@@ -6,7 +6,7 @@ Show small surface detail without adding geometry.
 
 1. Apply a supported material or add a normal-mapped model. Try `shadertest/diffusebump` on a brush, `de_dust/groundsand_blend` on terrain or `models/props_wasteland/cargo_container01.mdl`.
 2. Choose **Textured** in the viewport header.
-3. Enable **Normal map preview**.
+3. Enable **Normal maps**.
 4. Check the status for unavailable materials.
 5. Move the camera to inspect the surface.
 
@@ -14,7 +14,7 @@ Show small surface detail without adding geometry.
 | --- | --- |
 | ![Cobbled hills under colored lights with ordinary shading](images/normal-maps-off.png) | ![The same cobbles with normal-map relief](images/normal-maps-on.png) |
 
-For authored lights, set **Overlays → Lighting → Quality** to **Detail · per-fragment**. Fast lighting cannot use normal maps.
+For authored lights, set **Overlays → Lighting → Quality** to **Detail**. Fast lighting cannot use normal maps.
 Use **Reload material assets** after changing material files.
 
 ## Preview SSBump and half-float normals
@@ -22,7 +22,7 @@ Use **Reload material assets** after changing material files.
 1. Apply a plain opaque `LightmappedGeneric` material to a brush or terrain.
 2. For SSBump, set `$ssbump 1` and use a `$bumpmap` VTF with the SSBump flag.
    For half-float normals, use a linear `RGBA16161616F` VTF with biased XYZ in 0–1 and Z above 0.5.
-3. Choose **Textured** and enable **Normal map preview**.
+3. Choose **Textured** and enable **Normal maps**.
 
 SSBump uses the three stored light-response coefficients. It uses fixed shading
 on brushes and terrain, or Detail authored lighting on flat brushes. Half-float
@@ -31,9 +31,9 @@ inputs keep their 16-bit channels. The viewport does not sample compiled lightma
 ## Preview model highlights
 
 1. Add `models/props_combine/combine_mine01.mdl` or a supported Phong model.
-2. Choose **Textured** and enable **Normal map preview**.
-3. Open **Overlays**. Enable **Unshadowed authored lighting** under **Lighting**.
-4. Select **Detail · per-fragment**, then move the camera around the model.
+2. Choose **Textured** and enable **Normal maps**.
+3. Open **Overlays**. Enable **Map lights, no shadows** under **Lighting**.
+4. Select **Detail**, then move the camera around the model.
 
 Opaque `VertexLitGeneric` models can use fixed-exponent Phong with the mask in
 the bump texture alpha. The material needs explicit `$phong`, `$phongexponent`,

@@ -108,7 +108,7 @@ pose. In CS:S, the target's transmission also depends on player visibility.
    with `open`.
 2. [Place and parent](models.md#place-or-parent-a-child) the source or named point.
    For the door, choose `corkboard_attachment`.
-3. Turn on **Authored models** and **Particles**. Move **Particle time** to see
+3. Turn on **Models** and **Particles**. Move **Particle time** to see
    the model and particle source move together.
 
 For a loop, use `models/props_combine/combinethumper002.mdl` with `idle` and

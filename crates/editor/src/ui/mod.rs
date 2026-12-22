@@ -536,6 +536,10 @@ fn bind_docked_tools(app: &AppWindow, ui: &SharedUi) {
         let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
         move || browse("@textures")
     });
+    app.global::<GroupTextureTool>().on_browse_material({
+        let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
+        move || browse("@group")
+    });
     app.global::<TextureTool>().on_more({
         let app = app.as_weak();
         move || {
@@ -575,6 +579,8 @@ fn bind_docked_tools(app: &AppWindow, ui: &SharedUi) {
     let mut ui = ui.borrow_mut();
     ui.overlay_tool = Some(overlay_tool_ui::Controller::new(app, &access));
     ui.texture_tool = Some(texture_tool_ui::Controller::new(app, &access));
+    ui.surface_group = Some(surface_group_ui::Controller::new(app, &access));
+    ui.lighting = Some(lighting_ui::Controller::new(app, &access));
     ui.terrain = Some(terrain_ui::Controller::new(app, &access));
     ui.path_tool = Some(path_tool_ui::Controller::new(app, &access));
     ui.measure_tool = Some(measure_ui::Controller::new(app, &access));
@@ -720,6 +726,16 @@ fn refresh_docked_tool(app: &AppWindow, ui: &Ui, session: &mut Session) {
         }
         DockedTool::Texture => {
             if let Some(controller) = &ui.texture_tool {
+                controller.refresh(session);
+            }
+        }
+        DockedTool::GroupTexture => {
+            if let Some(controller) = &ui.surface_group {
+                controller.refresh(session);
+            }
+        }
+        DockedTool::Lighting => {
+            if let Some(controller) = &ui.lighting {
                 controller.refresh(session);
             }
         }
@@ -2084,29 +2100,9 @@ fn create_document_window(
         volume_ui::open(&app, &mut lock(&session_of(&ui)));
     });
     root_callback!(app, ui, on_map_face_group, |app| {
-        let shared = session_of(&ui);
-        if ui.borrow().surface_group.is_none() {
-            match surface_group_ui::Controller::new_with_access(&file_access(&ui)) {
-                Ok(controller) => {
-                    controller.window.on_browse({
-                        let browse = material_browser(app.clone(), Rc::downgrade(&ui));
-                        move || browse("@group")
-                    });
-                    ui.borrow_mut().surface_group = Some(controller);
-                }
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let ui = ui.borrow();
-        let controller = ui.surface_group.as_ref().unwrap();
-        match controller.initialize(&mut lock(&shared)) {
-            Ok(()) => {
-                let _ = controller.window.show();
-            }
-            Err(error) => app.unwrap().set_message(error.into()),
+        app.unwrap().invoke_open_tool(DockedTool::GroupTexture);
+        if let Some(controller) = &ui.borrow().surface_group {
+            controller.open(&mut lock(&session_of(&ui)));
         }
     });
     root_callback!(app, ui, on_replace_materials, |app| {
@@ -2175,24 +2171,10 @@ fn create_document_window(
         );
     });
     root_callback!(app, ui, on_edit_face_lighting, |app| {
-        let shared = session_of(&ui);
-        if ui.borrow().lighting.is_none() {
-            match lighting_ui::Controller::new_with_access(&file_access(&ui)) {
-                Ok(controller) => ui.borrow_mut().lighting = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
+        app.unwrap().invoke_open_tool(DockedTool::Lighting);
+        if let Some(controller) = &ui.borrow().lighting {
+            controller.open(&mut lock(&session_of(&ui)));
         }
-        let ui = ui.borrow();
-        let controller = ui.lighting.as_ref().unwrap();
-        show_inspector_tool(
-            &app.unwrap(),
-            &shared,
-            |session| controller.initialize(session),
-            || controller.window.show(),
-        );
     });
     root_callback!(app, ui, on_sample_face_texture, |app| {
         let app = app.unwrap();
@@ -2631,6 +2613,11 @@ fn create_document_window(
             if button == 0 && down {
                 if app.get_docked_tool() == DockedTool::Texture
                     && let Some(controller) = &ui.texture_tool
+                {
+                    controller.keep_changes(&mut lock(&ui.session));
+                }
+                if app.get_docked_tool() == DockedTool::Lighting
+                    && let Some(controller) = &ui.lighting
                 {
                     controller.keep_changes(&mut lock(&ui.session));
                 }
@@ -3548,8 +3535,8 @@ fn create_document_window(
                         {
                             materials::refresh_surface_material(window, &session);
                         }
-                        if let Some(controller) = &ui.surface_group
-                            && controller.window.window().is_visible()
+                        if app.get_docked_tool() == DockedTool::GroupTexture
+                            && let Some(controller) = &ui.surface_group
                         {
                             controller.refresh_material(&session);
                         }
@@ -3671,11 +3658,6 @@ fn create_document_window(
                             preview_error.push_str(&format!("Viewport unavailable: {error}"));
                         }
                         app.set_preview_error(preview_error.into());
-                        if let Some(controller) = &ui.surface_group
-                            && controller.window.window().is_visible()
-                        {
-                            controller.refresh(&session);
-                        }
                         if let Some(controller) = &ui.material_replace
                             && controller.window.window().is_visible()
                         {
@@ -3695,11 +3677,6 @@ fn create_document_window(
                             && controller.window.window().is_visible()
                         {
                             controller.refresh(&mut session);
-                        }
-                        if let Some(controller) = &ui.lighting
-                            && controller.window.window().is_visible()
-                        {
-                            controller.refresh(&session);
                         }
                         if let Some(controller) = &ui.terrain_triangles
                             && (controller.window.window().is_visible() || controller.is_picking())
@@ -3770,17 +3747,7 @@ fn create_document_window(
                         {
                             controller.refresh(&mut session);
                         }
-                        if let Some(controller) = &ui.surface_group
-                            && controller.window.window().is_visible()
-                        {
-                            controller.refresh(&session);
-                        }
                         if let Some(controller) = &ui.material_replace
-                            && controller.window.window().is_visible()
-                        {
-                            controller.refresh(&session);
-                        }
-                        if let Some(controller) = &ui.lighting
                             && controller.window.window().is_visible()
                         {
                             controller.refresh(&session);

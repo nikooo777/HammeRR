@@ -375,8 +375,7 @@ impl MaterialInfo {
             model_lighting_error: if phong_requested {
                 model_normal_error.or_else(|| {
                     Some(
-                        "Model Phong requires Normal map preview and Detail authored lighting"
-                            .into(),
+                        "Model highlights need Normal maps and map lights at Detail quality".into(),
                     )
                 })
             } else {

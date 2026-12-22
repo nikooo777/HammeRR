@@ -1,264 +1,187 @@
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use glam::DVec2;
-use map_core::surface;
+use map_core::surface::FaceId;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::runtime::{DocumentAccess, DocumentContinuation};
+use crate::docked_tool::Link;
+use crate::face_edit_ui::{FaceDraft, shared_material};
+use crate::runtime::DocumentAccess;
 use crate::session::{Actor, GroupProjection, Session};
-use crate::{SurfaceGroupWindow, ui::preview_image};
+use crate::ui::preview_image;
+use crate::{AppWindow, GroupTextureTool};
 
-struct Target {
-    context: crate::face_edit_ui::Context,
-    preview: Option<u64>,
-}
-
-impl Target {
-    fn check(&self, session: &Session) -> Result<(), String> {
-        self.context.check(
-            session,
-            "Map or face selection changed. Cancel and reopen texture mapping.",
-        )
-    }
-
-    fn cancel_preview(&mut self, session: &mut Session) {
-        crate::face_edit_ui::cancel_preview(session, &mut self.preview);
-    }
-}
+const FROM_VIEW: i32 = 1;
 
 pub struct Controller {
-    pub window: SurfaceGroupWindow,
-    target: Rc<RefCell<Option<Target>>>,
+    app: slint::Weak<AppWindow>,
+    draft: Rc<FaceDraft>,
 }
 
-fn refresh_material(window: &SurfaceGroupWindow, session: &Session) {
-    window.set_preview_material(window.get_material());
-    window.set_material_preview(
+fn show_material(tool: &GroupTextureTool, session: &Session) {
+    tool.set_material_image(
         session
-            .material_preview(&window.get_material())
+            .material_preview(&tool.get_material())
             .ok()
-            .map(|preview| preview_image(&preview))
+            .map(|image| preview_image(&image))
             .unwrap_or_default(),
     );
 }
 
-fn apply(
-    window: &SurfaceGroupWindow,
-    session: &mut Session,
-    target: &mut Target,
-    preview: bool,
-) -> Result<usize, String> {
-    target.check(session)?;
-    if let Some(changed) = crate::face_edit_ui::commit_preview(
-        session,
-        target.preview,
-        preview,
-        "Another face preview is active. Preview this mapping before applying.",
-    )? {
-        return Ok(changed);
-    }
-    let repeats = DVec2::new(
-        window
-            .get_repeats_u()
-            .trim()
-            .parse()
-            .map_err(|_| "Enter a horizontal tile count")?,
-        window
-            .get_repeats_v()
-            .trim()
-            .parse()
-            .map_err(|_| "Enter a vertical tile count")?,
-    );
-    let projection = if window.get_projection() == 1 {
-        GroupProjection::View
-    } else {
-        GroupProjection::Face(Some(
-            *target
-                .context
-                .faces
-                .get(window.get_reference_index().max(0) as usize)
-                .ok_or("Choose a reference face")?,
-        ))
-    };
-    let material = window.get_material();
-    let count = session.project_face_group(
-        Actor::User,
-        &target.context.faces,
-        projection,
-        (!material.trim().is_empty()).then_some(material.as_str()),
-        repeats,
-        preview,
-    )?;
-    target.preview = session.face_preview_token();
-    Ok(count)
+fn references(faces: &[FaceId]) -> ModelRc<slint::SharedString> {
+    ModelRc::new(VecModel::from(
+        faces
+            .iter()
+            .map(|face| format!("Brush {} · face {}", face.solid, face.side).into())
+            .collect::<Vec<_>>(),
+    ))
 }
 
-fn callback(
-    window: &slint::Weak<SurfaceGroupWindow>,
-    document: &DocumentContinuation,
-    body: impl FnOnce(SurfaceGroupWindow, &mut Session),
-) {
-    let Some(window) = window.upgrade() else {
+fn load(tool: &GroupTextureTool, session: &Session, draft: &FaceDraft) {
+    let faces = draft.follow(session);
+    tool.set_faces(faces.len() as i32);
+    tool.set_references(references(&faces));
+    tool.set_reference_index(0);
+    if tool.get_material().trim().is_empty() {
+        tool.set_material(shared_material(session, &faces).into());
+    }
+    tool.set_ready(false);
+    tool.set_message("".into());
+    tool.set_preview_due(faces.len() > 1);
+    show_material(tool, session);
+}
+
+fn tiles(value: &str) -> Result<f64, String> {
+    value
+        .trim()
+        .parse()
+        .map_err(|_| "Enter how many tiles fit across and down.".to_owned())
+}
+
+fn preview(tool: &GroupTextureTool, session: &mut Session, draft: &FaceDraft) {
+    let faces = session.selected_faces();
+    if faces.is_empty() {
         return;
+    }
+    let projection = if tool.get_projection() == FROM_VIEW {
+        GroupProjection::View
+    } else {
+        GroupProjection::Face(
+            faces
+                .get(tool.get_reference_index().max(0) as usize)
+                .copied(),
+        )
     };
-    let result = document.upgrade().and_then(|access| {
-        access.with_session(|session| {
-            body(window.clone_strong(), session);
-            Ok(())
-        })
-    });
-    if let Err(error) = result {
-        window.set_message(error.into());
+    let material = tool.get_material();
+    let result = tiles(&tool.get_repeats_u())
+        .and_then(|across| Ok(DVec2::new(across, tiles(&tool.get_repeats_v())?)))
+        .and_then(|repeats| {
+            session.project_face_group(
+                Actor::User,
+                &faces,
+                projection,
+                (!material.trim().is_empty()).then_some(material.trim()),
+                repeats,
+                true,
+            )
+        });
+    match result {
+        Ok(_) => {
+            tool.set_ready(draft.remember(session));
+            tool.set_message("".into());
+        }
+        Err(error) => {
+            draft.discard(session);
+            tool.set_ready(false);
+            tool.set_message(error.into());
+        }
     }
 }
 
 impl Controller {
-    pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
-        let window = SurfaceGroupWindow::new()?;
-        let target = Rc::new(RefCell::new(None::<Target>));
-        window.on_edited({
-            let (window, document, target) = (window.as_weak(), access.downgrade(), target.clone());
+    pub fn new(app: &AppWindow, access: &DocumentAccess) -> Self {
+        let link = Link::new(app, access);
+        let draft = Rc::new(FaceDraft::default());
+        let tool = app.global::<GroupTextureTool>();
+        tool.on_material_changed({
+            let link = link.clone();
             move || {
-                callback(&window, &document, |window, session| {
-                    if let Some(target) = target.borrow_mut().as_mut() {
-                        target.cancel_preview(session);
-                    }
-                    window.set_message("Preview or apply the new mapping.".into());
+                link.with(|app, session| {
+                    show_material(&app.global::<GroupTextureTool>(), session);
                 });
             }
         });
-        window.on_load_material({
-            let (window, document) = (window.as_weak(), access.downgrade());
+        tool.on_preview({
+            let (link, draft) = (link.clone(), draft.clone());
             move || {
-                callback(&window, &document, |window, session| {
-                    refresh_material(&window, session);
+                link.with(|app, session| {
+                    preview(&app.global::<GroupTextureTool>(), session, &draft);
                 });
             }
         });
-        for preview in [true, false] {
-            let (weak, document, target) = (window.as_weak(), access.downgrade(), target.clone());
-            let action = move || {
-                callback(&weak, &document, |window, session| {
-                    if let Some(target) = target.borrow_mut().as_mut() {
-                        match apply(&window, session, target, preview) {
-                            Ok(count) => {
-                                window.set_message(format!("Preview: {count} faces share one texture mapping. Apply to keep it.").into());
-                                if !preview {
-                                    let _ = window.hide();
-                                }
-                            }
-                            Err(error) => window.set_message(error.into()),
-                        }
-                    }
-                    refresh_material(&window, session);
-                });
-            };
-            if preview {
-                window.on_preview_edit(action);
-            } else {
-                window.on_apply(action);
-            }
-        }
-        window.on_cancel({
-            let (window, document, target) = (window.as_weak(), access.downgrade(), target.clone());
+        tool.on_apply({
+            let (link, draft) = (link.clone(), draft.clone());
             move || {
-                callback(&window, &document, |_window, session| {
-                    if let Some(target) = target.borrow_mut().as_mut() {
-                        target.cancel_preview(session);
+                let applied = link.with(|app, session| match draft.commit(session) {
+                    Ok(changed) => {
+                        draft.close(session);
+                        changed.is_some()
+                    }
+                    Err(error) => {
+                        let tool = app.global::<GroupTextureTool>();
+                        tool.set_ready(false);
+                        tool.set_message(error.into());
+                        false
                     }
                 });
-                if let Some(window) = window.upgrade() {
-                    let _ = window.hide();
+                if applied == Some(true) {
+                    link.finish();
                 }
             }
         });
-        window.window().on_close_requested({
-            let (window, document, target) = (window.as_weak(), access.downgrade(), target.clone());
+        tool.on_cancel({
+            let draft = draft.clone();
             move || {
-                callback(&window, &document, |_window, session| {
-                    if let Some(target) = target.borrow_mut().as_mut() {
-                        target.cancel_preview(session);
-                    }
-                });
-                slint::CloseRequestResponse::HideWindow
+                link.with(|_, session| draft.close(session));
+                link.finish();
             }
         });
-        Ok(Self { window, target })
+        Self {
+            app: app.as_weak(),
+            draft,
+        }
     }
 
-    pub fn initialize(&self, session: &mut Session) -> Result<(), String> {
-        let faces = session.selected_faces();
-        if faces.is_empty() {
-            return Err("Select faces before mapping a texture across them".into());
-        }
-        if let Some(target) = self.target.borrow_mut().as_mut() {
-            target.cancel_preview(session);
-        }
-        let names: std::collections::BTreeSet<_> = faces
-            .iter()
-            .filter_map(|face| surface::side(session.document(), *face))
-            .map(|side| side.material.to_ascii_lowercase())
-            .collect();
-        self.window.set_material(if names.len() == 1 {
-            names.first().unwrap().clone().into()
-        } else {
-            "".into()
-        });
-        self.window.set_references(ModelRc::new(VecModel::from(
-            faces
-                .iter()
-                .map(|face| format!("Brush {} · face {}", face.solid, face.side).into())
-                .collect::<Vec<_>>(),
-        )));
-        self.window.set_selection_label(
-            format!(
-                "Texture mapping for {}",
-                crate::count::count(faces.len(), "selected face", "selected faces")
-            )
-            .into(),
-        );
-        self.window.set_reference_index(0);
-        self.window.set_projection(0);
-        self.window.set_repeats_u("1".into());
-        self.window.set_repeats_v("1".into());
-        self.window
-            .set_message("Preview the shared mapping before applying.".into());
-        *self.target.borrow_mut() = Some(Target {
-            context: crate::face_edit_ui::Context::capture(session, faces),
-            preview: None,
-        });
-        refresh_material(&self.window, session);
-        self.refresh(session);
-        Ok(())
-    }
-
-    pub fn choose_material(&self, session: &mut Session, material: &str) {
-        if let Some(target) = self.target.borrow_mut().as_mut() {
-            target.cancel_preview(session);
-        }
-        self.window.set_material(material.into());
-        refresh_material(&self.window, session);
-        self.refresh(session);
-    }
-
-    pub fn refresh_material(&self, session: &Session) {
-        refresh_material(&self.window, session);
+    pub fn open(&self, session: &mut Session) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let tool = app.global::<GroupTextureTool>();
+        tool.set_material("".into());
+        self.draft.open(session);
+        load(&tool, session, &self.draft);
     }
 
     pub fn refresh(&self, session: &Session) {
-        if let Some(target) = self.target.borrow().as_ref() {
-            let stale = target.check(session).err();
-            self.window.set_stale(stale.is_some());
-            let foreign = crate::face_edit_ui::foreign_preview(session, target.preview);
-            self.window.set_can_apply(!foreign);
-            if let Some(error) = stale {
-                self.window.set_message(error.into());
-            } else if foreign {
-                self.window.set_message(
-                    "Another face preview is active. Preview this mapping before applying.".into(),
-                );
-            }
+        if let Some(app) = self.app.upgrade()
+            && !self.draft.is_current(session)
+        {
+            load(&app.global::<GroupTextureTool>(), session, &self.draft);
+        }
+    }
+
+    pub fn choose_material(&self, session: &Session, material: &str) {
+        if let Some(app) = self.app.upgrade() {
+            let tool = app.global::<GroupTextureTool>();
+            tool.set_material(material.into());
+            show_material(&tool, session);
+            tool.set_preview_due(true);
+        }
+    }
+
+    pub fn refresh_material(&self, session: &Session) {
+        if let Some(app) = self.app.upgrade() {
+            show_material(&app.global::<GroupTextureTool>(), session);
         }
     }
 }

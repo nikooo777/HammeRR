@@ -12,7 +12,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Prepare one selected unparented prop_dynamic or prop_dynamic_override with Authored models on and Particle preview off. Preview a local sequence by name. Pose replaces preview-only values by parameter name, pauses and returns to time zero. Use values:{} to reset before Apply or Transition. From a paused preview, transition to a different sequence through its links and fades. Transitions are preview only. A single pose has duration zero. For motion, play, pause or seek in seconds. Seek pauses. Use each new token. Apply writes only DefaultAnim in one undo step. Cancel drops the preview."
+        description = "Prepare one selected unparented prop_dynamic or prop_dynamic_override with Models on and Particles off. Preview a local sequence by name. Pose replaces preview-only values by parameter name, pauses and returns to time zero. Use values:{} to reset before Apply or Transition. From a paused preview, transition to a different sequence through its links and fades. Transitions are preview only. A single pose has duration zero. For motion, play, pause or seek in seconds. Seek pauses. Use each new token. Apply writes only DefaultAnim in one undo step. Cancel drops the preview."
     )]
     pub(in crate::mcp) fn set_model_animation(
         &self,

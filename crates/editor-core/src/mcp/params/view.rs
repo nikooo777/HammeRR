@@ -362,7 +362,7 @@ pub struct RepeatArrayArgs {
     pub rotation: Option<[f64; 3]>,
     /// Positive XYZ scale factors per copy, default [1,1,1]. Copy n uses factor^n before rotation/translation. Plain point origins follow XYZ scaling; authored MDL models require uniform factors and supported native modelscale. Static/detail model resizing is unsupported.
     pub scale: Option<[f64; 3]>,
-    /// selection_center, current_transform_pivot or custom_world_point. Omitted with no pivot uses the selection center; omitted with pivot preserves the legacy custom-world-point request.
+    /// selection_center, selection_bottom, current_transform_pivot or custom_world_point. Omitted with no pivot uses the selection center; omitted with pivot preserves the legacy custom-world-point request.
     pub pivot_source: Option<crate::session::repeat::PivotSource>,
     /// Fixed world point for custom_world_point; required for that source and incompatible with other explicit sources.
     pub pivot: Option<[f64; 3]>,
@@ -401,7 +401,7 @@ pub struct SurfaceScatterArgs {
     /// Keep textures attached to copied geometry. Defaults to true.
     #[serde(default = "scatter_texture_lock")]
     pub texture_lock: bool,
-    /// Optional selection_center, current_transform_pivot or custom_world_point. Without an explicit pivot, one point source uses its origin; other assemblies use their bounds center.
+    /// Point of the source that touches the surface: selection_bottom (stands on it), selection_center, current_transform_pivot or custom_world_point. By default one point source uses its origin and other assemblies their bounds center, which sinks brushes halfway.
     pub pivot_source: Option<crate::session::repeat::PivotSource>,
     /// Source-world point mapped to each sample plus normal offset. Required for custom_world_point.
     pub pivot: Option<[f64; 3]>,
@@ -539,7 +539,7 @@ pub struct SetViewArgs {
     pub entity_model_guides: Option<bool>,
     /// Display authored MDL meshes; false retains exact model bounds as wire markers. Picking and diagnostics stay unchanged.
     pub authored_models: Option<bool>,
-    /// Display Sprite resources independently of literal FGD icons. Use additive_sprite_guides for authored appearance.
+    /// Display Sprites independently of literal FGD icons. Use additive_sprite_guides for authored appearance.
     pub sprite_resources: Option<bool>,
     /// Display ordinary point/light helpers and FGD sphere/line/projector/frustum guides. Selected outlines and error markers remain.
     pub entity_helpers: Option<bool>,
@@ -619,7 +619,7 @@ pub struct RenderArgs {
     pub entity_model_guides: Option<bool>,
     /// Display authored MDL meshes; false retains exact model bounds as wire markers. Picking and diagnostics stay unchanged.
     pub authored_models: Option<bool>,
-    /// Display Sprite resources independently of literal FGD icons. Use additive_sprite_guides for authored appearance.
+    /// Display Sprites independently of literal FGD icons. Use additive_sprite_guides for authored appearance.
     pub sprite_resources: Option<bool>,
     /// Display ordinary point/light helpers and FGD sphere/line/projector/frustum guides. Selected outlines and error markers remain.
     pub entity_helpers: Option<bool>,

@@ -136,7 +136,7 @@ export component EntityGalleryWindow inherits Window {
                 spacing: Theme.space;
                 Button { text: "Close"; clicked => { root.close-dialog(); } }
                 if root.ready: Button { text: "Discard preview"; enabled: root.owned; clicked => { root.cancel-preview(); } }
-                if root.shared-draft: Button { text: "Show shared draft"; clicked => { root.review(); } }
+                if root.shared-draft: Button { text: "Take over"; clicked => { root.review(); } }
                 Rectangle { horizontal-stretch: 1; }
                 Button { text: "Place all"; primary: true; enabled: root.ready && root.owned; clicked => { root.apply(); } }
             }

@@ -1,36 +1,33 @@
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::rc::Rc;
 
 use map_core::surface::{self, FaceId, SurfaceEdit};
+use render::SurfaceView;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::runtime::{DocumentAccess, DocumentContinuation};
+use crate::count::count;
+use crate::docked_tool::Link;
+use crate::face_edit_ui::{FaceDraft, lightmap_scale};
+use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
-use crate::{LightingGroup, LightingWindow};
+use crate::{AppWindow, LightingGroup, LightingTool};
 
-#[derive(Clone)]
-struct Target {
-    context: crate::face_edit_ui::Context,
-    preview: Option<u64>,
-    initial_scale: String,
-}
+const KEEP: i32 = 0;
+const ADD: i32 = 1;
+const REMOVE: i32 = 2;
 
-impl Target {
-    fn check(&self, session: &Session) -> Result<(), String> {
-        self.context.check(
-            session,
-            "Map or face selection changed. Cancel and reopen face lighting.",
-        )
-    }
+const VIEW_DENSITY: i32 = 1;
+const VIEW_GROUP: i32 = 2;
 
-    fn cancel_preview(&mut self, session: &mut Session) {
-        crate::face_edit_ui::cancel_preview(session, &mut self.preview);
-    }
+#[derive(Default)]
+struct State {
+    draft: FaceDraft,
+    view_before: Cell<Option<SurfaceView>>,
 }
 
 pub struct Controller {
-    pub window: LightingWindow,
-    target: Rc<RefCell<Option<Target>>>,
+    app: slint::Weak<AppWindow>,
+    state: Rc<State>,
 }
 
 fn groups(session: &Session, faces: &[FaceId]) -> ModelRc<LightingGroup> {
@@ -42,279 +39,222 @@ fn groups(session: &Session, faces: &[FaceId]) -> ModelRc<LightingGroup> {
     let values: Vec<_> = (1..=32)
         .map(|number| {
             let bit = 1 << (number - 1);
-            let count = masks.iter().filter(|mask| **mask & bit != 0).count();
+            let members = masks.iter().filter(|mask| **mask & bit != 0).count();
             LightingGroup {
                 number,
-                state: if count == 0 {
+                state: if members == 0 {
                     0
-                } else if count == masks.len() {
+                } else if members == masks.len() {
                     1
                 } else {
                     -1
                 },
-                action: 0,
+                action: KEEP,
             }
         })
         .collect();
     ModelRc::new(VecModel::from(values))
 }
 
-fn patch(window: &LightingWindow, initial_scale: &str) -> Result<SurfaceEdit, String> {
-    let value = window.get_lightmap_scale();
-    let lightmap_scale = if value.trim().is_empty() || value == initial_scale {
-        None
-    } else {
-        Some(
-            value
-                .trim()
-                .parse::<u32>()
-                .map_err(|_| "Enter a whole lightmap scale from 1 to 1024")?,
-        )
-    };
+fn load(tool: &LightingTool, session: &Session, state: &State) {
+    let faces = state.draft.follow(session);
+    tool.set_faces(faces.len() as i32);
+    tool.set_lightmap_scale(crate::ui::common_face_number(
+        session.document(),
+        &faces,
+        |side| f64::from(side.lightmap_scale),
+    ));
+    tool.set_groups(groups(session, &faces));
+    tool.set_ready(false);
+    tool.set_preview_due(false);
+}
+
+fn show_view(tool: &LightingTool, session: &Session) {
+    let view = session.view();
+    tool.set_view_mode(match view.surface {
+        SurfaceView::LightmapDensity => VIEW_DENSITY,
+        SurfaceView::SmoothingGroups => VIEW_GROUP,
+        _ => 0,
+    });
+    tool.set_view_group(view.smoothing_group as i32);
+}
+
+fn patch(tool: &LightingTool) -> Result<SurfaceEdit, String> {
     let mut patch = SurfaceEdit {
-        lightmap_scale,
+        lightmap_scale: lightmap_scale(&tool.get_lightmap_scale())?,
         ..Default::default()
     };
-    for group in window.get_groups().iter() {
+    for group in tool.get_groups().iter() {
+        let bit = 1 << (group.number - 1);
         match group.action {
-            1 => patch.smoothing_add |= 1 << (group.number - 1),
-            2 => patch.smoothing_remove |= 1 << (group.number - 1),
+            ADD => patch.smoothing_add |= bit,
+            REMOVE => patch.smoothing_remove |= bit,
             _ => {}
         }
     }
     Ok(patch)
 }
 
-fn apply(
-    window: &LightingWindow,
-    session: &mut Session,
-    target: &mut Target,
-    preview: bool,
-) -> Result<usize, String> {
-    target.check(session)?;
-    if let Some(changed) = crate::face_edit_ui::commit_preview(
-        session,
-        target.preview,
-        preview,
-        "Another face preview is active. Preview these fields before applying.",
-    )? {
-        return Ok(changed);
-    }
-    let count = session.edit_faces(
-        Actor::User,
-        &target.context.faces,
-        patch(window, &target.initial_scale)?,
-        false,
-        preview,
-    )?;
-    target.preview = session.face_preview_token();
-    Ok(count)
-}
-
-fn edited(window: &LightingWindow, session: &mut Session, target: &RefCell<Option<Target>>) {
-    if let Some(target) = target.borrow_mut().as_mut() {
-        target.cancel_preview(session);
-    }
-    window.set_message("Fields changed. Preview or apply the new settings.".into());
-}
-
-fn callback(
-    window: &slint::Weak<LightingWindow>,
-    continuation: &DocumentContinuation,
-    body: impl FnOnce(LightingWindow, &mut Session),
-) {
-    let Some(window) = window.upgrade() else {
+fn preview(tool: &LightingTool, session: &mut Session, state: &State) {
+    let faces = session.selected_faces();
+    if faces.is_empty() {
         return;
-    };
-    let result = continuation.upgrade().and_then(|access| {
-        access.with_session(|session| {
-            body(window.clone_strong(), session);
-            Ok(())
-        })
-    });
-    if let Err(error) = result {
-        window.set_message(error.into());
     }
+    let result =
+        patch(tool).and_then(|patch| session.edit_faces(Actor::User, &faces, patch, false, true));
+    tool.set_summary("".into());
+    match result {
+        Ok(_) => {
+            tool.set_ready(state.draft.remember(session));
+            tool.set_message("".into());
+        }
+        Err(error) => {
+            state.draft.discard(session);
+            tool.set_ready(false);
+            tool.set_message(error.into());
+        }
+    }
+}
+
+fn commit(tool: &LightingTool, session: &mut Session, state: &State) {
+    if tool.get_preview_due() {
+        tool.set_preview_due(false);
+        preview(tool, session, state);
+    }
+    tool.set_ready(false);
+    match state.draft.commit(session) {
+        Ok(Some(changed)) => {
+            tool.set_summary(format!("Changed {}", count(changed, "face", "faces")).into())
+        }
+        Ok(None) => {}
+        Err(error) => tool.set_message(error.into()),
+    }
+}
+
+fn set_group(tool: &LightingTool, index: usize, member: bool) {
+    let groups = tool.get_groups();
+    if let Some(mut group) = groups.row_data(index) {
+        group.state = i32::from(member);
+        group.action = if member { ADD } else { REMOVE };
+        groups.set_row_data(index, group);
+        tool.set_preview_due(true);
+    }
+}
+
+fn change_view(tool: &LightingTool, session: &mut Session, state: &State) {
+    let current = session.view().surface;
+    let before = state.view_before.get().unwrap_or(match current {
+        SurfaceView::LightmapDensity | SurfaceView::SmoothingGroups => SurfaceView::Textured,
+        other => other,
+    });
+    state.view_before.set(Some(before));
+    let mode = match tool.get_view_mode() {
+        VIEW_DENSITY => SurfaceView::LightmapDensity,
+        VIEW_GROUP => SurfaceView::SmoothingGroups,
+        _ => before,
+    };
+    let result = session.set_surface_view(mode, tool.get_view_group() as u32);
+    tool.set_message(result.err().unwrap_or_default().into());
 }
 
 impl Controller {
-    pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
-        let continuation = access.downgrade();
-        let window = LightingWindow::new()?;
-        let target = Rc::new(RefCell::new(None::<Target>));
-        window.on_edited({
-            let (window, continuation, target) =
-                (window.as_weak(), continuation.clone(), target.clone());
-            move || {
-                callback(&window, &continuation, |window, session| {
-                    edited(&window, session, &target)
-                })
+    pub fn new(app: &AppWindow, access: &DocumentAccess) -> Self {
+        let link = Link::new(app, access);
+        let state = Rc::new(State::default());
+        let tool = app.global::<LightingTool>();
+        tool.on_toggle_group({
+            let link = link.clone();
+            move |index| {
+                link.with(|app, _| {
+                    let tool = app.global::<LightingTool>();
+                    let index = index as usize;
+                    let member = tool
+                        .get_groups()
+                        .row_data(index)
+                        .is_some_and(|group| group.state != 1);
+                    set_group(&tool, index, member);
+                });
             }
         });
-        window.on_toggle_group({
-            let (window, continuation, target) =
-                (window.as_weak(), continuation.clone(), target.clone());
-            move |index, checked| {
-                callback(&window, &continuation, |window, session| {
-                    let groups = window.get_groups();
-                    if let Some(mut group) = groups.row_data(index as usize) {
-                        group.state = i32::from(checked);
-                        group.action = if checked { 1 } else { 2 };
-                        groups.set_row_data(index as usize, group);
-                        edited(&window, session, &target);
-                    }
-                })
-            }
-        });
-        window.on_clear_groups({
-            let (window, continuation, target) =
-                (window.as_weak(), continuation.clone(), target.clone());
+        tool.on_clear_groups({
+            let link = link.clone();
             move || {
-                callback(&window, &continuation, |window, session| {
-                    let groups = window.get_groups();
-                    for index in 0..groups.row_count() {
-                        if let Some(mut group) = groups.row_data(index) {
-                            group.state = 0;
-                            group.action = 2;
-                            groups.set_row_data(index, group);
-                        }
-                    }
-                    edited(&window, session, &target);
-                })
-            }
-        });
-        window.on_reset_groups({
-            let (window, continuation, target) =
-                (window.as_weak(), continuation.clone(), target.clone());
-            move || {
-                callback(&window, &continuation, |window, session| {
-                    if let Some(target) = target.borrow().as_ref() {
-                        window.set_groups(groups(session, &target.context.faces));
-                    }
-                    edited(&window, session, &target);
-                })
-            }
-        });
-        window.on_view_changed({
-            let (window, continuation) = (window.as_weak(), continuation.clone());
-            move || {
-                callback(&window, &continuation, |window, session| {
-                    let mode =
-                        render::SurfaceView::from_index(window.get_view_mode()).unwrap_or_default();
-                    let result = session.set_surface_view(mode, window.get_view_group() as u32);
-                    window.set_message(result.err().unwrap_or_default().into());
-                })
-            }
-        });
-        window.on_preview_edit({
-            let (window, continuation, target) =
-                (window.as_weak(), continuation.clone(), target.clone());
-            move || {
-                callback(&window, &continuation, |window, session| {
-                    if let Some(target) = target.borrow_mut().as_mut() {
-                        let result = apply(&window, session, target, true);
-                        window.set_message(
-                            match result {
-                                Ok(count) => format!(
-                                    "Preview: {count} faces change. Apply to keep these settings."
-                                ),
-                                Err(error) => error,
-                            }
-                            .into(),
-                        );
-                    }
-                })
-            }
-        });
-        window.on_apply({
-            let (window, continuation, target) =
-                (window.as_weak(), continuation.clone(), target.clone());
-            move || {
-                callback(&window, &continuation, |window, session| {
-                    if let Some(target) = target.borrow_mut().as_mut() {
-                        match apply(&window, session, target, false) {
-                            Ok(_) => {
-                                let _ = window.hide();
-                            }
-                            Err(error) => window.set_message(error.into()),
-                        }
-                    }
-                })
-            }
-        });
-        window.on_cancel({
-            let (window, continuation, target) =
-                (window.as_weak(), continuation.clone(), target.clone());
-            move || {
-                callback(&window, &continuation, |_, session| {
-                    if let Some(target) = target.borrow_mut().as_mut() {
-                        target.cancel_preview(session);
+                link.with(|app, _| {
+                    let tool = app.global::<LightingTool>();
+                    for index in 0..tool.get_groups().row_count() {
+                        set_group(&tool, index, false);
                     }
                 });
-                if let Some(window) = window.upgrade() {
-                    let _ = window.hide();
-                }
             }
         });
-        window.window().on_close_requested({
-            let window = window.as_weak();
+        tool.on_view_changed({
+            let (link, state) = (link.clone(), state.clone());
             move || {
-                if let Some(window) = window.upgrade() {
-                    window.invoke_cancel();
-                }
-                slint::CloseRequestResponse::HideWindow
+                link.with(|app, session| {
+                    change_view(&app.global::<LightingTool>(), session, &state);
+                });
             }
         });
-        Ok(Self { window, target })
+        tool.on_preview({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| {
+                    preview(&app.global::<LightingTool>(), session, &state);
+                });
+            }
+        });
+        tool.on_apply({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| commit(&app.global::<LightingTool>(), session, &state));
+            }
+        });
+        tool.on_cancel({
+            let state = state.clone();
+            move || {
+                link.with(|_, session| {
+                    state.draft.close(session);
+                    if let Some(before) = state.view_before.take() {
+                        let group = session.view().smoothing_group;
+                        let _ = session.set_surface_view(before, group);
+                    }
+                });
+                link.finish();
+            }
+        });
+        Self {
+            app: app.as_weak(),
+            state,
+        }
     }
 
-    pub fn initialize(&self, session: &mut Session) -> Result<(), String> {
-        let faces = session.selected_faces();
-        if faces.is_empty() {
-            return Err("Select faces before editing their lighting settings".into());
-        }
-        session.cancel_face_preview();
-        self.window.set_selection_label(
-            format!(
-                "Settings for {}",
-                crate::count::count(faces.len(), "selected face", "selected faces")
-            )
-            .into(),
-        );
-        self.window
-            .set_lightmap_scale(crate::ui::common_face_number(
-                session.document(),
-                &faces,
-                |side| f64::from(side.lightmap_scale),
-            ));
-        self.window.set_groups(groups(session, &faces));
-        *self.target.borrow_mut() = Some(Target {
-            context: crate::face_edit_ui::Context::capture(session, faces),
-            preview: None,
-            initial_scale: self.window.get_lightmap_scale().into(),
-        });
-        self.window
-            .set_message("Preview changes, or Cancel to keep the current settings.".into());
-        self.refresh(session);
-        Ok(())
+    pub fn open(&self, session: &mut Session) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let tool = app.global::<LightingTool>();
+        tool.set_message("".into());
+        tool.set_summary("".into());
+        self.keep_changes(session);
+        self.state.draft.open(session);
+        load(&tool, session, &self.state);
+        show_view(&tool, session);
     }
 
     pub fn refresh(&self, session: &Session) {
-        if let Some(target) = self.target.borrow().as_ref() {
-            let stale = target.check(session).err();
-            self.window.set_stale(stale.is_some());
-            let foreign_preview = crate::face_edit_ui::foreign_preview(session, target.preview);
-            self.window.set_can_apply(!foreign_preview);
-            if let Some(error) = stale {
-                self.window.set_message(error.into());
-            } else if foreign_preview {
-                self.window.set_message(
-                    "Another face preview is active. Preview these fields before applying.".into(),
-                );
-            }
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let tool = app.global::<LightingTool>();
+        if !self.state.draft.is_current(session) {
+            load(&tool, session, &self.state);
         }
-        self.window.set_view_mode(session.view().surface.index());
-        self.window
-            .set_view_group(session.view().smoothing_group as i32);
+        show_view(&tool, session);
+    }
+
+    pub fn keep_changes(&self, session: &mut Session) {
+        if let Some(app) = self.app.upgrade() {
+            commit(&app.global::<LightingTool>(), session, &self.state);
+        }
     }
 }

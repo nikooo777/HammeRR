@@ -10,7 +10,7 @@ Preview the map sky, static miniature fog and mounted LDR and HDR assets.
 2. Set **SkyBox Texture Name**, then click **Apply properties**.
 3. Apply `tools/toolsskybox` to the intended sky surfaces.
 4. Choose **Perspective** and **Textured**.
-5. Enable **2D sky preview**.
+5. Enable **2D sky**.
 6. Select **Sky channel → LDR**.
 
 Sky previews fill eligible sky surfaces, even when **Tool textures** is off. They do not add compiled sunlight.
@@ -46,7 +46,7 @@ Use **Cancel preparation** to stop the owned preparation.
 Use **Refresh** after source changes. Changed consumed material, texture
 or model sources retire readiness; prepare again. For changed VPK indexes or
 mounts, use **Reload content** first. Preparation errors remain explicit.
-Use **2D sky preview** to fill space behind the miniature.
+Use **2D sky** to fill space behind the miniature.
 
 | 2D sky only | 3D sky preview enabled |
 | --- | --- |
@@ -118,9 +118,9 @@ Glass does not seal the region.
 4. Click **Prepare 3D sky** again after source changes, then enable
    **Show the 3D sky in the viewport**. Use **Perspective** and **Textured**.
 5. To change radial initialization, open **View → Previews → Fog preview…**, expand
-   **Environment**, choose **Initial rule**, then click **Apply preview**.
+   **Environment** and choose **Initial rule**.
    **Authored values** keeps the radial setting; **CS:S official-map rule** initializes
-   it as radial. **Enable fog preview** can remain off.
+   it as radial. **Show fog** can remain off.
 
 For density and radial overrides, add raw `fogmaxdensity` or `fogradial` with
 **Property key** and **Value**. They appear as **Fogmaxdensity** and **Fogradial**.
@@ -192,7 +192,7 @@ The game must enable full HDR to display its HDR channel.
   source and received values separately. A received zero direction mixes colors equally.
 - With miniature fog active, an `UnlitGeneric` 2D background requires explicit
   `$nofog 1`. Other unqualified combinations report unavailable; use a standard
-  `Sky` family or disable **2D sky preview**.
+  `Sky` family or disable **2D sky**.
 - Native capture and packing can impose stricter limits than viewport display.
 - Compilation rejects a `sky_camera` in visibility area 255. CS:S reserves that value for no 3D sky. Move the camera into another area.
 

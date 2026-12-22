@@ -70,8 +70,8 @@ For reusable child maps, see [light colors per reference](instances.md#light-col
 
 ![A selected spotlight with its cone guide](images/spotlight-guide.png)
 
-The **Entity images**, **Sprite resources** and **Entity model guides** viewport switches control resource guides independently.
-**Authored models** and **Entity helpers** control mesh and ordinary guide display.
+The **Entity icons**, **Sprites** and **Guide models** viewport switches control resource guides independently.
+**Models** and **Entity helpers** control mesh and ordinary guide display.
 Selection outlines, exact bounds and known error markers remain available.
 See [Helpers and selection presentation](selection-presentation.md).
 
@@ -112,7 +112,7 @@ Supported FGD line, node-link, sphere, frustum, icon and model helpers follow th
 Line and cylinder targets use unique literal names, ignoring ASCII letter case.
 Missing or ambiguous targets report errors rather than invented endpoints.
 Zero-argument `studio()` and `studioprop()` use the normal authored-model
-workflow and **Authored models** switch. An unset optional model stays unset.
+workflow and **Models** switch. An unset optional model stays unset.
 Authored model fields, declared model properties and specialized helpers retain
 precedence over literal FGD model guides. An authored-model error stays explicit;
 another helper asset never replaces it.

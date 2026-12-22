@@ -159,7 +159,7 @@ impl Session {
             .is_some_and(|key| !key.current(self))
         {
             return Err(
-                "Fog source changed; apply preview settings or Reset before rendering".into(),
+                "The map changed. Apply the fog preview or prepare its environment again.".into(),
             );
         }
         if let Some(error) = &self.fog_preview.error {

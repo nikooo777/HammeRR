@@ -350,19 +350,29 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn append_terrain_vertex_guides(&mut self, mesh: &mut render::SceneMesh) {
-        let Some(highlight) = &self.terrain_triangle_highlight else {
-            return;
-        };
-        if self.terrain_highlight_stale(highlight) {
-            return;
+    pub fn show_terrain_points(&mut self, faces: &[FaceId]) {
+        if self.terrain_point_faces != faces {
+            self.terrain_point_faces = faces.to_vec();
+            self.scene_serial += 1;
         }
-        let Some(vertices) = &highlight.vertices else {
-            return;
-        };
-        let vertices = vertices.clone();
-        let faces = highlight.powers.keys().copied().collect::<Vec<_>>();
-        if vertices.is_empty() {
+    }
+
+    pub(super) fn append_terrain_vertex_guides(&mut self, mesh: &mut render::SceneMesh) {
+        let highlight = self
+            .terrain_triangle_highlight
+            .as_ref()
+            .filter(|highlight| !self.terrain_highlight_stale(highlight));
+        let selected = highlight
+            .and_then(|highlight| highlight.vertices.clone())
+            .unwrap_or_default();
+        let faces = selected
+            .iter()
+            .map(|vertex| vertex.face)
+            .chain(self.terrain_point_faces.iter().copied())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        if faces.is_empty() {
             return;
         }
         let hidden = self.hidden_terrain_tool_faces();
@@ -375,13 +385,26 @@ impl Session {
             {
                 continue;
             }
-            for vertex in vertices.iter().filter(|vertex| vertex.face == grid.face) {
-                let point = grid.mesh.positions[vertex.vertex];
+            let base = &grid.mesh.base_positions;
+            let cells = grid.mesh.size - 1;
+            let radius = (base[0].distance(base[cells]) / cells as f64 / 6.0).clamp(1.75, 8.0);
+            let every_point = self.terrain_point_faces.contains(&grid.face);
+            for (vertex, point) in grid.mesh.positions.iter().enumerate() {
+                let (color, radius) = if selected.contains(&VertexRef {
+                    face: grid.face,
+                    vertex,
+                }) {
+                    ([255, 190, 65, 255], radius)
+                } else if every_point {
+                    ([95, 215, 255, 255], radius / 2.0)
+                } else {
+                    continue;
+                };
                 for axis in [DVec3::X, DVec3::Y, DVec3::Z] {
                     for sign in [-1.0, 1.0] {
                         mesh.lines.push(render::scene::LineVertex {
-                            position: (point + axis * sign * 1.75).as_vec3().to_array(),
-                            color: [85, 225, 255, 255],
+                            position: (*point + axis * sign * radius).as_vec3().to_array(),
+                            color,
                         });
                     }
                 }

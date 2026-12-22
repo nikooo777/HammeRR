@@ -383,6 +383,14 @@ pub(super) fn bind_view_panes(app: &AppWindow, ui: &SharedUi) {
             });
         }
     });
+    app.on_asset_dropped({
+        let scope = admission::Callback::new(app, ui, &file_access(ui));
+        move |pane, x, y| {
+            scope.input((), |app, ui| {
+                drop_asset(&app, &ui, pane, (x, y));
+            });
+        }
+    });
     app.on_pane_mouse_moved({
         let scope = admission::Callback::new(app, ui, &file_access(ui));
         move |pane, x, y| {
@@ -423,6 +431,26 @@ pub(super) fn bind_view_panes(app: &AppWindow, ui: &SharedUi) {
     });
 }
 
+fn drop_asset(app: &AppWindow, ui: &SharedUi, pane: i32, position: (f32, f32)) {
+    if let Err(error) = activate_view_pane(app, ui, pane) {
+        app.set_message(error.into());
+        return;
+    }
+    let camera = ui.borrow().viewport.camera;
+    let size = (app.get_viewport_width(), app.get_viewport_height());
+    let pointer = viewport_pointer(position, size);
+    let shared = session_of(ui);
+    let dropped = asset_panel_ui::drop_into_view(app, &mut lock(&shared), camera, pointer);
+    match dropped {
+        Ok(false) => app.global::<AssetShelf>().set_message("".into()),
+        Ok(true) => {
+            app.invoke_paste_special();
+            asset_panel_ui::drop_prefab(app, &mut lock(&shared), camera, pointer);
+        }
+        Err(error) => app.global::<AssetShelf>().set_message(error.into()),
+    }
+}
+
 /// Edits the selection as the user and shows any error in the status bar.
 pub(super) fn edit_selection(
     app: &AppWindow,
@@ -442,65 +470,6 @@ pub(super) fn edit_selection(
     }
 }
 
-pub(super) fn overlay_handles_interactive(
-    app: &AppWindow,
-    session: &Session,
-    camera: render::Camera,
-) -> bool {
-    session.overlay_corner_handles_interactive(
-        Actor::User,
-        camera,
-        (
-            app.get_viewport_width().round().max(1.0) as u32,
-            app.get_viewport_height().round().max(1.0) as u32,
-        ),
-    )
-}
-
-pub(super) fn refresh_overlay_handle_controls(
-    app: &AppWindow,
-    session: &Session,
-    camera: render::Camera,
-) {
-    let size = (
-        app.get_viewport_width().round().max(1.0) as u32,
-        app.get_viewport_height().round().max(1.0) as u32,
-    );
-    app.set_overlay_handling(session.overlay_corner_handles_interactive(Actor::User, camera, size));
-    app.set_can_cancel_overlay_handles(session.overlay_corner_handles_owned(Actor::User));
-    app.set_overlay_handle_notice(
-        session
-            .overlay_corner_handle_notice(Actor::User, camera, size)
-            .unwrap_or_default()
-            .into(),
-    );
-}
-
-pub(super) fn cancel_overlay_handles(app: &AppWindow, ui: &SharedUi) -> bool {
-    let shared = session_of(ui);
-    let camera = ui.borrow().viewport.camera;
-    let mut session = lock(&shared);
-    if session.overlay_corner_handles_owned(Actor::User) {
-        let result = if let Some(controller) = &ui.borrow().overlay {
-            controller.cancel_handles(&mut session)
-        } else {
-            let state = session.get_overlay_state();
-            session
-                .cancel_overlay_corner_handles(
-                    Actor::User,
-                    state["draft"]["token"].as_u64().unwrap(),
-                )
-                .map(|_| ())
-        };
-        if let Err(error) = result {
-            app.set_message(error.into());
-        }
-        refresh_overlay_handle_controls(app, &session, camera);
-        return true;
-    }
-    false
-}
-
 pub(super) fn cancel_surface_pick(app: &AppWindow, ui: &SharedUi) -> bool {
     let shared = session_of(ui);
     let camera = ui.borrow().viewport.camera;
@@ -513,9 +482,6 @@ pub(super) fn cancel_surface_pick(app: &AppWindow, ui: &SharedUi) -> bool {
         ),
     ) {
         return cancel_pivot_pick(app, &mut lock(&shared));
-    }
-    if overlay_handles_interactive(app, &lock(&shared), camera) {
-        return cancel_overlay_handles(app, ui);
     }
     let mut session = lock(&shared);
     let path = session.linked_path();
@@ -801,17 +767,16 @@ pub(super) fn command_key(app: &AppWindow, ui: &SharedUi, text: &str, shift: boo
         if cancel_surface_pick(app, ui) {
             return true;
         }
-        if let Some(controller) = &ui.borrow().terrain
+        if let Some(controller) = &ui.borrow().overlay_tool
             && controller.dragging()
         {
             controller.abort(&mut lock(&session_of(ui)));
             return true;
         }
-        if let Some(controller) = &ui.borrow().terrain_triangles
-            && controller.is_picking()
+        if let Some(controller) = &ui.borrow().terrain
+            && controller.dragging()
         {
-            controller.cancel_pick();
-            app.set_terrain_triangle_picking(false);
+            controller.abort(&mut lock(&session_of(ui)));
             return true;
         }
         if app.get_docked_tool() != DockedTool::None && !ui.borrow().interaction.active() {

@@ -28,7 +28,6 @@ export { FogWindow } from "fog.slint";
 export { ColorCorrectionWindow } from "color-correction.slint";
 export { ReferenceImagesWindow } from "reference-images.slint";
 export { Sky3dWindow } from "sky3d.slint";
-export { OverlayWindow, OverlayTargetRow } from "overlay.slint";
 export { CubemapFacesWindow, CubemapFaceRow } from "cubemap-faces.slint";
 export { LinkedPathWindow, LinkedPathPoint } from "linked-path.slint";
 import { PastePanel, PasteTool } from "paste-tool.slint";
@@ -47,10 +46,12 @@ export { SavedViewsWindow, SavedViewRow } from "saved-views.slint";
 export { MeasurementsWindow, MeasurementRow } from "measurements.slint";
 import { VolumePanel, VolumeTool } from "volume-tool.slint";
 import { PathPanel, PathTool } from "path-tool.slint";
-import { OverlayPanel, OverlayTool } from "overlay-tool.slint";
-import { TextureAction, TexturePanel, TextureTool } from "texture-tool.slint";
-export { TextureAction, TextureTool } from "texture-tool.slint";
-export { OverlayTool } from "overlay-tool.slint";
+import { AssetKind, AssetPanel, AssetShelf, DraggedAsset } from "assets.slint";
+export { AssetKind, AssetShelf, AssetTile } from "assets.slint";
+import { OverlayMode, OverlayPanel, OverlayTool } from "overlay-tool.slint";
+import { TextureAction, TexturePaint, TexturePanel, TextureTool } from "texture-tool.slint";
+export { TextureAction, TexturePaint, TextureTool } from "texture-tool.slint";
+export { OverlayCorner, OverlayMode, OverlayRow, OverlayTool } from "overlay-tool.slint";
 import { MeasurePanel, MeasureTool } from "measure-tool.slint";
 export { PathTool } from "path-tool.slint";
 export { MeasureTool } from "measure-tool.slint";
@@ -63,7 +64,6 @@ export { ShapeTool } from "shapes.slint";
 import { LightingPanel, LightingTool } from "lighting.slint";
 export { LightingGroup, LightingTool } from "lighting.slint";
 export { ContextWindow, ContextRow } from "context.slint";
-export { TerrainTrianglesWindow, TerrainTriangleRow } from "terrain-triangles.slint";
 export {ModelWindow} from "models.slint";
 export { AssetGroup } from "kit.slint";
 export {ModelBrowserWindow, ModelChoiceRow, ModelBodygroupRow} from "model-browser.slint";
@@ -1054,174 +1054,6 @@ export component MaterialWindow inherits Window {
     }
 }
 
-export component SurfaceWindow inherits Window {
-    default-font-size: Theme.font;
-    background: Theme.panel;
-    title: "Face textures - HammeRR";
-    preferred-width: 580px;
-    preferred-height: 560px;
-    min-width: 520px;
-    min-height: 440px;
-    in property <string> selection-label;
-    in property <string> message;
-    in property <bool> stale;
-    in property <bool> sample-present;
-    in property <string> sample-label;
-    in property <image> sample-preview;
-    in-out property <int> operation-index;
-    in-out property <int> alignment-index;
-    in-out property <int> justify-u-index;
-    in-out property <int> justify-v-index;
-    in-out property <string> material;
-    in property <image> preview;
-    in-out property <string> shift-u;
-    in-out property <string> shift-v;
-    in-out property <string> scale-u;
-    in-out property <string> scale-v;
-    in-out property <string> rotation;
-    in-out property <bool> fit;
-    in-out property <bool> direct-vectors;
-    in-out property <string> u-x;
-    in-out property <string> u-y;
-    in-out property <string> u-z;
-    in-out property <string> v-x;
-    in-out property <string> v-y;
-    in-out property <string> v-z;
-    in-out property <bool> ready;
-    in-out property <string> reviewed-fields;
-    in-out property <string> reviewed-token;
-    in-out property <string> owned-token;
-    in-out property <string> variation-seed: "0";
-    in-out property <string> variation-max-u: "16";
-    in-out property <string> variation-max-v: "16";
-    callback browse();
-    callback fit-atlas();
-    callback preview-edit();
-    callback apply();
-    callback cancel();
-    forward-focus: dialog-focus;
-    dialog-focus := FocusScope {
-        width: parent.width;
-        height: parent.height;
-        key-pressed(event) => {
-            if event.text == Key.Escape { root.cancel(); accept } else { reject }
-        }
-        VerticalLayout {
-            padding: Theme.space-xl;
-            spacing: Theme.space-lg;
-            Text { text: root.selection-label; font-size: Theme.font-display; font-weight: 600; wrap: word-wrap; }
-            ComboBox {
-                model: ["Edit texture settings", "Paint the sampled material", "Copy material and placement", "Wrap across a shared edge", "Wrap connected faces", "Vary texture offsets"];
-                current-index <=> root.operation-index;
-                selected => { root.ready = false; }
-            }
-            if root.operation-index > 0 && root.operation-index < 5: VerticalLayout {
-                spacing: Theme.space-xl;
-                HorizontalLayout {
-                    spacing: Theme.space-xl;
-                    Image { width: 96px; height: 96px; source: root.sample-preview; image-fit: contain; }
-                    VerticalLayout {
-                        spacing: Theme.space;
-                        Text { text: "Sampled texture"; font-weight: 600; }
-                        Text { text: root.sample-label; wrap: word-wrap; color: Theme.text-muted; }
-                    }
-                }
-                Text {
-                    text: root.operation-index == 1 ? "Apply the sampled material. Keep the target faces' offsets, scale and rotation." : root.operation-index == 2 ? "Copies the material and its placement. Use it for parallel surfaces that should line up." : root.operation-index == 3 ? "Wraps the texture around each shared edge without a seam. The faces must touch the sampled face." : "Carries the texture through all connected faces, folding it at each edge. Select an open strip; closed loops need a seam and are refused.";
-                    wrap: word-wrap;
-                }
-                Text { text: "Sample again if the source face changes."; color: Theme.text-faint; wrap: word-wrap; }
-                Rectangle { vertical-stretch: 1; }
-            }
-            if root.operation-index == 5: VerticalLayout {
-                spacing: Theme.space-lg;
-                Text { text: "Shifts the texture of each face by a random amount up to the maximum. Scale and rotation stay the same."; wrap: word-wrap; }
-                FieldRow {
-                    label: "Seed"; inset: false;
-                    LineEdit { text <=> root.variation-seed; input-type: number; accessible-label: "Variation seed"; edited => { root.ready = false; } }
-                }
-                FieldRow {
-                    label: "Up to"; inset: false;
-                    Text { text: "U"; color: Theme.text-muted; vertical-alignment: center; }
-                    LineEdit { text <=> root.variation-max-u; input-type: decimal; accessible-label: "Maximum horizontal shift"; edited => { root.ready = false; } }
-                    Text { text: "V"; color: Theme.text-muted; vertical-alignment: center; }
-                    LineEdit { text <=> root.variation-max-v; input-type: decimal; accessible-label: "Maximum vertical shift"; edited => { root.ready = false; } }
-                }
-                MutedText { text: "In texture pixels. Use 0 to leave an axis alone. The same seed gives the same result."; }
-                Rectangle { vertical-stretch: 1; }
-            }
-            if root.operation-index == 0: ScrollView {
-                vertical-stretch: 1;
-                content-width: self.visible-width;
-                VerticalLayout {
-                    spacing: Theme.space;
-                    alignment: start;
-                    padding-right: Theme.space-lg;
-                    MaterialField { thumbnail: root.preview; placeholder: "Mixed · keep current materials"; material <=> root.material; edited => { root.ready = false; } browse => { root.browse(); } }
-                    FieldRow {
-                        label: "Projection"; inset: false;
-                        ComboBox {
-                            horizontal-stretch: 1;
-                            enabled: !root.direct-vectors;
-                            model: ["Keep current axes", "Align to world", "Align to face"];
-                            current-index <=> root.alignment-index;
-                            accessible-label: "Projection";
-                            selected => { if self.current-index != 0 { root.rotation = "0"; } root.ready = false; }
-                        }
-                        Button { text: "Fit atlas region…"; clicked => { root.fit-atlas(); } }
-                    }
-                    FieldRow {
-                        label: "Offset"; inset: false;
-                        Text { text: "U"; color: Theme.text-muted; vertical-alignment: center; }
-                        LineEdit { text <=> root.shift-u; input-type: decimal; placeholder-text: "Keep"; accessible-label: "Horizontal offset"; edited => { root.ready = false; } }
-                        Text { text: "V"; color: Theme.text-muted; vertical-alignment: center; }
-                        LineEdit { text <=> root.shift-v; input-type: decimal; placeholder-text: "Keep"; accessible-label: "Vertical offset"; edited => { root.ready = false; } }
-                    }
-                    FieldRow {
-                        label: "Scale"; inset: false;
-                        Text { text: "U"; color: Theme.text-muted; vertical-alignment: center; }
-                        LineEdit { text <=> root.scale-u; input-type: decimal; placeholder-text: "Keep"; accessible-label: "Horizontal scale"; edited => { root.ready = false; } }
-                        Text { text: "V"; color: Theme.text-muted; vertical-alignment: center; }
-                        LineEdit { text <=> root.scale-v; input-type: decimal; placeholder-text: "Keep"; accessible-label: "Vertical scale"; edited => { root.ready = false; } }
-                    }
-                    FieldRow {
-                        label: "Rotation (°)"; inset: false;
-                        Slider {
-                            enabled: !root.direct-vectors;
-                            minimum: -180; maximum: 180;
-                            value: root.rotation == "" ? 0 : root.rotation.to-float();
-                            released(value) => { root.rotation = "\{round(value)}"; root.ready = false; }
-                        }
-                        LineEdit { preferred-width: 80px; horizontal-stretch: 0; enabled: !root.direct-vectors; text <=> root.rotation; input-type: decimal; placeholder-text: "Keep"; accessible-label: "Rotation"; edited => { root.ready = false; } }
-                    }
-                    FieldRow {
-                        label: "Align"; inset: false;
-                        ComboBox { horizontal-stretch: 1; model: ["Keep offset", "Left", "Center", "Right"]; current-index <=> root.justify-u-index; accessible-label: "Horizontal alignment"; selected => { root.ready = false; } }
-                        ComboBox { horizontal-stretch: 1; model: ["Keep offset", "Top", "Center", "Bottom"]; current-index <=> root.justify-v-index; accessible-label: "Vertical alignment"; selected => { root.ready = false; } }
-                    }
-                    MutedText { text: "Offsets are in texture pixels; scale is units per texture pixel. Blank fields keep the value of each face."; }
-                    CheckBox { text: "Fit one texture tile to each face"; checked <=> root.fit; toggled => { root.ready = false; } }
-                    CheckBox { text: "Set the texture axes directly"; checked <=> root.direct-vectors; toggled => { root.ready = false; } }
-                    if root.direct-vectors: VerticalLayout {
-                        spacing: Theme.space;
-                        VectorRow { label: "U axis"; x-text <=> root.u-x; y-text <=> root.u-y; z-text <=> root.u-z; edited => { root.ready = false; } }
-                        VectorRow { label: "V axis"; x-text <=> root.v-x; y-text <=> root.v-y; z-text <=> root.v-z; edited => { root.ready = false; } }
-                        MutedText { text: "U runs across the texture and V runs down it. Blank fields keep the value of each face. Preview before you apply."; }
-                    }
-                }
-            }
-            if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
-            HorizontalLayout {
-                spacing: Theme.space;
-                Button { text: "Cancel"; clicked => { root.cancel(); } }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: root.operation-index == 5 ? "Preview variation" : "Preview textures"; enabled: !root.stale && (root.operation-index == 0 || root.operation-index == 5 || root.sample-present); clicked => { root.preview-edit(); } }
-                Button { text: "Apply textures"; primary: true; enabled: !root.stale && (root.operation-index == 0 || root.operation-index == 5 || root.sample-present) && (root.operation-index == 5 ? root.ready : (root.operation-index != 0 || !root.direct-vectors || root.ready)); clicked => { root.apply(); } }
-            }
-        }
-    }
-}
-
 component PropertyField inherits VerticalLayout {
     in property <KeyValue> field;
     in property <bool> advanced;
@@ -1327,6 +1159,9 @@ component PropertyField inherits VerticalLayout {
         spacing: Theme.space-xs;
         for component[index] in root.field.components: Rectangle {
             horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            clip: true;
             height: 26px;
             border-radius: 4px;
             background: Theme.field;
@@ -1344,6 +1179,8 @@ component PropertyField inherits VerticalLayout {
                 }
                 TextInput {
                     horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
                     text: component;
                     color: Theme.text;
                     font-size: Theme.font;
@@ -2197,6 +2034,7 @@ export struct ShortcutLabels {
     objects: string,
     faces: string,
     show-grid: string,
+    asset-panel: string,
     snap: string,
     tool-textures: string,
     selection-outlines: string,
@@ -2597,6 +2435,24 @@ export component AppWindow inherits Window {
     property <length> workspace-agent-room: root.dock-tab == 3 ? max(100px, root.height - 760px) : max(168px, root.height - 600px);
     property <length> workspace-agent-fitted-height: root.workspace-agent-visible ? min(root.workspace-agent-height * 1px, root.workspace-agent-room) : 0px;
     in property <bool> workspace-tool-rail-visible: true;
+    in property <bool> workspace-assets-visible;
+    in-out property <int> workspace-assets-height: 280;
+    out property <length> workspace-assets-actual-height: root.workspace-assets-visible ? clamp(root.workspace-assets-height * 1px, 0px, max(0px, center-area.height - Theme.workspace-viewport-min-height)) : 0px;
+    callback toggle-assets();
+    callback assets-resized();
+    callback asset-dropped(int, length, length);
+    property <length> drop-x: AssetShelf.pointer-x - viewport.absolute-position.x;
+    property <length> drop-y: AssetShelf.pointer-y - viewport.absolute-position.y;
+    property <bool> drop-welcome: root.drop-x >= 0px && root.drop-y >= 0px && root.drop-x < viewport.width && root.drop-y < viewport.height;
+    function drop-asset() {
+        focus.focus();
+        if root.drop-welcome {
+            if pane3.visible && root.drop-x >= pane3.x && root.drop-y >= pane3.y { root.asset-dropped(3, root.drop-x - pane3.x, root.drop-y - pane3.y); }
+            else if pane2.visible && root.drop-x < pane2.x + pane2.width && root.drop-y >= pane2.y { root.asset-dropped(2, root.drop-x - pane2.x, root.drop-y - pane2.y); }
+            else if pane1.visible && root.drop-x >= pane1.x && root.drop-y >= pane1.y { root.asset-dropped(1, root.drop-x - pane1.x, root.drop-y - pane1.y); }
+            else { root.asset-dropped(0, root.drop-x, root.drop-y); }
+        }
+    }
     property <bool> dock-shown: root.workspace-dock-visible || root.docked-tool != DockedTool.none || root.clipping;
     out property <length> workspace-dock-actual-width: root.dock-shown
         ? min(root.workspace-dock-width * 1px, max(0px, workspace-area.width - (root.workspace-tool-rail-visible ? Theme.workspace-tool-rail-width : 0px) - Theme.workspace-viewport-reserve)) : 0px;
@@ -2633,6 +2489,10 @@ export component AppWindow inherits Window {
     callback edit-face-textures();
     callback edit-textures();
     callback create-overlay();
+    callback edit-overlays();
+    in property <bool> overlay-selected;
+    in-out property <int> overlay-at-pointer;
+    callback edit-overlay-at-pointer();
     callback place-overlay();
     callback cubemap-faces();
     callback edit-face-lighting();
@@ -2642,14 +2502,9 @@ export component AppWindow inherits Window {
     callback remove-terrain();
     callback edit-terrain();
     callback edit-terrain-triangles();
-    in property <bool> terrain-triangle-picking;
-    callback cancel-terrain-triangle-pick();
     in property <bool> surface-picking;
-    in property <bool> overlay-handling;
     in property <bool> linked-path-handling;
     in property <string> overlay-handle-notice;
-    in property <bool> can-cancel-overlay-handles;
-    callback cancel-overlay-handles();
     in property <bool> can-remove-terrain;
     in property <string> terrain-creation-error;
     in property <[RecentMapItem]> recent-map-items;
@@ -2773,9 +2628,9 @@ export component AppWindow inherits Window {
         : root.docked-tool == DockedTool.lighting ? "Lighting"
         : root.docked-tool == DockedTool.reshape ? "Reshape"
         : "Place";
-    property <bool> viewport-tool: root.docked-tool == DockedTool.shape || root.docked-tool == DockedTool.polygon || root.docked-tool == DockedTool.entity || root.docked-tool == DockedTool.rope || root.docked-tool == DockedTool.paste || root.docked-tool == DockedTool.path || root.docked-tool == DockedTool.measure || root.docked-tool == DockedTool.overlay;
+    property <bool> viewport-tool: root.docked-tool == DockedTool.shape || root.docked-tool == DockedTool.polygon || root.docked-tool == DockedTool.entity || root.docked-tool == DockedTool.rope || root.docked-tool == DockedTool.paste || root.docked-tool == DockedTool.path || root.docked-tool == DockedTool.measure || (root.docked-tool == DockedTool.overlay && OverlayTool.mode == OverlayMode.place);
     out property <bool> drawing-tool: root.viewport-tool && root.dock-tab == 3;
-    out property <bool> viewport-menu-ready: root.dock-tab != 3 && !root.drawing-block && !root.clipping && !root.surface-picking && !root.overlay-handling && !root.pivot-picking && !root.linked-path-handling;
+    out property <bool> viewport-menu-ready: root.dock-tab != 3 && !root.drawing-block && !root.clipping && !root.surface-picking && !root.pivot-picking && !root.linked-path-handling;
     public function show-menu-at(x: length, y: length) {
         viewport-menu.show({ x: x - viewport-menu.absolute-position.x, y: y - viewport-menu.absolute-position.y });
     }
@@ -2792,7 +2647,8 @@ export component AppWindow inherits Window {
     }
     property <string> terrain-hint: TerrainTool.surfaces == 0 ? "Click terrain to edit it · Esc closes the tool"
         : TerrainTool.mode == TerrainMode.brush ? "Drag on the terrain · Ctrl+click adds a surface · Esc closes the tool"
-        : TerrainTool.mode == TerrainMode.points ? "Click a point · Ctrl+click adds more · drag an arrow to move · Esc closes the tool"
+        : TerrainTool.mode == TerrainMode.points ? "Click a point · Ctrl+click or drag adds more · drag an arrow to move · Esc closes the tool"
+        : TerrainTool.mode == TerrainMode.triangles ? "Click a triangle · drag across several · Ctrl+click adds or removes · Enter applies · Esc closes the tool"
         : "Click a surface · Ctrl+click adds more · Enter applies · Esc closes the tool";
     property <string> docked-tool-hint: root.docked-tool == DockedTool.polygon ? "Click the corners · Backspace removes the last one · Enter creates the brushes · Esc cancels"
         : root.docked-tool == DockedTool.entity ? "Click to place the entity there · Esc closes the tool"
@@ -2802,7 +2658,9 @@ export component AppWindow inherits Window {
         : root.docked-tool == DockedTool.terrain ? root.terrain-hint
         : root.docked-tool == DockedTool.texture || root.docked-tool == DockedTool.lighting ? "Click a face to edit it · Ctrl+click adds more · Enter applies · Esc closes the tool"
         : root.docked-tool == DockedTool.group-texture ? "Click a face · Ctrl+click adds more · Enter applies · Esc cancels"
-        : root.docked-tool == DockedTool.overlay ? "Click a surface to place the overlay · Enter adds it · Esc cancels"
+        : root.docked-tool == DockedTool.overlay ? (OverlayTool.mode == OverlayMode.place ? "Click a surface to place the overlay · Enter adds it · Esc cancels"
+            : OverlayTool.mode == OverlayMode.fit ? "Click a face to cover it · Ctrl+click adds more · Enter applies · Esc closes the tool"
+            : "Click an overlay · drag a cyan corner · Enter applies · Esc closes the tool")
         : root.docked-tool == DockedTool.measure ? "Click two points to measure · Enter keeps the ruler · Esc closes the tool"
         : root.docked-tool == DockedTool.paste ? "Click to move the copy there · Enter pastes · Esc cancels"
         : root.docked-tool == DockedTool.shape ? "Click to move the shape there · Enter adds it · Esc cancels"
@@ -2919,6 +2777,7 @@ export component AppWindow inherits Window {
         { id: "pivot-defaults", title: "Transform pivot defaults…", group: "Edit › Preferences", enabled: true },
         { id: "navigation-defaults", title: "Navigation defaults…", group: "Edit › Preferences", enabled: true },
         { id: "preview-defaults", title: "Preview defaults…", group: "Edit › Preferences", enabled: true },
+        { id: "asset-panel", title: root.workspace-assets-visible ? "Hide asset panel" : "Show asset panel", group: "View", enabled: true },
         { id: "workspace-defaults", title: "Workspace layout…", group: "View", enabled: true },
         { id: "selection-defaults", title: "Selection defaults…", group: "Edit › Preferences", enabled: true },
         { id: "keyboard-shortcuts", title: "Keyboard shortcuts…", group: "Edit › Preferences", enabled: true },
@@ -3002,6 +2861,7 @@ export component AppWindow inherits Window {
         { id: "replace-materials", title: "Replace materials…", group: "Brush › Materials", enabled: true },
         { id: "place-overlay", title: "Place overlay…", group: "Brush › Materials", enabled: true },
         { id: "overlay", title: "Fit overlays to faces…", group: "Brush › Materials", enabled: true },
+        { id: "edit-overlays", title: "Edit overlays…", group: "Brush › Materials", enabled: true },
         { id: "place-entity", title: "Place entity…", group: "Entity", enabled: true },
         { id: "arrange-physics", title: "Arrange with physics…", group: "Edit › Arrange", enabled: true },
         { id: "model-animation", title: "Model animation…", group: "Entity › Assets", enabled: true },
@@ -3156,6 +3016,7 @@ export component AppWindow inherits Window {
         else if id == "overlays" { root.overlays-open = true; }
         else if id == "tool-textures" { root.show-tools = !root.show-tools; root.options-changed(); }
         else if id == "leak-path" { root.show-leak = !root.show-leak; root.options-changed(); }
+        else if id == "asset-panel" { root.toggle-assets(); }
         else if id == "show-grid" { root.grid-visible = !root.grid-visible; root.spatial-changed(); }
         else if id == "snap" { root.snap-grid = !root.snap-grid; root.spatial-changed(); }
         else if id == "selection-outlines" { root.selection-outlines = !root.selection-outlines; root.options-changed(); }
@@ -3212,6 +3073,7 @@ export component AppWindow inherits Window {
         else if id == "replace-materials" { root.replace-materials(); }
         else if id == "place-overlay" { root.place-overlay(); }
         else if id == "overlay" { root.create-overlay(); }
+        else if id == "edit-overlays" { root.edit-overlays(); }
         else if id == "place-entity" { root.place-entity(); }
         else if id == "batch-properties" { root.batch-properties(); }
         else if id == "change-entity-class" { root.change-entity-class(); }
@@ -3360,6 +3222,7 @@ export component AppWindow inherits Window {
             MenuItem { title: root.with-keys("Hide selected in editor", root.keys.hide-editor); enabled: root.can-hide-editor-selection; activated => { root.hide-editor-selection(); } }
             MenuItem { title: root.with-keys("Show all editor-hidden", root.keys.show-editor-hidden); enabled: root.editor-hidden-count > 0; activated => { root.show-all-editor-hidden(); } }
             MenuSeparator { }
+            MenuItem { title: root.with-keys("Asset panel", root.keys.asset-panel); checkable: true; checked: root.workspace-assets-visible; activated => { root.toggle-assets(); } }
             MenuItem { title: "Workspace layout…"; activated => { root.preferences(0); } }
         }
         Menu {
@@ -3405,6 +3268,7 @@ export component AppWindow inherits Window {
                 MenuItem { title: "Replace materials…"; activated => { root.replace-materials(); } }
                 MenuItem { title: "Place overlay…"; activated => { root.place-overlay(); } }
                 MenuItem { title: "Fit overlays to faces…"; activated => { root.create-overlay(); } }
+                MenuItem { title: "Edit overlays…"; activated => { root.edit-overlays(); } }
             }
             Menu {
                 title: "Terrain";
@@ -3510,6 +3374,10 @@ export component AppWindow inherits Window {
                 root.open-palette();
                 return accept;
             }
+            if TextInputInterface.text-input-focused && event.text == Key.Escape && !root.palette-open {
+                focus.focus();
+                return accept;
+            }
             if root.shortcut-input-blocked { return reject; }
             root.key(event.text, true, event.repeat, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.modifiers.meta) ? EventResult.accept : EventResult.reject
         }
@@ -3594,6 +3462,7 @@ export component AppWindow inherits Window {
                     if root.game-running: Rectangle { width: Theme.space-sm; }
                     if root.game-running: Button { y: 7px; height: 26px; text: "Stop map"; clicked => { root.stop-game(); } }
                     Rectangle { width: Theme.space-xs; }
+                    IconButton { y: 6px; icon: Icon.assets; tooltip: root.with-keys("Asset panel", root.keys.asset-panel); checked: root.workspace-assets-visible; clicked => { root.toggle-assets(); } }
                     IconButton { y: 6px; icon: Icon.terminal; tooltip: "Game log"; clicked => { root.game-log(); } }
                 }
             }
@@ -3746,483 +3615,503 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                viewport := Rectangle {
+                center-area := Rectangle {
                     horizontal-stretch: 1;
                     min-width: 0px;
-                    background: Theme.canvas;
-                    clip: true;
-                    viewport-menu := ContextMenuArea {
+                    viewport := Rectangle {
                         x: 0px;
                         y: 0px;
-                        width: 0px;
-                        height: 0px;
-                        Menu {
-                            if root.has-selection || root.has-faces: MenuItem { title: root.with-keys("Frame selection", root.keys.frame-selection); activated => { root.frame-selection(); } }
-                            if root.has-selection || root.has-faces: MenuSeparator { }
-                            if root.has-faces: MenuItem { title: "Browse materials…"; activated => { root.browse-material(""); } }
-                            if root.has-faces: MenuItem { title: "Edit face textures…"; activated => { root.edit-textures(); } }
-                            if root.has-faces: MenuItem { title: "Face lighting…"; activated => { root.edit-face-lighting(); } }
-                            if root.has-faces: MenuItem { title: "Sample face texture"; enabled: root.can-sample-face; activated => { root.sample-face-texture(); } }
-                            if root.has-faces: MenuItem { title: "Create terrain"; enabled: root.can-create-terrain; activated => { root.create-terrain(2, root.terrain-corner-index); } }
-                            if root.has-selection: MenuItem { title: root.with-keys("Cut", root.keys.cut); enabled: root.whole-object-selection; activated => { root.cut-objects(); } }
-                            if root.has-selection: MenuItem { title: root.with-keys("Copy", root.keys.copy); enabled: root.whole-object-selection; activated => { root.copy-objects(); } }
-                            MenuItem { title: root.with-keys("Paste", root.keys.paste); activated => { root.paste-objects(); } }
-                            if root.has-selection: MenuItem { title: root.with-keys("Duplicate", root.keys.duplicate); enabled: root.whole-object-selection; activated => { root.duplicate-selection(); } }
-                            if root.has-selection: MenuItem { title: root.with-keys("Delete", root.keys.delete); activated => { root.delete-selection(); } }
-                            MenuSeparator { }
-                            if root.has-selection && root.can-clip: MenuItem { title: root.with-keys("Clip selected brushes", root.keys.clip); activated => { root.start-clip(); } }
-                            if root.has-selection && root.can-clip: MenuItem { title: "Hollow brushes…"; activated => { root.hollow-brushes(); } }
-                            if root.has-selection && root.can-reshape: MenuItem { title: "Reshape brushes…"; activated => { root.brush-components(); } }
-                            if root.can-tie: MenuItem { title: "Tie to entity…"; activated => { root.tie-entity(); } }
-                            if root.brush-entity-selected: MenuItem { title: "Move to world"; activated => { root.move-to-world(); } }
-                            if root.entity-selected: MenuItem { title: "Connections…"; activated => { root.edit-connections(); } }
-                            if root.has-selection: MenuItem { title: "Place on surface…"; enabled: root.whole-object-selection; activated => { root.place-on-surface(); } }
-                            if root.can-hide-editor-selection: MenuItem { title: root.with-keys("Hide in editor", root.keys.hide-editor); activated => { root.hide-editor-selection(); } }
-                            if !root.has-selection && !root.has-faces: MenuItem { title: root.with-keys(root.projection-index == 0 ? "Add brush" : "Draw brush", root.keys.draw-brush); activated => { root.create-block(); } }
-                            if !root.has-selection && !root.has-faces: MenuItem { title: "Place entity…"; activated => { root.place-entity(); } }
-                            if root.editor-hidden-count > 0: MenuItem { title: "Show all hidden"; activated => { root.show-all-editor-hidden(); } }
-                        }
-                    }
-                    focus := FocusScope {
                         width: parent.width;
-                        height: parent.height;
-                        focus-lost => { root.pane-focus-lost(root.viewport-focused-pane-index); }
-                        pane0 := ViewportPaneView {
-                            pane-id: 0;
+                        height: parent.height - root.workspace-assets-actual-height;
+                        background: Theme.canvas;
+                        clip: true;
+                        viewport-menu := ContextMenuArea {
                             x: 0px;
                             y: 0px;
-                            width: root.view-layout-index == 1 || root.view-layout-index == 3 ? root.left-pane-width : viewport.width;
-                            height: root.view-layout-index == 2 || root.view-layout-index == 3 ? root.top-pane-height : viewport.height;
-                            visible: true;
-                            active: root.active-pane-index == 0;
-                            split: root.view-layout-index != 0;
-                            header-visible: !self.active;
-                            frame: self.active ? root.frame : root.viewport-panes[0].frame;
-                            projection: self.active ? root.projection-index : root.viewport-panes[0].projection;
-                            error: root.viewport-panes[0].error;
-                            scale-factor: root.pane-scale;
-                            navigating: root.flying;
-                            capture-pane: root.viewport-capture-pane;
-                            crosshair: root.surface-picking || root.drawing-tool || root.overlay-handling || root.pivot-picking || ((root.drawing-block || root.clipping) && self.projection != 0);
-                            request-focus => { root.viewport-focused-pane-index = 0; focus.focus(); }
-                            mouse-button(button, down, x, y, control, alt) => { root.pane-mouse-button(0, button, down, x, y, control, alt); }
-                            mouse-moved(x, y) => { root.pane-mouse-moved(0, x, y); }
-                            hovered(x, y) => { if root.docked-tool == DockedTool.terrain && root.active-pane-index == 0 { root.terrain-hovered(x, y); } }
-                            hover-left => { if root.docked-tool == DockedTool.terrain { root.terrain-hover-left(); } }
-                            wheel(delta, x, y) => { root.pane-wheel(0, delta, x, y); }
-                            projection-changed(index) => { root.pane-projection-changed(0, index); }
-                        }
-                        pane1 := ViewportPaneView {
-                            pane-id: 1;
-                            x: root.view-layout-index == 2 ? 0px : root.left-pane-width;
-                            y: root.view-layout-index == 2 ? root.top-pane-height : 0px;
-                            width: root.view-layout-index == 0 ? 0px : root.view-layout-index == 2 ? viewport.width : root.right-pane-width;
-                            height: root.view-layout-index == 0 ? 0px : root.view-layout-index == 1 ? viewport.height : root.view-layout-index == 2 ? root.bottom-pane-height : root.top-pane-height;
-                            visible: root.view-layout-index != 0;
-                            active: root.active-pane-index == 1;
-                            split: root.view-layout-index != 0;
-                            header-visible: !self.active;
-                            frame: self.active ? root.frame : root.viewport-panes[1].frame;
-                            projection: self.active ? root.projection-index : root.viewport-panes[1].projection;
-                            error: root.viewport-panes[1].error;
-                            scale-factor: root.pane-scale;
-                            navigating: root.flying;
-                            capture-pane: root.viewport-capture-pane;
-                            crosshair: root.surface-picking || root.drawing-tool || root.overlay-handling || root.pivot-picking || ((root.drawing-block || root.clipping) && self.projection != 0);
-                            request-focus => { root.viewport-focused-pane-index = 1; focus.focus(); }
-                            mouse-button(button, down, x, y, control, alt) => { root.pane-mouse-button(1, button, down, x, y, control, alt); }
-                            mouse-moved(x, y) => { root.pane-mouse-moved(1, x, y); }
-                            hovered(x, y) => { if root.docked-tool == DockedTool.terrain && root.active-pane-index == 1 { root.terrain-hovered(x, y); } }
-                            hover-left => { if root.docked-tool == DockedTool.terrain { root.terrain-hover-left(); } }
-                            wheel(delta, x, y) => { root.pane-wheel(1, delta, x, y); }
-                            projection-changed(index) => { root.pane-projection-changed(1, index); }
-                        }
-                        pane2 := ViewportPaneView {
-                            pane-id: 2;
-                            x: 0px;
-                            y: root.top-pane-height;
-                            width: root.view-layout-index == 3 ? root.left-pane-width : 0px;
-                            height: root.view-layout-index == 3 ? root.bottom-pane-height : 0px;
-                            visible: root.view-layout-index == 3;
-                            active: root.active-pane-index == 2;
-                            split: root.view-layout-index != 0;
-                            header-visible: !self.active;
-                            frame: self.active ? root.frame : root.viewport-panes[2].frame;
-                            projection: self.active ? root.projection-index : root.viewport-panes[2].projection;
-                            error: root.viewport-panes[2].error;
-                            scale-factor: root.pane-scale;
-                            navigating: root.flying;
-                            capture-pane: root.viewport-capture-pane;
-                            crosshair: root.surface-picking || root.drawing-tool || root.overlay-handling || root.pivot-picking || ((root.drawing-block || root.clipping) && self.projection != 0);
-                            request-focus => { root.viewport-focused-pane-index = 2; focus.focus(); }
-                            mouse-button(button, down, x, y, control, alt) => { root.pane-mouse-button(2, button, down, x, y, control, alt); }
-                            mouse-moved(x, y) => { root.pane-mouse-moved(2, x, y); }
-                            hovered(x, y) => { if root.docked-tool == DockedTool.terrain && root.active-pane-index == 2 { root.terrain-hovered(x, y); } }
-                            hover-left => { if root.docked-tool == DockedTool.terrain { root.terrain-hover-left(); } }
-                            wheel(delta, x, y) => { root.pane-wheel(2, delta, x, y); }
-                            projection-changed(index) => { root.pane-projection-changed(2, index); }
-                        }
-                        pane3 := ViewportPaneView {
-                            pane-id: 3;
-                            x: root.left-pane-width;
-                            y: root.top-pane-height;
-                            width: root.view-layout-index == 3 ? root.right-pane-width : 0px;
-                            height: root.view-layout-index == 3 ? root.bottom-pane-height : 0px;
-                            visible: root.view-layout-index == 3;
-                            active: root.active-pane-index == 3;
-                            split: root.view-layout-index != 0;
-                            header-visible: !self.active;
-                            frame: self.active ? root.frame : root.viewport-panes[3].frame;
-                            projection: self.active ? root.projection-index : root.viewport-panes[3].projection;
-                            error: root.viewport-panes[3].error;
-                            scale-factor: root.pane-scale;
-                            navigating: root.flying;
-                            capture-pane: root.viewport-capture-pane;
-                            crosshair: root.surface-picking || root.drawing-tool || root.overlay-handling || root.pivot-picking || ((root.drawing-block || root.clipping) && self.projection != 0);
-                            request-focus => { root.viewport-focused-pane-index = 3; focus.focus(); }
-                            mouse-button(button, down, x, y, control, alt) => { root.pane-mouse-button(3, button, down, x, y, control, alt); }
-                            mouse-moved(x, y) => { root.pane-mouse-moved(3, x, y); }
-                            hovered(x, y) => { if root.docked-tool == DockedTool.terrain && root.active-pane-index == 3 { root.terrain-hovered(x, y); } }
-                            hover-left => { if root.docked-tool == DockedTool.terrain { root.terrain-hover-left(); } }
-                            wheel(delta, x, y) => { root.pane-wheel(3, delta, x, y); }
-                            projection-changed(index) => { root.pane-projection-changed(3, index); }
-                        }
-                    }
-                    active-overlays := Rectangle {
-                        x: root.active-pane-x;
-                        y: root.active-pane-y;
-                        width: root.viewport-width;
-                        height: root.viewport-height;
-                        background: transparent;
-                        clip: true;
-                        Rectangle {
-                            x: Theme.space;
-                            y: Theme.space;
-                            width: min(view-row.preferred-width, max(0px, parent.width - Theme.space-xl));
-                            height: Theme.viewport-header-height;
-                            background: Theme.overlay;
-                            border-color: Theme.border-strong;
-                            border-width: 1px;
-                            border-radius: Theme.radius + 1px;
-                            view-row := HorizontalLayout {
-                                padding: 3px;
-                                padding-left: root.view-layout-index != 0 ? Theme.space-sm : 3px;
-                                spacing: 2px;
-                                if root.view-layout-index != 0: Text { text: "\{root.active-pane-index + 1}"; color: Theme.accent; vertical-alignment: center; }
-                                if root.view-layout-index != 0: Rectangle { width: Theme.space-xs; }
-                                active-projection := ComboBox {
-                                    width: Theme.viewport-projection-width;
-                                    model: ["Perspective", "Top · XY", "Front · XZ", "Side · YZ"];
-                                    current-index: root.projection-index;
-                                    accessible-label: root.view-layout-index == 0 ? "Projection" : "Projection for view \{root.active-pane-index + 1}";
-                                    selected => {
-                                        root.pane-projection-changed(root.active-pane-index, self.current-index);
-                                        self.current-index = root.projection-index;
-                                    }
-                                }
-                                if root.viewport-width >= Theme.viewport-controls-breakpoint: ComboBox {
-                                    width: 148px;
-                                    model: ["Textured", "Flat shading", "Wireframe", "Lightmap density", "Smoothing groups"];
-                                    current-index <=> root.surface-view;
-                                    selected => { root.surface-view-changed(); }
-                                }
-                                Button { text: "Overlays"; icon: Icon.layers; colorize-icon: true; checkable: true; checked <=> root.overlays-open; }
-                                Rectangle { width: 4px; }
-                                IconButton { icon: Icon.frame; tooltip: root.with-keys("Frame selection", root.keys.frame-selection); clicked => { root.frame-selection(); } }
-                                if root.viewport-width >= Theme.viewport-bookmark-breakpoint: IconButton { icon: Icon.bookmark; tooltip: "Saved views"; clicked => { root.saved-views(); } }
+                            width: 0px;
+                            height: 0px;
+                            Menu {
+                                if root.has-selection || root.has-faces: MenuItem { title: root.with-keys("Frame selection", root.keys.frame-selection); activated => { root.frame-selection(); } }
+                                if root.has-selection || root.has-faces: MenuSeparator { }
+                                if root.has-faces: MenuItem { title: "Browse materials…"; activated => { root.browse-material(""); } }
+                                if root.has-faces: MenuItem { title: "Edit face textures…"; activated => { root.edit-textures(); } }
+                                if root.has-faces: MenuItem { title: "Face lighting…"; activated => { root.edit-face-lighting(); } }
+                                if root.has-faces: MenuItem { title: "Sample face texture"; enabled: root.can-sample-face; activated => { root.sample-face-texture(); } }
+                                if root.has-faces: MenuItem { title: "Create terrain"; enabled: root.can-create-terrain; activated => { root.create-terrain(2, root.terrain-corner-index); } }
+                                if root.has-selection: MenuItem { title: root.with-keys("Cut", root.keys.cut); enabled: root.whole-object-selection; activated => { root.cut-objects(); } }
+                                if root.has-selection: MenuItem { title: root.with-keys("Copy", root.keys.copy); enabled: root.whole-object-selection; activated => { root.copy-objects(); } }
+                                MenuItem { title: root.with-keys("Paste", root.keys.paste); activated => { root.paste-objects(); } }
+                                if root.has-selection: MenuItem { title: root.with-keys("Duplicate", root.keys.duplicate); enabled: root.whole-object-selection; activated => { root.duplicate-selection(); } }
+                                if root.has-selection: MenuItem { title: root.with-keys("Delete", root.keys.delete); activated => { root.delete-selection(); } }
+                                MenuSeparator { }
+                                if root.has-selection && root.can-clip: MenuItem { title: root.with-keys("Clip selected brushes", root.keys.clip); activated => { root.start-clip(); } }
+                                if root.has-selection && root.can-clip: MenuItem { title: "Hollow brushes…"; activated => { root.hollow-brushes(); } }
+                                if root.has-selection && root.can-reshape: MenuItem { title: "Reshape brushes…"; activated => { root.brush-components(); } }
+                                if root.can-tie: MenuItem { title: "Tie to entity…"; activated => { root.tie-entity(); } }
+                                if root.brush-entity-selected: MenuItem { title: "Move to world"; activated => { root.move-to-world(); } }
+                                if root.overlay-at-pointer > 0: MenuItem { title: "Edit overlay…"; activated => { root.edit-overlay-at-pointer(); } }
+                                if root.overlay-selected && root.overlay-at-pointer == 0: MenuItem { title: "Edit overlay…"; activated => { root.edit-overlays(); } }
+                                if root.entity-selected: MenuItem { title: "Connections…"; activated => { root.edit-connections(); } }
+                                if root.has-selection: MenuItem { title: "Place on surface…"; enabled: root.whole-object-selection; activated => { root.place-on-surface(); } }
+                                if root.can-hide-editor-selection: MenuItem { title: root.with-keys("Hide in editor", root.keys.hide-editor); activated => { root.hide-editor-selection(); } }
+                                if !root.has-selection && !root.has-faces: MenuItem { title: root.with-keys(root.projection-index == 0 ? "Add brush" : "Draw brush", root.keys.draw-brush); activated => { root.create-block(); } }
+                                if !root.has-selection && !root.has-faces: MenuItem { title: "Place entity…"; activated => { root.place-entity(); } }
+                                if root.editor-hidden-count > 0: MenuItem { title: "Show all hidden"; activated => { root.show-all-editor-hidden(); } }
                             }
                         }
-
-                        if (root.viewport-capture-pane < 0 || root.viewport-capture-pane == root.active-pane-index) && (root.overlay-handle-notice != "" || root.pivot-pick-notice != "" || root.linked-path-handling): Rectangle {
-                            x: Theme.space;
-                            y: Theme.viewport-header-height + Theme.space * 2;
-                            width: min(notice-row.preferred-width, max(0px, parent.width - Theme.space-xl));
-                            height: 40px;
-                            background: Theme.overlay;
-                            border-color: Theme.border-strong;
-                            border-width: 1px;
-                            border-radius: Theme.radius + 1px;
-                            notice-row := HorizontalLayout {
-                                padding: 6px;
-                                padding-left: Theme.space-lg;
-                                spacing: Theme.space;
-                                Text { text: root.linked-path-handling ? "Drag an arrow to move the point" : root.overlay-handle-notice != "" ? root.overlay-handle-notice : root.pivot-pick-notice; color: Theme.info; vertical-alignment: center; overflow: elide; }
-                                if root.linked-path-handling: Button { text: "Back to the path"; clicked => { root.cancel-surface-pick(); } }
-                                if root.can-cancel-overlay-handles: Button { text: "Cancel handles"; clicked => { root.cancel-overlay-handles(); } }
-                                if root.overlay-handle-notice == "" && root.can-cancel-pivot-pick: Button { text: "Cancel pivot pick"; clicked => { root.cancel-transform-pivot-pick(); } }
+                        focus := FocusScope {
+                            width: parent.width;
+                            height: parent.height;
+                            focus-lost => { root.pane-focus-lost(root.viewport-focused-pane-index); }
+                            pane0 := ViewportPaneView {
+                                pane-id: 0;
+                                x: 0px;
+                                y: 0px;
+                                width: root.view-layout-index == 1 || root.view-layout-index == 3 ? root.left-pane-width : viewport.width;
+                                height: root.view-layout-index == 2 || root.view-layout-index == 3 ? root.top-pane-height : viewport.height;
+                                visible: true;
+                                active: root.active-pane-index == 0;
+                                split: root.view-layout-index != 0;
+                                header-visible: !self.active;
+                                frame: self.active ? root.frame : root.viewport-panes[0].frame;
+                                projection: self.active ? root.projection-index : root.viewport-panes[0].projection;
+                                error: root.viewport-panes[0].error;
+                                scale-factor: root.pane-scale;
+                                navigating: root.flying;
+                                capture-pane: root.viewport-capture-pane;
+                                crosshair: root.surface-picking || root.drawing-tool || root.pivot-picking || ((root.drawing-block || root.clipping) && self.projection != 0);
+                                request-focus => { root.viewport-focused-pane-index = 0; focus.focus(); }
+                                mouse-button(button, down, x, y, control, alt) => { root.pane-mouse-button(0, button, down, x, y, control, alt); }
+                                mouse-moved(x, y) => { root.pane-mouse-moved(0, x, y); }
+                                hovered(x, y) => { if root.docked-tool == DockedTool.terrain && root.active-pane-index == 0 { root.terrain-hovered(x, y); } }
+                                hover-left => { if root.docked-tool == DockedTool.terrain { root.terrain-hover-left(); } }
+                                wheel(delta, x, y) => { root.pane-wheel(0, delta, x, y); }
+                                projection-changed(index) => { root.pane-projection-changed(0, index); }
+                            }
+                            pane1 := ViewportPaneView {
+                                pane-id: 1;
+                                x: root.view-layout-index == 2 ? 0px : root.left-pane-width;
+                                y: root.view-layout-index == 2 ? root.top-pane-height : 0px;
+                                width: root.view-layout-index == 0 ? 0px : root.view-layout-index == 2 ? viewport.width : root.right-pane-width;
+                                height: root.view-layout-index == 0 ? 0px : root.view-layout-index == 1 ? viewport.height : root.view-layout-index == 2 ? root.bottom-pane-height : root.top-pane-height;
+                                visible: root.view-layout-index != 0;
+                                active: root.active-pane-index == 1;
+                                split: root.view-layout-index != 0;
+                                header-visible: !self.active;
+                                frame: self.active ? root.frame : root.viewport-panes[1].frame;
+                                projection: self.active ? root.projection-index : root.viewport-panes[1].projection;
+                                error: root.viewport-panes[1].error;
+                                scale-factor: root.pane-scale;
+                                navigating: root.flying;
+                                capture-pane: root.viewport-capture-pane;
+                                crosshair: root.surface-picking || root.drawing-tool || root.pivot-picking || ((root.drawing-block || root.clipping) && self.projection != 0);
+                                request-focus => { root.viewport-focused-pane-index = 1; focus.focus(); }
+                                mouse-button(button, down, x, y, control, alt) => { root.pane-mouse-button(1, button, down, x, y, control, alt); }
+                                mouse-moved(x, y) => { root.pane-mouse-moved(1, x, y); }
+                                hovered(x, y) => { if root.docked-tool == DockedTool.terrain && root.active-pane-index == 1 { root.terrain-hovered(x, y); } }
+                                hover-left => { if root.docked-tool == DockedTool.terrain { root.terrain-hover-left(); } }
+                                wheel(delta, x, y) => { root.pane-wheel(1, delta, x, y); }
+                                projection-changed(index) => { root.pane-projection-changed(1, index); }
+                            }
+                            pane2 := ViewportPaneView {
+                                pane-id: 2;
+                                x: 0px;
+                                y: root.top-pane-height;
+                                width: root.view-layout-index == 3 ? root.left-pane-width : 0px;
+                                height: root.view-layout-index == 3 ? root.bottom-pane-height : 0px;
+                                visible: root.view-layout-index == 3;
+                                active: root.active-pane-index == 2;
+                                split: root.view-layout-index != 0;
+                                header-visible: !self.active;
+                                frame: self.active ? root.frame : root.viewport-panes[2].frame;
+                                projection: self.active ? root.projection-index : root.viewport-panes[2].projection;
+                                error: root.viewport-panes[2].error;
+                                scale-factor: root.pane-scale;
+                                navigating: root.flying;
+                                capture-pane: root.viewport-capture-pane;
+                                crosshair: root.surface-picking || root.drawing-tool || root.pivot-picking || ((root.drawing-block || root.clipping) && self.projection != 0);
+                                request-focus => { root.viewport-focused-pane-index = 2; focus.focus(); }
+                                mouse-button(button, down, x, y, control, alt) => { root.pane-mouse-button(2, button, down, x, y, control, alt); }
+                                mouse-moved(x, y) => { root.pane-mouse-moved(2, x, y); }
+                                hovered(x, y) => { if root.docked-tool == DockedTool.terrain && root.active-pane-index == 2 { root.terrain-hovered(x, y); } }
+                                hover-left => { if root.docked-tool == DockedTool.terrain { root.terrain-hover-left(); } }
+                                wheel(delta, x, y) => { root.pane-wheel(2, delta, x, y); }
+                                projection-changed(index) => { root.pane-projection-changed(2, index); }
+                            }
+                            pane3 := ViewportPaneView {
+                                pane-id: 3;
+                                x: root.left-pane-width;
+                                y: root.top-pane-height;
+                                width: root.view-layout-index == 3 ? root.right-pane-width : 0px;
+                                height: root.view-layout-index == 3 ? root.bottom-pane-height : 0px;
+                                visible: root.view-layout-index == 3;
+                                active: root.active-pane-index == 3;
+                                split: root.view-layout-index != 0;
+                                header-visible: !self.active;
+                                frame: self.active ? root.frame : root.viewport-panes[3].frame;
+                                projection: self.active ? root.projection-index : root.viewport-panes[3].projection;
+                                error: root.viewport-panes[3].error;
+                                scale-factor: root.pane-scale;
+                                navigating: root.flying;
+                                capture-pane: root.viewport-capture-pane;
+                                crosshair: root.surface-picking || root.drawing-tool || root.pivot-picking || ((root.drawing-block || root.clipping) && self.projection != 0);
+                                request-focus => { root.viewport-focused-pane-index = 3; focus.focus(); }
+                                mouse-button(button, down, x, y, control, alt) => { root.pane-mouse-button(3, button, down, x, y, control, alt); }
+                                mouse-moved(x, y) => { root.pane-mouse-moved(3, x, y); }
+                                hovered(x, y) => { if root.docked-tool == DockedTool.terrain && root.active-pane-index == 3 { root.terrain-hovered(x, y); } }
+                                hover-left => { if root.docked-tool == DockedTool.terrain { root.terrain-hover-left(); } }
+                                wheel(delta, x, y) => { root.pane-wheel(3, delta, x, y); }
+                                projection-changed(index) => { root.pane-projection-changed(3, index); }
                             }
                         }
-
-                        if (root.viewport-capture-pane < 0 || root.viewport-capture-pane == root.active-pane-index) && root.docked-tool == DockedTool.none && (root.has-transform-preview || root.has-area-preview || root.has-paint-preview): Rectangle {
-                            x: (parent.width - self.width) / 2;
-                            y: parent.height - self.height - 44px;
-                            width: min(pending-row.preferred-width + Theme.space, max(0px, parent.width - Theme.space-xl));
-                            height: 44px;
-                            background: root.agent-preview ? Theme.agent-soft : Theme.panel;
-                            border-color: root.agent-preview ? Theme.agent-border : Theme.accent;
-                            border-width: 1px;
-                            border-radius: Theme.radius-lg;
-                            drop-shadow-blur: 18px;
-                            drop-shadow-color: #00000080;
-                            pending-row := HorizontalLayout {
-                                padding: 8px;
-                                padding-left: Theme.space-lg;
-                                spacing: Theme.space;
-                                if root.agent-preview: Image { y: (parent.height - self.height) / 2; width: 15px; height: 15px; source: Icon.agent; colorize: Theme.agent; }
-                                if root.agent-preview: Text { text: "Agent preview"; color: Theme.agent-text; font-weight: 600; vertical-alignment: center; }
-                                Text { text: root.interaction-summary; color: Theme.text; vertical-alignment: center; overflow: elide; }
-                                Button { text: "Cancel"; clicked => { root.cancel-interaction(); } }
-                                Button { primary: true; text: root.has-transform-preview ? "Apply transform" : root.has-texture-stroke ? "Apply textures" : "Apply selection"; clicked => { if root.has-transform-preview { root.apply-transform-preview(); } else { root.apply-area-selection(); } } }
-                            }
-                        }
-
-                        if (root.viewport-capture-pane < 0 || root.viewport-capture-pane == root.active-pane-index) && root.preview-error != "": Rectangle {
-                            x: Theme.space;
-                            y: Theme.viewport-header-height + Theme.space * 2 + (root.overlay-handle-notice != "" || root.pivot-pick-notice != "" || root.linked-path-handling ? 48px : 0px);
-                            width: min(720px, max(0px, parent.width - Theme.space * 2));
-                            height: max(34px, preview-error-row.preferred-height);
-                            background: Theme.danger-soft;
-                            border-color: Theme.danger;
-                            border-width: 1px;
-                            border-radius: Theme.radius;
-                            preview-error-row := HorizontalLayout {
-                                padding: Theme.space-xs;
-                                padding-left: Theme.space-lg;
-                                spacing: Theme.space;
-                                Image { y: (parent.height - self.height) / 2; width: 14px; height: 14px; source: Icon.error; colorize: Theme.danger; }
-                                Text { text: root.preview-error; color: Theme.danger; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
-                                VerticalLayout {
-                                    alignment: center;
-                                    Button { height: 26px; text: "Check map…"; clicked => { root.map-checks(); } }
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            visible: root.viewport-capture-pane < 0 || root.viewport-capture-pane == root.active-pane-index;
-                            x: Theme.space;
-                            y: parent.height - self.height - Theme.space;
-                            width: min(hint.preferred-width + Theme.space-xl, max(0px, parent.width - Theme.space-xl));
-                            height: hint.preferred-height + Theme.space;
-                            border-radius: Theme.radius-sm;
-                            background: Theme.overlay;
-                            hint := Text {
-                                x: Theme.space;
-                                y: Theme.space-xs;
-                                width: max(0px, parent.width - Theme.space-xl + 1px);
-                                text: root.clipping ? "Drag a line or the arrow to place the cut · Enter cuts · Esc cancels" : root.docked-tool != DockedTool.none && (root.drawing-tool || !root.viewport-tool) ? root.docked-tool-hint : root.handles-mode-index == 5 ? "Drag to paint the sampled texture · release applies · Esc cancels" : root.handles-mode-index == 4 ? "Drag to paint visible hits · release selects · Ctrl toggles · Esc cancels" : root.handles-mode-index != 0 && !root.face-mode ? "Drag a handle · release applies · Esc cancels · drag elsewhere to select an area" : root.face-mode ? "Click or drag to select faces · Ctrl toggles · areas include faces through geometry" : "Click or drag to select · Ctrl toggles · hold right mouse to look, click it for a menu" + (root.keys.frame-selection == "" ? "" : " · " + root.keys.frame-selection + " frames") + " · Esc cancels";
-                                color: Theme.text-muted;
-                                font-size: Theme.font-small;
-                                overflow: elide;
-                            }
-                        }
-
-                        if root.overlays-open: TouchArea {
-                            clicked => { root.overlays-open = false; }
-                        }
-                        if root.overlays-open: Rectangle {
-                            x: Theme.space;
-                            y: Theme.viewport-header-height + Theme.space * 2;
-                            width: min(320px, max(0px, parent.width - Theme.space-xl));
-                            height: min(overlay-content.preferred-height + 2px, max(0px, parent.height - self.y - Theme.space));
-                            TouchArea { }
+                        active-overlays := Rectangle {
+                            x: root.active-pane-x;
+                            y: root.active-pane-y;
+                            width: root.viewport-width;
+                            height: root.viewport-height;
+                            background: transparent;
+                            clip: true;
                             Rectangle {
-                                background: Theme.panel;
+                                x: Theme.space;
+                                y: Theme.space;
+                                width: min(view-row.preferred-width, max(0px, parent.width - Theme.space-xl));
+                                height: Theme.viewport-header-height;
+                                background: Theme.overlay;
                                 border-color: Theme.border-strong;
                                 border-width: 1px;
+                                border-radius: Theme.radius + 1px;
+                                view-row := HorizontalLayout {
+                                    padding: 3px;
+                                    padding-left: root.view-layout-index != 0 ? Theme.space-sm : 3px;
+                                    spacing: 2px;
+                                    if root.view-layout-index != 0: Text { text: "\{root.active-pane-index + 1}"; color: Theme.accent; vertical-alignment: center; }
+                                    if root.view-layout-index != 0: Rectangle { width: Theme.space-xs; }
+                                    active-projection := ComboBox {
+                                        width: Theme.viewport-projection-width;
+                                        model: ["Perspective", "Top · XY", "Front · XZ", "Side · YZ"];
+                                        current-index: root.projection-index;
+                                        accessible-label: root.view-layout-index == 0 ? "Projection" : "Projection for view \{root.active-pane-index + 1}";
+                                        selected => {
+                                            root.pane-projection-changed(root.active-pane-index, self.current-index);
+                                            self.current-index = root.projection-index;
+                                        }
+                                    }
+                                    if root.viewport-width >= Theme.viewport-controls-breakpoint: ComboBox {
+                                        width: 148px;
+                                        model: ["Textured", "Flat shading", "Wireframe", "Lightmap density", "Smoothing groups"];
+                                        current-index <=> root.surface-view;
+                                        selected => { root.surface-view-changed(); }
+                                    }
+                                    Button { text: "Overlays"; icon: Icon.layers; colorize-icon: true; checkable: true; checked <=> root.overlays-open; }
+                                    Rectangle { width: 4px; }
+                                    IconButton { icon: Icon.frame; tooltip: root.with-keys("Frame selection", root.keys.frame-selection); clicked => { root.frame-selection(); } }
+                                    if root.viewport-width >= Theme.viewport-bookmark-breakpoint: IconButton { icon: Icon.bookmark; tooltip: "Saved views"; clicked => { root.saved-views(); } }
+                                }
+                            }
+
+                            if (root.viewport-capture-pane < 0 || root.viewport-capture-pane == root.active-pane-index) && (root.overlay-handle-notice != "" || root.pivot-pick-notice != "" || root.linked-path-handling): Rectangle {
+                                x: Theme.space;
+                                y: Theme.viewport-header-height + Theme.space * 2;
+                                width: min(notice-row.preferred-width, max(0px, parent.width - Theme.space-xl));
+                                height: 40px;
+                                background: Theme.overlay;
+                                border-color: Theme.border-strong;
+                                border-width: 1px;
+                                border-radius: Theme.radius + 1px;
+                                notice-row := HorizontalLayout {
+                                    padding: 6px;
+                                    padding-left: Theme.space-lg;
+                                    spacing: Theme.space;
+                                    Text { text: root.linked-path-handling ? "Drag an arrow to move the point" : root.overlay-handle-notice != "" ? root.overlay-handle-notice : root.pivot-pick-notice; color: Theme.info; vertical-alignment: center; overflow: elide; }
+                                    if root.linked-path-handling: Button { text: "Back to the path"; clicked => { root.cancel-surface-pick(); } }
+                                    if root.overlay-handle-notice == "" && root.can-cancel-pivot-pick: Button { text: "Cancel pivot pick"; clicked => { root.cancel-transform-pivot-pick(); } }
+                                }
+                            }
+
+                            if (root.viewport-capture-pane < 0 || root.viewport-capture-pane == root.active-pane-index) && root.docked-tool == DockedTool.none && (root.has-transform-preview || root.has-area-preview || root.has-paint-preview): Rectangle {
+                                x: (parent.width - self.width) / 2;
+                                y: parent.height - self.height - 44px;
+                                width: min(pending-row.preferred-width + Theme.space, max(0px, parent.width - Theme.space-xl));
+                                height: 44px;
+                                background: root.agent-preview ? Theme.agent-soft : Theme.panel;
+                                border-color: root.agent-preview ? Theme.agent-border : Theme.accent;
+                                border-width: 1px;
                                 border-radius: Theme.radius-lg;
-                                drop-shadow-blur: 24px;
-                                drop-shadow-color: #00000090;
-                                clip: true;
-                                ScrollView {
-                                    overlay-content := VerticalLayout {
-                                        padding-top: Theme.space-xs;
-                                        padding-bottom: Theme.space;
-                                        spacing: 2px;
-                                        SectionHeader { text: "CAMERA"; expanded <=> root.overlay-camera-open; }
-                                        if root.overlay-camera-open: VerticalLayout {
+                                drop-shadow-blur: 18px;
+                                drop-shadow-color: #00000080;
+                                pending-row := HorizontalLayout {
+                                    padding: 8px;
+                                    padding-left: Theme.space-lg;
+                                    spacing: Theme.space;
+                                    if root.agent-preview: Image { y: (parent.height - self.height) / 2; width: 15px; height: 15px; source: Icon.agent; colorize: Theme.agent; }
+                                    if root.agent-preview: Text { text: "Agent preview"; color: Theme.agent-text; font-weight: 600; vertical-alignment: center; }
+                                    Text { text: root.interaction-summary; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                                    Button { text: "Cancel"; clicked => { root.cancel-interaction(); } }
+                                    Button { primary: true; text: root.has-transform-preview ? "Apply transform" : root.has-texture-stroke ? "Apply textures" : "Apply selection"; clicked => { if root.has-transform-preview { root.apply-transform-preview(); } else { root.apply-area-selection(); } } }
+                                }
+                            }
+
+                            if (root.viewport-capture-pane < 0 || root.viewport-capture-pane == root.active-pane-index) && root.preview-error != "": Rectangle {
+                                x: Theme.space;
+                                y: Theme.viewport-header-height + Theme.space * 2 + (root.overlay-handle-notice != "" || root.pivot-pick-notice != "" || root.linked-path-handling ? 48px : 0px);
+                                width: min(720px, max(0px, parent.width - Theme.space * 2));
+                                height: max(34px, preview-error-row.preferred-height);
+                                background: Theme.danger-soft;
+                                border-color: Theme.danger;
+                                border-width: 1px;
+                                border-radius: Theme.radius;
+                                preview-error-row := HorizontalLayout {
+                                    padding: Theme.space-xs;
+                                    padding-left: Theme.space-lg;
+                                    spacing: Theme.space;
+                                    Image { y: (parent.height - self.height) / 2; width: 14px; height: 14px; source: Icon.error; colorize: Theme.danger; }
+                                    Text { text: root.preview-error; color: Theme.danger; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Button { height: 26px; text: "Check map…"; clicked => { root.map-checks(); } }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                visible: root.viewport-capture-pane < 0 || root.viewport-capture-pane == root.active-pane-index;
+                                x: Theme.space;
+                                y: parent.height - self.height - Theme.space;
+                                width: min(hint.preferred-width + Theme.space-xl, max(0px, parent.width - Theme.space-xl));
+                                height: hint.preferred-height + Theme.space;
+                                border-radius: Theme.radius-sm;
+                                background: Theme.overlay;
+                                hint := Text {
+                                    x: Theme.space;
+                                    y: Theme.space-xs;
+                                    width: max(0px, parent.width - Theme.space-xl + 1px);
+                                    text: root.clipping ? "Drag a line or the arrow to place the cut · Enter cuts · Esc cancels" : root.docked-tool != DockedTool.none && (root.drawing-tool || !root.viewport-tool) ? root.docked-tool-hint : root.handles-mode-index == 5 ? "Drag to paint the sampled texture · release applies · Esc cancels" : root.handles-mode-index == 4 ? "Drag to paint visible hits · release selects · Ctrl toggles · Esc cancels" : root.handles-mode-index != 0 && !root.face-mode ? "Drag a handle · release applies · Esc cancels · drag elsewhere to select an area" : root.face-mode ? "Click or drag to select faces · Ctrl toggles · areas include faces through geometry" : "Click or drag to select · Ctrl toggles · hold right mouse to look, click it for a menu" + (root.keys.frame-selection == "" ? "" : " · " + root.keys.frame-selection + " frames") + " · Esc cancels";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-small;
+                                    overflow: elide;
+                                }
+                            }
+
+                            if root.overlays-open: TouchArea {
+                                clicked => { root.overlays-open = false; }
+                            }
+                            if root.overlays-open: Rectangle {
+                                x: Theme.space;
+                                y: Theme.viewport-header-height + Theme.space * 2;
+                                width: min(320px, max(0px, parent.width - Theme.space-xl));
+                                height: min(overlay-content.preferred-height + 2px, max(0px, parent.height - self.y - Theme.space));
+                                TouchArea { }
+                                Rectangle {
+                                    background: Theme.panel;
+                                    border-color: Theme.border-strong;
+                                    border-width: 1px;
+                                    border-radius: Theme.radius-lg;
+                                    drop-shadow-blur: 24px;
+                                    drop-shadow-color: #00000090;
+                                    clip: true;
+                                    ScrollView {
+                                        overlay-content := VerticalLayout {
+                                            padding-top: Theme.space-xs;
+                                            padding-bottom: Theme.space;
                                             spacing: 2px;
-                                            FieldRow {
-                                                label: "Fly speed";
-                                                LineEdit { text <=> root.fly-speed; input-type: decimal; accessible-label: "Fly speed"; accepted => { root.fly-speed-changed(); } }
-                                                Text { text: "units/s"; color: Theme.text-faint; vertical-alignment: center; }
-                                            }
-                                        }
-                                        SectionHeader { text: "DISPLAY"; expanded <=> root.overlay-display-open; }
-                                        if root.overlay-display-open: VerticalLayout {
-                                            spacing: 2px;
-                                            OverlaySwitch { text: "Tool textures"; checked <=> root.show-tools; toggled => { root.options-changed(); } }
-                                            OverlaySwitch { text: "Leak path"; checked <=> root.show-leak; toggled => { root.options-changed(); } }
-                                            OverlaySwitch { text: "Show grid"; checked <=> root.grid-visible; toggled => { root.spatial-changed(); } }
-                                            OverlaySwitch { text: "Selection tint"; checked <=> root.selection-tint; toggled => { root.options-changed(); } }
-                                            OverlaySwitch { text: "Selection outlines"; checked <=> root.selection-outlines; toggled => { root.options-changed(); } }
-                                            OverlaySwitch { text: "Selection bounds"; checked <=> root.selection-bounds; toggled => { root.options-changed(); } }
-                                        }
-                                        SectionHeader { text: "ENTITIES"; expanded <=> root.overlay-entities-open; }
-                                        if root.overlay-entities-open: VerticalLayout {
-                                            spacing: 2px;
-                                            OverlaySwitch { text: "Models"; checked <=> root.authored-models; toggled => { root.options-changed(); } }
-                                            OverlaySwitch { text: "Sprites"; checked <=> root.sprite-resources; toggled => { root.options-changed(); } }
-                                            OverlaySwitch { text: "Entity helpers"; checked <=> root.entity-helpers; toggled => { root.options-changed(); } }
-                                            OverlaySwitch { text: "Entity icons"; checked <=> root.entity-images; toggled => { root.options-changed(); } }
-                                            OverlaySwitch { text: "Sprite colors and glow"; enabled: root.sprite-resources; checked <=> root.additive-sprite-guides; toggled => { root.options-changed(); } }
-                                            OverlaySwitch { text: "Guide models"; checked <=> root.entity-model-guides; toggled => { root.options-changed(); } }
-                                            OverlayNote { text: "Hidden guides keep their bounds and can still be picked"; }
-                                            if root.helper-presentation-status != "": OverlayNote { text: root.helper-presentation-status; text-color: Theme.warning; }
-                                            FieldRow {
-                                                label: "Particles";
-                                                Segmented {
-                                                    options: ["Off", "Selected", "All"];
-                                                    current: root.particle-preview-scope;
-                                                    label: "Particle preview";
-                                                    activated(index) => { root.particle-preview-scope = index; root.particle-preview-changed(); }
+                                            SectionHeader { text: "CAMERA"; expanded <=> root.overlay-camera-open; }
+                                            if root.overlay-camera-open: VerticalLayout {
+                                                spacing: 2px;
+                                                FieldRow {
+                                                    label: "Fly speed";
+                                                    LineEdit { text <=> root.fly-speed; input-type: decimal; accessible-label: "Fly speed"; accepted => { root.fly-speed-changed(); } }
+                                                    Text { text: "units/s"; color: Theme.text-faint; vertical-alignment: center; }
                                                 }
                                             }
-                                            if root.particle-preview-scope != 0: FieldRow {
-                                                label: "Particle time";
-                                                Slider {
-                                                    minimum: 0;
-                                                    maximum: 20;
-                                                    step: 0.05;
-                                                    value <=> root.particle-time-seconds;
-                                                    accessible-label: "Particle time (s)";
-                                                    changed(value) => { root.particle-time = value.to-fixed(2); }
-                                                    released(value) => {
-                                                        root.particle-time = value.to-fixed(2);
-                                                        root.particle-preview-changed();
+                                            SectionHeader { text: "DISPLAY"; expanded <=> root.overlay-display-open; }
+                                            if root.overlay-display-open: VerticalLayout {
+                                                spacing: 2px;
+                                                OverlaySwitch { text: "Tool textures"; checked <=> root.show-tools; toggled => { root.options-changed(); } }
+                                                OverlaySwitch { text: "Leak path"; checked <=> root.show-leak; toggled => { root.options-changed(); } }
+                                                OverlaySwitch { text: "Show grid"; checked <=> root.grid-visible; toggled => { root.spatial-changed(); } }
+                                                OverlaySwitch { text: "Selection tint"; checked <=> root.selection-tint; toggled => { root.options-changed(); } }
+                                                OverlaySwitch { text: "Selection outlines"; checked <=> root.selection-outlines; toggled => { root.options-changed(); } }
+                                                OverlaySwitch { text: "Selection bounds"; checked <=> root.selection-bounds; toggled => { root.options-changed(); } }
+                                            }
+                                            SectionHeader { text: "ENTITIES"; expanded <=> root.overlay-entities-open; }
+                                            if root.overlay-entities-open: VerticalLayout {
+                                                spacing: 2px;
+                                                OverlaySwitch { text: "Models"; checked <=> root.authored-models; toggled => { root.options-changed(); } }
+                                                OverlaySwitch { text: "Sprites"; checked <=> root.sprite-resources; toggled => { root.options-changed(); } }
+                                                OverlaySwitch { text: "Entity helpers"; checked <=> root.entity-helpers; toggled => { root.options-changed(); } }
+                                                OverlaySwitch { text: "Entity icons"; checked <=> root.entity-images; toggled => { root.options-changed(); } }
+                                                OverlaySwitch { text: "Sprite colors and glow"; enabled: root.sprite-resources; checked <=> root.additive-sprite-guides; toggled => { root.options-changed(); } }
+                                                OverlaySwitch { text: "Guide models"; checked <=> root.entity-model-guides; toggled => { root.options-changed(); } }
+                                                OverlayNote { text: "Hidden guides keep their bounds and can still be picked"; }
+                                                if root.helper-presentation-status != "": OverlayNote { text: root.helper-presentation-status; text-color: Theme.warning; }
+                                                FieldRow {
+                                                    label: "Particles";
+                                                    Segmented {
+                                                        options: ["Off", "Selected", "All"];
+                                                        current: root.particle-preview-scope;
+                                                        label: "Particle preview";
+                                                        activated(index) => { root.particle-preview-scope = index; root.particle-preview-changed(); }
                                                     }
                                                 }
-                                                LineEdit {
-                                                    width: 64px;
-                                                    text <=> root.particle-time;
-                                                    input-type: decimal;
-                                                    placeholder-text: "0 to 20";
-                                                    accessible-label: "Particle time (s)";
-                                                    accepted => { root.particle-preview-changed(); }
-                                                }
-                                                Text { text: "s"; color: Theme.text-faint; vertical-alignment: center; }
-                                            }
-                                        }
-                                        SectionHeader { text: "SURFACES"; expanded <=> root.overlay-surfaces-open; }
-                                        if root.overlay-surfaces-open: VerticalLayout {
-                                            spacing: 2px;
-                                            OverlaySwitch { text: "Normal maps"; checked <=> root.normal-maps; toggled => { root.options-changed(); } }
-                                            if root.normal-maps: OverlayNote { text: root.normal-map-status; }
-                                            OverlaySwitch { text: "Slope shading"; checked <=> root.surface-shading; toggled => { root.options-changed(); } }
-                                            if root.surface-shading: OverlayNote { text: root.surface-view == 0 ? "A fixed light from one side. Map lights replace it." : "Slope shading needs Textured view"; }
-                                            if root.surface-view == 4: FieldRow {
-                                                label: "Highlight group";
-                                                SpinBox { minimum: 1; maximum: 32; value <=> root.smoothing-view-group; edited => { root.surface-view-changed(); } }
-                                            }
-                                            if root.surface-view == 0: FieldRow {
-                                                label: "Material time";
-                                                LineEdit {
-                                                    enabled: !root.material-playing;
-                                                    text <=> root.material-animation-time;
-                                                    input-type: decimal;
-                                                    placeholder-text: "0 to 3600";
-                                                    accessible-label: "Material time (s)";
-                                                    accepted => { root.material-animation-time-changed(); }
-                                                }
-                                                Text { text: "s"; color: Theme.text-faint; vertical-alignment: center; }
-                                                Button {
-                                                    width: 62px;
-                                                    text: root.material-playing ? "Pause" : "Play";
-                                                    clicked => { root.material-playback-changed(!root.material-playing); }
+                                                if root.particle-preview-scope != 0: FieldRow {
+                                                    label: "Particle time";
+                                                    Slider {
+                                                        minimum: 0;
+                                                        maximum: 20;
+                                                        step: 0.05;
+                                                        value <=> root.particle-time-seconds;
+                                                        accessible-label: "Particle time (s)";
+                                                        changed(value) => { root.particle-time = value.to-fixed(2); }
+                                                        released(value) => {
+                                                            root.particle-time = value.to-fixed(2);
+                                                            root.particle-preview-changed();
+                                                        }
+                                                    }
+                                                    LineEdit {
+                                                        width: 64px;
+                                                        text <=> root.particle-time;
+                                                        input-type: decimal;
+                                                        placeholder-text: "0 to 20";
+                                                        accessible-label: "Particle time (s)";
+                                                        accepted => { root.particle-preview-changed(); }
+                                                    }
+                                                    Text { text: "s"; color: Theme.text-faint; vertical-alignment: center; }
                                                 }
                                             }
-                                            if root.surface-view >= 3: OverlayNote { text: "Authored settings · baked lighting is pending"; }
-                                            if root.material-effect-status != "": OverlayNote { text: root.material-effect-status; }
-                                        }
-                                        if root.surface-view == 0: SectionHeader { text: "MODEL AND SPRITE FX"; expanded <=> root.overlay-fx-open; }
-                                        if root.surface-view == 0 && root.overlay-fx-open: VerticalLayout {
-                                            spacing: 2px;
-                                            FieldRow {
-                                                label: "FX index";
-                                                SpinBox { minimum: 0; maximum: 2047; value <=> root.fx-entity-index; edited => { root.fx-sample-changed(false); } }
-                                            }
-                                            OverlayNote { text: "0 uses each VMF ID. Other values set one phase for all entities."; }
-                                            FieldRow {
-                                                label: "Fade updates";
-                                                SpinBox { minimum: 0; maximum: 255; value <=> root.fx-updates; edited => { root.fx-sample-changed(false); } }
-                                            }
-                                            FieldRow {
-                                                label: "FX jitter";
-                                                SpinBox { minimum: -32; maximum: 31; value <=> root.fx-jitter; edited => { root.fx-sample-changed(false); } }
-                                            }
-                                            FieldRow {
-                                                label: "Model warp";
-                                                ComboBox { model: root.fx-warps; current-index <=> root.fx-warp-index; selected => { root.fx-sample-changed(true); } }
-                                            }
-                                            if root.fx-warp-label != "": FieldRow {
-                                                label: root.fx-warp-label;
-                                                LineEdit {
-                                                    text <=> root.fx-warp-value;
-                                                    input-type: decimal;
-                                                    accessible-label: root.fx-warp-label;
-                                                    accepted => { root.fx-sample-changed(false); }
+                                            SectionHeader { text: "SURFACES"; expanded <=> root.overlay-surfaces-open; }
+                                            if root.overlay-surfaces-open: VerticalLayout {
+                                                spacing: 2px;
+                                                OverlaySwitch { text: "Normal maps"; checked <=> root.normal-maps; toggled => { root.options-changed(); } }
+                                                if root.normal-maps: OverlayNote { text: root.normal-map-status; }
+                                                OverlaySwitch { text: "Slope shading"; checked <=> root.surface-shading; toggled => { root.options-changed(); } }
+                                                if root.surface-shading: OverlayNote { text: root.surface-view == 0 ? "A fixed light from one side. Map lights replace it." : "Slope shading needs Textured view"; }
+                                                if root.surface-view == 4: FieldRow {
+                                                    label: "Highlight group";
+                                                    SpinBox { minimum: 1; maximum: 32; value <=> root.smoothing-view-group; edited => { root.surface-view-changed(); } }
                                                 }
-                                                Button { width: 62px; text: "Set"; clicked => { root.fx-sample-changed(false); } }
+                                                if root.surface-view == 0: FieldRow {
+                                                    label: "Material time";
+                                                    LineEdit {
+                                                        enabled: !root.material-playing;
+                                                        text <=> root.material-animation-time;
+                                                        input-type: decimal;
+                                                        placeholder-text: "0 to 3600";
+                                                        accessible-label: "Material time (s)";
+                                                        accepted => { root.material-animation-time-changed(); }
+                                                    }
+                                                    Text { text: "s"; color: Theme.text-faint; vertical-alignment: center; }
+                                                    Button {
+                                                        width: 62px;
+                                                        text: root.material-playing ? "Pause" : "Play";
+                                                        clicked => { root.material-playback-changed(!root.material-playing); }
+                                                    }
+                                                }
+                                                if root.surface-view >= 3: OverlayNote { text: "Authored settings · baked lighting is pending"; }
+                                                if root.material-effect-status != "": OverlayNote { text: root.material-effect-status; }
                                             }
-                                            OverlayNote { text: "Distort and Hologram use one sample for all entities. Only skeletal props warp."; }
-                                            FieldRow {
-                                                label: "Explode age";
-                                                SpinBox { minimum: 0; maximum: 100; value <=> root.fx-age-ms; edited => { root.fx-sample-changed(false); } }
-                                                Text { text: "ms"; color: Theme.text-faint; vertical-alignment: center; }
+                                            if root.surface-view == 0: SectionHeader { text: "MODEL AND SPRITE FX"; expanded <=> root.overlay-fx-open; }
+                                            if root.surface-view == 0 && root.overlay-fx-open: VerticalLayout {
+                                                spacing: 2px;
+                                                FieldRow {
+                                                    label: "FX index";
+                                                    SpinBox { minimum: 0; maximum: 2047; value <=> root.fx-entity-index; edited => { root.fx-sample-changed(false); } }
+                                                }
+                                                OverlayNote { text: "0 uses each VMF ID. Other values set one phase for all entities."; }
+                                                FieldRow {
+                                                    label: "Fade updates";
+                                                    SpinBox { minimum: 0; maximum: 255; value <=> root.fx-updates; edited => { root.fx-sample-changed(false); } }
+                                                }
+                                                FieldRow {
+                                                    label: "FX jitter";
+                                                    SpinBox { minimum: -32; maximum: 31; value <=> root.fx-jitter; edited => { root.fx-sample-changed(false); } }
+                                                }
+                                                FieldRow {
+                                                    label: "Model warp";
+                                                    ComboBox { model: root.fx-warps; current-index <=> root.fx-warp-index; selected => { root.fx-sample-changed(true); } }
+                                                }
+                                                if root.fx-warp-label != "": FieldRow {
+                                                    label: root.fx-warp-label;
+                                                    LineEdit {
+                                                        text <=> root.fx-warp-value;
+                                                        input-type: decimal;
+                                                        accessible-label: root.fx-warp-label;
+                                                        accepted => { root.fx-sample-changed(false); }
+                                                    }
+                                                    Button { width: 62px; text: "Set"; clicked => { root.fx-sample-changed(false); } }
+                                                }
+                                                OverlayNote { text: "Distort and Hologram use one sample for all entities. Only skeletal props warp."; }
+                                                FieldRow {
+                                                    label: "Explode age";
+                                                    SpinBox { minimum: 0; maximum: 100; value <=> root.fx-age-ms; edited => { root.fx-sample-changed(false); } }
+                                                    Text { text: "ms"; color: Theme.text-faint; vertical-alignment: center; }
+                                                }
                                             }
-                                        }
-                                        SectionHeader { text: "LIGHTING"; expanded <=> root.overlay-lighting-open; }
-                                        if root.overlay-lighting-open: VerticalLayout {
-                                            spacing: 2px;
-                                            OverlaySwitch { text: "Map lights, no shadows"; checked <=> root.lighting-preview; toggled => { root.options-changed(); } }
-                                            FieldRow {
-                                                label: "Channel";
-                                                ComboBox { model: ["LDR", "HDR"]; current-index <=> root.lighting-channel; selected => { root.options-changed(); } }
+                                            SectionHeader { text: "LIGHTING"; expanded <=> root.overlay-lighting-open; }
+                                            if root.overlay-lighting-open: VerticalLayout {
+                                                spacing: 2px;
+                                                OverlaySwitch { text: "Map lights, no shadows"; checked <=> root.lighting-preview; toggled => { root.options-changed(); } }
+                                                FieldRow {
+                                                    label: "Channel";
+                                                    ComboBox { model: ["LDR", "HDR"]; current-index <=> root.lighting-channel; selected => { root.options-changed(); } }
+                                                }
+                                                if root.lighting-preview: OverlaySwitch { text: "Include sky ambient"; checked <=> root.lighting-sky-ambient; toggled => { root.options-changed(); } }
+                                                if root.lighting-preview: FieldRow {
+                                                    label: "Quality";
+                                                    ComboBox { model: ["Fast", "Detail"]; current-index <=> root.lighting-quality; selected => { root.options-changed(); } }
+                                                }
+                                                if root.lighting-preview: FieldRow {
+                                                    label: root.legacy-exposure-enabled ? "Exposure EV" : "Legacy EV";
+                                                    LineEdit { text <=> root.lighting-exposure-ev; enabled: root.legacy-exposure-enabled; input-type: decimal; placeholder-text: "−8 to 8"; accepted => { root.options-changed(); } }
+                                                }
+                                                if root.lighting-preview && root.scene-exposure-context != "": OverlayNote { text: root.scene-exposure-context; }
+                                                if root.lighting-preview: OverlayNote { text: root.lighting-status + " · no shadows or bounce"; }
+                                                if root.lighting-error != "": OverlayNote { text: root.lighting-error; text-color: Theme.warning; }
                                             }
-                                            if root.lighting-preview: OverlaySwitch { text: "Include sky ambient"; checked <=> root.lighting-sky-ambient; toggled => { root.options-changed(); } }
-                                            if root.lighting-preview: FieldRow {
-                                                label: "Quality";
-                                                ComboBox { model: ["Fast", "Detail"]; current-index <=> root.lighting-quality; selected => { root.options-changed(); } }
+                                            SectionHeader { text: "ENVIRONMENT"; expanded <=> root.overlay-environment-open; }
+                                            if root.overlay-environment-open: VerticalLayout {
+                                                spacing: 2px;
+                                                OverlaySwitch { text: "2D sky"; checked <=> root.sky-preview; toggled => { root.options-changed(); } }
+                                                if root.sky-preview: FieldRow {
+                                                    label: "Sky channel";
+                                                    ComboBox { model: ["LDR", "HDR · editor preview"]; current-index <=> root.sky-channel; selected => { root.options-changed(); } }
+                                                }
+                                                if root.sky-preview && root.sky-channel == 1: FieldRow {
+                                                    label: root.legacy-exposure-enabled ? "Sky EV" : "Legacy EV";
+                                                    LineEdit { text <=> root.sky-exposure-ev; enabled: root.legacy-exposure-enabled; placeholder-text: "−8 to 8"; accepted => { root.options-changed(); } }
+                                                }
+                                                if root.sky-preview && root.sky-channel == 1 && root.scene-exposure-context != "": OverlayNote { text: root.scene-exposure-context; }
+                                                if root.sky-preview: OverlayNote { text: root.sky-preview-status + " · Perspective, Textured"; }
+                                                if root.sky-preview-error != "": OverlayNote { text: root.sky-preview-error; text-color: Theme.warning; }
+                                                OverlaySwitch { text: "Rope preview"; checked <=> root.rope-preview; toggled => { root.options-changed(); } }
+                                                if root.rope-preview: OverlayNote { text: root.rope-preview-status; }
+                                                OverlaySwitch { text: "Instance contents"; checked <=> root.instance-contents; toggled => { root.options-changed(); } }
+                                                if root.instance-contents: OverlayNote { text: root.instance-contents-status; }
+                                                OverlayLink { text: "3D sky"; status: root.sky3d-preview-status; clicked => { root.overlays-open = false; root.sky3d-preview(); } }
+                                                if root.sky3d-render-error != "": OverlayNote { text: root.sky3d-render-error; text-color: Theme.warning; }
+                                                OverlayLink { text: "Fog"; status: root.fog-preview-status; clicked => { root.overlays-open = false; root.fog-preview(); } }
+                                                OverlayLink { text: "Color correction"; status: root.color-correction-status; clicked => { root.overlays-open = false; root.color-correction-preview(); } }
+                                                OverlayLink { text: "Reference images"; status: root.reference-images-status; clicked => { root.overlays-open = false; root.reference-images(); } }
+                                                if root.color-correction-error != "": OverlayNote { text: root.color-correction-error; text-color: Theme.warning; }
+                                                OverlayLink { text: "Inspect instance contents"; status: ""; clicked => { root.overlays-open = false; root.inspect-instance-contents(); } }
                                             }
-                                            if root.lighting-preview: FieldRow {
-                                                label: root.legacy-exposure-enabled ? "Exposure EV" : "Legacy EV";
-                                                LineEdit { text <=> root.lighting-exposure-ev; enabled: root.legacy-exposure-enabled; input-type: decimal; placeholder-text: "−8 to 8"; accepted => { root.options-changed(); } }
-                                            }
-                                            if root.lighting-preview && root.scene-exposure-context != "": OverlayNote { text: root.scene-exposure-context; }
-                                            if root.lighting-preview: OverlayNote { text: root.lighting-status + " · no shadows or bounce"; }
-                                            if root.lighting-error != "": OverlayNote { text: root.lighting-error; text-color: Theme.warning; }
-                                        }
-                                        SectionHeader { text: "ENVIRONMENT"; expanded <=> root.overlay-environment-open; }
-                                        if root.overlay-environment-open: VerticalLayout {
-                                            spacing: 2px;
-                                            OverlaySwitch { text: "2D sky"; checked <=> root.sky-preview; toggled => { root.options-changed(); } }
-                                            if root.sky-preview: FieldRow {
-                                                label: "Sky channel";
-                                                ComboBox { model: ["LDR", "HDR · editor preview"]; current-index <=> root.sky-channel; selected => { root.options-changed(); } }
-                                            }
-                                            if root.sky-preview && root.sky-channel == 1: FieldRow {
-                                                label: root.legacy-exposure-enabled ? "Sky EV" : "Legacy EV";
-                                                LineEdit { text <=> root.sky-exposure-ev; enabled: root.legacy-exposure-enabled; placeholder-text: "−8 to 8"; accepted => { root.options-changed(); } }
-                                            }
-                                            if root.sky-preview && root.sky-channel == 1 && root.scene-exposure-context != "": OverlayNote { text: root.scene-exposure-context; }
-                                            if root.sky-preview: OverlayNote { text: root.sky-preview-status + " · Perspective, Textured"; }
-                                            if root.sky-preview-error != "": OverlayNote { text: root.sky-preview-error; text-color: Theme.warning; }
-                                            OverlaySwitch { text: "Rope preview"; checked <=> root.rope-preview; toggled => { root.options-changed(); } }
-                                            if root.rope-preview: OverlayNote { text: root.rope-preview-status; }
-                                            OverlaySwitch { text: "Instance contents"; checked <=> root.instance-contents; toggled => { root.options-changed(); } }
-                                            if root.instance-contents: OverlayNote { text: root.instance-contents-status; }
-                                            OverlayLink { text: "3D sky"; status: root.sky3d-preview-status; clicked => { root.overlays-open = false; root.sky3d-preview(); } }
-                                            if root.sky3d-render-error != "": OverlayNote { text: root.sky3d-render-error; text-color: Theme.warning; }
-                                            OverlayLink { text: "Fog"; status: root.fog-preview-status; clicked => { root.overlays-open = false; root.fog-preview(); } }
-                                            OverlayLink { text: "Color correction"; status: root.color-correction-status; clicked => { root.overlays-open = false; root.color-correction-preview(); } }
-                                            OverlayLink { text: "Reference images"; status: root.reference-images-status; clicked => { root.overlays-open = false; root.reference-images(); } }
-                                            if root.color-correction-error != "": OverlayNote { text: root.color-correction-error; text-color: Theme.warning; }
-                                            OverlayLink { text: "Inspect instance contents"; status: ""; clicked => { root.overlays-open = false; root.inspect-instance-contents(); } }
                                         }
                                     }
                                 }
                             }
                         }
+                    }
+                    if root.workspace-assets-visible: AssetPanel {
+                        x: 0px;
+                        y: parent.height - self.height;
+                        width: parent.width;
+                        height: root.workspace-assets-actual-height;
+                        preferred: root.workspace-assets-actual-height;
+                        released => { root.drop-asset(); }
+                        left => { focus.focus(); }
+                        resized(height) => { root.workspace-assets-height = clamp(round(height / 1px), 160, 560); }
+                        resize-finished => { root.assets-resized(); }
+                        browse => { if AssetShelf.kind == AssetKind.materials { root.browse-material(""); } else { root.prefabs(); } }
+                        closed => { root.toggle-assets(); }
                     }
                 }
 
@@ -4583,11 +4472,6 @@ export component AppWindow inherits Window {
                                     padding-left: Theme.space-lg;
                                     padding-right: Theme.space-lg;
                                     spacing: Theme.space-sm;
-                                    if root.terrain-triangle-picking: VerticalLayout {
-                                        spacing: Theme.space-sm;
-                                        Text { text: "Click selected terrain to pick a triangle or vertex. Escape cancels."; wrap: word-wrap; color: Theme.info; }
-                                        Button { text: "Cancel picking"; clicked => { root.cancel-terrain-triangle-pick(); } }
-                                    }
                                     if !root.can-remove-terrain: VerticalLayout {
                                         spacing: Theme.space-sm;
                                         HorizontalLayout {
@@ -4954,6 +4838,12 @@ export component AppWindow inherits Window {
                 }
             }
         }
+    }
+
+    if AssetShelf.dragging: DraggedAsset {
+        x: AssetShelf.pointer-x - self.width / 2;
+        y: AssetShelf.pointer-y - self.height / 2;
+        welcome: root.drop-welcome;
     }
 
     if root.palette-open: Rectangle {

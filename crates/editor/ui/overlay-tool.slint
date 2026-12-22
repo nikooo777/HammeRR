@@ -1,8 +1,13 @@
 import { Theme } from "theme.slint";
-import { FieldRow, MaterialBlock, SectionHeader, ToolPanel } from "kit.slint";
-import { Button, CheckBox, LineEdit } from "widgets.slint";
+import { FieldRow, ListFrame, MaterialBlock, MutedText, SectionHeader, Segmented, SelectableRow, ToolPanel } from "kit.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ListView } from "widgets.slint";
+
+export enum OverlayMode { place, fit, edit }
+export struct OverlayRow { id: string, name: string, detail: string, usable: bool, chosen: bool }
+export struct OverlayCorner { u: string, v: string }
 
 export global OverlayTool {
+    in-out property <OverlayMode> mode;
     in-out property <string> material;
     in property <image> material-image;
     in-out property <string> overlay-width: "64";
@@ -10,61 +15,206 @@ export global OverlayTool {
     in-out property <string> rotation: "0";
     in-out property <bool> keep-proportions: true;
     in property <bool> placed;
+    in property <int> faces;
+    in property <string> moving;
+    in-out property <bool> water;
+    in-out property <string> name;
+    in-out property <int> render-order;
+    in-out property <string> u-start: "0";
+    in-out property <string> u-end: "1";
+    in-out property <string> v-start: "0";
+    in-out property <string> v-end: "1";
+    in-out property <string> fade-from: "-1";
+    in-out property <string> fade-to: "0";
+    in property <[OverlayRow]> overlays;
+    in property <int> overlay-count;
+    in property <string> overlays-note;
+    in-out property <string> search;
+    in property <bool> editing;
+    in-out property <[OverlayCorner]> corners;
+    in property <[string]> references;
+    in-out property <int> reference: -1;
+    in property <bool> refitting;
+    in property <bool> agent-preview;
     in property <bool> ready;
     in property <string> summary;
     in property <string> message;
     in-out property <bool> preview-due;
+    callback mode-chosen();
     callback material-changed();
     callback browse-material();
     callback size-changed(bool);
     callback texture-size();
     callback turn();
-    callback fit-faces();
+    callback search-changed();
+    callback choose(string);
+    callback refit();
+    callback move-to-faces();
+    callback stop-moving();
+    callback take-over();
     callback preview();
     callback apply();
     callback cancel();
 }
 
-export component OverlayPanel inherits ToolPanel {
-    title: "Place overlay";
-    hint: OverlayTool.material == "" ? "Choose a material, then click a surface."
-        : OverlayTool.placed ? "Click again to move it, or click Add overlay to keep it." : "Click a surface to put a picture on it.";
-    summary: OverlayTool.summary;
-    message: OverlayTool.message;
-    cancel-text: OverlayTool.placed ? "Cancel" : "Done";
-    apply-text: "Add overlay";
-    ready: OverlayTool.ready;
-    preview-due <=> OverlayTool.preview-due;
-    preview => { OverlayTool.preview(); }
-    apply => { OverlayTool.apply(); }
-    cancel => { OverlayTool.cancel(); }
-    MaterialBlock { thumbnail: OverlayTool.material-image; material <=> OverlayTool.material; edited => { OverlayTool.material-changed(); root.preview-due = true; } browse => { OverlayTool.browse-material(); } }
+component RangeRow inherits FieldRow {
+    in property <string> from-label;
+    in property <string> to-label;
+    in-out property <string> from;
+    in-out property <string> to;
+    inset: false;
+    Text { text: root.from-label; color: Theme.text-muted; vertical-alignment: center; }
+    LineEdit { horizontal-stretch: 1; min-width: 40px; preferred-width: 0px; text <=> root.from; input-type: decimal; accessible-label: root.label + " " + root.from-label; edited => { OverlayTool.preview-due = true; } }
+    Text { text: root.to-label; color: Theme.text-muted; vertical-alignment: center; }
+    LineEdit { horizontal-stretch: 1; min-width: 40px; preferred-width: 0px; text <=> root.to; input-type: decimal; accessible-label: root.label + " " + root.to-label; edited => { OverlayTool.preview-due = true; } }
+}
+
+component PlaceOptions inherits VerticalLayout {
+    spacing: Theme.space;
     FieldRow {
         label: "Width"; inset: false;
-        LineEdit { horizontal-stretch: 1; text <=> OverlayTool.overlay-width; input-type: decimal; accessible-label: "Overlay width"; edited => { OverlayTool.size-changed(true); root.preview-due = true; } }
+        LineEdit { horizontal-stretch: 1; text <=> OverlayTool.overlay-width; input-type: decimal; accessible-label: "Overlay width"; edited => { OverlayTool.size-changed(true); OverlayTool.preview-due = true; } }
         Text { text: "units"; color: Theme.text-muted; vertical-alignment: center; }
     }
     FieldRow {
         label: "Height"; inset: false;
-        LineEdit { horizontal-stretch: 1; text <=> OverlayTool.overlay-height; input-type: decimal; accessible-label: "Overlay height"; edited => { OverlayTool.size-changed(false); root.preview-due = true; } }
+        LineEdit { horizontal-stretch: 1; text <=> OverlayTool.overlay-height; input-type: decimal; accessible-label: "Overlay height"; edited => { OverlayTool.size-changed(false); OverlayTool.preview-due = true; } }
         Text { text: "units"; color: Theme.text-muted; vertical-alignment: center; }
     }
     CheckBox { text: "Keep proportions"; checked <=> OverlayTool.keep-proportions; }
     FieldRow {
         label: "Rotation"; inset: false;
-        LineEdit { horizontal-stretch: 1; text <=> OverlayTool.rotation; input-type: decimal; accessible-label: "Overlay rotation"; edited => { root.preview-due = true; } }
+        LineEdit { horizontal-stretch: 1; text <=> OverlayTool.rotation; input-type: decimal; accessible-label: "Overlay rotation"; edited => { OverlayTool.preview-due = true; } }
         Text { text: "degrees"; color: Theme.text-muted; vertical-alignment: center; }
     }
     HorizontalLayout {
         spacing: Theme.space;
-        Button { text: "Turn 90°"; clicked => { OverlayTool.turn(); root.preview-due = true; } }
-        Button { text: "Texture size"; clicked => { OverlayTool.texture-size(); root.preview-due = true; } }
+        Button { text: "Turn 90°"; clicked => { OverlayTool.turn(); OverlayTool.preview-due = true; } }
+        Button { text: "Texture size"; clicked => { OverlayTool.texture-size(); OverlayTool.preview-due = true; } }
         Rectangle { horizontal-stretch: 1; }
     }
-    SectionHeader { text: "More"; inset: false; collapsible: false; }
-    Text { text: "Cover whole faces, make a water transition or change an existing overlay."; color: Theme.text-muted; wrap: word-wrap; }
+}
+
+component FitOptions inherits VerticalLayout {
+    property <bool> show-options;
+    spacing: Theme.space;
+    if OverlayTool.moving != "": FieldRow {
+        label: "Moving"; inset: false;
+        Text { text: OverlayTool.moving; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        Button { text: "Stop"; clicked => { OverlayTool.stop-moving(); } }
+    }
+    if OverlayTool.moving == "": FieldRow {
+        label: "Type"; inset: false;
+        Segmented {
+            options: ["Overlay", "Water transition"];
+            current: OverlayTool.water ? 1 : 0;
+            label: "overlay type";
+            activated(index) => { OverlayTool.water = index == 1; OverlayTool.preview-due = true; }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if OverlayTool.moving == "" && !OverlayTool.water: FieldRow {
+        label: "Name"; inset: false;
+        LineEdit { horizontal-stretch: 1; text <=> OverlayTool.name; placeholder-text: "Optional"; accessible-label: "Overlay name"; edited => { OverlayTool.preview-due = true; } }
+    }
+    if OverlayTool.moving == "": SectionHeader { text: "Texture and fading"; inset: false; expanded <=> root.show-options; }
+    if OverlayTool.moving == "" && root.show-options: RangeRow { label: "Across"; from-label: "U"; to-label: "to"; from <=> OverlayTool.u-start; to <=> OverlayTool.u-end; }
+    if OverlayTool.moving == "" && root.show-options: RangeRow { label: "Down"; from-label: "V"; to-label: "to"; from <=> OverlayTool.v-start; to <=> OverlayTool.v-end; }
+    if OverlayTool.moving == "" && root.show-options: MutedText { text: "0 to 1 shows the texture once. Swap the values to mirror it."; }
+    if OverlayTool.moving == "" && root.show-options && !OverlayTool.water: FieldRow {
+        label: "On top"; inset: false;
+        Segmented { label: "render order"; options: ["0", "1", "2", "3"]; current: OverlayTool.render-order; activated(index) => { OverlayTool.render-order = index; OverlayTool.preview-due = true; } }
+        Text { text: "Higher wins"; color: Theme.text-muted; vertical-alignment: center; }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if OverlayTool.moving == "" && root.show-options && !OverlayTool.water: RangeRow { label: "Fade"; from-label: "at"; to-label: "to"; from <=> OverlayTool.fade-from; to <=> OverlayTool.fade-to; }
+    if OverlayTool.moving == "" && root.show-options && !OverlayTool.water: MutedText { text: "Distance in units. 0 as the end means no fading; -1 as the start lets the game choose."; }
+}
+
+component EditOptions inherits VerticalLayout {
+    property <bool> show-corners;
+    spacing: Theme.space;
+    if OverlayTool.overlay-count > 6 || OverlayTool.search != "": LineEdit { text <=> OverlayTool.search; placeholder-text: "Search names and materials"; accessible-label: "Search overlays"; edited => { OverlayTool.search-changed(); } }
+    ListFrame {
+        height: min(max(1, OverlayTool.overlays.length) * 44px + 2px, 178px);
+        empty: OverlayTool.overlays.length == 0;
+        empty-text: OverlayTool.search == "" ? "This map has no overlays." : "No overlays match.";
+        ListView {
+            for overlay in OverlayTool.overlays: SelectableRow {
+                height: 44px;
+                label: overlay.name + ", " + overlay.detail;
+                selected: overlay.chosen;
+                clicked => { OverlayTool.choose(overlay.id); }
+                VerticalLayout {
+                    padding-left: Theme.space;
+                    padding-right: Theme.space;
+                    alignment: center;
+                    spacing: 2px;
+                    Text { text: overlay.name; color: overlay.usable ? Theme.text : Theme.text-muted; overflow: elide; }
+                    Text { text: overlay.detail; color: overlay.usable ? Theme.text-faint : Theme.warning; font-size: Theme.font-small; overflow: elide; }
+                }
+            }
+        }
+    }
+    if OverlayTool.overlays-note != "": MutedText { text: OverlayTool.overlays-note; }
+    if OverlayTool.editing: HorizontalLayout {
+        spacing: Theme.space;
+        Button { text: OverlayTool.refitting ? "Back to the corners" : "Refit to its faces"; enabled: OverlayTool.refitting || OverlayTool.references.length == 0 || OverlayTool.reference >= 0; clicked => { OverlayTool.refit(); } }
+        Button { text: "Move to other faces…"; clicked => { OverlayTool.move-to-faces(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if OverlayTool.editing && OverlayTool.references.length > 0: FieldRow {
+        label: "Refit to"; inset: false;
+        ComboBox { horizontal-stretch: 1; min-width: 0px; model: OverlayTool.references; current-index <=> OverlayTool.reference; accessible-label: "Face that sets the direction"; }
+    }
+    if OverlayTool.editing && OverlayTool.references.length > 0: MutedText { text: "The overlay covers several faces. The chosen one sets the direction."; }
+    if OverlayTool.editing: SectionHeader { text: "Exact corners"; inset: false; expanded <=> root.show-corners; }
+    if OverlayTool.editing && root.show-corners: VerticalLayout {
+        spacing: Theme.space;
+        for corner[index] in OverlayTool.corners: FieldRow {
+            label: "Corner " + (index + 1); inset: false;
+            Text { text: "U"; color: Theme.text-muted; vertical-alignment: center; }
+            LineEdit { horizontal-stretch: 1; min-width: 40px; preferred-width: 0px; text: corner.u; input-type: decimal; accessible-label: "Corner " + (index + 1) + " U"; edited(text) => { corner.u = text; OverlayTool.preview-due = true; } }
+            Text { text: "V"; color: Theme.text-muted; vertical-alignment: center; }
+            LineEdit { horizontal-stretch: 1; min-width: 40px; preferred-width: 0px; text: corner.v; input-type: decimal; accessible-label: "Corner " + (index + 1) + " V"; edited(text) => { corner.v = text; OverlayTool.preview-due = true; } }
+        }
+        MutedText { text: "In units on the face, in order around the edge."; }
+    }
+}
+
+export component OverlayPanel inherits ToolPanel {
+    title: "Overlays";
+    hint: OverlayTool.mode == OverlayMode.edit
+        ? (OverlayTool.refitting ? "Shows the overlay stretched over its faces." : OverlayTool.editing ? "Drag the cyan corners in the viewport." : "Click an overlay in the viewport or in the list.")
+        : OverlayTool.material == "" && OverlayTool.moving == "" ? "Choose a material first."
+        : OverlayTool.mode == OverlayMode.fit
+        ? (OverlayTool.faces == 0 ? "Click a face with four corners to cover it. Ctrl+click adds more faces in the same plane." : "Ctrl+click adds more faces in the same plane.")
+        : OverlayTool.placed ? "Click again to move it, or click Add overlay to keep it." : "Click a surface to put a picture on it.";
+    summary: OverlayTool.summary;
+    message: OverlayTool.message;
+    cancel-text: OverlayTool.ready ? "Cancel" : "Done";
+    apply-text: OverlayTool.mode == OverlayMode.edit ? (OverlayTool.refitting ? "Refit overlay" : "Apply") : OverlayTool.mode == OverlayMode.fit && OverlayTool.moving != "" ? "Move overlay" : OverlayTool.mode == OverlayMode.fit && OverlayTool.water ? "Add transition" : "Add overlay";
+    ready: OverlayTool.ready;
+    preview-due <=> OverlayTool.preview-due;
+    preview => { OverlayTool.preview(); }
+    apply => { OverlayTool.apply(); }
+    cancel => { OverlayTool.cancel(); }
     HorizontalLayout {
-        Button { text: "Fit overlays to faces…"; clicked => { OverlayTool.fit-faces(); } }
+        Segmented {
+            label: "overlay task";
+            options: ["Place", "Fit to faces", "Edit"];
+            current: OverlayTool.mode == OverlayMode.place ? 0 : OverlayTool.mode == OverlayMode.fit ? 1 : 2;
+            activated(index) => { OverlayTool.mode = index == 0 ? OverlayMode.place : index == 1 ? OverlayMode.fit : OverlayMode.edit; OverlayTool.mode-chosen(); }
+        }
         Rectangle { horizontal-stretch: 1; }
     }
+    if OverlayTool.agent-preview: HorizontalLayout {
+        spacing: Theme.space;
+        Text { text: "An agent is previewing an overlay."; color: Theme.agent-text; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+        Button { text: "Take over"; clicked => { OverlayTool.take-over(); } }
+    }
+    if OverlayTool.mode != OverlayMode.edit && OverlayTool.moving == "": MaterialBlock { thumbnail: OverlayTool.material-image; material <=> OverlayTool.material; edited => { OverlayTool.material-changed(); root.preview-due = true; } browse => { OverlayTool.browse-material(); } }
+    if OverlayTool.mode == OverlayMode.place: PlaceOptions { }
+    if OverlayTool.mode == OverlayMode.fit: FitOptions { }
+    if OverlayTool.mode == OverlayMode.edit: EditOptions { }
 }

@@ -252,7 +252,7 @@ Set **SunSpreadAngle** for soft sun shadows. Only sky-visible rays admit the sky
 
 Use [material emission](material-emission.md) to bake light from supported
 world/detail surfaces through **World settings… → Emission file**.
-The default-off [**Exact emission visibility**](material-emission.md#exact-brush-shadows)
+The default-off [**Exact emission visibility**](material-emission.md#exact-brush-terrain-and-prop-shadows)
 World control supports uniquely owned world/detail and eligible stationary
 **Shadows → Yes** `func_brush` emitters with certified ordinary native outward
 fans and a simple convex projection. Eligible fans can be planar or nonplanar.

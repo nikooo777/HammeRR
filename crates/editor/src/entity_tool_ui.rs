@@ -11,7 +11,7 @@ use crate::docked_tool::Link;
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Pointer, Session, entity_placement::Request};
 use crate::{
-    AppWindow, EntityChoice, EntityTool,
+    AppWindow, AssetKind, EntityChoice, EntityTool,
     ui::{object_icon, preview_image},
 };
 
@@ -19,6 +19,8 @@ const MAX_RECENT: usize = 5;
 const MAX_CLASSES: usize = 1000;
 const MODEL_KEY: &str = "model";
 const DEFAULT_CLASS: &str = "light";
+const PARTICLE_CLASS: &str = "info_particle_system";
+const PARTICLE_KEY: &str = "effect_name";
 const COMMON_CLASSES: [&str; 13] = [
     "light",
     "light_spot",
@@ -161,6 +163,11 @@ fn describe(tool: &EntityTool, session: &Session) {
             .and_then(|class| class.property(MODEL_KEY))
             .is_some_and(|property| property.kind == "studio"),
     );
+    let asset_label = asset_field(session, &classname).map_or("", |(_, label)| label);
+    if tool.get_asset_label() != asset_label {
+        tool.set_asset("".into());
+        tool.set_asset_label(asset_label.into());
+    }
     let decal = decals::is_class(&classname);
     tool.set_decal(decal);
     if decal && tool.get_material().is_empty() {
@@ -171,6 +178,34 @@ fn describe(tool: &EntityTool, session: &Session) {
         tool.set_material(texture.into());
     }
     show_material(tool, session);
+}
+
+fn asset_field(session: &Session, classname: &str) -> Option<(String, &'static str)> {
+    if classname.eq_ignore_ascii_case(PARTICLE_CLASS) {
+        return Some((PARTICLE_KEY.into(), "Effect"));
+    }
+    session
+        .definitions()
+        .class(classname)?
+        .properties
+        .iter()
+        .find(|property| property.kind == "sound" && !property.read_only)
+        .map(|property| (property.name.clone(), "Sound"))
+}
+
+pub fn offer(tool: &EntityTool, kind: AssetKind, asset: &slint::SharedString) {
+    match kind {
+        AssetKind::Models if tool.get_has_model() => {
+            tool.set_model(asset.clone());
+            tool.set_skin(0);
+            tool.set_body(0);
+        }
+        AssetKind::Sounds if tool.get_asset_label() == "Sound" => tool.set_asset(asset.clone()),
+        AssetKind::Particles if tool.get_asset_label() == "Effect" => {
+            tool.set_asset(asset.clone());
+        }
+        _ => {}
+    }
 }
 
 fn show_material(tool: &EntityTool, session: &Session) {
@@ -198,6 +233,15 @@ fn request(tool: &EntityTool, session: &Session) -> Result<Request, String> {
                 properties.insert(key.into(), value.to_string());
             }
         }
+    }
+    let asset = tool.get_asset().trim().to_owned();
+    if let Some((key, _)) =
+        asset_field(session, &tool.get_classname()).filter(|_| !asset.is_empty())
+    {
+        if key == PARTICLE_KEY {
+            properties.insert("start_active".into(), "1".into());
+        }
+        properties.insert(key, asset);
     }
     if tool.get_decal() {
         let texture = tool.get_material().trim().to_owned();
@@ -429,6 +473,37 @@ impl Controller {
     }
 }
 
+pub fn place_asset(
+    session: &mut Session,
+    classname: &str,
+    properties: BTreeMap<String, String>,
+    camera: Camera,
+    pointer: Pointer,
+) -> Result<(), String> {
+    let request = Request {
+        classname: classname.into(),
+        properties,
+        offset: 0.0,
+        align: false,
+        snap: session.spatial().snap,
+    };
+    place_in_view(session, request, camera, pointer)
+}
+
+fn place_in_view(
+    session: &mut Session,
+    request: Request,
+    camera: Camera,
+    pointer: Pointer,
+) -> Result<(), String> {
+    release_draft(session);
+    if camera.projection.axes().is_some() {
+        place_on_plane(session, request, camera, pointer)
+    } else {
+        place_on_surface(session, request, camera, pointer)
+    }
+}
+
 fn place(
     app: &AppWindow,
     session: &mut Session,
@@ -437,15 +512,9 @@ fn place(
     pointer: Pointer,
 ) {
     let tool = app.global::<EntityTool>();
-    release_draft(session);
     let classname = tool.get_classname().to_string();
-    let result = request(&tool, session).and_then(|request| {
-        if camera.projection.axes().is_some() {
-            place_on_plane(session, request, camera, pointer)
-        } else {
-            place_on_surface(session, request, camera, pointer)
-        }
-    });
+    let result = request(&tool, session)
+        .and_then(|request| place_in_view(session, request, camera, pointer));
     match result {
         Ok(()) => {
             tool.set_message("".into());

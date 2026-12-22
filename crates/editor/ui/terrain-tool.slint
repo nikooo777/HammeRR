@@ -2,7 +2,7 @@ import { Theme } from "theme.slint";
 import { FieldRow, MutedText, SectionHeader, Segmented, ToolPanel, VectorRow } from "kit.slint";
 import { Button, CheckBox, ComboBox, LineEdit, Slider } from "widgets.slint";
 
-export enum TerrainMode { brush, points, surface }
+export enum TerrainMode { brush, points, triangles, surface }
 export enum TerrainBrush { raise, flatten, smooth, noise, paint }
 export enum TerrainChange { fill, invert, resolution, round, sew, borders, collision }
 
@@ -29,6 +29,16 @@ export global TerrainTool {
     in-out property <string> move-x: "0";
     in-out property <string> move-y: "0";
     in-out property <string> move-z: "0";
+    in-out property <string> exact-height;
+    in property <string> height-file;
+    in property <int> triangles;
+    in-out property <bool> removing;
+    in-out property <int> walking;
+    in-out property <int> building;
+    in property <string> walking-now;
+    in property <string> building-now;
+    in-out property <int> cut-blend;
+    in-out property <bool> split-neighbors;
     in-out property <int> resolution;
     in-out property <bool> sew-blend;
     in-out property <int> borders;
@@ -46,9 +56,10 @@ export global TerrainTool {
     in-out property <bool> preview-due;
     callback chosen();
     callback radius-chosen();
-    callback select-all-points();
-    callback clear-points();
-    callback more-points();
+    callback select-all();
+    callback clear-selected();
+    callback frame-selected();
+    callback browse-heights();
     callback preview();
     callback apply();
     callback cancel();
@@ -93,6 +104,13 @@ component CollisionRow inherits FieldRow {
     inset: false;
     label-width: 100px;
     ComboBox { horizontal-stretch: 1; min-width: 0px; model: ["Keep (" + root.now + ")", "On", "Off"]; current-index <=> root.choice; accessible-label: root.label; selected => { TerrainTool.preview-due = true; } }
+}
+
+component AccessRow inherits FieldRow {
+    in-out property <int> choice;
+    in property <string> now;
+    inset: false;
+    ComboBox { horizontal-stretch: 1; min-width: 0px; enabled: TerrainTool.triangles > 0; model: [root.now == "" ? "Keep" : "Keep (" + root.now + ")", "From the slope", "Yes", "No"]; current-index <=> root.choice; accessible-label: root.label; selected => { TerrainTool.preview-due = true; } }
 }
 
 component BrushOptions inherits VerticalLayout {
@@ -141,19 +159,52 @@ component BrushOptions inherits VerticalLayout {
     }
 }
 
+component SelectedRow inherits FieldRow {
+    in property <int> count;
+    in property <string> singular;
+    in property <string> plural;
+    label: "Selected";
+    inset: false;
+    Text { text: root.count == 0 ? "None" : root.count + " " + (root.count == 1 ? root.singular : root.plural); color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+    Button { text: "All"; clicked => { TerrainTool.select-all(); } }
+    Button { text: "None"; enabled: root.count > 0; clicked => { TerrainTool.clear-selected(); } }
+    Button { text: "Frame"; enabled: root.count > 0; clicked => { TerrainTool.frame-selected(); } }
+}
+
 component PointOptions inherits VerticalLayout {
     spacing: Theme.space;
+    SelectedRow { count: TerrainTool.points; singular: "point"; plural: "points"; }
+    VectorRow { label: "Move by"; label-width: 60px; enabled: TerrainTool.points > 0; x-text <=> TerrainTool.move-x; y-text <=> TerrainTool.move-y; z-text <=> TerrainTool.move-z; edited => { TerrainTool.exact-height = ""; TerrainTool.preview-due = true; } }
     FieldRow {
-        label: "Selected"; inset: false;
-        Text { text: TerrainTool.points == 0 ? "None" : TerrainTool.points == 1 ? "1 point" : TerrainTool.points + " points"; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-        Button { text: "All"; clicked => { TerrainTool.select-all-points(); } }
-        Button { text: "None"; enabled: TerrainTool.points > 0; clicked => { TerrainTool.clear-points(); } }
+        label: "Set height"; inset: false;
+        LineEdit { horizontal-stretch: 1; enabled: TerrainTool.points > 0; text <=> TerrainTool.exact-height; placeholder-text: "Same Z for every point"; input-type: decimal; accessible-label: "Exact height"; edited => { TerrainTool.move-x = "0"; TerrainTool.move-y = "0"; TerrainTool.move-z = "0"; TerrainTool.preview-due = true; } }
     }
-    VectorRow { label: "Move by"; label-width: 60px; enabled: TerrainTool.points > 0; x-text <=> TerrainTool.move-x; y-text <=> TerrainTool.move-y; z-text <=> TerrainTool.move-z; edited => { TerrainTool.preview-due = true; } }
-    HorizontalLayout {
-        Button { text: "Triangles and exact heights…"; clicked => { TerrainTool.more-points(); } }
+    FieldRow {
+        label: "Heights"; inset: false;
+        Text { text: TerrainTool.height-file == "" ? "From a CSV file" : TerrainTool.height-file; color: Theme.text-muted; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        Button { text: "Browse…"; clicked => { TerrainTool.browse-heights(); } }
+    }
+}
+
+component TriangleOptions inherits VerticalLayout {
+    spacing: Theme.space;
+    SelectedRow { count: TerrainTool.triangles; singular: "triangle"; plural: "triangles"; }
+    FieldRow {
+        label: "Change"; inset: false;
+        Segmented { label: "triangle change"; options: ["Walk and build", "Remove"]; current: TerrainTool.removing ? 1 : 0; activated(index) => { TerrainTool.removing = index == 1; TerrainTool.chosen(); } }
         Rectangle { horizontal-stretch: 1; }
     }
+    MutedText {
+        text: TerrainTool.removing ? "Cuts the selected triangles out of the terrain and leaves the edges open. Removing every triangle deletes the brush."
+            : "Says where players can walk and engineers can build. It does not change collision.";
+    }
+    if !TerrainTool.removing: AccessRow { label: "Walking"; now: TerrainTool.walking-now; choice <=> TerrainTool.walking; }
+    if !TerrainTool.removing: AccessRow { label: "Building"; now: TerrainTool.building-now; choice <=> TerrainTool.building; }
+    if TerrainTool.removing: FieldRow {
+        label: "Blend"; inset: false;
+        ComboBox { horizontal-stretch: 1; min-width: 0px; model: ["Keep exact", "Allow tiny rounding", "Round to whole steps"]; current-index <=> TerrainTool.cut-blend; accessible-label: "Texture blend"; selected => { TerrainTool.preview-due = true; } }
+    }
+    if TerrainTool.removing: CheckBox { text: "Split neighboring terrain as well"; checked <=> TerrainTool.split-neighbors; toggled => { TerrainTool.preview-due = true; } }
 }
 
 component SurfaceOptions inherits VerticalLayout {
@@ -209,7 +260,8 @@ export component TerrainPanel inherits ToolPanel {
     hint: TerrainTool.surfaces == 0
         ? (root.can-create ? "Make terrain from the selected face, or click terrain to edit it." : "Click terrain to edit it, or a brush face with four corners to make new terrain.")
         : TerrainTool.mode == TerrainMode.brush ? "Drag on the terrain. Ctrl+click adds a surface."
-        : TerrainTool.mode == TerrainMode.points ? "Click a point, then drag its arrows. Ctrl+click adds points."
+        : TerrainTool.mode == TerrainMode.points ? "Click a point, then drag its arrows. Ctrl+click or drag across the terrain to add points."
+        : TerrainTool.mode == TerrainMode.triangles ? "Click a triangle or drag across several. Ctrl+click adds or removes one."
         : "Changes every selected surface. Ctrl+click adds one.";
     summary: TerrainTool.summary;
     message: TerrainTool.surfaces == 0 ? root.creation-error : TerrainTool.message;
@@ -231,14 +283,15 @@ export component TerrainPanel inherits ToolPanel {
     }
     if TerrainTool.surfaces > 0: SegmentRow {
         label: "tool";
-        options: ["Brush", "Points", "Whole surface"];
-        current: TerrainTool.mode == TerrainMode.brush ? 0 : TerrainTool.mode == TerrainMode.points ? 1 : 2;
+        options: ["Brush", "Points", "Triangles", "Whole surface"];
+        current: TerrainTool.mode == TerrainMode.brush ? 0 : TerrainTool.mode == TerrainMode.points ? 1 : TerrainTool.mode == TerrainMode.triangles ? 2 : 3;
         activated(index) => {
-            TerrainTool.mode = index == 0 ? TerrainMode.brush : index == 1 ? TerrainMode.points : TerrainMode.surface;
+            TerrainTool.mode = index == 0 ? TerrainMode.brush : index == 1 ? TerrainMode.points : index == 2 ? TerrainMode.triangles : TerrainMode.surface;
             TerrainTool.chosen();
         }
     }
     if TerrainTool.surfaces > 0 && TerrainTool.mode == TerrainMode.brush: BrushOptions { }
     if TerrainTool.surfaces > 0 && TerrainTool.mode == TerrainMode.points: PointOptions { }
+    if TerrainTool.surfaces > 0 && TerrainTool.mode == TerrainMode.triangles: TriangleOptions { }
     if TerrainTool.surfaces > 0 && TerrainTool.mode == TerrainMode.surface: SurfaceOptions { }
 }

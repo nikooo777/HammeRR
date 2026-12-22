@@ -189,7 +189,7 @@ fn capacity(patches: usize, vertices: usize, triangles: usize) -> Result<(), Edi
         || triangles > clip::MAX_TERRAIN_TRIANGLES
     {
         return Err(invalid(
-            "Terrain triangle removal exceeds its shared patch, vertex or triangle limit",
+            "What is left of the terrain would need more than 128 pieces. Lower its grid to 5 × 5 first, or remove a larger part.",
         ));
     }
     Ok(())

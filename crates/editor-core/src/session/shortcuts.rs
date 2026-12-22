@@ -331,6 +331,10 @@ impl Session {
                 )?;
                 result["tool"] = json!(name);
             }
+            Command::AssetPanel => {
+                self.show_asset_panel(!self.workspace_layout().assets_visible)?;
+                result["assets_visible"] = json!(self.workspace_layout().assets_visible);
+            }
             Command::ShowGrid => {
                 self.set_spatial(
                     actor,

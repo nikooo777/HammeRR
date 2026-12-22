@@ -14,6 +14,8 @@ Find a sound, listen to a short preview, and assign it to an entity.
 7. Click **Use sound** to assign it to every selected entity in one Undo step,
    or **Cancel** to discard the choice.
 
+To place a sound in one step, drag it into the view from the [asset panel](asset-panel.md).
+
 The line above the buttons shows the current value. If the entities differ, it says so.
 Changing **Sound field** clears the pending choice.
 

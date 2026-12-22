@@ -132,6 +132,7 @@ struct Ui {
     path_tool: Option<path_tool_ui::Controller>,
     texture_tool: Option<texture_tool_ui::Controller>,
     overlay_tool: Option<overlay_tool_ui::Controller>,
+    assets: Option<asset_panel_ui::Controller>,
     measure_tool: Option<measure_ui::Controller>,
     arrangement: Option<arrangement::Controller>,
     repeat: Option<repeat_ui::Controller>,
@@ -143,19 +144,15 @@ struct Ui {
     reference_images: Option<reference_images_ui::Controller>,
     sky3d: Option<sky3d_ui::Controller>,
     working_region: Option<working_region_ui::Controller>,
-    overlay: Option<overlay_ui::Controller>,
     cubemap: Option<cubemap_ui::Controller>,
     prefabs: Option<prefabs_ui::Controller>,
     color_target: Option<Rc<ColorTarget>>,
     material_window: Option<MaterialWindow>,
     material_source: Option<Rc<RefCell<Option<material_source_ui::Controller>>>>,
     material_target: Option<(u32, String, u64)>,
-    surface_window: Option<SurfaceWindow>,
     atlas: Option<atlas_ui::Controller>,
-    surface_target: Option<(Vec<map_core::surface::FaceId>, u64, u64)>,
     lighting: Option<lighting_ui::Controller>,
     terrain: Option<terrain_ui::Controller>,
-    terrain_triangles: Option<terrain_triangles_ui::Controller>,
     pick_release: bool,
     material_replace: Option<material_replace_ui::Controller>,
     surface_group: Option<surface_group_ui::Controller>,
@@ -168,9 +165,7 @@ struct Ui {
     material_for_group: bool,
     material_for_atlas: bool,
     material_for_decal: bool,
-    overlay_material_target: Option<overlay_ui::MaterialTarget>,
     material_for_replace: Option<bool>,
-    material_for_faces: bool,
     material_for_clip: bool,
     material_for_primitive: bool,
     material_for_polygon: bool,
@@ -283,6 +278,7 @@ impl Ui {
             path_tool: None,
             texture_tool: None,
             overlay_tool: None,
+            assets: None,
             measure_tool: None,
             arrangement: None,
             repeat: None,
@@ -294,19 +290,15 @@ impl Ui {
             reference_images: None,
             sky3d: None,
             working_region: None,
-            overlay: None,
             cubemap: None,
             prefabs: None,
             color_target: None,
             material_window: None,
             material_source: None,
             material_target: None,
-            surface_window: None,
             atlas: None,
-            surface_target: None,
             lighting: None,
             terrain: None,
-            terrain_triangles: None,
             pick_release: false,
             material_replace: None,
             surface_group: None,
@@ -319,9 +311,7 @@ impl Ui {
             material_for_group: false,
             material_for_atlas: false,
             material_for_decal: false,
-            overlay_material_target: None,
             material_for_replace: None,
-            material_for_faces: false,
             material_for_clip: false,
             material_for_primitive: false,
             material_for_polygon: false,
@@ -508,6 +498,21 @@ fn bind_docked_tools(app: &AppWindow, ui: &SharedUi) {
             }
         }
     });
+    app.global::<EntityTool>().on_browse_asset({
+        let (app, ui) = (app.as_weak(), Rc::downgrade(ui));
+        move || {
+            let (Some(app), Some(ui)) = (app.upgrade(), ui.upgrade()) else {
+                return;
+            };
+            let kind = if app.global::<EntityTool>().get_asset_label() == "Effect" {
+                AssetKind::Particles
+            } else {
+                AssetKind::Sounds
+            };
+            app.global::<AssetShelf>().invoke_kind_chosen(kind);
+            show_assets(&app, &ui, true);
+        }
+    });
     app.global::<EntityTool>().on_load_fgd({
         let (app, ui) = (app.as_weak(), Rc::downgrade(ui));
         move || {
@@ -540,33 +545,18 @@ fn bind_docked_tools(app: &AppWindow, ui: &SharedUi) {
         let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
         move || browse("@group")
     });
-    app.global::<TextureTool>().on_more({
-        let app = app.as_weak();
+    app.global::<TextureTool>().on_fit_atlas({
+        let (app, owner) = (app.as_weak(), Rc::downgrade(ui));
         move || {
-            if let Some(app) = app.upgrade() {
-                app.invoke_edit_face_textures();
+            if let (Some(app), Some(ui)) = (app.upgrade(), owner.upgrade()) {
+                let material = app.global::<TextureTool>().get_material();
+                materials::show_atlas_window(&app, &ui, &material);
             }
         }
     });
     app.global::<OverlayTool>().on_browse_material({
         let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
         move || browse("@place-overlay")
-    });
-    app.global::<OverlayTool>().on_fit_faces({
-        let app = app.as_weak();
-        move || {
-            if let Some(app) = app.upgrade() {
-                app.invoke_create_overlay();
-            }
-        }
-    });
-    app.global::<TerrainTool>().on_more_points({
-        let app = app.as_weak();
-        move || {
-            if let Some(app) = app.upgrade() {
-                app.invoke_edit_terrain_triangles();
-            }
-        }
     });
     app.global::<MeasureTool>().on_rulers({
         let app = app.as_weak();
@@ -578,6 +568,7 @@ fn bind_docked_tools(app: &AppWindow, ui: &SharedUi) {
     });
     let mut ui = ui.borrow_mut();
     ui.overlay_tool = Some(overlay_tool_ui::Controller::new(app, &access));
+    ui.assets = Some(asset_panel_ui::Controller::new(app, &access));
     ui.texture_tool = Some(texture_tool_ui::Controller::new(app, &access));
     ui.surface_group = Some(surface_group_ui::Controller::new(app, &access));
     ui.lighting = Some(lighting_ui::Controller::new(app, &access));
@@ -603,6 +594,12 @@ fn model_browser_ready(app: &AppWindow, ui: &SharedUi) -> bool {
             app.set_message(error.to_string().into());
             false
         }
+    }
+}
+
+fn show_assets(app: &AppWindow, ui: &SharedUi, visible: bool) {
+    if let Err(error) = lock(&session_of(ui)).show_asset_panel(visible) {
+        app.set_message(error.into());
     }
 }
 
@@ -1177,6 +1174,7 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
     app.set_inspector_target(target.into());
     app.set_entity_selected(properties.is_some());
     let selected_entity = single_selected_entity(session).and_then(|id| doc.entity(id));
+    app.set_overlay_selected(selected_entity.is_some_and(map_core::overlay::is_overlay));
     app.set_selection_kind(
         selected_entity
             .map_or("brush", |entity| {
@@ -2017,12 +2015,22 @@ fn create_document_window(
         &app.unwrap(),
         &ui
     ));
-    root_callback!(app, ui, on_edit_face_textures, |app| show_surface_window(
-        &app.unwrap(),
-        &ui
-    ));
+    app.on_edit_face_textures({
+        let app = app.as_weak();
+        move || {
+            if let Some(app) = app.upgrade() {
+                let tool = app.global::<TextureTool>();
+                app.invoke_edit_textures();
+                tool.set_show_align(false);
+                tool.set_show_copy(true);
+                tool.set_show_vary(true);
+            }
+        }
+    });
     root_callback!(app, ui, on_edit_textures, |app| {
-        app.unwrap().invoke_open_tool(DockedTool::Texture);
+        let app = app.unwrap();
+        app.global::<TextureTool>().set_show_align(true);
+        app.invoke_open_tool(DockedTool::Texture);
         if let Some(controller) = &ui.borrow().texture_tool {
             controller.open(&mut lock(&session_of(&ui)));
         }
@@ -2030,7 +2038,7 @@ fn create_document_window(
     root_callback!(app, ui, on_place_overlay, |app| {
         app.unwrap().invoke_open_tool(DockedTool::Overlay);
         if let Some(controller) = &ui.borrow().overlay_tool {
-            controller.open(&lock(&session_of(&ui)));
+            controller.open(&mut lock(&session_of(&ui)), OverlayMode::Place);
         }
     });
     root_callback!(app, ui, on_measure, |app| {
@@ -2085,30 +2093,40 @@ fn create_document_window(
         }
     });
     root_callback!(app, ui, on_create_overlay, |app| {
-        let shared = session_of(&ui);
-        if ui.borrow().overlay.is_none() {
-            match overlay_ui::Controller::new_with_access(&file_access(&ui)) {
-                Ok(controller) => {
-                    controller.window.on_browse_material({
-                        let browse = material_browser(app.clone(), Rc::downgrade(&ui));
-                        move || browse("@overlay")
-                    });
-                    ui.borrow_mut().overlay = Some(controller);
-                }
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
+        app.unwrap().invoke_open_tool(DockedTool::Overlay);
+        if let Some(controller) = &ui.borrow().overlay_tool {
+            controller.open(&mut lock(&session_of(&ui)), OverlayMode::Fit);
         }
-        let ui = ui.borrow();
-        if let Err(error) = ui
-            .overlay
-            .as_ref()
-            .unwrap()
-            .show(&mut lock(&shared), &app.unwrap().get_material())
-        {
-            app.unwrap().set_message(error.to_string().into());
+    });
+    root_callback!(app, ui, on_toggle_assets, |app| {
+        let app = app.unwrap();
+        show_assets(&app, &ui, !app.get_workspace_assets_visible());
+    });
+    root_callback!(app, ui, on_assets_resized, |app| {
+        let app = app.unwrap();
+        let height = app.get_workspace_assets_height().max(0) as u16;
+        if let Err(error) = lock(&session_of(&ui)).resize_asset_panel(height) {
+            app.set_message(error.into());
+        }
+    });
+    root_callback!(app, ui, on_edit_overlays, |app| {
+        app.unwrap().invoke_open_tool(DockedTool::Overlay);
+        if let Some(controller) = &ui.borrow().overlay_tool {
+            controller.open(&mut lock(&session_of(&ui)), OverlayMode::Edit);
+        }
+    });
+    root_callback!(app, ui, on_edit_overlay_at_pointer, |app| {
+        let app = app.unwrap();
+        let overlay = ObjectId::Entity(app.get_overlay_at_pointer() as u32);
+        app.invoke_open_tool(DockedTool::Overlay);
+        if let Some(controller) = &ui.borrow().overlay_tool {
+            let session = session_of(&ui);
+            let mut session = lock(&session);
+            session.set_face_mode(false);
+            if let Err(error) = session.select(&[overlay], SelectMode::Replace) {
+                app.set_message(error.into());
+            }
+            controller.open(&mut session, OverlayMode::Edit);
         }
     });
     root_callback!(app, ui, on_select_volume, |app| {
@@ -2157,35 +2175,13 @@ fn create_document_window(
             controller.open(&mut lock(&session_of(&ui)));
         }
     });
-    root_callback!(app, ui, on_cancel_terrain_triangle_pick, |app| {
-        if let Some(controller) = &ui.borrow().terrain_triangles {
-            controller.cancel_pick();
-        }
-        app.unwrap().set_terrain_triangle_picking(false);
-    });
     root_callback!(app, ui, on_edit_terrain_triangles, |app| {
-        let shared = session_of(&ui);
-        if ui.borrow().terrain_triangles.is_none() {
-            match terrain_triangles_ui::Controller::new_with_access(&file_access(&ui)) {
-                Ok(controller) => ui.borrow_mut().terrain_triangles = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let ui = ui.borrow();
-        let controller = ui.terrain_triangles.as_ref().unwrap();
         let app = app.unwrap();
-        controller
-            .window
-            .set_aspect(app.get_viewport_width() / app.get_viewport_height().max(1.0));
-        show_inspector_tool(
-            &app,
-            &shared,
-            |session| controller.initialize(session),
-            || controller.window.show(),
-        );
+        app.invoke_open_tool(DockedTool::Terrain);
+        app.global::<TerrainTool>().set_mode(TerrainMode::Triangles);
+        if let Some(controller) = &ui.borrow().terrain {
+            controller.open(&mut lock(&session_of(&ui)));
+        }
     });
     root_callback!(app, ui, on_edit_face_lighting, |app| {
         app.unwrap().invoke_open_tool(DockedTool::Lighting);
@@ -2223,9 +2219,6 @@ fn create_document_window(
     root_callback!(app, ui, on_browse_material, |app; key| show_material_window(&app.unwrap(), &ui, &key));
     root_callback!(app, ui, on_cancel_surface_pick, |app| {
         cancel_surface_pick(&app.unwrap(), &ui);
-    });
-    root_callback!(app, ui, on_cancel_overlay_handles, |app| {
-        cancel_overlay_handles(&app.unwrap(), &ui);
     });
     root_callback!(app, ui, on_copy_objects, |app| copy_clipboard_selection(
         &app.unwrap(),
@@ -2662,37 +2655,20 @@ fn create_document_window(
                     return;
                 }
             }
-            if button == 0 && overlay_handles_interactive(&app, &lock(&ui.session), ui.viewport.camera) {
-                let Some(controller) = &ui.overlay else {
-                    app.set_message("Open Fit overlays to faces… and click Show draft to use these corner handles.".into());
-                    return;
-                };
-                let pointer = Pointer {
-                    position: DVec2::new(f64::from(x), f64::from(y)),
-                    size: (
-                        viewport_size.0.round().max(1.0) as u32,
-                        viewport_size.1.round().max(1.0) as u32,
-                    ),
-                };
+            if button == 0
+                && app.get_docked_tool() == DockedTool::Overlay
+                && let Some(controller) = &ui.overlay_tool
+            {
                 let mut session = lock(&ui.session);
-                session.publish_camera(ui.viewport.camera);
-                let result = if down {
-                    controller.pick_handle(&mut session, pointer)
-                } else if session.overlay_corner_handle_dragging() {
-                    let move_error = controller.move_handle(&mut session, pointer).err();
-                    controller.finish_handles(&mut session).map(|()| {
-                        if let Some(error) = move_error {
-                            app.set_message(format!("{error}. Review the last valid corner draft.").into());
-                        }
-                    })
-                } else {
-                    Ok(())
-                };
-                refresh_overlay_handle_controls(&app, &session, ui.viewport.camera);
-                if let Err(error) = result {
-                    app.set_message(error.into());
+                if down {
+                    let pointer = viewport_pointer((x, y), viewport_size);
+                    if controller.press(&mut session, ui.viewport.camera, pointer) {
+                        return;
+                    }
+                } else if controller.dragging() {
+                    controller.release(&mut session);
+                    return;
                 }
-                return;
             }
             let path_handling = !lock(&ui.session).linked_path()["preview"]["handles"].is_null();
             if button == 0 && path_handling {
@@ -2910,39 +2886,6 @@ fn create_document_window(
                     if let Err(error) = result {
                         app.set_message(error.into());
                     }
-                }
-                return;
-            }
-            if button == 0
-                && ui
-                    .terrain_triangles
-                    .as_ref()
-                    .is_some_and(|controller| controller.is_picking())
-            {
-                if down {
-                    ui.pick_release = true;
-                    let controller = ui.terrain_triangles.as_ref().unwrap();
-                    let size = (viewport_size.0.max(1.0), viewport_size.1.max(1.0));
-                    let (origin, direction) = ui.viewport.camera.ray(
-                        2.0 * x / size.0 - 1.0,
-                        1.0 - 2.0 * y / size.1,
-                        size.0 / size.1,
-                    );
-                    let result = controller.select_at_ray(
-                        &mut lock(&ui.session),
-                        &Ray {
-                            origin: origin.as_dvec3(),
-                            direction: direction.as_dvec3(),
-                        },
-                    );
-                    app.set_terrain_triangle_picking(controller.is_picking());
-                    app.set_message(match result {
-                        Ok(id) => {
-                            let _ = controller.window.show();
-                            format!("Selected terrain component {id}.").into()
-                        }
-                        Err(error) => error.into(),
-                    });
                 }
                 return;
             }
@@ -3176,8 +3119,18 @@ fn create_document_window(
                     return;
                 }
             };
+            let overlay = hit.as_ref().and_then(|hit| session.overlay_at(hit));
             if click.menu {
+                app.set_overlay_at_pointer(overlay.map_or(0, |id| id as i32));
                 show_viewport_menu(&app, (x, y));
+            }
+            let editing_overlays = app.get_docked_tool() == DockedTool::Overlay
+                && app.global::<OverlayTool>().get_mode() == OverlayMode::Edit;
+            if editing_overlays && let Some(id) = overlay {
+                if let Err(error) = session.select(&[ObjectId::Entity(id)], SelectMode::Replace) {
+                    app.set_message(error.into());
+                }
+                return;
             }
             let kept = click.menu
                 && hit.as_ref().is_none_or(|hit| {
@@ -3264,24 +3217,10 @@ fn create_document_window(
                 }) {
                     return;
                 }
-                if overlay_handles_interactive(&app, &lock(&ui.session), ui.viewport.camera) {
-                    let mut session = lock(&ui.session);
-                    session.publish_camera(ui.viewport.camera);
-                    if session.overlay_corner_handle_dragging()
-                        && let Some(controller) = &ui.overlay
-                        && let Err(error) = controller.move_handle(
-                            &mut session,
-                            Pointer {
-                                position: DVec2::new(f64::from(x), f64::from(y)),
-                                size: (
-                                    size.0.round().max(1.0) as u32,
-                                    size.1.round().max(1.0) as u32,
-                                ),
-                            },
-                        )
-                    {
-                        app.set_message(error.into());
-                    }
+                if let Some(controller) = &ui.overlay_tool
+                    && controller.dragging()
+                {
+                    controller.moved(&mut lock(&ui.session), viewport_pointer((x, y), size));
                     return;
                 }
                 if !lock(&ui.session).linked_path()["preview"]["handles"].is_null() {
@@ -3428,14 +3367,10 @@ fn create_document_window(
                     {
                         let mut ui = ui.borrow_mut();
                         ui.object_cycle.cancel();
-                        let cancel_overlay = {
-                            let session = lock(&ui.session);
-                            overlay_handles_interactive(&app, &session, ui.viewport.camera)
-                                && session.overlay_corner_handle_dragging()
-                        };
-                        if cancel_overlay && let Some(controller) = &ui.overlay {
-                            let _ = controller.discard_handles(&mut lock(&ui.session));
-                            app.set_overlay_handling(false);
+                        if let Some(controller) = &ui.overlay_tool
+                            && controller.dragging()
+                        {
+                            controller.abort(&mut lock(&ui.session));
                         }
                         let cancel_path = lock(&ui.session).linked_path()["preview"]["handles"]["dragging"] == true;
                         if cancel_path && let Some(controller) = &ui.linked_path {
@@ -3565,11 +3500,6 @@ fn create_document_window(
                                 &app.global::<ReshapeTool>(),
                                 &session,
                             );
-                        }
-                        if let Some(window) = &ui.surface_window
-                            && window.window().is_visible()
-                        {
-                            materials::refresh_surface_material(window, &session);
                         }
                         if app.get_docked_tool() == DockedTool::GroupTexture
                             && let Some(controller) = &ui.surface_group
@@ -3714,17 +3644,6 @@ fn create_document_window(
                         {
                             controller.refresh(&mut session);
                         }
-                        if let Some(controller) = &ui.terrain_triangles
-                            && (controller.window.window().is_visible() || controller.is_picking())
-                        {
-                            controller.refresh(&session);
-                        }
-                        if let Some(window) = &ui.surface_window
-                            && window.window().is_visible()
-                            && let Some(target) = &ui.surface_target
-                        {
-                            refresh_surface_dialog(window, &mut session, target);
-                        }
                         app.set_show_tools(session.view().tool_textures);
                         app.set_sky_preview(session.view().sky_preview);
                         refresh_sky_preview_status(&app, &mut session);
@@ -3787,16 +3706,6 @@ fn create_document_window(
                             && controller.window.window().is_visible()
                         {
                             controller.refresh(&session);
-                        }
-                        if let Some(controller) = &ui.terrain_triangles
-                            && (controller.window.window().is_visible() || controller.is_picking())
-                        {
-                            controller.refresh(&session);
-                        }
-                        if let Some(window) = &ui.surface_window
-                            && window.window().is_visible()
-                        {
-                            refresh_surface_sample(window, &mut session);
                         }
                         if let Some(window) = &ui.material_window
                             && window.window().is_visible()
@@ -3986,6 +3895,9 @@ fn create_document_window(
                     }
                     if panel_dirty {
                         refresh_panel(&app, &mut session);
+                        if let Some(controller) = &ui.assets {
+                            controller.refresh_selection(&session);
+                        }
                     } else if appearance_changed {
                         refresh_entity_helper(&app, &session);
                     }
@@ -3993,6 +3905,9 @@ fn create_document_window(
 
                 if let Some(layout) = workspace_layout {
                     workspace_defaults_ui::adopt_layout(&app, layout);
+                }
+                if let Some(controller) = &ui.assets {
+                    controller.refresh(&mut lock(&ui.session));
                 }
                 refresh_outdated_ropes(ui, now);
 
@@ -4046,11 +3961,6 @@ fn create_document_window(
                         controller.refresh(&mut lock(&ui.session));
                     }
                     if let Some(controller) = &ui.compile_region
-                        && controller.window.window().is_visible()
-                    {
-                        controller.refresh(&lock(&ui.session));
-                    }
-                    if let Some(controller) = &ui.overlay
                         && controller.window.window().is_visible()
                     {
                         controller.refresh(&lock(&ui.session));
@@ -4130,13 +4040,25 @@ fn create_document_window(
                 let rope_picking =
                     !lock(&ui.session).get_rope_placement()["draft"]["picking_endpoint"].is_null();
                 let measurement_picking = lock(&ui.session).measurement_picking();
-                if let Some(controller) = &ui.overlay {
-                    controller.set_viewport((
-                        app.get_viewport_width().round().max(1.0) as u32,
-                        app.get_viewport_height().round().max(1.0) as u32,
-                    ));
+                if app.get_docked_tool() == DockedTool::Overlay
+                    && !ui.viewport.looking()
+                    && let Some(controller) = &ui.overlay_tool
+                {
+                    controller.follow_view(
+                        &mut lock(&ui.session),
+                        ui.viewport.camera,
+                        (
+                            app.get_viewport_width().round().max(1.0) as u32,
+                            app.get_viewport_height().round().max(1.0) as u32,
+                        ),
+                    );
                 }
-                refresh_overlay_handle_controls(&app, &lock(&ui.session), ui.viewport.camera);
+                app.set_overlay_handle_notice(
+                    lock(&ui.session)
+                        .overlay_corner_handle_notice(Actor::User)
+                        .unwrap_or_default()
+                        .into(),
+                );
                 refresh_pivot_pick_controls(&app, &lock(&ui.session), ui.viewport.camera);
                 if let Some(controller) = &ui.linked_path {
                     controller.set_viewport((
@@ -4160,11 +4082,6 @@ fn create_document_window(
                         || rope_picking
                         || measurement_picking
                         || path_picking,
-                );
-                app.set_terrain_triangle_picking(
-                    ui.terrain_triangles
-                        .as_ref()
-                        .is_some_and(|controller| controller.is_picking()),
                 );
                 let scale = app.window().scale_factor();
                 let canvas = (
@@ -4269,6 +4186,6 @@ fn create_document_window(
 pub(crate) use entities::{object_icon, property_row};
 pub(crate) use materials::{
     bind_material_reload_with_access, bind_material_search_input, common_face_number,
-    load_more_materials, preview_image, refresh_material_catalog, refresh_material_window,
-    review_material_choice,
+    load_more_materials, pixels_image, preview_image, refresh_material_catalog,
+    refresh_material_window, review_material_choice,
 };

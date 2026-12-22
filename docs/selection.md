@@ -107,8 +107,6 @@ Escape cancels the drag. Changing the area controls discards any pending preview
 
 ![A selection volume highlights geometry in part of the courtyard](images/selection-volume.png)
 
-For terrain samples, leave the box open and use **Terrain triangles… → Select in volume**.
-
 ## Paint selection
 
 1. Enable **Paint selection**.

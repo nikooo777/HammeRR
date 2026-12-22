@@ -29,7 +29,7 @@ not change this calculation.
 
 ## Cast exact emission shadows
 
-Use supported opaque, cutout or translucent prop triangles to attenuate [material emission](material-emission.md#exact-brush-shadows).
+Use supported opaque, cutout or translucent prop triangles to attenuate [material emission](material-emission.md#exact-brush-terrain-and-prop-shadows).
 
 1. Leave **Disable Shadows** disabled on the prop.
 2. Open **World settings…** and set **Emission file**.
@@ -61,7 +61,7 @@ integrals with certified arithmetic and angular enclosures. Original source
 geometry, kernel and shadow points stay unchanged. **Build results…** reports
 both cell counts, raw rational work and
 separate native conversion, rational numerical and combined bounds. The
-[source and receiver error limits](material-emission.md#exact-brush-shadows)
+[source and receiver error limits](material-emission.md#exact-brush-terrain-and-prop-shadows)
 apply before source colour and brightness; legacy native arithmetic and final
 lighting scaling remain outside those bounds.
 

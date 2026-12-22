@@ -224,10 +224,13 @@ pub fn paint_edit(
     if mode == PaintMode::Wrap {
         let target = self::sample(doc, target)?;
         if sample.displaced || target.displaced {
-            return Err(invalid("edge wrapping does not support displacement faces"));
+            return Err(invalid(
+                "Terrain faces cannot be wrapped. Line up the texture instead.",
+            ));
         }
-        let (anchor, edge) = shared_edge(&sample.vertices, &target.vertices)
-            .ok_or_else(|| invalid("edge wrapping requires faces with a shared edge; use projection for parallel surfaces"))?;
+        let (anchor, edge) = shared_edge(&sample.vertices, &target.vertices).ok_or_else(|| {
+            invalid("These faces do not share an edge. Line up the texture for parallel faces.")
+        })?;
         let angle = edge
             .dot(sample.normal.cross(target.normal))
             .atan2(sample.normal.dot(target.normal));
@@ -374,7 +377,7 @@ pub fn validate_projection(side: &Side, normal: DVec3, points: &[DVec3]) -> Resu
     let area = u.cross(v).dot(normal).abs();
     if !area.is_finite() || area < 1e-8 * u.length() * v.length() {
         return Err(invalid(
-            "texture projection collapses on this face; use face alignment or edge wrapping",
+            "The texture would be squashed flat on this face. Align it to the face or wrap it around the edge.",
         ));
     }
     if points

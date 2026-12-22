@@ -82,7 +82,9 @@ impl Session {
             "min_dock_width":crate::workspace_preferences::MIN_DOCK_WIDTH,
             "max_dock_width":crate::workspace_preferences::MAX_DOCK_WIDTH,
             "min_agent_height":crate::workspace_preferences::MIN_AGENT_HEIGHT,
-            "max_agent_height":crate::workspace_preferences::MAX_AGENT_HEIGHT
+            "max_agent_height":crate::workspace_preferences::MAX_AGENT_HEIGHT,
+            "min_assets_height":crate::workspace_preferences::MIN_ASSETS_HEIGHT,
+            "max_assets_height":crate::workspace_preferences::MAX_ASSETS_HEIGHT
         });
         state["persistence"] = json!(
             "Only Save current as defaults and Reset saved defaults write workspace preferences. Save stores the applied layout. Startup applies loaded or absent defaults once per Session. Apply changes this Session's layout; Reload and Reset do not apply it. New/Open retain the current layout. Ordinary layout changes never save automatically and remain available when saved defaults are unavailable. Layout changes cancel captured viewport gestures while preserving inactive reviews, map source, history and camera."
@@ -105,6 +107,20 @@ impl Session {
         self.workspace_preferences.serial = serial;
         self.view_serial += 1;
         Ok(true)
+    }
+
+    pub fn show_asset_panel(&mut self, visible: bool) -> Result<bool, String> {
+        self.apply_workspace_layout(Layout {
+            assets_visible: visible,
+            ..self.workspace_layout()
+        })
+    }
+
+    pub fn resize_asset_panel(&mut self, height: u16) -> Result<bool, String> {
+        self.apply_workspace_layout(Layout {
+            assets_height: height,
+            ..self.workspace_layout()
+        })
     }
 
     pub fn set_workspace_layout(

@@ -2,7 +2,7 @@
 
 # Keyboard shortcuts
 
-Give each of 36 editor commands up to two shortcuts.
+Give each of 37 editor commands up to two shortcuts.
 
 1. Choose **Edit → Preferences… → Keyboard shortcuts**.
 2. Click a command. To find it, type its name or its keys in the search field.
@@ -41,13 +41,15 @@ changes that you did not save.
 | Editing | Undo, Redo, Frame selection, Delete selection, Duplicate selection |
 | Projection | Perspective, Top, Front, Side |
 | Selection | Objects, Faces |
-| Display | Show grid, Snap to grid, Tool textures, Selection outlines, Hide selected in editor, Show all editor-hidden |
+| Display | Asset panel, Show grid, Snap to grid, Tool textures, Selection outlines, Hide selected in editor, Show all editor-hidden |
 | Transform | Select tool, Move handles, Rotate handles, Scale handles |
 | Authoring | Draw brush, Clip mode |
 
 The default file and clipboard shortcuts are <kbd>Ctrl</kbd>+<kbd>N</kbd>, <kbd>Ctrl</kbd>+<kbd>O</kbd>, <kbd>Ctrl</kbd>+<kbd>S</kbd>,
 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>X</kbd> and <kbd>Ctrl</kbd>+<kbd>V</kbd>, respectively. They run
 the same editor controls, including existing dialogs and review steps.
+<kbd>Ctrl</kbd>+<kbd>B</kbd> shows and hides the asset panel. If you saved your own shortcuts
+before this command was added, assign its key here.
 
 The default camera shortcuts use the physical positions **KeyW**, **KeyS**, **KeyA**,
 **KeyD**, **KeyE** and **KeyQ**, respectively. To switch a saved camera binding,
@@ -67,7 +69,8 @@ position across layouts, choose **Position**, **KeyZ** and **Ctrl** under **Deta
   run after the focused control rejects the key. Buttons may consume Space or
   Enter; an unbound Tab moves focus. Pointing at the viewport gives it keyboard
   focus unless text is being edited. The desktop must deliver the combination.
-- **Escape** stays reserved. Exact <kbd>Ctrl</kbd>+<kbd>K</kbd> opens command search, also while a
+- **Escape** stays reserved. In a text field of the main window it returns the keyboard to the view.
+- Exact <kbd>Ctrl</kbd>+<kbd>K</kbd> opens command search, also while a
   text field has focus; modified
   alternatives such as <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> can be assigned.
 - Arrow keys and **PageUp**/**PageDown**, with no modifier or only **Shift**,

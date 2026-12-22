@@ -77,31 +77,10 @@ impl Session {
         })
     }
 
-    pub fn overlay_corner_handle_notice(
-        &self,
-        actor: Actor,
-        camera: Camera,
-        size: (u32, u32),
-    ) -> Option<String> {
+    pub fn overlay_corner_handle_notice(&self, actor: Actor) -> Option<&'static str> {
         let draft = self.overlay.draft.as_ref()?;
-        draft.handles.as_ref()?;
-        if draft.owner != actor {
-            return Some(if self.checked_overlay(draft.token).is_ok() {
-                format!(
-                    "Overlay handles belong to {}. Open Fit overlays to faces… and click Show draft to take over.",
-                    draft.owner.label()
-                )
-            } else {
-                format!(
-                    "Stale overlay handles belong to {}. Their owner can cancel them, or preview new corners in Fit overlays to faces….",
-                    draft.owner.label()
-                )
-            });
-        }
-        Some(match self.checked_overlay_corner_handle_viewport(actor, draft.token, camera, size) {
-            Ok(_) => "Drag a cyan overlay corner. Release to review with Apply corners. Escape restores the pre-handle draft.".into(),
-            Err(error) => format!("{error}. Cancel handles restores the pre-handle draft."),
-        })
+        (draft.handles.is_some() && draft.owner != actor)
+            .then_some("An agent is moving overlay corners. Open Edit overlays… to take over.")
     }
 
     pub fn overlay_corner_handle_dragging(&self) -> bool {
@@ -137,7 +116,7 @@ impl Session {
         let handles = draft
             .handles
             .as_ref()
-            .ok_or("Choose Drag in the viewport first")?;
+            .ok_or("The corner handles are not shown. Start them first")?;
         if !handles.context.is_current(self) {
             return Err(
                 "Scene, view or camera changed; cancel viewport handles and start again".into(),
@@ -248,7 +227,9 @@ impl Session {
             drag: None,
         };
         self.overlay.draft.as_mut().unwrap().handles = Some(handles);
-        self.log(actor, "Start overlay corner handles");
+        if actor != Actor::User {
+            self.log(actor, "Start overlay corner handles");
+        }
         Ok(self.advance_overlay_corner_handles())
     }
 
@@ -311,7 +292,7 @@ impl Session {
         let drag = handles.drag.as_ref().ok_or("Pick a corner handle first")?;
         let draft = self.overlay.draft.as_ref().unwrap();
         let Operation::Corners(id) = draft.operation else {
-            return Err("Drag in the viewport require an existing overlay corner draft".into());
+            return Err("Corner handles require an existing overlay corner draft".into());
         };
         let position = drag.base + (local_position(&draft.definition, ray)? - drag.initial);
         let mut corners = draft.definition.uv_points.map(|point| [point[0], point[1]]);
@@ -331,7 +312,9 @@ impl Session {
             return Err("Drag a corner handle or Cancel handles first".into());
         }
         self.overlay.draft.as_mut().unwrap().handles = None;
-        self.log(actor, "Finish overlay corner handles");
+        if actor != Actor::User {
+            self.log(actor, "Finish overlay corner handles");
+        }
         Ok(self.advance_overlay_corner_handles())
     }
 
@@ -354,7 +337,9 @@ impl Session {
             .take()
             .ok_or("Viewport corner handles are not active")?;
         draft.definition = handles.original;
-        self.log(actor, "Cancel overlay corner handles");
+        if actor != Actor::User {
+            self.log(actor, "Cancel overlay corner handles");
+        }
         Ok(self.advance_overlay_corner_handles())
     }
 

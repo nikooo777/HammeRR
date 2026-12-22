@@ -337,6 +337,10 @@ impl Session {
         Ok(changes)
     }
 
+    pub fn entities_take_particle(&self, entities: &[u32]) -> bool {
+        self.particle_choice_targets(entities).is_ok()
+    }
+
     pub fn begin_particle_choices(
         &mut self,
         entities: &[u32],

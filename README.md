@@ -64,10 +64,10 @@ Tools open in the side panel, so the map stays visible while you work. Previews 
 | ![A brush paints a dirt path from the lanterns to the graves](docs/images/tool-terrain.png) | ![Gravestones spread over a hill beside the chapel](docs/images/tool-scatter.png) |
 | Sculpt and paint by dragging on the ground. | Spread copies over surfaces, or repeat them in rows and rings. |
 
-| [Material browser](docs/textures.md) | [Four views](docs/basics.md#coordinated-views) |
+| [Asset panel](docs/asset-panel.md) | [Four views](docs/basics.md#coordinated-views) |
 | --- | --- |
-| ![Stone, crate, door and grass materials in the material browser](docs/images/material-browser.png) | ![The chapel in a lit 3D view beside top, front and side wireframes](docs/images/coordinated-views.png) |
-| Browse every mounted material by kind, folder or name. | Edit in 3D and in flat views at the same time. |
+| ![Tombstone models under the view, one of them placed beside the chapel](docs/images/asset-panel.png) | ![The chapel in a lit 3D view beside top, front and side wireframes](docs/images/coordinated-views.png) |
+| Drag materials, models, sounds and prefabs straight into the map. | Edit in 3D and in flat views at the same time. |
 
 | [Command search](docs/basics.md#search-commands) | [Entity graph](docs/entities.md#inspect-connected-logic) |
 | --- | --- |

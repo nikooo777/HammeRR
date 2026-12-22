@@ -29,6 +29,8 @@ pub fn adopt_layout(app: &AppWindow, layout: Layout) {
     app.set_workspace_agent_visible(layout.agent_visible);
     app.set_workspace_agent_height(i32::from(layout.agent_height));
     app.set_workspace_tool_rail_visible(layout.tool_rail_visible);
+    app.set_workspace_assets_visible(layout.assets_visible);
+    app.set_workspace_assets_height(i32::from(layout.assets_height));
 }
 
 fn display_value(value: &Value) -> slint::SharedString {
@@ -75,6 +77,12 @@ fn refresh(
         window
             .global::<WorkspacePrefs>()
             .set_tool_rail_visible(layout.tool_rail_visible);
+        window
+            .global::<WorkspacePrefs>()
+            .set_assets_visible(layout.assets_visible);
+        window
+            .global::<WorkspacePrefs>()
+            .set_assets_height(i32::from(layout.assets_height));
         let mut state = state.borrow_mut();
         state.loaded = Some(layout);
         state.layout_snapshot = layout_snapshot.clone();
@@ -89,6 +97,8 @@ fn refresh(
         ("dock_width", "Preferred dock width"),
         ("agent_visible", "Agent feed"),
         ("agent_height", "Preferred Agent height"),
+        ("assets_visible", "Asset panel"),
+        ("assets_height", "Preferred asset height"),
         ("tool_rail_visible", "Tool rail"),
     ]
     .into_iter()
@@ -151,6 +161,9 @@ fn layout(window: &PreferencesWindow) -> Result<Layout, String> {
         agent_height: u16::try_from(window.global::<WorkspacePrefs>().get_agent_height())
             .map_err(|_| "Preferred Agent height must be between 96 and 480 logical pixels")?,
         tool_rail_visible: window.global::<WorkspacePrefs>().get_tool_rail_visible(),
+        assets_visible: window.global::<WorkspacePrefs>().get_assets_visible(),
+        assets_height: u16::try_from(window.global::<WorkspacePrefs>().get_assets_height())
+            .map_err(|_| "Preferred asset height must be between 160 and 560 logical pixels")?,
     })
 }
 

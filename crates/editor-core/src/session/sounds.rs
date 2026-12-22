@@ -251,7 +251,7 @@ impl Session {
         catalog::verify_sources(sources, &self.game)?;
         let cue = entry.cue.as_ref();
         let origin = crate::materials::provenance(data.origin().clone());
-        let report = json!({"value":entry.value,"kind":entry.kind(),"source":entry.source,"wave":wave,"path":path,"variant":variant,"waves":cue.map_or_else(||vec![entry.value.clone()],|cue|cue.waves.clone()),"codec":info.codec,"channels":info.channels,"sample_rate":info.sample_rate,"duration":info.duration,"encoded_bytes":data.bytes().len(),"channel":cue.and_then(|cue|cue.channel.as_deref()),"volume":cue.and_then(|cue|cue.volume.as_deref()),"pitch":cue.and_then(|cue|cue.pitch.as_deref()),"sound_level":cue.and_then(|cue|cue.sound_level.as_deref()),"audio_source_id":origin.source_id,"audio_source":origin.source,"source_checks":"Selected wave bytes and origin are captured and checked at Choose and Apply. Script choices also check the original manifest/script catalog. Inspection of an active choice uses its captured report."});
+        let report = json!({"value":entry.value,"kind":entry.kind(),"source":entry.source,"wave":wave,"path":path,"variant":variant,"waves":cue.map_or_else(||vec![entry.value.clone()],|cue|cue.waves.clone()),"codec":info.codec,"channels":info.channels,"sample_rate":info.sample_rate,"duration":info.duration,"loops":info.loops,"encoded_bytes":data.bytes().len(),"channel":cue.and_then(|cue|cue.channel.as_deref()),"volume":cue.and_then(|cue|cue.volume.as_deref()),"pitch":cue.and_then(|cue|cue.pitch.as_deref()),"sound_level":cue.and_then(|cue|cue.sound_level.as_deref()),"audio_source_id":origin.source_id,"audio_source":origin.source,"source_checks":"Selected wave bytes and origin are captured and checked at Choose and Apply. Script choices also check the original manifest/script catalog. Inspection of an active choice uses its captured report."});
         Ok((report, data))
     }
 
@@ -320,6 +320,11 @@ impl Session {
             return Err("The selected entities have no sound setting to change. Select an ambient_generic or another entity with a sound".into());
         }
         Ok(fields.into_values().collect())
+    }
+
+    pub fn entities_take_sound(&self, entities: &[u32]) -> bool {
+        self.sound_choice_fields(entities)
+            .is_ok_and(|fields| !fields.is_empty())
     }
 
     pub fn begin_sound_choice(

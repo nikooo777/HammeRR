@@ -18,7 +18,7 @@ Save and reuse brush/entity assemblies as VMF files.
 2. Type in **Search names, categories and tags** to narrow the list.
 3. Select a card to see a larger picture and its size.
 
-Use **Previous** and **Next** for other pages.
+Use **Previous** and **Next** for other pages. The [asset panel](asset-panel.md) shows the same prefabs under the view, ready to drag into the map.
 Choose **Textured** and click **Render pictures** to see materials.
 A material that cannot be shown gives an error instead of a picture.
 

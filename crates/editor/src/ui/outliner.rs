@@ -185,6 +185,7 @@ pub(super) fn bind(app: &AppWindow, access: &DocumentAccess) {
             if !id.is_empty() {
                 shown.invoke_outliner_pick(id);
             }
+            shown.set_overlay_at_pointer(0);
             super::input::after_selection(&shown, move |app| app.invoke_show_menu_at(x, y));
         }
     });

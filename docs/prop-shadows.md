@@ -24,7 +24,7 @@ these shadows. If a source or its lookup changes, the old build cannot replace
 the BSP or start through **Play built map**. This check also applies when vertex
 lighting and asset packing are off. It covers the sources used by the build.
 
-For finite-area material emission, enable [**Exact emission visibility**](material-emission.md#exact-brush-shadows)
+For finite-area material emission, enable [**Exact emission visibility**](material-emission.md#exact-brush-terrain-and-prop-shadows)
 to resolve supported cutout, scalar and RGB fractional coverage on the actual
 two-sided mesh triangles. Each independent primitive crossing adds coverage with
 saturation per channel. The original model texture-shadow request remains required.
@@ -35,7 +35,7 @@ The original emitting triangle plane automatically selects native analytic
 integration for axial planes or bounded rational-domain edge integrals for
 oblique planes. Source geometry and shadow points stay unchanged; no extra
 control is required. **Build results…** shows the native conversion bound, per-channel
-rational numerical bounds, cells and raw work. See the [integration limits](material-emission.md#exact-brush-shadows).
+rational numerical bounds, cells and raw work. See the [integration limits](material-emission.md#exact-brush-terrain-and-prop-shadows).
 
 ## Limits
 

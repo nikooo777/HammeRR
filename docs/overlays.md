@@ -7,7 +7,7 @@ Put a sign, poster, stain or road marking on a wall, floor or terrain. Use a [de
 ## Place an overlay
 
 1. Click **Place overlay** in the tool rail, or open **Brush → Place overlay…**.
-2. Click **Browse materials…** and choose a material. The browser opens at the **Decals** kind.
+2. Click **Browse materials…** and choose a material. The browser opens at the **Decals** kind. A click in the [asset panel](asset-panel.md) works too.
 3. Click a wall, a floor or terrain. The overlay appears upright at its texture size.
 4. Click again to move it. Set **Width**, **Height** and **Rotation** to change it. **Keep proportions** matches the height to the width.
 5. Press **Enter** or click **Add overlay**. Click another surface to place the next one.
@@ -19,11 +19,11 @@ An overlay that reaches past the edge continues on connected faces in the same p
 
 ## Cover whole faces
 
-1. In face mode, select up to 64 world or `func_detail` faces. Include a quad to set the projection axes.
-2. Open **Fit overlays to faces…**, then choose **Material** and an optional **Name**.
-3. Set **Render order**, texture ranges and fade distances.
-4. Click **Fit to faces**. Check the projection and face count.
-5. Click **Apply overlay**. Use **Cancel** to discard the draft.
+1. Open **Brush → Materials → Fit overlays to faces…**, or choose **Fit to faces** in the **Overlays** panel.
+2. Choose a material.
+3. Click a face. Hold **Ctrl** and click to add up to 64 world or `func_detail` faces. Include a quad to set the projection axes.
+4. The overlay appears at once. Set a **Name**, or open **Texture and fading** for the texture range, the order and the fade distances.
+5. Press **Enter** or click **Apply**. Press **Esc** to discard it and close the tool.
 
 Select coplanar faces that face the same direction. Joined or sculpted terrain can share an overlay when the base quads have a common plane. On sculpted terrain, the fit uses the base plane and the projection follows the displaced surface.
 
@@ -35,46 +35,38 @@ Open the child to edit it. Parent and child projections share the preview limits
 
 ![One native overlay spans two panels and leaves the unbound gap clear](images/overlay-native.png)
 
-## Refit or rebind
+## Change an overlay
 
-To fit the same faces again:
+1. Open **Brush → Materials → Edit overlays…**, or right-click an overlay and choose **Edit overlay…**.
+2. Click an overlay in the view or in the list. Search the list by name or material.
+3. Drag a cyan corner in the view, or open **Exact corners** and type the positions.
+4. Press **Enter** or click **Apply**. Press **Esc** during a drag to put the corner back.
 
-1. Select one overlay and open **Fit overlays to faces…**.
-2. For multiple bound faces, choose a quad under **Reference face**.
-3. Click **Refit to its faces**, then **Apply refit**.
+![Cyan corners on an overlay and the list of overlays beside the view](images/tool-overlay-edit.png)
 
-To use different faces:
+Crossed or collapsed corners are refused.
 
-1. Select the destination faces and open **Fit overlays to faces…**.
-2. Expand **Move an existing overlay here** and choose the overlay.
-3. Click **Preview move**. Check the old and new face counts.
-4. Click **Move overlay**.
+| Button | Result |
+| --- | --- |
+| **Refit to its faces** | Stretches the overlay over its faces again. With several faces, choose the one that sets the direction under **Refit to**. |
+| **Move to other faces…** | Click the new faces, then apply. |
 
-Both operations keep the overlay identity, settings and connections. Use **Undo** to restore the prior fit.
+Both keep the name, settings and connections of the overlay. Use **Undo** to go back.
 
-**Clip**, **Carve** and terrain triangle removal carry the bindings to surviving source fragments within the projection. New cut faces do not inherit the overlay. An edit that removes all projected coverage fails. Refit after moving the bound faces.
-
-## Edit corners
-
-1. Select one overlay and open **Fit overlays to faces… → Edit corners**.
-2. Edit **Corner 0** through **Corner 3** in local U/V coordinates.
-3. Click **Preview corners**. To drag a cyan corner, click **Drag in the viewport**.
-4. Click **Apply corners**. **Cancel** restores the draft from before the drag.
-
-Corner edits keep the bindings and projection axes. Crossed or collapsed corners fail.
+**Clip**, **Carve** and removing terrain triangles keep the overlay on what remains of its faces. New cut faces do not get the overlay. An edit that removes all of its area fails. Refit the overlay after moving its faces.
 
 ## Place a water transition
 
-1. Select the receiver faces, such as a bank beside a pool.
-2. Open **Fit overlays to faces…** and set **Type** to **Water transition**.
-3. Choose **Material** and set the **Texture** U and V ranges.
-4. Click **Fit to faces**, then **Apply water transition**.
+1. Open **Fit overlays to faces…** and set **Type** to **Water transition**.
+2. Choose a material.
+3. Click the receiving faces, such as a bank beside a pool.
+4. Open **Texture and fading** to set the texture range, then click **Apply**.
 5. Compile and play to check the transition.
 
-Each new helper stores one projection. Use the same refit, rebind and corner
-controls as for a regular overlay. Clip, carve and terrain triangle removal
-retain the projected bindings. Imported helpers with several projections
-compile with all their records and need a separate tool to edit their layout.
+Each new helper stores one projection. Change it with **Edit overlays…** like any
+other overlay. Clip, carve and removing terrain triangles keep its faces. Imported
+helpers with several projections compile with all their records and need a separate
+tool to edit their layout.
 
 ## Place a decal
 

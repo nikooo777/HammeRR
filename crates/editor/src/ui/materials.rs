@@ -9,13 +9,14 @@ pub(crate) fn preview_image(preview: &session::MaterialPreview) -> slint::Image 
         .image
         .as_ref()
         .map_or_else(slint::Image::default, |image| {
-            let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-                &image.pixels,
-                image.width,
-                image.height,
-            );
-            slint::Image::from_rgba8(buffer)
+            pixels_image(&image.pixels, image.width, image.height)
         })
+}
+
+pub(crate) fn pixels_image(pixels: &[u8], width: u32, height: u32) -> slint::Image {
+    slint::Image::from_rgba8(
+        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(pixels, width, height),
+    )
 }
 
 pub(super) fn refresh_material_preview(app: &AppWindow, session: &mut Session) {
@@ -252,237 +253,6 @@ fn bind_material_search_with_access(
     });
 }
 
-pub(super) fn optional_number(value: SharedString) -> Result<Option<f64>, String> {
-    if value.trim().is_empty() {
-        return Ok(None);
-    }
-    let number = value
-        .trim()
-        .parse::<f64>()
-        .map_err(|_| format!("Enter a number: {value}"))?;
-    if !number.is_finite() {
-        return Err("Texture values must be finite".into());
-    }
-    Ok(Some(number))
-}
-
-pub(super) fn surface_patch(
-    window: &SurfaceWindow,
-) -> Result<map_core::surface::SurfaceEdit, String> {
-    use map_core::surface::{Alignment, Justify};
-    let justify = |index| match index {
-        1 => Some((Justify::Start, 0)),
-        2 => Some((Justify::Center, 0)),
-        3 => Some((Justify::End, 0)),
-        _ => None,
-    };
-    Ok(map_core::surface::SurfaceEdit {
-        material: (!window.get_material().trim().is_empty())
-            .then(|| window.get_material().trim().to_owned()),
-        shift_u: optional_number(window.get_shift_u())?,
-        shift_v: optional_number(window.get_shift_v())?,
-        scale_u: optional_number(window.get_scale_u())?,
-        scale_v: optional_number(window.get_scale_v())?,
-        u_axis: window
-            .get_direct_vectors()
-            .then(|| -> Result<_, String> {
-                Ok([
-                    optional_number(window.get_u_x())?,
-                    optional_number(window.get_u_y())?,
-                    optional_number(window.get_u_z())?,
-                ])
-            })
-            .transpose()?,
-        v_axis: window
-            .get_direct_vectors()
-            .then(|| -> Result<_, String> {
-                Ok([
-                    optional_number(window.get_v_x())?,
-                    optional_number(window.get_v_y())?,
-                    optional_number(window.get_v_z())?,
-                ])
-            })
-            .transpose()?,
-        rotation: if window.get_direct_vectors() {
-            None
-        } else {
-            optional_number(window.get_rotation())?
-        },
-        alignment: match (window.get_direct_vectors(), window.get_alignment_index()) {
-            (false, 1) => Some(Alignment::World),
-            (false, 2) => Some(Alignment::Face),
-            _ => None,
-        },
-        justify_u: justify(window.get_justify_u_index()),
-        justify_v: justify(window.get_justify_v_index()),
-        ..Default::default()
-    })
-}
-
-pub(super) fn apply_surface_dialog(
-    window: &SurfaceWindow,
-    session: &mut Session,
-    target: &(Vec<map_core::surface::FaceId>, u64, u64),
-    preview: bool,
-) -> Result<usize, String> {
-    if session.document_generation() != target.1
-        || session.document().revision() != target.2
-        || session.selected_faces() != target.0
-    {
-        return Err("Map or face selection changed. Cancel and reopen texture editing.".into());
-    }
-    if window.get_operation_index() == 5 {
-        if !preview {
-            if window.get_reviewed_fields().as_str() != surface_fields(window)
-                || window.get_reviewed_token().is_empty()
-            {
-                window.set_ready(false);
-                return Err(
-                    "Variation fields changed. Preview variation again before applying.".into(),
-                );
-            }
-            let token = window
-                .get_reviewed_token()
-                .parse::<u64>()
-                .map_err(|_| "Preview variation again")?;
-            session.check_face_preview_token(Some(token))?;
-            return session.commit_face_preview(Actor::User);
-        }
-        let seed = window
-            .get_variation_seed()
-            .trim()
-            .parse::<u32>()
-            .map_err(|_| "Seed must be an integer from 0 to 4294967295")?;
-        let max_u = optional_number(window.get_variation_max_u())?
-            .ok_or("Enter a maximum U shift in texels")?;
-        let max_v = optional_number(window.get_variation_max_v())?
-            .ok_or("Enter a maximum V shift in texels")?;
-        let previous = session.face_preview_token();
-        let changed = session.vary_face_uv(Actor::User, &target.0, seed, max_u, max_v, true)?;
-        if session.face_preview_token() == previous {
-            window.set_ready(false);
-            window.set_reviewed_fields("".into());
-            window.set_reviewed_token("".into());
-        } else {
-            retain_surface_preview(window, session, true);
-            window.set_reviewed_fields(surface_fields(window).into());
-            window.set_reviewed_token(window.get_owned_token());
-            window.set_ready(true);
-        }
-        return Ok(changed);
-    }
-    if window.get_operation_index() == 4 {
-        let changed = session
-            .propagate_face_texture(Actor::User, &target.0, preview)?
-            .changed;
-        retain_surface_preview(window, session, preview);
-        return Ok(changed);
-    }
-    if window.get_operation_index() != 0 {
-        use map_core::surface::PaintMode;
-        let changed = session.paint_face_texture(
-            Actor::User,
-            &target.0,
-            match window.get_operation_index() {
-                1 => PaintMode::Material,
-                2 => PaintMode::Projection,
-                _ => PaintMode::Wrap,
-            },
-            preview,
-        )?;
-        retain_surface_preview(window, session, preview);
-        return Ok(changed);
-    }
-    let patch = surface_patch(window)?;
-    if window.get_direct_vectors() && !preview {
-        if window.get_reviewed_fields().as_str() != surface_fields(window)
-            || window.get_reviewed_token().is_empty()
-        {
-            window.set_ready(false);
-            return Err("Vector fields changed. Preview textures again before applying.".into());
-        }
-        let token = window
-            .get_reviewed_token()
-            .parse::<u64>()
-            .map_err(|_| "Preview textures again")?;
-        session.check_face_preview_token(Some(token))?;
-        return session.commit_face_preview(Actor::User);
-    }
-    let changed = session.edit_faces(Actor::User, &target.0, patch, window.get_fit(), preview)?;
-    retain_surface_preview(window, session, preview);
-    if window.get_direct_vectors() && preview {
-        window.set_reviewed_fields(surface_fields(window).into());
-        window.set_reviewed_token(window.get_owned_token());
-        window.set_ready(true);
-    }
-    Ok(changed)
-}
-
-fn retain_surface_preview(window: &SurfaceWindow, session: &Session, preview: bool) {
-    if preview {
-        window.set_owned_token(session.face_preview_token().unwrap().to_string().into());
-    }
-}
-
-fn cancel_surface_dialog(window: &SurfaceWindow, session: &mut Session) {
-    let owned = window.get_owned_token().parse::<u64>().ok();
-    if owned.is_some() && owned == session.face_preview_token() {
-        session.cancel_face_preview();
-    }
-}
-
-fn surface_fields(window: &SurfaceWindow) -> String {
-    serde_json::json!([
-        window.get_material().as_str(),
-        window.get_shift_u().as_str(),
-        window.get_shift_v().as_str(),
-        window.get_scale_u().as_str(),
-        window.get_scale_v().as_str(),
-        window.get_rotation().as_str(),
-        window.get_u_x().as_str(),
-        window.get_u_y().as_str(),
-        window.get_u_z().as_str(),
-        window.get_v_x().as_str(),
-        window.get_v_y().as_str(),
-        window.get_v_z().as_str(),
-        window.get_fit(),
-        window.get_alignment_index(),
-        window.get_justify_u_index(),
-        window.get_justify_v_index(),
-        window.get_direct_vectors(),
-        window.get_operation_index(),
-        window.get_variation_seed().as_str(),
-        window.get_variation_max_u().as_str(),
-        window.get_variation_max_v().as_str(),
-    ])
-    .to_string()
-}
-
-fn load_surface_vectors(
-    window: &SurfaceWindow,
-    document: &map_core::Document,
-    faces: &[map_core::surface::FaceId],
-) {
-    window.set_u_x(common_face_number(document, faces, |side| {
-        side.u_axis.axis.x
-    }));
-    window.set_u_y(common_face_number(document, faces, |side| {
-        side.u_axis.axis.y
-    }));
-    window.set_u_z(common_face_number(document, faces, |side| {
-        side.u_axis.axis.z
-    }));
-    window.set_v_x(common_face_number(document, faces, |side| {
-        side.v_axis.axis.x
-    }));
-    window.set_v_y(common_face_number(document, faces, |side| {
-        side.v_axis.axis.y
-    }));
-    window.set_v_z(common_face_number(document, faces, |side| {
-        side.v_axis.axis.z
-    }));
-}
-
 pub(crate) fn common_face_number(
     document: &map_core::Document,
     faces: &[map_core::surface::FaceId],
@@ -499,119 +269,6 @@ pub(crate) fn common_face_number(
         .map(|value| ((value * 1e4).round() / 1e4).to_string())
         .unwrap_or_default()
         .into()
-}
-
-pub(super) fn refresh_surface_dialog(
-    window: &SurfaceWindow,
-    session: &mut Session,
-    target: &(Vec<map_core::surface::FaceId>, u64, u64),
-) {
-    refresh_surface_sample(window, session);
-    let stale = session.document_generation() != target.1
-        || session.document().revision() != target.2
-        || session.selected_faces() != target.0;
-    window.set_stale(stale);
-    if stale {
-        window.set_ready(false);
-        window.set_message(
-            "Map or face selection changed. Cancel and reopen texture editing.".into(),
-        );
-        return;
-    }
-    if window.get_operation_index() == 5
-        || (window.get_direct_vectors() && window.get_operation_index() == 0)
-    {
-        let reviewed = session.face_preview_token().map(|token| token.to_string());
-        let ready = reviewed.as_deref() == Some(window.get_reviewed_token().as_str())
-            && window.get_reviewed_fields().as_str() == surface_fields(window);
-        window.set_ready(ready);
-        window.set_message(if window.get_operation_index() == 5 {
-            if ready {
-                "Shared variation preview shown in the viewport. Apply textures keeps one Undo step.".into()
-            } else {
-                "Preview variation to review the current seed and shifts before applying.".into()
-            }
-        } else if ready {
-            "Shared vector preview shown in the viewport. Apply textures keeps one Undo step."
-                .into()
-        } else {
-            "Preview textures to review the current vector fields before applying.".into()
-        });
-        return;
-    }
-    let Some(document) = session.face_preview_document() else {
-        window.set_message("No active preview. Preview or apply the current fields.".into());
-        return;
-    };
-    if session.preview_faces() != target.0 {
-        window.set_message(
-            "A preview targets other faces. Preview these fields to replace it.".into(),
-        );
-        return;
-    }
-    let names: Vec<_> = target
-        .0
-        .iter()
-        .filter_map(|face| map_core::surface::side(document, *face))
-        .map(|side| side.material.to_ascii_lowercase())
-        .collect();
-    let material = names
-        .first()
-        .filter(|first| names.iter().all(|name| name == *first))
-        .cloned()
-        .unwrap_or_default();
-    window.set_material(material.clone().into());
-    window.set_shift_u(common_face_number(document, &target.0, |side| {
-        side.u_axis.offset
-    }));
-    window.set_shift_v(common_face_number(document, &target.0, |side| {
-        side.v_axis.offset
-    }));
-    window.set_scale_u(common_face_number(document, &target.0, |side| {
-        side.u_axis.scale
-    }));
-    window.set_scale_v(common_face_number(document, &target.0, |side| {
-        side.v_axis.scale
-    }));
-    window.set_rotation(common_face_number(document, &target.0, |side| {
-        side.rotation
-    }));
-    load_surface_vectors(window, document, &target.0);
-    window.set_preview(
-        session
-            .material_preview(&material)
-            .ok()
-            .map(|preview| preview_image(&preview))
-            .unwrap_or_default(),
-    );
-    window.set_message("Shared preview shown in the viewport. Apply to keep it.".into());
-}
-
-pub(super) fn refresh_surface_sample(window: &SurfaceWindow, session: &mut Session) {
-    let sample = session.surface_sample().cloned();
-    window.set_sample_present(sample.is_some());
-    window.set_sample_label(
-        sample
-            .as_ref()
-            .map(|sample| {
-                format!(
-                    "{} · brush {}, face {}",
-                    sample.material.to_ascii_lowercase(),
-                    sample.face.solid,
-                    sample.face.side
-                )
-            })
-            .unwrap_or_else(|| {
-                "Select one source face and choose Sample face texture first.".into()
-            })
-            .into(),
-    );
-    window.set_sample_preview(
-        sample
-            .and_then(|sample| session.material_preview(&sample.material).ok())
-            .map(|preview| preview_image(&preview))
-            .unwrap_or_default(),
-    );
 }
 
 pub(super) fn material_browser(app: slint::Weak<AppWindow>, ui: WeakUi) -> impl Fn(&str) {
@@ -633,112 +290,7 @@ pub(super) fn material_browser(app: slint::Weak<AppWindow>, ui: WeakUi) -> impl 
     }
 }
 
-type SurfaceTarget = (Vec<map_core::surface::FaceId>, u64, u64);
-
-fn with_surface_window<R>(
-    window: &slint::Weak<SurfaceWindow>,
-    access: &DocumentContinuation,
-    body: impl FnOnce(&SurfaceWindow, &SharedSession) -> R,
-) -> Option<R> {
-    let window = window.upgrade()?;
-    let result = access
-        .upgrade()
-        .and_then(|access| access.with_shared(|shared| Ok(body(&window, shared))));
-    match result {
-        Ok(result) => Some(result),
-        Err(error) => {
-            window.set_message(error.into());
-            None
-        }
-    }
-}
-
-fn bind_surface_edits_with_access(
-    window: &SurfaceWindow,
-    access: &DocumentAccess,
-    alive: impl Fn() -> bool + 'static,
-    target: impl Fn() -> Option<SurfaceTarget> + 'static,
-) {
-    let alive: Rc<dyn Fn() -> bool> = Rc::new(alive);
-    let target: Rc<dyn Fn() -> Option<SurfaceTarget>> = Rc::new(target);
-    window.on_preview_edit({
-        let (window, access, alive, target) = (
-            window.as_weak(),
-            access.downgrade(),
-            alive.clone(),
-            target.clone(),
-        );
-        move || {
-            let Some(window) = window.upgrade() else {
-                return;
-            };
-            if !alive() {
-                return;
-            }
-            with_surface_window(&window.as_weak(), &access, |window, shared| {
-                if let Some(target) = target() {
-                    let result = apply_surface_dialog(window, &mut lock(shared), &target, true);
-                    window.set_message(match result {
-                        Ok(_) if window.get_operation_index() == 5 && !window.get_ready() => {
-                            "No variation: both maximum shifts are zero. Existing preview kept."
-                                .into()
-                        }
-                        Ok(_) => "Preview shown in the viewport. Apply to keep it.".into(),
-                        Err(error) => error.into(),
-                    });
-                }
-            });
-        }
-    });
-    window.on_apply({
-        let (window, access, alive, target) =
-            (window.as_weak(), access.downgrade(), alive.clone(), target);
-        move || {
-            let Some(window) = window.upgrade() else {
-                return;
-            };
-            if !alive() {
-                return;
-            }
-            with_surface_window(&window.as_weak(), &access, |window, shared| {
-                if let Some(target) = target() {
-                    let result = apply_surface_dialog(window, &mut lock(shared), &target, false);
-                    match result {
-                        Ok(_) => {
-                            let _ = window.hide();
-                        }
-                        Err(error) => window.set_message(error.into()),
-                    }
-                }
-            });
-        }
-    });
-    window.on_cancel({
-        let (window, access) = (window.as_weak(), access.downgrade());
-        move || {
-            let Some(window) = window.upgrade() else {
-                return;
-            };
-            if alive() {
-                with_surface_window(&window.as_weak(), &access, |window, shared| {
-                    cancel_surface_dialog(window, &mut lock(shared));
-                });
-            }
-            let _ = window.hide();
-        }
-    });
-    window.window().on_close_requested({
-        let window = window.as_weak();
-        move || {
-            if let Some(window) = window.upgrade() {
-                window.invoke_cancel();
-            }
-            slint::CloseRequestResponse::HideWindow
-        }
-    });
-}
-
-fn show_atlas_window(app: &AppWindow, ui: &SharedUi, material: &str) {
+pub(super) fn show_atlas_window(app: &AppWindow, ui: &SharedUi, material: &str) {
     if ui.borrow().atlas.is_none() {
         let controller = match atlas_ui::Controller::new_with_access(&file_access(ui)) {
             Ok(controller) => controller,
@@ -785,144 +337,6 @@ fn show_atlas_window(app: &AppWindow, ui: &SharedUi, material: &str) {
         if let Err(error) = result {
             app.set_message(error.into());
         }
-    }
-}
-
-pub(super) fn show_surface_window(app: &AppWindow, ui: &SharedUi) {
-    if ui.borrow().surface_window.is_none() {
-        let window = match SurfaceWindow::new() {
-            Ok(window) => window,
-            Err(error) => {
-                app.set_message(error.to_string().into());
-                return;
-            }
-        };
-        let access = file_access(ui);
-        let owner = Rc::downgrade(ui);
-        bind_surface_edits_with_access(
-            &window,
-            &access,
-            {
-                let owner = owner.clone();
-                move || owner.upgrade().is_some()
-            },
-            move || owner.upgrade()?.borrow().surface_target.clone(),
-        );
-        window.on_browse({
-            let (window, app, owner, access) = (
-                window.as_weak(),
-                app.as_weak(),
-                Rc::downgrade(ui),
-                access.downgrade(),
-            );
-            move || {
-                let (Some(window), Some(app), Some(ui)) =
-                    (window.upgrade(), app.upgrade(), owner.upgrade())
-                else {
-                    return;
-                };
-                with_surface_window(&window.as_weak(), &access, |_, _| {
-                    show_material_window(&app, &ui, "@faces")
-                });
-            }
-        });
-        window.on_fit_atlas({
-            let (window, app, owner, access) = (
-                window.as_weak(),
-                app.as_weak(),
-                Rc::downgrade(ui),
-                access.downgrade(),
-            );
-            move || {
-                let (Some(window), Some(app), Some(ui)) =
-                    (window.upgrade(), app.upgrade(), owner.upgrade())
-                else {
-                    return;
-                };
-                with_surface_window(&window.as_weak(), &access, |window, _| {
-                    show_atlas_window(&app, &ui, &window.get_material())
-                });
-            }
-        });
-        ui.borrow_mut().surface_window = Some(window);
-    }
-    let shared = session_of(ui);
-    let Some(mut session) = inspector_session(app, &shared) else {
-        return;
-    };
-    let faces = session.selected_faces();
-    if faces.is_empty() {
-        app.set_message("Select faces in the viewport first.".into());
-        return;
-    }
-    session.cancel_face_preview();
-    let window = ui.borrow().surface_window.as_ref().unwrap().clone_strong();
-    window.set_selection_label(
-        format!(
-            "Textures on {} selected face{}",
-            faces.len(),
-            if faces.len() == 1 { "" } else { "s" }
-        )
-        .into(),
-    );
-    let names: Vec<_> = faces
-        .iter()
-        .filter_map(|face| map_core::surface::side(session.document(), *face))
-        .map(|side| side.material.to_ascii_lowercase())
-        .collect();
-    let material = names
-        .first()
-        .filter(|first| names.iter().all(|name| name == *first))
-        .cloned()
-        .unwrap_or_default();
-    window.set_material(material.clone().into());
-    window.set_preview(
-        session
-            .material_preview(&material)
-            .ok()
-            .map(|preview| preview_image(&preview))
-            .unwrap_or_default(),
-    );
-    window.set_shift_u(common_face_number(session.document(), &faces, |side| {
-        side.u_axis.offset
-    }));
-    window.set_shift_v(common_face_number(session.document(), &faces, |side| {
-        side.v_axis.offset
-    }));
-    window.set_scale_u(common_face_number(session.document(), &faces, |side| {
-        side.u_axis.scale
-    }));
-    window.set_scale_v(common_face_number(session.document(), &faces, |side| {
-        side.v_axis.scale
-    }));
-    window.set_rotation(common_face_number(session.document(), &faces, |side| {
-        side.rotation
-    }));
-    load_surface_vectors(&window, session.document(), &faces);
-    window.set_direct_vectors(false);
-    window.set_ready(false);
-    window.set_reviewed_fields("".into());
-    window.set_reviewed_token("".into());
-    window.set_owned_token("".into());
-    window.set_variation_seed("0".into());
-    window.set_variation_max_u("16".into());
-    window.set_variation_max_v("16".into());
-    window.set_fit(false);
-    window.set_operation_index(0);
-    window.set_alignment_index(0);
-    window.set_justify_u_index(0);
-    window.set_justify_v_index(0);
-    refresh_surface_sample(&window, &mut session);
-    window.set_stale(false);
-    window.set_message("Preview changes before applying, or Cancel to discard.".into());
-    ui.borrow_mut().surface_target = Some((
-        faces,
-        session.document_generation(),
-        session.document().revision(),
-    ));
-    drop(session);
-    if let Err(error) = window.show() {
-        app.set_message(error.to_string().into());
     }
 }
 
@@ -1284,14 +698,6 @@ fn bind_material_choice(window: &MaterialWindow, app: &AppWindow, ui: &SharedUi)
                         &session,
                         &material,
                     );
-                } else if let Some(target) = ui.borrow().overlay_material_target.clone() {
-                    if let Some(controller) = &ui.borrow().overlay
-                        && let Err(error) =
-                            controller.choose_material(&mut session, &target, &material)
-                    {
-                        window.set_detail(error.into());
-                        return;
-                    }
                 } else if let Some(replacement) = ui.borrow().material_for_replace {
                     if let Some(controller) = &ui.borrow().material_replace {
                         controller.choose_material(&mut session, replacement, &material);
@@ -1365,17 +771,6 @@ fn bind_material_choice(window: &MaterialWindow, app: &AppWindow, ui: &SharedUi)
                     if let Some(controller) = &ui.borrow().surface_group {
                         controller.choose_material(&session, &material);
                     }
-                } else if ui.borrow().material_for_faces {
-                    if let Some(surface) = &ui.borrow().surface_window {
-                        surface.set_material(material.clone());
-                        surface.set_preview(
-                            session
-                                .material_preview(&material)
-                                .ok()
-                                .map(|preview| preview_image(&preview))
-                                .unwrap_or_default(),
-                        );
-                    }
                 } else {
                     app.set_material(material);
                     refresh_material_preview(&app, &mut session);
@@ -1415,8 +810,6 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
     let shared = session_of(ui);
     let mut session = lock(&shared);
     let target = if key.is_empty()
-        || key == "@faces"
-        || key == "@overlay"
         || key == "@carve"
         || key == "@rope"
         || key == "@place-overlay"
@@ -1438,15 +831,6 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
         };
         Some((id, key.to_owned(), session.document_generation()))
     };
-    let overlay_target = if key == "@overlay" {
-        ui.borrow()
-            .overlay
-            .as_ref()
-            .map(|controller| controller.material_target(&session))
-    } else {
-        None
-    };
-    ui.borrow_mut().overlay_material_target = overlay_target;
     let carve_target = if key == "@carve" {
         Some(crate::carve_ui::material_target(
             &app.global::<crate::CarveTool>(),
@@ -1467,7 +851,6 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
     ui.borrow_mut().material_for_group = key == "@group";
     ui.borrow_mut().material_for_atlas = key == "@atlas";
     ui.borrow_mut().material_for_decal = key == "@decal";
-    ui.borrow_mut().material_for_faces = key == "@faces";
     ui.borrow_mut().material_for_clip = key == "@clip";
     ui.borrow_mut().material_for_primitive = key == "@primitive";
     ui.borrow_mut().material_for_polygon = key == "@polygon";
@@ -1515,12 +898,6 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
             .as_ref()
             .map(|controller| controller.window.get_material().to_string())
             .unwrap_or_default()
-    } else if key == "@overlay" {
-        ui.borrow()
-            .overlay
-            .as_ref()
-            .map(|controller| controller.window.get_material().to_string())
-            .unwrap_or_default()
     } else if key == "@partition" {
         app.global::<crate::ReshapeTool>()
             .get_top_material()
@@ -1541,12 +918,6 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
             .to_string()
     } else if key == "@clip" {
         app.get_clip_material().to_string()
-    } else if key == "@faces" {
-        ui.borrow()
-            .surface_window
-            .as_ref()
-            .map(|window| window.get_material().to_string())
-            .unwrap_or_default()
     } else {
         target
             .as_ref()
@@ -1690,16 +1061,6 @@ pub(crate) fn bind_material_reload_with_access(window: &MaterialWindow, access: 
             });
         }
     });
-}
-
-pub(super) fn refresh_surface_material(window: &SurfaceWindow, session: &Session) {
-    window.set_preview(
-        session
-            .material_preview(&window.get_material())
-            .ok()
-            .map(|preview| preview_image(&preview))
-            .unwrap_or_default(),
-    );
 }
 
 pub(crate) fn review_material_choice(window: &MaterialWindow, session: &mut Session) -> bool {

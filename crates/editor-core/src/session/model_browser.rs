@@ -255,6 +255,15 @@ impl Session {
         Ok(entities)
     }
 
+    pub fn entities_take_model(&self, entities: &[u32]) -> bool {
+        self.model_choice_targets(entities).is_ok()
+    }
+
+    pub fn model_is_static(&self, path: &str) -> Result<bool, String> {
+        let asset = self.models.borrow_mut().get(&self.game, path)?;
+        Ok(asset.model.header.is_static_prop())
+    }
+
     pub fn begin_model_choice(&mut self, entity: u32) -> Result<Value, String> {
         self.begin_model_choices(&[entity])
     }
@@ -608,7 +617,7 @@ impl Session {
             ((low + high) * 0.5 + DVec3::new(-1.0, -1.0, 0.65)).as_vec3(),
             ((low + high) * 0.5).as_vec3(),
         )
-        .frame_bounds(low.as_vec3(), high.as_vec3(), aspect);
+        .close_up(low.as_vec3(), high.as_vec3(), aspect);
         let mut vmf = map_core::Document::empty().vmf().clone();
         vmf.entities.push(entity);
         let mut materials = MaterialLibrary::default();

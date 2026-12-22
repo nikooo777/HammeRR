@@ -117,10 +117,6 @@ pub(crate) fn lightmap_scale(value: &str) -> Result<Option<u32>, String> {
     }))
 }
 
-pub(crate) fn foreign_preview(session: &Session, token: Option<u64>) -> bool {
-    session.face_preview_token().is_some() && session.face_preview_token() != token
-}
-
 pub(crate) fn cancel_preview(session: &mut Session, token: &mut Option<u64>) {
     if token.is_some() && session.face_preview_token() == *token {
         session.cancel_face_preview();

@@ -104,6 +104,22 @@ impl Session {
         token
     }
 
+    pub fn highlighted_terrain_triangles(&self) -> Option<Vec<(FaceId, Vec<usize>)>> {
+        let highlight = self
+            .terrain_triangle_highlight
+            .as_ref()
+            .filter(|highlight| highlight.vertices.is_none())
+            .filter(|highlight| !self.terrain_highlight_stale(highlight))?;
+        let mut triangles = BTreeMap::<FaceId, Vec<usize>>::new();
+        for triangle in &highlight.selected {
+            triangles
+                .entry(triangle.face)
+                .or_default()
+                .push(triangle.triangle);
+        }
+        Some(triangles.into_iter().collect())
+    }
+
     pub fn terrain_highlight_token(&self) -> Option<u64> {
         self.terrain_triangle_highlight
             .as_ref()
@@ -311,14 +327,7 @@ impl Session {
         {
             return;
         }
-        if self
-            .terrain_triangle_highlight
-            .as_ref()
-            .is_some_and(|highlight| highlight.vertices.is_some())
-        {
-            self.append_terrain_vertex_guides(mesh);
-            return;
-        }
+        self.append_terrain_vertex_guides(mesh);
         let Some(highlight) = &self.terrain_triangle_highlight else {
             return;
         };

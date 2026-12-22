@@ -20,6 +20,9 @@ export global EntityTool {
     in-out property <bool> tilt;
     in property <string> summary;
     in property <string> message;
+    in property <string> asset-label;
+    in-out property <string> asset;
+    callback browse-asset();
     callback filter-changed();
     callback choose(string);
     callback material-changed();
@@ -88,6 +91,11 @@ export component EntityPanel inherits VerticalLayout {
                     label: "Model"; inset: false;
                     LineEdit { horizontal-stretch: 1; min-width: 60px; text <=> EntityTool.model; placeholder-text: "models/…"; accessible-label: "Model"; edited => { EntityTool.skin = 0; EntityTool.body = 0; } }
                     Button { text: "Browse…"; clicked => { EntityTool.browse-model(); } }
+                }
+                if EntityTool.asset-label != "": FieldRow {
+                    label: EntityTool.asset-label; inset: false;
+                    LineEdit { horizontal-stretch: 1; min-width: 60px; text <=> EntityTool.asset; accessible-label: EntityTool.asset-label; }
+                    Button { text: "Browse…"; clicked => { EntityTool.browse-asset(); } }
                 }
                 if EntityTool.decal: MaterialBlock { thumbnail: EntityTool.material-image; material <=> EntityTool.material; edited => { EntityTool.material-changed(); } browse => { EntityTool.browse-material(); } }
                 if !EntityTool.decal: FieldRow {

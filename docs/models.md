@@ -18,6 +18,8 @@ ragdoll or drop selected props onto support brushes.
 6. Choose **Skin** and the body parts, if the model has them.
 7. Click **Use model**, or double-click the model in the list.
 
+To place a model in one step, drag it into the view from the [asset panel](asset-panel.md).
+
 For several entities, use **Entity → Assets → Choose models…**. See
 [Bulk entity workflows](bulk-entities.md#choose-models-together).
 

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use glam::DVec3;
+use map_core::ObjectId;
 use map_core::overlay::{self, Definition, Options, Placement};
 use map_core::surface::FaceId;
 use serde_json::{Value, json};
@@ -335,6 +336,14 @@ impl Session {
             .is_some_and(overlay::water::is_transition)
     }
 
+    pub fn overlay_at(&self, hit: &map_core::query::Hit) -> Option<u32> {
+        let document = self.render_document();
+        let entities = document.vmf().entities.iter().filter(|entity| {
+            !entity.hidden && self.working_object_visible(document, ObjectId::Entity(entity.id))
+        });
+        overlay::topmost_at(entities, hit.side?, hit.point)
+    }
+
     pub fn get_overlay_state(&self) -> Value {
         let (selected_overlay, refit_error) = match self.selected_overlay_refit_report() {
             Ok(report) => (report, Value::Null),
@@ -488,6 +497,11 @@ impl Session {
         token
             .and_then(|token| self.checked_overlay(token).ok())
             .is_some_and(|draft| draft.owner == actor)
+    }
+
+    pub fn foreign_overlay(&self, actor: Actor) -> Option<u64> {
+        let draft = self.overlay.draft.as_ref()?;
+        (draft.owner != actor && self.checked_overlay(draft.token).is_ok()).then_some(draft.token)
     }
 
     pub fn preview_overlay_refit(
@@ -694,7 +708,7 @@ impl Session {
             handles: None,
         });
         self.view_serial += 1;
-        if actor == Actor::User && matches!(operation, Operation::Place) {
+        if actor == Actor::User {
             return self.get_overlay_state();
         }
         self.log(

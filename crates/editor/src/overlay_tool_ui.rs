@@ -3,23 +3,44 @@ use std::{
     rc::Rc,
 };
 
+use map_core::ObjectId;
 use map_core::overlay::{Options, Placement};
-use slint::ComponentHandle;
+use map_core::surface::FaceId;
+use serde_json::Value;
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use source_formats::vmf::format_number;
 
 use crate::count::count;
-use crate::docked_tool::Link;
+use crate::docked_tool::{HiddenTint, Link};
 use crate::runtime::DocumentAccess;
-use crate::session::{Actor, OverlaySpot, Pointer, Session, overlay::Request};
-use crate::{AppWindow, OverlayTool, ui::preview_image};
+use crate::session::{Actor, OverlaySpot, Pointer, SelectMode, Session, overlay::Request};
+use crate::{AppWindow, OverlayCorner, OverlayMode, OverlayRow, OverlayTool, ui::preview_image};
 
 const UNITS_PER_TEXEL: f64 = 0.25;
 const FALLBACK_SIZE: [f64; 2] = [64.0, 64.0];
+const LISTED_OVERLAYS: usize = 50;
+
+type Corners = [[f64; 2]; 4];
+
+#[derive(PartialEq)]
+struct ListKey {
+    generation: u64,
+    revision: u64,
+    search: String,
+}
 
 struct State {
     token: Cell<Option<u64>>,
     spot: RefCell<Option<OverlaySpot>>,
     texture: Cell<[f64; 2]>,
+    seen: RefCell<String>,
+    faces: RefCell<Vec<FaceId>>,
+    target: Cell<Option<u32>>,
+    original: Cell<Option<Corners>>,
+    list: RefCell<Option<(ListKey, Vec<Value>)>>,
+    dragging: Cell<bool>,
+    view: Cell<Option<(render::Camera, (u32, u32))>>,
+    tint: HiddenTint,
 }
 
 pub struct Controller {
@@ -66,7 +87,483 @@ fn drop_preview(tool: &OverlayTool, session: &mut Session, state: &State) {
     tool.set_ready(false);
 }
 
+fn face(value: &Value) -> Option<FaceId> {
+    Some(FaceId {
+        solid: value["solid"].as_u64()?.try_into().ok()?,
+        side: value["side"].as_u64()?.try_into().ok()?,
+    })
+}
+
+fn bound_faces(report: &Value) -> Vec<FaceId> {
+    match report["sources"].as_array() {
+        Some(faces) => faces.iter().filter_map(face).collect(),
+        None => face(report)
+            .or_else(|| face(&report["source"]))
+            .into_iter()
+            .collect(),
+    }
+}
+
+fn local_corners(report: &Value) -> Option<Corners> {
+    let mut corners = Corners::default();
+    for (corner, value) in corners.iter_mut().zip(report["local_corners"].as_array()?) {
+        *corner = [value[0].as_f64()?, value[1].as_f64()?];
+    }
+    Some(corners)
+}
+
+fn show_corners(tool: &OverlayTool, corners: Corners) {
+    tool.set_corners(ModelRc::new(VecModel::from(
+        corners
+            .map(|[u, v]| OverlayCorner {
+                u: format_number((u * 100.0).round() / 100.0).into(),
+                v: format_number((v * 100.0).round() / 100.0).into(),
+            })
+            .to_vec(),
+    )));
+}
+
+fn entered_corners(tool: &OverlayTool) -> Result<Corners, String> {
+    let mut corners = Corners::default();
+    for (corner, row) in corners.iter_mut().zip(tool.get_corners().iter()) {
+        *corner = [number(&row.u, "corner")?, number(&row.v, "corner")?];
+    }
+    Ok(corners)
+}
+
+fn fit_options(tool: &OverlayTool) -> Result<Options, String> {
+    let range = |from: &str, to: &str, name: &str| {
+        Ok::<_, String>([number(from, name)? as f32, number(to, name)? as f32])
+    };
+    let options = Options {
+        material: tool.get_material().trim().into(),
+        u: range(&tool.get_u_start(), &tool.get_u_end(), "texture range")?,
+        v: range(&tool.get_v_start(), &tool.get_v_end(), "texture range")?,
+        ..Options::default()
+    };
+    if tool.get_water() {
+        return Ok(options);
+    }
+    let [fade_min, fade_max] = range(&tool.get_fade_from(), &tool.get_fade_to(), "fade distance")?;
+    let name = tool.get_name();
+    Ok(Options {
+        targetname: (!name.trim().is_empty()).then(|| name.trim().into()),
+        render_order: tool.get_render_order().clamp(0, 3) as _,
+        fade_min,
+        fade_max,
+        ..options
+    })
+}
+
+fn show_options(tool: &OverlayTool, options: &Value) {
+    let text = |value: &Value| format_number(value.as_f64().unwrap_or_default()).into();
+    tool.set_material(options["material"].as_str().unwrap_or_default().into());
+    tool.set_name(options["targetname"].as_str().unwrap_or_default().into());
+    tool.set_render_order(options["render_order"].as_i64().unwrap_or_default() as i32);
+    tool.set_u_start(text(&options["u"][0]));
+    tool.set_u_end(text(&options["u"][1]));
+    tool.set_v_start(text(&options["v"][0]));
+    tool.set_v_end(text(&options["v"][1]));
+    tool.set_fade_from(text(&options["fade_min"]));
+    tool.set_fade_to(text(&options["fade_max"]));
+}
+
+fn overlay_name(entry: &Value) -> String {
+    entry["name"]
+        .as_str()
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let kind = if entry["water_transition"] == true {
+                "Water transition"
+            } else {
+                "Overlay"
+            };
+            format!("{kind} {}", entry["id"])
+        })
+}
+
+fn overlay_row(entry: &Value, chosen: Option<ObjectId>) -> OverlayRow {
+    let usable = entry["eligible"] == true;
+    let material = entry["material"].as_str().unwrap_or_default();
+    let faces = entry["source_count"].as_u64().unwrap_or(1) as usize;
+    OverlayRow {
+        id: entry["id"].to_string().into(),
+        name: overlay_name(entry).into(),
+        detail: if usable {
+            format!("{material} · {}", count(faces, "face", "faces"))
+        } else {
+            entry["error"]
+                .as_str()
+                .unwrap_or("This overlay cannot be edited here")
+                .to_owned()
+        }
+        .into(),
+        usable,
+        chosen: chosen
+            .is_some_and(|chosen| matches!(chosen, ObjectId::Entity(id) if entry["id"] == id)),
+    }
+}
+
+fn show_overlays(tool: &OverlayTool, session: &Session, state: &State) {
+    let key = ListKey {
+        generation: session.document_generation(),
+        revision: session.document().revision(),
+        search: tool.get_search().into(),
+    };
+    if state
+        .list
+        .borrow()
+        .as_ref()
+        .is_none_or(|(known, _)| *known != key)
+    {
+        match session.browse_overlay_targets(&key.search, 0, LISTED_OVERLAYS) {
+            Ok(mut report) => {
+                let total = report["total"].as_u64().unwrap_or_default() as usize;
+                tool.set_overlay_count(total as i32);
+                tool.set_overlays_note(
+                    if total > LISTED_OVERLAYS {
+                        format!("Shows {LISTED_OVERLAYS} of {total}. Search to find the others.")
+                    } else {
+                        String::new()
+                    }
+                    .into(),
+                );
+                let entries = match report["entries"].take() {
+                    Value::Array(entries) => entries,
+                    _ => Vec::new(),
+                };
+                state.list.replace(Some((key, entries)));
+            }
+            Err(error) => tool.set_message(error.into()),
+        }
+    }
+    let selected = session.selected_ids();
+    let chosen = match selected.as_slice() {
+        [id] => Some(*id),
+        _ => None,
+    };
+    let rows = state
+        .list
+        .borrow()
+        .iter()
+        .flat_map(|(_, entries)| entries)
+        .map(|entry| overlay_row(entry, chosen))
+        .collect::<Vec<_>>();
+    tool.set_overlays(ModelRc::new(VecModel::from(rows)));
+}
+
+fn hold_draft(tool: &OverlayTool, session: &Session, state: &State, report: &Value) {
+    let draft = &report["draft"];
+    state.token.set(draft["token"].as_u64());
+    state.seen.replace(session.overlay_stamp());
+    tool.set_agent_preview(false);
+    tool.set_message("".into());
+}
+
+fn preview_fit(tool: &OverlayTool, session: &mut Session, state: &State) -> Result<(), String> {
+    let faces = state.faces.borrow().clone();
+    let Some((source, others)) = faces.split_first() else {
+        return Ok(());
+    };
+    let snapshot = session.overlay_stamp();
+    let report = match state.target.get() {
+        Some(target) => {
+            session.preview_overlay_rebind_faces(Actor::User, target, *source, others, &snapshot)?
+        }
+        None => {
+            if tool.get_material().trim().is_empty() {
+                return Err("Choose a material first.".into());
+            }
+            session.preview_overlay_faces(
+                Actor::User,
+                Request {
+                    source: *source,
+                    options: fit_options(tool)?,
+                    water_transition: tool.get_water(),
+                    placement: None,
+                },
+                others,
+                &snapshot,
+            )?
+        }
+    };
+    hold_draft(tool, session, state, &report);
+    tool.set_ready(true);
+    tool.set_summary(format!("Covers {}", count(faces.len(), "face", "faces")).into());
+    Ok(())
+}
+
+fn preview_corners(
+    tool: &OverlayTool,
+    session: &mut Session,
+    state: &State,
+    corners: Corners,
+) -> Result<(), String> {
+    let Some(target) = state.target.get() else {
+        return Ok(());
+    };
+    let snapshot = session.overlay_stamp();
+    let report = session.preview_overlay_corners(Actor::User, target, corners, &snapshot)?;
+    hold_draft(tool, session, state, &report);
+    tool.set_refitting(false);
+    tool.set_ready(state.original.get() != Some(corners));
+    tool.set_summary("".into());
+    Ok(())
+}
+
+fn load_fit(tool: &OverlayTool, session: &mut Session, state: &State) {
+    drop_preview(tool, session, state);
+    let report = session.get_overlay_state();
+    let faces = bound_faces(&report["selected_source"]);
+    tool.set_faces(faces.len() as i32);
+    tool.set_summary("".into());
+    tool.set_message(
+        report["selection_error"]
+            .as_str()
+            .filter(|_| !session.selected_faces().is_empty())
+            .unwrap_or_default()
+            .into(),
+    );
+    let can_preview = !faces.is_empty()
+        && session.foreign_overlay(Actor::User).is_none()
+        && (state.target.get().is_some() || !tool.get_material().trim().is_empty());
+    state.faces.replace(faces);
+    tool.set_preview_due(can_preview);
+}
+
+fn load_edit(tool: &OverlayTool, session: &mut Session, state: &State) {
+    drop_preview(tool, session, state);
+    show_overlays(tool, session, state);
+    let report = session.get_overlay_state();
+    let selected = &report["selected_corners"];
+    let target = selected["id"].as_u64().and_then(|id| id.try_into().ok());
+    let corners = local_corners(selected);
+    state.target.set(target);
+    state.original.set(corners);
+    tool.set_preview_due(false);
+    tool.set_refitting(false);
+    tool.set_editing(target.is_some());
+    tool.set_summary("".into());
+    let single_overlay = session.selected_ids().len() == 1
+        && tool.get_overlays().iter().any(|overlay| overlay.chosen);
+    tool.set_message(
+        report["corners_error"]
+            .as_str()
+            .filter(|_| single_overlay)
+            .unwrap_or_default()
+            .into(),
+    );
+    let references = if report["selected_overlay"]["reference_required"] == true {
+        report["selected_overlay"]["references"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(face)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    tool.set_references(ModelRc::new(VecModel::from(
+        references
+            .iter()
+            .map(|face| format!("Brush {} · face {}", face.solid, face.side).into())
+            .collect::<Vec<slint::SharedString>>(),
+    )));
+    tool.set_reference(if references.is_empty() { -1 } else { 0 });
+    state.faces.replace(references);
+    let Some(corners) = corners else {
+        return;
+    };
+    show_corners(tool, corners);
+    if session.foreign_overlay(Actor::User).is_none()
+        && let Err(error) = preview_corners(tool, session, state, corners)
+    {
+        tool.set_message(error.into());
+    }
+}
+
+fn load(tool: &OverlayTool, session: &mut Session, state: &State) {
+    match tool.get_mode() {
+        OverlayMode::Place => {}
+        OverlayMode::Fit => load_fit(tool, session, state),
+        OverlayMode::Edit => load_edit(tool, session, state),
+    }
+    tool.set_agent_preview(session.foreign_overlay(Actor::User).is_some());
+    state.seen.replace(session.overlay_stamp());
+}
+
+fn enter_mode(tool: &OverlayTool, session: &mut Session, state: &State) {
+    drop_preview(tool, session, state);
+    forget_spot(tool, state);
+    tool.set_summary("".into());
+    tool.set_faces(0);
+    match tool.get_mode() {
+        OverlayMode::Fit => {
+            state.tint.hide(session);
+            if tool.get_moving().is_empty() {
+                state.target.set(None);
+            }
+            if !session.face_mode() {
+                session.set_face_mode(true);
+            }
+        }
+        OverlayMode::Edit | OverlayMode::Place => {
+            state.tint.restore(session);
+            stop_moving(tool, state);
+            if tool.get_mode() == OverlayMode::Edit && session.face_mode() {
+                session.set_face_mode(false);
+            }
+        }
+    }
+    load(tool, session, state);
+}
+
+fn stop_moving(tool: &OverlayTool, state: &State) {
+    state.target.set(None);
+    tool.set_moving("".into());
+}
+
+fn refit(tool: &OverlayTool, session: &mut Session, state: &State) -> Result<(), String> {
+    let Some(target) = state.target.get() else {
+        return Ok(());
+    };
+    let reference = state
+        .faces
+        .borrow()
+        .get(tool.get_reference().max(0) as usize)
+        .copied();
+    let snapshot = session.overlay_stamp();
+    let report =
+        session.preview_overlay_refit_reference(Actor::User, target, reference, &snapshot)?;
+    hold_draft(tool, session, state, &report);
+    tool.set_refitting(true);
+    tool.set_ready(true);
+    Ok(())
+}
+
+fn take_over(tool: &OverlayTool, session: &mut Session, state: &State) -> Result<(), String> {
+    let token = session
+        .foreign_overlay(Actor::User)
+        .ok_or("The agent has closed its preview.")?;
+    let report = session.review_overlay(Actor::User, token)?;
+    let draft = &report["draft"];
+    let target = draft["entity"]
+        .as_str()
+        .and_then(|id| id.strip_prefix("entity:"))
+        .and_then(|id| id.parse().ok());
+    let faces = bound_faces(draft);
+    let operation = draft["operation"].as_str().unwrap_or_default();
+    state.spot.take();
+    tool.set_placed(false);
+    tool.set_preview_due(false);
+    state.target.set(target);
+    if matches!(operation, "corners" | "refit") {
+        tool.set_mode(OverlayMode::Edit);
+        tool.set_editing(true);
+        tool.set_refitting(operation == "refit");
+        state.original.set(None);
+        if let Some(corners) = local_corners(draft) {
+            show_corners(tool, corners);
+        }
+        show_overlays(tool, session, state);
+    } else {
+        tool.set_mode(OverlayMode::Fit);
+        tool.set_water(draft["water_transition"] == true);
+        tool.set_faces(faces.len() as i32);
+        show_options(tool, &draft["options"]);
+        show_material(tool, session, state);
+        tool.set_moving(
+            target
+                .map_or_else(String::new, |id| format!("Overlay {id}"))
+                .into(),
+        );
+        state.faces.replace(faces);
+    }
+    hold_draft(tool, session, state, &report);
+    tool.set_ready(true);
+    tool.set_summary("The agent's preview".into());
+    Ok(())
+}
+
+fn hide_handles(session: &mut Session, state: &State) {
+    if session.overlay_corner_handles_owned(Actor::User)
+        && let Some(token) = state.token.get()
+        && let Ok(report) = session.cancel_overlay_corner_handles(Actor::User, token)
+    {
+        state.token.set(report["draft"]["token"].as_u64());
+    }
+}
+
+fn arm_handles(session: &mut Session, state: &State, camera: render::Camera, size: (u32, u32)) {
+    if session.overlay_corner_handles_interactive(Actor::User, camera, size) {
+        return;
+    }
+    hide_handles(session, state);
+    let Some(token) = state.token.get() else {
+        return;
+    };
+    let stamp = session.overlay_corner_handle_stamp();
+    if let Ok(report) =
+        session.begin_overlay_corner_handles(Actor::User, token, camera, size, &stamp)
+    {
+        state.token.set(report["draft"]["token"].as_u64());
+        state.seen.replace(session.overlay_stamp());
+    }
+}
+
+fn follow_drag(tool: &OverlayTool, session: &Session, state: &State, report: &Value) {
+    let draft = &report["draft"];
+    state.token.set(draft["token"].as_u64());
+    state.seen.replace(session.overlay_stamp());
+    if let Some(corners) = local_corners(draft) {
+        show_corners(tool, corners);
+        tool.set_ready(state.original.get() != Some(corners));
+    }
+}
+
+fn apply(tool: &OverlayTool, session: &mut Session, state: &State) {
+    if tool.get_preview_due() {
+        tool.set_preview_due(false);
+        show_preview(tool, session, state);
+    }
+    hide_handles(session, state);
+    let Some(token) = state.token.get().filter(|_| tool.get_ready()) else {
+        return;
+    };
+    let mode = tool.get_mode();
+    let summary = match mode {
+        OverlayMode::Place => "Overlay added. Click a surface to place another.",
+        OverlayMode::Fit if state.target.get().is_some() => "Overlay moved",
+        OverlayMode::Fit => "Overlay added. Click a face to cover another.",
+        OverlayMode::Edit => "Overlay changed",
+    };
+    match session.apply_overlay(Actor::User, token) {
+        Ok(_) => {
+            forget_spot(tool, state);
+            if mode == OverlayMode::Fit {
+                stop_moving(tool, state);
+                session.set_face_mode(true);
+            }
+            load(tool, session, state);
+            tool.set_summary(summary.into());
+        }
+        Err(error) => tool.set_message(error.into()),
+    }
+}
+
 fn preview(tool: &OverlayTool, session: &mut Session, state: &State) -> Result<(), String> {
+    match tool.get_mode() {
+        OverlayMode::Place => preview_place(tool, session, state),
+        OverlayMode::Fit => preview_fit(tool, session, state),
+        OverlayMode::Edit => {
+            let corners = entered_corners(tool)?;
+            preview_corners(tool, session, state, corners)
+        }
+    }
+}
+
+fn preview_place(tool: &OverlayTool, session: &mut Session, state: &State) -> Result<(), String> {
     let Some(spot) = *state.spot.borrow() else {
         return Ok(());
     };
@@ -94,10 +591,9 @@ fn preview(tool: &OverlayTool, session: &mut Session, state: &State) -> Result<(
         },
         &snapshot,
     )?;
-    let draft = &report["draft"];
-    state.token.set(draft["token"].as_u64());
+    hold_draft(tool, session, state, &report);
     tool.set_ready(true);
-    let faces = draft["sources"].as_array().map_or(1, Vec::len);
+    let faces = report["draft"]["sources"].as_array().map_or(1, Vec::len);
     tool.set_summary(format!("On {}", count(faces, "face", "faces")).into());
     Ok(())
 }
@@ -107,6 +603,7 @@ fn show_preview(tool: &OverlayTool, session: &mut Session, state: &State) {
         Ok(()) => tool.set_message("".into()),
         Err(error) => {
             drop_preview(tool, session, state);
+            state.seen.replace(session.overlay_stamp());
             tool.set_summary("".into());
             tool.set_message(error.into());
         }
@@ -134,6 +631,14 @@ impl Controller {
             token: Cell::new(None),
             spot: RefCell::new(None),
             texture: Cell::new(FALLBACK_SIZE),
+            seen: RefCell::default(),
+            faces: RefCell::default(),
+            target: Cell::new(None),
+            original: Cell::new(None),
+            list: RefCell::default(),
+            dragging: Cell::new(false),
+            view: Cell::new(None),
+            tint: HiddenTint::default(),
         });
         let tool = app.global::<OverlayTool>();
         tool.on_material_changed({
@@ -192,28 +697,93 @@ impl Controller {
                 });
             }
         });
-        tool.on_apply({
+        tool.on_mode_chosen({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| {
+                    enter_mode(&app.global::<OverlayTool>(), session, &state);
+                });
+            }
+        });
+        tool.on_search_changed({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| {
+                    show_overlays(&app.global::<OverlayTool>(), session, &state);
+                });
+            }
+        });
+        tool.on_choose({
+            let (link, state) = (link.clone(), state.clone());
+            move |id| {
+                link.with(|app, session| {
+                    let tool = app.global::<OverlayTool>();
+                    let Ok(id) = id.parse() else {
+                        return;
+                    };
+                    match session.select(&[ObjectId::Entity(id)], SelectMode::Replace) {
+                        Ok(()) => load(&tool, session, &state),
+                        Err(error) => tool.set_message(error.into()),
+                    }
+                });
+            }
+        });
+        tool.on_refit({
             let (link, state) = (link.clone(), state.clone());
             move || {
                 link.with(|app, session| {
                     let tool = app.global::<OverlayTool>();
-                    if tool.get_preview_due() {
-                        tool.set_preview_due(false);
-                        show_preview(&tool, session, &state);
-                    }
-                    let Some(token) = state.token.get() else {
-                        return;
-                    };
-                    match session.apply_overlay(Actor::User, token) {
-                        Ok(_) => {
-                            forget_spot(&tool, &state);
-                            tool.set_summary(
-                                "Overlay added. Click a surface to place another.".into(),
-                            );
-                        }
-                        Err(error) => tool.set_message(error.into()),
+                    if tool.get_refitting() {
+                        load(&tool, session, &state);
+                    } else if let Err(error) = refit(&tool, session, &state) {
+                        tool.set_message(error.into());
                     }
                 });
+            }
+        });
+        tool.on_move_to_faces({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| {
+                    let tool = app.global::<OverlayTool>();
+                    let name = tool
+                        .get_overlays()
+                        .iter()
+                        .find(|overlay| overlay.chosen)
+                        .map(|overlay| overlay.name)
+                        .unwrap_or_else(|| "Overlay".into());
+                    tool.set_moving(name);
+                    tool.set_mode(OverlayMode::Fit);
+                    enter_mode(&tool, session, &state);
+                });
+            }
+        });
+        tool.on_stop_moving({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| {
+                    let tool = app.global::<OverlayTool>();
+                    stop_moving(&tool, &state);
+                    load(&tool, session, &state);
+                });
+            }
+        });
+        tool.on_take_over({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| {
+                    let tool = app.global::<OverlayTool>();
+                    if let Err(error) = take_over(&tool, session, &state) {
+                        tool.set_agent_preview(false);
+                        tool.set_message(error.into());
+                    }
+                });
+            }
+        });
+        tool.on_apply({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| apply(&app.global::<OverlayTool>(), session, &state));
             }
         });
         tool.on_cancel({
@@ -223,6 +793,12 @@ impl Controller {
                     let tool = app.global::<OverlayTool>();
                     drop_preview(&tool, session, &state);
                     forget_spot(&tool, &state);
+                    stop_moving(&tool, &state);
+                    state.dragging.set(false);
+                    state.list.take();
+                    tool.set_preview_due(false);
+                    tool.set_editing(false);
+                    state.tint.restore(session);
                 });
                 link.finish();
             }
@@ -233,14 +809,16 @@ impl Controller {
         }
     }
 
-    pub fn open(&self, session: &Session) {
+    pub fn open(&self, session: &mut Session, mode: OverlayMode) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
         let tool = app.global::<OverlayTool>();
-        forget_spot(&tool, &self.state);
-        tool.set_summary("".into());
+        tool.set_mode(mode);
+        tool.set_search("".into());
+        stop_moving(&tool, &self.state);
         show_material(&tool, session, &self.state);
+        enter_mode(&tool, session, &self.state);
     }
 
     pub fn choose_material(&self, session: &Session, material: &str) {
@@ -268,17 +846,104 @@ impl Controller {
         Ok(())
     }
 
-    pub fn refresh(&self, session: &Session) {
+    pub fn refresh(&self, session: &mut Session) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
         let tool = app.global::<OverlayTool>();
-        if self.state.spot.borrow().is_some()
-            && !tool.get_preview_due()
-            && tool.get_ready()
-            && !session.owns_overlay(Actor::User, self.state.token.get())
-        {
-            tool.set_preview_due(true);
+        let agent_preview = session.foreign_overlay(Actor::User).is_some();
+        let own = session.owns_overlay(Actor::User, self.state.token.get());
+        tool.set_agent_preview(agent_preview);
+        if tool.get_mode() == OverlayMode::Place {
+            if self.state.spot.borrow().is_some() && tool.get_ready() && !own {
+                tool.set_ready(false);
+                tool.set_preview_due(!agent_preview);
+            }
+            return;
+        }
+        let lost = !own && self.state.token.get().is_some();
+        if lost || (!own && *self.state.seen.borrow() != session.overlay_stamp()) {
+            load(&tool, session, &self.state);
+        }
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.state.dragging.get()
+    }
+
+    pub fn follow_view(&self, session: &mut Session, camera: render::Camera, size: (u32, u32)) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let tool = app.global::<OverlayTool>();
+        let moved = self.state.view.replace(Some((camera, size))) != Some((camera, size));
+        let editable = tool.get_mode() == OverlayMode::Edit
+            && tool.get_editing()
+            && !tool.get_refitting()
+            && !tool.get_preview_due();
+        if moved || !editable || self.state.dragging.get() {
+            return;
+        }
+        session.publish_camera(camera);
+        arm_handles(session, &self.state, camera, size);
+    }
+
+    pub fn press(&self, session: &mut Session, camera: render::Camera, pointer: Pointer) -> bool {
+        let Some(app) = self.app.upgrade() else {
+            return false;
+        };
+        session.publish_camera(camera);
+        if !session.overlay_corner_handles_interactive(Actor::User, camera, pointer.size) {
+            return false;
+        }
+        let picked = self.state.token.get().and_then(|token| {
+            session
+                .pick_overlay_corner_handle(Actor::User, token, pointer)
+                .ok()
+        });
+        let Some(report) = picked else {
+            return false;
+        };
+        self.state.dragging.set(true);
+        follow_drag(&app.global::<OverlayTool>(), session, &self.state, &report);
+        true
+    }
+
+    pub fn moved(&self, session: &mut Session, pointer: Pointer) {
+        let (Some(app), Some(token)) = (self.app.upgrade(), self.state.token.get()) else {
+            return;
+        };
+        let tool = app.global::<OverlayTool>();
+        match session.move_overlay_corner_handle(Actor::User, token, pointer) {
+            Ok(report) => {
+                follow_drag(&tool, session, &self.state, &report);
+                tool.set_message("".into());
+            }
+            Err(error) => tool.set_message(error.into()),
+        }
+    }
+
+    pub fn release(&self, session: &mut Session) {
+        self.end_drag(session, Session::finish_overlay_corner_handles);
+    }
+
+    pub fn abort(&self, session: &mut Session) {
+        self.end_drag(session, Session::cancel_overlay_corner_handles);
+    }
+
+    fn end_drag(
+        &self,
+        session: &mut Session,
+        end: fn(&mut Session, Actor, u64) -> Result<Value, String>,
+    ) {
+        self.state.dragging.set(false);
+        let (Some(app), Some(token)) = (self.app.upgrade(), self.state.token.get()) else {
+            return;
+        };
+        let tool = app.global::<OverlayTool>();
+        match end(session, Actor::User, token) {
+            Ok(report) => follow_drag(&tool, session, &self.state, &report),
+            Err(error) => tool.set_message(error.into()),
         }
     }
 }

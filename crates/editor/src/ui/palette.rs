@@ -29,6 +29,7 @@ fn shortcut_command(id: &str) -> Option<Command> {
         "objects" => Command::Objects,
         "faces" => Command::Faces,
         "show-grid" => Command::ShowGrid,
+        "asset-panel" => Command::AssetPanel,
         "snap" => Command::SnapToGrid,
         "tool-textures" => Command::ToolTextures,
         "selection-outlines" => Command::SelectionOutlines,
@@ -96,6 +97,10 @@ fn search_terms(id: &str) -> &'static str {
         "measurements" => "measurements saved ruler grid workplane",
         "create-terrain" => "displacement",
         "edit-terrain" => "displacement sculpt noise smooth blend",
+        "asset-panel" => {
+            "browser library materials models sounds particles prefabs content textures"
+        }
+        "edit-overlays" => "refit move corners rebind water transition",
         "terrain-triangles" => "displacement walkable vertices",
         "remove-terrain" => "displacement",
         "manual" => "help documentation",

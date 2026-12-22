@@ -457,6 +457,7 @@ pub fn refresh_hint(app: &AppWindow, session: &Session) {
         objects: key(Command::Objects),
         faces: key(Command::Faces),
         show_grid: key(Command::ShowGrid),
+        asset_panel: key(Command::AssetPanel),
         snap: key(Command::SnapToGrid),
         tool_textures: key(Command::ToolTextures),
         selection_outlines: key(Command::SelectionOutlines),

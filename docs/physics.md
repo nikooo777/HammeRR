@@ -41,7 +41,7 @@ Base mass is capped at 50,000 kg.
 
 Supported terrain uses the compiled surface and its material contact properties.
 Blended terrain can select properties through its authored blend values.
-Use [terrain collision controls](terrain.md#collision-and-triangle-classes) to change physics, player and ray collision separately.
+Use [terrain collision controls](terrain.md#collision) to change physics, player and ray collision separately.
 
 ## Water
 

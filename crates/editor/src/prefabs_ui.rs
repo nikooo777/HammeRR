@@ -123,13 +123,8 @@ fn bounds_label(bounds: &serde_json::Value) -> String {
     )
 }
 fn thumbnail_pixels(thumbnail: &crate::session::prefabs::Thumbnail) -> slint::Image {
-    slint::Image::from_rgba8(
-        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-            &thumbnail.image.pixels,
-            thumbnail.image.width,
-            thumbnail.image.height,
-        ),
-    )
+    let image = &thumbnail.image;
+    crate::ui::pixels_image(&image.pixels, image.width, image.height)
 }
 
 fn thumbnail_image(window: &PrefabsWindow, thumbnail: &crate::session::prefabs::Thumbnail) {

@@ -2,15 +2,15 @@
 
 # Workspace layout
 
-Choose how much space the dock, Agent feed and tool rail use.
+Choose how much space the dock, Agent feed, asset panel and tool rail use.
 
 1. Choose **View → Workspace layout…**.
-2. Set **Show dock**, **Show Agent feed** and **Show tool rail**.
-3. Enter **Preferred dock width** and **Preferred Agent height** in logical pixels.
+2. Set **Show dock**, **Show Agent feed**, **Show asset panel** and **Show tool rail**.
+3. Enter **Preferred dock width**, **Preferred Agent height** and **Preferred asset height** in logical pixels.
 4. Click **Apply layout**.
 
 The dock contains Inspector, Outliner and the Agent feed. Hiding the dock also
-hides the Agent feed. Preferred sizes fit the available window space.
+hides the Agent feed. The [asset panel](asset-panel.md) sits under the viewport. Preferred sizes fit the available window space.
 Closing the window discards changes you did not apply.
 If another action changes the layout, use **Reload current layout** before editing it again.
 
@@ -29,8 +29,8 @@ See [Saved defaults](basics.md#saved-defaults) for storage errors.
 
 ## Limits
 
-- Dock width is 240–640 logical pixels; Agent height is 96–480 logical pixels.
-- Factory values show all three areas, with dock width 344 and Agent height 250.
+- Dock width is 240–640 logical pixels, Agent height 96–480 and asset panel height 160–560.
+- Factory values show the dock, Agent feed and tool rail and hide the asset panel. The dock is 344 wide, the Agent feed 250 high and the asset panel 280 high.
 - Ordinary layout changes do not save automatically. Saved-default errors do not block **Apply layout**.
 - Layout changes preserve the map, selection, Undo history and camera. They cancel captured viewport gestures.
 - Window placement, monitor choice and desktop workspaces remain under the operating system's control.
@@ -39,4 +39,4 @@ See [Saved defaults](basics.md#saved-defaults) for storage errors.
 
 ---
 
-[← Compare external maps](map-comparison.md) · [Manual](README.md) · [Open documents →](open-documents.md)
+[← Compare external maps](map-comparison.md) · [Manual](README.md) · [Asset panel →](asset-panel.md)

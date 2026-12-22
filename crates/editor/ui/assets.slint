@@ -1,0 +1,309 @@
+import { Theme } from "theme.slint";
+import { AssetGroup, AssetGroupList, DockTab, EmptyListMessage, Icon, IconButton, MutedText } from "kit.slint";
+import { Button, LineEdit, ListView } from "widgets.slint";
+
+export enum AssetKind { materials, models, sounds, particles, prefabs }
+export struct AssetTile { id: string, name: string, detail: string, picture: image, pictured: bool, status: string }
+
+export global AssetShelf {
+    in-out property <AssetKind> kind;
+    in-out property <string> query;
+    in property <[AssetGroup]> groups;
+    in-out property <string> group;
+    in property <[AssetTile]> tiles;
+    in property <int> total;
+    in property <string> count-label;
+    in-out property <string> chosen;
+    in property <string> chosen-detail;
+    in property <string> playing;
+    in property <string> message;
+    in property <bool> can-apply;
+    in-out property <bool> pictures-due;
+    in-out property <bool> search-due;
+    in-out property <bool> dragging;
+    in-out property <string> dragged-name;
+    in-out property <image> dragged-picture;
+    in-out property <length> pointer-x;
+    in-out property <length> pointer-y;
+    callback kind-chosen(AssetKind);
+    callback search();
+    callback load-more();
+    callback draw-pictures(int, int);
+    callback choose(string);
+    callback apply();
+    callback place();
+    pure public function pictured() -> bool {
+        root.kind != AssetKind.sounds && root.kind != AssetKind.particles
+    }
+    pure public function placeable() -> bool {
+        root.kind != AssetKind.materials
+    }
+}
+
+component PictureTile inherits Rectangle {
+    in property <AssetTile> tile;
+    in property <bool> chosen;
+    in property <bool> hovered;
+    background: root.chosen ? Theme.accent-soft : root.hovered ? Theme.hover : Theme.field;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: root.chosen ? Theme.accent : Theme.border;
+    clip: true;
+    VerticalLayout {
+        padding: Theme.space-xs;
+        spacing: 2px;
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            border-radius: Theme.radius-sm;
+            if root.tile.pictured: Image { width: parent.width; height: parent.height; source: root.tile.picture; image-fit: contain; }
+            if !root.tile.pictured: Text { width: parent.width; height: parent.height; text: root.tile.status; color: Theme.text-faint; font-size: Theme.font-small; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; overflow: elide; }
+        }
+        Text { height: 15px; text: root.tile.name; color: root.chosen ? Theme.text : Theme.text-muted; font-size: Theme.font-small; overflow: elide; horizontal-alignment: center; }
+    }
+}
+
+component LineTile inherits Rectangle {
+    in property <AssetTile> tile;
+    in property <image> icon;
+    in property <bool> chosen;
+    in property <bool> hovered;
+    background: root.chosen ? Theme.accent-soft : root.hovered ? Theme.hover : transparent;
+    border-radius: Theme.radius-sm;
+    HorizontalLayout {
+        padding-left: Theme.space;
+        padding-right: Theme.space;
+        spacing: Theme.space;
+        VerticalLayout { alignment: center; Image { width: 14px; height: 14px; source: root.icon; colorize: root.chosen ? Theme.accent : Theme.text-muted; } }
+        Text { text: root.tile.name; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 3; min-width: 40px; preferred-width: 160px; }
+        Text { text: root.tile.detail; color: Theme.text-faint; font-size: Theme.font-small; vertical-alignment: center; horizontal-alignment: right; overflow: elide; horizontal-stretch: 2; min-width: 20px; preferred-width: 80px; }
+    }
+}
+
+component AssetGrid inherits ListView {
+    callback released();
+    callback left();
+    private property <bool> pictured: AssetShelf.pictured();
+    private property <length> room: max(1px, self.width - Theme.space-xl);
+    private property <int> columns: max(1, floor(self.room / (self.pictured ? 112px : 240px)));
+    private property <length> tile-width: self.room / self.columns;
+    private property <length> tile-height: self.pictured ? 98px : 28px;
+    private property <int> first: max(0, floor(-self.content-y / self.tile-height));
+    private property <int> rows-shown: ceil(self.visible-height / self.tile-height) + 1;
+    private property <bool> near-end: AssetShelf.tiles.length > 0 && -self.content-y + self.visible-height > self.content-height - 2 * self.tile-height;
+    content-width: self.width;
+    horizontal-scrollbar-policy: always-off;
+    changed near-end => { if self.near-end && AssetShelf.tiles.length < AssetShelf.total { AssetShelf.load-more(); } }
+    changed first => { AssetShelf.pictures-due = true; }
+    changed rows-shown => { AssetShelf.pictures-due = true; }
+    changed columns => { AssetShelf.pictures-due = true; }
+    public function draw-pictures() {
+        AssetShelf.draw-pictures(self.first * self.columns, self.rows-shown * self.columns);
+    }
+    for row in ceil(AssetShelf.tiles.length / root.columns): Rectangle {
+        height: root.tile-height;
+        for column in min(root.columns, AssetShelf.tiles.length - row * root.columns): Rectangle {
+            property <AssetTile> tile: AssetShelf.tiles[row * root.columns + column];
+            property <bool> chosen: AssetShelf.chosen == self.tile.id;
+            x: column * root.tile-width;
+            width: root.tile-width - Theme.space-xs;
+            height: root.tile-height - (root.pictured ? Theme.space-xs : 0px);
+            accessible-role: button;
+            accessible-label: self.tile.detail == "" ? self.tile.name : self.tile.name + ", " + self.tile.detail;
+            accessible-checkable: true;
+            accessible-checked: self.chosen;
+            accessible-action-default => { AssetShelf.choose(self.tile.id); }
+            if root.pictured: PictureTile { tile: parent.tile; chosen: parent.chosen; hovered: touch.has-hover; }
+            if !root.pictured: LineTile {
+                tile: parent.tile;
+                chosen: parent.chosen;
+                hovered: touch.has-hover;
+                icon: AssetShelf.kind == AssetKind.particles ? Icon.agent : AssetShelf.playing == parent.tile.id ? Icon.stop : Icon.run;
+            }
+            touch := TouchArea {
+                clicked => { root.left(); AssetShelf.choose(parent.tile.id); }
+                double-clicked => { if AssetShelf.placeable() { AssetShelf.place(); } else if AssetShelf.can-apply { AssetShelf.apply(); } }
+                moved => {
+                    if self.pressed && !AssetShelf.dragging && (abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px) {
+                        if !parent.chosen || AssetShelf.kind == AssetKind.sounds { AssetShelf.chosen = parent.tile.id; }
+                        AssetShelf.dragged-name = parent.tile.name;
+                        AssetShelf.dragged-picture = parent.tile.picture;
+                        AssetShelf.dragging = true;
+                    }
+                    if AssetShelf.dragging {
+                        AssetShelf.pointer-x = self.absolute-position.x + self.mouse-x;
+                        AssetShelf.pointer-y = self.absolute-position.y + self.mouse-y;
+                    }
+                }
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.up && AssetShelf.dragging {
+                        AssetShelf.dragging = false;
+                        root.released();
+                    }
+                    if event.kind == PointerEventKind.cancel { AssetShelf.dragging = false; }
+                }
+            }
+        }
+    }
+}
+
+export component AssetPanel inherits Rectangle {
+    in property <length> preferred;
+    callback released();
+    callback left();
+    callback resized(length);
+    callback resize-finished();
+    callback browse();
+    callback closed();
+    function restart() {
+        grid.content-y = 0px;
+        AssetShelf.search-due = false;
+        AssetShelf.search();
+    }
+    background: Theme.panel;
+    clip: true;
+    Timer {
+        interval: 160ms;
+        running: AssetShelf.search-due;
+        triggered => { root.restart(); }
+    }
+    Timer {
+        interval: 16ms;
+        running: AssetShelf.pictures-due;
+        triggered => { grid.draw-pictures(); }
+    }
+    VerticalLayout {
+        Rectangle {
+            height: 34px;
+            background: Theme.bar;
+            Rectangle { y: 0; height: 1px; background: Theme.border; }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                padding-left: Theme.space-xs;
+                padding-right: Theme.space-sm;
+                spacing: Theme.space-xs;
+                for title[index] in ["Materials", "Models", "Sounds", "Particles", "Prefabs"]: DockTab {
+                    property <AssetKind> kind: index == 0 ? AssetKind.materials : index == 1 ? AssetKind.models : index == 2 ? AssetKind.sounds : index == 3 ? AssetKind.particles : AssetKind.prefabs;
+                    text: title;
+                    active: AssetShelf.kind == self.kind;
+                    clicked => { grid.content-y = 0px; AssetShelf.search-due = false; AssetShelf.kind-chosen(self.kind); }
+                }
+                Rectangle { width: Theme.space; }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    max-width: 320px;
+                    LineEdit { min-width: 90px; input-type: search; placeholder-text: "Search"; accessible-label: "Search assets"; text <=> AssetShelf.query; edited => { AssetShelf.search-due = true; } accepted => { root.restart(); } }
+                }
+                Text { text: AssetShelf.count-label; color: Theme.text-faint; font-size: Theme.font-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                if AssetShelf.kind == AssetKind.materials || AssetShelf.kind == AssetKind.prefabs: VerticalLayout {
+                    alignment: center;
+                    IconButton { icon: Icon.sliders; tooltip: AssetShelf.kind == AssetKind.materials ? "Browse materials with filters…" : "Prefab library…"; clicked => { root.browse(); } }
+                }
+                VerticalLayout { alignment: center; IconButton { icon: Icon.close; tooltip: "Close the asset panel"; clicked => { root.closed(); } } }
+            }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            if root.width >= 560px: Rectangle {
+                width: 190px;
+                background: Theme.base;
+                Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+                AssetGroupList {
+                    x: Theme.space-xs;
+                    y: Theme.space-xs;
+                    width: parent.width - Theme.space;
+                    height: parent.height - Theme.space;
+                    groups: AssetShelf.groups;
+                    current: AssetShelf.group;
+                    chosen(group) => { AssetShelf.group = group; root.restart(); }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                clip: true;
+                grid := AssetGrid {
+                    x: Theme.space;
+                    y: Theme.space-xs;
+                    width: parent.width - Theme.space;
+                    height: parent.height - Theme.space-xs;
+                    released => { root.released(); }
+                    left => { root.left(); }
+                }
+                if AssetShelf.tiles.length == 0 && !AssetShelf.search-due: EmptyListMessage {
+                    text: AssetShelf.message != "" ? AssetShelf.message
+                        : AssetShelf.query != "" ? "Nothing matches. Clear the search or choose another folder."
+                        : AssetShelf.kind == AssetKind.prefabs ? "No prefabs yet. Select objects in the map and save them under Entity → Prefabs…"
+                        : "Nothing here.";
+                }
+            }
+        }
+        Rectangle {
+            height: 36px;
+            background: Theme.bar;
+            Rectangle { y: 0; height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                padding-left: Theme.space-lg;
+                padding-right: Theme.space;
+                spacing: Theme.space;
+                if AssetShelf.tiles.length > 0 && AssetShelf.message != "": Text { text: AssetShelf.message; color: Theme.warning; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                if AssetShelf.tiles.length == 0 || AssetShelf.message == "": MutedText {
+                    text: AssetShelf.chosen != "" ? AssetShelf.chosen + (AssetShelf.chosen-detail == "" ? "" : " · " + AssetShelf.chosen-detail)
+                        : AssetShelf.kind == AssetKind.materials ? "Click a material to use it next, or drag it onto a face."
+                        : AssetShelf.kind == AssetKind.sounds ? "Click a sound to hear it, or drag it into the map."
+                        : "Drag one into the map to place it.";
+                    wrap: no-wrap;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                }
+                if AssetShelf.kind != AssetKind.prefabs: VerticalLayout {
+                    alignment: center;
+                    Button { text: "Use on selection"; enabled: AssetShelf.chosen != "" && AssetShelf.can-apply; clicked => { AssetShelf.apply(); } }
+                }
+                if AssetShelf.placeable(): VerticalLayout {
+                    alignment: center;
+                    Button { text: "Place…"; enabled: AssetShelf.chosen != ""; clicked => { AssetShelf.place(); } }
+                }
+            }
+        }
+    }
+    edge := TouchArea {
+        property <length> start;
+        height: 5px;
+        y: 0;
+        mouse-cursor: ns-resize;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down { self.start = root.preferred; }
+            if event.kind == PointerEventKind.up { root.resize-finished(); }
+        }
+        moved => { if self.pressed { root.resized(self.start + self.pressed-y - self.mouse-y); } }
+        Rectangle { height: 2px; y: 0; background: parent.has-hover || parent.pressed ? Theme.accent : transparent; }
+    }
+}
+
+export component DraggedAsset inherits Rectangle {
+    in property <bool> welcome;
+    width: AssetShelf.pictured() ? 84px : name.preferred-width + Theme.space-xl;
+    height: AssetShelf.pictured() ? 84px : 28px;
+    background: Theme.overlay;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: root.welcome ? Theme.accent : Theme.border-strong;
+    opacity: root.welcome ? 0.95 : 0.6;
+    if AssetShelf.pictured(): Image { x: Theme.space-xs; y: Theme.space-xs; width: parent.width - Theme.space; height: parent.height - 22px; source: AssetShelf.dragged-picture; image-fit: contain; }
+    name := Text {
+        x: Theme.space-xs;
+        y: AssetShelf.pictured() ? parent.height - 18px : 0px;
+        width: parent.width - Theme.space;
+        height: AssetShelf.pictured() ? 15px : parent.height;
+        text: AssetShelf.dragged-name;
+        color: Theme.text;
+        font-size: Theme.font-small;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}

@@ -134,7 +134,7 @@ unrelated coincident sheets remain independent. Masks do not create collision ho
 Uncertified positive-area nonbinary coplanar mask overlaps and shared native
 terrain-edge events in coplanar shadow charts stop the build without sampled fallback.
 Existing geometry certificates and work, memory and error caps remain.
-See [material emission](material-emission.md#exact-brush-shadows) for the full scope.
+See [material emission](material-emission.md#exact-brush-terrain-and-prop-shadows) for the full scope.
 
 ## Limits
 

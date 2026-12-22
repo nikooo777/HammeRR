@@ -15,6 +15,9 @@ pub const DEFAULT_DOCK_WIDTH: u16 = 344;
 pub const MIN_AGENT_HEIGHT: u16 = 96;
 pub const MAX_AGENT_HEIGHT: u16 = 480;
 pub const DEFAULT_AGENT_HEIGHT: u16 = 250;
+pub const MIN_ASSETS_HEIGHT: u16 = 160;
+pub const MAX_ASSETS_HEIGHT: u16 = 560;
+pub const DEFAULT_ASSETS_HEIGHT: u16 = 280;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +29,15 @@ pub struct Layout {
     #[schemars(range(min = 96, max = 480))]
     pub agent_height: u16,
     pub tool_rail_visible: bool,
+    #[serde(default)]
+    pub assets_visible: bool,
+    #[serde(default = "default_assets_height")]
+    #[schemars(range(min = 160, max = 560))]
+    pub assets_height: u16,
+}
+
+fn default_assets_height() -> u16 {
+    DEFAULT_ASSETS_HEIGHT
 }
 
 impl Default for Layout {
@@ -36,6 +48,8 @@ impl Default for Layout {
             agent_visible: true,
             agent_height: DEFAULT_AGENT_HEIGHT,
             tool_rail_visible: true,
+            assets_visible: false,
+            assets_height: DEFAULT_ASSETS_HEIGHT,
         }
     }
 }
@@ -50,6 +64,11 @@ impl Layout {
         if !(MIN_AGENT_HEIGHT..=MAX_AGENT_HEIGHT).contains(&self.agent_height) {
             return Err(format!(
                 "Agent feed height must be between {MIN_AGENT_HEIGHT} and {MAX_AGENT_HEIGHT} logical pixels"
+            ));
+        }
+        if !(MIN_ASSETS_HEIGHT..=MAX_ASSETS_HEIGHT).contains(&self.assets_height) {
+            return Err(format!(
+                "Asset panel height must be between {MIN_ASSETS_HEIGHT} and {MAX_ASSETS_HEIGHT} logical pixels"
             ));
         }
         Ok(())

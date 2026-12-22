@@ -31,6 +31,7 @@ pub struct AudioInfo {
     pub channels: Option<u16>,
     pub sample_rate: Option<u32>,
     pub duration: Option<f64>,
+    pub loops: bool,
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -239,6 +240,7 @@ pub fn inspect_audio(path: &str, data: &[u8]) -> io::Result<AudioInfo> {
             channels: None,
             sample_rate: None,
             duration: None,
+            loops: false,
         });
     }
     if data.len() < 12 || &data[..4] != b"RIFF" || &data[8..12] != b"WAVE" {
@@ -253,6 +255,7 @@ pub fn inspect_audio(path: &str, data: &[u8]) -> io::Result<AudioInfo> {
     let mut format = None;
     let mut samples = None;
     let mut audio_bytes = 0usize;
+    let mut loops = false;
     while offset < end {
         if end - offset < 8 {
             return Err(invalid("WAV chunk header is incomplete"));
@@ -281,6 +284,8 @@ pub fn inspect_audio(path: &str, data: &[u8]) -> io::Result<AudioInfo> {
                 }
                 format = Some((codec, channels, rate, bytes));
             }
+            b"cue " if size >= 4 => loops |= integer(start) > 0,
+            b"smpl" if size >= 32 => loops |= integer(start + 28) > 0,
             b"fact" if size >= 4 => samples = Some(integer(start)),
             b"data" => {
                 audio_bytes = audio_bytes
@@ -313,5 +318,6 @@ pub fn inspect_audio(path: &str, data: &[u8]) -> io::Result<AudioInfo> {
         } else {
             samples.map(|samples| f64::from(samples) / f64::from(rate))
         },
+        loops,
     })
 }

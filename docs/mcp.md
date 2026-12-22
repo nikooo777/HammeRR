@@ -70,6 +70,8 @@ A render request starts graphics when needed.
    | `agent_visible` | Boolean | `true` |
    | `agent_height` | Integer, 96–480 logical pixels | `250` |
    | `tool_rail_visible` | Boolean | `true` |
+   | `assets_visible` | Boolean, optional | `false` |
+   | `assets_height` | Integer, 160–560 logical pixels, optional | `280` |
 
 3. To manage saved defaults, pass the report's ordinary `snapshot` to
    `set_workspace_preferences` with `action`:
@@ -81,7 +83,8 @@ A render request starts graphics when needed.
    | `reload` | Read storage without applying it. |
    | `reset` | Write factory defaults without applying them. |
 
-All layout fields are required. Sizes are preferences that fit the actual
+All other layout fields are required. A left-out optional field takes its factory
+value. Sizes are preferences that fit the actual
 window; hiding the dock also hides its Agent feed. Current layout changes
 remain available when saved-default storage is unavailable. They preserve the
 map, selection, Undo and camera, and cancel captured viewport gestures.
@@ -1427,7 +1430,7 @@ replays the original masks and verifies the complete result and emitted solids
 before recording one Undo step. Invalid requests preserve the previous valid
 draft, map and history. A stale draft reports `guard_error` and `handle:null`;
 rendering and Apply refuse, while its exact token still permits cancellation.
-See the [UI workflow](terrain.md#remove-selected-triangles).
+See the [UI workflow](terrain.md#remove-triangles).
 
 ### Exact terrain positions
 
@@ -1437,7 +1440,7 @@ each vertex has its native `vertex` ID and exactly one of `z` or
 `position:[x,y,z]`. Preview queries return `source:null` and cannot supply a
 committed-source guard. Explicit targets preserve visible highlights.
 Inspect the preview, then use the existing `commit_face_preview` or
-`cancel_face_preview` with its token. Limits match the [terrain controls](terrain.md#set-exact-vertex-heights).
+`cancel_face_preview` with its token. Limits match the [terrain controls](terrain.md#set-exact-heights).
 
 ### Terrain border shading
 
@@ -3335,7 +3338,7 @@ counts; `native_policy` identifies the chosen policy. Native `surface` records
 remain readable through `inspect_compiled_world_lights`, with point/spot source
 associations and selection unchanged.
 
-The default-off [**Exact emission visibility**](material-emission.md#exact-brush-shadows)
+The default-off [**Exact emission visibility**](material-emission.md#exact-brush-terrain-and-prop-shadows)
 World policy uses the same draft: set `_hammerr_emission_exact_visibility` to
 `"1"` alongside the file, then commit. It is not a compile option or recipe
 field. `get_compile_settings.material_emission_exact_visibility` reports the

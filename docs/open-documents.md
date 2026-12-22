@@ -63,4 +63,4 @@ See [MCP documents](mcp.md#documents) for routing and Close tokens.
 
 ---
 
-[← Workspace layout](workspace-layout.md) · [Manual](README.md) · [Portable VMFs →](portable-maps.md)
+[← Asset panel](asset-panel.md) · [Manual](README.md) · [Portable VMFs →](portable-maps.md)

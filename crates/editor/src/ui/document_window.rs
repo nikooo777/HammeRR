@@ -302,7 +302,6 @@ impl Ui {
             rename_window,
             color_window,
             material_window,
-            surface_window,
         );
         hide_controller!(
             bulk_entities,
@@ -323,10 +322,8 @@ impl Ui {
             reference_images,
             sky3d,
             working_region,
-            overlay,
             cubemap,
             atlas,
-            terrain_triangles,
             material_replace,
             ropes,
             saved_views,

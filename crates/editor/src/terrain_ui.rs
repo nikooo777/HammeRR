@@ -4,12 +4,18 @@ use std::{
     rc::Rc,
 };
 
-use glam::DVec3;
+use editor_core::session::terrain_removal::Request;
+use editor_core::session::terrain_vertices::{
+    MAX_HEIGHT_CSV_BYTES, VertexSetFace, parse_height_csv,
+};
+use glam::{DVec2, DVec3};
+use map_core::clip::TerrainBlendMode;
 use map_core::displacement::{
-    Operation,
+    Operation, VertexSet, VertexValue,
     brush::{Axis, Blend, Brush, Sculpt},
     collision::Settings,
     edit::TerrainGrid,
+    triangles::{Choice, Settings as TriangleAccess, Triangle},
 };
 use map_core::{query::Ray, surface::FaceId};
 use render::BrushGuide;
@@ -17,9 +23,12 @@ use slint::{ComponentHandle, SharedString};
 
 use crate::count::count;
 use crate::docked_tool::{HiddenTint, Link};
+use crate::path_picker::{self, Picker};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Pointer, Session};
 use crate::{AppWindow, TerrainBrush, TerrainChange, TerrainMode, TerrainTool};
+
+const PAINT_START_PIXELS: f64 = 6.0;
 
 type Points = Vec<(FaceId, Vec<usize>)>;
 
@@ -52,12 +61,16 @@ struct State {
     target: RefCell<Option<Target>>,
     sizes: RefCell<Vec<usize>>,
     points: RefCell<Points>,
+    triangles: RefCell<Points>,
+    heights: RefCell<Option<Vec<VertexSetFace>>>,
     mask: Cell<Option<u64>>,
     preview: Cell<Option<u64>>,
+    removal: Cell<Option<u64>>,
     stroke: Cell<Option<u64>>,
     handles: Cell<Option<u64>>,
     own_highlight: Cell<Option<u64>>,
     pressed: Cell<bool>,
+    pressed_at: Cell<Option<DVec2>>,
     dragging: Cell<bool>,
     tint: HiddenTint,
     radius_chosen: Cell<bool>,
@@ -85,6 +98,34 @@ impl State {
         {
             session.cancel_face_preview();
         }
+        if let Some(token) = self.removal.take() {
+            let _ = session.cancel_terrain_triangle_removal(token);
+        }
+    }
+
+    fn component(&self, mode: TerrainMode) -> &RefCell<Points> {
+        match mode {
+            TerrainMode::Triangles => &self.triangles,
+            _ => &self.points,
+        }
+    }
+
+    fn highlight(
+        &self,
+        session: &mut Session,
+        mode: TerrainMode,
+        targets: &Points,
+    ) -> Result<(), String> {
+        if targets.is_empty() {
+            self.own_highlight.set(None);
+            return session.clear_terrain_triangle_highlight(None);
+        }
+        let token = match mode {
+            TerrainMode::Triangles => session.highlight_terrain_triangles(Actor::User, targets)?,
+            _ => session.highlight_terrain_vertices(Actor::User, targets)?,
+        };
+        self.own_highlight.set(Some(token));
+        Ok(())
     }
 }
 
@@ -245,6 +286,109 @@ fn preview_change(
     preview_edit(session, faces, operation, mask)
 }
 
+fn preview_points(
+    tool: &TerrainTool,
+    session: &mut Session,
+    state: &State,
+    faces: &[FaceId],
+) -> Result<(), String> {
+    let source = session.terrain_vertex_source();
+    if tool.get_height_file().is_empty() {
+        state.heights.take();
+    }
+    if let Some(heights) = state.heights.borrow().as_ref() {
+        return session
+            .preview_terrain_vertex_set(Actor::User, heights, source)
+            .map(|_| ());
+    }
+    if !tool.get_exact_height().trim().is_empty() {
+        let height = number(tool.get_exact_height(), "height")?;
+        let targets = state
+            .points
+            .borrow()
+            .iter()
+            .map(|(face, vertices)| VertexSetFace {
+                face: *face,
+                vertices: vertices
+                    .iter()
+                    .map(|vertex| VertexSet {
+                        vertex: *vertex,
+                        value: VertexValue::WorldZ(height),
+                    })
+                    .collect(),
+            })
+            .collect::<Vec<_>>();
+        return session
+            .preview_terrain_vertex_set(Actor::User, &targets, source)
+            .map(|_| ());
+    }
+    let offset = vector(
+        [tool.get_move_x(), tool.get_move_y(), tool.get_move_z()],
+        "distance",
+    )?;
+    let mask = state.mask.get().ok_or("Click a point first.")?;
+    session
+        .preview_terrain_vertex_move(Actor::User, faces, offset, mask)
+        .map(|_| ())
+}
+
+fn access_choice(index: i32) -> Option<Choice> {
+    match index {
+        1 => Some(Choice::Automatic),
+        2 => Some(Choice::Enabled),
+        3 => Some(Choice::Disabled),
+        _ => None,
+    }
+}
+
+fn changes_triangles(tool: &TerrainTool) -> bool {
+    tool.get_triangles() > 0
+        && (tool.get_removing() || tool.get_walking() > 0 || tool.get_building() > 0)
+}
+
+fn preview_triangles(
+    tool: &TerrainTool,
+    session: &mut Session,
+    state: &State,
+    faces: &[FaceId],
+) -> Result<(), String> {
+    if !changes_triangles(tool) {
+        return Ok(());
+    }
+    let mut targets = state.triangles.borrow().clone();
+    if !tool.get_removing() {
+        return session
+            .preview_terrain_triangle_tags(
+                Actor::User,
+                &targets,
+                TriangleAccess {
+                    walkable: access_choice(tool.get_walking()),
+                    buildable: access_choice(tool.get_building()),
+                },
+            )
+            .map(|_| ());
+    }
+    let partition_neighbors = tool.get_split_neighbors();
+    if partition_neighbors {
+        for face in faces {
+            if !targets.iter().any(|(chosen, _)| chosen == face) {
+                targets.push((*face, Vec::new()));
+            }
+        }
+    }
+    let source = session.terrain_vertex_source();
+    session.preview_terrain_triangle_removal(Request {
+        targets: &targets,
+        source,
+        blend_mode: match tool.get_cut_blend() {
+            0 => TerrainBlendMode::Exact,
+            1 => TerrainBlendMode::NativeFloat,
+            _ => TerrainBlendMode::NearestByte,
+        },
+        partition_neighbors,
+    })
+}
+
 fn preview(tool: &TerrainTool, session: &mut Session, state: &State) {
     let faces = state.faces();
     if faces.is_empty() {
@@ -255,22 +399,15 @@ fn preview(tool: &TerrainTool, session: &mut Session, state: &State) {
         TerrainMode::Brush => center(tool)
             .and_then(|center| brush_operation(tool, center))
             .and_then(|operation| preview_edit(session, &faces, operation, mask(tool, state))),
-        TerrainMode::Points => vector(
-            [tool.get_move_x(), tool.get_move_y(), tool.get_move_z()],
-            "distance",
-        )
-        .and_then(|offset| {
-            let mask = state.mask.get().ok_or("Click a point first.")?;
-            session
-                .preview_terrain_vertex_move(Actor::User, &faces, offset, mask)
-                .map(|_| ())
-        }),
+        TerrainMode::Points => preview_points(tool, session, state, &faces),
+        TerrainMode::Triangles => preview_triangles(tool, session, state, &faces),
         TerrainMode::Surface => preview_change(tool, session, state, &faces),
     };
     tool.set_summary("".into());
     match result {
         Ok(()) => {
             state.preview.set(session.face_preview_token());
+            state.removal.set(session.terrain_removal_preview_token());
             tool.set_message("".into());
         }
         Err(error) => tool.set_message(error.into()),
@@ -286,9 +423,10 @@ fn repeatable(change: TerrainChange) -> bool {
 }
 
 fn show_ready(tool: &TerrainTool, session: &Session, state: &State) {
-    let previewed = state.preview.get().is_some()
-        && state.preview.get() == session.face_preview_token()
-        && state.stroke.get().is_none();
+    let previewed = state.stroke.get().is_none()
+        && (state.preview.get().is_some() && state.preview.get() == session.face_preview_token()
+            || state.removal.get().is_some()
+                && state.removal.get() == session.terrain_removal_preview_token());
     let repeats = tool.get_mode() == TerrainMode::Surface
         && tool.get_surfaces() > 0
         && tool.get_message().is_empty()
@@ -317,16 +455,40 @@ fn keep_preview(
     Ok(())
 }
 
+fn remove_triangles(tool: &TerrainTool, session: &mut Session, state: &State, token: u64) {
+    match session.commit_terrain_triangle_removal(Actor::User, token) {
+        Ok(_) => {
+            state.removal.set(None);
+            state.triangles.borrow_mut().clear();
+            tool.set_message("".into());
+            tool.set_summary(
+                format!(
+                    "Removed {}",
+                    count(tool.get_triangles() as usize, "triangle", "triangles")
+                )
+                .into(),
+            );
+        }
+        Err(error) => tool.set_message(error.into()),
+    }
+}
+
 fn commit(tool: &TerrainTool, session: &mut Session, state: &State) {
-    if tool.get_preview_due() || state.preview.get().is_none() {
+    let previewed = state.preview.get().is_some() || state.removal.get().is_some();
+    if tool.get_preview_due() || !previewed {
         tool.set_preview_due(false);
         preview(tool, session, state);
+    }
+    if let Some(token) = state.removal.get() {
+        remove_triangles(tool, session, state, token);
     }
     if let Some(token) = state.preview.get()
         && let Err(error) = keep_preview(tool, session, state, token)
     {
         tool.set_message(error.into());
     }
+    tool.set_walking(0);
+    tool.set_building(0);
     refresh(tool, session, state);
 }
 
@@ -414,17 +576,29 @@ fn place_brush(tool: &TerrainTool, state: &State, grids: &[TerrainGrid]) {
     }
 }
 
+fn component_count(points: &Points) -> i32 {
+    points.iter().map(|(_, ids)| ids.len()).sum::<usize>() as i32
+}
+
 fn show_points(tool: &TerrainTool, session: &mut Session, state: &State, faces: &[FaceId]) {
     state
         .points
         .borrow_mut()
         .retain(|(face, _)| faces.contains(face));
+    let own_triangles = session.highlighted_terrain_triangles().is_some()
+        && state.own_highlight.get() == session.terrain_highlight_token();
     let mut mask = session.terrain_vertex_mask(faces, None).ok();
-    let kept = state.points.borrow().clone();
-    if mask.is_none() && !kept.is_empty() {
-        if let Ok(token) = session.highlight_terrain_vertices(Actor::User, &kept) {
-            state.own_highlight.set(Some(token));
-        }
+    let kept = match &mask {
+        Some(mask) if own_triangles => mask
+            .faces
+            .iter()
+            .map(|face| (face.face, face.vertices.clone()))
+            .collect(),
+        Some(_) => Points::new(),
+        None => state.points.borrow().clone(),
+    };
+    if !kept.is_empty() {
+        let _ = state.highlight(session, TerrainMode::Points, &kept);
         mask = session.terrain_vertex_mask(faces, None).ok();
     }
     state.mask.set(mask.as_ref().map(|mask| mask.token));
@@ -436,11 +610,66 @@ fn show_points(tool: &TerrainTool, session: &mut Session, state: &State, faces: 
                 .collect::<Points>()
         })
         .unwrap_or_default();
-    tool.set_points(points.iter().map(|(_, ids)| ids.len()).sum::<usize>() as i32);
+    tool.set_points(component_count(&points));
     if points.is_empty() {
         tool.set_only_points(false);
     }
     state.points.replace(points);
+}
+
+fn shared_access(triangles: &[&Triangle], enabled: fn(&Triangle) -> bool) -> &'static str {
+    let mut values = triangles.iter().map(|triangle| enabled(triangle));
+    match values.next() {
+        None => "",
+        Some(first) if values.any(|value| value != first) => "mixed",
+        Some(true) => "yes",
+        Some(false) => "no",
+    }
+}
+
+fn show_triangles(tool: &TerrainTool, session: &mut Session, state: &State, faces: &[FaceId]) {
+    if let Some(highlighted) = session.highlighted_terrain_triangles() {
+        state.triangles.replace(highlighted);
+    }
+    let mut chosen = state.triangles.take();
+    chosen.retain(|(face, ids)| faces.contains(face) && !ids.is_empty());
+    let shown = session.highlighted_terrain_triangles().is_some();
+    if !shown && (!chosen.is_empty() || state.own_highlight.get().is_some()) {
+        let _ = state.highlight(session, TerrainMode::Triangles, &chosen);
+    }
+    tool.set_triangles(component_count(&chosen));
+    let reports = session.terrain_triangles(faces, false).unwrap_or_default();
+    let selected = reports
+        .iter()
+        .flat_map(|report| {
+            let ids = chosen
+                .iter()
+                .find(|(face, _)| *face == report.face)
+                .map(|(_, ids)| ids.as_slice())
+                .unwrap_or_default();
+            ids.iter().filter_map(|id| report.triangles.get(*id))
+        })
+        .collect::<Vec<_>>();
+    tool.set_walking_now(shared_access(&selected, |triangle| triangle.walkable).into());
+    tool.set_building_now(shared_access(&selected, |triangle| triangle.buildable).into());
+    state.triangles.replace(chosen);
+    state.mask.set(None);
+}
+
+fn show_components(tool: &TerrainTool, session: &mut Session, state: &State) {
+    let faces = state.faces();
+    if faces.is_empty() {
+        return;
+    }
+    if tool.get_mode() == TerrainMode::Triangles {
+        show_triangles(tool, session, state, &faces);
+    } else {
+        show_points(tool, session, state, &faces);
+    }
+    state.target.replace(Some(Target {
+        faces,
+        ..Target::current(session)
+    }));
 }
 
 fn load(tool: &TerrainTool, session: &mut Session, state: &State) {
@@ -462,8 +691,12 @@ fn load(tool: &TerrainTool, session: &mut Session, state: &State) {
     let sizes = grids.iter().map(|grid| grid.mesh.size).collect::<Vec<_>>();
     if !other_faces && *state.sizes.borrow() != sizes {
         state.points.borrow_mut().clear();
+        state.triangles.borrow_mut().clear();
     }
     state.sizes.replace(sizes);
+    state.heights.take();
+    tool.set_height_file("".into());
+    tool.set_exact_height("".into());
     tool.set_surfaces(grids.len() as i32);
     tool.set_move_x("0".into());
     tool.set_move_y("0".into());
@@ -471,9 +704,14 @@ fn load(tool: &TerrainTool, session: &mut Session, state: &State) {
     if grids.is_empty() {
         state.mask.set(None);
         tool.set_points(0);
+        tool.set_triangles(0);
     } else {
         show_surfaces(tool, session, &grids);
-        show_points(tool, session, state, &faces);
+        state.target.replace(Some(Target {
+            faces,
+            ..Target::current(session)
+        }));
+        show_components(tool, session, state);
         if other_faces {
             tool.set_message("".into());
             tool.set_summary("".into());
@@ -483,15 +721,19 @@ fn load(tool: &TerrainTool, session: &mut Session, state: &State) {
             );
         }
     }
-    state.target.replace(Some(Target {
-        faces,
-        ..Target::current(session)
-    }));
+    if grids.is_empty() {
+        state.target.replace(Some(Target::current(session)));
+    }
     arm_handles(tool, session, state);
     show_ready(tool, session, state);
 }
 
 fn arm_handles(tool: &TerrainTool, session: &mut Session, state: &State) {
+    let marked = match tool.get_mode() {
+        TerrainMode::Points => state.faces(),
+        _ => Vec::new(),
+    };
+    session.show_terrain_points(&marked);
     if let Some(token) = state.handles.get() {
         if tool.get_mode() == TerrainMode::Points && session.check_terrain_move_token(token).is_ok()
         {
@@ -524,21 +766,17 @@ fn refresh(tool: &TerrainTool, session: &mut Session, state: &State) {
     show_ready(tool, session, state);
 }
 
-fn choose_points(tool: &TerrainTool, session: &mut Session, state: &State, points: Points) {
+fn choose_components(tool: &TerrainTool, session: &mut Session, state: &State, chosen: Points) {
+    let mode = tool.get_mode();
     state.release(session);
-    let result = if points.is_empty() {
-        session.clear_terrain_triangle_highlight(None)
-    } else {
-        session
-            .highlight_terrain_vertices(Actor::User, &points)
-            .map(|token| state.own_highlight.set(Some(token)))
-    };
-    state.points.replace(points);
+    let result = state.highlight(session, mode, &chosen);
+    state.component(mode).replace(chosen);
     match result {
         Ok(()) => tool.set_message("".into()),
         Err(error) => tool.set_message(error.into()),
     }
     load(tool, session, state);
+    tool.set_preview_due(mode == TerrainMode::Triangles && changes_triangles(tool));
 }
 
 fn toggled(mut points: Points, face: FaceId, vertex: usize) -> Points {
@@ -625,7 +863,24 @@ fn press_brush(
     Ok(true)
 }
 
-fn press_point(
+fn component_at(
+    session: &mut Session,
+    state: &State,
+    mode: TerrainMode,
+    ray: &Ray,
+) -> Result<Option<(FaceId, usize)>, String> {
+    let faces = state.faces();
+    Ok(match mode {
+        TerrainMode::Triangles => session
+            .pick_terrain_triangle(ray, &faces)?
+            .map(|hit| (hit.triangle.face, hit.triangle.triangle)),
+        _ => session
+            .pick_terrain_vertex(ray, &faces)?
+            .map(|hit| (hit.vertex.face, hit.vertex.vertex)),
+    })
+}
+
+fn press_component(
     tool: &TerrainTool,
     session: &mut Session,
     state: &State,
@@ -633,6 +888,7 @@ fn press_point(
     pointer: Pointer,
     add: bool,
 ) -> Result<bool, String> {
+    let mode = tool.get_mode();
     if !add
         && let Some(token) = state.handles.get()
         && let Some(handle) = session.pick_terrain_move_handle(pointer)
@@ -641,23 +897,90 @@ fn press_point(
         state.dragging.set(true);
         return Ok(true);
     }
-    let Some(hit) = session.pick_terrain_vertex(ray, &state.faces())? else {
-        return Ok(false);
-    };
-    if state.preview.get().is_some() {
+    if state.preview.get().is_some() && !(add && mode == TerrainMode::Triangles) {
         commit(tool, session, state);
     }
-    let points = if add {
-        toggled(
-            state.points.borrow().clone(),
-            hit.vertex.face,
-            hit.vertex.vertex,
-        )
-    } else {
-        vec![(hit.vertex.face, vec![hit.vertex.vertex])]
+    state.release(session);
+    let Some((face, id)) = component_at(session, state, mode, ray)? else {
+        refresh(tool, session, state);
+        return Ok(false);
     };
-    choose_points(tool, session, state, points);
+    let chosen = if add {
+        toggled(state.component(mode).borrow().clone(), face, id)
+    } else {
+        vec![(face, vec![id])]
+    };
+    choose_components(tool, session, state, chosen);
+    state.pressed_at.set(Some(pointer.position));
     Ok(true)
+}
+
+fn paint_component(
+    tool: &TerrainTool,
+    session: &mut Session,
+    state: &State,
+    ray: &Ray,
+    pointer: Pointer,
+) -> Result<(), String> {
+    let Some(start) = state.pressed_at.get() else {
+        return Ok(());
+    };
+    if start.distance(pointer.position) < PAINT_START_PIXELS {
+        return Ok(());
+    }
+    state.pressed_at.set(Some(DVec2::INFINITY));
+    let mode = tool.get_mode();
+    if tool.get_removing() {
+        state.release(session);
+    }
+    let Some((face, id)) = component_at(session, state, mode, ray)? else {
+        return Ok(());
+    };
+    let chosen = state.component(mode).borrow().clone();
+    let known = chosen
+        .iter()
+        .any(|(known, ids)| *known == face && ids.contains(&id));
+    if !known {
+        choose_components(tool, session, state, toggled(chosen, face, id));
+    }
+    Ok(())
+}
+
+fn read_heights(path: &std::path::Path) -> Result<Vec<VertexSetFace>, String> {
+    let size = std::fs::metadata(path)
+        .map_err(|error| error.to_string())?
+        .len();
+    if size > MAX_HEIGHT_CSV_BYTES as u64 {
+        return Err(format!(
+            "The height file is larger than {} KiB.",
+            MAX_HEIGHT_CSV_BYTES / 1024
+        ));
+    }
+    parse_height_csv(&std::fs::read_to_string(path).map_err(|error| error.to_string())?)
+}
+
+fn use_heights(
+    tool: &TerrainTool,
+    session: &mut Session,
+    state: &State,
+    path: &std::path::Path,
+) -> Result<(), String> {
+    let heights = read_heights(path)?;
+    let faces = heights.iter().map(|height| height.face).collect::<Vec<_>>();
+    session.terrain_grids(&faces, false)?;
+    session.select_faces(&faces, crate::session::SelectMode::Replace)?;
+    load(tool, session, state);
+    tool.set_height_file(
+        path.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .as_ref()
+            .into(),
+    );
+    state.heights.replace(Some(heights));
+    tool.set_message("".into());
+    tool.set_preview_due(true);
+    Ok(())
 }
 
 fn drag(session: &mut Session, state: &State, ray: &Ray, pointer: Pointer) -> Result<(), String> {
@@ -699,10 +1022,13 @@ impl Controller {
                     session.show_terrain_brush(None);
                     tool.set_message("".into());
                     tool.set_summary("".into());
-                    tool.set_preview_due(
-                        tool.get_mode() == TerrainMode::Surface && repeatable(tool.get_change()),
-                    );
+                    show_components(&tool, session, &state);
                     refresh(&tool, session, &state);
+                    tool.set_preview_due(match tool.get_mode() {
+                        TerrainMode::Surface => repeatable(tool.get_change()),
+                        TerrainMode::Triangles => changes_triangles(&tool),
+                        _ => false,
+                    });
                 });
             }
         });
@@ -710,25 +1036,68 @@ impl Controller {
             let state = state.clone();
             move || state.radius_chosen.set(true)
         });
-        tool.on_select_all_points({
+        tool.on_select_all({
             let (link, state) = (link.clone(), state.clone());
             move || {
                 link.with(|app, session| {
-                    let points = state
+                    let tool = app.global::<TerrainTool>();
+                    let components = |size: usize| match tool.get_mode() {
+                        TerrainMode::Triangles => 2 * (size - 1) * (size - 1),
+                        _ => size * size,
+                    };
+                    let chosen = state
                         .faces()
                         .into_iter()
                         .zip(state.sizes.borrow().iter())
-                        .map(|(face, size)| (face, (0..size * size).collect()))
+                        .map(|(face, size)| (face, (0..components(*size)).collect()))
                         .collect();
-                    choose_points(&app.global::<TerrainTool>(), session, &state, points);
+                    choose_components(&tool, session, &state, chosen);
                 });
             }
         });
-        tool.on_clear_points({
+        tool.on_clear_selected({
             let (link, state) = (link.clone(), state.clone());
             move || {
                 link.with(|app, session| {
-                    choose_points(&app.global::<TerrainTool>(), session, &state, Points::new());
+                    choose_components(&app.global::<TerrainTool>(), session, &state, Points::new());
+                });
+            }
+        });
+        tool.on_frame_selected({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| {
+                    let tool = app.global::<TerrainTool>();
+                    let aspect = app.get_viewport_width() / app.get_viewport_height().max(1.0);
+                    let chosen = state.component(tool.get_mode()).borrow().clone();
+                    let result = match tool.get_mode() {
+                        TerrainMode::Triangles => {
+                            session.frame_terrain_triangles(Actor::User, &chosen, aspect)
+                        }
+                        _ => session.frame_terrain_vertices(Actor::User, &chosen, aspect),
+                    };
+                    if let Err(error) = result {
+                        tool.set_message(error.into());
+                    }
+                });
+            }
+        });
+        tool.on_browse_heights({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                let (link, state) = (link.clone(), state.clone());
+                Picker {
+                    title: "Choose a height file",
+                    target: path_picker::Target::File,
+                    filter: Some(("CSV", "csv")),
+                }
+                .open("", move |path| {
+                    link.with(|app, session| {
+                        let tool = app.global::<TerrainTool>();
+                        if let Err(error) = use_heights(&tool, session, &state, &path) {
+                            tool.set_message(error.into());
+                        }
+                    });
                 });
             }
         });
@@ -752,11 +1121,13 @@ impl Controller {
                 link.with(|app, session| {
                     state.release(session);
                     session.show_terrain_brush(None);
+                    session.show_terrain_points(&[]);
                     if let Some(token) = state.own_highlight.take() {
                         let _ = session.clear_terrain_triangle_highlight(Some(token));
                     }
                     state.target.take();
                     state.points.borrow_mut().clear();
+                    state.triangles.borrow_mut().clear();
                     app.global::<TerrainTool>().set_preview_due(false);
                     state.tint.restore(session);
                 });
@@ -817,7 +1188,9 @@ impl Controller {
         }
         let result = match tool.get_mode() {
             TerrainMode::Brush if !add => press_brush(&tool, session, &self.state, ray),
-            TerrainMode::Points => press_point(&tool, session, &self.state, ray, pointer, add),
+            TerrainMode::Points | TerrainMode::Triangles => {
+                press_component(&tool, session, &self.state, ray, pointer, add)
+            }
             _ => Ok(false),
         };
         let consumed = result.unwrap_or_else(|error| {
@@ -836,6 +1209,11 @@ impl Controller {
         let tool = app.global::<TerrainTool>();
         if !self.state.dragging.get() {
             show_brush(&tool, session, &self.state, ray);
+            if self.state.pressed.get()
+                && let Err(error) = paint_component(&tool, session, &self.state, ray, pointer)
+            {
+                tool.set_message(error.into());
+            }
             return self.state.pressed.get();
         }
         match drag(session, &self.state, ray, pointer) {
@@ -858,11 +1236,13 @@ impl Controller {
             self.state.release(session);
             refresh(&tool, session, &self.state);
         }
+        self.state.pressed_at.set(None);
         self.state.pressed.replace(false)
     }
 
     pub fn abort(&self, session: &mut Session) {
         self.state.pressed.set(false);
+        self.state.pressed_at.set(None);
         if self.state.dragging.get() {
             self.state.release(session);
         }

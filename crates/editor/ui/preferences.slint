@@ -230,6 +230,8 @@ export global WorkspacePrefs {
     in-out property <bool> agent-visible: true;
     in-out property <int> agent-height: 250;
     in-out property <bool> tool-rail-visible: true;
+    in-out property <bool> assets-visible;
+    in-out property <int> assets-height: 280;
     in-out property <bool> editing-size;
     in property <string> fit;
     callback apply-layout();
@@ -487,7 +489,7 @@ component WorkspacePage inherits DefaultsPage {
     apply => { WorkspacePrefs.apply(); }
     reload => { WorkspacePrefs.reload(); }
     reset => { WorkspacePrefs.reset(); }
-    property <bool> editing: dock-size.has-focus || agent-size.has-focus;
+    property <bool> editing: dock-size.has-focus || agent-size.has-focus || assets-size.has-focus;
     changed editing => { WorkspacePrefs.editing-size = self.editing; }
     CheckBox { text: "Show dock"; checked <=> WorkspacePrefs.dock-visible; }
     FieldRow {
@@ -499,6 +501,12 @@ component WorkspacePage inherits DefaultsPage {
     FieldRow {
         label: "Preferred Agent height"; label-width: 170px; inset: false;
         agent-size := SpinBox { width: 130px; minimum: 96; maximum: 480; value <=> WorkspacePrefs.agent-height; accessible-label: "Preferred Agent height in logical pixels"; }
+        Text { text: "px"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    CheckBox { text: "Show asset panel"; checked <=> WorkspacePrefs.assets-visible; }
+    FieldRow {
+        label: "Preferred asset height"; label-width: 170px; inset: false;
+        assets-size := SpinBox { width: 130px; minimum: 160; maximum: 560; value <=> WorkspacePrefs.assets-height; accessible-label: "Preferred asset panel height in logical pixels"; }
         Text { text: "px"; color: Theme.text-muted; vertical-alignment: center; }
     }
     CheckBox { text: "Show tool rail"; checked <=> WorkspacePrefs.tool-rail-visible; }

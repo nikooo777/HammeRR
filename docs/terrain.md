@@ -20,7 +20,7 @@ keep the start position within 0.02 units of a base corner.
 
 Terrain is a sheet. Its parent volume does not seal the map or become a solid collision box.
 
-To make an opening, [remove selected triangles](#remove-selected-triangles)
+To make an opening, [remove selected triangles](#remove-triangles)
 or use [Carve terrain](brush-tools.md#carve-terrain).
 Both create native patches around the opening. Add separate brush walls
 if the opening needs thickness.
@@ -63,10 +63,10 @@ when the material has only one texture.
 Textures follow the flat base grid and keep their place when you sculpt or change
 the grid. Source terrain cannot store a mapping projected onto the sculpted shape.
 
-## Move single points
+## Move points
 
 1. In the **Terrain** panel, choose **Points**.
-2. Click a point. Ctrl+click adds or removes points; **All** takes every point.
+2. Click a point. Ctrl+click adds or removes points, and dragging across the terrain adds all points you pass. **All** and **None** take or drop every point.
 3. Drag an arrow, or type the distance in **Move by** and click **Apply**.
 
 ![Selected terrain samples with move handles](images/terrain-vertex-handles.png)
@@ -75,31 +75,14 @@ A drag is applied when you let go and follows the grid size and **Snap**.
 Turn on **Only the selected points** in **Brush** to keep a stroke inside your
 selection.
 
-## Select points and triangles
+## Set exact heights
 
-Use this window for selections by list, by triangle or by box.
+1. In **Points**, select the points to change.
+2. Type the height in **Set height**. The preview shows at once.
+3. Click **Apply**.
 
-1. Choose **Points → Triangles and exact heights…**, or **Brush → Terrain → Terrain triangles…**.
-2. Under **Select**, choose **Triangles** or **Vertices**. Then choose the **Surface**.
-3. Check rows, or use **Pick in the viewport…**.
-4. Use **Frame selected** to see the selection.
-5. Click **Use as brush mask** to keep the checked rows and close the window.
-6. The points are now selected in the **Terrain** panel. Move them there, or turn on
-   **Only the selected points** for the brushes.
-
-Triangles include all three of their points. To use a box, open **Select in a box…**,
-set its corners, then click **Select in volume** here.
-
-## Set exact vertex heights
-
-1. Open **Terrain triangles…** for the selected terrain faces.
-2. Under **Select**, choose **Vertices**.
-3. Check the vertices to change.
-4. Enter **Height (Z)** and click **Preview height**.
-5. Inspect the terrain and **World** coordinates, then click **Apply** or **Cancel**.
-
-X and Y stay fixed. To supply different heights, choose a file under **From a CSV**
-and click **Preview CSV**. Use the exact header and native vertex IDs:
+X and Y stay fixed. For a different height at each point, click **Browse…** beside
+**Heights** and choose a CSV file with this header and the native vertex IDs:
 
 ```csv
 solid,side,vertex,z
@@ -107,11 +90,9 @@ solid,side,vertex,z
 12,72,7,8191.25
 ```
 
-CSV rows choose vertices within the dialog's captured faces; checkboxes do not
-limit them. Edits preserve the viewport highlight. Failed input preserves the
-last valid preview. Supply matching border heights to keep a seam joined.
-Limits: 16 faces, 289 vertices per face, 512 KiB per CSV file, coordinates within
-±65536 units. No interpolation or automatic sewing occurs.
+The rows choose the points, whatever is selected. Supply matching border heights to
+keep a seam joined. Limits: 16 faces, 289 points per face, 512 KiB per file and
+coordinates within ±65536 units. Nothing is interpolated or sewn for you.
 
 ## Change whole surfaces
 
@@ -170,26 +151,30 @@ again or **Cancel**. Child maps remain unchanged.
 Shared borders and corners average their original positions. Fine border points follow the coarse edge.
 Interior samples stay fixed. Sewing can remove fine border detail.
 
-## Collision and triangle classes
+## Collision
 
 1. Choose **Whole surface → Collision**.
 2. Set **Physics props**, **Players** and **Shots and rays**. **Keep** leaves a setting as it is.
 3. Click **Apply**.
 
-For triangle classes, open **Terrain triangles…**, choose **Change walking and building**,
-select IDs, and set what **Players can** do there.
-These classes do not disable collision or create holes.
+## Say where players can walk
 
-## Remove selected triangles
+1. In the **Terrain** panel, choose **Triangles**.
+2. Click triangles, or drag across them. Ctrl+click adds or removes them.
+3. Under **Change**, choose **Walk and build** and set **Walking** and **Building**.
+4. Click **Apply**.
 
-1. Select terrain faces and open **Terrain triangles…**.
-2. Under **Select**, choose **Triangles**.
-3. Under **Operation**, choose **Remove them**.
-4. Select triangles in the list or use **Pick in the viewport…**. Selections remain when changing **Surface**.
-5. Choose **Texture blend**. **Keep exact** is the default; **Allow tiny rounding** and **Round to whole steps** allow the reported paint-sampling error.
-6. Enable **Split neighboring terrain as well** only to allow changes to required neighbors among the captured surfaces, including surfaces with no checked triangles.
-7. Click **Preview removal** and inspect the retained patches and counts.
-8. Click **Apply**, **Discard preview** or **Cancel**. Apply records one **Undo** step.
+These classes do not turn off collision or create holes.
+
+## Remove triangles
+
+1. In the **Terrain** panel, choose **Triangles** and select the triangles.
+2. Under **Change**, choose **Remove**. The view shows the hole at once.
+3. Choose **Blend**. **Keep exact** is the default; **Allow tiny rounding** and **Round to whole steps** allow a small error in the painted blend.
+4. Turn on **Split neighboring terrain as well** only when the panel asks for it. It lets the tool change the selected surfaces next to the hole.
+5. Click **Apply**. It is one **Undo** step.
+
+A small hole needs a 5 × 5 grid. On a finer grid, lower it first with **Whole surface → Grid resolution**.
 
 ![An opening made by removing one terrain triangle](images/terrain-triangle-hole.png)
 
@@ -198,12 +183,6 @@ surface positions, materials, UVs and triangle classes stay fixed; borders remai
 open. Selecting every triangle deletes its parent brush. Removing the final brush
 of a brush entity is refused. **Remove terrain** instead restores the parent's
 solid volume.
-
-The list keeps original source IDs while the viewport shows the retained patches.
-Source outlines are hidden during removal preview. **Pick in the viewport…**,
-**Frame selected** and **Select in volume** discard this dialog's removal draft
-before using source geometry. Failed requests preserve the last valid draft.
-A stale draft cannot be applied; **Discard preview** and **Cancel** remain available.
 
 Removal accepts 1–16 world or `func_detail` faces at powers 2–4, with one terrain
 face per parent brush. It retiles each complete retained cell into four power-2

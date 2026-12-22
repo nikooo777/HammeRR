@@ -13,6 +13,8 @@ Apply materials and control their placement on brush faces.
 5. Select a thumbnail, then click **Use material**.
 6. Click **Apply** in the inspector.
 
+Or drag a material from the [asset panel](asset-panel.md) onto a face.
+
 ![Different materials on the faces of one brush](images/face-materials.png)
 
 ![Stone, crate, door and grass materials in the material browser](images/material-browser.png)
@@ -139,8 +141,7 @@ The buttons under **Align** act at once:
 
 Each kept change and each button is one Undo step. An empty field means that the
 selected faces have different values. They keep them unless you type a new one.
-For direct projection control, open **Wrap, copy or vary textures…** and enable
-**Set the texture axes directly** under **Edit texture settings**.
+For direct projection control, open **Texture axes** in the panel.
 See [atlas-region texturing](atlas-texturing.md) for padded pixel rectangles fitted independently or continuously across coplanar faces.
 
 Zero scales and collapsed mappings stop compilation. Invalid imported faces
@@ -150,9 +151,17 @@ Use **Check map… → Review repair…** to repair supported mapping errors.
 ## Sample and wrap
 
 1. Select one face and click **Sample face texture**.
-2. Select target faces and open **Wrap, copy or vary textures…**.
-3. Choose **Paint the sampled material**, **Copy material and placement**, **Wrap across a shared edge** or **Wrap connected faces**.
-4. Preview, then apply.
+2. Open **Brush → Materials → Wrap, copy or vary textures…** and click the target faces.
+3. Click a button under **Copy from another face**. The faces change at once.
+
+| Button | Result |
+| --- | --- |
+| **Material only** | Keeps the placement on the target faces |
+| **Line up** | Copies the material and continues the placement of the sampled face |
+| **Wrap the edge** | Folds the texture around the edge that both faces share |
+| **Wrap connected** | Wraps across all selected faces that touch |
+
+**Sample** in the panel takes the texture from the selected face.
 
 Connected wrapping accepts up to 256 target faces. Disconnected or inconsistent closed chains reject.
 Terrain is excluded from wrapping.
@@ -169,11 +178,9 @@ Sampling another face cancels an open stroke.
 
 ## Vary texture offsets
 
-1. Open **Wrap, copy or vary textures… → Vary texture offsets**.
-2. Enter **Seed** and how far to shift U and V under **Up to**, in texture pixels.
-3. Click **Preview variation**, then **Apply textures**.
-
-The same seed and source reproduce the same offsets. Applying again adds another shift.
+1. Select the faces and open **Wrap, copy or vary textures…**.
+2. Under **Vary the offsets**, set how far to shift U and V, in texture pixels.
+3. Click **Shuffle**. Click it again for another variation, then press **Enter**.
 
 ## Map faces together
 

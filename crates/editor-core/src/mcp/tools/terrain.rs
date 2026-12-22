@@ -158,7 +158,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Inspect 1–16 selected/explicit terrain faces in stable inspection fan order (IDs0–31/127/511). VMF and native tag arrays use separate row-major cell pairs; returned tags belong to the inspected physical triangle. Returns each triangle's grid indices, world positions, centroid, optional raw VMF source_tags, effective walkable/buildable classifications, optional forced overrides, removed and unknown_tags. VMF source bits differ from BSP bits. preview=false (default) returns source generation/revision for preview_terrain_triangle_removal. preview=true inspects the rendered draft and returns source=null; generated child IDs do not identify original removal targets. Removed/unknown tags remain inspectable but cannot compile. UI: Terrain triangles…. No selection or history change.",
+        description = "Inspect 1–16 selected/explicit terrain faces in stable inspection fan order (IDs0–31/127/511). VMF and native tag arrays use separate row-major cell pairs; returned tags belong to the inspected physical triangle. Returns each triangle's grid indices, world positions, centroid, optional raw VMF source_tags, effective walkable/buildable classifications, optional forced overrides, removed and unknown_tags. VMF source bits differ from BSP bits. preview=false (default) returns source generation/revision for preview_terrain_triangle_removal. preview=true inspects the rendered draft and returns source=null; generated child IDs do not identify original removal targets. Removed/unknown tags remain inspectable but cannot compile. UI: Terrain panel → Triangles. No selection or history change.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn get_terrain_triangles(
@@ -179,7 +179,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Enable shared move handles for retained terrain vertices or triangle-union vertices. Requires mask_token; faces default to selected faces. Captures source, mask and shared grid snapping. Rejects active geometry previews. UI: Edit terrain… → Move selected vertices → Drag in the viewport…. Returns token for drag lifecycle."
+        description = "Enable shared move handles for retained terrain vertices or triangle-union vertices. Requires mask_token; faces default to selected faces. Captures source, mask and shared grid snapping. Rejects active geometry previews. UI: Terrain panel → Points, then drag an arrow. Returns token for drag lifecycle."
     )]
     pub(in crate::mcp) fn enable_terrain_move_handles(
         &self,
@@ -428,7 +428,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Inspect row-major terrain vertex IDs on 1–16 selected/explicit faces. Returns power, grid size and each vertex's row, column, world position, base position and alpha. preview=false (default) also returns source generation/revision for preview_terrain_vertex_set. preview=true reads draft geometry and returns source=null. IDs match get_terrain_grids and native triangle indices; start-corner rotation changes their world placement. No source/history change. UI: Terrain triangles… → Selection type → Vertices.",
+        description = "Inspect row-major terrain vertex IDs on 1–16 selected/explicit faces. Returns power, grid size and each vertex's row, column, world position, base position and alpha. preview=false (default) also returns source generation/revision for preview_terrain_vertex_set. preview=true reads draft geometry and returns source=null. IDs match get_terrain_grids and native triangle indices; start-corner rotation changes their world placement. No source/history change. UI: Terrain panel → Points.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn get_terrain_vertices(
@@ -446,7 +446,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Retain exact row-major terrain vertex subsets as cyan viewport/render_view guides and a brush mask. targets=[{face:{solid,side},vertices:[IDs]}], one entry per face, 1–16 faces; [] creates an empty selection. Replaces the shared triangle/vertex highlight atomically, returning kind, token and stale state. Invalid IDs/duplicate faces/unknown arguments preserve the prior selection. VMF/history/face selection stay fixed. Inspect with get_terrain_triangle_highlight, clear with clear_terrain_triangle_highlight and token. Use get_terrain_vertex_mask then mask_token on sculpt/blend. UI: Vertices selection checkboxes or Use selection."
+        description = "Retain exact row-major terrain vertex subsets as amber viewport/render_view guides and a brush mask. targets=[{face:{solid,side},vertices:[IDs]}], one entry per face, 1–16 faces; [] creates an empty selection. Replaces the shared triangle/vertex highlight atomically, returning kind, token and stale state. Invalid IDs/duplicate faces/unknown arguments preserve the prior selection. VMF/history/face selection stay fixed. Inspect with get_terrain_triangle_highlight, clear with clear_terrain_triangle_highlight and token. Use get_terrain_vertex_mask then mask_token on sculpt/blend. UI: Terrain panel → Points, then click points or All."
     )]
     pub(in crate::mcp) fn highlight_terrain_vertices(
         &self,
@@ -465,7 +465,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Pick the nearest vertex of the visible native terrain triangle hit by a finite world ray. faces defaults to selected terrain (1–16). Uses normalized rays, rendered drafts, front faces, nearest brush-face occlusion, hidden owners and tool-material visibility. Stable vertex-ID ties; returns hit=null when blocked/missed. Returns vertex, power, position, hit point and ray distance. Read-only; retain with highlight_terrain_vertices. UI: Vertices mode → Pick in the viewport….",
+        description = "Pick the nearest vertex of the visible native terrain triangle hit by a finite world ray. faces defaults to selected terrain (1–16). Uses normalized rays, rendered drafts, front faces, nearest brush-face occlusion, hidden owners and tool-material visibility. Stable vertex-ID ties; returns hit=null when blocked/missed. Returns vertex, power, position, hit point and ray distance. Read-only; retain with highlight_terrain_vertices. UI: Terrain panel → Points, then click a point.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn pick_terrain_vertex(
@@ -492,7 +492,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Frame explicit terrain vertex subsets at rendered draft positions. targets=[{face:{solid,side},vertices:[IDs]}], optional positive finite aspect (default16/9). Hidden/tool-filtered vertices are excluded. Empty/invalid targets or a different-power draft reject without moving the camera. Source/history/face selection stay fixed. UI: Vertices mode → Frame selected."
+        description = "Frame explicit terrain vertex subsets at rendered draft positions. targets=[{face:{solid,side},vertices:[IDs]}], optional positive finite aspect (default16/9). Hidden/tool-filtered vertices are excluded. Empty/invalid targets or a different-power draft reject without moving the camera. Source/history/face selection stay fixed. UI: Terrain panel → Points → Frame."
     )]
     pub(in crate::mcp) fn frame_terrain_vertices(
         &self,
@@ -515,7 +515,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Preview exact world XYZ movement of a retained terrain vertex mask. offset=[x,y,z] is within±4096 per axis; mask_token from get_terrain_vertex_mask is required; faces defaults to selected terrain(1–16). Explicit vertices or triangle-derived unions work. Writes selected offset rows only; base/start corners, IDs, alpha, normals/distances, material/mapping, tags and flags remain. Zero is an exact no-op. Invalid coordinates/caches/stale or replaced tokens preserve the last valid preview. Inspect get_terrain_vertices(preview=true), then commit/cancel_face_preview with state.preview_token. Apply refreshes its matching selection and makes one Undo step. UI: Edit terrain… → Move selected vertices → Move by."
+        description = "Preview exact world XYZ movement of a retained terrain vertex mask. offset=[x,y,z] is within±4096 per axis; mask_token from get_terrain_vertex_mask is required; faces defaults to selected terrain(1–16). Explicit vertices or triangle-derived unions work. Writes selected offset rows only; base/start corners, IDs, alpha, normals/distances, material/mapping, tags and flags remain. Zero is an exact no-op. Invalid coordinates/caches/stale or replaced tokens preserve the last valid preview. Inspect get_terrain_vertices(preview=true), then commit/cancel_face_preview with state.preview_token. Apply refreshes its matching selection and makes one Undo step. UI: Terrain panel → Points → Move by."
     )]
     pub(in crate::mcp) fn preview_terrain_vertex_move(
         &self,
@@ -540,7 +540,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Preview absolute native terrain samples on 1–16 explicit faces, up to 289 unique vertices per face (4624 total). First inspect get_terrain_vertices(preview=false), then pass its source generation/revision and targets=[{face:{solid,side},vertices:[{vertex,z}|{vertex,position:[x,y,z]}]}]. Values must be finite and within ±65536; z preserves source X/Y. Each sample has exactly one value; duplicates, missing/invalid IDs, malformed caches and stale source guards reject atomically, retaining the previous preview and visible highlight. Explicit targets do not install a highlight or require a mask token. Replaces the shared face preview on success. Writes offsets only, retaining native IDs, base/start corners, alpha, normals/distances, tags, flags and mapping. Unrepresentable exact positions refuse instead of rounding. No automatic edge sewing: supply equal matching border positions to retain seams; mixed-power display/native LOD rules still apply. Inspect get_terrain_vertices(preview=true), then commit/cancel_face_preview using state.preview_token. One Undo step. UI: Terrain triangles… → Vertices → World Z / Preview height, or Preview CSV with solid,side,vertex,z rows (512 KiB maximum)."
+        description = "Preview absolute native terrain samples on 1–16 explicit faces, up to 289 unique vertices per face (4624 total). First inspect get_terrain_vertices(preview=false), then pass its source generation/revision and targets=[{face:{solid,side},vertices:[{vertex,z}|{vertex,position:[x,y,z]}]}]. Values must be finite and within ±65536; z preserves source X/Y. Each sample has exactly one value; duplicates, missing/invalid IDs, malformed caches and stale source guards reject atomically, retaining the previous preview and visible highlight. Explicit targets do not install a highlight or require a mask token. Replaces the shared face preview on success. Writes offsets only, retaining native IDs, base/start corners, alpha, normals/distances, tags, flags and mapping. Unrepresentable exact positions refuse instead of rounding. No automatic edge sewing: supply equal matching border positions to retain seams; mixed-power display/native LOD rules still apply. Inspect get_terrain_vertices(preview=true), then commit/cancel_face_preview using state.preview_token. One Undo step. UI: Terrain panel → Points → Set height, or Heights from a CSV file with solid,side,vertex,z rows (512 KiB maximum)."
     )]
     pub(in crate::mcp) fn preview_terrain_vertex_set(
         &self,
@@ -593,7 +593,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Find exact terrain vertices inside a current select_volume(preview=true) box. volume_token is required; faces defaults to selected terrain (1–16). Uses displaced draft positions, hidden/tool filtering and inclusive point containment; both box rules produce the same vertex set. Read-only, returning targets for highlight_terrain_vertices. Stale/replaced volume tokens reject. UI: Vertices mode → Select in volume.",
+        description = "Find exact terrain vertices inside a current select_volume(preview=true) box. volume_token is required; faces defaults to selected terrain (1–16). Uses displaced draft positions, hidden/tool filtering and inclusive point containment; both box rules produce the same vertex set. Read-only, returning targets for highlight_terrain_vertices. Stale/replaced volume tokens reject. No UI for boxes; drag across the terrain in the Terrain panel → Points instead.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn get_terrain_volume_vertices(
@@ -615,7 +615,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Atomically retain exact terrain vertices inside a guarded volume box as the shared cyan selection/brush mask. Arguments and filtering match get_terrain_volume_vertices. Returns targets and highlight token/kind/stale state. Source/history/face selection stay fixed; invalid/stale batches preserve prior guides. UI: preview Select in a box… then Vertices mode → Select in volume."
+        description = "Atomically retain exact terrain vertices inside a guarded volume box as the shared amber selection/brush mask. Arguments and filtering match get_terrain_volume_vertices. Returns targets and highlight token/kind/stale state. Source/history/face selection stay fixed; invalid/stale batches preserve prior guides. No UI for boxes; drag across the terrain in the Terrain panel → Points instead."
     )]
     pub(in crate::mcp) fn select_terrain_vertices_in_volume(
         &self,
@@ -647,7 +647,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Preview removing selected original terrain triangles through real native patches with open borders. First get_terrain_triangles(preview=false) and pass its source generation/revision plus targets=[{face:{solid,side},triangles:[inspection fan IDs]}]. IDs are distinct from VMF row-major tags and generated child IDs. Each source has one displaced face, power2–4, up to16 faces. Removing every triangle deletes its parent brush; empty brush entities refuse. blend_mode is exact(default), native_float or nearest_byte, with certified bounds reported. partition_neighbors defaults false; true authorizes only supplied faces, including explicit empty triangle rows, for required neighbor partition. Empty rows with false and an all-empty batch refuse. Retains source terrain material/UV/paint/editing fields under the shared native/resource proofs; no removal flag, carrier cage substitution or fallback mode. Invalid inputs or changed sources preserve the previous valid draft/map/IDs/history. render_view shares the draft; get_terrain_triangle_removal reports actual output lineage. Apply/cancel require its owned token. UI: Terrain triangles… → Operation → Remove them."
+        description = "Preview removing selected original terrain triangles through real native patches with open borders. First get_terrain_triangles(preview=false) and pass its source generation/revision plus targets=[{face:{solid,side},triangles:[inspection fan IDs]}]. IDs are distinct from VMF row-major tags and generated child IDs. Each source has one displaced face, power2–4, up to16 faces. Removing every triangle deletes its parent brush; empty brush entities refuse. blend_mode is exact(default), native_float or nearest_byte, with certified bounds reported. partition_neighbors defaults false; true authorizes only supplied faces, including explicit empty triangle rows, for required neighbor partition. Empty rows with false and an all-empty batch refuse. Retains source terrain material/UV/paint/editing fields under the shared native/resource proofs; no removal flag, carrier cage substitution or fallback mode. Invalid inputs or changed sources preserve the previous valid draft/map/IDs/history. render_view shares the draft; get_terrain_triangle_removal reports actual output lineage. Apply/cancel require its owned token. UI: Terrain panel → Triangles → Remove."
     )]
     pub(in crate::mcp) fn preview_terrain_triangle_removal(
         &self,
@@ -701,7 +701,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Preview walkability/buildability classifications on arbitrary native triangle subsets in1–16 terrain faces. targets=[{face:{solid,side},triangles:[stable inspection IDs]}], one target per face. walkable/buildable accept automatic/enabled/disabled; omitted settings preserve current values. Automatic recomputes selected cached classification from source slope; enabled/disabled author a VMF force override. These are engine classifications, not collision switches. Geometry, alpha, IDs, other triangle tags and metadata remain. Invalid IDs/malformed rows reject atomically. Inspect get_terrain_triangles(preview=true), then commit/cancel_face_preview with state.preview_token. Use preview_terrain_triangle_removal for structural removal. UI: Terrain triangles…."
+        description = "Preview walkability/buildability classifications on arbitrary native triangle subsets in1–16 terrain faces. targets=[{face:{solid,side},triangles:[stable inspection IDs]}], one target per face. walkable/buildable accept automatic/enabled/disabled; omitted settings preserve current values. Automatic recomputes selected cached classification from source slope; enabled/disabled author a VMF force override. These are engine classifications, not collision switches. Geometry, alpha, IDs, other triangle tags and metadata remain. Invalid IDs/malformed rows reject atomically. Inspect get_terrain_triangles(preview=true), then commit/cancel_face_preview with state.preview_token. Use preview_terrain_triangle_removal for structural removal. UI: Terrain panel → Triangles → Walk and build."
     )]
     pub(in crate::mcp) fn preview_terrain_triangle_tags(
         &self,
@@ -729,7 +729,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Select and highlight native triangle subsets from a current volume box in one shared atomic operation. volume_token and optional terrain faces match get_terrain_volume_triangles. Uses the volume's contained/intersecting rule, actual displaced geometry and hidden/tool filtering. Replaces triangle highlights while preserving face selection, VMF/history and the box. Returns highlight state and target lists. UI: Terrain triangles… → Select in volume."
+        description = "Select and highlight native triangle subsets from a current volume box in one shared atomic operation. volume_token and optional terrain faces match get_terrain_volume_triangles. Uses the volume's contained/intersecting rule, actual displaced geometry and hidden/tool filtering. Replaces triangle highlights while preserving face selection, VMF/history and the box. Returns highlight state and target lists. No UI for boxes; drag across the terrain in the Terrain panel → Triangles instead."
     )]
     pub(in crate::mcp) fn select_terrain_triangles_in_volume(
         &self,
@@ -753,7 +753,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Find native terrain triangles within a current select_volume(preview=true) box, using its contained/intersecting rule and actual displaced positions. volume_token is required; faces defaults to selected terrain faces (1–16). Hidden owners/tool-filtered faces stay excluded. Returns bounded targets suitable for highlight_terrain_triangles or classification edits, without changing VMF/history/face selection. Stale/replaced volume tokens reject. UI: preview a Select in a box… box, then Terrain triangles… → Select in volume.",
+        description = "Find native terrain triangles within a current select_volume(preview=true) box, using its contained/intersecting rule and actual displaced positions. volume_token is required; faces defaults to selected terrain faces (1–16). Hidden owners/tool-filtered faces stay excluded. Returns bounded targets suitable for highlight_terrain_triangles or classification edits, without changing VMF/history/face selection. Stale/replaced volume tokens reject. No UI for boxes; drag across the terrain in the Terrain panel → Triangles instead.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn get_terrain_volume_triangles(
@@ -803,7 +803,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Highlight arbitrary native triangle subsets in both viewport and render_view. targets=[{face:{solid,side},triangles:[IDs]}] supports1–16 faces; [] creates an empty highlight. Does not alter VMF/history or face selection. Invalid batches preserve previous highlights. Returned token guards clear_terrain_triangle_highlight; replacing the map/source or previewing another grid power makes this highlight stale. UI: Terrain triangles… checkboxes and Select surface."
+        description = "Highlight arbitrary native triangle subsets in both viewport and render_view. targets=[{face:{solid,side},triangles:[IDs]}] supports1–16 faces; [] creates an empty highlight. Does not alter VMF/history or face selection. Invalid batches preserve previous highlights. Returned token guards clear_terrain_triangle_highlight; replacing the map/source or previewing another grid power makes this highlight stale. UI: Terrain panel → Triangles, then click triangles or All."
     )]
     pub(in crate::mcp) fn highlight_terrain_triangles(
         &self,
@@ -822,7 +822,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Clear the shared terrain triangle/vertex highlight, optionally guarded by its token. A replaced token rejects without clearing another actor's guides. No map/history/selection edit. UI: Cancel or Clear selection in Terrain triangles…."
+        description = "Clear the shared terrain triangle/vertex highlight, optionally guarded by its token. A replaced token rejects without clearing another actor's guides. No map/history/selection edit. UI: Clear in the Terrain panel → Points or Triangles."
     )]
     pub(in crate::mcp) fn clear_terrain_triangle_highlight(
         &self,
@@ -838,7 +838,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Pick a native terrain triangle from a finite world ray, normalized internally. faces defaults to selected terrain faces (1–16). Uses rendered preview geometry, front faces, hidden owners, tool-material visibility and nearest visible brush-face occlusion. Returns hit=null if blocked or missed. IDs follow get_terrain_triangles(preview=true). Read-only: use highlight_terrain_triangles for guides and preview_terrain_triangle_tags for edits. UI: Pick in the viewport….",
+        description = "Pick a native terrain triangle from a finite world ray, normalized internally. faces defaults to selected terrain faces (1–16). Uses rendered preview geometry, front faces, hidden owners, tool-material visibility and nearest visible brush-face occlusion. Returns hit=null if blocked or missed. IDs follow get_terrain_triangles(preview=true). Read-only: use highlight_terrain_triangles for guides and preview_terrain_triangle_tags for edits. UI: Terrain panel → Triangles, then click a triangle.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn pick_terrain_triangle(
@@ -888,7 +888,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Preview changing selected or explicit terrain grids to power 2/3/4. Refinement samples the old triangles, preserving shared heights/blends; coarsening can lose detail. Preserves start corners, IDs and face metadata. Rejects malformed data, mixed triangle tags, restricted vertex masks, nonzero offset normals and extra terrain blocks atomically. Preserves the subdivision marker; the marker alone does not block resizing. Source/history stay unchanged. Review get_terrain_grids(preview=true) or render_view, then commit_face_preview or cancel_face_preview with state.preview_token. UI: Edit terrain… with Grid resolution."
+        description = "Preview changing selected or explicit terrain grids to power 2/3/4. Refinement samples the old triangles, preserving shared heights/blends; coarsening can lose detail. Preserves start corners, IDs and face metadata. Rejects malformed data, mixed triangle tags, restricted vertex masks, nonzero offset normals and extra terrain blocks atomically. Preserves the subdivision marker; the marker alone does not block resizing. Source/history stay unchanged. Review get_terrain_grids(preview=true) or render_view, then commit_face_preview or cancel_face_preview with state.preview_token. UI: Terrain panel → Whole surface → Grid resolution."
     )]
     pub(in crate::mcp) fn preview_terrain_resolution(
         &self,

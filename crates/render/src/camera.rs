@@ -249,6 +249,9 @@ impl Camera {
 
     /// Frames a bounding box from `direction` (pointing from the camera
     /// toward the box) so all of it fits in view.
+    const MIN_FRAMED_RADIUS: f32 = 16.0;
+    const MIN_CLOSE_UP_RADIUS: f32 = 1.0;
+
     pub fn framing(
         mins: Vec3,
         maxs: Vec3,
@@ -256,8 +259,28 @@ impl Camera {
         fov_y_degrees: f32,
         aspect: f32,
     ) -> Self {
-        let center = (mins + maxs) * 0.5;
-        let radius = ((maxs - mins).length() * 0.5).max(16.0);
+        let radius = ((maxs - mins).length() * 0.5).max(Self::MIN_FRAMED_RADIUS);
+        Self::facing(
+            (mins + maxs) * 0.5,
+            radius,
+            direction,
+            fov_y_degrees,
+            aspect,
+        )
+    }
+
+    pub fn close_up(self, mins: Vec3, maxs: Vec3, aspect: f32) -> Self {
+        let radius = ((maxs - mins).length() * 0.5).max(Self::MIN_CLOSE_UP_RADIUS);
+        Self::facing(
+            (mins + maxs) * 0.5,
+            radius,
+            self.forward(),
+            self.fov_y_degrees,
+            aspect,
+        )
+    }
+
+    fn facing(center: Vec3, radius: f32, direction: Vec3, fov_y_degrees: f32, aspect: f32) -> Self {
         let vertical = fov_y_degrees.to_radians() * 0.5;
         let horizontal = (vertical.tan() * aspect).atan();
         let distance = (radius / vertical.min(horizontal).sin()).max(radius + Self::NEAR);

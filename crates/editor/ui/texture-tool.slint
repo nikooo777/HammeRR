@@ -1,8 +1,9 @@
 import { Theme } from "theme.slint";
-import { FieldRow, MaterialBlock, SectionHeader, ToolPanel } from "kit.slint";
+import { FieldRow, MaterialBlock, MutedText, SectionHeader, ToolPanel, VectorRow } from "kit.slint";
 import { Button, LineEdit } from "widgets.slint";
 
 export enum TextureAction { left, center, right, top, middle, bottom, fit, world, face, turn }
+export enum TexturePaint { material, placement, edge, connected }
 
 export global TextureTool {
     in property <int> faces;
@@ -14,6 +15,22 @@ export global TextureTool {
     in-out property <string> scale-v;
     in-out property <string> rotation;
     in-out property <string> lightmap-scale;
+    in-out property <string> u-x;
+    in-out property <string> u-y;
+    in-out property <string> u-z;
+    in-out property <string> v-x;
+    in-out property <string> v-y;
+    in-out property <string> v-z;
+    in-out property <bool> axes-edited;
+    in property <string> sample;
+    in property <image> sample-image;
+    in-out property <string> vary-u: "16";
+    in-out property <string> vary-v: "16";
+    in property <bool> varying;
+    in-out property <bool> show-align: true;
+    in-out property <bool> show-copy;
+    in-out property <bool> show-vary;
+    in-out property <bool> show-axes;
     in property <bool> ready;
     in property <string> summary;
     in property <string> message;
@@ -21,7 +38,10 @@ export global TextureTool {
     callback material-changed();
     callback browse-material();
     callback act(TextureAction);
-    callback more();
+    callback sample-face();
+    callback paint(TexturePaint);
+    callback vary(bool);
+    callback fit-atlas();
     callback preview();
     callback apply();
     callback cancel();
@@ -34,6 +54,15 @@ component ActionButton inherits Button {
     min-width: 0px;
     enabled: TextureTool.faces > 0;
     clicked => { TextureTool.act(root.action); }
+}
+
+component PaintButton inherits Button {
+    in property <TexturePaint> paint;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    min-width: 0px;
+    enabled: TextureTool.faces > 0 && TextureTool.sample != "";
+    clicked => { TextureTool.paint(root.paint); }
 }
 
 component PairRow inherits FieldRow {
@@ -68,7 +97,7 @@ export component TexturePanel inherits ToolPanel {
     PairRow { name: "Scale"; u <=> TextureTool.scale-u; v <=> TextureTool.scale-v; edited => { root.preview-due = true; } }
     FieldRow {
         label: "Rotation"; inset: false;
-        LineEdit { enabled: TextureTool.faces > 0; horizontal-stretch: 1; text <=> TextureTool.rotation; input-type: decimal; placeholder-text: "Mixed"; accessible-label: "Rotation"; edited => { root.preview-due = true; } }
+        LineEdit { enabled: TextureTool.faces > 0 && !TextureTool.axes-edited; horizontal-stretch: 1; text <=> TextureTool.rotation; input-type: decimal; placeholder-text: "Mixed"; accessible-label: "Rotation"; edited => { root.preview-due = true; } }
         Button { text: "Turn 90°"; enabled: TextureTool.faces > 0; clicked => { TextureTool.act(TextureAction.turn); } }
     }
     FieldRow {
@@ -76,28 +105,69 @@ export component TexturePanel inherits ToolPanel {
         LineEdit { enabled: TextureTool.faces > 0; horizontal-stretch: 1; text <=> TextureTool.lightmap-scale; input-type: number; placeholder-text: "Mixed"; accessible-label: "Lightmap scale"; edited => { root.preview-due = true; } }
         Text { text: "units per pixel"; color: Theme.text-muted; vertical-alignment: center; }
     }
-    SectionHeader { text: "Align"; inset: false; collapsible: false; }
-    HorizontalLayout {
+    SectionHeader { text: "Align"; inset: false; expanded <=> TextureTool.show-align; }
+    if TextureTool.show-align: HorizontalLayout {
         spacing: Theme.space-sm;
         ActionButton { text: "Left"; action: TextureAction.left; }
         ActionButton { text: "Center"; action: TextureAction.center; }
         ActionButton { text: "Right"; action: TextureAction.right; }
     }
-    HorizontalLayout {
+    if TextureTool.show-align: HorizontalLayout {
         spacing: Theme.space-sm;
         ActionButton { text: "Top"; action: TextureAction.top; }
         ActionButton { text: "Middle"; action: TextureAction.middle; }
         ActionButton { text: "Bottom"; action: TextureAction.bottom; }
     }
-    HorizontalLayout {
+    if TextureTool.show-align: HorizontalLayout {
         spacing: Theme.space-sm;
         ActionButton { text: "Fit to face"; action: TextureAction.fit; }
         ActionButton { text: "To world"; action: TextureAction.world; }
         ActionButton { text: "To face"; action: TextureAction.face; }
     }
+    SectionHeader { text: "Copy from another face"; inset: false; expanded <=> TextureTool.show-copy; }
+    if TextureTool.show-copy: HorizontalLayout {
+        spacing: Theme.space;
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            background: Theme.field;
+            border-color: Theme.border;
+            border-width: 1px;
+            border-radius: Theme.radius-sm;
+            clip: true;
+            Image { width: parent.width; height: parent.height; source: TextureTool.sample-image; image-fit: contain; }
+        }
+        Text { text: TextureTool.sample == "" ? "Click the face to copy, then Sample." : TextureTool.sample; color: TextureTool.sample == "" ? Theme.text-muted : Theme.text; wrap: char-wrap; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; }
+        VerticalLayout {
+            alignment: center;
+            Button { text: "Sample"; enabled: TextureTool.faces == 1; clicked => { TextureTool.sample-face(); } }
+        }
+    }
+    if TextureTool.show-copy: HorizontalLayout {
+        spacing: Theme.space-sm;
+        PaintButton { text: "Material only"; paint: TexturePaint.material; }
+        PaintButton { text: "Line up"; paint: TexturePaint.placement; }
+    }
+    if TextureTool.show-copy: HorizontalLayout {
+        spacing: Theme.space-sm;
+        PaintButton { text: "Wrap the edge"; paint: TexturePaint.edge; }
+        PaintButton { text: "Wrap connected"; paint: TexturePaint.connected; }
+    }
+    if TextureTool.show-copy: MutedText { text: "Then click the target faces. Line up suits parallel faces. Wrapping continues the texture around the edges they share."; }
+    SectionHeader { text: "Vary the offsets"; inset: false; expanded <=> TextureTool.show-vary; }
+    if TextureTool.show-vary: PairRow { name: "Up to"; u <=> TextureTool.vary-u; v <=> TextureTool.vary-v; edited => { if TextureTool.varying { TextureTool.vary(false); } } }
+    if TextureTool.show-vary: HorizontalLayout {
+        spacing: Theme.space;
+        Button { text: "Shuffle"; enabled: TextureTool.faces > 0; clicked => { TextureTool.vary(true); } }
+        MutedText { text: "Shifts each face by a random amount, in texture pixels."; horizontal-stretch: 1; vertical-alignment: center; }
+    }
+    SectionHeader { text: "Texture axes"; inset: false; expanded <=> TextureTool.show-axes; }
+    if TextureTool.show-axes: VectorRow { label: "U axis"; label-width: 60px; enabled: TextureTool.faces > 0; x-text <=> TextureTool.u-x; y-text <=> TextureTool.u-y; z-text <=> TextureTool.u-z; edited => { TextureTool.axes-edited = true; root.preview-due = true; } }
+    if TextureTool.show-axes: VectorRow { label: "V axis"; label-width: 60px; enabled: TextureTool.faces > 0; x-text <=> TextureTool.v-x; y-text <=> TextureTool.v-y; z-text <=> TextureTool.v-z; edited => { TextureTool.axes-edited = true; root.preview-due = true; } }
+    if TextureTool.show-axes: MutedText { text: "U runs across the texture and V runs down it."; }
     SectionHeader { text: "More"; inset: false; collapsible: false; }
     HorizontalLayout {
-        Button { text: "Wrap, copy or vary textures…"; enabled: TextureTool.faces > 0; clicked => { TextureTool.more(); } }
+        Button { text: "Fit atlas region…"; enabled: TextureTool.faces > 0; clicked => { TextureTool.fit-atlas(); } }
         Rectangle { horizontal-stretch: 1; }
     }
 }

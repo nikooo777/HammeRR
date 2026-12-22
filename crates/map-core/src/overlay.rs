@@ -1,6 +1,6 @@
 use std::{cell::OnceCell, collections::BTreeSet};
 
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 use source_formats::{
     bsp,
     gamefs::asset_relative,
@@ -65,6 +65,22 @@ impl Definition {
         let v = DVec3::from_array(self.basis_v);
         self.uv_points
             .map(|point| (origin + u * point[0] + v * point[1]).to_array())
+    }
+
+    pub fn covers(&self, side: u32, point: DVec3) -> bool {
+        let offset = point - DVec3::from_array(self.basis_origin);
+        let spot = DVec2::new(
+            offset.dot(DVec3::from_array(self.basis_u)),
+            offset.dot(DVec3::from_array(self.basis_v)),
+        );
+        let corners = self
+            .uv_points
+            .map(|corner| DVec2::new(corner[0], corner[1]));
+        let turns: [f64; 4] = std::array::from_fn(|index| {
+            (corners[(index + 1) % 4] - corners[index]).perp_dot(spot - corners[index])
+        });
+        self.sides.contains(&side)
+            && (turns.iter().all(|turn| *turn >= 0.0) || turns.iter().all(|turn| *turn <= 0.0))
     }
 
     pub fn fade_squared(&self) -> Result<[f32; 2], String> {
@@ -228,6 +244,36 @@ fn vector(entity: &Entity, key: &str) -> Result<[f64; 3], String> {
         .and_then(parse_vec3)
         .map(|value| value.to_array())
         .ok_or_else(|| format!("Overlay {key} must contain three finite native numbers"))
+}
+
+pub fn is_overlay(entity: &Entity) -> bool {
+    water::is_transition(entity)
+        || entity
+            .classname()
+            .is_some_and(|name| name.eq_ignore_ascii_case("info_overlay"))
+}
+
+pub fn topmost_at<'a>(
+    entities: impl Iterator<Item = &'a Entity>,
+    side: u32,
+    point: DVec3,
+) -> Option<u32> {
+    entities
+        .filter(|entity| is_overlay(entity))
+        .filter_map(|entity| {
+            let definitions = if water::is_transition(entity) {
+                water::parse(entity).ok()?
+            } else {
+                vec![parse(entity).ok()?]
+            };
+            definitions
+                .iter()
+                .filter(|definition| definition.covers(side, point))
+                .map(|definition| (definition.options.render_order, entity.id))
+                .max()
+        })
+        .max()
+        .map(|(_, id)| id)
 }
 
 pub fn parse(entity: &Entity) -> Result<Definition, String> {

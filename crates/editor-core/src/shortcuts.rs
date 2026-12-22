@@ -40,6 +40,7 @@ pub enum Command {
     Objects,
     Faces,
     ShowGrid,
+    AssetPanel,
     SnapToGrid,
     ToolTextures,
     SelectionOutlines,
@@ -60,7 +61,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 37] = [
         Self::NewMap,
         Self::OpenMap,
         Self::SaveMap,
@@ -80,6 +81,7 @@ impl Command {
         Self::Objects,
         Self::Faces,
         Self::ShowGrid,
+        Self::AssetPanel,
         Self::SnapToGrid,
         Self::ToolTextures,
         Self::SelectionOutlines,
@@ -120,6 +122,7 @@ impl Command {
             Self::Objects => "Objects",
             Self::Faces => "Faces",
             Self::ShowGrid => "Show grid",
+            Self::AssetPanel => "Asset panel",
             Self::SnapToGrid => "Snap to grid",
             Self::ToolTextures => "Tool textures",
             Self::SelectionOutlines => "Selection outlines",
@@ -222,6 +225,8 @@ pub struct Bindings {
     pub faces: Slots,
     #[serde(default)]
     pub show_grid: Slots,
+    #[serde(default)]
+    pub asset_panel: Slots,
     #[serde(default)]
     pub snap_to_grid: Slots,
     #[serde(default)]
@@ -354,6 +359,7 @@ impl Default for Bindings {
             objects: [None, None],
             faces: [None, None],
             show_grid: [None, None],
+            asset_panel: [chord("B", true, false), None],
             snap_to_grid: [None, None],
             tool_textures: [None, None],
             selection_outlines: [None, None],
@@ -444,6 +450,7 @@ impl Bindings {
             Command::Objects => &self.objects,
             Command::Faces => &self.faces,
             Command::ShowGrid => &self.show_grid,
+            Command::AssetPanel => &self.asset_panel,
             Command::SnapToGrid => &self.snap_to_grid,
             Command::ToolTextures => &self.tool_textures,
             Command::SelectionOutlines => &self.selection_outlines,
@@ -485,6 +492,7 @@ impl Bindings {
             Command::Objects => &mut self.objects,
             Command::Faces => &mut self.faces,
             Command::ShowGrid => &mut self.show_grid,
+            Command::AssetPanel => &mut self.asset_panel,
             Command::SnapToGrid => &mut self.snap_to_grid,
             Command::ToolTextures => &mut self.tool_textures,
             Command::SelectionOutlines => &mut self.selection_outlines,

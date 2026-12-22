@@ -10,6 +10,8 @@ use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Pointer, Session};
 use crate::{AppWindow, PasteTool};
 
+const STEPS_PER_UNIT: f64 = 1000.0;
+
 type Setter = fn(&PasteTool, SharedString);
 
 const OFFSET: [Setter; 3] = [
@@ -232,7 +234,8 @@ pub fn place(
             moved[axis] = (moved[axis] / spatial.grid_size).round() * spatial.grid_size;
         }
     }
-    set_vector(tool, OFFSET, offset(tool)? + moved);
+    let placed = (offset(tool)? + moved) * STEPS_PER_UNIT;
+    set_vector(tool, OFFSET, placed.round() / STEPS_PER_UNIT);
     preview(tool, session);
     Ok(())
 }

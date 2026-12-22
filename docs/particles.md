@@ -11,6 +11,8 @@ Assign a named particle system to an entity and preview supported effects.
 5. Click **Use effect** to assign it to every selected entity in one Undo
    step, or **Cancel** to discard the choice.
 
+To place an effect in one step, drag it into the view from the [asset panel](asset-panel.md).
+
 **VALUES IN THE MAP NOW** lists the effect of each selected entity.
 
 Use **Reload particles** after changing assets. Reopen the browser afterward.

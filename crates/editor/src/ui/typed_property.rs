@@ -210,7 +210,7 @@ fn write(app: &AppWindow, ui: &SharedUi, entity: u32, field: &Field, text: Strin
 fn rename(app: &AppWindow, ui: &SharedUi, entity: u32, name: String) {
     let shared = session_of(ui);
     let mut session = lock(&shared);
-    match session.rename_entity_directly(Actor::User, entity, &name) {
+    match session.rename_entity_directly(Actor::User, entity, name.trim()) {
         Ok(true) => {}
         Ok(false) => {
             show_stored(app, &mut session);

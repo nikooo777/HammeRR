@@ -83,7 +83,7 @@ impl Policies {
 
 pub(super) fn planned_names_with(
     document: &Document,
-    names: &BTreeMap<String, (u32, String)>,
+    names: &SourceNames,
     scan: &[references::Reference],
     count: u32,
     policies: &Policies,
@@ -102,7 +102,8 @@ pub(super) fn planned_names_with(
         let index = policies.naming.start_index + offset;
         let naming = &policies.naming;
         let mut batch = BTreeMap::new();
-        for (key, (_, name)) in names {
+        for (key, members) in names {
+            let (_, name) = &members[0];
             let stem = match naming.style {
                 NameStyle::SourceSuffix => {
                     format!("{}{name}{}{index}", naming.prefix, naming.suffix)

@@ -582,23 +582,9 @@ pub fn paste(
     let mut scan = references::scan(tx.document(), catalog);
     scan.extend(references::scan(source, catalog));
     let renamed = if options.restore_names {
-        let mut restored = BTreeMap::new();
-        for (key, (_, name)) in &names {
-            if tx.document().vmf().entities.iter().any(|entity| {
-                entity
-                    .properties
-                    .get("targetname")
-                    .is_some_and(|existing| existing.eq_ignore_ascii_case(name))
-            }) {
-                return Err(invalid(format!("Cut name {name} is already occupied")));
-            }
-            restored.insert(key.clone(), name.clone());
-        }
-        restored
+        None
     } else {
-        repeat::planned_names(tx.document(), &names, &scan, 1)?
-            .pop()
-            .unwrap()
+        repeat::planned_names(tx.document(), &names, &scan, 1)?.pop()
     };
     let excluded_objects = source.vmf().object_ids().collect::<BTreeSet<_>>();
     let excluded_sides = source.vmf().side_ids().collect::<BTreeSet<_>>();
@@ -678,7 +664,10 @@ pub fn paste(
                     .filter(|name| !name.is_empty())
                     .map(str::to_owned)
                 {
-                    let after = renamed[&before.to_ascii_lowercase()].clone();
+                    let after = renamed
+                        .as_ref()
+                        .map_or(&before, |names| &names[&before.to_ascii_lowercase()])
+                        .clone();
                     entity.properties.set("targetname", &after);
                     result.names.push(repeat::Name {
                         source: id,
@@ -696,10 +685,12 @@ pub fn paste(
                     if value.get(reference.span.clone()) != Some(reference.target.as_str()) {
                         return Err(invalid("Copied reference span changed"));
                     }
-                    value.replace_range(
-                        reference.span.clone(),
-                        &renamed[&reference.target.to_ascii_lowercase()],
-                    );
+                    if let Some(names) = &renamed {
+                        value.replace_range(
+                            reference.span.clone(),
+                            &names[&reference.target.to_ascii_lowercase()],
+                        );
+                    }
                 }
                 edit::translate_entity(&mut entity, DVec3::ZERO, options.texture_lock)?;
                 tx.add_entity(entity)?

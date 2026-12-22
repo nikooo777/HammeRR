@@ -60,6 +60,7 @@ policies, with no old object IDs or captured source frame.
 | **Other links → Do not allow** | Refuses objects with links to other objects. |
 
 The default names use the original name, `_copy` and an index starting at 1.
+Entities that share a name share the new name in each copy.
 Name collisions receive a checked suffix. Ambiguous links and names that would
 acquire existing references refuse. Procedural `!` targets keep their intrinsic
 behavior.
@@ -102,7 +103,7 @@ them attached to their target surfaces. One Undo removes the whole placement.
 - Scatter heading ranges stay within ±360°; scale factors must be positive. Normal offset stays within ±65536 units.
 - Scatter targets are authored brush faces and terrain. Model, instance and animated surfaces are unsupported.
 - Complex targets can exceed the surface work limits and refuse before preview.
-- Ambiguous names, scripted internal links and unsupported numeric references reject.
+- Ambiguous links, scripted internal links and unsupported numeric references reject.
 - Rotation or scaling rejects unsupported opaque or spatial metadata.
 - The preview is drawn again when the map, the definitions or the selection change.
 - Apply before saving or compiling. Those operations use committed geometry.

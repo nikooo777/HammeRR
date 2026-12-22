@@ -12,6 +12,7 @@ export struct BulkRenameReferenceRow {
     label: string,
     before: string,
     after: string,
+    note: string,
 }
 
 export component BulkRenameWindow inherits Window {
@@ -30,10 +31,12 @@ export component BulkRenameWindow inherits Window {
     in property <bool> can-apply;
     in property <bool> ready;
     in-out property <bool> dirty;
+    in-out property <string> common-name;
     private property <length> name-column-width: 260px;
     callback names-edited();
     callback preview();
     callback number-names(string);
+    callback same-name(string);
     callback apply();
     callback cancel();
     forward-focus: dialog-focus;
@@ -48,14 +51,15 @@ export component BulkRenameWindow inherits Window {
             spacing: Theme.space;
             Text { text: "Rename selected entities"; font-size: Theme.font-display; font-weight: 600; }
             Text {
-                text: "Links to these entities follow their new names.";
+                text: "Links to these entities follow their new names. Entities with the same name react together.";
                 wrap: word-wrap;
                 color: Theme.text-muted;
             }
             HorizontalLayout {
                 spacing: Theme.space;
-                base-name := LineEdit { horizontal-stretch: 1; enabled: root.ready; placeholder-text: "Same name for all, with a number added"; accessible-label: "Name to number"; accepted(name) => { root.number-names(name); } }
-                Button { text: "Number names"; enabled: root.ready && base-name.text != ""; clicked => { root.number-names(base-name.text); } }
+                LineEdit { text <=> root.common-name; horizontal-stretch: 1; enabled: root.ready; placeholder-text: "Name for all of them"; accessible-label: "Name for all of them"; }
+                Button { text: "Same name"; enabled: root.ready && root.common-name != ""; clicked => { root.same-name(root.common-name); } }
+                Button { text: "Number names"; enabled: root.ready && root.common-name != ""; clicked => { root.number-names(root.common-name); } }
             }
             ListFrame {
                 vertical-stretch: 2;
@@ -96,7 +100,8 @@ export component BulkRenameWindow inherits Window {
                         spacing: 2px;
                         padding: Theme.space;
                         Text { text: row.label; wrap: word-wrap; }
-                        Text { text: row.before + " → " + row.after; wrap: word-wrap; color: Theme.text-muted; }
+                        Text { text: row.after == "" ? row.before : row.before + " → " + row.after; wrap: word-wrap; color: Theme.text-muted; }
+                        if row.note != "": Text { text: row.note; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font-small; }
                     }
                 }
             }

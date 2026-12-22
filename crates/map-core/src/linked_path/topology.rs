@@ -38,7 +38,7 @@ fn check_conversion(
         .copied()
         .map(ObjectId::Entity)
         .collect::<Vec<_>>();
-    let names = repeat::source_names(document, &ids)?;
+    let names = repeat::unique_source_names(document, &ids)?;
     let sources = graph.nodes.iter().copied().collect::<BTreeSet<_>>();
     repeat::validate_opaque_links(document, &sources, &names)?;
     let scan = references::scan(document, catalog);

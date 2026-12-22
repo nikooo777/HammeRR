@@ -395,6 +395,7 @@ export component RenameWindow inherits Window {
     in property <string> message;
     in property <bool> can-apply;
     in property <bool> requires-review;
+    in property <string> review-label;
     in property <bool> has-proposal;
     in property <int> shared-count;
     in-out property <string> new-name;
@@ -425,7 +426,7 @@ export component RenameWindow inherits Window {
                 LineEdit {
                     text <=> root.new-name;
                     accessible-label: "New entity name";
-                    placeholder-text: "A name no other entity uses";
+                    placeholder-text: "New name";
                     edited => { root.fields-changed(); }
                 }
             }
@@ -439,7 +440,7 @@ export component RenameWindow inherits Window {
             ListFrame {
                 vertical-stretch: 1;
                 empty: root.references.length == 0;
-                empty-text: root.has-proposal ? "Nothing else uses this name." : "Nothing refers to this entity.";
+                empty-text: root.has-proposal ? "No links use this name." : "Nothing refers to this entity.";
                 ListView {
                     for row in root.references: VerticalLayout {
                         if row.section != "": VerticalLayout {
@@ -460,7 +461,7 @@ export component RenameWindow inherits Window {
                 toggled => { root.fields-changed(); }
             }
             if root.requires-review: CheckBox {
-                text: "I checked these; leave the highlighted fields as they are";
+                text: root.review-label;
                 checked <=> root.accept-review;
                 toggled => { root.fields-changed(); }
             }
@@ -658,6 +659,7 @@ export struct KeyValue {
     number-value: float,
     minimum: float,
     maximum: float,
+    note: string,
 }
 
 export component ColorWindow inherits Window {
@@ -1156,6 +1158,10 @@ component PropertyField inherits VerticalLayout {
         if root.field.control == "boolean": Rectangle { horizontal-stretch: 1; }
         @children
         if root.field.description != "" || root.detail != "": IconButton { y: -1px; icon: Icon.info; tooltip: "Show help"; checked: root.show-help; clicked => { root.show-help = !root.show-help; } }
+    }
+    if root.field.note != "": HorizontalLayout {
+        padding-left: root.label-width + Theme.space;
+        Text { text: root.field.note; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font-small; }
     }
     if root.advanced: Text { text: root.field.key + " · " + root.field.type-name; color: Theme.text-faint; font-size: Theme.font-small; }
     if root.show-help && root.field.description != "": Text { text: root.field.description; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font-small; }

@@ -215,7 +215,7 @@ All tools use the same captured plans and Apply/Cancel operations as
 | Connections | `get_connection_batch_state`, `begin_connection_batch`, `update_connection_batch` | `commit_connection_batch` / `cancel_connection_edit` |
 | Sounds | `begin_sound_choice` with `ids`, optional `key`, then `choose_sound` | `apply_sound_choice` / `cancel_sound_choice` |
 | Particle effects | `begin_particle_choice` with `ids`, then `choose_particle` | `apply_particle_choice` / `cancel_particle_choice` |
-| Distinct names and references | `begin_entity_rename_batch`, `update_entity_rename_batch` | `commit_entity_rename_batch` / `cancel_entity_rename_batch` |
+| Names and references | `begin_entity_rename_batch`, `update_entity_rename_batch` | `commit_entity_rename_batch` / `cancel_entity_rename_batch` |
 
 Class/world plans return an owned `token`; `get_bulk_entities` reports its
 current validity. Optional `generation` and `revision` must be supplied together.
@@ -252,6 +252,12 @@ captured `{entity,new_name}` pair once. A changed proposal returns a new token;
 use it for the next preview, Apply or Cancel. `get_entity_rename_batch` reports
 all changed reference fields and any blocking reason. Swaps and chains resolve
 from the original graph; Apply commits the complete plan in one Undo step.
+
+Entities can [share a name](entities.md#share-a-name). `begin_entity_rename` with
+`update_entity_rename` renames one entity, or all with the old name when
+`rename_group` is true. The preview lists `also_named_new` and `keeping_old_name`.
+If `requires_review` is true, inspect the marked references, then send
+`accept_review:true`.
 
 ## Saved colors
 

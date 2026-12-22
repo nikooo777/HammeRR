@@ -223,8 +223,8 @@ of the class name.
 ## Rename safely
 
 For a quick rename, type the new name in the Inspector's **Name** field. Links that
-use the old name follow in the same undo step. If a choice is needed, for example
-because several entities share the old name, **References and rename…** opens.
+use the old name follow in the same undo step. If a link needs your decision,
+**References and rename…** opens.
 
 To check the links first:
 
@@ -235,8 +235,31 @@ To check the links first:
 5. Click **Apply rename**.
 
 Exact references, including **Bomb Mount Target**, change in the same undo step.
-Rename also checks the recipients of existing outputs. Choose another name
-if it would redirect an output or add an unintended recipient.
+Rename also checks the recipients of existing outputs and refuses a name that
+would redirect one.
+
+## Share a name
+
+Give several entities the same name to control them together. For example, one
+output to `hall_lights` switches every light with that name. The **Name** field
+says how many entities have the name.
+
+| To do this | Do this |
+| --- | --- |
+| Add an entity to a group | Type the group's name in **Name** |
+| Add a copy to a group | Press <kbd>Ctrl</kbd>+<kbd>D</kbd>. The copy keeps the name |
+| Take one entity out | Type a new name in **Name**, or clear it. Links stay with the others |
+| Rename the whole group | Open **References and rename…** and tick **Rename all … entities** |
+| Name several at once | Use [Rename selected entities…](bulk-entities.md#rename-several-entities) |
+
+If something already points at the entity you add, **References and rename…**
+opens first, because those links would then reach the whole group. It also opens
+if a field such as **Parent** points at the only entity with that name.
+
+A build supports 32 named light groups, and one surface can take light from three
+of them besides unnamed lights. Share a name between lights that switch together.
+They must also share **Light pattern** and **Initially dark**.
+[Linked paths](path-authoring.md), ropes and parents need a name that only one entity has.
 
 ## World settings
 

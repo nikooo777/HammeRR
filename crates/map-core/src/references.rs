@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use source_formats::fgd::{Catalog, Class};
@@ -41,12 +41,52 @@ pub struct Reference {
     pub hidden: bool,
 }
 
+impl Reference {
+    fn picks_one(&self) -> bool {
+        !matches!(self.location, Location::Connection { field: 0, .. })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    Same,
+    Wider { others: usize },
+    Added,
+    Left { others: usize },
+    Lost,
+}
+
+impl Reach {
+    pub fn reason(self, reference: &Reference, name: &str) -> String {
+        let named = |count: usize| {
+            if count == 1 {
+                format!("the other entity named {name}")
+            } else {
+                format!("the {count} other entities named {name}")
+            }
+        };
+        match self {
+            Self::Same => "It reaches the same entities as before.".into(),
+            Self::Wider { .. } | Self::Added if reference.picks_one() => {
+                format!("Several entities will be named {name}. The game may use only one of them.")
+            }
+            Self::Wider { others } => format!("It will also reach {}.", named(others)),
+            Self::Added => format!("It already uses {name}, so it will reach this entity too."),
+            Self::Left { others } => format!("It stays with {}.", named(others)),
+            Self::Lost => {
+                format!("No visible entity would be named {name}, so it would reach nothing.")
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Change {
     pub reference: Reference,
     pub after: String,
     pub changed: bool,
     pub review: bool,
+    pub reach: Reach,
     pub reason: String,
 }
 
@@ -57,6 +97,8 @@ pub struct RenamePlan {
     pub old_name: String,
     pub new_name: String,
     pub entities: Vec<u32>,
+    pub joined: Vec<u32>,
+    pub left: Vec<u32>,
     pub references: Vec<Change>,
     pub error: Option<String>,
 }
@@ -499,30 +541,9 @@ pub fn plan(
         .map(|&id| (id, new_name))
         .collect::<BTreeMap<_, _>>();
     let changing = members.iter().any(|&(_, name)| name != new_name);
-    let mut error = if let Some(error) = name_error(new_name) {
+    let clearing = new_name.is_empty();
+    let mut error = if let Some(error) = name_error(new_name).filter(|_| !clearing) {
         Some(error)
-    } else if shared.len() > 1 && !group && new_name != old_name {
-        Some(format!(
-            "{old_name} is used by {} entities. Choose to rename all of them to preserve their links.",
-            shared.len()
-        ))
-    } else if changing
-        && let Some((id, name)) = document
-            .vmf()
-            .entities
-            .iter()
-            .filter(|entity| !after_names.contains_key(&entity.id))
-            .find_map(|entity| {
-                entity
-                    .properties
-                    .get_all("targetname")
-                    .find(|name| batch::names_collide(name, new_name))
-                    .map(|name| (entity.id, name))
-            })
-    {
-        Some(format!(
-            "The game also matches {new_name:?} with entity {id} named {name:?}. Choose an unused name."
-        ))
     } else if entities.iter().any(|id| {
         let entity = document.entity(*id).unwrap();
         entity.properties.get_all("targetname").count() > 1
@@ -530,13 +551,49 @@ pub fn plan(
                 .classname()
                 .and_then(|name| catalog.class(name))
                 .and_then(|class| class.property("targetname"))
-                .is_some_and(|property| property.read_only || property.validate(new_name).is_err())
+                .is_some_and(|property| {
+                    property.read_only || !clearing && property.validate(new_name).is_err()
+                })
     }) {
         Some("An entity has duplicate name fields or a name its definition does not allow. Fix it before renaming.".into())
     } else {
         None
     };
+    let others_with_old_name = shared
+        .iter()
+        .map(|&(id, _)| id)
+        .filter(|id| !after_names.contains_key(id))
+        .collect::<Vec<_>>();
+    let keeps_group = !others_with_old_name.is_empty() && batch::names_collide(&old_name, new_name);
+    let joined = if changing && !clearing && error.is_none() {
+        document
+            .vmf()
+            .entities
+            .iter()
+            .filter(|entity| !after_names.contains_key(&entity.id))
+            .filter(|entity| {
+                entity
+                    .properties
+                    .get_all("targetname")
+                    .any(|name| batch::names_collide(name, new_name))
+            })
+            .map(|entity| entity.id)
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let left = if keeps_group || !changing {
+        Vec::new()
+    } else {
+        others_with_old_name.clone()
+    };
+    let joining = !joined.is_empty() && !keeps_group;
+    let links_lose_everyone =
+        !source.hidden && !left.iter().any(|&id| !document.entity(id).unwrap().hidden);
+    let member_ids = entities.iter().copied().collect::<BTreeSet<_>>();
+    let joined_ids = joined.iter().copied().collect::<BTreeSet<_>>();
     let mut references = Vec::new();
+    let mut needed_by = 0;
     let mut work = batch::Work::new();
     for reference in scan(document, catalog) {
         let exact = !old_name.is_empty() && reference.target.eq_ignore_ascii_case(&old_name);
@@ -560,42 +617,79 @@ pub fn plan(
         }
         let mut after = reference.value.clone();
         let mut review = false;
+        let mut reach = Reach::Same;
         let reason = if reference.certain
             && exact
             && !reference.target.contains('*')
             && !reference.target.starts_with('!')
             && new_name != old_name
+            && !clearing
+            && others_with_old_name.is_empty()
         {
             after.replace_range(reference.span.clone(), new_name);
-            reference.reason.clone()
+            if joining {
+                review = true;
+                reach = Reach::Wider {
+                    others: joined.len(),
+                };
+                reach.reason(&reference, new_name)
+            } else {
+                reference.reason.clone()
+            }
         } else if new_name == old_name || self_match {
             "Unchanged; this reference continues to resolve".into()
+        } else if !left.is_empty() && (exact || old_match) && !new_match {
+            review = links_lose_everyone;
+            reach = if links_lose_everyone {
+                Reach::Lost
+            } else {
+                Reach::Left { others: left.len() }
+            };
+            reach.reason(&reference, &old_name)
         } else if !reference.certain {
             review = true;
             reference.reason.clone()
+        } else if clearing && exact {
+            review = true;
+            reach = Reach::Lost;
+            needed_by += 1;
+            reach.reason(&reference, &old_name)
+        } else if old_match && new_match {
+            if reference.target.contains('*') {
+                "Wildcard left unchanged; it still matches the renamed group".into()
+            } else {
+                "Unchanged; this reference continues to resolve".into()
+            }
+        } else if joining && new_match {
+            review = reference.picks_one() && joined.len() == 1;
+            reach = Reach::Added;
+            reach.reason(&reference, new_name)
         } else if reference.target.contains('*') {
             review = old_match != new_match;
-            if review {
-                format!(
-                    "Wildcard left unchanged; the renamed group will {} this match",
-                    if new_match { "join" } else { "leave" }
-                )
-            } else {
-                "Wildcard left unchanged; it still matches the renamed group".into()
-            }
+            format!(
+                "Wildcard left unchanged; the renamed group will {} this match",
+                if new_match { "join" } else { "leave" }
+            )
         } else {
             review = true;
             "Existing reference to the new name will start addressing the renamed group".into()
         };
         let changed = after != reference.value;
         if check {
+            let expected = if changed {
+                &joined_ids
+            } else if listed && (review || reach != Reach::Same) {
+                &member_ids
+            } else {
+                &BTreeSet::new()
+            };
             error = batch::check_recipients(
                 document,
                 catalog,
                 &after_names,
                 &reference,
                 if changed { new_name } else { &reference.target },
-                listed && review,
+                expected,
                 &mut work,
             )
             .err();
@@ -606,9 +700,17 @@ pub fn plan(
                 reference,
                 after,
                 review,
+                reach,
                 reason,
             });
         }
+    }
+    if needed_by > 0 && error.is_none() {
+        error = Some(format!(
+            "{old_name} is still used by {needed_by} {}. Change {} first, or type another name.",
+            if needed_by == 1 { "link" } else { "links" },
+            if needed_by == 1 { "it" } else { "them" },
+        ));
     }
     let mut final_values = BTreeMap::new();
     for change in references.iter().rev().filter(|change| change.changed) {
@@ -629,6 +731,8 @@ pub fn plan(
         old_name,
         new_name: new_name.into(),
         entities,
+        joined,
+        left,
         references,
         error,
     })
@@ -721,7 +825,7 @@ pub fn apply(
     }
     if !accept_review && plan.references.iter().any(|change| change.review) {
         return Err(EditError::Invalid(
-            "Review the unchanged references before applying".into(),
+            "Review the marked references before applying".into(),
         ));
     }
     let changes = checked_changes(tx.document(), &plan.references)?;
@@ -737,7 +841,9 @@ pub fn apply(
                 "Entity name changed; refresh the preview".into(),
             ));
         }
-        if entity.properties.get("targetname") != Some(plan.new_name.as_str()) {
+        if plan.new_name.is_empty() {
+            entity.properties.remove("targetname");
+        } else if entity.properties.get("targetname") != Some(plan.new_name.as_str()) {
             entity.properties.set("targetname", plan.new_name.clone());
         }
     }

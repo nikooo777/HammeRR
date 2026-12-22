@@ -171,8 +171,21 @@ pub(super) fn entity_property_rows(
     inspector::inspect(entity, class)
         .properties
         .into_iter()
-        .map(property_row)
+        .map(|field| KeyValue {
+            note: name_note(session, &field).into(),
+            ..property_row(field)
+        })
         .collect()
+}
+
+fn name_note(session: &Session, field: &inspector::Field) -> String {
+    if !field.key.eq_ignore_ascii_case("targetname") {
+        return String::new();
+    }
+    match session.entities_named(&field.value) {
+        0 | 1 => String::new(),
+        count => format!("{count} entities have this name"),
+    }
 }
 
 pub(crate) fn property_row(field: inspector::Field) -> KeyValue {
@@ -259,6 +272,7 @@ pub(crate) fn property_row(field: inspector::Field) -> KeyValue {
         minimum: widget_number(range[0]),
         maximum: widget_number(range[1]),
         value: field.value.into(),
+        note: Default::default(),
     }
 }
 

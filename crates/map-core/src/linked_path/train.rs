@@ -142,7 +142,7 @@ pub(super) fn validate(
             ));
         }
     }
-    repeat::source_names(document, &[ObjectId::Entity(id)])?;
+    repeat::unique_source_names(document, &[ObjectId::Entity(id)])?;
     for solid in &entity.solids {
         if solid.hidden || solid.sides.iter().any(|side| side.displacement.is_some()) {
             return Err(invalid(

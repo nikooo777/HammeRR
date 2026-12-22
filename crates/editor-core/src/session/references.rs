@@ -1,4 +1,4 @@
-use map_core::references::{self, Reference, RenamePlan};
+use map_core::references::{self, Reach, Reference, RenamePlan};
 use serde::Serialize;
 
 use super::{Actor, Session};
@@ -15,6 +15,47 @@ pub struct RenameDraft {
     pub revision: u64,
     pub definitions_serial: u64,
     pub batch: Option<Vec<(u32, String)>>,
+}
+
+fn rename_label(plan: &RenamePlan) -> String {
+    let renamed = if plan.new_name.is_empty() {
+        format!("remove the name {}", plan.old_name)
+    } else if plan.old_name.is_empty() {
+        format!("name an entity {}", plan.new_name)
+    } else if plan.entities.len() == 1 {
+        format!("rename {} to {}", plan.old_name, plan.new_name)
+    } else {
+        format!(
+            "rename {} entities from {} to {}",
+            plan.entities.len(),
+            plan.old_name,
+            plan.new_name
+        )
+    };
+    let stays = plan
+        .references
+        .iter()
+        .filter(|change| matches!(change.reach, Reach::Left { .. }))
+        .count();
+    let mut notes = Vec::new();
+    if !plan.joined.is_empty() {
+        notes.push(format!(
+            "{} entities now have this name",
+            plan.entities.len() + plan.joined.len()
+        ));
+    }
+    if stays > 0 {
+        notes.push(format!(
+            "{} with {}",
+            crate::count::count(stays, "link stays", "links stay"),
+            crate::count::count(plan.left.len(), "other entity", "other entities")
+        ));
+    }
+    if notes.is_empty() {
+        renamed
+    } else {
+        format!("{renamed} · {}", notes.join(" · "))
+    }
 }
 
 impl Session {
@@ -285,7 +326,7 @@ impl Session {
     pub fn commit_entity_rename(&mut self, actor: Actor) -> Result<RenamePlan, String> {
         let plan = self.rename_preview()?;
         let accepted = self.rename_draft.as_ref().unwrap().accept_review;
-        self.edit(actor, "rename entity references", |tx| {
+        self.edit(actor, &rename_label(&plan), |tx| {
             references::apply(tx, &plan, accepted)
         })?;
         self.cancel_entity_rename();
@@ -309,23 +350,21 @@ impl Session {
             self.commit_entity_rename(actor)?;
             return Ok(true);
         }
-        let name_is_shared = !plan.old_name.is_empty()
-            && self
-                .document
-                .vmf()
-                .entities
-                .iter()
-                .filter_map(|entity| entity.properties.get("targetname"))
-                .filter(|name| name.eq_ignore_ascii_case(&plan.old_name))
-                .count()
-                > 1;
-        match plan.error {
-            Some(error) if !name_is_shared => {
-                self.cancel_entity_rename();
-                Err(error)
-            }
-            _ => Ok(false),
+        if let Some(error) = plan.error {
+            self.cancel_entity_rename();
+            return Err(error);
         }
+        Ok(false)
+    }
+
+    pub fn entities_named(&self, name: &str) -> usize {
+        self.document
+            .vmf()
+            .entities
+            .iter()
+            .filter_map(|entity| entity.properties.get("targetname"))
+            .filter(|other| !name.is_empty() && other.eq_ignore_ascii_case(name))
+            .count()
     }
 
     pub fn rename_can_apply(&self, plan: &RenamePlan) -> bool {
@@ -335,7 +374,7 @@ impl Session {
             })
             && plan.entities.iter().any(|id| {
                 self.document.entity(*id).is_some_and(|entity| {
-                    entity.properties.get("targetname") != Some(plan.new_name.as_str())
+                    entity.properties.get("targetname").unwrap_or_default() != plan.new_name
                 })
             })
     }

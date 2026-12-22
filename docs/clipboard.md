@@ -37,6 +37,8 @@ Left: source. Right: a 35° rotation and 1.25× scale with textures attached.
 ## References
 
 Links between the copied objects follow their new unique names. **New names** lists them.
+Copied entities that share a name also share the new one, so a pasted group works on its own.
+To add a copy to the original group, use **Duplicate** (<kbd>Ctrl</kbd>+<kbd>D</kbd>), which keeps the name.
 Links to other objects stay as they are. Paste special lists them. Clear
 **Keep links to objects outside the copy** to make sure that a copy has none; the
 paste then stops at the first one.

@@ -206,10 +206,12 @@ pub struct RenameArgs {
 pub struct RenameFieldsArgs {
     /// Identity guard from begin_entity_rename.
     pub token: Option<u64>,
+    /// Empty removes the name when no link needs it.
     pub new_name: Option<String>,
-    /// Explicitly rename all entities sharing the old name, including hidden ones.
+    /// Rename all entities sharing the old name, including hidden ones. Default: only this entity;
+    /// links to the old name stay with the others.
     pub rename_group: Option<bool>,
-    /// Acknowledge references left unchanged. Set after inspecting the preview;
+    /// Acknowledge references marked review. Set after inspecting the preview;
     /// changing the name or group resets this acknowledgment.
     pub accept_review: Option<bool>,
     /// Show raw engine keys, class names and IDs in the shared human preview.
@@ -239,6 +241,8 @@ pub(in crate::mcp) fn rename_plan_json(
 ) -> Value {
     json!({"entity":id_string(ObjectId::Entity(plan.entity)), "old_name":plan.old_name, "new_name":plan.new_name,
         "entities":plan.entities.iter().map(|id| id_string(ObjectId::Entity(*id))).collect::<Vec<_>>(),
+        "also_named_new":plan.joined.iter().map(|id| id_string(ObjectId::Entity(*id))).collect::<Vec<_>>(),
+        "keeping_old_name":plan.left.iter().map(|id| id_string(ObjectId::Entity(*id))).collect::<Vec<_>>(),
         "references":plan.references.iter().map(|change| json!({"reference":reference_json(&change.reference),
             "after":change.after, "changed":change.changed,
             "review":change.review, "reason":change.reason,

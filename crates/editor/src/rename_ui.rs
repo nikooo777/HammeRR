@@ -1,3 +1,4 @@
+use map_core::references::Reach;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::runtime::{DocumentAccess, DocumentContinuation};
@@ -54,21 +55,7 @@ pub fn refresh(window: &RenameWindow, session: &Session) {
         .into(),
     );
     window.set_old_name(plan.old_name.clone().into());
-    window.set_shared_count(
-        session
-            .document()
-            .vmf()
-            .entities
-            .iter()
-            .filter(|entity| {
-                !plan.old_name.is_empty()
-                    && entity
-                        .properties
-                        .get("targetname")
-                        .is_some_and(|name| name.eq_ignore_ascii_case(&plan.old_name))
-            })
-            .count() as i32,
-    );
+    window.set_shared_count(session.entities_named(&plan.old_name) as i32);
     window.set_members(
         plan.entities
             .iter()
@@ -99,7 +86,25 @@ pub fn refresh(window: &RenameWindow, session: &Session) {
         .iter()
         .filter(|change| change.review)
         .count();
+    let widened = plan
+        .references
+        .iter()
+        .filter(|change| change.review && change.changed)
+        .count();
     window.set_requires_review(review > 0);
+    window.set_review_label(
+        if widened == 0 {
+            "I checked these; leave the highlighted fields as they are".into()
+        } else if widened == review {
+            format!(
+                "I checked these; let them reach every entity named “{}”",
+                plan.new_name
+            )
+        } else {
+            "I checked the highlighted fields".into()
+        }
+        .into(),
+    );
     let proposal = plan.new_name != plan.old_name
         || plan.entities.iter().any(|id| {
             session.document().entity(*id).is_some_and(|entity| {
@@ -120,7 +125,12 @@ pub fn refresh(window: &RenameWindow, session: &Session) {
     if review > 0 {
         summary.push_str(&format!(
             " {review} {} need{} your attention.",
-            if review == 1 { "field" } else { "fields" },
+            match (widened == review, review) {
+                (true, 1) => "link",
+                (true, _) => "links",
+                (false, 1) => "field",
+                (false, _) => "fields",
+            },
             if review == 1 { "s" } else { "" }
         ));
     }
@@ -144,8 +154,28 @@ pub fn refresh(window: &RenameWindow, session: &Session) {
             .unwrap_or_else(|| {
                 if plan.new_name == plan.old_name && !window.get_can_apply() && review == 0 {
                     String::new()
+                } else if widened > 0 && !draft.accept_review {
+                    format!(
+                        "{} already named {}. Check the highlighted links before you add this one.",
+                        crate::count::count(plan.joined.len(), "entity is", "entities are"),
+                        plan.new_name
+                    )
                 } else if review > 0 && !draft.accept_review {
                     "Check the fields below, then choose whether to keep them unchanged.".into()
+                } else if plan.new_name.is_empty() && proposal {
+                    "This entity will have no name.".into()
+                } else if !plan.left.is_empty() {
+                    format!(
+                        "Only this entity gets the new name. {} {}.",
+                        crate::count::count(plan.left.len(), "other keeps", "others keep"),
+                        plan.old_name
+                    )
+                } else if !plan.joined.is_empty() {
+                    format!(
+                        "{} entities will be named {}.",
+                        plan.entities.len() + plan.joined.len(),
+                        plan.new_name
+                    )
                 } else {
                     "You can undo this rename and its link updates in one step.".into()
                 }
@@ -177,14 +207,17 @@ pub fn refresh(window: &RenameWindow, session: &Session) {
     )));
     window.set_attention(ModelRc::new(VecModel::from(
         rows.iter()
-            .filter(|row| row.review)
+            .filter(|row| row.review && !row.changed)
             .cloned()
             .collect::<Vec<_>>(),
     )));
     window.set_other(ModelRc::new(VecModel::from(
         rows.iter()
-            .filter(|row| !row.changed && !row.review)
-            .cloned()
+            .zip(&plan.references)
+            .filter(|(row, change)| {
+                !row.changed && !row.review && (draft.show_details || change.reach != Reach::Same)
+            })
+            .map(|(row, _)| row.clone())
             .collect::<Vec<_>>(),
     )));
     let mut visible = Vec::new();
@@ -196,15 +229,7 @@ pub fn refresh(window: &RenameWindow, session: &Session) {
                 "These fields will stay as they are. Check their effects before applying.",
                 window.get_attention(),
             ),
-            (
-                "Other references · unchanged",
-                "",
-                if draft.show_details {
-                    window.get_other()
-                } else {
-                    ModelRc::default()
-                },
-            ),
+            ("Other references · unchanged", "", window.get_other()),
         ] {
             for (index, mut row) in group.iter().enumerate() {
                 if index == 0 {

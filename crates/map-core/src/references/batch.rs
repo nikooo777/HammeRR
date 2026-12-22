@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use source_formats::fgd::Catalog;
 use source_formats::keyvalues::Node;
 
-use super::{Change, Location, Reference, name_error, record_key};
+use super::{Change, Location, Reach, Reference, name_error, record_key};
 use crate::{Document, EditError, Transaction};
 
 pub const MAX_BULK_RENAME_ENTITIES: usize = 256;
@@ -134,7 +134,7 @@ pub(super) fn check_recipients(
     after_names: &BTreeMap<u32, &str>,
     reference: &Reference,
     replacement: &str,
-    review_membership: bool,
+    expected: &BTreeSet<u32>,
     work: &mut Work,
 ) -> Result<(), String> {
     let classes = classes_allowed(document, catalog, reference);
@@ -149,10 +149,10 @@ pub(super) fn check_recipients(
         )?;
         let after = resolved(document, after_names, replacement, classes, hidden, work)?;
         if before == after
-            || review_membership
+            || !expected.is_empty()
                 && before
                     .symmetric_difference(&after)
-                    .all(|id| after_names.contains_key(id))
+                    .all(|id| expected.contains(id))
         {
             continue;
         }
@@ -172,11 +172,7 @@ fn validate_names(
     names: &[EntityNameChange],
     work: &mut Work,
 ) -> Result<(), String> {
-    let targets = names
-        .iter()
-        .map(|name| name.entity)
-        .collect::<BTreeSet<_>>();
-    for (index, name) in names.iter().enumerate() {
+    for name in names {
         if let Some(error) = name_error(&name.new_name) {
             return Err(format!("Entity {}: {error}", name.entity));
         }
@@ -186,21 +182,6 @@ fn validate_names(
                 name.entity,
                 crate::repeat::MAX_NAME_BYTES
             ));
-        }
-        for other in &names[..index] {
-            work.charge(
-                other
-                    .new_name
-                    .len()
-                    .saturating_add(name.new_name.len())
-                    .saturating_add(1),
-            )?;
-            if names_collide(&other.new_name, &name.new_name) {
-                return Err(format!(
-                    "More than one captured entity would be named {}",
-                    name.new_name
-                ));
-            }
         }
         let entity = document
             .entity(name.entity)
@@ -228,49 +209,13 @@ fn validate_names(
                 name.entity
             ));
         }
-        if let Some(old) = name.old_name.as_deref().filter(|name| !name.is_empty()) {
-            if name_error(old).is_some() {
-                return Err(format!(
-                    "Entity {} has a special or malformed old name {old:?}; resolve it individually before bulk rename",
-                    name.entity
-                ));
-            }
-            let mut shared = Vec::new();
-            for entity in &document.vmf().entities {
-                work.charge(super::properties_work(entity, "targetname"))?;
-                for value in entity.properties.get_all("targetname") {
-                    work.charge(old.len().saturating_add(value.len()).saturating_add(1))?;
-                    if names_collide(value, old) {
-                        shared.push(entity.id);
-                        break;
-                    }
-                }
-            }
-            if shared != [name.entity] {
-                return Err(format!(
-                    "Name {old} is shared by entities {shared:?}; use the group rename operation instead of splitting its references"
-                ));
-            }
-        }
-        for other in &document.vmf().entities {
-            if targets.contains(&other.id) {
-                continue;
-            }
-            work.charge(super::properties_work(other, "targetname"))?;
-            for value in other.properties.get_all("targetname") {
-                work.charge(
-                    name.new_name
-                        .len()
-                        .saturating_add(value.len())
-                        .saturating_add(1),
-                )?;
-                if names_collide(value, &name.new_name) {
-                    return Err(format!(
-                        "Entity {} already uses {}; it is outside the captured rename set",
-                        other.id, name.new_name
-                    ));
-                }
-            }
+        if let Some(old) = name.old_name.as_deref().filter(|name| !name.is_empty())
+            && name_error(old).is_some()
+        {
+            return Err(format!(
+                "Entity {} has a special or malformed old name {old:?}; resolve it individually before bulk rename",
+                name.entity
+            ));
         }
     }
     Ok(())
@@ -352,6 +297,35 @@ fn admit_scope(
     Ok(())
 }
 
+fn named(
+    document: &Document,
+    names: &BTreeMap<u32, &str>,
+    query: &str,
+    work: &mut Work,
+) -> Result<BTreeSet<u32>, String> {
+    let mut result = BTreeSet::new();
+    for entity in &document.vmf().entities {
+        work.charge(super::properties_work(entity, "targetname"))?;
+        let name = names
+            .get(&entity.id)
+            .copied()
+            .unwrap_or_else(|| entity.properties.get("targetname").unwrap_or_default());
+        work.charge(query.len().saturating_add(1))?;
+        if name.eq_ignore_ascii_case(query) {
+            result.insert(entity.id);
+        }
+    }
+    Ok(result)
+}
+
+fn common_new_name<'a>(holders: &BTreeSet<u32>, names: &BTreeMap<u32, &'a str>) -> Option<&'a str> {
+    let mut holders = holders.iter().map(|id| names.get(id).copied());
+    let first = holders.next()??;
+    holders
+        .all(|name| name.is_some_and(|name| name.eq_ignore_ascii_case(first)))
+        .then_some(first)
+}
+
 fn planned_references(
     document: &Document,
     catalog: &Catalog,
@@ -364,7 +338,14 @@ fn planned_references(
         .iter()
         .map(|name| (name.entity, name.new_name.as_str()))
         .collect::<BTreeMap<_, _>>();
+    let captured = after_names.keys().copied().collect::<BTreeSet<_>>();
+    let nobody = BTreeSet::new();
+    let visible = |ids: &BTreeSet<u32>| {
+        ids.iter()
+            .any(|&id| document.entity(id).is_some_and(|entity| !entity.hidden))
+    };
     let mut changes = Vec::new();
+    let mut replacements = Vec::new();
     for reference in scan {
         if reference.target.len() > MAX_REFERENCE_BYTES {
             return Err("Reference exceeds the bulk rename field limit".into());
@@ -381,55 +362,83 @@ fn planned_references(
         if !affected(pairs, &reference.target, work)? {
             continue;
         }
-        let replacement = (reference.certain && !reference.target.contains('*'))
-            .then(|| {
-                names.iter().find(|name| {
-                    name.old_name.as_deref().is_some_and(|old| {
-                        !old.is_empty() && old.eq_ignore_ascii_case(&reference.target)
-                    })
-                })
-            })
-            .flatten()
-            .map(|name| name.new_name.as_str())
-            .unwrap_or(&reference.target);
+        let exact = !reference.target.contains('*');
+        let before = named(document, &BTreeMap::new(), &reference.target, work)?;
+        let common = (reference.certain && exact)
+            .then(|| common_new_name(&before, &after_names))
+            .flatten();
+        let replacement = common.unwrap_or(&reference.target).to_owned();
+        let after = named(document, &after_names, &replacement, work)?;
+        let reach = if common.is_some() {
+            match after.difference(&before).count() {
+                0 => Reach::Same,
+                others => Reach::Wider { others },
+            }
+        } else if !exact || before.is_empty() || before == after {
+            Reach::Same
+        } else if after.is_empty() || visible(&before) && !visible(&after) {
+            return Err(format!(
+                "{} uses {}, and no visible entity would keep that name. {}",
+                source_label(&reference),
+                reference.target,
+                if reference.certain {
+                    "Keep one entity with it, or give all of them the same new name."
+                } else {
+                    reference.reason.as_str()
+                }
+            ));
+        } else if before.is_subset(&after) {
+            Reach::Added
+        } else {
+            Reach::Left {
+                others: after.len(),
+            }
+        };
+        let expected = match reach {
+            Reach::Same => &nobody,
+            Reach::Wider { .. } => &after,
+            Reach::Added | Reach::Left { .. } | Reach::Lost => &captured,
+        };
         check_recipients(
             document,
             catalog,
             &after_names,
             &reference,
-            replacement,
-            false,
+            &replacement,
+            expected,
             work,
         )?;
+        let reason = match reach {
+            Reach::Same if common.is_some_and(|name| name != reference.target) => {
+                "Exact reference rewritten from the original name mapping".into()
+            }
+            Reach::Same => "Unchanged reference preserves its original target identities".into(),
+            _ => reach.reason(&reference, &replacement),
+        };
         let mut after = reference.value.clone();
-        after.replace_range(reference.span.clone(), replacement);
+        after.replace_range(reference.span.clone(), &replacement);
         let changed = after != reference.value;
+        replacements.push(replacement);
         changes.push(Change {
             reference,
             after,
             changed,
             review: false,
-            reason: if changed {
-                "Exact reference rewritten from the original name mapping".into()
-            } else {
-                "Unchanged reference preserves its original target identities".into()
-            },
+            reach,
+            reason,
         });
     }
     let mut final_values = BTreeMap::new();
-    for change in changes.iter().rev().filter(|change| change.changed) {
-        let replacement = names
-            .iter()
-            .find(|name| {
-                name.old_name
-                    .as_deref()
-                    .is_some_and(|old| old.eq_ignore_ascii_case(&change.reference.target))
-            })
-            .unwrap();
+    for (change, replacement) in changes
+        .iter()
+        .zip(&replacements)
+        .rev()
+        .filter(|(change, _)| change.changed)
+    {
         final_values
             .entry(record_key(&change.reference))
             .or_insert_with(|| change.reference.value.clone())
-            .replace_range(change.reference.span.clone(), &replacement.new_name);
+            .replace_range(change.reference.span.clone(), replacement);
     }
     for change in &mut changes {
         if let Some(value) = final_values.get(&record_key(&change.reference)) {

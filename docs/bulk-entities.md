@@ -63,10 +63,15 @@ warnings; the action does not skip those rows.
 ## Rename several entities
 
 1. Select whole entities and open **Entity → Names and connections → Rename selected entities…**.
-2. Enter a **New name** for each entity. To number them all, type a base name
-   and click **Number names**: `lamp` becomes `lamp_1`, `lamp_2` and so on.
+2. Enter a **New name** for each entity. To name them all, type a name above the
+   list. **Same name** gives it to every entity; **Number names** turns `lamp`
+   into `lamp_1`, `lamp_2` and so on.
 3. Click **Preview**.
 4. Check **What changes**, which lists every connection that follows a new name. Click **Apply renames**, or **Cancel**.
+
+A link follows when every entity with its old name gets the same new name.
+Otherwise it stays with the entities that keep the name. If none would keep it,
+Apply is blocked.
 
 Swaps and chains use the original entity identities. Names and exact reference
 updates change together. Unsupported dynamic, scripted or instance-scoped name

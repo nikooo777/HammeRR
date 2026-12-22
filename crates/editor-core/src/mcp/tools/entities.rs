@@ -455,7 +455,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Begin a shared entity rename preview without editing the map. Exact references, including bomb mounts, can be propagated atomically. Shared names require an explicit group rename. Wildcards and untyped text remain unchanged for review."
+        description = "Begin a shared entity rename preview without editing the map. Exact references, including bomb mounts, can be propagated atomically. Entities can share a name. Joining a name asks for review only if existing links would then reach more entities; leaving a shared name keeps its links with the others unless rename_group is set. Wildcards and untyped text remain unchanged for review."
     )]
     pub(in crate::mcp) fn begin_entity_rename(
         &self,
@@ -484,7 +484,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Change the proposed name or group option and inspect all affected references. No map edit. accept_review acknowledges unchanged references; changing name/group resets it, so review the preview before acknowledging in a subsequent call."
+        description = "Change the proposed name or group option and inspect all affected references. No map edit. also_named_new lists the entities that already have the new name; keeping_old_name lists those that keep the old one. accept_review acknowledges the references marked review; changing name/group resets it, so review the preview before acknowledging in a subsequent call."
     )]
     pub(in crate::mcp) fn update_entity_rename(
         &self,
@@ -512,7 +512,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Apply the shared rename and exact reference changes in one undo step. Rejects occupied names, invalid names, unreviewed ambiguous references, replaced drafts and map/FGD changes. Preserves imported connection formatting and unrelated data."
+        description = "Apply the shared rename and exact reference changes in one undo step. Rejects invalid names, unreviewed references, replaced drafts and map/FGD changes. Preserves imported connection formatting and unrelated data."
     )]
     pub(in crate::mcp) fn commit_entity_rename(
         &self,

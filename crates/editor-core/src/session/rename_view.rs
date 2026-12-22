@@ -1,4 +1,4 @@
-use map_core::references::{Change, Location};
+use map_core::references::{Change, Location, Reach};
 use serde::Serialize;
 
 use super::Session;
@@ -115,7 +115,9 @@ impl Session {
                 )
             }
         };
-        if change.review {
+        if change.reach != Reach::Same {
+            explanation.clone_from(&change.reason);
+        } else if change.review {
             explanation = if reference.target.contains('*') && reference.certain {
                 if map_core::connections::name_matches(new_name, &reference.target) {
                     "This pattern will now include the renamed entity. Check whether that is intended.".into()

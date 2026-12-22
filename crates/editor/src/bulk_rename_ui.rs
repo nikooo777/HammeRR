@@ -1,5 +1,6 @@
-use map_core::references::{Location, Reference};
+use map_core::references::{BulkRenamePlan, Location, Reach, Reference};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use std::collections::BTreeMap;
 
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use crate::session::{Actor, Session};
@@ -44,18 +45,44 @@ fn reference_field(session: &Session, reference: &Reference) -> String {
     }
 }
 
-fn number_names(window: &BulkRenameWindow, base: &str) {
-    let base = base.trim().trim_end_matches('_');
-    if base.is_empty() {
-        return;
-    }
+fn fill_names(window: &BulkRenameWindow, name: impl Fn(usize) -> String) {
     let names = window.get_names();
     for (index, mut row) in names.iter().enumerate() {
-        row.new_name = format!("{base}_{}", index + 1).into();
+        row.new_name = name(index).into();
         names.set_row_data(index, row);
     }
     window.invoke_names_edited();
     window.invoke_preview();
+}
+
+fn shared_names(plan: &BulkRenamePlan, session: &Session) -> String {
+    let renamed = plan
+        .names
+        .iter()
+        .map(|name| (name.entity, name.new_name.as_str()))
+        .collect::<BTreeMap<_, _>>();
+    let mut holders = BTreeMap::<String, usize>::new();
+    for entity in &session.document().vmf().entities {
+        let name = renamed
+            .get(&entity.id)
+            .copied()
+            .or_else(|| entity.properties.get("targetname"))
+            .unwrap_or_default();
+        *holders.entry(name.to_ascii_lowercase()).or_default() += 1;
+    }
+    let shared = plan
+        .names
+        .iter()
+        .map(|name| (name.new_name.to_ascii_lowercase(), name.new_name.as_str()))
+        .collect::<BTreeMap<_, _>>()
+        .into_iter()
+        .filter(|(key, _)| holders[key] > 1)
+        .collect::<Vec<_>>();
+    match &shared[..] {
+        [] => String::new(),
+        [(key, name)] => format!(" · {} entities named {name}", holders[key]),
+        _ => format!(" · {} shared names", shared.len()),
+    }
 }
 
 fn show_plan(window: &BulkRenameWindow, session: &Session, reset_names: bool) {
@@ -103,8 +130,9 @@ fn show_plan(window: &BulkRenameWindow, session: &Session, reset_names: bool) {
         String::new()
     } else {
         format!(
-            " · {}",
-            crate::count::count(rewrites, "link to update", "links to update")
+            " · {}{}",
+            crate::count::count(rewrites, "link to update", "links to update"),
+            shared_names(&plan, session)
         )
     };
     window.set_summary(
@@ -117,17 +145,18 @@ fn show_plan(window: &BulkRenameWindow, session: &Session, reset_names: bool) {
     window.set_references(ModelRc::new(VecModel::from(
         plan.references
             .iter()
-            .filter(|change| change.changed)
+            .filter(|change| change.changed || change.reach != Reach::Same)
             .map(|change| {
                 let after = plan
                     .names
                     .iter()
+                    .filter(|_| change.changed)
                     .find(|name| {
                         name.old_name
                             .as_deref()
                             .is_some_and(|old| old.eq_ignore_ascii_case(&change.reference.target))
                     })
-                    .map_or(change.after.as_str(), |name| name.new_name.as_str());
+                    .map_or("", |name| name.new_name.as_str());
                 BulkRenameReferenceRow {
                     label: format!(
                         "{} · {}",
@@ -137,6 +166,11 @@ fn show_plan(window: &BulkRenameWindow, session: &Session, reset_names: bool) {
                     .into(),
                     before: change.reference.target.clone().into(),
                     after: after.into(),
+                    note: if change.reach == Reach::Same {
+                        Default::default()
+                    } else {
+                        change.reason.clone().into()
+                    },
                 }
             })
             .collect::<Vec<_>>(),
@@ -178,8 +212,18 @@ impl Controller {
         window.on_number_names({
             let window = window.as_weak();
             move |base| {
-                if let Some(window) = window.upgrade() {
-                    number_names(&window, &base);
+                let base = base.trim().trim_end_matches('_');
+                if let Some(window) = window.upgrade().filter(|_| !base.is_empty()) {
+                    fill_names(&window, |index| format!("{base}_{}", index + 1));
+                }
+            }
+        });
+        window.on_same_name({
+            let window = window.as_weak();
+            move |name| {
+                let name = name.trim();
+                if let Some(window) = window.upgrade().filter(|_| !name.is_empty()) {
+                    fill_names(&window, |_| name.to_owned());
                 }
             }
         });
@@ -249,6 +293,7 @@ impl Controller {
     pub fn initialize(&self, session: &mut Session) -> Result<(), String> {
         let token = session.begin_entity_rename_batch(&[])?;
         self.window.set_draft_token(token.to_string().into());
+        self.window.set_common_name("".into());
         show_plan(&self.window, session, true);
         Ok(())
     }

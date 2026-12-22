@@ -188,10 +188,12 @@ fn validate_sources_with_limit(
     Ok(())
 }
 
+pub(crate) type SourceNames = BTreeMap<String, Vec<(u32, String)>>;
+
 pub(crate) fn validate_opaque_links(
     document: &Document,
     sources: &BTreeSet<u32>,
-    names: &BTreeMap<String, (u32, String)>,
+    names: &SourceNames,
 ) -> std::result::Result<(), EditError> {
     if names.is_empty() {
         return Ok(());
@@ -223,8 +225,8 @@ pub(crate) fn validate_opaque_links(
 pub(crate) fn source_names(
     document: &Document,
     ids: &[ObjectId],
-) -> std::result::Result<BTreeMap<String, (u32, String)>, EditError> {
-    let mut names = BTreeMap::new();
+) -> std::result::Result<SourceNames, EditError> {
+    let mut names = SourceNames::new();
     for id in ids {
         let ObjectId::Entity(id) = *id else { continue };
         let entity = document
@@ -259,28 +261,40 @@ pub(crate) fn source_names(
                 "Entity {id} needs a simple, unambiguous targetname before repeating"
             )));
         }
-        let occurrences = document
+        names
+            .entry(name.to_ascii_lowercase())
+            .or_default()
+            .push((id, name.to_owned()));
+    }
+    Ok(names)
+}
+
+pub(crate) fn unique_source_names(
+    document: &Document,
+    ids: &[ObjectId],
+) -> std::result::Result<SourceNames, EditError> {
+    let names = source_names(document, ids)?;
+    for (key, members) in &names {
+        let uses = document
             .vmf()
             .entities
             .iter()
-            .flat_map(|entity| &entity.properties.0)
-            .filter(|(key, value)| {
-                key.eq_ignore_ascii_case("targetname") && value.eq_ignore_ascii_case(name)
-            })
+            .flat_map(|entity| entity.properties.get_all("targetname"))
+            .filter(|name| name.eq_ignore_ascii_case(key))
             .count();
-        if occurrences != 1 {
+        if uses != 1 {
             return Err(invalid(format!(
-                "Name {name} is shared; repeat arrays require unique source names"
+                "{} is the name of {uses} entities. Path nodes and trains need a name of their own",
+                members[0].1
             )));
         }
-        names.insert(name.to_ascii_lowercase(), (id, name.to_owned()));
     }
     Ok(names)
 }
 
 pub(crate) fn planned_names(
     document: &Document,
-    names: &BTreeMap<String, (u32, String)>,
+    names: &SourceNames,
     scan: &[references::Reference],
     count: u32,
 ) -> std::result::Result<Vec<BTreeMap<String, String>>, EditError> {
@@ -384,6 +398,7 @@ pub(crate) fn create_linked_path(
     policies: Policies,
     catalog: &Catalog,
 ) -> std::result::Result<Result, EditError> {
+    unique_source_names(tx.document(), ids)?;
     create_plan_with_limit(
         tx,
         ids,
@@ -489,9 +504,12 @@ fn create_plan_with_limit(
                 .ok_or_else(|| invalid("Copied entity no longer matches its original source"))
         };
         let mut renamed = Vec::new();
-        for (key, (source, before)) in &names {
+        for (source, before, after) in names.iter().flat_map(|(key, members)| {
+            members
+                .iter()
+                .map(|(source, before)| (source, before, &batch[key]))
+        }) {
             let copy = mapped_entity(*source)?;
-            let after = &batch[key];
             let entity = tx.entity_mut(copy)?;
             let (_, name) = entity
                 .properties

@@ -1029,6 +1029,9 @@ documents. A foreign snapshot rejects before navigation.
 
 ### Block batches and cut materials
 
+`create_starter_room` fills an empty map with a sealed room, a light and player
+spawns in one Undo step, and refuses a map that already has objects.
+
 `create_blocks` accepts the [block-batch JSON](brushes.md#import-a-block-batch)
 inline and creates one Undo step. `create_block` also accepts `rotation`,
 `texture_scale` and `lightmap_scale`. Creation results include
@@ -3642,7 +3645,7 @@ These groups locate the available operations.
 | [Magnetic movement](placement.md#magnetic-translation) | `cancel_magnetic_translation`, `commit_magnetic_translation`, `get_magnetic_snap_sources`, `get_magnetic_snapping`, `preview_magnetic_translation`, `set_magnetic_snapping` |
 | [Helpers and selection](selection-presentation.md) | `get_helper_presentation`, `get_selection_presentation` |
 | [External map comparison](map-comparison.md) | `external_map_comparison`, `get_external_map_comparison` |
-| [Brush geometry and transforms](brushes.md) | `begin_clip_drag`, `cancel_block_preview`, `cancel_carve`, `cancel_clip_drag`, `cancel_clip_preview`, `cancel_hollow`, `cancel_merge`, `cancel_primitive_preview`, `clip_brushes`, `commit_carve`, `commit_clip_preview`, `commit_hollow`, `commit_merge`, `commit_primitive_preview`, `create_block`, `create_blocks`, `create_polygon_brush`, `create_primitive`, `draw_block`, `finish_clip_drag`, `frame_primitive_preview`, `get_carve_preview`, `get_clip_handles`, `get_clip_preview`, `get_hollow_preview`, `get_merge_preview`, `get_primitive_preview`, `look_inside_hollow`, `pick_clip_point`, `preview_carve`, `preview_carve_many`, `preview_hollow`, `preview_merge`, `set_clip_blend_mode`, `set_clip_blend_rounding`, `set_clip_handle_options`, `set_clip_neighbor_partition`, `set_clip_points`, `set_clip_terrain_mode`, `set_clip_tool`, `set_spatial_settings`, `update_clip_drag` |
+| [Brush geometry and transforms](brushes.md) | `begin_clip_drag`, `cancel_block_preview`, `cancel_carve`, `cancel_clip_drag`, `cancel_clip_preview`, `cancel_hollow`, `cancel_merge`, `cancel_primitive_preview`, `clip_brushes`, `commit_carve`, `commit_clip_preview`, `commit_hollow`, `commit_merge`, `commit_primitive_preview`, `create_block`, `create_blocks`, `create_polygon_brush`, `create_primitive`, `create_starter_room`, `draw_block`, `finish_clip_drag`, `frame_primitive_preview`, `get_carve_preview`, `get_clip_handles`, `get_clip_preview`, `get_hollow_preview`, `get_merge_preview`, `get_primitive_preview`, `look_inside_hollow`, `pick_clip_point`, `preview_carve`, `preview_carve_many`, `preview_hollow`, `preview_merge`, `set_clip_blend_mode`, `set_clip_blend_rounding`, `set_clip_handle_options`, `set_clip_neighbor_partition`, `set_clip_points`, `set_clip_terrain_mode`, `set_clip_tool`, `set_spatial_settings`, `update_clip_drag` |
 | [Grid defaults](basics.md) | `get_grid_defaults`, `set_grid_defaults` |
 | [Groups and layers](groups.md) | `add_object_group_selection`, `apply_layer_edit`, `apply_object_group_edit`, `begin_layer_edit`, `begin_object_group_edit`, `cancel_layer_edit`, `cancel_object_group_edit`, `get_layers`, `get_object_groups`, `select_layer_members`, `select_object_group`, `select_object_group_member`, `set_group_selection_bypass`, `set_layer_visibility`, `update_layer_edit`, `update_object_group_edit` |
 | [History](history.md) | `get_history`, `navigate_history` |

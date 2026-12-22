@@ -166,8 +166,8 @@ export component LinkedPathWindow inherits Window {
                                     IconButton { icon: Icon.chevron-up; tooltip: "Move up"; enabled: root.editable && root.operation-index == 0 && index > 0; clicked => { root.move-point(index, -1); } }
                                     IconButton { icon: Icon.chevron-down; tooltip: "Move down"; enabled: root.editable && root.operation-index == 0 && index + 1 < root.points.length; clicked => { root.move-point(index, 1); } }
                                     IconButton { icon: Icon.trash; tooltip: "Remove point"; enabled: root.editable && root.operation-index == 0 && root.points.length > 2; clicked => { root.remove-point(index); } }
-                                    Button { text: "Pick…"; width: 100px; enabled: root.ready && root.operation-index == 0; clicked => { root.pick-position(index); } }
-                                    Button { text: "Move…"; width: 100px; enabled: root.ready && root.operation-index == 0; clicked => { root.move-handles(index); } }
+                                    Button { text: "Pick…"; width: 100px; enabled: (root.ready || root.can-preview) && root.operation-index == 0; clicked => { if !root.ready { root.preview(); } if root.ready { root.pick-position(index); } } }
+                                    Button { text: "Move…"; width: 100px; enabled: (root.ready || root.can-preview) && root.operation-index == 0; clicked => { if !root.ready { root.preview(); } if root.ready { root.move-handles(index); } } }
                                 }
                                 if root.existing || point.link != "": HorizontalLayout {
                                     padding-left: 28px + Theme.space-sm;

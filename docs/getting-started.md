@@ -52,6 +52,18 @@ The editor finds the Steam game installation and SDK entity definitions automati
 On Linux, keep `hammerr-physics` and `hammerr-native-runtime` beside the other
 programs. They support engine collision and reflection capture.
 
+## Make your first room
+
+1. Start the editor without a map, or choose **File → New**.
+2. In **Inspector**, click **Add a starter room**. You get a sealed room with a light and spawns for both teams.
+3. Click **Save as…** and choose a `.vmf` file.
+4. Click **Run map** to build the room and walk around in it.
+5. Back in the editor, change it: draw a [brush](brushes.md), [paint a wall](textures.md) or [place an entity](entities.md).
+
+The button appears while the map is empty. One **Undo** removes the whole room.
+
+![The starter room with a light and spawns for both teams](images/starter-room.png)
+
 ## Windows
 
 1. Install Rust with the MSVC toolchain, Visual Studio C++ Build Tools and a Windows SDK.

@@ -346,6 +346,21 @@ impl EditorServer {
     }
 
     #[tool(
+        description = "Fill an empty map with a sealed 512x512x192 room, a light and player spawns as one Undo step, and place the camera inside. Refuses a map that has objects."
+    )]
+    pub(in crate::mcp) fn create_starter_room(&self) -> ToolResult {
+        run(|| {
+            let mut session = self.session();
+            let ids = session.create_starter_room(Actor::Agent)?;
+            let objects = ids
+                .iter()
+                .map(|&id| creation_summary(session.document(), id))
+                .collect::<Vec<_>>();
+            Ok(json!({"objects": objects}))
+        })
+    }
+
+    #[tool(
         description = "Create a box brush given mins+maxs or center+size and select it. Returns the existing object id, bounds and materials plus all face solid/side IDs and outward normals. Optional rotation and texture/lightmap scales use the shared batch rules (bounds within ±65536 and at least 0.125 units thick)."
     )]
     pub(in crate::mcp) fn create_block(

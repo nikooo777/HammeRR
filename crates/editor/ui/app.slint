@@ -2571,6 +2571,8 @@ export component AppWindow inherits Window {
     callback redo();
     callback history();
     callback create-block();
+    callback create-starter-room();
+    in property <bool> map-empty;
     callback projection-changed(int);
     callback view-layout-changed(int);
     callback pane-projection-changed(int, int);
@@ -2592,6 +2594,8 @@ export component AppWindow inherits Window {
     in property <int> workspace-dock-width: 344;
     in property <bool> workspace-agent-visible: true;
     in property <int> workspace-agent-height: 250;
+    property <length> workspace-agent-room: root.dock-tab == 3 ? max(100px, root.height - 760px) : max(168px, root.height - 600px);
+    property <length> workspace-agent-fitted-height: root.workspace-agent-visible ? min(root.workspace-agent-height * 1px, root.workspace-agent-room) : 0px;
     in property <bool> workspace-tool-rail-visible: true;
     property <bool> dock-shown: root.workspace-dock-visible || root.docked-tool != DockedTool.none || root.clipping;
     out property <length> workspace-dock-actual-width: root.dock-shown
@@ -3899,8 +3903,8 @@ export component AppWindow inherits Window {
                                 padding: 6px;
                                 padding-left: Theme.space-lg;
                                 spacing: Theme.space;
-                                Text { text: root.linked-path-handling ? "Move path node · drag a handle · Apply remains required" : root.overlay-handle-notice != "" ? root.overlay-handle-notice : root.pivot-pick-notice; color: Theme.info; vertical-alignment: center; overflow: elide; }
-                                if root.linked-path-handling: Button { text: "Return to preview"; clicked => { root.cancel-surface-pick(); } }
+                                Text { text: root.linked-path-handling ? "Drag an arrow to move the point" : root.overlay-handle-notice != "" ? root.overlay-handle-notice : root.pivot-pick-notice; color: Theme.info; vertical-alignment: center; overflow: elide; }
+                                if root.linked-path-handling: Button { text: "Back to the path"; clicked => { root.cancel-surface-pick(); } }
                                 if root.can-cancel-overlay-handles: Button { text: "Cancel handles"; clicked => { root.cancel-overlay-handles(); } }
                                 if root.overlay-handle-notice == "" && root.can-cancel-pivot-pick: Button { text: "Cancel pivot pick"; clicked => { root.cancel-transform-pivot-pick(); } }
                             }
@@ -4262,7 +4266,8 @@ export component AppWindow inherits Window {
                                     padding-left: Theme.space-lg;
                                     padding-right: Theme.space-lg;
                                     spacing: Theme.space;
-                                    MutedText { text: "Click an object, drag an area, or let your agent select. Use the rail to draw brushes and place entities."; }
+                                    MutedText { text: root.map-empty ? "This map is empty. Start with a lit room you can run right away, or draw your own brushes." : "Click an object, drag an area, or let your agent select. Use the rail to draw brushes and place entities."; }
+                                    if root.map-empty: Button { text: "Add a starter room"; primary: true; clicked => { root.create-starter-room(); } }
                                     HorizontalLayout {
                                         spacing: Theme.space-sm;
                                         Button { text: root.projection-index == 0 ? "Add brush" : "Draw brush"; icon: Icon.block; colorize-icon: true; clicked => { root.create-block(); } }
@@ -4802,8 +4807,8 @@ export component AppWindow inherits Window {
                         agent-feed := Rectangle {
                             visible: root.workspace-agent-visible;
                             min-height: 0px;
-                            max-height: root.workspace-agent-visible ? root.workspace-agent-height * 1px : 0px;
-                            preferred-height: root.workspace-agent-visible ? root.workspace-agent-height * 1px : 0px;
+                            max-height: root.workspace-agent-fitted-height;
+                            preferred-height: root.workspace-agent-fitted-height;
                             vertical-stretch: 0;
                             clip: true;
                             background: Theme.bar;

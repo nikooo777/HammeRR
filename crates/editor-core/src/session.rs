@@ -134,6 +134,7 @@ pub mod saved_views;
 pub mod sky3d_preview;
 mod sky_preview;
 pub mod sounds;
+mod starter_room;
 pub mod statistics;
 pub mod surface_vertex;
 mod surfaces;

@@ -20,7 +20,8 @@ cargo build --release -j8 -p editor -p editor-core -p compiler -p native-runtime
 ./target/release/editor path/to/map.vmf
 ```
 
-Omit the map path for a new map. Game content is found through Steam.
+Omit the map path for a new map, then click **Add a starter room** for a lit room you can run right away.
+Game content is found through Steam.
 See [Getting started](docs/getting-started.md) for custom content and launch options.
 The compiler is experimental; see [Status](docs/status.md).
 

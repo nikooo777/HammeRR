@@ -1119,6 +1119,7 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
     app.set_launching(session.launching());
     app.set_game_running(session.game_running());
     app.set_has_selection(!session.selection().is_empty());
+    app.set_map_empty(session.map_is_empty());
     app.set_selection_presentation(selection_presentation_text(session).into());
     let helpers = session.helper_presentation(session.view());
     let errors = helpers["reported_errors"].as_u64().unwrap_or_default();
@@ -1667,6 +1668,10 @@ fn create_document_window(
     ));
     root_callback!(app, ui, on_redo, |_app| drop(
         lock(&session_of(&ui)).redo(Actor::User)
+    ));
+    root_callback!(app, ui, on_create_starter_room, |app| create_starter_room(
+        &app.unwrap(),
+        &ui
     ));
     root_callback!(app, ui, on_create_block, |app| create_block(
         &app.unwrap(),

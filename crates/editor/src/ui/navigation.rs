@@ -115,6 +115,13 @@ pub(super) fn drag_bounds(
     session.drawn_block_bounds(drag.projection, drag.start, end, None, None)
 }
 
+pub(super) fn create_starter_room(app: &AppWindow, ui: &SharedUi) {
+    let result = lock(&ui.borrow().session).create_starter_room(Actor::User);
+    if let Err(message) = result {
+        app.set_message(message.into());
+    }
+}
+
 pub(super) fn create_block(app: &AppWindow, ui: &SharedUi) {
     let ui = ui.borrow();
     let camera = ui.viewport.camera;

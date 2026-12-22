@@ -189,7 +189,7 @@ fn load_preview(window: &LinkedPathWindow, preview: &Value) -> Result<(), String
             }
             .into();
             row.name = name.into();
-            row.link = format!("{name} → {target}").into();
+            row.link = format!("→ {target}").into();
             Ok(row)
         })
         .collect::<Result<Vec<_>, String>>()?;

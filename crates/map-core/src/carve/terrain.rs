@@ -1166,9 +1166,7 @@ fn plan_inner(
         });
     }
     if planned.is_empty() {
-        return Err(invalid(
-            "The cutter does not overlap any target brush; nothing changed",
-        ));
+        return Err(invalid("The cutter does not overlap a brush to cut"));
     }
     for entity in document
         .vmf()
@@ -1197,7 +1195,7 @@ pub(super) fn validate_options(
 ) -> std::result::Result<(), EditError> {
     if options.partition_neighbors && !options.terrain_mode.allows_neighbor_partition() {
         return Err(invalid(
-            "Partition selected neighbors is unavailable for Retile flat terrain",
+            "Split neighboring terrain is unavailable for Retile flat terrain",
         ));
     }
     if options.blend_mode != clip::TerrainBlendMode::Exact

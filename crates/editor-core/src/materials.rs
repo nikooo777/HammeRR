@@ -266,6 +266,10 @@ pub fn category(name: &str) -> &'static str {
         return "Models";
     }
     for (label, words) in [
+        (
+            "Decals",
+            &["decal", "overlay", "graffiti", "poster", "/sign", "_sign"][..],
+        ),
         ("Brick", &["brick"][..]),
         ("Concrete", &["concrete", "cement"][..]),
         ("Metal", &["metal", "steel", "iron"][..]),

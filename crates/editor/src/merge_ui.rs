@@ -2,12 +2,13 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, Model, VecModel};
 
-use crate::runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock};
+use crate::docked_tool::Link;
+use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
-use crate::{MergeRow, MergeWindow};
+use crate::{AppWindow, MergeRow, MergeTool};
 
-fn parameters(window: &MergeWindow) -> Result<Vec<u32>, String> {
-    let mut sources = window
+fn parameters(tool: &MergeTool) -> Result<Vec<u32>, String> {
+    let mut sources = tool
         .get_sources()
         .iter()
         .filter(|row| row.selected)
@@ -21,214 +22,213 @@ fn parameters(window: &MergeWindow) -> Result<Vec<u32>, String> {
     Ok(sources)
 }
 
-fn can_preview(window: &MergeWindow) -> bool {
-    parameters(window)
+fn can_preview(tool: &MergeTool) -> bool {
+    parameters(tool)
         .is_ok_and(|sources| (2..=map_core::merge::MAX_BRUSHES).contains(&sources.len()))
 }
 
-pub fn refresh(window: &MergeWindow, session: &Session) {
-    let report = session.merge_report();
-    let preview = &report["preview"];
-    let token = preview["token"].as_str().unwrap_or_default();
-    let source = format!(
+fn source(session: &Session) -> String {
+    format!(
         "{}:{}:{:?}",
         session.document_generation(),
         session.document().revision(),
         session.selected_ids()
-    );
-    let incoming = !token.is_empty() && window.get_token() != token;
-    let chosen = if incoming {
+    )
+}
+
+fn row(source: &editor_core::session::carving::Source, selected: bool) -> MergeRow {
+    let size = source.maxs - source.mins;
+    let owner = match source.owner {
+        map_core::ObjectId::Solid(_) => String::new(),
+        map_core::ObjectId::Entity(id) => format!(" · entity {id}"),
+    };
+    MergeRow {
+        solid: source.solid.to_string().into(),
+        label: format!(
+            "Brush {} · {} × {} × {}{owner}",
+            source.solid, size.x, size.y, size.z
+        )
+        .into(),
+        selected,
+    }
+}
+
+pub fn open(tool: &MergeTool, session: &mut Session) {
+    tool.set_source("".into());
+    refresh(tool, session);
+}
+
+fn refresh(tool: &MergeTool, session: &mut Session) {
+    let source = source(session);
+    let unchanged = tool.get_source() == source;
+    if !unchanged {
+        if let Ok(token) = tool.get_token().parse::<u64>() {
+            let _ = session.cancel_merge(token);
+        }
+        tool.set_message("".into());
+    }
+    let report = session.merge_report();
+    let preview = &report["preview"];
+    let token = preview["token"].as_str().unwrap_or_default();
+    let chosen = if !token.is_empty() && tool.get_token() != token {
         preview["result"]["sources"].as_array().map(|ids| {
             ids.iter()
                 .map(|id| id.as_u64().unwrap() as u32)
                 .collect::<Vec<_>>()
         })
-    } else if window.get_source() == source {
-        parameters(window).ok()
+    } else if unchanged {
+        parameters(tool).ok()
     } else {
         None
     };
-    match session.merge_sources() {
-        Ok(sources) => {
-            let rows = sources
-                .iter()
-                .map(|source| {
-                    let size = source.maxs - source.mins;
-                    let owner = match source.owner {
-                        map_core::ObjectId::Solid(_) => "world".to_string(),
-                        map_core::ObjectId::Entity(id) => format!("entity {id}"),
-                    };
-                    MergeRow {
-                        solid: source.solid.to_string().into(),
-                        label: format!(
-                            "Brush {} · {} · {:.1} × {:.1} × {:.1} · {}",
-                            source.solid, owner, size.x, size.y, size.z, source.material
-                        )
-                        .into(),
-                        selected: chosen
-                            .as_ref()
-                            .is_none_or(|ids| ids.contains(&source.solid)),
-                    }
-                })
-                .collect::<Vec<_>>();
-            window.set_sources(Rc::new(VecModel::from(rows)).into());
-        }
-        Err(error) => {
-            window.set_sources(Rc::new(VecModel::from(Vec::<MergeRow>::new())).into());
-            window.set_message(error.into());
-        }
+    let sources = if session.can_clip_selection() {
+        session.merge_sources().unwrap_or_else(|error| {
+            tool.set_message(error.into());
+            Vec::new()
+        })
+    } else {
+        Vec::new()
+    };
+    let rows = sources
+        .iter()
+        .map(|source| {
+            row(
+                source,
+                chosen
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(&source.solid)),
+            )
+        })
+        .collect::<Vec<_>>();
+    tool.set_sources(Rc::new(VecModel::from(rows)).into());
+    tool.set_source(source.into());
+    tool.set_stamp(session.merge_stamp().into());
+    tool.set_token(token.into());
+    if !unchanged && preview.is_null() && can_preview(tool) {
+        tool.set_preview_due(true);
     }
-    window.set_source(source.into());
-    window.set_stamp(session.merge_stamp().into());
-    window.set_token(token.into());
-    window.set_can_preview(can_preview(window));
-    window.set_ready(
+    tool.set_ready(
         !preview.is_null()
-            && parameters(window)
+            && parameters(tool)
                 .is_ok_and(|sources| preview["result"]["sources"] == serde_json::json!(sources)),
     );
-    window.set_summary(if preview.is_null() {
-        "Select at least two brushes, then preview the result.".into()
+    tool.set_summary(if preview.is_null() {
+        "".into()
     } else {
         let result = &preview["result"];
         format!(
-            "{} brushes → Brush {} · {} outer faces\nThe map is unchanged until Apply.",
+            "{} brushes → 1 brush with {} faces",
             result["sources"].as_array().unwrap().len(),
-            result["solid"],
             result["faces"].as_array().unwrap().len()
         )
         .into()
     });
 }
 
-pub fn refresh_changed(window: &MergeWindow, session: &Session) {
-    if window.get_stamp() != session.merge_stamp() {
-        refresh(window, session);
+pub fn refresh_changed(tool: &MergeTool, session: &mut Session) {
+    if tool.get_stamp() != session.merge_stamp() || tool.get_source() != source(session) {
+        refresh(tool, session);
     }
 }
 
-fn with_window<R>(
-    window: &slint::Weak<MergeWindow>,
-    target: &DocumentContinuation,
-    body: impl FnOnce(&MergeWindow, &SharedSession) -> R,
-) -> Option<R> {
-    let window = window.upgrade()?;
-    let result = target
-        .upgrade()
-        .and_then(|access| access.with_shared(|shared| Ok(body(&window, shared))));
-    match result {
-        Ok(result) => Some(result),
-        Err(error) => {
-            window.set_message(error.into());
-            None
+fn choose_source(tool: &MergeTool, session: &mut Session, solid: &str) {
+    let sources = tool.get_sources();
+    for (index, mut row) in sources.iter().enumerate() {
+        if row.solid == solid {
+            row.selected = !row.selected;
+            sources.set_row_data(index, row);
         }
+    }
+    tool.set_ready(false);
+    tool.set_message("".into());
+    if can_preview(tool) {
+        tool.set_preview_due(true);
+    } else {
+        if let Ok(token) = token(tool) {
+            let _ = session.cancel_merge(token);
+        }
+        refresh(tool, session);
     }
 }
 
-pub fn bind_with_access(window: &MergeWindow, access: &DocumentAccess) {
-    window.on_choose_source({
-        let window = window.as_weak();
-        let target = access.downgrade();
-        move |id| {
-            with_window(&window, &target, |window, _| {
-                let rows = window
-                    .get_sources()
-                    .iter()
-                    .map(|mut row| {
-                        if row.solid == id {
-                            row.selected = !row.selected;
-                        }
-                        row
-                    })
-                    .collect::<Vec<_>>();
-                window.set_sources(Rc::new(VecModel::from(rows)).into());
-                window.set_ready(false);
-                window.set_can_preview(can_preview(window));
-                window.set_message("Sources changed. Preview the result before applying.".into());
+fn remember_draft(tool: &MergeTool, session: &Session) {
+    tool.set_token(
+        session.merge_report()["preview"]["token"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    );
+}
+
+fn preview(tool: &MergeTool, session: &mut Session) -> Result<(), String> {
+    let sources = parameters(tool)?;
+    let stamp = session.merge_stamp();
+    session.preview_merge(&sources, &stamp)?;
+    remember_draft(tool, session);
+    Ok(())
+}
+
+fn token(tool: &MergeTool) -> Result<u64, String> {
+    tool.get_token()
+        .parse::<u64>()
+        .map_err(|_| "Select two or more brushes that touch.".to_string())
+}
+
+pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
+    let link = Link::new(app, access);
+    let tool = app.global::<MergeTool>();
+    tool.on_choose_source({
+        let link = link.clone();
+        move |solid| {
+            link.with(|app, session| {
+                let tool = &app.global::<MergeTool>();
+                choose_source(tool, session, &solid);
             });
         }
     });
-    window.on_preview_edit({
-        let window = window.as_weak();
-        let target = access.downgrade();
+    tool.on_preview_edit({
+        let link = link.clone();
         move || {
-            with_window(&window, &target, |window, shared| {
-                let mut session = lock(shared);
-                let result = parameters(window).and_then(|sources| {
-                    session.preview_merge(&sources, window.get_stamp().as_str())
-                });
-                refresh(window, &session);
-                if let Err(error) = result {
-                    window.set_ready(false);
-                    window.set_message(error.into());
-                } else {
-                    window.set_message("".into());
+            link.with(|app, session| {
+                let tool = &app.global::<MergeTool>();
+                let result = preview(tool, session);
+                refresh(tool, session);
+                tool.set_message(result.err().unwrap_or_default().into());
+            });
+        }
+    });
+    tool.on_apply({
+        let link = link.clone();
+        move || {
+            let applied = link.with(|app, session| {
+                let tool = &app.global::<MergeTool>();
+                if !tool.get_ready() {
+                    return false;
+                }
+                match token(tool).and_then(|token| session.commit_merge(Actor::User, token)) {
+                    Ok(_) => true,
+                    Err(error) => {
+                        refresh(tool, session);
+                        tool.set_message(error.into());
+                        false
+                    }
                 }
             });
-        }
-    });
-    window.on_discard({
-        let window = window.as_weak();
-        let target = access.downgrade();
-        move || {
-            with_window(&window, &target, |window, shared| {
-                let mut session = lock(shared);
-                let result = window
-                    .get_token()
-                    .parse::<u64>()
-                    .map_err(|_| "Preview a merge first".to_string())
-                    .and_then(|token| session.cancel_merge(token));
-                refresh(window, &session);
-                window.set_message(result.err().unwrap_or_default().into());
-            });
-        }
-    });
-    window.on_apply({
-        let window = window.as_weak();
-        let target = access.downgrade();
-        move || {
-            with_window(&window, &target, |window, shared| {
-                if !window.get_ready() {
-                    return;
-                }
-                let mut session = lock(shared);
-                let result = window
-                    .get_token()
-                    .parse::<u64>()
-                    .map_err(|_| "Preview a merge first".to_string())
-                    .and_then(|token| session.commit_merge(Actor::User, token));
-                refresh(window, &session);
-                window.set_message(
-                    result
-                        .map(|_| "Merge applied. Undo restores the original brushes.".to_string())
-                        .unwrap_or_else(|error| error)
-                        .into(),
-                );
-            });
-        }
-    });
-    window.on_cancel({
-        let window = window.as_weak();
-        let target = access.downgrade();
-        move || {
-            let Some(window) = window.upgrade() else {
-                return;
-            };
-            with_window(&window.as_weak(), &target, |window, shared| {
-                if let Ok(token) = window.get_token().parse::<u64>() {
-                    let _ = lock(shared).cancel_merge(token);
-                }
-            });
-            let _ = window.hide();
-        }
-    });
-    window.window().on_close_requested({
-        let window = window.as_weak();
-        move || {
-            if let Some(window) = window.upgrade() {
-                window.invoke_cancel();
+            if applied == Some(true) {
+                link.finish();
             }
-            slint::CloseRequestResponse::HideWindow
+        }
+    });
+    tool.on_cancel({
+        let link = link.clone();
+        move || {
+            link.with(|app, session| {
+                let tool = &app.global::<MergeTool>();
+                if let Ok(token) = token(tool) {
+                    let _ = session.cancel_merge(token);
+                }
+            });
+            link.finish();
         }
     });
 }

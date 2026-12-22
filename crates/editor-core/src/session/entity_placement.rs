@@ -120,7 +120,10 @@ impl Session {
             .iter()
             .any(|class| classname.trim().eq_ignore_ascii_case(class))
         {
-            return Err("Use Overlay… to place overlays and water transitions".into());
+            return Err(
+                "Use Place overlay… for overlays, or Fit overlays to faces… for water transitions"
+                    .into(),
+            );
         }
         if decals::is_class(&classname) {
             if request.offset != 0.0 || request.align {
@@ -221,7 +224,7 @@ impl Session {
     fn owned_entity_placement(&self, actor: Actor, token: u64) -> Result<&Draft, String> {
         let draft = self.checked_entity_placement(token)?;
         if draft.owner != actor {
-            return Err("Review the other actor's entity placement before changing it".into());
+            return Err("Someone else is working on this entity placement. Open its window, or review the draft over MCP, to take it over.".into());
         }
         Ok(draft)
     }
@@ -264,7 +267,7 @@ impl Session {
         if let Some(draft) = &self.geometry.entity_placement.draft
             && draft.owner != actor
         {
-            return Err("Review the other actor's entity placement before changing it".into());
+            return Err("Someone else is working on this entity placement. Open its window, or review the draft over MCP, to take it over.".into());
         }
         self.prepare_entity_placement_request(&mut request)?;
         self.clear_geometry_previews_except(&[super::previews::Kind::EntityPlacement]);
@@ -491,7 +494,7 @@ impl Session {
             .filter(|draft| draft.token == token)
             .ok_or("Entity placement was closed or replaced")?;
         if draft.owner != actor {
-            return Err("Review the other actor's entity placement before cancelling it".into());
+            return Err("Someone else is working on this entity placement. Open its window, or review the draft over MCP, to take it over.".into());
         }
         self.clear_entity_placement();
         Ok(())

@@ -1,0 +1,70 @@
+import { Theme } from "theme.slint";
+import { FieldRow, MaterialBlock, SectionHeader, ToolPanel } from "kit.slint";
+import { Button, CheckBox, LineEdit } from "widgets.slint";
+
+export global OverlayTool {
+    in-out property <string> material;
+    in property <image> material-image;
+    in-out property <string> overlay-width: "64";
+    in-out property <string> overlay-height: "64";
+    in-out property <string> rotation: "0";
+    in-out property <bool> keep-proportions: true;
+    in property <bool> placed;
+    in property <bool> ready;
+    in property <string> summary;
+    in property <string> message;
+    in-out property <bool> preview-due;
+    callback material-changed();
+    callback browse-material();
+    callback size-changed(bool);
+    callback texture-size();
+    callback turn();
+    callback fit-faces();
+    callback preview();
+    callback apply();
+    callback cancel();
+}
+
+export component OverlayPanel inherits ToolPanel {
+    title: "Place overlay";
+    hint: OverlayTool.material == "" ? "Choose a material, then click a surface."
+        : OverlayTool.placed ? "Click again to move it, or click Add overlay to keep it." : "Click a surface to put a picture on it.";
+    summary: OverlayTool.summary;
+    message: OverlayTool.message;
+    cancel-text: OverlayTool.placed ? "Cancel" : "Done";
+    apply-text: "Add overlay";
+    ready: OverlayTool.ready;
+    preview-due <=> OverlayTool.preview-due;
+    preview => { OverlayTool.preview(); }
+    apply => { OverlayTool.apply(); }
+    cancel => { OverlayTool.cancel(); }
+    MaterialBlock { thumbnail: OverlayTool.material-image; material <=> OverlayTool.material; edited => { OverlayTool.material-changed(); root.preview-due = true; } browse => { OverlayTool.browse-material(); } }
+    FieldRow {
+        label: "Width"; inset: false;
+        LineEdit { horizontal-stretch: 1; text <=> OverlayTool.overlay-width; input-type: decimal; accessible-label: "Overlay width"; edited => { OverlayTool.size-changed(true); root.preview-due = true; } }
+        Text { text: "units"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    FieldRow {
+        label: "Height"; inset: false;
+        LineEdit { horizontal-stretch: 1; text <=> OverlayTool.overlay-height; input-type: decimal; accessible-label: "Overlay height"; edited => { OverlayTool.size-changed(false); root.preview-due = true; } }
+        Text { text: "units"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    CheckBox { text: "Keep proportions"; checked <=> OverlayTool.keep-proportions; }
+    FieldRow {
+        label: "Rotation"; inset: false;
+        LineEdit { horizontal-stretch: 1; text <=> OverlayTool.rotation; input-type: decimal; accessible-label: "Overlay rotation"; edited => { root.preview-due = true; } }
+        Text { text: "degrees"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    HorizontalLayout {
+        spacing: Theme.space;
+        Button { text: "Turn 90°"; clicked => { OverlayTool.turn(); root.preview-due = true; } }
+        Button { text: "Texture size"; clicked => { OverlayTool.texture-size(); root.preview-due = true; } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    SectionHeader { text: "More"; inset: false; collapsible: false; }
+    Text { text: "Cover whole faces, make a water transition or change an existing overlay."; color: Theme.text-muted; wrap: word-wrap; }
+    HorizontalLayout {
+        Button { text: "Fit overlays to faces…"; clicked => { OverlayTool.fit-faces(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}

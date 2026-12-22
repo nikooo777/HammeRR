@@ -1,0 +1,50 @@
+import { Theme } from "theme.slint";
+import { FieldRow, MaterialBlock, PickedPoint, SectionHeader, ToolPanel } from "kit.slint";
+import { LineEdit, SpinBox } from "widgets.slint";
+
+export global RopeTool {
+    in-out property <int> next-end;
+    in property <string> start;
+    in property <string> end;
+    in-out property <string> material: "cable/rope";
+    in property <image> material-image;
+    in-out property <int> slack: 150;
+    in-out property <string> rope-width: "2";
+    in property <bool> ready;
+    in property <string> summary;
+    in property <string> message;
+    in-out property <bool> preview-due;
+    callback material-changed();
+    callback browse-material();
+    callback preview();
+    callback apply();
+    callback cancel();
+}
+
+export component RopePanel inherits ToolPanel {
+    title: "Place rope";
+    hint: "Click the two surfaces that the rope hangs between.";
+    summary: RopeTool.summary;
+    message: RopeTool.message;
+    cancel-text: RopeTool.start == "" ? "Done" : "Cancel";
+    apply-text: "Add rope";
+    ready: RopeTool.ready;
+    preview-due <=> RopeTool.preview-due;
+    preview => { RopeTool.preview(); }
+    apply => { RopeTool.apply(); }
+    cancel => { RopeTool.cancel(); }
+    PickedPoint { label: "Start"; place: RopeTool.start; selected: RopeTool.next-end == 0; clicked => { RopeTool.next-end = 0; } }
+    PickedPoint { label: "End"; place: RopeTool.end; selected: RopeTool.next-end == 1; clicked => { RopeTool.next-end = 1; } }
+    FieldRow {
+        label: "Slack"; inset: false;
+        SpinBox { horizontal-stretch: 1; minimum: -2048; maximum: 2047; value <=> RopeTool.slack; accessible-label: "Slack"; edited => { root.preview-due = true; } }
+    }
+    Text { text: "100 is a straight rope. Higher values make it sag."; color: Theme.text-muted; wrap: word-wrap; }
+    FieldRow {
+        label: "Width"; inset: false;
+        LineEdit { horizontal-stretch: 1; text <=> RopeTool.rope-width; input-type: decimal; accessible-label: "Rope width"; edited => { root.preview-due = true; } }
+        Text { text: "units"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    SectionHeader { text: "Material"; inset: false; collapsible: false; }
+    MaterialBlock { thumbnail: RopeTool.material-image; material <=> RopeTool.material; edited => { RopeTool.material-changed(); root.preview-due = true; } browse => { RopeTool.browse-material(); } }
+}

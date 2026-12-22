@@ -107,6 +107,18 @@ impl Session {
         clip::sources(&self.document, &self.selected_ids()).is_ok()
     }
 
+    pub fn clip_selection_has_terrain(&self) -> bool {
+        clip::sources(&self.document, &self.selected_ids()).is_ok_and(|sources| {
+            sources.iter().any(|source| {
+                source
+                    .solid
+                    .sides
+                    .iter()
+                    .any(|side| side.displacement.is_some())
+            })
+        })
+    }
+
     pub fn clip_tool(&self) -> bool {
         self.clip_tool
     }
@@ -169,9 +181,7 @@ impl Session {
         enabled: bool,
     ) -> Result<(), String> {
         if enabled && !self.clip_terrain_mode.allows_neighbor_partition() {
-            return Err(
-                "Partition selected neighbors is unavailable for Retile flat terrain".into(),
-            );
+            return Err("Split neighboring terrain is unavailable for Retile flat terrain".into());
         }
         if self.clip_partition_neighbors == enabled {
             return Ok(());
@@ -182,9 +192,9 @@ impl Session {
         self.log(
             actor,
             if enabled {
-                "Partition selected neighbors: on"
+                "Split neighboring terrain: on"
             } else {
-                "Partition selected neighbors: off"
+                "Split neighboring terrain: off"
             },
         );
         Ok(())
@@ -235,12 +245,28 @@ impl Session {
             self.cancel_block_preview();
             self.cancel_face_preview();
             if let Some(camera) = camera {
+                self.view_before_clip = Some((self.camera, self.view.surface));
                 self.try_set_camera(camera)?;
+                self.switch_surface_view(render::SurfaceView::Wireframe)?;
                 self.log(actor, format!("{} view", Projection::Top.name()));
             }
+        } else {
+            self.restore_view_before_clip();
         }
         self.view_serial += 1;
         Ok(())
+    }
+
+    fn restore_view_before_clip(&mut self) {
+        let Some((camera, surface)) = self.view_before_clip.take() else {
+            return;
+        };
+        if self.view.surface == render::SurfaceView::Wireframe {
+            let _ = self.switch_surface_view(surface);
+        }
+        if self.camera.projection == Projection::Top {
+            let _ = self.try_set_camera(camera);
+        }
     }
 
     pub fn clip_epoch(&self) -> u64 {
@@ -361,9 +387,7 @@ impl Session {
             .partition_neighbors
             .unwrap_or(terrain_mode == self.clip_terrain_mode && self.clip_partition_neighbors);
         if partition_neighbors && !terrain_mode.allows_neighbor_partition() {
-            return Err(
-                "Partition selected neighbors is unavailable for Retile flat terrain".into(),
-            );
+            return Err("Split neighboring terrain is unavailable for Retile flat terrain".into());
         }
         if request.preview
             && let Some(previous) = &self.geometry.clip_preview

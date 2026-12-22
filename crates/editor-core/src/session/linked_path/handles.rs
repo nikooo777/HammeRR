@@ -120,7 +120,7 @@ impl Session {
     fn checked_linked_path_handles(&self, actor: Actor, token: u64) -> Result<&Handles, String> {
         let preview = self.checked_linked_path(token)?;
         if preview.owner != actor {
-            return Err("Review the other actor's linked path before using its handles".into());
+            return Err("Someone else is working on this path. Open its window, or review the draft over MCP, to take it over.".into());
         }
         let handles = preview
             .handles
@@ -190,7 +190,7 @@ impl Session {
         }
         let preview = self.checked_linked_path(token)?;
         if preview.owner != actor {
-            return Err("Review the other actor's linked path before using its handles".into());
+            return Err("Someone else is working on this path. Open its window, or review the draft over MCP, to take it over.".into());
         }
         if preview.picking.is_some() || preview.handles.is_some() {
             return Err("Finish or cancel the current path positioning gesture first".into());
@@ -369,7 +369,7 @@ impl Session {
             .ok_or("Linked path preview was closed or replaced")?;
         if preview.owner != actor {
             return Err(
-                "Review the other actor's linked path before cancelling its handles".into(),
+                "Someone else is working on this path. Open its window, or review the draft over MCP, to take it over.".into(),
             );
         }
         if preview
@@ -405,7 +405,7 @@ impl Session {
             .ok_or("Linked path preview was closed or replaced")?;
         if preview.owner != actor {
             return Err(
-                "Review the other actor's linked path before cancelling its handles".into(),
+                "Someone else is working on this path. Open its window, or review the draft over MCP, to take it over.".into(),
             );
         }
         if preview

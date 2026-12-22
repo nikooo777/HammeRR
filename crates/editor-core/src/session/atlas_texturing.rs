@@ -388,7 +388,7 @@ impl Session {
             return Ok(());
         };
         if guard.owner != actor {
-            return Err("Atlas preview belongs to another actor".into());
+            return Err("Someone else is working on this atlas preview.".into());
         }
         let atlas = self.inspect_material_atlas(&guard.material)?;
         if atlas.report["snapshot"].as_str() != Some(guard.snapshot.as_str()) {
@@ -416,7 +416,7 @@ impl Session {
             .and_then(|preview| preview.atlas.as_ref())
             .is_some_and(|guard| guard.owner != actor)
         {
-            return Err("Atlas preview belongs to another actor".into());
+            return Err("Someone else is working on this atlas preview.".into());
         }
         self.clear_face_preview();
         Ok(())

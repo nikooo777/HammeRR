@@ -1,0 +1,110 @@
+import { Theme } from "theme.slint";
+import { FieldRow, Icon, IconButton, ListFrame, MaterialBlock, MutedText, SectionHeader, SelectableRow, ToolFooter } from "kit.slint";
+import { Button, CheckBox, LineEdit, ListView } from "widgets.slint";
+
+export struct EntityChoice { classname: string, kind: string, heading: string }
+
+export global EntityTool {
+    in-out property <string> filter;
+    in property <[EntityChoice]> choices;
+    in-out property <string> classname;
+    in property <string> description;
+    in property <bool> has-model;
+    in-out property <string> model;
+    in-out property <int> skin;
+    in-out property <int> body;
+    in property <bool> decal;
+    in-out property <string> material;
+    in property <image> material-image;
+    in-out property <string> distance: "0";
+    in-out property <bool> tilt;
+    in property <string> summary;
+    in property <string> message;
+    callback filter-changed();
+    callback choose(string);
+    callback material-changed();
+    callback browse-model();
+    callback browse-material();
+    callback load-fgd();
+    callback place-at-center();
+    callback cancel();
+}
+
+export component EntityPanel inherits VerticalLayout {
+    FocusScope {
+        vertical-stretch: 1;
+        key-pressed(event) => { if event.text == Key.Escape { EntityTool.cancel(); accept } else { reject } }
+        VerticalLayout {
+            VerticalLayout {
+                padding: Theme.space-lg;
+                spacing: Theme.space;
+                vertical-stretch: 1;
+                Text { text: "Place entity"; color: Theme.text; font-size: Theme.font-title; font-weight: 600; }
+                MutedText { text: EntityTool.classname == "" ? "Choose a class, then click where it should go." : "Click in the viewport to place " + EntityTool.classname + "."; }
+                HorizontalLayout {
+                    spacing: Theme.space-sm;
+                    LineEdit { horizontal-stretch: 1; placeholder-text: "Search classes"; input-type: search; text <=> EntityTool.filter; accessible-label: "Search classes"; edited => { EntityTool.filter-changed(); } }
+                    VerticalLayout { alignment: center; IconButton { icon: Icon.open; tooltip: "Load FGD…"; clicked => { EntityTool.load-fgd(); } } }
+                }
+                ListFrame {
+                    vertical-stretch: 1;
+                    min-height: 120px;
+                    empty: EntityTool.choices.length == 0;
+                    empty-text: EntityTool.filter != "" ? "No class matches." : "Load an FGD to list the classes.";
+                    ListView {
+                        for choice in EntityTool.choices: VerticalLayout {
+                            if choice.heading != "": VerticalLayout {
+                                padding-left: Theme.space;
+                                SectionHeader { text: choice.heading; collapsible: false; inset: false; }
+                            }
+                            SelectableRow {
+                                height: 28px;
+                                fill: transparent;
+                                label: choice.classname;
+                                selected: choice.classname == EntityTool.classname;
+                                clicked => { EntityTool.choose(choice.classname); }
+                                HorizontalLayout {
+                                    padding-left: Theme.space;
+                                    padding-right: Theme.space-lg;
+                                    spacing: Theme.space;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Image { width: 14px; height: 14px; source: Icon.for-kind(choice.kind); colorize: Theme.text-muted; }
+                                    }
+                                    Text { text: choice.classname; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                }
+                            }
+                        }
+                    }
+                }
+                if EntityTool.description != "": Text {
+                    text: EntityTool.description;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+                if EntityTool.has-model: FieldRow {
+                    label: "Model"; inset: false;
+                    LineEdit { horizontal-stretch: 1; min-width: 60px; text <=> EntityTool.model; placeholder-text: "models/…"; accessible-label: "Model"; edited => { EntityTool.skin = 0; EntityTool.body = 0; } }
+                    Button { text: "Browse…"; clicked => { EntityTool.browse-model(); } }
+                }
+                if EntityTool.decal: MaterialBlock { thumbnail: EntityTool.material-image; material <=> EntityTool.material; edited => { EntityTool.material-changed(); } browse => { EntityTool.browse-material(); } }
+                if !EntityTool.decal: FieldRow {
+                    label: "Distance"; inset: false;
+                    LineEdit { horizontal-stretch: 1; text <=> EntityTool.distance; input-type: decimal; accessible-label: "Distance from the surface"; }
+                    Text { text: "from the surface"; color: Theme.text-muted; vertical-alignment: center; }
+                }
+                if !EntityTool.decal: CheckBox { text: "Turn to match the surface"; checked <=> EntityTool.tilt; }
+            }
+            ToolFooter {
+                summary: EntityTool.summary;
+                message: EntityTool.message;
+                cancel-text: "Done";
+                apply-text: "Place in the center";
+                ready: EntityTool.classname != "";
+                apply => { EntityTool.place-at-center(); }
+                cancel => { EntityTool.cancel(); }
+            }
+        }
+    }
+}

@@ -1,0 +1,119 @@
+use glam::DVec3;
+use map_core::primitive::Axis;
+use render::Camera;
+use slint::ComponentHandle;
+
+use crate::AppWindow;
+use crate::runtime::{DocumentAccess, DocumentContinuation};
+use crate::session::{Pointer, Session};
+
+const DRAWN_TOOL_TEXTURES: [&str; 3] =
+    ["tools/toolsnodraw", "tools/toolsskybox", "tools/toolsskip"];
+
+pub fn drawing_material(selected: &str) -> &str {
+    if selected.starts_with("tools/") && !DRAWN_TOOL_TEXTURES.contains(&selected) {
+        editor_core::session::brush_batch::DEFAULT_MATERIAL
+    } else {
+        selected
+    }
+}
+
+pub struct RestingPoint {
+    pub point: DVec3,
+    pub along: [usize; 2],
+}
+
+#[derive(Clone)]
+pub struct Link {
+    app: slint::Weak<AppWindow>,
+    document: DocumentContinuation,
+}
+
+impl Link {
+    pub fn new(app: &AppWindow, access: &DocumentAccess) -> Self {
+        Self {
+            app: app.as_weak(),
+            document: access.downgrade(),
+        }
+    }
+
+    pub fn with<R>(&self, body: impl FnOnce(&AppWindow, &mut Session) -> R) -> Option<R> {
+        let app = self.app.upgrade()?;
+        match self
+            .document
+            .upgrade()
+            .and_then(|access| access.with_session(|session| Ok(body(&app, session))))
+        {
+            Ok(result) => Some(result),
+            Err(error) => {
+                app.set_message(error.into());
+                None
+            }
+        }
+    }
+
+    pub fn access(&self) -> Option<DocumentAccess> {
+        self.document.upgrade().ok()
+    }
+
+    pub fn report(&self, message: &str) {
+        if let Some(app) = self.app.upgrade() {
+            app.set_message(message.into());
+        }
+    }
+
+    pub fn finish(&self) {
+        if let Some(app) = self.app.upgrade() {
+            app.invoke_finish_tool();
+        }
+    }
+}
+
+pub fn resting_point(
+    session: &mut Session,
+    camera: Camera,
+    pointer: Pointer,
+    [mins, maxs]: [DVec3; 2],
+) -> Result<RestingPoint, String> {
+    let plane = session.polygon_drawing_plane(camera, pointer)?;
+    let corner = session.polygon_corner_at(camera, pointer, plane.axis, plane.position)?;
+    let size = maxs - mins;
+    let [u, v, w] = plane.axis.indices();
+    let mut point = ((mins + maxs) * 0.5).with_z(mins.z);
+    point[u] = corner.x;
+    point[v] = corner.y;
+    if camera.projection.axes().is_none() {
+        point[w] = plane.position
+            + match (plane.axis, plane.outward < 0.0) {
+                (Axis::Z, false) => 0.0,
+                (Axis::Z, true) => -size.z,
+                _ => plane.outward * size[w] * 0.5,
+            };
+    }
+    Ok(RestingPoint {
+        point,
+        along: [u, v],
+    })
+}
+
+pub fn pick_point(
+    session: &mut Session,
+    camera: Camera,
+    pointer: Pointer,
+) -> Result<DVec3, String> {
+    let plane = session.polygon_drawing_plane(camera, pointer)?;
+    let corner = session.polygon_corner_at(camera, pointer, plane.axis, plane.position)?;
+    let [u, v, w] = plane.axis.indices();
+    let mut point = DVec3::ZERO;
+    point[u] = corner.x;
+    point[v] = corner.y;
+    point[w] = plane.position;
+    Ok(point)
+}
+
+pub fn point_label(point: DVec3) -> String {
+    point
+        .to_array()
+        .map(|value| format!("{}", (value * 10.0).round() / 10.0 + 0.0))
+        .join("  ")
+}

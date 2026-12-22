@@ -119,7 +119,7 @@ fn check_coverage(hull: &[Plane], inputs: &[BrushGeometry]) -> std::result::Resu
         }
     }
     Err(invalid(
-        "The brush union is nonconvex or contains gaps; merging would add uncovered volume",
+        "These brushes do not form one convex shape without gaps",
     ))
 }
 

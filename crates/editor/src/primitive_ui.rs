@@ -1,11 +1,14 @@
 use glam::DVec3;
 use map_core::primitive::{Axis, Shape, Spec};
+use render::Camera;
 use slint::ComponentHandle;
 use source_formats::vmf::format_number;
 
-use crate::runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock};
-use crate::session::{Actor, Session};
-use crate::{PrimitiveWindow, ui::preview_image};
+use crate::count::count;
+use crate::docked_tool::{Link, resting_point};
+use crate::runtime::DocumentAccess;
+use crate::session::{Actor, Pointer, Session};
+use crate::{AppWindow, ShapeTool, ui::preview_image};
 
 fn number(value: &str) -> Result<f64, String> {
     value
@@ -13,7 +16,7 @@ fn number(value: &str) -> Result<f64, String> {
         .parse::<f64>()
         .ok()
         .filter(|v| v.is_finite())
-        .ok_or_else(|| "Enter finite numeric dimensions and angles".into())
+        .ok_or_else(|| "Enter numbers only.".into())
 }
 
 fn dimension(value: f64) -> String {
@@ -23,9 +26,31 @@ fn dimension(value: f64) -> String {
         .into()
 }
 
-fn spec(window: &PrimitiveWindow) -> Result<Spec, String> {
+fn bounds(tool: &ShapeTool) -> Result<[DVec3; 2], String> {
+    let size = DVec3::new(
+        number(&tool.get_size_x())?,
+        number(&tool.get_size_y())?,
+        number(&tool.get_size_z())?,
+    );
+    let base = DVec3::new(
+        number(&tool.get_base_x())?,
+        number(&tool.get_base_y())?,
+        number(&tool.get_base_z())?,
+    );
+    let mins = base - DVec3::new(size.x, size.y, 0.0) * 0.5;
+    Ok([mins, mins + size])
+}
+
+fn set_base(tool: &ShapeTool, base: DVec3) {
+    tool.set_base_x(format_number(base.x).into());
+    tool.set_base_y(format_number(base.y).into());
+    tool.set_base_z(format_number(base.z).into());
+}
+
+fn spec(tool: &ShapeTool) -> Result<Spec, String> {
+    let [mins, maxs] = bounds(tool)?;
     let mut spec = Spec {
-        shape: match window.get_shape() {
+        shape: match tool.get_shape() {
             0 => Shape::Wedge,
             1 => Shape::Cylinder,
             2 => Shape::Cone,
@@ -33,38 +58,30 @@ fn spec(window: &PrimitiveWindow) -> Result<Spec, String> {
             4 => Shape::Arch,
             _ => return Err("Choose a shape".into()),
         },
-        axis: match window.get_axis() {
+        axis: match tool.get_axis() {
             0 => Axis::X,
             1 => Axis::Y,
             2 => Axis::Z,
             _ => return Err("Choose an axis".into()),
         },
-        mins: DVec3::new(
-            number(&window.get_min_x())?,
-            number(&window.get_min_y())?,
-            number(&window.get_min_z())?,
-        ),
-        maxs: DVec3::new(
-            number(&window.get_max_x())?,
-            number(&window.get_max_y())?,
-            number(&window.get_max_z())?,
-        ),
-        segments: window.get_segments().max(0) as u32,
-        bands: window.get_bands().max(0) as u32,
-        material: window.get_material().into(),
+        mins,
+        maxs,
+        segments: tool.get_segments().max(0) as u32,
+        bands: tool.get_bands().max(0) as u32,
+        material: tool.get_material().into(),
         ..Spec::default()
     };
     if spec.shape == Shape::Arch {
-        spec.inset = number(&window.get_inset())?;
-        spec.start_angle = number(&window.get_start_angle())?;
-        spec.sweep_angle = number(&window.get_sweep_angle())?;
+        spec.inset = number(&tool.get_inset())?;
+        spec.start_angle = number(&tool.get_start_angle())?;
+        spec.sweep_angle = number(&tool.get_sweep_angle())?;
     }
     spec.validate().map_err(|error| error.to_string())?;
     Ok(spec)
 }
 
-fn load(window: &PrimitiveWindow, spec: &Spec) {
-    window.set_shape(match spec.shape {
+fn load(tool: &ShapeTool, spec: &Spec) {
+    tool.set_shape(match spec.shape {
         Shape::Wedge => 0,
         Shape::Cylinder => 1,
         Shape::Cone => 2,
@@ -72,93 +89,98 @@ fn load(window: &PrimitiveWindow, spec: &Spec) {
         Shape::Arch => 4,
         Shape::Polygon => unreachable!("Polygons have their own drawing controls"),
     });
-    window.set_axis(match spec.axis {
+    tool.set_axis(match spec.axis {
         Axis::X => 0,
         Axis::Y => 1,
         Axis::Z => 2,
     });
-    window.set_segments(spec.segments as i32);
-    window.set_bands(spec.bands as i32);
-    window.set_min_x(format_number(spec.mins.x).into());
-    window.set_min_y(format_number(spec.mins.y).into());
-    window.set_min_z(format_number(spec.mins.z).into());
-    window.set_max_x(format_number(spec.maxs.x).into());
-    window.set_max_y(format_number(spec.maxs.y).into());
-    window.set_max_z(format_number(spec.maxs.z).into());
-    window.set_inset(format_number(spec.inset).into());
-    window.set_start_angle(format_number(spec.start_angle).into());
-    window.set_sweep_angle(format_number(spec.sweep_angle).into());
-    window.set_material(spec.material.clone().into());
+    tool.set_segments(spec.segments as i32);
+    tool.set_bands(spec.bands as i32);
+    let size = spec.maxs - spec.mins;
+    tool.set_size_x(format_number(size.x).into());
+    tool.set_size_y(format_number(size.y).into());
+    tool.set_size_z(format_number(size.z).into());
+    let center = (spec.mins + spec.maxs) * 0.5;
+    set_base(tool, center.with_z(spec.mins.z));
+    tool.set_inset(format_number(spec.inset).into());
+    tool.set_start_angle(format_number(spec.start_angle).into());
+    tool.set_sweep_angle(format_number(spec.sweep_angle).into());
+    tool.set_material(spec.material.clone().into());
 }
 
-pub fn refresh(window: &PrimitiveWindow, session: &mut Session) {
-    if session
-        .primitive_preview()
-        .is_some_and(|preview| preview.spec.shape == Shape::Polygon)
-    {
-        window.set_token("".into());
-        window.set_can_preview(false);
-        window.set_summary("A polygon preview is active. Open Draw polygon… to review it.".into());
-        return;
-    }
-    if let Some(preview) = session.primitive_preview() {
-        let token = preview.token.to_string();
-        if window.get_token() != token {
-            load(window, &preview.spec);
-        }
-        window.set_token(token.into());
-        let faces = preview
-            .ids
-            .iter()
-            .filter_map(|id| {
-                let map_core::ObjectId::Solid(id) = id else {
-                    return None;
-                };
-                Some(preview.document.solid(*id)?.sides.len())
-            })
-            .sum::<usize>();
-        window.set_summary(
-            format!(
-                "Preview: {} {} · {faces} faces",
-                preview.ids.len(),
-                if preview.ids.len() == 1 {
-                    "brush"
-                } else {
-                    "brushes"
-                }
-            )
-            .into(),
-        );
-        let size = preview.bounds[1] - preview.bounds[0];
-        window.set_actual_bounds(
-            format!(
-                "Actual size: {} × {} × {} units · X, Y, Z",
-                dimension(size.x),
-                dimension(size.y),
-                dimension(size.z)
-            )
-            .into(),
-        );
-    } else {
-        window.set_token("".into());
-        window.set_summary("Preview the shape to see it in the map.".into());
-        window.set_actual_bounds("".into());
-    }
-    let feedback = spec(window);
-    window.set_can_preview(feedback.is_ok());
-    window.set_feedback(feedback.err().unwrap_or_default().into());
-    window.set_material_image(
+fn source(session: &Session) -> String {
+    format!(
+        "{}:{}",
+        session.document_generation(),
+        session.document().revision()
+    )
+}
+
+fn show_material(tool: &ShapeTool, session: &mut Session) {
+    tool.set_material_image(
         session
-            .material_preview(&window.get_material())
+            .material_preview(&tool.get_material())
             .ok()
             .map(|image| preview_image(&image))
             .unwrap_or_default(),
     );
 }
 
-pub fn initialize(window: &PrimitiveWindow, session: &mut Session, material: &str) {
+pub fn refresh(tool: &ShapeTool, session: &mut Session) {
+    show_material(tool, session);
+    let Some(preview) = session.primitive_preview() else {
+        tool.set_token("".into());
+        tool.set_ready(false);
+        tool.set_summary("".into());
+        return;
+    };
+    if preview.spec.shape == Shape::Polygon {
+        tool.set_token("".into());
+        tool.set_ready(false);
+        tool.set_message("A polygon is being drawn. Finish it in Draw polygon… first.".into());
+        return;
+    }
+    let token = preview.token.to_string();
+    if tool.get_token() != token {
+        load(tool, &preview.spec);
+        tool.set_token(token.into());
+        tool.set_message("".into());
+    }
+    tool.set_ready(!tool.get_preview_due());
+    let faces = preview
+        .ids
+        .iter()
+        .filter_map(|id| match id {
+            map_core::ObjectId::Solid(id) => Some(preview.document.solid(*id)?.sides.len()),
+            map_core::ObjectId::Entity(_) => None,
+        })
+        .sum::<usize>();
+    let size = preview.bounds[1] - preview.bounds[0];
+    tool.set_summary(
+        format!(
+            "{} · {} · {} × {} × {}",
+            count(preview.ids.len(), "brush", "brushes"),
+            count(faces, "face", "faces"),
+            dimension(size.x),
+            dimension(size.y),
+            dimension(size.z)
+        )
+        .into(),
+    );
+}
+
+pub fn refresh_changed(tool: &ShapeTool, session: &Session) {
+    let source = source(session);
+    if tool.get_source() != source {
+        tool.set_source(source.into());
+        tool.set_preview_due(true);
+    }
+}
+
+pub fn open(tool: &ShapeTool, session: &mut Session, material: &str) {
     if session.primitive_preview().is_none() {
         let mut spec = Spec {
+            shape: Shape::Cylinder,
             material: material.into(),
             ..Spec::default()
         };
@@ -169,142 +191,135 @@ pub fn initialize(window: &PrimitiveWindow, session: &mut Session, material: &st
         {
             spec.mins = mins;
             spec.maxs = maxs;
+        } else {
+            let origin = session.placement_origin();
+            spec.mins = origin - DVec3::new(64.0, 64.0, 0.0);
+            spec.maxs = origin + DVec3::new(64.0, 64.0, 128.0);
         }
-        load(window, &spec);
+        load(tool, &spec);
+        tool.set_preview_due(true);
     }
-    window.set_message("".into());
-    refresh(window, session);
+    tool.set_message("".into());
+    tool.set_source(source(session).into());
+    refresh(tool, session);
 }
 
-fn token(window: &PrimitiveWindow) -> Result<u64, String> {
-    window
-        .get_token()
+fn token(tool: &ShapeTool) -> Result<u64, String> {
+    tool.get_token()
         .parse()
-        .map_err(|_| "Preview the shape first".into())
+        .map_err(|_| "The shape has no preview yet.".into())
 }
 
-pub fn fields_changed(window: &PrimitiveWindow, session: &mut Session) {
-    let result = if window.get_token().is_empty() || session.primitive_preview().is_none() {
-        Ok(())
-    } else {
-        token(window).and_then(|token| session.cancel_primitive_preview(token))
-    };
-    window.set_message(result.err().unwrap_or_default().into());
-    refresh(window, session);
+fn edited(tool: &ShapeTool) {
+    tool.set_ready(false);
+    tool.set_message("".into());
+    tool.set_preview_due(true);
 }
 
-pub fn choose_material(
-    window: &PrimitiveWindow,
-    session: &mut Session,
-    target: (Option<u64>, u64),
-    material: &str,
-) -> Result<(), String> {
-    if session.document_generation() != target.1
-        || session.primitive_preview().map(|preview| preview.token) != target.0
-    {
-        return Err("Shape preview or map changed. Open the material picker again.".into());
+fn preview(tool: &ShapeTool, session: &mut Session) -> Result<(), String> {
+    let spec = spec(tool)?;
+    session.create_primitive(Actor::User, spec, true)?;
+    if let Some(preview) = session.primitive_preview() {
+        tool.set_token(preview.token.to_string().into());
     }
-    window.set_material(material.into());
-    fields_changed(window, session);
     Ok(())
 }
 
-fn cancel(window: &PrimitiveWindow, shared: &SharedSession) -> bool {
-    let mut session = lock(shared);
-    if session.primitive_preview().is_none() || window.get_token().is_empty() {
-        return true;
-    }
-    let result = token(window).and_then(|token| session.cancel_primitive_preview(token));
-    let okay = result.is_ok();
-    window.set_message(result.err().unwrap_or_default().into());
-    refresh(window, &mut session);
-    okay
+pub fn choose_material(tool: &ShapeTool, session: &mut Session, material: &str) {
+    tool.set_material(material.into());
+    show_material(tool, session);
+    edited(tool);
 }
 
-fn with_window<R>(
-    window: &slint::Weak<PrimitiveWindow>,
-    target: &DocumentContinuation,
-    body: impl FnOnce(&PrimitiveWindow, &SharedSession) -> R,
-) -> Option<R> {
-    let window = window.upgrade()?;
-    let result = target
-        .upgrade()
-        .and_then(|access| access.with_shared(|shared| Ok(body(&window, shared))));
-    match result {
-        Ok(result) => Some(result),
-        Err(error) => {
-            window.set_message(error.into());
-            None
-        }
+fn drop_draft(tool: &ShapeTool, session: &mut Session) {
+    if let Ok(token) = token(tool) {
+        let _ = session.cancel_primitive_preview(token);
     }
+    tool.set_token("".into());
+    tool.set_ready(false);
 }
 
-pub fn bind_with_access(window: &PrimitiveWindow, access: &DocumentAccess) {
-    window.on_edited({
-        let (window, target) = (window.as_weak(), access.downgrade());
+pub fn place(
+    tool: &ShapeTool,
+    session: &mut Session,
+    camera: Camera,
+    pointer: Pointer,
+) -> Result<(), String> {
+    let target = resting_point(session, camera, pointer, bounds(tool)?)?;
+    set_base(tool, target.point);
+    edited(tool);
+    Ok(())
+}
+
+pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
+    let link = Link::new(app, access);
+    let tool = app.global::<ShapeTool>();
+    tool.on_edited({
+        let link = link.clone();
         move || {
-            with_window(&window, &target, |window, shared| {
-                fields_changed(window, &mut lock(shared));
+            link.with(|app, _| edited(&app.global::<ShapeTool>()));
+        }
+    });
+    tool.on_use_view({
+        let link = link.clone();
+        move || {
+            link.with(|app, session| {
+                let tool = app.global::<ShapeTool>();
+                set_base(&tool, session.placement_origin());
+                edited(&tool);
             });
         }
     });
-    window.on_preview_shape({
-        let (window, target) = (window.as_weak(), access.downgrade());
+    tool.on_preview_shape({
+        let link = link.clone();
         move || {
-            with_window(&window, &target, |window, shared| {
-                let mut session = lock(shared);
-                let result =
-                    spec(window).and_then(|spec| session.create_primitive(Actor::User, spec, true));
-                window.set_message(result.err().unwrap_or_default().into());
-                refresh(window, &mut session);
+            link.with(|app, session| {
+                let tool = app.global::<ShapeTool>();
+                let result = preview(&tool, session);
+                if result.is_err() {
+                    drop_draft(&tool, session);
+                }
+                refresh(&tool, session);
+                tool.set_message(result.err().unwrap_or_default().into());
             });
         }
     });
-    window.on_apply({
-        let (window, target) = (window.as_weak(), access.downgrade());
+    tool.on_apply({
+        let link = link.clone();
         move || {
-            with_window(&window, &target, |window, shared| {
-                let mut session = lock(shared);
-                let result = token(window)
-                    .and_then(|token| session.commit_primitive_preview(Actor::User, token));
-                let okay = result.is_ok();
-                window.set_message(result.err().unwrap_or_default().into());
-                refresh(window, &mut session);
-                if okay {
-                    let _ = window.hide();
+            let applied = link.with(|app, session| {
+                let tool = app.global::<ShapeTool>();
+                match token(&tool)
+                    .and_then(|token| session.commit_primitive_preview(Actor::User, token))
+                {
+                    Ok(_) => true,
+                    Err(error) => {
+                        refresh(&tool, session);
+                        tool.set_message(error.into());
+                        false
+                    }
                 }
             });
+            if applied == Some(true) {
+                link.finish();
+            }
         }
     });
-    window.on_focus_preview({
-        let (window, target) = (window.as_weak(), access.downgrade());
+    tool.on_focus_preview({
+        let link = link.clone();
         move || {
-            with_window(&window, &target, |window, shared| {
-                let mut session = lock(shared);
-                let result = token(window)
-                    .and_then(|token| session.frame_primitive_preview(token, window.get_aspect()));
-                window.set_message(result.err().unwrap_or_default().into());
-                refresh(window, &mut session);
+            link.with(|app, session| {
+                let tool = app.global::<ShapeTool>();
+                let aspect =
+                    (app.get_viewport_width() / app.get_viewport_height().max(1.0)).max(0.01);
+                let result =
+                    token(&tool).and_then(|token| session.frame_primitive_preview(token, aspect));
+                tool.set_message(result.err().unwrap_or_default().into());
             });
         }
     });
-    window.on_cancel({
-        let (window, target) = (window.as_weak(), access.downgrade());
-        move || {
-            let hide = with_window(&window, &target, cancel).unwrap_or(true);
-            if hide && let Some(window) = window.upgrade() {
-                let _ = window.hide();
-            }
-        }
-    });
-    window.window().on_close_requested({
-        let (window, target) = (window.as_weak(), access.downgrade());
-        move || {
-            if with_window(&window, &target, cancel).unwrap_or(true) {
-                slint::CloseRequestResponse::HideWindow
-            } else {
-                slint::CloseRequestResponse::KeepWindowShown
-            }
-        }
+    tool.on_cancel(move || {
+        link.with(|app, session| drop_draft(&app.global::<ShapeTool>(), session));
+        link.finish();
     });
 }

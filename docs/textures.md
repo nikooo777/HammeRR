@@ -98,7 +98,7 @@ Other proxies, no-wrap animation and layered materials remain unavailable.
 
 ## Use FGD directory rules
 
-1. Load an FGD through **Entity… → Load FGD…**.
+1. Open **Entity → Place entity…** and load an FGD with the folder button, **Load FGD…**.
 2. Open **Browse materials…**.
 3. Check **Hide FGD-excluded folders** to apply the loaded
    `@MaterialExclusion` rules. The option starts off.
@@ -121,13 +121,24 @@ map source, saved visibility, Undo history or compilation.
 
 ## Edit face textures
 
-1. Select faces and open **Edit face textures…**.
-2. Set offsets, scale, rotation, fit, justification or alignment.
-3. Click **Preview textures**.
-4. Inspect the result, then click **Apply textures**.
+1. Open **Edit face textures…**. If brushes are selected, all their faces are selected.
+2. Click a face to edit it. Hold **Ctrl** to add more faces.
+3. Set the material, **Offset**, **Scale**, **Rotation** or **Lightmap** density. The faces show the change at once.
+4. Click another face or press **Enter** to keep the change. Press **Esc** to discard it and close the tool.
 
-Blank mixed fields preserve each face's value. Fit uses the material's actual image size.
-For direct projection control, enable **Set the texture axes directly** under **Edit texture settings**.
+The buttons under **Align** act at once:
+
+| Button | Result |
+| --- | --- |
+| **Left**, **Center**, **Right**, **Top**, **Middle**, **Bottom** | Moves the texture to that edge or to the middle of the face |
+| **Fit to face** | Stretches one copy of the image over the face |
+| **To world** | Projects along the nearest world axis, so neighbouring faces line up |
+| **To face** | Projects straight onto the face, for slopes and angled walls |
+
+Each kept change and each button is one Undo step. An empty field means that the
+selected faces have different values. They keep them unless you type a new one.
+For direct projection control, open **Wrap, copy or vary textures…** and enable
+**Set the texture axes directly** under **Edit texture settings**.
 See [atlas-region texturing](atlas-texturing.md) for padded pixel rectangles fitted independently or continuously across coplanar faces.
 
 Zero scales and collapsed mappings stop compilation. Invalid imported faces
@@ -137,7 +148,7 @@ Use **Check map… → Review repair…** to repair supported mapping errors.
 ## Sample and wrap
 
 1. Select one face and click **Sample face texture**.
-2. Select target faces and open **Edit face textures…**.
+2. Select target faces and open **Wrap, copy or vary textures…**.
 3. Choose **Paint the sampled material**, **Copy material and placement**, **Wrap across a shared edge** or **Wrap connected faces**.
 4. Preview, then apply.
 
@@ -156,7 +167,7 @@ Sampling another face cancels an open stroke.
 
 ## Vary texture offsets
 
-1. Open **Edit face textures… → Vary texture offsets**.
+1. Open **Wrap, copy or vary textures… → Vary texture offsets**.
 2. Enter **Seed** and how far to shift U and V under **Up to**, in texture pixels.
 3. Click **Preview variation**, then **Apply textures**.
 

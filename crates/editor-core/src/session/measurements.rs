@@ -179,7 +179,7 @@ impl Session {
     fn checked_measurement_pick(&self, actor: Actor, token: u64) -> Result<&Picking, String> {
         let draft = self.checked_measurement(token)?;
         if draft.owner != actor {
-            return Err("Review the other actor's measurement before picking an endpoint".into());
+            return Err("Someone else is working on this ruler. Open its window, or review the draft over MCP, to take it over.".into());
         }
         let picking = draft
             .picking
@@ -323,7 +323,7 @@ impl Session {
             .is_some_and(|draft| draft.owner != actor)
         {
             return Err(
-                "Another actor owns this measurement; Review preview before changing it".into(),
+                "Someone else is working on this ruler. Open its window, or review the draft over MCP, to take it over.".into(),
             );
         }
         let (_, measurement, replace) = self.measurement_plan(request)?;
@@ -377,7 +377,7 @@ impl Session {
         }
         let draft = self.checked_measurement(token)?;
         if draft.owner != actor {
-            return Err("Review the other actor's measurement before picking an endpoint".into());
+            return Err("Someone else is working on this ruler. Open its window, or review the draft over MCP, to take it over.".into());
         }
         if draft.measurement.attached(endpoint.into())? {
             return Err(
@@ -412,7 +412,7 @@ impl Session {
             .ok_or("Measurement preview was closed or replaced")?;
         if draft.owner != actor {
             return Err(
-                "Review the other actor's measurement before cancelling endpoint picking".into(),
+                "Someone else is working on this ruler. Open its window, or review the draft over MCP, to take it over.".into(),
             );
         }
         if draft.picking.is_none() {
@@ -484,7 +484,7 @@ impl Session {
         let draft = self.checked_measurement(token)?;
         if draft.owner != actor {
             return Err(
-                "Review the other actor's measurement before changing endpoint attachments".into(),
+                "Someone else is working on this ruler. Open its window, or review the draft over MCP, to take it over.".into(),
             );
         }
         if draft.picking.is_some() {
@@ -601,7 +601,7 @@ impl Session {
         let draft = self.checked_measurement(token)?;
         if draft.owner != actor {
             return Err(
-                "Another actor owns this measurement; Review preview before applying it".into(),
+                "Someone else is working on this ruler. Open its window, or review the draft over MCP, to take it over.".into(),
             );
         }
         if draft.picking.is_some() {
@@ -639,7 +639,7 @@ impl Session {
             .ok_or("Measurement preview was closed or replaced")?;
         if draft.owner != actor {
             return Err(
-                "Another actor owns this measurement; Review preview before cancelling it".into(),
+                "Someone else is working on this ruler. Open its window, or review the draft over MCP, to take it over.".into(),
             );
         }
         self.measurements.draft = None;

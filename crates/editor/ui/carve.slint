@@ -1,181 +1,115 @@
 import { Theme } from "theme.slint";
-import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView } from "widgets.slint";
-import { FieldRow, MutedText, SectionHeader, SelectableRow } from "kit.slint";
+import { FieldRow, MutedText, SectionHeader, Segmented, ToolPanel } from "kit.slint";
+import { Button, CheckBox, ComboBox, LineEdit } from "widgets.slint";
 
-export struct CarveRow { solid: string, label: string, selected: bool, cutter: bool, terrain: bool }
+export struct CarveRow { solid: string, label: string, detail: string, selected: bool, cutter: bool, terrain: bool }
 
-export component CarveWindow inherits Window {
-    default-font-size: Theme.font;
-    background: Theme.panel;
-    title: "Carve brushes - HammeRR";
-    preferred-width: 620px;
-    preferred-height: 640px;
-    min-width: 540px;
-    min-height: 460px;
+export global CarveTool {
     in property <[CarveRow]> targets;
-    in property <[string]> cutters;
-    in property <[string]> cutter-ids;
     in property <string> source;
     in property <string> stamp;
     in property <string> token;
     in property <string> summary;
     in property <string> message;
     in property <bool> ready;
-    in property <bool> can-preview;
+    in-out property <bool> preview-due;
     in property <bool> has-terrain;
-    in-out property <int> cutter: 0;
-    in-out property <bool> multiple-cutters;
     in-out property <int> cut-material-policy: 0;
     in-out property <string> cut-material;
     in-out property <int> terrain-mode: 0;
     in-out property <int> blend-mode: 0;
     in-out property <bool> partition-neighbors;
-    callback toggle-multiple();
-    callback choose-cut-role(string);
-    callback choose-cutter();
-    callback choose-target(string);
+    callback choose-role(string, int);
     callback cut-material-changed();
     callback choose-material();
     callback terrain-mode-changed();
     callback terrain-options-changed();
     callback preview-edit();
-    callback discard();
     callback apply();
     callback cancel();
-    forward-focus: keys;
-    keys := FocusScope {
-        width: parent.width; height: parent.height;
-        key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
-        VerticalLayout {
-            padding: Theme.space-xl; spacing: Theme.space-lg;
-            Text { text: "Carve brushes"; font-size: Theme.font-display; font-weight: 600; }
-            MutedText { text: "Subtract the cutter shapes from the target brushes. Cutters stay in the map."; }
-            ScrollView {
-                vertical-stretch: 1;
-                content-width: self.width;
-                VerticalLayout {
-                    alignment: start;
-                    padding-right: Theme.space-lg;
-                    spacing: Theme.space;
-                    CheckBox { text: "Use multiple cutter brushes"; checked <=> root.multiple-cutters; toggled => {root.toggle-multiple();} }
-                    if !root.multiple-cutters: FieldRow {
-                        label: "Cutter"; label-width: 124px; inset: false;
-                        ComboBox { model: root.cutters; current-index <=> root.cutter; enabled: root.cutters.length > 1; horizontal-stretch: 1; accessible-label: "Cutter"; selected => { root.choose-cutter(); } }
-                    }
-                    SectionHeader { text: root.multiple-cutters ? "CUTTERS AND TARGETS" : "TARGET BRUSHES"; inset: false; collapsible: false; }
-                    if root.targets.length == 0: Text {
-                        text: "Select two or more brushes in the map.";
-                        wrap: word-wrap; color: Theme.text-muted;
-                    }
-                    if root.targets.length > 0: ListView {
-                        height: min(200px, root.targets.length * 44px);
-                        for target in root.targets: HorizontalLayout {
-                            spacing: Theme.space;
-                            SelectableRow {
-                                label: target.label;
-                                selected: target.selected;
-                                enabled: !target.cutter;
-                                min-height: 44px;
-                                horizontal-stretch: 1;
-                                clicked => { root.choose-target(target.solid); }
-                                HorizontalLayout {
-                                    padding: Theme.space;
-                                    spacing: Theme.space;
-                                    Text { text: target.label; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
-                                    if !root.multiple-cutters && target.cutter: Text {
-                                        text: "Cutter"; color: Theme.text-muted;
-                                    }
-                                }
-                            }
-                            if root.multiple-cutters: CheckBox {
-                                text: "Cutter"; checked: target.cutter; enabled: !target.terrain;
-                                toggled => { root.choose-cut-role(target.solid); }
-                            }
-                            if root.multiple-cutters: CheckBox {
-                                text: "Target"; checked: target.selected; enabled: !target.cutter;
-                                toggled => { root.choose-target(target.solid); }
-                            }
-                        }
-                    }
-                    SectionHeader { text: "NEW FACES"; inset: false; collapsible: false; }
-                    FieldRow {
-                        label: "Material"; label-width: 124px; inset: false;
-                        ComboBox {
-                            model: ["From the cutter", "From the matching outer face", "Choose a material"];
-                            current-index <=> root.cut-material-policy;
-                            horizontal-stretch: 1;
-                            accessible-label: "Material on new faces";
-                            selected => { root.cut-material-changed(); }
-                        }
-                    }
-                    if root.cut-material-policy == 2: HorizontalLayout {
-                        spacing: Theme.space;
-                        LineEdit { text <=> root.cut-material; placeholder-text: "Material name"; edited => { root.cut-material-changed(); } }
-                        Button { text: "Browse materials…"; clicked => { root.choose-material(); } }
-                    }
-                    Text {
-                        text: root.cut-material-policy == 1
-                            ? "Uses the material of the matching outer face. If no single face matches, the preview is refused."
-                            : root.cut-material-policy == 2
-                            ? "Uses your material with the placement of the cutter."
-                            : "Uses the material and placement of the cutter. Nodraw cutters leave nodraw faces.";
-                        wrap: word-wrap; color: Theme.text-muted;
-                    }
-                    if root.has-terrain: VerticalLayout {
-                        spacing: Theme.space;
-                        SectionHeader { text: "TERRAIN TARGETS"; inset: false; collapsible: false; }
-                        FieldRow {
-                            inset: false; label: "Terrain cut"; label-width: 124px;
-                            ComboBox {
-                                accessible-label: "Terrain cut";
-                                model: ["Existing grid", "Retile flat terrain", "Retile grid cells", "Retile surface triangles"];
-                                current-index <=> root.terrain-mode;
-                                selected => { root.terrain-mode-changed(); }
-                            }
-                        }
-                        Text {
-                            text: root.terrain-mode == 0 ? "Keep the grid. The cut must follow its lines."
-                                : root.terrain-mode == 1 ? "Cut flat terrain across its grid. Keep its shape and texture."
-                                : root.terrain-mode == 2 ? "Cut curved terrain along complete grid rows and columns."
-                                : "Cut curved terrain across its original triangles.";
-                            wrap: word-wrap; color: Theme.text-muted;
-                        }
-                        if root.terrain-mode != 1: CheckBox {
-                            text: "Split neighboring terrain as well";
-                            checked <=> root.partition-neighbors;
-                            toggled => { root.terrain-options-changed(); }
-                        }
-                        if root.terrain-mode != 1: Text { text: "Only neighbors you checked as targets can be split."; wrap: word-wrap; color: Theme.text-muted; }
-                        if root.terrain-mode == 3: FieldRow {
-                            inset: false; label: "Blend samples"; label-width: 124px;
-                            ComboBox {
-                                accessible-label: "Blend samples";
-                                model: ["Exact fields", "Native float", "Nearest byte"];
-                                current-index <=> root.blend-mode;
-                                selected => { root.terrain-options-changed(); }
-                            }
-                        }
-                        if root.terrain-mode == 3: Text {
-                            text: root.blend-mode == 0 ? "Keeps the texture blend exact."
-                                : root.blend-mode == 1 ? "Allows tiny rounding in the texture blend."
-                                : "Rounds the texture blend to whole steps.";
-                            wrap: word-wrap; color: Theme.text-muted;
-                        }
-                        MutedText { text: "Each target needs one terrain face. The cut leaves open edges and keeps texture and paint."; }
-                    }
-                    MutedText { text: "Up to 8 cutters and 16 targets. A brush that is fully inside a cutter disappears."; }
+}
+
+export component CarvePanel inherits ToolPanel {
+    title: "Carve";
+    hint: CarveTool.targets.length < 2
+        ? "Select the brush to cut with and the brushes to cut."
+        : "Cutters are subtracted from the other brushes and stay in the map.";
+    summary: CarveTool.summary;
+    message: CarveTool.message;
+    apply-text: "Carve";
+    ready: CarveTool.ready;
+    preview-due <=> CarveTool.preview-due;
+    preview => { CarveTool.preview-edit(); }
+    apply => { CarveTool.apply(); }
+    cancel => { CarveTool.cancel(); }
+    if CarveTool.targets.length > 0: SectionHeader { text: "Brushes"; collapsible: false; inset: false; }
+    for row in CarveTool.targets: VerticalLayout {
+        spacing: 2px;
+        HorizontalLayout {
+            spacing: Theme.space;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text { text: row.label; color: Theme.text; overflow: elide; }
+                Text { text: row.detail; color: Theme.text-faint; font-size: Theme.font-small; overflow: elide; }
+            }
+            VerticalLayout {
+                alignment: center;
+                Segmented {
+                    label: row.label;
+                    options: ["Cutter", "Cut", "Skip"];
+                    current: row.cutter ? 0 : row.selected ? 1 : 2;
+                    activated(index) => { CarveTool.choose-role(row.solid, index); }
                 }
             }
-            if root.summary != "": Text { text: root.summary; font-weight: 600; wrap: word-wrap; }
-            if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.warning; }
-            HorizontalLayout {
-                spacing: Theme.space;
-                Button { text: "Cancel"; clicked => { root.cancel(); } }
-                Button { text: "Discard preview"; enabled: root.token != ""; clicked => { root.discard(); } }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: "Preview carve"; enabled: root.can-preview; clicked => { root.preview-edit(); } }
-                Button { text: "Apply carve"; primary: true; enabled: root.ready; clicked => { root.apply(); } }
-            }
+        }
+    }
+    SectionHeader { text: "New faces"; inset: false; collapsible: false; }
+    FieldRow {
+        label: "Material"; inset: false;
+        ComboBox {
+            model: ["From the cutter", "From the nearest outer face", "Choose a material"];
+            current-index <=> CarveTool.cut-material-policy;
+            horizontal-stretch: 1;
+            accessible-label: "Material on new faces";
+            selected => { CarveTool.cut-material-changed(); }
+        }
+    }
+    if CarveTool.cut-material-policy == 2: HorizontalLayout {
+        spacing: Theme.space;
+        LineEdit { text <=> CarveTool.cut-material; placeholder-text: "Material path"; horizontal-stretch: 1; edited => { CarveTool.cut-material-changed(); } }
+        Button { text: "Browse…"; clicked => { CarveTool.choose-material(); } }
+    }
+    if CarveTool.has-terrain: SectionHeader { text: "Terrain"; inset: false; collapsible: false; }
+    if CarveTool.has-terrain: FieldRow {
+        inset: false; label: "Terrain cut";
+        ComboBox {
+            horizontal-stretch: 1;
+            accessible-label: "Terrain cut";
+            model: ["Existing grid", "Retile flat terrain", "Retile grid cells", "Retile surface triangles"];
+            current-index <=> CarveTool.terrain-mode;
+            selected => { CarveTool.terrain-mode-changed(); }
+        }
+    }
+    if CarveTool.has-terrain: MutedText {
+        text: CarveTool.terrain-mode == 0 ? "Keeps the grid. The cut must follow its lines."
+            : CarveTool.terrain-mode == 1 ? "Cuts flat terrain across its grid."
+            : CarveTool.terrain-mode == 2 ? "Cuts curved terrain along whole grid rows and columns."
+            : "Cuts curved terrain across its triangles.";
+    }
+    if CarveTool.has-terrain && CarveTool.terrain-mode != 1: CheckBox {
+        text: "Split neighboring terrain as well";
+        checked <=> CarveTool.partition-neighbors;
+        toggled => { CarveTool.terrain-options-changed(); }
+    }
+    if CarveTool.has-terrain && CarveTool.terrain-mode == 3: FieldRow {
+        inset: false; label: "Blend";
+        ComboBox {
+            horizontal-stretch: 1;
+            accessible-label: "Blend samples";
+            model: ["Exact fields", "Native float", "Nearest byte"];
+            current-index <=> CarveTool.blend-mode;
+            selected => { CarveTool.terrain-options-changed(); }
         }
     }
 }

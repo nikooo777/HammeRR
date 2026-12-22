@@ -130,16 +130,11 @@ impl Session {
         self.log(
             actor,
             format!(
-                "selected by volume: {} {} matched",
+                "selected {} in a box",
                 if preview.spec.faces {
-                    preview.matches.faces.len()
+                    crate::count::count(preview.matches.faces.len(), "face", "faces")
                 } else {
-                    preview.matches.objects.len()
-                },
-                if preview.spec.faces {
-                    "faces"
-                } else {
-                    "objects"
+                    crate::count::count(preview.matches.objects.len(), "object", "objects")
                 }
             ),
         );

@@ -92,7 +92,7 @@ export component HistoryWindow inherits Window {
             }
         }
         if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
-        MutedText { text: "Choose a step to see what changed. You can go back and forward until you make a new edit. History is kept while the map is open."; }
+        if root.message == "" && root.selected-state == "": MutedText { text: "Choose a step to go back to it. A new edit after that removes the undone steps."; }
         HorizontalLayout {
             spacing: Theme.space;
             Button { text: "Close"; clicked => { root.close-dialog(); } }

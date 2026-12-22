@@ -10,7 +10,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Preview an array using get_repeat_array.snapshot. Copy n scales the originals by factor^n, rotates by n times the degree step around one captured pivot, then translates by n times the move step. World or source-local axes stay fixed for all copies. Positive XYZ factors scale brushes and plain point origins; authored MDL models require uniform factors and native modelscale within 1/64–64. Static/detail model resizing refuses. Naming and internal/external reference policies share Session validation. Defaults preserve unique name_copyN names, remapped exact internal links and unchanged external links. Ambiguous links and generated-name reference acquisition refuse. Invalid requests preserve the previous draft. Inspect get_repeat_array/render_view, then apply_repeat_array or cancel_repeat_array with its token. UI: Repeat array… → Preview array."
+        description = "Preview an array using get_repeat_array.snapshot. Copy n scales the originals by factor^n, rotates by n times the degree step around one captured pivot, then translates by n times the move step. World or source-local axes stay fixed for all copies. Positive XYZ factors scale brushes and plain point origins; authored MDL models require uniform factors and native modelscale within 1/64–64. Static/detail model resizing refuses. Naming and internal/external reference policies share Session validation. Defaults preserve unique name_copyN names, remapped exact internal links and unchanged external links. Ambiguous links and generated-name reference acquisition refuse. Invalid requests preserve the previous draft. Inspect get_repeat_array/render_view, then apply_repeat_array or cancel_repeat_array with its token. UI: Repeat array…."
     )]
     pub(in crate::mcp) fn preview_repeat_array(
         &self,
@@ -82,7 +82,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Create a fresh array preview from get_repeat_array.last_settings using the current selection and latest snapshot. Only an applied array updates these settings; preview, cancellation and scatter do not. Re-resolves pivot intent and source-local axes without old source IDs or a captured frame. Missing settings, unavailable anchors, stale snapshots or invalid sources refuse without replacing a valid preview. Inspect get_repeat_array/render_view, then apply_repeat_array with the fresh token. UI: Repeat array… → Use last array settings → Preview array."
+        description = "Create a fresh array preview from get_repeat_array.last_settings using the current selection and latest snapshot. Only an applied array updates these settings; preview, cancellation and scatter do not. Re-resolves pivot intent and source-local axes without old source IDs or a captured frame. Missing settings, unavailable anchors, stale snapshots or invalid sources refuse without replacing a valid preview. Inspect get_repeat_array/render_view, then apply_repeat_array with the fresh token. UI: Repeat array…."
     )]
     pub(in crate::mcp) fn preview_last_repeat_array(
         &self,
@@ -102,7 +102,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Discard the exact array or surface-scatter token without changing source geometry or Undo history. An old token cannot discard a newer draft. UI: Repeat array… or Surface scatter… → Cancel, Escape or close."
+        description = "Discard the exact array or surface-scatter token without changing source geometry or Undo history. An old token cannot discard a newer draft. UI: Repeat array… or Surface scatter… → Cancel or Escape."
     )]
     pub(in crate::mcp) fn cancel_repeat_array(
         &self,

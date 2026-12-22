@@ -188,7 +188,7 @@ impl Session {
     fn owned_entity_gallery(&self, actor: Actor, token: u64) -> Result<&Draft, String> {
         let draft = self.checked_entity_gallery(token)?;
         if draft.owner != actor {
-            return Err("Review the other actor's entity gallery before changing it".into());
+            return Err("Someone else is working on this entity gallery. Open its window, or review the draft over MCP, to take it over.".into());
         }
         Ok(draft)
     }
@@ -242,7 +242,7 @@ impl Session {
             .as_ref()
             .is_some_and(|draft| draft.owner != actor)
         {
-            return Err("Review the other actor's entity gallery before replacing it".into());
+            return Err("Someone else is working on this entity gallery. Open its window, or review the draft over MCP, to take it over.".into());
         }
         if request.examples.is_empty() || request.examples.len() > MAX_EXAMPLES {
             return Err("Choose from 1 to 32 point-entity classes".into());
@@ -489,7 +489,7 @@ impl Session {
             .filter(|draft| draft.token == token)
             .ok_or("Entity gallery preview was closed or replaced")?;
         if draft.owner != actor {
-            return Err("Review the other actor's entity gallery before cancelling it".into());
+            return Err("Someone else is working on this entity gallery. Open its window, or review the draft over MCP, to take it over.".into());
         }
         self.clear_entity_gallery();
         Ok(())

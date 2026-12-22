@@ -283,13 +283,8 @@ pub(super) fn refresh_entity_window(window: &EntityWindow, session: &Session) {
         }
         .into(),
     );
-    let kind = if window.get_brush_mode() {
-        ClassKind::Solid
-    } else {
-        ClassKind::Point
-    };
     let classes: Vec<EntityClassRow> = session
-        .search_entity_classes(&window.get_filter(), Some(kind), 1000)
+        .search_entity_classes(&window.get_filter(), Some(ClassKind::Solid), 1000)
         .iter()
         .map(|class| EntityClassRow {
             classname: class.name.clone().into(),
@@ -301,7 +296,7 @@ pub(super) fn refresh_entity_window(window: &EntityWindow, session: &Session) {
     window.set_definition(
         class
             .map_or(
-                "Not in the loaded FGD. You can still place it and set its properties by hand.",
+                "Not in the loaded FGD. You can still use it and set its properties by hand.",
                 |class| class.description.as_str(),
             )
             .into(),
@@ -527,32 +522,13 @@ fn bind_entity_actions(
                 || alive() && app.upgrade().is_some(),
                 |window, shared| {
                     let mut session = lock(shared);
-                    let result = if window.get_brush_mode() {
-                        let ids = session.selected_ids();
-                        session.tie_to_entity(
-                            Actor::User,
-                            &ids,
-                            &window.get_classname(),
-                            BTreeMap::new(),
-                        )
-                    } else {
-                        let position = format!(
-                            "{} {} {}",
-                            window.get_origin_x(),
-                            window.get_origin_y(),
-                            window.get_origin_z()
-                        );
-                        source_formats::fgd::vector(&position, 3)
-                            .ok_or_else(|| "position expects three finite coordinates".into())
-                            .and_then(|values| {
-                                session.create_entity(
-                                    Actor::User,
-                                    &window.get_classname(),
-                                    Some(DVec3::new(values[0], values[1], values[2])),
-                                    BTreeMap::new(),
-                                )
-                            })
-                    };
+                    let ids = session.selected_ids();
+                    let result = session.tie_to_entity(
+                        Actor::User,
+                        &ids,
+                        &window.get_classname(),
+                        BTreeMap::new(),
+                    );
                     match result {
                         Ok(_) => {
                             if let Err(error) = window.hide()
@@ -574,25 +550,7 @@ fn bind_entity_actions(
     });
 }
 
-fn bind_entity_pick_surface(
-    window: &EntityWindow,
-    access: &DocumentAccess,
-    open: impl Fn(&EntityWindow, &SharedSession) + 'static,
-) {
-    window.on_pick_surface({
-        let (window, access) = (window.as_weak(), access.downgrade());
-        move || {
-            with_entity(
-                &window,
-                &access,
-                || true,
-                |window, shared| open(window, shared),
-            );
-        }
-    });
-}
-
-pub(super) fn show_entity_window(app: &AppWindow, ui: &SharedUi, brush_mode: bool) {
+pub(super) fn show_entity_window(app: &AppWindow, ui: &SharedUi) {
     if ui.borrow().entity_window.is_none() {
         let window = match EntityWindow::new() {
             Ok(window) => window,
@@ -605,35 +563,6 @@ pub(super) fn show_entity_window(app: &AppWindow, ui: &SharedUi, brush_mode: boo
         bind_entity_actions(&window, app, &access, {
             let owner = Rc::downgrade(ui);
             move || owner.upgrade().is_some()
-        });
-        bind_entity_pick_surface(&window, &access, {
-            let (app, ui) = (app.as_weak(), Rc::downgrade(ui));
-            move |window, shared| {
-                let (Some(app), Some(ui)) = (app.upgrade(), ui.upgrade()) else {
-                    return;
-                };
-                let access = file_access(&ui);
-                let browse = material_browser(app.as_weak(), Rc::downgrade(&ui));
-                let mut state = ui.borrow_mut();
-                if state.entity_placement.is_none() {
-                    match entity_placement_ui::Controller::new_with_access(&access) {
-                        Ok(controller) => state.entity_placement = Some(controller),
-                        Err(error) => {
-                            app.set_message(error.to_string().into());
-                            return;
-                        }
-                    }
-                }
-                let controller = state.entity_placement.as_ref().unwrap();
-                controller
-                    .window
-                    .on_browse_material(move || browse("@decal"));
-                controller.initialize(&lock(shared), &window.get_classname());
-                let _ = window.hide();
-                if let Err(error) = controller.window.show() {
-                    app.set_message(error.to_string().into());
-                }
-            }
         });
         window.on_load_fgd({
             let (window, app, ui) = (window.as_weak(), app.as_weak(), Rc::downgrade(ui));
@@ -659,13 +588,7 @@ pub(super) fn show_entity_window(app: &AppWindow, ui: &SharedUi, brush_mode: boo
     else {
         return;
     };
-    window.set_brush_mode(brush_mode);
     window.set_filter("".into());
-    let kind = if brush_mode {
-        ClassKind::Solid
-    } else {
-        ClassKind::Point
-    };
     let selected = single_selected_entity(&session)
         .and_then(|id| session.document().entity(id))
         .and_then(|entity| entity.classname())
@@ -673,17 +596,9 @@ pub(super) fn show_entity_window(app: &AppWindow, ui: &SharedUi, brush_mode: boo
             session
                 .definitions()
                 .class(name)
-                .is_some_and(|class| class.kind == kind)
+                .is_some_and(|class| class.kind == ClassKind::Solid)
         });
-    window.set_classname(
-        selected
-            .unwrap_or(if brush_mode { "func_detail" } else { "light" })
-            .into(),
-    );
-    let origin = session.placement_origin();
-    window.set_origin_x(origin.x.to_string().into());
-    window.set_origin_y(origin.y.to_string().into());
-    window.set_origin_z(origin.z.to_string().into());
+    window.set_classname(selected.unwrap_or("func_detail").into());
     window.set_message("".into());
     refresh_entity_window(&window, &session);
     if let Err(error) = window.show() {

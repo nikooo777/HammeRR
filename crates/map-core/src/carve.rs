@@ -287,9 +287,7 @@ fn plan(
         });
     }
     if planned.is_empty() {
-        return Err(invalid(
-            "The cutter does not overlap any target brush; nothing changed",
-        ));
+        return Err(invalid("The cutter does not overlap a brush to cut"));
     }
     for entity in document
         .vmf()

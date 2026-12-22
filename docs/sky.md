@@ -68,7 +68,7 @@ Terrain does not seal the region.
 
 ## Add fixed models to the miniature
 
-1. Use **Entity…** to place `prop_static` inside the miniature.
+1. Use **Place entity** to place `prop_static` inside the miniature.
 2. Use **Browse…** beside **World Model** to choose a supported model.
 3. Choose **Skin** and set its position and angles.
 4. Leave clearance from walls and the floor. Preparation checks a conservative

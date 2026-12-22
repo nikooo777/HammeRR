@@ -368,7 +368,7 @@ fn refresh(window: &LinkedPathWindow, session: &Session, form: &RefCell<Form>) {
     window.set_ready(editable && current && reviewed && !form.dirty && !busy);
     window.set_preview_status(
         if !same_map {
-            "Map changed. Reopen Linked paths… to start in this map.".into()
+            "Map changed. Reopen Edit linked path… to start in this map.".into()
         } else if preview.is_null() {
             "Preview the path to check its names, links and position in the viewport.".into()
         } else if !current {
@@ -602,7 +602,7 @@ impl Controller {
                 with_session(&window, &access, |window, session| {
                     let result = (|| {
                         if form.borrow().generation != session.document_generation() {
-                            return Err("Map changed; reopen Linked paths…".into());
+                            return Err("Map changed; reopen Edit linked path…".into());
                         }
                         let selected = session.selected_ids();
                         let [map_core::ObjectId::Entity(id)] = selected.as_slice() else {
@@ -668,18 +668,17 @@ impl Controller {
                     if rows.len() >= MAX_POINTS {
                         return;
                     }
-                    let point =
-                        match request(window).and_then(|request| {
-                            request.points.last().copied().ok_or_else(|| {
-                                "No path point to extend; reopen Linked paths…".into()
-                            })
-                        }) {
-                            Ok(point) => point,
-                            Err(error) => {
-                                window.set_message(error.into());
-                                return;
-                            }
-                        };
+                    let point = match request(window).and_then(|request| {
+                        request.points.last().copied().ok_or_else(|| {
+                            "No path point to extend; reopen Edit linked path…".into()
+                        })
+                    }) {
+                        Ok(point) => point,
+                        Err(error) => {
+                            window.set_message(error.into());
+                            return;
+                        }
+                    };
                     let step = if point.x <= crate::spatial::MAX_EXTENT - POINT_STEP {
                         POINT_STEP
                     } else {
@@ -729,7 +728,7 @@ impl Controller {
                 with_session(&window, &access, |window, session| {
                     let result = (|| {
                         if form.borrow().generation != session.document_generation() {
-                            return Err("Map changed; reopen Linked paths…".into());
+                            return Err("Map changed; reopen Edit linked path…".into());
                         }
                         let request = request(window)?;
                         if window.get_existing() {
@@ -807,7 +806,7 @@ impl Controller {
                 with_session(&window, &access, |window, session| {
                     let result = (|| {
                         if form.borrow().generation != session.document_generation() {
-                            return Err("Map changed; reopen Linked paths…".into());
+                            return Err("Map changed; reopen Edit linked path…".into());
                         }
                         let state = session.linked_path();
                         let token = state["preview"]["token"]

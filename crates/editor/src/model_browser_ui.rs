@@ -11,11 +11,14 @@ use crate::{
     session::{Actor, Session},
 };
 
+type PickModel = Box<dyn Fn(&str, i32, i32)>;
+
 pub struct Controller {
     pub window: ModelBrowserWindow,
     token: Rc<Cell<Option<u64>>>,
     sources: Rc<RefCell<Vec<String>>>,
     preview: Rc<RefCell<Preview>>,
+    picked: Rc<RefCell<Option<PickModel>>>,
 }
 
 fn mesh_count(count: u64) -> String {
@@ -134,6 +137,11 @@ fn choice_key(report: &serde_json::Value, generation: u64) -> Option<PreviewKey>
 
 fn present_targets(window: &ModelBrowserWindow, report: &serde_json::Value) {
     let count = report["count"].as_u64().unwrap();
+    if count == 0 {
+        window.set_source_summary("For the entity you place next".into());
+        window.set_source_mixed(false);
+        return;
+    }
     let source = &report["source_fields"][0];
     let fields = [("path", "Model"), ("skin", "Skin"), ("body", "Body")]
         .into_iter()
@@ -253,20 +261,19 @@ fn present(
     window.set_provenance(asset["sources"].as_array().map_or_else(
         || "The source files are unknown".into(),
         |sources| {
-            format!(
-                "{}",
-                sources
-                    .iter()
-                    .map(|source| format!(
+            sources
+                .iter()
+                .map(|source| {
+                    format!(
                         "{}: {} · {}",
                         source["path"].as_str().unwrap(),
                         source["source"]["kind"].as_str().unwrap(),
                         source["source"]["mount"].as_str().unwrap()
-                    ))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            )
-            .into()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into()
         },
     ));
     if let Some((failed, error)) = &preview.failed
@@ -372,6 +379,7 @@ impl Controller {
         let token = Rc::new(Cell::new(None));
         let sources = Rc::new(RefCell::new(Vec::new()));
         let renderer = Rc::new(RefCell::new(Preview::default()));
+        let picked = Rc::new(RefCell::new(None::<PickModel>));
         window.on_search({
             let (window, continuation, sources) =
                 (window.as_weak(), continuation.clone(), sources.clone());
@@ -508,11 +516,12 @@ impl Controller {
             }
         });
         window.on_apply({
-            let (window, continuation, token, renderer) = (
+            let (window, continuation, token, renderer, picked) = (
                 window.as_weak(),
                 continuation.clone(),
                 token.clone(),
                 renderer.clone(),
+                picked.clone(),
             );
             move || {
                 callback(&window, &continuation, |window, session| {
@@ -531,6 +540,11 @@ impl Controller {
                             {
                                 present(&window, session, &report, &mut renderer.borrow_mut());
                                 return Ok(None);
+                            }
+                            if let Some(pick) = picked.borrow().as_ref() {
+                                session.cancel_model_choice(token)?;
+                                pick(&window.get_path(), window.get_skin(), window.get_body());
+                                return Ok(Some(report));
                             }
                             session.apply_model_choice(Actor::User, token).map(Some)
                         });
@@ -565,6 +579,7 @@ impl Controller {
             token,
             sources,
             preview: renderer,
+            picked,
         })
     }
 
@@ -575,6 +590,24 @@ impl Controller {
 
     pub fn initialize_many(&self, session: &mut Session, ids: &[u32]) -> Result<(), String> {
         let report = session.resume_model_choices(ids)?;
+        *self.picked.borrow_mut() = None;
+        self.initialize(session, report)
+    }
+
+    pub fn initialize_pick(
+        &self,
+        session: &mut Session,
+        path: &str,
+        choose: impl Fn(&str, i32, i32) + 'static,
+    ) -> Result<(), String> {
+        let report = session.begin_model_pick()?;
+        *self.picked.borrow_mut() = Some(Box::new(choose));
+        self.initialize(session, report)?;
+        self.window.set_path(path.into());
+        Ok(())
+    }
+
+    fn initialize(&self, session: &mut Session, report: serde_json::Value) -> Result<(), String> {
         let token = report["token"].as_u64().unwrap();
         if let Some(previous) = self.token.get()
             && previous != token

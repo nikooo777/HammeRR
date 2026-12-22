@@ -1,0 +1,66 @@
+import { Theme } from "theme.slint";
+import { FieldRow, Segmented, ToolPanel, VectorRow } from "kit.slint";
+import { Button, ComboBox } from "widgets.slint";
+
+export global VolumeTool {
+    in-out property <string> min-x;
+    in-out property <string> min-y;
+    in-out property <string> min-z;
+    in-out property <string> max-x;
+    in-out property <string> max-y;
+    in-out property <string> max-z;
+    in-out property <int> target;
+    in-out property <int> rule;
+    in-out property <int> mode;
+    in property <string> bounds-label;
+    in property <string> summary;
+    in property <string> message;
+    in property <bool> ready;
+    in-out property <bool> preview-due;
+    callback use-bounds();
+    callback preview();
+    callback show-in-view();
+    callback apply();
+    callback cancel();
+}
+
+export component VolumePanel inherits ToolPanel {
+    title: "Select in a box";
+    hint: "Everything visible in the box is highlighted.";
+    summary: VolumeTool.summary;
+    message: VolumeTool.message;
+    apply-text: "Select";
+    ready: VolumeTool.ready;
+    preview-due <=> VolumeTool.preview-due;
+    preview => { VolumeTool.preview(); }
+    apply => { VolumeTool.apply(); }
+    cancel => { VolumeTool.cancel(); }
+    VectorRow { label: "From"; label-width: 48px; x-text <=> VolumeTool.min-x; y-text <=> VolumeTool.min-y; z-text <=> VolumeTool.min-z; edited => { root.preview-due = true; } }
+    VectorRow { label: "To"; label-width: 48px; x-text <=> VolumeTool.max-x; y-text <=> VolumeTool.max-y; z-text <=> VolumeTool.max-z; edited => { root.preview-due = true; } }
+    HorizontalLayout {
+        spacing: Theme.space;
+        Button { text: VolumeTool.bounds-label; clicked => { VolumeTool.use-bounds(); } }
+        Button { text: "Show in view"; enabled: VolumeTool.ready; clicked => { VolumeTool.show-in-view(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    FieldRow {
+        label: "Select"; label-width: 48px; inset: false;
+        VerticalLayout {
+            alignment: center;
+            Segmented { label: "Select objects or faces"; options: ["Objects", "Faces"]; current: VolumeTool.target; activated(index) => { VolumeTool.target = index; root.preview-due = true; } }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    FieldRow {
+        label: "That"; label-width: 48px; inset: false;
+        VerticalLayout {
+            alignment: center;
+            Segmented { label: "Box rule"; options: ["touch the box", "fit inside it"]; current: VolumeTool.rule; activated(index) => { VolumeTool.rule = index; root.preview-due = true; } }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    FieldRow {
+        label: "And"; label-width: 48px; inset: false;
+        ComboBox { horizontal-stretch: 1; model: ["replace the selection", "add them to the selection", "remove them from the selection", "switch each one on or off"]; current-index <=> VolumeTool.mode; accessible-label: "Result"; selected => { root.preview-due = true; } }
+    }
+}

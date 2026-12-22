@@ -6,7 +6,7 @@ Compile static scenery models with visibility, collision options and lighting.
 
 ## Place and build
 
-1. Use **Entity…** to place `prop_static`.
+1. Use **Place entity** to place `prop_static`.
 2. Click **Browse…** beside **World Model**.
 3. Choose a compatible static model, then click **Use model**.
 4. Set **Position**, **Rotation** and **Skin**.

@@ -49,13 +49,13 @@ pub(super) fn refresh(owner: &SharedOwner) {
                 .expect("Workspace documents are an array");
             controller.window.set_summary(
                 format!(
-                    "{} / {} documents · {}",
-                    documents.len(),
+                    "{} open, up to {}{}",
+                    crate::count::count(documents.len(), "map", "maps"),
                     report["limit"],
                     if report["busy"] == true {
-                        "Document operation in progress"
+                        " · Working…"
                     } else {
-                        "Independent selection, Undo, drafts and camera"
+                        ""
                     }
                 )
                 .into(),
@@ -147,12 +147,17 @@ fn row(value: &Value, results: Option<&Value>, active: Option<&str>) -> OpenDocu
         selector: value["document_id"].as_str().unwrap().into(),
         title: format!("{title}{}", if dirty { " · Unsaved changes" } else { "" }).into(),
         detail: format!(
-            "{}\nDocument {} · {} · {} · {}{admissions}{error}{save}",
-            value["path"].as_str().unwrap_or("Not saved"),
-            value["runtime_document_id"],
-            value["lifecycle"].as_str().unwrap_or("unknown"),
-            value["visibility"].as_str().unwrap_or("unknown"),
-            value["work"].as_str().unwrap_or("Idle")
+            "{}{}{}{admissions}{error}{save}",
+            value["path"].as_str().unwrap_or("Never saved"),
+            if value["visibility"] == "hidden" {
+                " · Hidden"
+            } else {
+                ""
+            },
+            value["work"]
+                .as_str()
+                .map(|work| format!(" · {work}"))
+                .unwrap_or_default()
         )
         .into(),
         live: value["lifecycle"] == "live",

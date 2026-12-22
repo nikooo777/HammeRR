@@ -139,9 +139,9 @@ fn plan(
         }
         crate::brush::refresh_precise(&mut outer, precise_outer)?;
         crate::brush::refresh_precise(&mut inner, precise_inner)?;
-        let inner_shape = subobject::topology(&inner).map_err(|error| {
+        let inner_shape = subobject::topology(&inner).map_err(|_| {
             invalid(format!(
-                "Brush {id}: thickness leaves no valid inner space ({error})"
+                "Brush {id} is too small for walls this thick. Use a smaller thickness or build the walls outside"
             ))
         })?;
         let center = inner_shape

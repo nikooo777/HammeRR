@@ -1,5 +1,9 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 
+use glam::DVec3;
 use map_core::{Document, EditError, ObjectId, edit, transfer};
 use serde_json::{Value, json};
 
@@ -60,6 +64,29 @@ impl Default for State {
             preview: None,
         }
     }
+}
+
+const MAX_FREE_PLACE_STEPS: u32 = 64;
+const FOOTPRINT_STEPS_PER_UNIT: f64 = 8.0;
+
+type Footprint = (Option<String>, [i64; 6]);
+
+fn footprint(document: &Document, id: ObjectId, shift: DVec3) -> Option<Footprint> {
+    let classname = match id {
+        ObjectId::Entity(id) => document
+            .entity(id)?
+            .classname()
+            .map(str::to_ascii_lowercase),
+        ObjectId::Solid(_) => None,
+    };
+    let (mins, maxs) = map_core::query::bounds(document, id)?;
+    let corners = [mins + shift, maxs + shift]
+        .map(|corner| corner.to_array())
+        .concat();
+    Some((
+        classname,
+        std::array::from_fn(|axis| (corners[axis] * FOOTPRINT_STEPS_PER_UNIT).round() as i64),
+    ))
 }
 
 fn ids(ids: &[ObjectId]) -> Vec<String> {
@@ -430,6 +457,82 @@ impl Session {
         });
         self.scene_serial += 1;
         self.view_serial += 1;
+    }
+
+    pub fn paste_options(&self) -> Option<transfer::Options> {
+        let preview = self.geometry.clipboard.preview.as_ref()?;
+        self.checked_paste(preview.token).ok()?;
+        Some(preview.options)
+    }
+
+    pub fn paste_preview_bounds(&self) -> Option<(DVec3, DVec3)> {
+        let preview = self.geometry.clipboard.preview.as_ref()?;
+        self.checked_paste(preview.token).ok()?;
+        self.object_bounds_in(&preview.document, &preview.result.objects)
+    }
+
+    pub fn frame_paste_preview(&mut self, aspect: f32) -> Result<(), String> {
+        if !aspect.is_finite() || aspect <= 0.0 {
+            return Err("View aspect must be finite and positive".into());
+        }
+        let (mins, maxs) = self
+            .paste_preview_bounds()
+            .ok_or("There is no paste preview to show")?;
+        self.try_set_camera(
+            self.camera
+                .frame_bounds(mins.as_vec3(), maxs.as_vec3(), aspect),
+        )
+    }
+
+    fn free_paste_offset(&self, payload: &transfer::Payload) -> DVec3 {
+        let taken = self
+            .document
+            .objects()
+            .filter_map(|id| footprint(&self.document, id, DVec3::ZERO))
+            .collect::<HashSet<_>>();
+        let step = DVec3::new(self.spatial.grid_size, self.spatial.grid_size, 0.0);
+        (0..MAX_FREE_PLACE_STEPS)
+            .map(|count| step * f64::from(count))
+            .find(|&offset| {
+                !payload.ids().iter().any(|&id| {
+                    footprint(payload.document(), id, offset)
+                        .is_some_and(|place| taken.contains(&place))
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn paste_at_source_options(&mut self, actor: Actor) -> Result<transfer::Options, String> {
+        let snapshot = self.clipboard_stamp();
+        let imported = self.import_clipboard(actor, None, &snapshot);
+        let Some(payload) = self.geometry.clipboard.payload.clone() else {
+            return Err(match imported {
+                Err(error) if !error.is_empty() => {
+                    format!("There are no map objects to paste. {error}")
+                }
+                _ => "There are no map objects to paste.".into(),
+            });
+        };
+        Ok(transfer::Options {
+            offset: self.free_paste_offset(&payload),
+            keep_external: true,
+            restore_names: self.can_restore_cut_names(),
+            ..Default::default()
+        })
+    }
+
+    pub fn paste_at_source(&mut self, actor: Actor) -> Result<usize, String> {
+        let options = self.paste_at_source_options(actor)?;
+        let snapshot = self.clipboard_stamp();
+        let report = self.preview_paste(options, &snapshot)?;
+        let token = report["preview"]["token"]
+            .as_u64()
+            .ok_or("Paste preview was closed or replaced")?;
+        let applied = self.apply_paste(actor, token);
+        if applied.is_err() {
+            self.clear_paste_preview();
+        }
+        applied.map(|result| result["objects"].as_array().map_or(0, Vec::len))
     }
 
     pub fn apply_paste(&mut self, actor: Actor, token: u64) -> Result<Value, String> {

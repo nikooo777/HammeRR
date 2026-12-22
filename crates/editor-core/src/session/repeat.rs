@@ -305,7 +305,10 @@ impl Session {
                 repeat::create_plan(tx, sources, &plan, &self.definitions)
             })
             .map_err(|error| error.to_string())?;
-        self.select(sources, SelectMode::Replace)?;
+        let keeps_target_faces = matches!(intent, Intent::SurfaceScatter(_)) && self.face_mode;
+        if !keeps_target_faces {
+            self.select(sources, SelectMode::Replace)?;
+        }
         self.cancel_block_preview();
         self.clear_geometry_previews_except(&[]);
         self.cancel_area_selection();

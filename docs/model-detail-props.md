@@ -4,7 +4,7 @@
 
 Compile decorative models without collision or runtime entities.
 
-1. Use **Entity…** to place `prop_detail` (**Detail Prop**).
+1. Use **Place entity** to place `prop_detail` (**Detail Prop**).
 2. Choose a compatible static model through **World model → Browse…**.
 3. Keep **Skin** at 0 and the default bodygroups.
 4. Set **Position** and, if required, `angles` under **Advanced properties**.

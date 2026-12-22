@@ -80,7 +80,7 @@ Escape or **Cancel stroke** discards the owned stroke.
 ![Selected terrain samples with move handles](images/terrain-vertex-handles.png)
 
 Triangle masks include all three vertices. Explicit vertex masks include only checked samples.
-Use **Select a volume… → Preview matches**, then **Select in volume**, for a box selection.
+To use a box, open **Select in a box…**, set its corners, then click **Select in volume** here.
 
 For exact movement:
 
@@ -307,7 +307,7 @@ For `func_detail`, select individual children in **Solids** mode or their whole
 entity. The cut retains the owner and unselected siblings.
 
 For quarter-grid joins, select the required noncrossing power-3/4 neighbors and
-enable **Partition selected neighbors** under **Existing grid**. The default-off
+enable **Split neighboring terrain as well** under **Existing grid**. The default-off
 option refines only required regions down to native power 2 within the shared
 limits: one level for power 3 and up to two for power 4. The preview counts cut
 brushes and partitioned neighbors separately. Unselected and unrelated terrain
@@ -342,7 +342,7 @@ can be fully severed. They must share the exact base chart and orientation.
 Native contact checks cover complete seam polylines. Normal checks still apply.
 Their authored grids
 stay unchanged. To retain a full original edge, select the required noncrossing
-neighbor and enable **Partition selected neighbors**. This explicitly retiles the
+neighbor and enable **Split neighboring terrain as well**. This explicitly retiles the
 entire neighbor: one power-2 patch per old cell in **Retile grid cells**, four in
 **Retile surface triangles**. Partial edges, incompatible density, uncertified LOD
 and output limits can still reject; corner-only, severed and unrelated neighbors

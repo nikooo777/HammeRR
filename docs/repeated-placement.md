@@ -7,24 +7,20 @@ Create regular arrays or scatter copies across selected brush and terrain surfac
 ## Create an array
 
 1. Select 1–16 objects.
-2. Open **Repeat array…**.
-3. Set **Copies**.
-4. Under **Direction**, choose **World** or **Object**.
-5. Set **Move by** and **Rotate by (°)** for each step.
-6. Set **Scale by** for each step.
-7. Under **Pivot**, choose **Selection center**, **Current transform pivot** or **Custom world point**. Enter coordinates for **Custom world point**.
-8. Choose **Keep textures attached** as required.
-9. Review **Names and links** as described below.
-10. Click **Preview array**.
-11. Inspect the geometry and generated names.
-12. Click **Create array**.
+2. Open **Repeat array…**. The preview appears in the viewport and follows every change.
+3. Set **Copies**. Under **Each copy**, set how far a copy **Moves**, **Turns** and **Scales** from the one before it.
+   Copies start one selection width apart.
+4. Choose **Along → World axes** or **The object's own axes**.
+5. Under **Pivot**, choose **Selection center**, **Current transform pivot** or **World point**.
+6. Clear **Keep textures attached** if textures should stay in place.
+7. Click **Create array**.
 
 ![Twelve columns made with a rotation array](images/radial-array.png)
 
 For a ring, use zero movement and a Z rotation step.
 A scale factor of 1 keeps size; 1.1 gives 10% growth per copy.
-Every copy starts from the originals. Scale applies before rotation and movement.
-One Undo removes the entire array. **Cancel** discards only the preview.
+Each copy is made from the originals. Scale applies before rotation and movement.
+One Undo removes the entire array. **Cancel** discards the preview.
 
 **Current transform pivot** uses the [pivot configured in the Inspector](brushes.md#attach-the-pivot-to-a-vertex), including
 point-entity, brush-corner, terrain-vertex and supported model-vertex attachments.
@@ -38,9 +34,8 @@ model reloads or unavailable sources report an error before a new preview.
 ## Reuse the last applied array
 
 1. Select the objects for the new array.
-2. Open **Repeat array…** and click **Use last array settings**.
-3. Review the loaded steps and **Pivot**.
-4. Click **Preview array**, inspect the result, then click **Create array**.
+2. Open **Repeat array…** and click **Use the last settings**.
+3. Change what you need and click **Create array**.
 
 The selection center, current transform pivot and source-local axes resolve
 again for the new selection. A custom world point stays fixed. Only a successful
@@ -50,19 +45,19 @@ policies, with no old object IDs or captured source frame.
 
 ## Set names and links
 
-1. Expand **Names and links** and choose **Name format**.
-2. Set **Name prefix**, **Name suffix** and **Start index**.
-3. Choose **Internal links** and **External links**.
-4. Preview and inspect the generated names and links before **Create array**.
+1. Expand **Names and links** and choose a **Format**.
+2. Set the **Prefix**, **Suffix** and **First number**.
+3. Choose **Inside links** and **Other links**.
+4. Check the new names below the settings, then click **Create array**.
 
 | Control | Result |
 | --- | --- |
-| **Source name + index** | Prefix + original name + suffix + index. |
-| **Index before source name** | Prefix + index + `_` + original name + suffix. |
-| **Follow each copy** | Exact internal links target entities in the same copy. |
-| **Keep original targets** | Internal links retain their targets in the original assembly. |
-| **Keep external links** | Declared named links outside the assembly retain their targets. |
-| **Refuse external links** | Refuse a source assembly with those outside links. |
+| **Name, then number** | Prefix + original name + suffix + number. |
+| **Number, then name** | Prefix + number + `_` + original name + suffix. |
+| **Inside links → Point to the copy** | Links between the copied objects target the same copy. |
+| **Inside links → Keep pointing to the original** | These links keep targeting the originals. |
+| **Other links → Keep** | Links to other objects keep their targets. |
+| **Other links → Do not allow** | Refuses objects with links to other objects. |
 
 The default names use the original name, `_copy` and an index starting at 1.
 Name collisions receive a checked suffix. Ambiguous links and names that would
@@ -71,29 +66,25 @@ behavior.
 
 ## Scatter over surfaces
 
-1. Select the whole objects to copy.
-2. Open **Edit → Arrange → Surface scatter…** and click **Use selected objects**.
-3. Choose **Select → Faces** and select the target brush or terrain faces.
-4. Return to **Surface scatter** and click **Use selected faces**. Check the captured IDs.
-5. Set **Copies** and **Seed**.
-6. Choose **Align to surface** as required.
-7. Set the **Heading (°)** and **Scale** ranges and the **Distance from surface**.
-8. Keep **Choose the anchor automatically**, or clear it and choose a **Pivot**. Enter coordinates for **Custom world point**.
-9. Review **Keep textures attached** and **Names and links**.
-10. Click **Preview scatter** and inspect the placements.
-11. Click **Create copies** or **Cancel**.
+1. Select the objects to copy and open **Edit → Arrange → Surface scatter…**.
+2. Click **Faces** in the toolbar and select the brush or terrain faces to cover. The preview appears.
+3. Set **Copies**. Click **Shuffle** for another layout; the **Layout** number brings the same one back.
+4. Set the ranges for **Turn (°)** and **Scale**, and the **Distance** from the surface.
+5. Clear **Turn to match the surface** to keep the copies upright.
+6. Click **Create copies**.
+
+**Copy** and **Onto** show what is in use. Select other objects or faces to replace them.
 
 ![Scaled crates follow sculpted hills](images/surface-scatter.png)
 
-Each copy repeats the entire captured source assembly. The seed and the same
-admitted sources, faces and settings reproduce the placements. Larger triangles
+Each copy repeats all the selected objects. The same layout number, objects,
+faces and settings always give the same result. Larger triangles
 receive proportionally more samples. Terrain uses its prepared triangles.
 
-**Align to surface** maps source-local +Z to the sampled normal. The first source
-in stable object-ID order supplies the captured axis. Heading rotates around
-the normal when aligned, or world Z otherwise. **Distance from surface** moves
-the source pivot along the sampled normal. **Choose the anchor automatically** uses
-a single point source's origin, or the bounds center for other assemblies.
+**Turn to match the surface** points the up axis of the first object away from
+the surface. **Turn (°)** rotates around that direction, or around world Z for
+upright copies. **Stand on the origin or center** uses the origin of a single
+point entity, or the center of anything else. Clear it to choose a **Pivot**.
 
 Each copy receives one uniform factor from the **Scale** range. Copies can
 overlap or enter geometry. Scatter does not settle objects with physics or keep
@@ -112,7 +103,7 @@ them attached to their target surfaces. One Undo removes the whole placement.
 - Complex targets can exceed the surface work limits and refuse before preview.
 - Ambiguous names, scripted internal links and unsupported numeric references reject.
 - Rotation or scaling rejects unsupported opaque or spatial metadata.
-- Changed maps, definitions or captured sources require a fresh preview. Failed requests preserve the previous preview.
+- The preview is drawn again when the map, the definitions or the selection change.
 - Apply before saving or compiling. Those operations use committed geometry.
 
 <!-- page-nav -->

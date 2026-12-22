@@ -1,0 +1,102 @@
+import { Theme } from "theme.slint";
+import { FieldRow, Icon, MaterialBlock, MutedText, SectionHeader, Segmented, ToolPanel, ToolTile, VectorRow } from "kit.slint";
+import { Button, LineEdit, SpinBox } from "widgets.slint";
+
+export global ShapeTool {
+    in-out property <int> shape: 1;
+    in-out property <int> axis: 2;
+    in-out property <int> segments: 12;
+    in-out property <int> bands: 5;
+    in-out property <string> size-x: "128";
+    in-out property <string> size-y: "128";
+    in-out property <string> size-z: "128";
+    in-out property <string> base-x: "0";
+    in-out property <string> base-y: "0";
+    in-out property <string> base-z: "0";
+    in-out property <string> inset: "16";
+    in-out property <string> start-angle: "0";
+    in-out property <string> sweep-angle: "180";
+    in-out property <string> material;
+    in property <image> material-image;
+    in property <string> source;
+    in property <string> token;
+    in property <bool> ready;
+    in property <string> summary;
+    in property <string> message;
+    in-out property <bool> preview-due;
+    callback edited();
+    callback preview-shape();
+    callback use-view();
+    callback apply();
+    callback focus-preview();
+    callback browse-material();
+    callback cancel();
+}
+
+export component ShapePanel inherits ToolPanel {
+    title: "Brush shapes";
+    hint: "Click in the viewport to move the shape there.";
+    summary: ShapeTool.summary;
+    message: ShapeTool.message;
+    apply-text: "Add shape";
+    ready: ShapeTool.ready;
+    preview-due <=> ShapeTool.preview-due;
+    preview => { ShapeTool.preview-shape(); }
+    apply => { ShapeTool.apply(); }
+    cancel => { ShapeTool.cancel(); }
+    function choose(shape: int) {
+        ShapeTool.shape = shape;
+        ShapeTool.edited();
+    }
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        ToolTile { text: "Ramp"; icon: Icon.ramp; active: ShapeTool.shape == 0; clicked => { root.choose(0); } }
+        ToolTile { text: "Cylinder"; icon: Icon.cylinder; active: ShapeTool.shape == 1; clicked => { root.choose(1); } }
+        ToolTile { text: "Cone"; icon: Icon.cone; active: ShapeTool.shape == 2; clicked => { root.choose(2); } }
+        ToolTile { text: "Sphere"; icon: Icon.sphere; active: ShapeTool.shape == 3; clicked => { root.choose(3); } }
+        ToolTile { text: "Arch"; icon: Icon.arch; active: ShapeTool.shape == 4; clicked => { root.choose(4); } }
+    }
+    VectorRow { label: "Size"; label-width: 56px; x-text <=> ShapeTool.size-x; y-text <=> ShapeTool.size-y; z-text <=> ShapeTool.size-z; edited => { ShapeTool.edited(); } }
+    VectorRow { label: "Stands at"; label-width: 56px; x-text <=> ShapeTool.base-x; y-text <=> ShapeTool.base-y; z-text <=> ShapeTool.base-z; edited => { ShapeTool.edited(); } }
+    HorizontalLayout {
+        spacing: Theme.space;
+        Button { text: "Move to the view center"; clicked => { ShapeTool.use-view(); } }
+        Button { text: "Show in view"; enabled: ShapeTool.ready; clicked => { ShapeTool.focus-preview(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    FieldRow {
+        label: ShapeTool.shape == 0 ? "Height" : "Axis"; inset: false;
+        VerticalLayout {
+            alignment: center;
+            Segmented { label: "axis"; options: ["X", "Y", "Z"]; current: ShapeTool.axis; activated(index) => { ShapeTool.axis = index; ShapeTool.edited(); } }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if ShapeTool.shape != 0: FieldRow {
+        label: ShapeTool.shape == 4 ? "Pieces" : "Sides"; inset: false;
+        SpinBox { horizontal-stretch: 1; minimum: 3; maximum: 64; value <=> ShapeTool.segments; accessible-label: "Sides"; edited => { ShapeTool.edited(); } }
+    }
+    if ShapeTool.shape == 3: FieldRow {
+        label: "Bands"; inset: false;
+        SpinBox { horizontal-stretch: 1; minimum: 2; maximum: 32; value <=> ShapeTool.bands; accessible-label: "Latitude bands"; edited => { ShapeTool.edited(); } }
+    }
+    if (ShapeTool.shape == 3 && ShapeTool.segments * ShapeTool.bands > 64) || (ShapeTool.shape == 1 && ShapeTool.segments + 2 > 64) || (ShapeTool.shape == 2 && ShapeTool.segments + 1 > 64): Text {
+        text: "With more than 64 faces you cannot hollow, carve or reshape the brush.";
+        color: Theme.warning; wrap: word-wrap;
+    }
+    if ShapeTool.shape == 4: FieldRow {
+        label: "Thickness"; inset: false;
+        LineEdit { horizontal-stretch: 1; text <=> ShapeTool.inset; input-type: decimal; accessible-label: "Wall thickness"; edited => { ShapeTool.edited(); } }
+        Text { text: "units"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    if ShapeTool.shape == 4: FieldRow {
+        label: "Covers"; inset: false;
+        LineEdit { min-width: 56px; horizontal-stretch: 1; text <=> ShapeTool.sweep-angle; input-type: decimal; accessible-label: "Degrees covered"; edited => { ShapeTool.edited(); } }
+        Text { text: "° from"; color: Theme.text-muted; vertical-alignment: center; }
+        LineEdit { min-width: 56px; horizontal-stretch: 1; text <=> ShapeTool.start-angle; input-type: decimal; accessible-label: "Start angle"; edited => { ShapeTool.edited(); } }
+        Text { text: "°"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    if ShapeTool.shape == 4: MutedText { text: "The size is that of the full ellipse. 360° makes a ring."; }
+    SectionHeader { text: "Material"; inset: false; collapsible: false; }
+    MaterialBlock { thumbnail: ShapeTool.material-image; material <=> ShapeTool.material; edited => { ShapeTool.edited(); } browse => { ShapeTool.browse-material(); } }
+}

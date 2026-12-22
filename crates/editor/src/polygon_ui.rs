@@ -4,22 +4,30 @@ use std::{
 };
 
 use glam::{DVec2, DVec3};
-use map_core::primitive::{Axis, PolygonSpec, Shape};
-use slint::{ComponentHandle, ModelRc, VecModel};
-
-use crate::{
-    PolygonCorner, PolygonWindow,
-    runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock},
-    session::{Actor, Session},
-    ui::preview_image,
+use map_core::{
+    polygon::MAX_CORNERS,
+    primitive::{Axis, PolygonSpec, Shape},
 };
+use render::Camera;
+use slint::{ComponentHandle, ModelRc, VecModel};
+use source_formats::vmf::format_number;
+
+use crate::count::count;
+use crate::docked_tool::Link;
+use crate::runtime::DocumentAccess;
+use crate::session::{Actor, Pointer, Session};
+use crate::{AppWindow, PolygonCorner, PolygonTool, ui::preview_image};
+
+#[derive(Default)]
+struct State {
+    points: RefCell<Vec<DVec2>>,
+    token: Cell<Option<u64>>,
+    source: RefCell<String>,
+}
 
 pub struct Controller {
-    pub window: PolygonWindow,
-    points: Rc<RefCell<Vec<DVec2>>>,
-    token: Rc<Cell<Option<u64>>>,
-    generation: Rc<Cell<u64>>,
-    dirty: Rc<Cell<bool>>,
+    app: slint::Weak<AppWindow>,
+    state: Rc<State>,
 }
 
 fn number(value: &str) -> Result<f64, String> {
@@ -28,485 +36,347 @@ fn number(value: &str) -> Result<f64, String> {
         .parse::<f64>()
         .ok()
         .filter(|value| value.is_finite())
-        .ok_or("Enter finite coordinates and dimensions".into())
+        .ok_or_else(|| "Enter numbers only.".into())
 }
 
-fn view(window: &PolygonWindow) -> Result<(DVec2, f64), String> {
-    let center = DVec2::new(
-        number(&window.get_center_u())?,
-        number(&window.get_center_v())?,
-    );
-    let span = number(&window.get_span())?;
-    if !(1.0..=131072.0).contains(&span) {
-        return Err("View span must be 1–131072 units".into());
+fn axis(tool: &PolygonTool) -> Axis {
+    match tool.get_axis() {
+        0 => Axis::X,
+        1 => Axis::Y,
+        _ => Axis::Z,
     }
-    Ok((center, span))
 }
 
-fn request(window: &PolygonWindow, points: &[DVec2]) -> Result<PolygonSpec, String> {
+fn axis_index(axis: Axis) -> i32 {
+    axis.indices()[2] as i32
+}
+
+fn spec(tool: &PolygonTool, points: &[DVec2]) -> Result<PolygonSpec, String> {
+    let start = number(&tool.get_start())?;
+    let end = start + number(&tool.get_depth())?;
     Ok(PolygonSpec {
         outline: points.to_vec(),
-        axis: match window.get_axis() {
-            0 => Axis::X,
-            1 => Axis::Y,
-            _ => Axis::Z,
-        },
-        base: number(&window.get_base())?,
-        depth: number(&window.get_depth())?,
-        material: window.get_material().into(),
+        axis: axis(tool),
+        base: start.min(end),
+        depth: (end - start).abs(),
+        material: tool.get_material().into(),
     })
 }
 
-fn display_points(window: &PolygonWindow, points: &[DVec2]) -> Result<(), String> {
-    let (center, span) = view(window)?;
-    let mut path = String::new();
+fn show_corners(tool: &PolygonTool, points: &[DVec2]) {
     let rows = points
         .iter()
-        .enumerate()
-        .map(|(index, point)| {
-            let x = (point.x - center.x) / span + 0.5;
-            let y = 0.5 - (point.y - center.y) / span;
-            path.push_str(&format!(
-                "{} {} {} ",
-                if index == 0 { "M" } else { "L" },
-                x * 512.0,
-                y * 512.0
-            ));
-            PolygonCorner {
-                label: (index + 1).to_string().into(),
-                u: source_formats::vmf::format_number(point.x).into(),
-                v: source_formats::vmf::format_number(point.y).into(),
-                x: x as f32,
-                y: y as f32,
-            }
+        .map(|point| PolygonCorner {
+            u: format_number(point.x).into(),
+            v: format_number(point.y).into(),
         })
         .collect::<Vec<_>>();
-    if points.len() >= 3 {
-        path.push('Z');
-    }
-    window.set_corners(ModelRc::new(VecModel::from(rows)));
-    window.set_outline(path.into());
-    Ok(())
+    tool.set_corners(ModelRc::new(VecModel::from(rows)));
 }
 
-fn changed(window: &PolygonWindow, dirty: &Cell<bool>, points: &[DVec2]) {
-    dirty.set(true);
-    window.set_ready(false);
-    let result = display_points(window, points);
-    window.set_summary(
-        format!(
-            "{} corners · preview to check the outline and extrusion",
-            points.len()
-        )
-        .into(),
+fn show_outline(tool: &PolygonTool, session: &mut Session, points: &[DVec2]) {
+    let position = number(&tool.get_start()).unwrap_or_default();
+    let [u, v, w] = axis(tool).indices();
+    session.set_polygon_outline(
+        points
+            .iter()
+            .map(|point| {
+                let mut corner = DVec3::ZERO;
+                corner[u] = point.x;
+                corner[v] = point.y;
+                corner[w] = position;
+                corner
+            })
+            .collect(),
     );
-    window.set_message(result.err().unwrap_or_default().into());
 }
 
-fn guard(session: &Session, generation: u64, token: Option<u64>) -> Result<(), String> {
-    if session.document_generation() != generation
-        || session.primitive_preview().map(|preview| preview.token) != token
-    {
-        return Err("Map or shape preview changed; reopen polygon drawing to review it".into());
+fn show_material(tool: &PolygonTool, session: &Session) {
+    tool.set_material_image(
+        session
+            .material_preview(&tool.get_material())
+            .ok()
+            .map(|image| preview_image(&image))
+            .unwrap_or_default(),
+    );
+}
+
+fn source(session: &Session) -> String {
+    format!(
+        "{}:{}",
+        session.document_generation(),
+        session.document().revision()
+    )
+}
+
+fn drop_preview(tool: &PolygonTool, session: &mut Session, state: &State) {
+    if let Some(token) = state.token.take() {
+        let _ = session.cancel_primitive_preview(token);
     }
-    Ok(())
+    tool.set_ready(false);
+    tool.set_summary("".into());
 }
 
-fn snap(session: &Session, point: DVec2, enabled: bool) -> DVec2 {
-    if enabled {
-        crate::spatial::Settings {
-            snap: true,
-            ..session.spatial()
-        }
-        .snap_point(DVec3::new(point.x, point.y, 0.0))
-        .truncate()
+fn changed(tool: &PolygonTool, session: &mut Session, state: &State) {
+    tool.set_ready(false);
+    tool.set_message("".into());
+    let points = state.points.borrow();
+    show_outline(tool, session, &points);
+    if points.len() < 3 {
+        tool.set_preview_due(false);
+        drop_preview(tool, session, state);
     } else {
-        point
+        tool.set_preview_due(true);
     }
 }
 
-fn with_window<R>(
-    window: &slint::Weak<PolygonWindow>,
-    target: &DocumentContinuation,
-    body: impl FnOnce(&PolygonWindow, &SharedSession) -> R,
-) -> Option<R> {
-    let window = window.upgrade()?;
-    let result = target
-        .upgrade()
-        .and_then(|access| access.with_shared(|shared| Ok(body(&window, shared))));
-    match result {
-        Ok(result) => Some(result),
-        Err(error) => {
-            window.set_message(error.into());
-            None
-        }
+fn preview(tool: &PolygonTool, session: &mut Session, state: &State) -> Result<(), String> {
+    let points = state.points.borrow();
+    if points.len() < 3 {
+        return Ok(());
     }
+    session.create_polygon(Actor::User, spec(tool, &points)?, false, true)?;
+    let preview = session
+        .primitive_preview()
+        .ok_or("The polygon has no preview yet.")?;
+    state.token.set(Some(preview.token));
+    tool.set_summary(count(preview.ids.len(), "brush", "brushes").into());
+    tool.set_ready(true);
+    Ok(())
 }
 
 impl Controller {
-    pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
-        let window = PolygonWindow::new()?;
-        let points = Rc::new(RefCell::new(Vec::<DVec2>::new()));
-        let token = Rc::new(Cell::new(None));
-        let generation = Rc::new(Cell::new(0));
-        let dirty = Rc::new(Cell::new(false));
-        window.on_edited({
-            let target = access.downgrade();
-            let (window, points, dirty) = (window.as_weak(), points.clone(), dirty.clone());
+    pub fn new(app: &AppWindow, access: &DocumentAccess) -> Self {
+        let link = Link::new(app, access);
+        let state = Rc::new(State::default());
+        let tool = app.global::<PolygonTool>();
+        tool.on_edited({
+            let (link, state) = (link.clone(), state.clone());
             move || {
-                with_window(&window, &target, |window, _shared| {
-                    changed(window, &dirty, &points.borrow())
+                link.with(|app, session| {
+                    let tool = app.global::<PolygonTool>();
+                    show_material(&tool, session);
+                    changed(&tool, session, &state);
                 });
             }
         });
-        window.on_view_edited({
-            let target = access.downgrade();
-            let (window, points) = (window.as_weak(), points.clone());
-            move || {
-                with_window(&window, &target, |window, _shared| {
-                    if let Err(error) = display_points(window, &points.borrow()) {
-                        window.set_message(error.into());
-                    }
-                });
-            }
-        });
-        window.on_draw_corner({
-            let target = access.downgrade();
-            let (window, points, dirty) = (window.as_weak(), points.clone(), dirty.clone());
-            move |x, y| {
-                with_window(&window, &target, |window, shared| {
-                    let result = (|| {
-                        let (center, span) = view(window)?;
-                        if points.borrow().len() >= map_core::polygon::MAX_CORNERS {
-                            return Err("Polygon supports at most 64 corners".into());
-                        }
-                        let point =
-                            center + DVec2::new(f64::from(x) - 0.5, 0.5 - f64::from(y)) * span;
-                        let point = snap(&lock(shared), point, window.get_snap());
-                        points.borrow_mut().push(point);
-                        changed(window, &dirty, &points.borrow());
-                        Ok::<_, String>(())
-                    })();
-                    if let Err(error) = result {
-                        window.set_message(error.into());
-                    }
-                });
-            }
-        });
-        window.on_add_corner({
-            let target = access.downgrade();
-            let (window, points, dirty) = (window.as_weak(), points.clone(), dirty.clone());
-            move || {
-                with_window(&window, &target, |window, shared| {
-                    let result = (|| {
-                        if points.borrow().len() >= map_core::polygon::MAX_CORNERS {
-                            return Err("Polygon supports at most 64 corners".into());
-                        }
-                        let point = DVec2::new(
-                            number(&window.get_corner_u())?,
-                            number(&window.get_corner_v())?,
-                        );
-                        points
-                            .borrow_mut()
-                            .push(snap(&lock(shared), point, window.get_snap()));
-                        changed(window, &dirty, &points.borrow());
-                        Ok::<_, String>(())
-                    })();
-                    if let Err(error) = result {
-                        window.set_message(error.into());
-                    }
-                });
-            }
-        });
-        window.on_change_corner({
-            let target = access.downgrade();
-            let (window, points, dirty) = (window.as_weak(), points.clone(), dirty.clone());
+        tool.on_change_corner({
+            let (link, state) = (link.clone(), state.clone());
             move |index, u, v| {
-                with_window(&window, &target, |window, shared| {
-                    let result = (|| {
-                        let point = DVec2::new(number(&u)?, number(&v)?);
-                        let mut points = points.borrow_mut();
-                        let selected = points
-                            .get_mut(index as usize)
-                            .ok_or("Corner no longer exists")?;
-                        *selected = snap(&lock(shared), point, window.get_snap());
-                        changed(window, &dirty, &points);
-                        Ok::<_, String>(())
-                    })();
-                    if let Err(error) = result {
-                        window.set_message(error.into());
+                link.with(|app, session| {
+                    let tool = app.global::<PolygonTool>();
+                    let point = number(&u).and_then(|u| Ok(DVec2::new(u, number(&v)?)));
+                    match point {
+                        Ok(point) => {
+                            if let Some(corner) = state.points.borrow_mut().get_mut(index as usize)
+                            {
+                                *corner = point;
+                            }
+                            changed(&tool, session, &state);
+                        }
+                        Err(error) => {
+                            tool.set_ready(false);
+                            tool.set_message(error.into());
+                        }
                     }
                 });
             }
         });
-        window.on_remove_corner({
-            let target = access.downgrade();
-            let (window, points, dirty) = (window.as_weak(), points.clone(), dirty.clone());
+        tool.on_remove_corner({
+            let (link, state) = (link.clone(), state.clone());
             move |index| {
-                with_window(&window, &target, |window, _shared| {
-                    let mut points = points.borrow_mut();
-                    if index >= 0 && (index as usize) < points.len() {
+                link.with(|app, session| {
+                    let mut points = state.points.borrow_mut();
+                    if (index as usize) < points.len() {
                         points.remove(index as usize);
-                        changed(window, &dirty, &points);
+                    }
+                    let tool = app.global::<PolygonTool>();
+                    show_corners(&tool, &points);
+                    drop(points);
+                    changed(&tool, session, &state);
+                });
+            }
+        });
+        tool.on_undo_corner({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| {
+                    state.points.borrow_mut().pop();
+                    let tool = app.global::<PolygonTool>();
+                    show_corners(&tool, &state.points.borrow());
+                    changed(&tool, session, &state);
+                });
+            }
+        });
+        tool.on_clear_corners({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| {
+                    state.points.borrow_mut().clear();
+                    let tool = app.global::<PolygonTool>();
+                    show_corners(&tool, &[]);
+                    changed(&tool, session, &state);
+                });
+            }
+        });
+        tool.on_preview({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| {
+                    let tool = app.global::<PolygonTool>();
+                    if let Err(error) = preview(&tool, session, &state) {
+                        drop_preview(&tool, session, &state);
+                        tool.set_message(error.into());
                     }
                 });
             }
         });
-        window.on_undo_corner({
-            let target = access.downgrade();
-            let (window, points, dirty) = (window.as_weak(), points.clone(), dirty.clone());
+        tool.on_apply({
+            let (link, state) = (link.clone(), state.clone());
             move || {
-                with_window(&window, &target, |window, _shared| {
-                    points.borrow_mut().pop();
-                    changed(window, &dirty, &points.borrow());
-                });
-            }
-        });
-        window.on_clear_corners({
-            let target = access.downgrade();
-            let (window, points, dirty) = (window.as_weak(), points.clone(), dirty.clone());
-            move || {
-                with_window(&window, &target, |window, _shared| {
-                    points.borrow_mut().clear();
-                    changed(window, &dirty, &points.borrow());
-                });
-            }
-        });
-        window.on_preview({
-            let target = access.downgrade();
-            let (window, points, dirty, token, generation) = (
-                window.as_weak(),
-                points.clone(),
-                dirty.clone(),
-                token.clone(),
-                generation.clone(),
-            );
-            move || {
-                with_window(&window, &target, |window, shared| {
-                    let result = (|| {
-                        let mut session = lock(shared);
-                        guard(&session, generation.get(), token.get())?;
-                        session.create_polygon(
-                            Actor::User,
-                            request(window, &points.borrow())?,
-                            window.get_snap(),
-                            true,
-                        )?;
-                        let preview = session.primitive_preview().unwrap();
-                        token.set(Some(preview.token));
-                        *points.borrow_mut() = preview.spec.outline.clone();
-                        dirty.set(false);
-                        display_points(window, &points.borrow())?;
-                        window.set_ready(true);
-                        window.set_summary(
-                            format!(
-                                "{} corners · {} editable brushes",
-                                points.borrow().len(),
-                                preview.ids.len()
-                            )
-                            .into(),
-                        );
-                        window.set_message(
-                            "Review the map preview, then Create brushes or Cancel.".into(),
-                        );
-                        Ok::<_, String>(())
-                    })();
-                    if let Err(error) = result {
-                        window.set_message(error.into());
-                    }
-                });
-            }
-        });
-        window.on_apply({
-            let target = access.downgrade();
-            let (window, dirty, token, generation) = (
-                window.as_weak(),
-                dirty.clone(),
-                token.clone(),
-                generation.clone(),
-            );
-            move || {
-                with_window(&window, &target, |window, shared| {
-                    let result = (|| {
-                        let mut session = lock(shared);
-                        guard(&session, generation.get(), token.get())?;
-                        if dirty.get() {
-                            return Err("Preview changed settings before creating brushes".into());
-                        }
-                        session.commit_primitive_preview(
-                            Actor::User,
-                            token.get().ok_or("Preview the polygon first")?,
-                        )?;
-                        token.set(None);
-                        Ok::<_, String>(())
-                    })();
+                let applied = link.with(|app, session| {
+                    let result = state
+                        .token
+                        .get()
+                        .ok_or_else(|| "The polygon has no preview yet.".to_owned())
+                        .and_then(|token| session.commit_primitive_preview(Actor::User, token));
                     match result {
-                        Ok(()) => {
-                            let _ = window.hide();
+                        Ok(_) => {
+                            state.token.set(None);
+                            session.set_polygon_outline(Vec::new());
+                            true
                         }
-                        Err(error) => window.set_message(error.into()),
+                        Err(error) => {
+                            app.global::<PolygonTool>().set_message(error.into());
+                            false
+                        }
                     }
                 });
-            }
-        });
-        window.on_frame({
-            let target = access.downgrade();
-            let (window, token, generation) = (window.as_weak(), token.clone(), generation.clone());
-            move || {
-                with_window(&window, &target, |window, shared| {
-                    let result = (|| {
-                        let mut session = lock(shared);
-                        guard(&session, generation.get(), token.get())?;
-                        session.frame_primitive_preview(
-                            token.get().ok_or("Preview the polygon first")?,
-                            window.get_aspect(),
-                        )
-                    })();
-                    if let Err(error) = result {
-                        window.set_message(error.into());
-                    }
-                });
-            }
-        });
-        window.on_cancel({
-            let target = access.downgrade();
-            let (window, token) = (window.as_weak(), token.clone());
-            move || {
-                with_window(&window, &target, |_window, shared| {
-                    if let Some(token) = token.take() {
-                        let _ = lock(shared).cancel_primitive_preview(token);
-                    }
-                });
-                if let Some(window) = window.upgrade() {
-                    let _ = window.hide();
+                if applied == Some(true) {
+                    link.finish();
                 }
             }
         });
-        window.window().on_close_requested({
-            let window = window.as_weak();
+        tool.on_cancel({
+            let state = state.clone();
             move || {
-                if let Some(window) = window.upgrade() {
-                    window.invoke_cancel();
-                }
-                slint::CloseRequestResponse::HideWindow
+                link.with(|app, session| {
+                    drop_preview(&app.global::<PolygonTool>(), session, &state);
+                    session.set_polygon_outline(Vec::new());
+                });
+                link.finish();
             }
         });
-        Ok(Self {
-            window,
-            points,
-            token,
-            generation,
-            dirty,
-        })
-    }
-
-    pub fn initialize(&self, session: &mut Session, material: &str) -> Result<(), String> {
-        self.generation.set(session.document_generation());
-        if let Some(preview) = session.primitive_preview() {
-            if preview.spec.shape != Shape::Polygon {
-                return Err(
-                    "Apply or cancel the other brush shape before drawing a polygon".into(),
-                );
-            }
-            self.token.set(Some(preview.token));
-            *self.points.borrow_mut() = preview.spec.outline.clone();
-            self.window.set_axis(match preview.spec.axis {
-                Axis::X => 0,
-                Axis::Y => 1,
-                Axis::Z => 2,
-            });
-            let w = preview.spec.axis.indices()[2];
-            self.window
-                .set_base(preview.spec.mins[w].to_string().into());
-            self.window.set_depth(
-                (preview.spec.maxs[w] - preview.spec.mins[w])
-                    .to_string()
-                    .into(),
-            );
-            self.window
-                .set_material(preview.spec.material.clone().into());
-            let low = self
-                .points
-                .borrow()
-                .iter()
-                .copied()
-                .fold(DVec2::splat(f64::INFINITY), DVec2::min);
-            let high = self
-                .points
-                .borrow()
-                .iter()
-                .copied()
-                .fold(DVec2::splat(f64::NEG_INFINITY), DVec2::max);
-            let center = (low + high) * 0.5;
-            self.window.set_center_u(center.x.to_string().into());
-            self.window.set_center_v(center.y.to_string().into());
-            self.window.set_span(
-                ((high - low).max_element() * 1.5)
-                    .clamp(32.0, 131072.0)
-                    .to_string()
-                    .into(),
-            );
-            self.window.set_summary(
-                format!(
-                    "{} corners · {} editable brushes",
-                    self.points.borrow().len(),
-                    preview.ids.len()
-                )
-                .into(),
-            );
-            self.window.set_ready(true);
-        } else {
-            self.token.set(None);
-            self.points.borrow_mut().clear();
-            self.window
-                .set_base(session.spatial().elevation.to_string().into());
-            self.window
-                .set_depth(session.spatial().depth.to_string().into());
-            self.window.set_material(material.into());
-            self.window.set_ready(false);
-            self.window
-                .set_summary("Draw at least three corners.".into());
+        Self {
+            app: app.as_weak(),
+            state,
         }
-        self.window.set_snap(session.spatial().snap);
-        self.dirty.set(false);
-        self.window.set_message("".into());
-        display_points(&self.window, &self.points.borrow())?;
-        self.refresh_material(session);
-        Ok(())
     }
 
-    pub fn refresh(&self, session: &Session) {
-        if guard(session, self.generation.get(), self.token.get()).is_err() {
-            self.window.set_ready(false);
-            self.window.set_message(
-                "Map or shape preview changed; reopen polygon drawing to review it.".into(),
-            );
+    pub fn open(&self, session: &mut Session, material: &str) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let tool = app.global::<PolygonTool>();
+        *self.state.source.borrow_mut() = source(session);
+        self.state.token.set(None);
+        tool.set_message("".into());
+        tool.set_summary("".into());
+        if !self.adopt(&tool, session) {
+            self.state.points.borrow_mut().clear();
+            tool.set_start(format_number(session.spatial().elevation).into());
+            tool.set_depth(format_number(session.spatial().depth).into());
+            tool.set_material(material.into());
+            tool.set_ready(false);
+        }
+        let points = self.state.points.borrow();
+        show_corners(&tool, &points);
+        show_outline(&tool, session, &points);
+        show_material(&tool, session);
+    }
+
+    fn adopt(&self, tool: &PolygonTool, session: &Session) -> bool {
+        let Some(preview) = session
+            .primitive_preview()
+            .filter(|preview| preview.spec.shape == Shape::Polygon)
+        else {
+            return false;
+        };
+        let normal = preview.spec.axis.indices()[2];
+        self.state.token.set(Some(preview.token));
+        *self.state.points.borrow_mut() = preview.spec.outline.clone();
+        tool.set_axis(axis_index(preview.spec.axis));
+        tool.set_start(format_number(preview.spec.mins[normal]).into());
+        tool.set_depth(format_number(preview.spec.maxs[normal] - preview.spec.mins[normal]).into());
+        tool.set_material(preview.spec.material.clone().into());
+        tool.set_summary(count(preview.ids.len(), "brush", "brushes").into());
+        tool.set_ready(true);
+        true
+    }
+
+    pub fn refresh(&self, session: &mut Session) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let tool = app.global::<PolygonTool>();
+        let current = session.primitive_preview().map(|preview| preview.token);
+        if current.is_some() && current != self.state.token.get() && self.adopt(&tool, session) {
+            let points = self.state.points.borrow();
+            show_corners(&tool, &points);
+            show_outline(&tool, session, &points);
+            show_material(&tool, session);
+        } else if current != self.state.token.get() {
+            self.state.token.set(None);
+            tool.set_ready(false);
+        }
+        let source = source(session);
+        if *self.state.source.borrow() != source {
+            *self.state.source.borrow_mut() = source;
+            changed(&tool, session, &self.state);
         }
     }
 
     pub fn refresh_material(&self, session: &Session) {
-        self.window.set_material_image(
-            session
-                .material_preview(&self.window.get_material())
-                .ok()
-                .map(|image| preview_image(&image))
-                .unwrap_or_default(),
-        );
+        if let Some(app) = self.app.upgrade() {
+            show_material(&app.global::<PolygonTool>(), session);
+        }
     }
 
-    pub fn choose_material(
+    pub fn add_corner(
         &self,
         session: &mut Session,
-        target: (Option<u64>, u64),
-        material: &str,
+        camera: Camera,
+        pointer: Pointer,
     ) -> Result<(), String> {
-        guard(session, self.generation.get(), self.token.get())?;
-        if (self.token.get(), self.generation.get()) != target {
-            return Err("Polygon preview changed; reopen the material picker".into());
+        let app = self.app.upgrade().ok_or("The editor window is closed.")?;
+        let tool = app.global::<PolygonTool>();
+        if self.state.points.borrow().len() >= MAX_CORNERS {
+            return Err(format!("A polygon can have at most {MAX_CORNERS} corners."));
         }
-        self.window.set_material(material.into());
-        changed(&self.window, &self.dirty, &self.points.borrow());
-        self.refresh_material(session);
+        if self.state.points.borrow().is_empty() {
+            let plane = session.polygon_drawing_plane(camera, pointer)?;
+            let depth = number(&tool.get_depth()).unwrap_or(session.spatial().depth);
+            tool.set_axis(axis_index(plane.axis));
+            tool.set_start(format_number(plane.position).into());
+            tool.set_depth(format_number(depth.abs() * plane.outward).into());
+        }
+        let corner =
+            session.polygon_corner_at(camera, pointer, axis(&tool), number(&tool.get_start())?)?;
+        if self.state.points.borrow().contains(&corner) {
+            return Err("There is already a corner here.".into());
+        }
+        self.state.points.borrow_mut().push(corner);
+        show_corners(&tool, &self.state.points.borrow());
+        changed(&tool, session, &self.state);
         Ok(())
+    }
+
+    pub fn choose_material(&self, session: &mut Session, material: &str) {
+        if let Some(app) = self.app.upgrade() {
+            let tool = app.global::<PolygonTool>();
+            tool.set_material(material.into());
+            show_material(&tool, session);
+            changed(&tool, session, &self.state);
+        }
     }
 }

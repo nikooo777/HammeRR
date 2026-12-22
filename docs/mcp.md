@@ -1084,7 +1084,7 @@ Manual cubemap bindings follow all retained source-face fragments in Carve and C
 Grid is the default. The choice is shared with drawn lines, picked points and
 plane handles. Changing it cancels the current cut draft without changing the
 map or Undo history, resets **Blend samples** to **Exact fields**, and turns off
-**Partition selected neighbors**. Optional
+**Split neighboring terrain as well**. Optional
 `clip_brushes.terrain_mode` accepts `"grid"`,
 `"flat"`, `"cells"` or `"fragments"` for that request; success adopts the choice, while failure keeps the
 previous choice and valid draft. A failed request never switches modes.
@@ -1303,7 +1303,7 @@ Power 4 also permits complete quarter-grid lines: row or column 4 or 12.
 Both sides produces ten patches; the short side has four power-2 patches,
 and the long side has six power-2/3 patches.
 
-**Partition selected neighbors** is off by default and available with Grid,
+**Split neighboring terrain as well** is off by default and available with Grid,
 Cells and Fragments. Select the required noncrossing neighbors alongside the
 crossing terrain, then call `set_clip_neighbor_partition({"enabled":true})`, or
 pass `partition_neighbors:true` to `clip_brushes`.

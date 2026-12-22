@@ -2,12 +2,23 @@
 
 # Overlays
 
-Project a material across selected map faces. Use a [decal](#place-a-decal) for a mark from one point in CS:S, or a [water transition](#place-a-water-transition) to blend a shoreline.
+Put a sign, poster, stain or road marking on a wall, floor or terrain. Use a [decal](#place-a-decal) for a mark from one point in CS:S, or a [water transition](#place-a-water-transition) to blend a shoreline.
 
-## Create an overlay
+## Place an overlay
+
+1. Click **Place overlay** in the tool rail, or open **Brush → Place overlay…**.
+2. Click **Browse materials…** and choose a material. The browser opens at the **Decals** kind.
+3. Click a wall, a floor or terrain. The overlay appears upright at its texture size.
+4. Click again to move it. Set **Width**, **Height** and **Rotation** to change it. **Keep proportions** matches the height to the width.
+5. Press **Enter** or click **Add overlay**. Click another surface to place the next one.
+
+An overlay that reaches past the edge continues on connected faces in the same plane.
+**Texture size** restores the size of the picture. Press **Esc** to discard the overlay and close the tool.
+
+## Cover whole faces
 
 1. In face mode, select up to 64 world or `func_detail` faces. Include a quad to set the projection axes.
-2. Open **Overlay…**, then choose **Material** and an optional **Name**.
+2. Open **Fit overlays to faces…**, then choose **Material** and an optional **Name**.
 3. Set **Render order**, texture ranges and fade distances.
 4. Click **Fit to faces**. Check the projection and face count.
 5. Click **Apply overlay**. Use **Cancel** to discard the draft.
@@ -26,13 +37,13 @@ Open the child to edit it. Parent and child projections share the preview limits
 
 To fit the same faces again:
 
-1. Select one overlay and open **Overlay…**.
+1. Select one overlay and open **Fit overlays to faces…**.
 2. For multiple bound faces, choose a quad under **Reference face**.
 3. Click **Refit to its faces**, then **Apply refit**.
 
 To use different faces:
 
-1. Select the destination faces and open **Overlay…**.
+1. Select the destination faces and open **Fit overlays to faces…**.
 2. Expand **Move an existing overlay here** and choose the overlay.
 3. Click **Preview move**. Check the old and new face counts.
 4. Click **Move overlay**.
@@ -43,7 +54,7 @@ Both operations keep the overlay identity, settings and connections. Use **Undo*
 
 ## Edit corners
 
-1. Select one overlay and open **Overlay… → Edit corners**.
+1. Select one overlay and open **Fit overlays to faces… → Edit corners**.
 2. Edit **Corner 0** through **Corner 3** in local U/V coordinates.
 3. Click **Preview corners**. To drag a cyan corner, click **Drag in the viewport**.
 4. Click **Apply corners**. **Cancel** restores the draft from before the drag.
@@ -53,7 +64,7 @@ Corner edits keep the bindings and projection axes. Crossed or collapsed corners
 ## Place a water transition
 
 1. Select the receiver faces, such as a bank beside a pool.
-2. Open **Overlay…** and set **Type** to **Water transition**.
+2. Open **Fit overlays to faces…** and set **Type** to **Water transition**.
 3. Choose **Material** and set the **Texture** U and V ranges.
 4. Click **Fit to faces**, then **Apply water transition**.
 5. Compile and play to check the transition.
@@ -65,12 +76,10 @@ compile with all their records and need a separate tool to edit their layout.
 
 ## Place a decal
 
-1. Open **Entity…** and choose `infodecal`.
-2. Click **Pick surface…**. Enter a **Material**, for example `decals/arrow_left`,
-   or click **Browse materials…**.
-3. Click **Pick surface** and select a solid world or `func_detail` brush face.
-4. Check the point, then click **Apply decal**.
-5. Compile and play to see the decal.
+1. Click **Place entity** and choose `infodecal`.
+2. Enter a material, for example `decals/arrow_left`, or click **Browse materials…**.
+3. Click a solid world or `func_detail` brush face in the 3D view.
+4. Compile and play to see the decal.
 
 The point is the decal's origin. CS:S chooses nearby receivers and can project onto more than one face. A named decal needs activation through entity I/O. Custom materials must be mounted when you play or included in a [portable VMF](portable-maps.md).
 

@@ -150,7 +150,7 @@ Keep front (arrow side), back, or both. set_clip_terrain_mode selects grid (Exis
 The clip_brushes tool describes their geometry and native-state contracts. \
 set_clip_blend_mode selects exact, native_float or nearest_byte; non-exact modes require fragments. get_clip_preview reports certified raw/four-profile packed blend bounds. \
 Legacy set_clip_blend_rounding and round_blend map true to nearest_byte and false to exact; supplying both blend fields refuses. \
-set_clip_neighbor_partition shares Partition selected neighbors for Grid, Cells and Fragments; true in Flat refuses. Required selected neighbors may be retiled; unselected native state stays unchanged. \
+set_clip_neighbor_partition shares Split neighboring terrain for Grid, Cells and Fragments; true in Flat refuses. Required selected neighbors may be retiled; unselected native state stays unchanged. \
 clip_brushes supports the same mode, blend and partition overrides. Successful overrides update shared choices; failure preserves the prior choices and valid draft. \
 Changing terrain_mode resets omitted blend/partition choices to exact/false. No failed request switches policy automatically. \
 Results identify cut/partition operations, source faces, actual output powers and partitioned_neighbors. \

@@ -54,7 +54,9 @@ impl Session {
         }
         self.rope_preview.control_serial += 1;
         self.rope_preview.last_actor = Some(actor);
-        self.log(actor, format!("{status} rope preview at {time:.3} seconds"));
+        if !fresh || actor != Actor::User {
+            self.log(actor, format!("{status} rope preview at {time:.3} seconds"));
+        }
         Ok(Update::Work(Box::new(request)))
     }
 

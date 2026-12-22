@@ -1,0 +1,103 @@
+import { Theme } from "theme.slint";
+import { FieldRow, MaterialBlock, SectionHeader, ToolPanel } from "kit.slint";
+import { Button, LineEdit } from "widgets.slint";
+
+export enum TextureAction { left, center, right, top, middle, bottom, fit, world, face, turn }
+
+export global TextureTool {
+    in property <int> faces;
+    in-out property <string> material;
+    in property <image> material-image;
+    in-out property <string> shift-u;
+    in-out property <string> shift-v;
+    in-out property <string> scale-u;
+    in-out property <string> scale-v;
+    in-out property <string> rotation;
+    in-out property <string> lightmap-scale;
+    in property <bool> ready;
+    in property <string> summary;
+    in property <string> message;
+    in-out property <bool> preview-due;
+    callback material-changed();
+    callback browse-material();
+    callback act(TextureAction);
+    callback more();
+    callback preview();
+    callback apply();
+    callback cancel();
+}
+
+component ActionButton inherits Button {
+    in property <TextureAction> action;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    min-width: 0px;
+    enabled: TextureTool.faces > 0;
+    clicked => { TextureTool.act(root.action); }
+}
+
+component PairRow inherits FieldRow {
+    in-out property <string> u;
+    in-out property <string> v;
+    in property <string> name;
+    callback edited();
+    inset: false;
+    label: root.name;
+    Text { text: "U"; color: Theme.text-muted; vertical-alignment: center; }
+    LineEdit { enabled: TextureTool.faces > 0; horizontal-stretch: 1; min-width: 40px; preferred-width: 0px; text <=> root.u; input-type: decimal; placeholder-text: "Mixed"; accessible-label: root.name + " U"; edited => { root.edited(); } }
+    Text { text: "V"; color: Theme.text-muted; vertical-alignment: center; }
+    LineEdit { enabled: TextureTool.faces > 0; horizontal-stretch: 1; min-width: 40px; preferred-width: 0px; text <=> root.v; input-type: decimal; placeholder-text: "Mixed"; accessible-label: root.name + " V"; edited => { root.edited(); } }
+}
+
+export component TexturePanel inherits ToolPanel {
+    title: "Textures";
+    hint: TextureTool.faces == 0 ? "Click a face in the viewport. Ctrl+click adds more."
+        : TextureTool.faces == 1 ? "1 face selected. Changes are kept when you click another face."
+        : TextureTool.faces + " faces selected. Changes are kept when you click another face.";
+    summary: TextureTool.summary;
+    message: TextureTool.message;
+    cancel-text: TextureTool.ready ? "Cancel" : "Done";
+    apply-text: "Apply";
+    ready: TextureTool.ready;
+    preview-due <=> TextureTool.preview-due;
+    preview => { TextureTool.preview(); }
+    apply => { TextureTool.apply(); }
+    cancel => { TextureTool.cancel(); }
+    MaterialBlock { thumbnail: TextureTool.material-image; material <=> TextureTool.material; edited => { TextureTool.material-changed(); root.preview-due = true; } browse => { TextureTool.browse-material(); } }
+    PairRow { name: "Offset"; u <=> TextureTool.shift-u; v <=> TextureTool.shift-v; edited => { root.preview-due = true; } }
+    PairRow { name: "Scale"; u <=> TextureTool.scale-u; v <=> TextureTool.scale-v; edited => { root.preview-due = true; } }
+    FieldRow {
+        label: "Rotation"; inset: false;
+        LineEdit { enabled: TextureTool.faces > 0; horizontal-stretch: 1; text <=> TextureTool.rotation; input-type: decimal; placeholder-text: "Mixed"; accessible-label: "Rotation"; edited => { root.preview-due = true; } }
+        Button { text: "Turn 90°"; enabled: TextureTool.faces > 0; clicked => { TextureTool.act(TextureAction.turn); } }
+    }
+    FieldRow {
+        label: "Lightmap"; inset: false;
+        LineEdit { enabled: TextureTool.faces > 0; horizontal-stretch: 1; text <=> TextureTool.lightmap-scale; input-type: number; placeholder-text: "Mixed"; accessible-label: "Lightmap scale"; edited => { root.preview-due = true; } }
+        Text { text: "units per pixel"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    SectionHeader { text: "Align"; inset: false; collapsible: false; }
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        ActionButton { text: "Left"; action: TextureAction.left; }
+        ActionButton { text: "Center"; action: TextureAction.center; }
+        ActionButton { text: "Right"; action: TextureAction.right; }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        ActionButton { text: "Top"; action: TextureAction.top; }
+        ActionButton { text: "Middle"; action: TextureAction.middle; }
+        ActionButton { text: "Bottom"; action: TextureAction.bottom; }
+    }
+    HorizontalLayout {
+        spacing: Theme.space-sm;
+        ActionButton { text: "Fit to face"; action: TextureAction.fit; }
+        ActionButton { text: "To world"; action: TextureAction.world; }
+        ActionButton { text: "To face"; action: TextureAction.face; }
+    }
+    SectionHeader { text: "More"; inset: false; collapsible: false; }
+    HorizontalLayout {
+        Button { text: "Wrap, copy or vary textures…"; enabled: TextureTool.faces > 0; clicked => { TextureTool.more(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}

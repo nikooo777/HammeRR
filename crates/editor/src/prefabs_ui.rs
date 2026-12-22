@@ -1,6 +1,6 @@
 use crate::session::prefabs::{Filter, GalleryReview, MAX_GALLERY_ENTRIES, ThumbnailStyle};
 use crate::{
-    PrefabGalleryRow, PrefabRow, PrefabsWindow, clipboard_ui,
+    PrefabGalleryRow, PrefabRow, PrefabsWindow,
     runtime::{DocumentAccess, DocumentContinuation, SharedSession},
     session::{Actor, Session},
 };
@@ -21,62 +21,6 @@ fn observation(session: &Session, registry_revision: u64) -> Observation {
         session.definitions_serial(),
         session.prefab_thumbnail_serial(),
     )
-}
-
-fn vector(values: [slint::SharedString; 3], label: &str) -> Result<glam::DVec3, String> {
-    let mut result = glam::DVec3::ZERO;
-    for (axis, value) in values.into_iter().enumerate() {
-        result[axis] = value
-            .trim()
-            .parse()
-            .map_err(|_| format!("{label} must contain finite numbers"))?;
-    }
-    if !result.is_finite() {
-        return Err(format!("{label} must contain finite numbers"));
-    }
-    Ok(result)
-}
-
-fn placement(window: &PrefabsWindow) -> Result<crate::session::prefabs::Placement, String> {
-    Ok(crate::session::prefabs::Placement {
-        position: vector(
-            [
-                window.get_center_x(),
-                window.get_center_y(),
-                window.get_center_z(),
-            ],
-            "Placement position",
-        )?,
-        rotation: vector(
-            [
-                window.get_rotation_x(),
-                window.get_rotation_y(),
-                window.get_rotation_z(),
-            ],
-            "Rotation",
-        )?,
-        scale: vector(
-            [
-                window.get_scale_x(),
-                window.get_scale_y(),
-                window.get_scale_z(),
-            ],
-            "Scale",
-        )?,
-        pivot: match window.get_pivot_mode() {
-            0 => None,
-            1 => Some(glam::DVec3::ZERO),
-            2 => Some(vector(
-                [
-                    window.get_pivot_x(),
-                    window.get_pivot_y(),
-                    window.get_pivot_z(),
-                ],
-                "Source pivot",
-            )?),
-            _ => return Err("Choose a source pivot".into()),
-        },
-    })
 }
 
 fn tags(text: &str) -> Vec<String> {
@@ -163,7 +107,6 @@ struct Form {
 pub struct Controller {
     pub window: PrefabsWindow,
     form: Rc<RefCell<Form>>,
-    paste: Rc<clipboard_ui::Controller>,
 }
 fn bounds_label(bounds: &serde_json::Value) -> String {
     let low = (0..3)
@@ -553,7 +496,6 @@ fn callback(
 
 impl Controller {
     pub(crate) fn hide_windows(&self, errors: &mut Vec<String>) {
-        crate::ui::hide_window("Prefab Paste", self.paste.window.window(), errors);
         crate::ui::hide_window("Prefabs", self.window.window(), errors);
     }
 
@@ -564,7 +506,6 @@ impl Controller {
         let continuation = access.downgrade();
         let window = PrefabsWindow::new()?;
         let form = Rc::new(RefCell::new(Form::default()));
-        let paste = Rc::new(clipboard_ui::Controller::new_with_access(access)?);
         window.on_choose({
             let (window, continuation, form) =
                 (window.as_weak(), continuation.clone(), form.clone());
@@ -800,35 +741,37 @@ impl Controller {
         window.on_replace(write_callback(Action::Replace));
         window.on_organize(write_callback(Action::Organize));
         window.on_preview({
-            let (window, continuation, form, paste) = (
-                window.as_weak(),
-                continuation.clone(),
-                form.clone(),
-                paste.clone(),
-            );
+            let (window, continuation, form) =
+                (window.as_weak(), continuation.clone(), form.clone());
             move || {
+                let placed = std::cell::Cell::new(false);
                 callback(&window, &continuation, |window, session| {
                     let result = (|| {
                         let state = form.borrow();
+                        let position = session.placement_origin();
                         session.preview_prefab_placement(
                             Actor::User,
                             state.selected.as_deref().ok_or("Choose a prefab first")?,
-                            placement(&window)?,
-                            window.get_keep_external(),
+                            crate::session::prefabs::Placement {
+                                position,
+                                ..Default::default()
+                            },
+                            true,
                             &state.stamp,
                         )
                     })();
                     match result {
-                        Ok(_) => {
-                            paste.initialize(session, false);
-                            if let Err(error) = paste.window.show() {
-                                window.set_message(error.to_string().into());
-                            }
-                        }
+                        Ok(_) => placed.set(true),
                         Err(error) => window.set_message(error.into()),
                     }
                     refresh(&window, session, &form, true);
-                })
+                });
+                if placed.get()
+                    && let Some(window) = window.upgrade()
+                {
+                    let _ = window.hide();
+                    window.invoke_placed();
+                }
             }
         });
         window.on_render_gallery({
@@ -950,11 +893,7 @@ impl Controller {
                 })
             }
         });
-        Ok(Self {
-            window,
-            form,
-            paste,
-        })
+        Ok(Self { window, form })
     }
     pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
         refresh(&self.window, session, &self.form, true);
@@ -963,9 +902,6 @@ impl Controller {
     pub fn refresh(&self, session: &Session) {
         if self.window.window().is_visible() {
             refresh(&self.window, session, &self.form, false);
-        }
-        if self.paste.window.window().is_visible() {
-            self.paste.refresh(session);
         }
     }
 }

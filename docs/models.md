@@ -9,7 +9,7 @@ ragdoll or drop selected props onto support brushes.
 
 ## Choose a model
 
-1. Use **Entity…** to place `prop_static` or `prop_dynamic`.
+1. Use **Place entity** to place `prop_static` or `prop_dynamic`.
 2. Click **Browse…** beside **World Model**.
 3. Search by name, or choose a folder on the left. **Used in this map** lists
    the models the map already has.

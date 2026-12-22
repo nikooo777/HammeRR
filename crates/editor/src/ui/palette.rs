@@ -45,19 +45,28 @@ fn shortcut_command(id: &str) -> Option<Command> {
 }
 
 fn command_keys(bindings: &Bindings, id: &str) -> String {
-    shortcut_command(id).map_or_else(String::new, |command| bindings.label(command))
+    shortcut_command(id)
+        .map(|command| bindings.label(command))
+        .filter(|label| label != "Unbound")
+        .unwrap_or_default()
 }
 
 fn search_terms(id: &str) -> &'static str {
     match id {
+        "measure" => "ruler distance length measurements",
+        "draw-path" => "linked path_track path_corner train waypoint node",
+        "linked-path" => "path_track path_corner train waypoint duplicate",
+        "paste-special" => "clipboard rotate scale offset",
         "browse-materials" => "browser texture",
         "browse-model" => "browse browser prop mesh",
         "browse-sound" => "browse browser audio wav",
         "browse-particle" => "browse browser effect",
         "preferences" => "settings options",
         "world-settings" => "map properties skybox worldspawn",
-        "face-textures" => "alignment uv texture application fit justify",
-        "overlay" => "decal",
+        "textures" => "uv offset scale rotation align justify fit lightmap material",
+        "face-textures" => "wrap connected sample paint random offsets uv atlas pack",
+        "place-overlay" => "decal poster sign graffiti picture stain",
+        "overlay" => "decal cover water transition refit corners",
         "layers" => "visgroup",
         "working-region" => "cordon radius culling",
         "compile-region" => "cordon",
@@ -84,7 +93,7 @@ fn search_terms(id: &str) -> &'static str {
         "bulk-connections" => "inputs outputs i/o",
         "references" => "targetname",
         "arrange-physics" => "drop simulate settle ragdoll",
-        "measurements" => "ruler distance dimensions",
+        "measurements" => "measurements saved ruler grid workplane",
         "create-terrain" => "displacement",
         "edit-terrain" => "displacement sculpt noise smooth blend",
         "terrain-triangles" => "displacement walkable vertices",

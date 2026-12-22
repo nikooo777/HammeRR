@@ -608,7 +608,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Select objects or faces through an axis-aligned world-space box. Shared with Select a volume in the UI. Corners must be ordered, finite and within ±65536 units. Geometry-based contained/intersecting rules; replace/add/remove/toggle. Hidden geometry and hidden tool brushes are skipped; terrain uses actual displaced sheets and excludes parent volumes/faces. preview=true shows a blue guide and resulting selection highlights without changing selection/history. It survives camera movement; map, selection or tool-visibility changes invalidate it. Inspect paginated get_volume_selection and use its token to commit/cancel/frame."
+        description = "Select objects or faces through an axis-aligned world-space box. Shared with Select in a box… in the UI. Corners must be ordered, finite and within ±65536 units. Geometry-based contained/intersecting rules; replace/add/remove/toggle. Hidden geometry and hidden tool brushes are skipped; terrain uses actual displaced sheets and excludes parent volumes/faces. preview=true shows a blue guide and resulting selection highlights without changing selection/history. It survives camera movement; map, selection or tool-visibility changes invalidate it. Inspect paginated get_volume_selection and use its token to commit/cancel/frame."
     )]
     pub(in crate::mcp) fn select_volume(
         &self,

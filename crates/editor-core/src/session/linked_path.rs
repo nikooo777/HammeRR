@@ -440,7 +440,7 @@ impl Session {
             .is_some_and(|preview| preview.owner != actor)
         {
             return Err(
-                "Another actor owns this linked path; Review preview before changing it".into(),
+                "Someone else is working on this path. Open its window, or review the draft over MCP, to take it over.".into(),
             );
         }
         Ok(())
@@ -507,7 +507,7 @@ impl Session {
         }
         if preview.owner != actor {
             return Err(
-                "Another actor owns this linked path; Review preview before applying it".into(),
+                "Someone else is working on this path. Open its window, or review the draft over MCP, to take it over.".into(),
             );
         }
         let plan = if let Some(draft) = &preview.core {
@@ -553,7 +553,7 @@ impl Session {
             .ok_or("Linked path preview was closed or replaced")?;
         if preview.owner != actor {
             return Err(
-                "Another actor owns this linked path; Review preview before cancelling it".into(),
+                "Someone else is working on this path. Open its window, or review the draft over MCP, to take it over.".into(),
             );
         }
         self.clear_linked_path_preview();

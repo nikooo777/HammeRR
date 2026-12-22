@@ -1,0 +1,69 @@
+import { Theme } from "theme.slint";
+import { FieldRow, Icon, IconButton, SectionHeader, Segmented, ToolPanel } from "kit.slint";
+import { Button, CheckBox, LineEdit } from "widgets.slint";
+
+export global PathTool {
+    in-out property <int> class-index;
+    in-out property <string> name: "path";
+    in-out property <string> height: "0";
+    in-out property <bool> closed;
+    in property <[string]> points;
+    in property <bool> ready;
+    in property <string> summary;
+    in property <string> message;
+    in-out property <bool> preview-due;
+    callback remove-point(int);
+    callback undo-point();
+    callback clear-points();
+    callback preview();
+    callback apply();
+    callback cancel();
+}
+
+export component PathPanel inherits ToolPanel {
+    title: "Draw path";
+    hint: PathTool.points.length == 0 ? "Click where the path starts." : PathTool.points.length == 1 ? "Click the next points in order." : "Click to add more points. Backspace removes the last one.";
+    summary: PathTool.summary;
+    message: PathTool.message;
+    apply-text: "Create path";
+    ready: PathTool.ready;
+    preview-due <=> PathTool.preview-due;
+    preview => { PathTool.preview(); }
+    apply => { PathTool.apply(); }
+    cancel => { PathTool.cancel(); }
+    FieldRow {
+        label: "For"; inset: false;
+        VerticalLayout {
+            alignment: center;
+            Segmented { label: "Path for"; options: ["Trains", "Other movers"]; current: PathTool.class-index; activated(index) => { PathTool.class-index = index; root.preview-due = true; } }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    Text { text: PathTool.class-index == 0 ? "path_track points, for func_tracktrain." : "path_corner points, for func_train and NPCs."; color: Theme.text-muted; wrap: word-wrap; }
+    FieldRow {
+        label: "Name"; inset: false;
+        LineEdit { horizontal-stretch: 1; text <=> PathTool.name; accessible-label: "Path name"; edited => { root.preview-due = true; } }
+    }
+    FieldRow {
+        label: "Height"; inset: false;
+        LineEdit { horizontal-stretch: 1; text <=> PathTool.height; input-type: decimal; accessible-label: "Height above the surface"; }
+        Text { text: "above the click"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    CheckBox { text: "Closed loop"; checked <=> PathTool.closed; toggled => { root.preview-due = true; } }
+    SectionHeader { text: "Points"; detail: PathTool.points.length > 0 ? PathTool.points.length : ""; inset: false; collapsible: false; }
+    for point[index] in PathTool.points: HorizontalLayout {
+        spacing: Theme.space-sm;
+        Text { text: index + 1; width: 20px; color: Theme.text-muted; vertical-alignment: center; }
+        Text { text: point; horizontal-stretch: 1; color: Theme.text; vertical-alignment: center; overflow: elide; }
+        VerticalLayout {
+            alignment: center;
+            IconButton { icon: Icon.trash; tooltip: "Remove point"; clicked => { PathTool.remove-point(index); } }
+        }
+    }
+    if PathTool.points.length > 0: HorizontalLayout {
+        spacing: Theme.space;
+        Button { text: "Undo point"; clicked => { PathTool.undo-point(); } }
+        Button { text: "Start again"; clicked => { PathTool.clear-points(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}

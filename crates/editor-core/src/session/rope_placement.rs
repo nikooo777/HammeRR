@@ -206,7 +206,7 @@ impl Session {
     fn owned_rope_placement(&self, actor: Actor, token: u64) -> Result<&Draft, String> {
         let draft = self.checked_rope_placement(token)?;
         if draft.owner != actor {
-            return Err("Review the other actor's rope placement before changing it".into());
+            return Err("Someone else is working on this rope. Open its window, or review the draft over MCP, to take it over.".into());
         }
         Ok(draft)
     }
@@ -365,7 +365,7 @@ impl Session {
             .as_ref()
             .is_some_and(|draft| draft.owner != actor)
         {
-            return Err("Review the other actor's rope placement before changing it".into());
+            return Err("Someone else is working on this rope. Open its window, or review the draft over MCP, to take it over.".into());
         }
         self.validate_rope_request(&request)?;
         self.clear_geometry_previews_except(&[super::previews::Kind::RopePlacement]);
@@ -474,7 +474,7 @@ impl Session {
                 .entity(entity)
                 .ok_or("Rope surface owner disappeared")?;
             if !map_core::brush::is_detail(entity) {
-                return Err("Rope placement supports static world/detail/terrain surfaces; moving brush entities need explicit runtime attachment".into());
+                return Err("That brush belongs to an entity. Click a wall, a floor or a detail brush instead.".into());
             }
         }
         let mut endpoints = self.owned_rope_placement(actor, token)?.endpoints;
@@ -512,7 +512,7 @@ impl Session {
             .filter(|draft| draft.token == token)
             .ok_or("Rope placement was closed or replaced")?;
         if draft.owner != actor {
-            return Err("Review the other actor's rope placement before cancelling picking".into());
+            return Err("Someone else is working on this rope. Open its window, or review the draft over MCP, to take it over.".into());
         }
         if draft.picking.is_none() {
             return Err("Rope surface picking is not active".into());
@@ -607,7 +607,7 @@ impl Session {
             .filter(|draft| draft.token == token)
             .ok_or("Rope placement was closed or replaced")?;
         if draft.owner != actor {
-            return Err("Review the other actor's rope placement before cancelling it".into());
+            return Err("Someone else is working on this rope. Open its window, or review the draft over MCP, to take it over.".into());
         }
         self.clear_rope_placement();
         Ok(())

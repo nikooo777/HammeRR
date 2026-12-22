@@ -493,7 +493,7 @@ pub(crate) fn common_face_number(
     values
         .first()
         .filter(|first| values.iter().all(|value| value == *first))
-        .map(|value| value.to_string())
+        .map(|value| ((value * 1e4).round() / 1e4).to_string())
         .unwrap_or_default()
         .into()
 }
@@ -925,7 +925,10 @@ pub(super) fn show_surface_window(app: &AppWindow, ui: &SharedUi) {
 
 fn refresh_favorites_status(window: &MaterialWindow, favorites: &material_favorites::Snapshot) {
     let status = &favorites.status;
-    window.set_favorites_reload_available(status.reload_available);
+    window.set_favorites_reload_available(
+        status.reload_available
+            && status.persistence != material_favorites::Persistence::Persistent,
+    );
     window.set_favorite(favorites.contains(&window.get_material()));
     window.set_favorites_status(
         status
@@ -1247,25 +1250,29 @@ fn bind_material_choice(window: &MaterialWindow, app: &AppWindow, ui: &SharedUi)
                     return;
                 }
                 if let Some(target) = ui.borrow().carve_material_target.clone() {
-                    if let Some(carve) = &ui.borrow().carve_window
-                        && let Err(error) =
-                            crate::carve_ui::choose_material(carve, &session, &target, &material)
-                    {
+                    if let Err(error) = crate::carve_ui::choose_material(
+                        &app.global::<crate::CarveTool>(),
+                        &session,
+                        &target,
+                        &material,
+                    ) {
                         window.set_detail(error.into());
                         return;
                     }
-                } else if let Some(target) = ui.borrow().rope_material_target.clone() {
-                    let state = ui.borrow();
-                    let Some(controller) = &state.rope_placement else {
-                        window
-                            .set_detail("Open Place rope again before choosing a material.".into());
-                        return;
-                    };
-                    if let Err(error) = controller.choose_material(&mut session, &target, &material)
-                    {
-                        window.set_detail(error.into());
-                        return;
+                } else if ui.borrow().material_for_texture_tool {
+                    if let Some(controller) = &ui.borrow().texture_tool {
+                        controller.choose_material(&session, &material);
                     }
+                } else if ui.borrow().material_for_overlay_tool {
+                    if let Some(controller) = &ui.borrow().overlay_tool {
+                        controller.choose_material(&session, &material);
+                    }
+                } else if ui.borrow().material_for_rope {
+                    crate::rope_tool_ui::choose_material(
+                        &app.global::<crate::RopeTool>(),
+                        &session,
+                        &material,
+                    );
                 } else if let Some(target) = ui.borrow().overlay_material_target.clone() {
                     if let Some(controller) = &ui.borrow().overlay
                         && let Err(error) =
@@ -1290,30 +1297,18 @@ fn bind_material_choice(window: &MaterialWindow, app: &AppWindow, ui: &SharedUi)
                     }
                     refresh_clip(&app, &session);
                 } else if ui.borrow().material_for_primitive {
-                    if let Some(primitive) = &ui.borrow().primitive_window {
-                        let Some(target) = ui.borrow().primitive_material_target else {
-                            return;
-                        };
-                        if let Err(error) = primitive_ui::choose_material(
-                            primitive,
+                    if app.get_docked_tool() == crate::DockedTool::Shape {
+                        primitive_ui::choose_material(
+                            &app.global::<crate::ShapeTool>(),
                             &mut session,
-                            target,
                             &material,
-                        ) {
-                            window.set_detail(error.into());
-                            return;
-                        }
+                        );
                     }
                 } else if ui.borrow().material_for_polygon {
-                    if let Some(polygon) = &ui.borrow().polygon {
-                        let Some(target) = ui.borrow().primitive_material_target else {
-                            return;
-                        };
-                        if let Err(error) = polygon.choose_material(&mut session, target, &material)
-                        {
-                            window.set_detail(error.into());
-                            return;
-                        }
+                    if app.get_docked_tool() == crate::DockedTool::Polygon
+                        && let Some(polygon) = &ui.borrow().polygon
+                    {
+                        polygon.choose_material(&mut session, &material);
                     }
                 } else if ui.borrow().material_for_partition {
                     if let Some(components) = &ui.borrow().components_window {
@@ -1346,14 +1341,9 @@ fn bind_material_choice(window: &MaterialWindow, app: &AppWindow, ui: &SharedUi)
                         }
                     }
                 } else if ui.borrow().material_for_decal {
-                    let state = ui.borrow();
-                    let Some(controller) = &state.entity_placement else {
-                        window.set_detail(
-                            "Open Place a decal again before choosing a material.".into(),
-                        );
-                        return;
-                    };
-                    controller.choose_decal_material(&material);
+                    if let Some(controller) = &ui.borrow().entity_tool {
+                        controller.choose_material(&session, &material);
+                    }
                 } else if ui.borrow().material_for_atlas {
                     if let Some(controller) = &ui.borrow().atlas {
                         controller.choose_material(&mut session, &material);
@@ -1416,6 +1406,8 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
         || key == "@overlay"
         || key == "@carve"
         || key == "@rope"
+        || key == "@place-overlay"
+        || key == "@textures"
         || key == "@clip"
         || key == "@primitive"
         || key == "@polygon"
@@ -1443,23 +1435,17 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
     };
     ui.borrow_mut().overlay_material_target = overlay_target;
     let carve_target = if key == "@carve" {
-        ui.borrow()
-            .carve_window
-            .as_ref()
-            .map(|window| crate::carve_ui::material_target(window, &session))
+        Some(crate::carve_ui::material_target(
+            &app.global::<crate::CarveTool>(),
+            &session,
+        ))
     } else {
         None
     };
     ui.borrow_mut().carve_material_target = carve_target;
-    let rope_target = if key == "@rope" {
-        ui.borrow()
-            .rope_placement
-            .as_ref()
-            .map(|controller| controller.material_target(&session))
-    } else {
-        None
-    };
-    ui.borrow_mut().rope_material_target = rope_target;
+    ui.borrow_mut().material_for_rope = key == "@rope";
+    ui.borrow_mut().material_for_overlay_tool = key == "@place-overlay";
+    ui.borrow_mut().material_for_texture_tool = key == "@textures";
     ui.borrow_mut().material_for_replace = match key {
         "@replace-source" => Some(false),
         "@replace-target" => Some(true),
@@ -1482,13 +1468,6 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
             session.document_generation(),
         )
     });
-    ui.borrow_mut().primitive_material_target =
-        (key == "@primitive" || key == "@polygon").then(|| {
-            (
-                session.primitive_preview().map(|preview| preview.token),
-                session.document_generation(),
-            )
-        });
     let material = if let Some(replacement) = ui.borrow().material_for_replace {
         ui.borrow()
             .material_replace
@@ -1501,24 +1480,22 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
                 }
             })
             .unwrap_or_default()
+    } else if key == "@textures" {
+        app.global::<crate::TextureTool>()
+            .get_material()
+            .to_string()
+    } else if key == "@place-overlay" {
+        app.global::<crate::OverlayTool>()
+            .get_material()
+            .to_string()
     } else if key == "@rope" {
-        ui.borrow()
-            .rope_placement
-            .as_ref()
-            .map(|controller| controller.window.get_material().to_string())
-            .unwrap_or_default()
+        app.global::<crate::RopeTool>().get_material().to_string()
     } else if key == "@carve" {
-        ui.borrow()
-            .carve_window
-            .as_ref()
-            .map(|window| window.get_cut_material().to_string())
-            .unwrap_or_default()
+        app.global::<crate::CarveTool>()
+            .get_cut_material()
+            .to_string()
     } else if key == "@decal" {
-        ui.borrow()
-            .entity_placement
-            .as_ref()
-            .map(|controller| controller.window.get_decal_material().to_string())
-            .unwrap_or_default()
+        app.global::<crate::EntityTool>().get_material().to_string()
     } else if key == "@atlas" {
         ui.borrow()
             .atlas
@@ -1544,17 +1521,11 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
             .map(|window| window.get_wall_material().to_string())
             .unwrap_or_default()
     } else if key == "@primitive" {
-        ui.borrow()
-            .primitive_window
-            .as_ref()
-            .map(|window| window.get_material().to_string())
-            .unwrap_or_default()
+        app.global::<crate::ShapeTool>().get_material().to_string()
     } else if key == "@polygon" {
-        ui.borrow()
-            .polygon
-            .as_ref()
-            .map(|controller| controller.window.get_material().to_string())
-            .unwrap_or_default()
+        app.global::<crate::PolygonTool>()
+            .get_material()
+            .to_string()
     } else if key == "@group" {
         ui.borrow()
             .surface_group
@@ -1611,7 +1582,16 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
     }
     window.set_filter("".into());
     window.set_material(material.into());
-    window.set_group(if sprite_target { "all" } else { "used" }.into());
+    window.set_group(
+        if sprite_target {
+            "all"
+        } else if matches!(key, "@place-overlay" | "@overlay" | "@decal") {
+            "category:Decals"
+        } else {
+            "used"
+        }
+        .into(),
+    );
     window.set_loaded(0);
     refresh_material_catalog(&window, &mut session);
     refresh_material_window(&window, &mut session);

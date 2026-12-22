@@ -37,7 +37,7 @@ impl Session {
     ) -> Result<&Picking, String> {
         let preview = self.checked_linked_path(token)?;
         if preview.owner != actor {
-            return Err("Review the other actor's linked path before picking a position".into());
+            return Err("Someone else is working on this path. Open its window, or review the draft over MCP, to take it over.".into());
         }
         let pick = preview.picking.as_ref().ok_or("Choose Pick first")?;
         if !pick.context.is_current(self) {
@@ -60,7 +60,7 @@ impl Session {
         }
         let preview = self.checked_linked_path(token)?;
         if preview.owner != actor {
-            return Err("Review the other actor's linked path before picking a position".into());
+            return Err("Someone else is working on this path. Open its window, or review the draft over MCP, to take it over.".into());
         }
         if preview.handles.is_some() {
             return Err("Finish or cancel path handles before surface picking".into());
@@ -91,7 +91,7 @@ impl Session {
             .ok_or("Linked path preview was closed or replaced")?;
         if preview.owner != actor {
             return Err(
-                "Review the other actor's linked path before cancelling position picking".into(),
+                "Someone else is working on this path. Open its window, or review the draft over MCP, to take it over.".into(),
             );
         }
         if preview.picking.is_none() {

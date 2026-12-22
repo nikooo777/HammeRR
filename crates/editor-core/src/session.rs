@@ -50,7 +50,7 @@ pub mod checks;
 pub mod clip_drag;
 pub mod clip_points;
 pub mod clipboard;
-pub(crate) mod clipping;
+pub mod clipping;
 pub mod color_correction;
 mod color_palette;
 mod colors;
@@ -71,6 +71,8 @@ pub mod entity_placement;
 pub mod external_comparison;
 mod favorites;
 pub mod fgd_helpers;
+mod polygon_outline;
+pub use polygon_outline::OverlaySpot;
 pub mod portable_maps;
 
 pub mod fog;
@@ -353,6 +355,9 @@ pub struct Session {
     clip_partition_neighbors: bool,
     clip_epoch: u64,
     clip_points: Option<clip_points::Draft>,
+    polygon_outline: Vec<DVec3>,
+    polygon_outline_closed: bool,
+    view_before_clip: Option<(Camera, render::SurfaceView)>,
     clip_handles: clip_drag::Options,
     clip_drag: Option<clip_drag::Drag>,
     transform_tool: TransformTool,
@@ -751,6 +756,9 @@ impl Session {
             clip_partition_neighbors: false,
             clip_epoch: 0,
             clip_points: None,
+            polygon_outline: Vec::new(),
+            polygon_outline_closed: false,
+            view_before_clip: None,
             clip_handles: clip_drag::Options::default(),
             clip_drag: None,
             transform_tool: TransformTool::default(),
@@ -942,6 +950,34 @@ impl Session {
         }
     }
 
+    pub fn select_faces_of_selection(&mut self) {
+        if self.face_mode {
+            return;
+        }
+        let vmf = self.document.vmf();
+        let world = vmf
+            .world
+            .solids
+            .iter()
+            .filter(|solid| self.selection.contains(&ObjectId::Solid(solid.id)));
+        let owned = vmf
+            .entities
+            .iter()
+            .filter(|entity| self.selection.contains(&ObjectId::Entity(entity.id)))
+            .flat_map(|entity| &entity.solids);
+        let faces = world
+            .chain(owned)
+            .flat_map(|solid| {
+                solid.sides.iter().map(|side| FaceId {
+                    solid: solid.id,
+                    side: side.id,
+                })
+            })
+            .collect::<Vec<_>>();
+        self.set_face_mode(true);
+        let _ = self.select_faces(&faces, SelectMode::Replace);
+    }
+
     pub fn selected_faces(&self) -> Vec<FaceId> {
         self.face_selection.iter().copied().collect()
     }
@@ -980,6 +1016,39 @@ impl Session {
             self.changed();
         }
         Ok(())
+    }
+
+    pub fn shared_material(&self) -> Option<String> {
+        let mut materials: Box<dyn Iterator<Item = &str>> = if self.face_mode {
+            Box::new(
+                self.face_selection
+                    .iter()
+                    .filter_map(|face| map_core::surface::side(&self.document, *face))
+                    .map(|side| side.material.as_str()),
+            )
+        } else {
+            let vmf = self.document.vmf();
+            let world = vmf
+                .world
+                .solids
+                .iter()
+                .filter(|solid| self.selection.contains(&ObjectId::Solid(solid.id)));
+            let entities = vmf
+                .entities
+                .iter()
+                .filter(|entity| self.selection.contains(&ObjectId::Entity(entity.id)))
+                .flat_map(|entity| &entity.solids);
+            Box::new(
+                world
+                    .chain(entities)
+                    .flat_map(|solid| &solid.sides)
+                    .map(|side| side.material.as_str()),
+            )
+        };
+        let first = materials.next()?;
+        materials
+            .all(|material| material.eq_ignore_ascii_case(first))
+            .then(|| first.to_ascii_lowercase())
     }
 
     pub fn material_targets(&self) -> Vec<map_core::edit::FaceTarget> {
@@ -3445,6 +3514,7 @@ impl Session {
         self.append_terrain_triangle_guides(&mut mesh);
         self.append_terrain_stroke_guides(&mut mesh);
         self.append_clip_points(&mut mesh);
+        self.append_polygon_outline(&mut mesh);
         self.append_reference_images(&mut mesh);
         if let Some(error) = rope_error {
             self.fail_rope_preview_render(error);

@@ -4,18 +4,14 @@
 
 Align a selection with a floor, ceiling or picked surface.
 
-1. Select the objects.
-2. Click **Place on surface…**.
-3. Choose **Floor**, **Ceiling** or **Pick surface** under **Target**.
-4. Enter **Offset**.
-5. Enable **Align to the surface** if rotation is required.
-6. Choose **Keep textures attached** for brushes.
-7. For **Floor** or **Ceiling**, click **Preview placement**.
-8. For **Pick surface**, click **Pick surface**, then click the target.
-9. Inspect the yellow target mark and movement.
-10. Click **Apply placement**.
+1. Select the objects and click **Place on surface…**.
+2. Under **Move to**, choose **The floor below**, **The ceiling above** or **A surface I click**.
+   For the last one, click the surface in the viewport.
+3. Set the **Distance** from the surface.
+4. Turn on **Turn to match the surface** to follow a slope.
+5. Check the preview and click **Place**.
 
-Positive offsets leave space above the surface. Negative offsets embed the selection.
+A positive distance leaves a gap. A negative distance sinks the objects into the surface.
 **Cancel** or Escape discards the preview.
 
 ![Barrels and a crate follow the normal of a sloping ramp](images/slope-placement.png)
@@ -55,13 +51,11 @@ in index order. Clear this field before you change the model.
 
 ## Snap a real corner
 
-1. Select whole objects, including a flat brush.
-2. Choose **Snap selected corner** under **Target**.
-3. Choose **Source corner**.
-4. Click **Pick target corner**.
-5. Click a visible brush, terrain triangle or supported model mesh.
-6. Inspect both corners and **Move**.
-7. Click **Apply placement**.
+1. Select the objects, including a flat brush, and click **Place on surface…**.
+2. Under **Move to**, choose **A corner I click**.
+3. Choose the **Corner** of the selection that should move.
+4. Click near a corner of a brush, terrain or supported model in the viewport.
+5. Check the preview and click **Place**. **Pick a corner** starts again.
 
 The nearest vertex of the first hit face or triangle becomes the target.
 The selection translates as one group, without grid rounding or rotation.

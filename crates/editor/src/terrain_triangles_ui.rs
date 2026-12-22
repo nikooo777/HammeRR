@@ -731,7 +731,7 @@ impl Controller {
                     let result = target.check(session).and_then(|_| {
                         let token = session
                             .volume_preview()
-                            .ok_or("Preview a box with Select a volume… first")?
+                            .ok_or("Open Select in a box… and set a box first")?
                             .token;
                         target.prepare_source_selection(session)?;
                         let select = if target.vertices {

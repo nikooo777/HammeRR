@@ -6,57 +6,52 @@ Turn solid geometry into rooms, openings and cut shapes.
 
 Select brushes to show **Brush tools** in the Inspector. The same commands are in the **Brush** menu.
 
+Each tool opens as a tab in the side panel, next to the viewport. The preview
+follows your settings and your selection. <kbd>Enter</kbd> in the viewport
+applies the tool and <kbd>Escape</kbd> cancels it.
+
 ## Hollow
 
-1. Select the source brushes.
-2. Open **Hollow brushes…**.
-3. Set wall thickness.
-4. Choose **Inside the original size** or **Outside the original size**.
-5. Check the faces to remove under **Openings**.
-6. Click **Preview walls**.
-7. Inspect the cavity with **Look inside**.
-8. Click **Create walls**.
+1. Select the brushes and open **Hollow brushes…**. The preview appears at once.
+2. Set the **Thickness**, and choose walls **Inside the brush** or **Outside the brush**.
+3. Under **Leave open**, check the sides that should have no wall.
+4. Click **Move the camera inside** to look at the room.
+5. Click **Create walls**.
 
 ![A hollow brick room with its roof and front left open](images/hollow-room.png)
 
-Inside keeps the outer dimensions. Outside keeps the original interior dimensions.
-Each source needs at least one wall. Open shells need other geometry to seal a playable map.
+Walls inside keep the outer size. Walls outside keep the size of the room.
+Each brush needs at least one wall. Open shells need other geometry to seal a playable map.
 Check overlay and manual cubemap bindings before you remove a wall.
 If a binding has no valid receiver, change the binding or keep the wall.
 
 ## Carve
 
-1. Select cutters and targets.
-2. Open **Carve brushes…**.
-3. Choose the **Cutter**, and check the brushes to cut under **Target brushes**.
-4. Enable **Use multiple cutter brushes** for more than one cutter.
-5. Under **New faces**, take the material **From the cutter**, **From the matching outer face**, or use a **Material name**.
-6. For a named material, enter its name or click **Browse materials…**.
-7. Click **Preview carve** and inspect the targets.
-8. Click **Apply carve**.
+1. Select the brush to cut with and the brushes to cut.
+2. Open **Carve brushes…**. The newest brush starts as the cutter.
+3. Give each brush a role: **Cutter**, **Cut** or **Skip**. Several brushes can be cutters.
+4. Under **New faces**, take the material **From the cutter**, **From the nearest outer face**, or **Choose a material**.
+5. Check the preview and click **Carve**.
 
 ![A doorway cut with a box and cylindrical cutter](images/carved-doorway.png)
 
 Cutters remain in the map. Move or delete them afterward.
-The default copies cutter surface settings. Target mode requires a unique
-original target face parallel to each new face. Named material mode keeps the
-cutter's texture placement and lighting settings. Unsupported matches reject
-the complete preview; use cutter or named material mode for oblique cuts.
-**Discard preview** keeps the source choices. **Cancel** closes the tool.
+**From the nearest outer face** needs one outer face parallel to each new face,
+so use one of the other choices for slanted cuts. A material you choose keeps
+the texture placement and lighting of the cutter.
 
 ### Carve terrain
 
-1. Select ordinary convex cutters and terrain targets.
-2. Open **Carve brushes…** and set their cutter and target roles.
-3. Under **Terrain targets → Terrain cut**, choose **Existing grid** for native
+1. Select the cutters and the terrain to cut.
+2. Open **Carve brushes…** and give each one a role.
+3. Under **Terrain → Terrain cut**, choose **Existing grid** for native
    grid lines, **Retile flat terrain** for planar sheets, **Retile grid cells**
    for curved grid cuts, or **Retile surface triangles** for curved free cuts.
-4. For surface triangles, keep **Blend samples → Exact fields** unless you
+4. For surface triangles, keep **Blend → Exact fields** unless you
    explicitly accept **Native float** or **Nearest byte** paint error bounds.
-5. For grid, cell or triangle cuts, enable **Partition selected neighbors** only
-   for checked target brushes that you authorize the operation to retile.
-6. Click **Preview carve**. Inspect the surface, holes and reported terrain counts.
-7. Click **Apply carve**.
+5. For grid, cell or triangle cuts, turn on **Split neighboring terrain as well**
+   only if the neighbors you marked **Cut** may be retiled.
+6. Check the surface and the hole in the preview, then click **Carve**.
 
 Cutters act on the displaced surface, including parts above or outside its cage.
 A cutter that touches only the backing cage does not remove terrain. Interior
@@ -79,18 +74,20 @@ native LOD, contacts, fields or output sizes reject the complete preview.
 
 1. Select brushes. Use **Select → Object selection → Solids** to choose a child
    brush inside an entity.
-2. Click **Clip selected brushes**.
+2. Click **Clip selected brushes** in the tool rail.
 3. For terrain, choose a mode under **Terrain cut**.
-4. Draw a line in a planar view, enter a plane, or choose **Pick three points**.
-5. Choose **Arrow side**, **Opposite side** or **Both sides**.
-6. Inspect the one-line toolbar status. Read the full preview and precision
-   details in **Clip**.
-7. Click **Apply cut**.
+4. Drag a line across the brushes in a flat view. For a cut in any direction, choose
+   **Pick three points**, or open **Exact position** and enter **Direction** and
+   **Distance**.
+5. Under **Keep**, choose **Both sides**, **Arrow side** or **Opposite side**.
+6. Check the preview. The **Clip** tab shows how many pieces it makes.
+7. To give the cut faces their own material, choose it under **New faces**.
+8. Click **Cut**, or press <kbd>Enter</kbd>.
 
 ![A diagonal cut creates a sloping brush](images/clipped-brush.png)
 
-Use **Move plane** or **Rotate plane** to adjust the cut with handles.
-**Cancel cut** or <kbd>Escape</kbd> discards the preview.
+Use **Handles** under **Exact position** to move or rotate the cut in the viewport.
+**Cancel** or <kbd>Escape</kbd> discards the preview.
 Changing **Terrain cut** discards the current preview, picked points and plane
 positioning without changing the map or Undo history.
 A child-brush cut keeps its entity and unselected siblings. Apply selects the
@@ -102,13 +99,13 @@ resulting child brushes. Selecting a whole entity clips all crossing children.
    noncrossing neighbors you authorize the operation to partition.
 2. Click **Clip selected brushes**.
 3. Under **Terrain cut**, choose **Existing grid**.
-4. Enable **Partition selected neighbors** if retained quarter-grid joins need
+4. Enable **Split neighboring terrain as well** if retained quarter-grid joins need
    extra partitions. It is off by default.
 5. Set a plane through a complete middle row or column. Power 4 also permits
    quarter-grid lines: row or column 4 or 12 of its 16 cells.
 6. Choose **Arrow side**, **Opposite side** or **Both sides**.
 7. Inspect the native patches and separate counts of cut brushes and partitioned
-   neighbors, then click **Apply cut**.
+   neighbors, then click **Cut**.
 
 Each crossing source produces two patches per retained half for a middle cut,
 at one lower power. A quarter cut produces four power-2 patches on its short
@@ -118,7 +115,7 @@ Grid spacing, paint samples and triangle flags stay the same.
 The cut follows the displaced surface, not its backing brush.
 It does not create a wall beneath the cut.
 Matching neighbor borders are checked before Apply.
-**Partition selected neighbors** refines only required regions of selected
+**Split neighboring terrain as well** refines only required regions of selected
 noncrossing power-3/4 neighbors to retain native full/half joins. Regions can
 reach native power 2: at most one level for power 3 and two for power 4.
 The operation propagates through required selected neighbors within the shared
@@ -145,7 +142,7 @@ Use this mode to cut an eligible planar surface across its existing grid.
 3. Under **Terrain cut**, choose **Retile flat terrain**.
 4. Draw a line, enter a plane, or choose **Pick three points**.
 5. Choose **Arrow side**, **Opposite side** or **Both sides**.
-6. Inspect the new native patches, then click **Apply cut**.
+6. Inspect the new native patches, then click **Cut**.
 
 Each retained three-to-five-corner region becomes power-2 quadrilateral patches.
 Four-corner regions stay one patch when their joins permit. Select the results
@@ -178,11 +175,11 @@ tilted bases.
    you authorize for whole-neighbor retiling.
 2. Click **Clip selected brushes**.
 3. Under **Terrain cut**, choose **Retile grid cells**.
-4. Enable **Partition selected neighbors** if a retained full original edge needs
+4. Enable **Split neighboring terrain as well** if a retained full original edge needs
    a selected neighbor retiled.
 5. Set a plane through one complete internal row or column of the visible surface.
 6. Choose **Arrow side**, **Opposite side** or **Both sides**.
-7. Inspect the cut and neighbor patches, then click **Apply cut**.
+7. Inspect the cut and neighbor patches, then click **Cut**.
 
 Each retained original cell normally becomes one power-2 patch. The original piecewise
 surface, UVs, paint and triangle labels must stay exact. Nonlinear paint is
@@ -202,7 +199,7 @@ must retain exact contacts.
 
 Qualified unchanged neighbors may remain at a corner, or lose an old edge contact
 when the cut removes that entire join. Their authored grids stay unchanged.
-With **Partition selected neighbors**, each required selected noncrossing
+With **Split neighboring terrain as well**, each required selected noncrossing
 neighbor is retiled in full. It normally uses one power-2 patch per original
 cell. Qualified moved powers 3 and 4 use four source-power windows; a moved power-2
 neighbor uses one full-cage power-3 window. Corner-only,
@@ -224,15 +221,15 @@ Cut the original terrain triangles with a free plane.
 3. Under **Terrain cut**, choose **Retile surface triangles**.
 4. Under **Blend samples**, choose **Exact fields**, **Native float** or
    **Nearest byte**.
-5. Enable **Partition selected neighbors** if a retained full original edge needs
+5. Enable **Split neighboring terrain as well** if a retained full original edge needs
    a selected neighbor retiled.
 6. Draw or enter the cut plane.
 7. Choose **Arrow side**, **Opposite side** or **Both sides**.
-8. Inspect the cut and neighbor patches and blend-error bounds, then click **Apply cut**.
+8. Inspect the cut and neighbor patches and blend-error bounds, then click **Cut**.
 
 Cut cells become quad fans. Whole retained cells become quarter-cell patches.
 Geometry, UVs, triangle flags and collision-material regions stay exact.
-**Partition selected neighbors** retiles each required selected noncrossing
+**Split neighboring terrain as well** retiles each required selected noncrossing
 neighbor in full, with four power-2 patches per original cell. Partial retained
 edges or incompatible fan density can still reject. All output shares the
 128-patch limit; **Both sides** may exceed it even when one retained side fits.
@@ -272,7 +269,7 @@ previous valid draft; no policy switches automatically after a failure.
   collision triangles and maximal render triangles. Unselected neighbors must
   keep their complete native state.
 - **Existing grid** rejects other cut lines, power-2 splitting, quarter-edge
-  links that cannot be resolved by **Partition selected neighbors**, changed LOD
+  links that cannot be resolved by **Split neighboring terrain as well**, changed LOD
   geometry and overlapping or unmatched borders. Neighbor partitioning refines
   required regions down to power 2 within the shared limits; it cannot partition
   unselected terrain or refine below native power 2.
@@ -321,7 +318,7 @@ previous valid draft; no policy switches automatically after a failure.
   Paint retains each original triangle's raw and packed blend fields. Texture
   rules match **Retile flat terrain**.
   Unchanged curved neighbors keep their authored grids and metadata.
-  **Partition selected neighbors** permits whole retiling of required selected
+  **Split neighboring terrain as well** permits whole retiling of required selected
   noncrossing full-edge neighbors. Missing authorization, incompatible density,
   native corner limits, uncertain normals or failed field checks reject the cut.
   Each retained cell adds 32 native triangles. Powers 2–4 share output and work

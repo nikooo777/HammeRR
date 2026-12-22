@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use glam::DVec3;
-use map_core::overlay::{self, Definition, Options};
+use map_core::overlay::{self, Definition, Options, Placement};
 use map_core::surface::FaceId;
 use serde_json::{Value, json};
 use source_formats::vmt::{CompileSemantics, material_path};
@@ -15,6 +15,7 @@ pub struct Request {
     pub source: FaceId,
     pub options: Options,
     pub water_transition: bool,
+    pub placement: Option<Placement>,
 }
 
 #[derive(Default)]
@@ -48,6 +49,7 @@ struct Draft {
 #[derive(Clone, Copy)]
 enum Operation {
     Create { water_transition: bool },
+    Place,
     Corners(u32),
     Refit(u32),
     Rebind { id: u32, previous: FaceId },
@@ -56,7 +58,7 @@ enum Operation {
 impl Operation {
     fn label(self) -> &'static str {
         match self {
-            Self::Create { .. } => "create",
+            Self::Create { .. } | Self::Place => "create",
             Self::Corners(_) => "corners",
             Self::Refit(_) => "refit",
             Self::Rebind { .. } => "rebind",
@@ -65,7 +67,7 @@ impl Operation {
 
     fn entity(self) -> Option<u32> {
         match self {
-            Self::Create { .. } => None,
+            Self::Create { .. } | Self::Place => None,
             Self::Refit(id) | Self::Corners(id) | Self::Rebind { id, .. } => Some(id),
         }
     }
@@ -266,7 +268,7 @@ impl Session {
         self.overlay_context()?;
         let ids = self.selected_ids();
         let [map_core::ObjectId::Entity(id)] = ids.as_slice() else {
-            return Err("Select exactly one visible existing overlay to refit".into());
+            return Err("Select one visible overlay to fit it again".into());
         };
         let (face, definition) = overlay::fit_existing(self.document.vmf(), *id)?;
         self.validate_overlay_sources(&[face], self.is_water_transition(*id))?;
@@ -277,7 +279,7 @@ impl Session {
         self.overlay_context()?;
         let ids = self.selected_ids();
         let [map_core::ObjectId::Entity(id)] = ids.as_slice() else {
-            return Err("Select exactly one visible existing overlay to refit".into());
+            return Err("Select one visible overlay to fit it again".into());
         };
         let multiple = self
             .document
@@ -303,7 +305,7 @@ impl Session {
         self.overlay_context()?;
         let ids = self.selected_ids();
         let [map_core::ObjectId::Entity(id)] = ids.as_slice() else {
-            return Err("Select exactly one visible existing overlay to refit".into());
+            return Err("Select one visible overlay to fit it again".into());
         };
         let (sources, definition) = overlay::editable_corner_faces(self.document.vmf(), *id)?;
         self.validate_overlay_sources(&sources, self.is_water_transition(*id))?;
@@ -434,6 +436,12 @@ impl Session {
         if snapshot != self.overlay_stamp() {
             return Err("Map, selection or overlay draft changed; inspect overlays again".into());
         }
+        if let Some(placement) = request.placement {
+            if !additional_sources.is_empty() || request.water_transition {
+                return Err("A centered overlay finds its faces by itself and cannot be a water transition. Leave out additional_sources and water_transition.".into());
+            }
+            return self.preview_placed_overlay(actor, request, placement);
+        }
         source_budget(additional_sources.len().saturating_add(1))?;
         let sources = std::iter::once(request.source)
             .chain(additional_sources.iter().copied())
@@ -453,6 +461,36 @@ impl Session {
             },
             &[],
         ))
+    }
+
+    fn preview_placed_overlay(
+        &mut self,
+        actor: Actor,
+        request: Request,
+        placement: Placement,
+    ) -> Result<Value, String> {
+        let (sources, definition) = overlay::place(
+            self.document.vmf(),
+            request.source,
+            request.options,
+            placement,
+            |face| self.validate_overlay_source_set(&[face]).is_ok(),
+        )?;
+        self.validate_overlay_sources(&sources, false)?;
+        Ok(self.set_overlay_draft(
+            actor,
+            request.source,
+            &sources[1..],
+            definition,
+            Operation::Place,
+            &[],
+        ))
+    }
+
+    pub fn owns_overlay(&self, actor: Actor, token: Option<u64>) -> bool {
+        token
+            .and_then(|token| self.checked_overlay(token).ok())
+            .is_some_and(|draft| draft.owner == actor)
     }
 
     pub fn preview_overlay_refit(
@@ -659,10 +697,13 @@ impl Session {
             handles: None,
         });
         self.view_serial += 1;
+        if actor == Actor::User && matches!(operation, Operation::Place) {
+            return self.get_overlay_state();
+        }
         self.log(
             actor,
             match operation {
-                Operation::Create { .. } => "Preview overlay creation",
+                Operation::Create { .. } | Operation::Place => "Preview overlay creation",
                 Operation::Corners(_) => "Preview overlay corners",
                 Operation::Refit(_) => "Preview overlay refit",
                 Operation::Rebind { .. } => "Preview overlay rebind",
@@ -701,6 +742,7 @@ impl Session {
             .collect::<Vec<_>>();
         let options = draft.definition.options.clone();
         let operation = draft.operation;
+        let definition = draft.definition.clone();
         let water_transition = operation.water_transition(self);
         let previous_sources = draft.previous_sources.clone();
         let corners = draft.definition.uv_points.map(|point| [point[0], point[1]]);
@@ -715,6 +757,9 @@ impl Session {
             self.validate_overlay_sources(&sources, water_transition)?;
         }
         let id = match operation {
+            Operation::Place => self.edit(actor, "Create overlay", |tx| {
+                overlay::create_placed(tx, &definition)
+            })?,
             Operation::Corners(id) => self.edit(actor, "Edit overlay corners", |tx| {
                 overlay::edit_corners(tx, id, corners)
             })?,
@@ -773,7 +818,9 @@ impl Session {
         self.overlay.serial += 1;
         self.scene_serial += 1;
         self.view_serial += 1;
-        self.log(actor, "Cancel overlay");
+        if actor != Actor::User {
+            self.log(actor, "Cancel overlay");
+        }
         Ok(self.get_overlay_state())
     }
 

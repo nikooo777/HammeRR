@@ -8,7 +8,7 @@ For independent static `sky_camera` fog, use [miniature fog](sky.md#preview-mini
 
 ## Choose a controller
 
-1. Use **Entity…** to place `env_fog_controller`.
+1. Use **Place entity** to place `env_fog_controller`.
 2. Set `fogcolor`, `fogstart`, `fogend`, `fogmaxdensity` and `fogenable` in **Inspector**.
 3. Choose **Perspective** and **Textured**.
 4. Open **View → Previews → Fog preview…**. Expand **Environment** and choose **Explicit controller**.
@@ -289,7 +289,7 @@ clears all preview events and time. The prepared environment remains.
 
 Child maps keep a separate static LDR subset.
 
-1. Open the child VMF normally and use **Entity…** to place `env_fog_controller`.
+1. Open the child VMF normally and use **Place entity** to place `env_fog_controller`.
 2. Set literal `fogcolor`, `fogstart`, `fogend`, `fogmaxdensity` and `fogenable` values in its properties.
 3. Keep `fogblend`, `use_angles`, `foglerptime` and `spawnflags` at `0`. Leave the controller unnamed and unparented.
 4. Save the child. In the parent, create or select its **Instance reference…**, then use **Instance contents… → Load contents** or compile.

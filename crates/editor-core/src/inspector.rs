@@ -317,7 +317,7 @@ fn field(
         }
         result.read_only = true;
         result.description =
-            "Stored in the water transition projection. Use Overlay… to refit or rebind it.".into();
+            "Stored in the water transition projection. Use Fit overlays to faces… to refit or rebind it.".into();
     }
     if compiler::instances::entity_parameter(
         entity.classname().unwrap_or_default(),

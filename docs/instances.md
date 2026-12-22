@@ -390,7 +390,7 @@ Scripts and general target lookup are unavailable.
 
 ## Aim a child spotlight
 
-1. Open the child and click **Entity…**. Create `info_target` and set **Name** to `aim`.
+1. Open the child and click **Place entity**. Create `info_target` and set **Name** to `aim`.
 2. Select an unnamed `light_spot`. Set **Entity to point at** to `aim` and retain valid **Pitch**, cone and light values.
 3. Save the child. Set **Entity Name Fix Up** to **Prefix** on each reference.
 4. Refresh **Instance contents…**, then compile the parent.

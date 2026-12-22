@@ -508,7 +508,7 @@ pub(super) fn cancel_surface_pick(app: &AppWindow, ui: &SharedUi) -> bool {
         let result = if let Some(controller) = &ui.borrow().linked_path {
             controller.cancel_handles(&mut session)
         } else {
-            Err("Open Linked paths… and Review preview before cancelling node handles".into())
+            Err("An agent is moving path points. Open Edit linked path… and click Review preview to take over.".into())
         };
         match result {
             Ok(()) => app.set_linked_path_handling(false),
@@ -539,7 +539,10 @@ pub(super) fn cancel_surface_pick(app: &AppWindow, ui: &SharedUi) -> bool {
     let measurement_report = session.measurement_state();
     if !measurement_report["draft"]["picking"].is_null() {
         if measurement_report["draft"]["owner"] != Actor::User.label() {
-            app.set_message("Review the shared measurement in Measurements… before cancelling endpoint picking.".into());
+            app.set_message(
+                "An agent is picking a ruler point. Open Rulers and reference plane… to take over."
+                    .into(),
+            );
             return true;
         }
         let result = if let Some(controller) = &ui.borrow().measurements {
@@ -561,21 +564,15 @@ pub(super) fn cancel_surface_pick(app: &AppWindow, ui: &SharedUi) -> bool {
     let rope_report = session.get_rope_placement();
     if !rope_report["draft"]["picking_endpoint"].is_null() {
         if rope_report["draft"]["owner"] != Actor::User.label() {
-            app.set_message(
-                "Review shared placement in Place rope… before cancelling endpoint picking.".into(),
-            );
+            app.set_message("An agent is placing this rope. Open Place rope to take over.".into());
             return true;
         }
-        let result = if let Some(controller) = &ui.borrow().rope_placement {
-            controller.cancel_pick(&mut session)
-        } else {
-            session
-                .cancel_rope_placement_pick(
-                    Actor::User,
-                    rope_report["draft"]["token"].as_u64().unwrap(),
-                )
-                .map(|_| ())
-        };
+        let result = session
+            .cancel_rope_placement_pick(
+                Actor::User,
+                rope_report["draft"]["token"].as_u64().unwrap(),
+            )
+            .map(|_| ());
         match result {
             Ok(()) => app.set_surface_picking(false),
             Err(error) => app.set_message(error.into()),
@@ -586,8 +583,7 @@ pub(super) fn cancel_surface_pick(app: &AppWindow, ui: &SharedUi) -> bool {
     if entity_report["draft"]["picking"] == true {
         if entity_report["draft"]["owner"] != Actor::User.label() {
             app.set_message(
-                "Review shared entity placement in Entity… → Pick surface… before cancelling it."
-                    .into(),
+                "An agent is placing this entity. Open Place entity to take over.".into(),
             );
             return true;
         }
@@ -631,9 +627,9 @@ pub(super) fn copy_clipboard_selection(app: &AppWindow, ui: &SharedUi, cut: bool
     match session.capture_clipboard(Actor::User, &ids, &snapshot, cut, true) {
         Ok(_) => app.set_message(
             format!(
-                "{} {} objects. Paste… previews their placement.",
+                "{} {}.",
                 if cut { "Cut" } else { "Copied" },
-                ids.len()
+                crate::count::count(ids.len(), "object", "objects")
             )
             .into(),
         ),
@@ -676,7 +672,7 @@ pub(super) fn synchronize_shortcut_input(app: &AppWindow, viewport: &mut Viewpor
         viewport.shortcut_input.reset();
     }
     if keyboard.reset {
-        viewport.release_all();
+        viewport.clear_keyboard();
     }
     if !keyboard.focused || keyboard.composing || app.get_shortcut_input_blocked() {
         viewport.release_all();
@@ -771,6 +767,17 @@ pub(super) fn command_key(app: &AppWindow, ui: &SharedUi, text: &str, shift: boo
         app.set_message("Use Reshape brushes or its move handles. Finish component editing before editing whole objects.".into());
         return true;
     }
+    if key == key_text(Key::Backspace) && app.get_docked_tool() == DockedTool::Polygon {
+        app.global::<crate::PolygonTool>().invoke_undo_corner();
+        return true;
+    }
+    if key == key_text(Key::Backspace) && app.get_docked_tool() == DockedTool::Path {
+        app.global::<crate::PathTool>().invoke_undo_point();
+        return true;
+    }
+    if key == key_text(Key::Return) && app.invoke_apply_tool() {
+        return true;
+    }
     if key == key_text(Key::Escape) {
         if ui.borrow().object_cycle.active() {
             ui.borrow_mut().object_cycle.cancel();
@@ -805,6 +812,10 @@ pub(super) fn command_key(app: &AppWindow, ui: &SharedUi, text: &str, shift: boo
         {
             controller.cancel_center_pick();
             app.set_terrain_center_picking(false);
+            return true;
+        }
+        if app.get_docked_tool() != DockedTool::None && !ui.borrow().interaction.active() {
+            app.invoke_cancel_tool();
             return true;
         }
         {

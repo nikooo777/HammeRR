@@ -4,17 +4,19 @@ use std::rc::Rc;
 use map_core::surface::FaceId;
 use slint::{ComponentHandle, Model, VecModel};
 
-use crate::runtime::{DocumentAccess, DocumentContinuation};
+use crate::docked_tool::Link;
+use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
-use crate::{HollowWindow, OpeningRow};
+use crate::{AppWindow, HollowTool, OpeningRow};
+
+const SLOPED: &str = "Sloped face";
 
 fn key(face: FaceId) -> String {
     format!("{}:{}", face.solid, face.side)
 }
 
-fn openings(window: &HollowWindow) -> Result<BTreeSet<FaceId>, String> {
-    window
-        .get_faces()
+fn openings(tool: &HollowTool) -> Result<BTreeSet<FaceId>, String> {
+    tool.get_faces()
         .iter()
         .filter(|face| face.open)
         .map(|face| {
@@ -53,123 +55,132 @@ fn direction(normal: glam::DVec3) -> &'static str {
     } else if normal.y < -0.999 {
         "Front (−Y)"
     } else {
-        "Sloped face"
+        SLOPED
     }
 }
 
-pub fn refresh(window: &HollowWindow, session: &Session) {
-    let report = session.hollow_state();
-    window.set_stamp(session.hollow_stamp().into());
-    window.set_can_preview(session.can_clip_selection());
-    window.set_selection_label(if session.can_clip_selection() {
-        format!(
-            "Selection: {} {} · preview before replacing solid geometry",
-            session.selected_ids().len(),
-            if session.selected_ids().len() == 1 {
-                "object"
-            } else {
-                "objects"
-            }
-        )
-        .into()
-    } else {
-        "Select brushes or brush entities in the map first.".into()
-    });
-    let preview = &report["preview"];
-    let token = preview["token"].as_str().unwrap_or_default();
-    let source = format!(
+fn source(session: &Session) -> String {
+    format!(
         "{}:{}:{:?}",
         session.document_generation(),
         session.document().revision(),
         session.selected_ids()
-    );
-    let mut chosen = if window.get_source() == source {
-        openings(window).unwrap_or_default()
+    )
+}
+
+fn face_label(face: &editor_core::session::hollowing::OpeningFace, multiple: bool) -> String {
+    let direction = direction(face.normal);
+    if multiple {
+        format!("Brush {} · {direction}", face.id.solid)
+    } else if direction == SLOPED {
+        format!("{direction} {}", face.id.side)
+    } else {
+        direction.into()
+    }
+}
+
+pub fn open(tool: &HollowTool, session: &mut Session) {
+    tool.set_source("".into());
+    refresh(tool, session);
+}
+
+fn refresh(tool: &HollowTool, session: &mut Session) {
+    let source = source(session);
+    let unchanged = tool.get_source() == source;
+    if !unchanged {
+        if let Ok(token) = tool.get_token().parse::<u64>() {
+            let _ = session.cancel_hollow(token);
+        }
+        tool.set_message("".into());
+    }
+    let report = session.hollow_state();
+    tool.set_stamp(session.hollow_stamp().into());
+    let preview = &report["preview"];
+    let token = preview["token"].as_str().unwrap_or_default();
+    let mut chosen = if unchanged {
+        openings(tool).unwrap_or_default()
     } else {
         BTreeSet::new()
     };
-    if !token.is_empty() && window.get_token() != token {
-        window.set_thickness(preview["thickness"].as_f64().unwrap().to_string().into());
-        window.set_direction(i32::from(preview["outward"].as_bool().unwrap()));
+    if !token.is_empty() && tool.get_token() != token {
+        tool.set_thickness(preview["thickness"].as_f64().unwrap().to_string().into());
+        tool.set_direction(i32::from(preview["outward"].as_bool().unwrap()));
         chosen = preview_openings(preview);
     }
-    let mut rows = Vec::new();
-    match session.hollow_faces() {
-        Ok(faces) => {
-            let multiple = faces
-                .iter()
-                .map(|face| face.id.solid)
-                .collect::<BTreeSet<_>>()
-                .len()
-                > 1;
-            for face in faces {
-                rows.push(OpeningRow {
-                    key: key(face.id).into(),
-                    label: format!(
-                        "{}{} · face {}",
-                        if multiple {
-                            format!("Brush {} · ", face.id.solid)
-                        } else {
-                            String::new()
-                        },
-                        direction(face.normal),
-                        face.id.side
-                    )
-                    .into(),
-                    open: chosen.contains(&face.id),
-                });
-            }
-        }
-        Err(error) => {
-            window.set_can_preview(false);
-            window.set_selection_label(error.into());
-        }
+    let faces = if session.can_clip_selection() {
+        session.hollow_faces().unwrap_or_else(|error| {
+            tool.set_message(error.into());
+            Vec::new()
+        })
+    } else {
+        Vec::new()
+    };
+    let multiple = faces
+        .iter()
+        .map(|face| face.id.solid)
+        .collect::<BTreeSet<_>>()
+        .len()
+        > 1;
+    let rows = faces
+        .iter()
+        .map(|face| OpeningRow {
+            key: key(face.id).into(),
+            label: face_label(face, multiple).into(),
+            open: chosen.contains(&face.id),
+        })
+        .collect::<Vec<_>>();
+    if !unchanged && preview.is_null() && !rows.is_empty() {
+        tool.set_preview_due(true);
     }
-    window.set_source(source.into());
-    window.set_faces(Rc::new(VecModel::from(rows)).into());
-    window.set_token(token.into());
-    window.set_ready(
+    tool.set_source(source.into());
+    tool.set_faces(Rc::new(VecModel::from(rows)).into());
+    tool.set_token(token.into());
+    tool.set_ready(
         !preview.is_null()
-            && window.get_thickness().parse::<f64>().ok() == preview["thickness"].as_f64()
-            && (window.get_direction() == 1) == preview["outward"].as_bool().unwrap_or(false)
-            && openings(window).is_ok_and(|faces| faces == preview_openings(preview)),
+            && tool.get_thickness().trim().parse::<f64>().ok() == preview["thickness"].as_f64()
+            && (tool.get_direction() == 1) == preview["outward"].as_bool().unwrap_or(false)
+            && openings(tool).is_ok_and(|faces| faces == preview_openings(preview)),
     );
-    window.set_cavities(
+    tool.set_cavities(
         preview["result"]["cavities"]
             .as_array()
             .map_or(0, |cavities| cavities.len()) as i32,
     );
-    window.set_cavity(window.get_cavity().clamp(1, window.get_cavities().max(1)));
-    window.set_summary(if preview.is_null() {
-        "Preview leaves the map unchanged.".into()
+    tool.set_cavity(tool.get_cavity().clamp(1, tool.get_cavities().max(1)));
+    tool.set_summary(if preview.is_null() {
+        "".into()
     } else {
         format!(
-            "{} {} → {} walls",
-            preview["result"]["sources"],
-            if preview["result"]["sources"] == 1 {
-                "solid"
-            } else {
-                "solids"
-            },
-            preview["result"]["brushes"].as_array().unwrap().len()
+            "{} → {}",
+            crate::count::count(
+                preview["result"]["sources"].as_u64().unwrap_or_default() as usize,
+                "brush",
+                "brushes"
+            ),
+            crate::count::count(
+                preview["result"]["brushes"].as_array().unwrap().len(),
+                "wall",
+                "walls"
+            )
         )
         .into()
     });
 }
 
-pub fn refresh_changed(window: &HollowWindow, session: &Session) {
-    if window.get_stamp() != session.hollow_stamp() {
-        refresh(window, session);
+pub fn refresh_changed(tool: &HollowTool, session: &mut Session) {
+    if tool.get_stamp() != session.hollow_stamp() || tool.get_source() != source(session) {
+        refresh(tool, session);
     }
 }
 
-fn edited(window: &HollowWindow) {
-    window.set_ready(false);
-    window.set_message("Settings changed. Preview the new walls before applying.".into());
+fn edited(tool: &HollowTool) {
+    tool.set_ready(false);
+    tool.set_message("".into());
+    tool.set_preview_due(true);
 }
 
-fn close_openings(window: &HollowWindow) {
-    let rows = window
+fn close_openings(tool: &HollowTool) {
+    let rows = tool
         .get_faces()
         .iter()
         .map(|mut row| {
@@ -177,160 +188,134 @@ fn close_openings(window: &HollowWindow) {
             row
         })
         .collect::<Vec<_>>();
-    window.set_faces(Rc::new(VecModel::from(rows)).into());
-    edited(window);
+    tool.set_faces(Rc::new(VecModel::from(rows)).into());
+    edited(tool);
 }
 
-fn choose_opening(window: &HollowWindow, key: &str) {
-    let rows = window
-        .get_faces()
-        .iter()
-        .map(|mut row| {
-            if row.key == key {
-                row.open = !row.open;
-            }
-            row
-        })
-        .collect::<Vec<_>>();
-    window.set_faces(Rc::new(VecModel::from(rows)).into());
-    edited(window);
-}
-
-fn with_session<R>(
-    window: &slint::Weak<HollowWindow>,
-    access: &DocumentContinuation,
-    body: impl FnOnce(&HollowWindow, &mut Session) -> R,
-) -> Option<R> {
-    let window = window.upgrade()?;
-    match access
-        .upgrade()
-        .and_then(|access| access.with_session(|session| Ok(body(&window, session))))
-    {
-        Ok(result) => Some(result),
-        Err(error) => {
-            window.set_message(error.into());
-            None
+fn choose_opening(tool: &HollowTool, key: &str) {
+    let faces = tool.get_faces();
+    for (index, mut row) in faces.iter().enumerate() {
+        if row.key == key {
+            row.open = !row.open;
+            faces.set_row_data(index, row);
         }
     }
+    edited(tool);
 }
 
-pub fn bind_with_access(window: &HollowWindow, access: &DocumentAccess) {
-    window.on_close_openings({
-        let (window, access) = (window.as_weak(), access.downgrade());
+fn remember_draft(tool: &HollowTool, session: &Session) {
+    tool.set_token(
+        session.hollow_state()["preview"]["token"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    );
+}
+
+fn preview(tool: &HollowTool, session: &mut Session) -> Result<(), String> {
+    let ids = session.selected_ids();
+    let thickness = tool
+        .get_thickness()
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| "Enter the wall thickness as a number.".to_string())?;
+    let open_faces = openings(tool)?;
+    let stamp = session.hollow_stamp();
+    session.preview_hollow(
+        &ids,
+        map_core::hollow::Spec {
+            thickness,
+            outward: tool.get_direction() == 1,
+            open_faces,
+        },
+        &stamp,
+    )?;
+    remember_draft(tool, session);
+    Ok(())
+}
+
+fn token(tool: &HollowTool) -> Result<u64, String> {
+    tool.get_token()
+        .parse::<u64>()
+        .map_err(|_| "Select the brushes to hollow.".to_string())
+}
+
+pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
+    let link = Link::new(app, access);
+    let tool = app.global::<HollowTool>();
+    tool.on_close_openings({
+        let link = link.clone();
         move || {
-            with_session(&window, &access, |window, _| close_openings(window));
+            link.with(|app, _| close_openings(&app.global::<HollowTool>()));
         }
     });
-    window.on_choose_opening({
-        let (window, access) = (window.as_weak(), access.downgrade());
+    tool.on_choose_opening({
+        let link = link.clone();
         move |key| {
-            with_session(&window, &access, |window, _| choose_opening(window, &key));
+            link.with(|app, _| choose_opening(&app.global::<HollowTool>(), &key));
         }
     });
-    window.on_edited({
-        let (window, access) = (window.as_weak(), access.downgrade());
+    tool.on_edited({
+        let link = link.clone();
         move || {
-            with_session(&window, &access, |window, _| edited(window));
+            link.with(|app, _| edited(&app.global::<HollowTool>()));
         }
     });
-    window.on_preview_edit({
-        let (window, access) = (window.as_weak(), access.downgrade());
+    tool.on_preview_edit({
+        let link = link.clone();
         move || {
-            with_session(&window, &access, |window, session| {
-                let ids = session.selected_ids();
-                let result = window
-                    .get_thickness()
-                    .trim()
-                    .parse::<f64>()
-                    .map_err(|_| "Enter a numeric wall thickness".to_string())
-                    .and_then(|thickness| {
-                        let open_faces = openings(window)?;
-                        session.preview_hollow(
-                            &ids,
-                            map_core::hollow::Spec {
-                                thickness,
-                                outward: window.get_direction() == 1,
-                                open_faces,
-                            },
-                            window.get_stamp().as_str(),
-                        )
-                    });
-                refresh(window, session);
-                if let Err(error) = result {
-                    window.set_ready(false);
-                    window.set_message(error.into());
-                } else {
-                    window.set_message("".into());
+            link.with(|app, session| {
+                let tool = &app.global::<HollowTool>();
+                let result = preview(tool, session);
+                refresh(tool, session);
+                tool.set_message(result.err().unwrap_or_default().into());
+            });
+        }
+    });
+    tool.on_look_inside({
+        let link = link.clone();
+        move || {
+            link.with(|app, session| {
+                let tool = &app.global::<HollowTool>();
+                let result = token(tool).and_then(|token| {
+                    session.look_inside_hollow(token, tool.get_cavity().saturating_sub(1) as usize)
+                });
+                tool.set_message(result.err().unwrap_or_default().into());
+            });
+        }
+    });
+    tool.on_apply({
+        let link = link.clone();
+        move || {
+            let applied = link.with(|app, session| {
+                let tool = &app.global::<HollowTool>();
+                if !tool.get_ready() {
+                    return false;
+                }
+                match token(tool).and_then(|token| session.commit_hollow(Actor::User, token)) {
+                    Ok(_) => true,
+                    Err(error) => {
+                        refresh(tool, session);
+                        tool.set_message(error.into());
+                        false
+                    }
                 }
             });
+            if applied == Some(true) {
+                link.finish();
+            }
         }
     });
-    window.on_look_inside({
-        let (window, access) = (window.as_weak(), access.downgrade());
+    tool.on_cancel({
+        let link = link.clone();
         move || {
-            with_session(&window, &access, |window, session| {
-                let result = window
-                    .get_token()
-                    .parse::<u64>()
-                    .map_err(|_| "Preview walls first".to_string())
-                    .and_then(|token| {
-                        session.look_inside_hollow(
-                            token,
-                            window.get_cavity().saturating_sub(1) as usize,
-                        )
-                    });
-                window.set_message(result.err().unwrap_or_default().into());
-            });
-        }
-    });
-    window.on_apply({
-        let (window, access) = (window.as_weak(), access.downgrade());
-        move || {
-            with_session(&window, &access, |window, session| {
-                if !window.get_ready() {
-                    return;
-                }
-                let result = window
-                    .get_token()
-                    .parse::<u64>()
-                    .map_err(|_| "Preview walls first".to_string())
-                    .and_then(|token| session.commit_hollow(Actor::User, token));
-                refresh(window, session);
-                window.set_message(
-                    result
-                        .map(|result| {
-                            format!(
-                                "Created {} wall brushes. Undo restores the original solids.",
-                                result.brushes.len()
-                            )
-                        })
-                        .unwrap_or_else(|error| error)
-                        .into(),
-                );
-            });
-        }
-    });
-    window.on_cancel({
-        let (window, access) = (window.as_weak(), access.downgrade());
-        move || {
-            let Some(owner) = window.upgrade() else {
-                return;
-            };
-            with_session(&window, &access, |window, session| {
-                if let Ok(token) = window.get_token().parse::<u64>() {
+            link.with(|app, session| {
+                let tool = &app.global::<HollowTool>();
+                if let Ok(token) = token(tool) {
                     let _ = session.cancel_hollow(token);
                 }
             });
-            let _ = owner.hide();
-        }
-    });
-    window.window().on_close_requested({
-        let window = window.as_weak();
-        move || {
-            if let Some(window) = window.upgrade() {
-                window.invoke_cancel();
-            }
-            slint::CloseRequestResponse::HideWindow
+            link.finish();
         }
     });
 }

@@ -513,7 +513,7 @@ fn refresh(window: &OverlayWindow, session: &Session, form: &RefCell<Form>) {
     );
     window.set_can_handle_corners(form.corners && window.get_ready());
     window.set_draft_label(if draft.is_null() {
-        "No overlay draft · Fit / Preview leaves the map unchanged".into()
+        "Nothing is being previewed.".into()
     } else if draft["valid"] != true {
         "The shared draft is stale · reopen Overlay to preview the current source".into()
     } else if matches && draft["operation"] == "corners" {
@@ -742,7 +742,7 @@ fn preview(window: &OverlayWindow, session: &mut Session, form: &RefCell<Form>) 
             }
             (
                 form.source
-                    .ok_or("Select world/detail faces or terrain patches with a common projection plane, including a quad, and reopen Overlay")?,
+                    .ok_or("Select world/detail faces or terrain patches with a common projection plane, including a quad, and reopen Fit overlays to faces")?,
                 form.additional_sources.clone(),
                 form.snapshot.clone(),
             )
@@ -754,6 +754,7 @@ fn preview(window: &OverlayWindow, session: &mut Session, form: &RefCell<Form>) 
                 source,
                 options,
                 water_transition,
+                placement: None,
             },
             &additional_sources,
             &snapshot,
@@ -783,7 +784,7 @@ fn preview_refit(window: &OverlayWindow, session: &mut Session, form: &RefCell<F
         let id = state["selected_overlay"]["id"]
             .as_u64()
             .and_then(|id| u32::try_from(id).ok())
-            .ok_or("Select one eligible existing overlay and reopen Overlay")?;
+            .ok_or("Select one eligible existing overlay and reopen Fit overlays to faces")?;
         let form = form.borrow();
         session.preview_overlay_refit_reference(Actor::User, id, form.reference, &form.snapshot)
     })();

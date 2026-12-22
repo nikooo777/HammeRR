@@ -4,7 +4,7 @@
 
 Show a sprite image at its authored size while editing.
 
-1. Use **Entity…** to place `env_sprite`.
+1. Use **Place entity** to place `env_sprite`.
 2. Click **Browse…** beside **Sprite Name**.
 3. Choose a supported Sprite material, then click **Use material**.
 4. Under **Advanced properties**, enter a positive **Scale**.

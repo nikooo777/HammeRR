@@ -212,7 +212,11 @@ impl Controller {
                 .collect::<Vec<_>>(),
         )));
         self.window.set_selection_label(
-            format!("Texture mapping for {} selected faces", faces.len()).into(),
+            format!(
+                "Texture mapping for {}",
+                crate::count::count(faces.len(), "selected face", "selected faces")
+            )
+            .into(),
         );
         self.window.set_reference_index(0);
         self.window.set_projection(0);

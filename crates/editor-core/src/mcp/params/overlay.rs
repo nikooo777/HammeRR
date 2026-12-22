@@ -7,6 +7,12 @@ pub struct OverlayPreviewArgs {
     pub source: FaceRef,
     pub additional_sources: Option<Vec<FaceRef>>,
     pub material: String,
+    /// Place a rectangle centered on this point of the source face instead of fitting the face.
+    pub center: Option<[f64; 3]>,
+    /// Width and height in units, used with center. Defaults to 64×64.
+    pub size: Option<[f64; 2]>,
+    /// Counterclockwise degrees from upright, used with center.
+    pub rotation: Option<f64>,
     /// Create one native water-transition projection. Defaults to false.
     pub water_transition: Option<bool>,
     pub targetname: Option<String>,

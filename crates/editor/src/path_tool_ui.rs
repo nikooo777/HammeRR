@@ -1,0 +1,202 @@
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use glam::DVec3;
+use slint::{ComponentHandle, ModelRc, VecModel};
+
+use crate::count::count;
+use crate::docked_tool::{Link, pick_point, point_label};
+use crate::runtime::DocumentAccess;
+use crate::session::{
+    Actor, Pointer, Session,
+    linked_path::{MAX_POINTS, MIN_POINTS, Request},
+};
+use crate::{AppWindow, PathTool};
+
+#[derive(Default)]
+struct State {
+    points: RefCell<Vec<DVec3>>,
+    token: Cell<Option<u64>>,
+}
+
+pub struct Controller {
+    app: slint::Weak<AppWindow>,
+    state: Rc<State>,
+}
+
+fn request(tool: &PathTool, points: &[DVec3]) -> Request {
+    Request {
+        classname: match tool.get_class_index() {
+            0 => "path_track",
+            _ => "path_corner",
+        }
+        .into(),
+        prefix: tool.get_name().trim().into(),
+        points: points.to_vec(),
+        closed: tool.get_closed(),
+    }
+}
+
+fn drop_preview(tool: &PathTool, session: &mut Session, state: &State) {
+    if let Some(token) = state.token.take() {
+        let _ = session.cancel_linked_path(Actor::User, token);
+    }
+    tool.set_ready(false);
+    tool.set_summary("".into());
+}
+
+fn show_points(tool: &PathTool, session: &mut Session, points: &[DVec3]) {
+    let labels = points
+        .iter()
+        .map(|&point| point_label(point).into())
+        .collect::<Vec<slint::SharedString>>();
+    tool.set_points(ModelRc::new(VecModel::from(labels)));
+    session.set_marked_points(points.to_vec());
+}
+
+fn preview(tool: &PathTool, session: &mut Session, state: &State) {
+    drop_preview(tool, session, state);
+    tool.set_message("".into());
+    let points = state.points.borrow();
+    if points.len() < MIN_POINTS {
+        return;
+    }
+    let snapshot = session.linked_path_stamp();
+    match session.preview_linked_path(Actor::User, request(tool, &points), &snapshot) {
+        Ok(report) => {
+            state.token.set(report["preview"]["token"].as_u64());
+            tool.set_ready(true);
+            tool.set_summary(count(points.len(), "linked point", "linked points").into());
+        }
+        Err(error) => tool.set_message(error.into()),
+    }
+}
+
+fn changed(tool: &PathTool, session: &mut Session, state: &State) {
+    show_points(tool, session, &state.points.borrow());
+    preview(tool, session, state);
+}
+
+impl Controller {
+    pub fn new(app: &AppWindow, access: &DocumentAccess) -> Self {
+        let link = Link::new(app, access);
+        let state = Rc::new(State::default());
+        let tool = app.global::<PathTool>();
+        tool.on_remove_point({
+            let (link, state) = (link.clone(), state.clone());
+            move |index| {
+                link.with(|app, session| {
+                    let index = index.max(0) as usize;
+                    if index < state.points.borrow().len() {
+                        state.points.borrow_mut().remove(index);
+                    }
+                    changed(&app.global::<PathTool>(), session, &state);
+                });
+            }
+        });
+        tool.on_undo_point({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| {
+                    state.points.borrow_mut().pop();
+                    changed(&app.global::<PathTool>(), session, &state);
+                });
+            }
+        });
+        tool.on_clear_points({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| {
+                    state.points.borrow_mut().clear();
+                    changed(&app.global::<PathTool>(), session, &state);
+                });
+            }
+        });
+        tool.on_preview({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                link.with(|app, session| {
+                    preview(&app.global::<PathTool>(), session, &state);
+                });
+            }
+        });
+        tool.on_apply({
+            let (link, state) = (link.clone(), state.clone());
+            move || {
+                let applied = link.with(|app, session| {
+                    let tool = app.global::<PathTool>();
+                    if tool.get_preview_due() {
+                        tool.set_preview_due(false);
+                        preview(&tool, session, &state);
+                    }
+                    let Some(token) = state.token.get() else {
+                        return false;
+                    };
+                    match session.apply_linked_path(Actor::User, token) {
+                        Ok(_) => {
+                            state.token.set(None);
+                            session.set_marked_points(Vec::new());
+                            true
+                        }
+                        Err(error) => {
+                            tool.set_message(error.into());
+                            false
+                        }
+                    }
+                });
+                if applied == Some(true) {
+                    link.finish();
+                }
+            }
+        });
+        tool.on_cancel({
+            let state = state.clone();
+            move || {
+                link.with(|app, session| {
+                    drop_preview(&app.global::<PathTool>(), session, &state);
+                    session.set_marked_points(Vec::new());
+                });
+                link.finish();
+            }
+        });
+        Self {
+            app: app.as_weak(),
+            state,
+        }
+    }
+
+    pub fn open(&self, session: &mut Session) {
+        if let Some(app) = self.app.upgrade() {
+            self.state.points.borrow_mut().clear();
+            self.state.token.set(None);
+            changed(&app.global::<PathTool>(), session, &self.state);
+        }
+    }
+
+    pub fn add_point(
+        &self,
+        session: &mut Session,
+        camera: render::Camera,
+        pointer: Pointer,
+    ) -> Result<(), String> {
+        let Some(app) = self.app.upgrade() else {
+            return Ok(());
+        };
+        let tool = app.global::<PathTool>();
+        let height = tool
+            .get_height()
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| "Enter the height as a number.")?;
+        if self.state.points.borrow().len() >= MAX_POINTS {
+            return Err(format!("A path has at most {MAX_POINTS} points."));
+        }
+        drop_preview(&tool, session, &self.state);
+        let point = pick_point(session, camera, pointer)? + DVec3::Z * height;
+        self.state.points.borrow_mut().push(point);
+        changed(&tool, session, &self.state);
+        Ok(())
+    }
+}

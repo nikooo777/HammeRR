@@ -260,13 +260,21 @@ impl Session {
     }
 
     pub fn begin_model_choices(&mut self, entities: &[u32]) -> Result<Value, String> {
+        let entities = self.model_choice_targets(entities)?;
+        self.begin_model_draft(entities)
+    }
+
+    pub fn begin_model_pick(&mut self) -> Result<Value, String> {
+        self.begin_model_draft(Vec::new())
+    }
+
+    fn begin_model_draft(&mut self, entities: Vec<u32>) -> Result<Value, String> {
         if self.model_animation.active() {
             return Err("Apply or cancel model animation first".into());
         }
         if !std::ptr::eq(self.geometry.document(&self.document), &self.document) {
             return Err("Apply or cancel the active geometry preview first".into());
         }
-        let entities = self.model_choice_targets(entities)?;
         let active_preview = self.model_choice_preview_token().is_some();
         if let Some(draft) = &self.model_browser.draft
             && draft.preview.is_some()
@@ -515,11 +523,10 @@ impl Session {
             mixed[key] = json!(!common);
             report[key] = asset.as_ref().map_or_else(
                 || {
-                    if common {
-                        sources[0][key].clone()
-                    } else {
-                        Value::Null
-                    }
+                    sources
+                        .first()
+                        .filter(|_| common)
+                        .map_or(Value::Null, |source| source[key].clone())
                 },
                 |asset| asset[key].clone(),
             );

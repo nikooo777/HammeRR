@@ -90,8 +90,8 @@ fn refresh(window: &ObjectGroupsWindow, session: &Session, state: &RefCell<Form>
     window.set_bypass(session.group_selection_bypass());
     window.set_selection_rule(
         format!(
-            "Object selection: {}",
-            session.object_selection_mode().label()
+            "Clicks in the viewport select {}.",
+            session.object_selection_mode().label().to_lowercase()
         )
         .into(),
     );

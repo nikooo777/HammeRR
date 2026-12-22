@@ -2,12 +2,22 @@
 
 # Spatial guides
 
-Save named rulers for clearances, heights and distances.
+Measure clearances, heights and distances, and keep the ones you need.
 
-1. Open **Measurements…**.
-2. Enter **Name**, **Start** and **End** coordinates.
+## Measure
+
+1. Click **Measure** in the tool rail, or open **View → Measure**.
+2. Click two points in the viewport. In 3D, click surfaces.
+3. Read the distance in the side panel, in units and in meters.
+4. Keep clicking to measure again. Click **From** or **To** to choose which point the next click moves.
+5. Click **Keep as ruler** to save the ruler in the map, or **Done** to close the tool.
+
+## Edit saved rulers
+
+1. Open **View → Rulers and reference plane…**.
+2. Select a ruler, or click **New ruler** and enter **Name**, **Start** and **End**.
 3. Click **Preview**.
-4. Use **Pick start** or **Pick end** to choose a visible surface point.
+4. Use **Pick start…** or **Pick end…** to choose a visible surface point.
 5. Click **Frame** to inspect the ruler.
 6. Click **Apply** to save it.
 
@@ -29,7 +39,7 @@ Use **Attach here** to keep the current offset from the entity as it moves and t
 ## Follow a brush or terrain surface
 
 1. Preview a ruler.
-2. Click **Pick start** or **Pick end**, then pick the surface point.
+2. Click **Pick start…** or **Pick end…**, then pick the surface point.
 3. Click **Attach to surface** under that point.
 4. Click **Apply**.
 

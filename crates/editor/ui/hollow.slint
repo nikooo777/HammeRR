@@ -1,26 +1,18 @@
 import { Theme } from "theme.slint";
-import { FieldRow, ListFrame, MutedText, SectionHeader } from "kit.slint";
-import { Button, CheckBox, ComboBox, LineEdit, ListView, SpinBox } from "widgets.slint";
+import { FieldRow, MutedText, SectionHeader, ToolPanel } from "kit.slint";
+import { Button, CheckBox, ComboBox, LineEdit, SpinBox } from "widgets.slint";
 
 export struct OpeningRow { key: string, label: string, open: bool }
 
-export component HollowWindow inherits Window {
-    default-font-size: Theme.font;
-    background: Theme.panel;
-    title: "Hollow brushes - HammeRR";
-    preferred-width: 560px;
-    preferred-height: 580px;
-    min-width: 460px;
-    min-height: 440px;
+export global HollowTool {
     in property <[OpeningRow]> faces;
     in property <string> source;
     in property <string> stamp;
     in property <string> token;
     in property <string> summary;
-    in property <string> selection-label;
     in property <string> message;
     in property <bool> ready;
-    in property <bool> can-preview;
+    in-out property <bool> preview-due;
     in property <int> cavities;
     in-out property <int> cavity: 1;
     in-out property <int> direction;
@@ -32,58 +24,42 @@ export component HollowWindow inherits Window {
     callback look-inside();
     callback apply();
     callback cancel();
-    forward-focus: keys;
-    keys := FocusScope {
-        width: parent.width; height: parent.height;
-        key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
-        VerticalLayout {
-            padding: Theme.space-xl; spacing: Theme.space-lg;
-            Text { text: "Hollow brushes"; font-size: Theme.font-display; font-weight: 600; }
-            if root.selection-label != "": MutedText { text: root.selection-label; }
-            FieldRow {
-                label: "Wall thickness"; label-width: 104px; inset: false;
-                LineEdit { width: 90px; text <=> root.thickness; input-type: decimal; accessible-label: "Wall thickness"; edited => { root.edited(); } }
-                Text { text: "units"; color: Theme.text-muted; vertical-alignment: center; }
-                Rectangle { horizontal-stretch: 1; }
-            }
-            FieldRow {
-                label: "Build walls"; label-width: 104px; inset: false;
-                ComboBox { horizontal-stretch: 1; model: ["Inside the original size", "Outside the original size"]; current-index <=> root.direction; accessible-label: "Build walls"; selected => { root.edited(); } }
-            }
-            HorizontalLayout {
-                SectionHeader { text: "OPENINGS"; collapsible: false; inset: false; horizontal-stretch: 1; }
-                Button { text: "Close all"; enabled: root.faces.length > 0; clicked => { root.close-openings(); } }
-            }
-            MutedText { text: "Check the faces to leave open. Every brush needs at least one wall."; }
-            ListFrame {
-                vertical-stretch: 1;
-                min-height: 120px;
-                empty: root.faces.length == 0;
-                empty-text: "Select the brushes to hollow.";
-                ListView {
-                    for face in root.faces: HorizontalLayout {
-                        height: 30px;
-                        padding-left: Theme.space;
-                        CheckBox { text: face.label; checked: face.open; toggled => { root.choose-opening(face.key); } }
-                    }
-                }
-            }
-            if root.summary != "": Text { text: root.summary; font-weight: 600; wrap: word-wrap; }
-            HorizontalLayout {
-                spacing: Theme.space;
-                Button { text: "Look inside"; enabled: root.token != ""; clicked => { root.look-inside(); } }
-                if root.cavities > 1: Text { text: "Room"; color: Theme.text-muted; vertical-alignment: center; }
-                if root.cavities > 1: SpinBox { width: 90px; minimum: 1; maximum: max(1, root.cavities); value <=> root.cavity; }
-                Text { text: "Moves the camera into the preview."; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-            }
-            if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
-            HorizontalLayout {
-                spacing: Theme.space;
-                Button { text: "Cancel"; clicked => { root.cancel(); } }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: "Preview walls"; enabled: root.can-preview; clicked => { root.preview-edit(); } }
-                Button { text: "Create walls"; primary: true; enabled: root.ready; clicked => { root.apply(); } }
-            }
-        }
+}
+
+export component HollowPanel inherits ToolPanel {
+    title: "Hollow";
+    hint: HollowTool.faces.length == 0 ? "Select the brushes to hollow." : "";
+    summary: HollowTool.summary;
+    message: HollowTool.message;
+    apply-text: "Create walls";
+    ready: HollowTool.ready;
+    preview-due <=> HollowTool.preview-due;
+    preview => { HollowTool.preview-edit(); }
+    apply => { HollowTool.apply(); }
+    cancel => { HollowTool.cancel(); }
+    FieldRow {
+        label: "Thickness"; inset: false;
+        LineEdit { horizontal-stretch: 1; text <=> HollowTool.thickness; input-type: decimal; accessible-label: "Wall thickness"; edited => { HollowTool.edited(); } }
+        Text { text: "units"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    FieldRow {
+        label: "Walls"; inset: false;
+        ComboBox { horizontal-stretch: 1; model: ["Inside the brush", "Outside the brush"]; current-index <=> HollowTool.direction; accessible-label: "Where the walls go"; selected => { HollowTool.edited(); } }
+    }
+    if HollowTool.faces.length > 0: HorizontalLayout {
+        SectionHeader { text: "Leave open"; collapsible: false; inset: false; horizontal-stretch: 1; }
+        Button { text: "Close all"; clicked => { HollowTool.close-openings(); } }
+    }
+    if HollowTool.faces.length > 0: VerticalLayout {
+        spacing: Theme.space-sm;
+        for face in HollowTool.faces: CheckBox { text: face.label; checked: face.open; toggled => { HollowTool.choose-opening(face.key); } }
+    }
+    if HollowTool.token != "" && HollowTool.cavities > 0: SectionHeader { text: "Look inside"; collapsible: false; inset: false; }
+    if HollowTool.token != "" && HollowTool.cavities > 0: HorizontalLayout {
+        spacing: Theme.space;
+        if HollowTool.cavities > 1: Text { text: "Room"; color: Theme.text-muted; vertical-alignment: center; }
+        if HollowTool.cavities > 1: SpinBox { width: 90px; minimum: 1; maximum: max(1, HollowTool.cavities); value <=> HollowTool.cavity; }
+        Button { text: "Move the camera inside"; clicked => { HollowTool.look-inside(); } }
+        Rectangle { horizontal-stretch: 1; }
     }
 }

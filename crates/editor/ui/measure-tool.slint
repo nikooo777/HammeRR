@@ -1,0 +1,48 @@
+import { Theme } from "theme.slint";
+import { PickedPoint, ToolPanel } from "kit.slint";
+import { Button } from "widgets.slint";
+
+export global MeasureTool {
+    in-out property <int> next-end;
+    in property <string> start;
+    in property <string> end;
+    in property <string> distance;
+    in property <string> real-size;
+    in property <string> along;
+    in property <string> flat-distance;
+    in property <string> summary;
+    in property <string> message;
+    callback keep();
+    callback rulers();
+    callback cancel();
+}
+
+component Result inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: Theme.space;
+    Text { text: root.label; width: 84px; color: Theme.text-muted; }
+    Text { text: root.value; color: Theme.text; horizontal-stretch: 1; wrap: word-wrap; }
+}
+
+export component MeasurePanel inherits ToolPanel {
+    title: "Measure";
+    hint: "Click two points. Keep clicking to measure again.";
+    summary: MeasureTool.summary;
+    message: MeasureTool.message;
+    cancel-text: "Done";
+    apply-text: "Keep as ruler";
+    ready: MeasureTool.distance != "";
+    apply => { MeasureTool.keep(); }
+    cancel => { MeasureTool.cancel(); }
+    PickedPoint { label: "From"; place: MeasureTool.start; selected: MeasureTool.next-end == 0; clicked => { MeasureTool.next-end = 0; } }
+    PickedPoint { label: "To"; place: MeasureTool.end; selected: MeasureTool.next-end == 1; clicked => { MeasureTool.next-end = 1; } }
+    if MeasureTool.distance != "": Text { text: MeasureTool.distance; color: Theme.text; font-size: Theme.font-display; font-weight: 600; }
+    if MeasureTool.distance != "": Result { label: "In the game"; value: MeasureTool.real-size; }
+    if MeasureTool.distance != "": Result { label: "Along axes"; value: MeasureTool.along; }
+    if MeasureTool.distance != "": Result { label: "On the floor"; value: MeasureTool.flat-distance; }
+    HorizontalLayout {
+        Button { text: "Saved rulers…"; clicked => { MeasureTool.rulers(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}

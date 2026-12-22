@@ -108,7 +108,7 @@ impl Form {
                 .as_str()
                 .unwrap_or_else(|| {
                     if active && !owned {
-                        "This preview is controlled by another actor."
+                        "An agent is controlling this preview."
                     } else if status == "stale" {
                         "The model animation preview is stale. Cancel and prepare it again."
                     } else {
@@ -436,7 +436,7 @@ fn run(
             return Err("The model animation preview changed. Review it and try again.".into());
         }
         if !owns(&current) && !matches!(command, Command::CancelAgent) {
-            return Err("This preview is controlled by another actor".into());
+            return Err("An agent is controlling this preview.".into());
         }
         let token = current["token"]
             .as_str()

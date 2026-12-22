@@ -13,7 +13,7 @@ Use the viewport to inspect the map. Use the Inspector to change the selection.
 | Menu bar | Every command and dialog: **File**, **Edit**, **View**, **Select**, **Brush**, **Entity**, **Map**, **Build** and **Help**. |
 | Toolbar | New, open, save, undo, redo and history; **Objects** or **Faces** selection; **Grid**, snapping and grid display; **Compile**, **Run map** and the game log. |
 | Options bar | Settings for the active tool, such as handle axes, area rules or brush depth. |
-| Tool rail | Select, move, rotate and scale handles; paint tools; brush, clip and reshape tools; entities, overlays, measurements and paths. |
+| Tool rail | Select, move, rotate and scale handles; paint tools; brush, clip and reshape tools; entities, overlays, measuring and paths. |
 | Viewport header | Projection, shading, **Overlays**, frame and saved views. |
 | Inspector | The selection: transform, terrain, material, brush tools, placement and entity properties. |
 | Outliner | World brushes and entities grouped by class, with counts and a filter. |

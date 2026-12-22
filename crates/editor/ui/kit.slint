@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon } from "icons.slint";
-import { Button, LineEdit, ListView, Switch } from "widgets.slint";
+import { Button, LineEdit, ListView, ScrollView, Switch } from "widgets.slint";
 
 export { Theme, Icon }
 
@@ -517,6 +517,29 @@ export component MaterialField inherits HorizontalLayout {
     }
 }
 
+export component MaterialBlock inherits HorizontalLayout {
+    in property <image> thumbnail;
+    in-out property <string> material;
+    callback edited();
+    callback browse();
+    spacing: Theme.space;
+    Rectangle {
+        width: 60px;
+        height: 60px;
+        background: Theme.field;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.border;
+        Image { width: parent.width; height: parent.height; source: root.thumbnail; image-fit: contain; }
+    }
+    VerticalLayout {
+        spacing: Theme.space-sm;
+        horizontal-stretch: 1;
+        LineEdit { text <=> root.material; placeholder-text: "Material path"; accessible-label: "Material"; edited => { root.edited(); } }
+        Button { text: "Browse materials…"; clicked => { root.browse(); } }
+    }
+}
+
 export component Pager inherits HorizontalLayout {
     in property <bool> previous;
     in property <bool> next;
@@ -526,4 +549,94 @@ export component Pager inherits HorizontalLayout {
     if root.previous || root.next: Button { text: "Previous"; enabled: root.previous; clicked => { root.turn(-1); } }
     if root.previous || root.next: Button { text: "Next"; enabled: root.next; clicked => { root.turn(1); } }
     if root.label != "": Text { text: root.label; color: Theme.text-faint; vertical-alignment: center; overflow: elide; }
+}
+
+export component PickedPoint inherits SelectableRow {
+    in property <string> place;
+    height: 30px;
+    fill: Theme.control;
+    HorizontalLayout {
+        padding-left: Theme.space;
+        padding-right: Theme.space;
+        spacing: Theme.space;
+        Text { text: root.label; width: 48px; color: Theme.text; vertical-alignment: center; }
+        Text {
+            horizontal-stretch: 1;
+            text: root.place != "" ? root.place : root.selected ? "Click in the viewport" : "Not set";
+            color: root.place != "" ? Theme.text : Theme.text-faint;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component ToolFooter inherits VerticalLayout {
+    vertical-stretch: 0;
+    in property <string> summary;
+    in property <string> message;
+    in property <string> cancel-text: "Cancel";
+    in property <string> apply-text: "Apply";
+    in property <bool> ready;
+    callback apply();
+    callback cancel();
+    Rectangle { height: 1px; background: Theme.border; }
+    VerticalLayout {
+        padding: Theme.space-lg;
+        spacing: Theme.space;
+        if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
+        if root.message == "" && root.summary != "": Text { text: root.summary; color: Theme.text-muted; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: Theme.space;
+            Button { text: root.cancel-text; clicked => { root.cancel(); } }
+            Rectangle { horizontal-stretch: 1; }
+            Button { text: root.apply-text; primary: true; enabled: root.ready; clicked => { root.apply(); } }
+        }
+    }
+}
+
+export component ToolPanel inherits VerticalLayout {
+    in property <string> title;
+    in property <string> hint;
+    in property <string> summary;
+    in property <string> message;
+    in property <string> cancel-text: "Cancel";
+    in property <string> apply-text: "Apply";
+    in property <bool> ready;
+    in-out property <bool> preview-due;
+    callback preview();
+    callback apply();
+    callback cancel();
+    keys := FocusScope {
+        vertical-stretch: 1;
+        key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
+        Timer {
+            interval: 150ms;
+            running: root.preview-due;
+            triggered => { root.preview-due = false; root.preview(); }
+        }
+        VerticalLayout {
+            ScrollView {
+                content-width: self.visible-width;
+                horizontal-scrollbar-policy: always-off;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: start;
+                    padding: Theme.space-lg;
+                    spacing: Theme.space;
+                    Text { text: root.title; color: Theme.text; font-size: Theme.font-title; font-weight: 600; }
+                    if root.hint != "": MutedText { text: root.hint; }
+                    @children
+                }
+            }
+            ToolFooter {
+                summary: root.summary;
+                message: root.message;
+                cancel-text: root.cancel-text;
+                apply-text: root.apply-text;
+                ready: root.ready;
+                apply => { root.apply(); }
+                cancel => { root.cancel(); }
+            }
+        }
+    }
 }

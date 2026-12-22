@@ -1,62 +1,64 @@
 import { Theme } from "theme.slint";
-import { FieldRow, MutedText } from "kit.slint";
-import {Button,CheckBox,ComboBox,LineEdit} from "widgets.slint";
+import { FieldRow, MutedText, ToolPanel } from "kit.slint";
+import { Button, CheckBox, ComboBox, LineEdit } from "widgets.slint";
 
-export component PlacementWindow inherits Window {
-    default-font-size: Theme.font;
-    background: Theme.panel;
-    title:"Place on surface - HammeRR";preferred-width: 520px;
-    preferred-height: 340px;
-    min-width: 480px;
-    min-height: 300px;
-    in property <string> selection;
+export global PlacementTool {
+    in property <bool> has-selection;
     in property <[string]> source-choices;
     in-out property <int> source-index;
     in property <string> source-error;
     in-out property <int> method;
-    in-out property <bool> align:false;
-    in-out property <bool> texture-lock:true;
-    in-out property <string> offset:"0";
-    in property <float> aspect:1;
+    in-out property <bool> align;
+    in-out property <bool> texture-lock: true;
+    in-out property <string> offset: "0";
     in property <bool> ready;
     in property <bool> picking;
     in property <string> summary;
     in property <string> message;
-    callback preview();callback apply();callback cancel();callback invalidate();callback frame();callback choose-source(int);
-    forward-focus:dialog-focus;
-    dialog-focus:=FocusScope {
-        key-pressed(event)=>{if event.text==Key.Escape{root.cancel();accept}else{reject}}
-        VerticalLayout {
-            padding: Theme.space-xl;spacing:Theme.space-lg;
-            Text {text:"Place on surface";font-size: Theme.font-display;font-weight:600;}
-            if root.selection != "": MutedText { text: root.selection; }
-            FieldRow {
-                label: "Target"; label-width: 84px; inset: false;
-                ComboBox { horizontal-stretch: 1; model: ["Floor", "Ceiling", "Pick surface", "Snap selected corner"]; current-index <=> root.method; accessible-label: "Target"; selected => { if root.method == 3 { root.align = false; root.offset = "0"; } root.invalidate(); } }
-            }
-            if root.method == 3: FieldRow {
-                label: "Corner"; label-width: 84px; inset: false;
-                ComboBox { horizontal-stretch: 1; model: root.source-choices; current-index <=> root.source-index; accessible-label: "Source corner"; selected => { root.choose-source(root.source-index); } }
-            }
-            if root.method == 3: MutedText { text: root.source-error == "" ? "The selection moves so that this corner meets the target. It does not rotate." : root.source-error; }
-            if root.method != 3: FieldRow {
-                label: "Offset"; label-width: 84px; inset: false;
-                LineEdit { width: 90px; text <=> root.offset; input-type: decimal; accessible-label: "Offset from surface"; edited => { root.invalidate(); } }
-                Text { text: "units away from the surface"; vertical-alignment: center; color: Theme.text-muted; horizontal-stretch: 1; }
-            }
-            if root.method != 3: CheckBox { text: "Align to the surface"; checked <=> root.align; toggled => { root.invalidate(); } }
-            CheckBox { text: "Keep textures attached"; checked <=> root.texture-lock; toggled => { root.invalidate(); } }
-            if root.summary!="": Text {text:root.summary;wrap:word-wrap;color:Theme.text;}
-            Rectangle {vertical-stretch:1;}
-            if root.message!="": Text {text:root.message;wrap:word-wrap;color:Theme.text-muted;}
-            HorizontalLayout {
-                spacing:Theme.space;
-                Button {text:"Cancel";clicked=>{root.cancel();}}
-                Rectangle {horizontal-stretch:1;}
-                Button {text:"Frame preview";enabled:root.ready;clicked=>{root.frame();}}
-                Button {text:root.method==3 ? "Pick target corner" : root.method==2 ? "Pick surface" : "Preview placement";clicked=>{root.preview();}}
-                Button {text:"Apply placement";primary:true;enabled:root.ready;clicked=>{root.apply();}}
-            }
-        }
+    in-out property <bool> preview-due;
+    callback preview();
+    callback pick();
+    callback apply();
+    callback cancel();
+    callback invalidate();
+    callback frame();
+    callback choose-method();
+    callback choose-source(int);
+}
+
+export component PlacementPanel inherits ToolPanel {
+    title: "Place on surface";
+    hint: !PlacementTool.has-selection ? "Select the objects to place."
+        : PlacementTool.picking ? (PlacementTool.method == 3 ? "Click near a corner in the viewport. Escape cancels." : "Click a surface in the viewport. Escape cancels.")
+        : "";
+    summary: PlacementTool.summary;
+    message: PlacementTool.message;
+    apply-text: "Place";
+    ready: PlacementTool.ready;
+    preview-due <=> PlacementTool.preview-due;
+    preview => { PlacementTool.preview(); }
+    apply => { PlacementTool.apply(); }
+    cancel => { PlacementTool.cancel(); }
+    FieldRow {
+        label: "Move to"; inset: false;
+        ComboBox { horizontal-stretch: 1; model: ["The floor below", "The ceiling above", "A surface I click", "A corner I click"]; current-index <=> PlacementTool.method; accessible-label: "Move to"; selected => { PlacementTool.choose-method(); } }
+    }
+    if PlacementTool.method == 3: FieldRow {
+        label: "Corner"; inset: false;
+        ComboBox { horizontal-stretch: 1; model: PlacementTool.source-choices; current-index <=> PlacementTool.source-index; accessible-label: "Source corner"; selected => { PlacementTool.choose-source(PlacementTool.source-index); } }
+    }
+    if PlacementTool.method == 3: MutedText { text: PlacementTool.source-error == "" ? "This corner of the selection moves to the corner you click." : PlacementTool.source-error; }
+    if PlacementTool.method != 3: FieldRow {
+        label: "Distance"; inset: false;
+        LineEdit { horizontal-stretch: 1; text <=> PlacementTool.offset; input-type: decimal; accessible-label: "Distance from the surface"; edited => { PlacementTool.invalidate(); } }
+        Text { text: "units"; vertical-alignment: center; color: Theme.text-muted; }
+    }
+    if PlacementTool.method != 3: CheckBox { text: "Turn to match the surface"; checked <=> PlacementTool.align; toggled => { PlacementTool.invalidate(); } }
+    CheckBox { text: "Keep textures attached"; checked <=> PlacementTool.texture-lock; toggled => { PlacementTool.invalidate(); } }
+    HorizontalLayout {
+        spacing: Theme.space;
+        if PlacementTool.method >= 2: Button { text: PlacementTool.picking ? "Picking…" : PlacementTool.method == 3 ? "Pick a corner" : "Pick a surface"; enabled: PlacementTool.has-selection && !PlacementTool.picking; clicked => { PlacementTool.pick(); } }
+        Button { text: "Show in view"; enabled: PlacementTool.ready; clicked => { PlacementTool.frame(); } }
+        Rectangle { horizontal-stretch: 1; }
     }
 }

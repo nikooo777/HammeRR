@@ -156,7 +156,7 @@ friction when the value is zero.
 1. Make an open `path_corner` chain without waits. Center a nodraw
    `func_train` on its first corner. Set its **Name** and **Origin (X Y Z)**.
    Set `spawnflags` to `8` for a passable train.
-2. In **Linked paths… → Set up train**, set **Speed**, enable **Start moving**,
+2. In **Edit linked path… → Set up train**, set **Speed**, enable **Start moving**,
    then click **Preview** and **Apply**. Keep the startup helper visible in
    the working view.
 3. Set the particle source or point's **Parent** to the train. Turn off

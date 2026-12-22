@@ -50,15 +50,12 @@ If the source file changes, refresh the library and review it again before editi
 ## Place an assembly
 
 1. Select the prefab.
-2. Set **Position** in world units.
-3. Set **Rotation** in degrees.
-4. Set **Scale**.
-5. Set **Pivot** to **Original origin** when the VMF origin must align with the destination.
-6. Review external links.
-7. Click **Place in map…**.
-8. Inspect the shared paste preview.
-9. Click **Apply paste**.
+2. Click **Place in map**. The library closes and a preview appears in the map.
+3. Click in the viewport to put the prefab there. The panel also has **Move by** and
+   **Rotate and scale**.
+4. Click **Paste**, or press <kbd>Enter</kbd>.
 
+**Original place** uses the coordinates that the prefab was saved with.
 Cancel discards only the pending placement.
 Use **Rename…** or **Delete prefab…** to manage the library.
 

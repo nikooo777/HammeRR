@@ -38,7 +38,7 @@ The ordinary property controls and **Edit instance reference…** retain forward
 
 ## Add static child fog
 
-1. Open the child VMF and use **Entity…** to place an unnamed `env_fog_controller`.
+1. Open the child VMF and use **Place entity** to place an unnamed `env_fog_controller`.
 2. Author its literal color, start/end distances, density and enable state. Keep `fogblend`, `use_angles`, `foglerptime` and `spawnflags` at `0`.
 3. Save the child, return to the parent, then use **Instance contents… → Load contents** or compile.
 

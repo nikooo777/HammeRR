@@ -17,6 +17,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use viewport::{Viewport, key_text};
 
+const ROPE_SETTLE_TIME: Duration = Duration::from_millis(300);
+
 mod arrangement;
 mod brush_batch;
 mod clipping;
@@ -77,6 +79,7 @@ struct Ui {
     seen_view: u64,
     seen_appearance: Option<(u64, render::Camera, f32)>,
     seen_workspace_layout: u64,
+    outdated_ropes: Option<(String, Instant)>,
     seen_selection_filters: u64,
     seen_favorites: u64,
     seen_navigation: (u64, u64),
@@ -101,9 +104,6 @@ struct Ui {
     statistics_window: Option<StatisticsWindow>,
     pointfile_window: Option<PointfileWindow>,
     components_window: Option<ComponentsWindow>,
-    hollow_window: Option<HollowWindow>,
-    carve_window: Option<CarveWindow>,
-    merge_window: Option<MergeWindow>,
     recovery_window: Option<RecoveryWindow>,
     recent_maps_window: Option<RecentMapsWindow>,
     content_profiles: Option<content_profiles::Controller>,
@@ -111,7 +111,6 @@ struct Ui {
     portable_map: Option<portable_map::Controller>,
     checks_window: Option<ChecksWindow>,
     context_window: Option<ContextWindow>,
-    primitive_window: Option<PrimitiveWindow>,
     polygon: Option<polygon_ui::Controller>,
     linked_path: Option<linked_path_ui::Controller>,
     seen_primitive: u64,
@@ -130,11 +129,13 @@ struct Ui {
     sounds: Option<sounds_ui::Controller>,
     particles: Option<particles_ui::Controller>,
     placement: Option<placement_ui::Controller>,
-    entity_placement: Option<entity_placement_ui::Controller>,
+    entity_tool: Option<entity_tool_ui::Controller>,
+    path_tool: Option<path_tool_ui::Controller>,
+    texture_tool: Option<texture_tool_ui::Controller>,
+    overlay_tool: Option<overlay_tool_ui::Controller>,
+    measure_tool: Option<measure_ui::Controller>,
     arrangement: Option<arrangement::Controller>,
-    rope_placement: Option<rope_placement_ui::Controller>,
     repeat: Option<repeat_ui::Controller>,
-    clipboard: Option<clipboard_ui::Controller>,
     object_groups: Option<groups_ui::Controller>,
     layers: Option<layers_ui::Controller>,
     compile_region: Option<compile_region_ui::Controller>,
@@ -159,7 +160,6 @@ struct Ui {
     pick_release: bool,
     material_replace: Option<material_replace_ui::Controller>,
     surface_group: Option<surface_group_ui::Controller>,
-    volume: Option<volume_ui::Controller>,
     ropes: Option<ropes::Controller>,
     compile_status: Option<compile_ui::Controller>,
     saved_views: Option<saved_views_ui::Controller>,
@@ -179,9 +179,10 @@ struct Ui {
     material_for_partition: bool,
     partition_material_target: Option<components_ui::PartitionMaterialTarget>,
     extrusion_material_target: Option<(Option<u64>, u64)>,
-    primitive_material_target: Option<(Option<u64>, u64)>,
     carve_material_target: Option<String>,
-    rope_material_target: Option<String>,
+    material_for_rope: bool,
+    material_for_texture_tool: bool,
+    material_for_overlay_tool: bool,
     seen_definitions: u64,
     seen_definitions_status: u64,
     seen_materials: u64,
@@ -230,6 +231,7 @@ impl Ui {
             seen_view: 0,
             seen_appearance: None,
             seen_workspace_layout: u64::MAX,
+            outdated_ropes: None,
             seen_selection_filters: u64::MAX,
             seen_favorites: 0,
             seen_navigation: (u64::MAX, u64::MAX),
@@ -254,9 +256,6 @@ impl Ui {
             statistics_window: None,
             pointfile_window: None,
             components_window: None,
-            hollow_window: None,
-            carve_window: None,
-            merge_window: None,
             recovery_window: None,
             recent_maps_window: None,
             content_profiles: None,
@@ -264,7 +263,6 @@ impl Ui {
             portable_map: None,
             checks_window: None,
             context_window: None,
-            primitive_window: None,
             polygon: None,
             linked_path: None,
             seen_primitive: 0,
@@ -283,11 +281,13 @@ impl Ui {
             sounds: None,
             particles: None,
             placement: None,
-            entity_placement: None,
+            entity_tool: None,
+            path_tool: None,
+            texture_tool: None,
+            overlay_tool: None,
+            measure_tool: None,
             arrangement: None,
-            rope_placement: None,
             repeat: None,
-            clipboard: None,
             object_groups: None,
             layers: None,
             compile_region: None,
@@ -312,7 +312,6 @@ impl Ui {
             pick_release: false,
             material_replace: None,
             surface_group: None,
-            volume: None,
             ropes: None,
             compile_status: None,
             saved_views: None,
@@ -332,9 +331,10 @@ impl Ui {
             material_for_partition: false,
             partition_material_target: None,
             extrusion_material_target: None,
-            primitive_material_target: None,
             carve_material_target: None,
-            rope_material_target: None,
+            material_for_rope: false,
+            material_for_texture_tool: false,
+            material_for_overlay_tool: false,
             seen_definitions: 0,
             seen_definitions_status: 0,
             seen_materials: 0,
@@ -478,6 +478,215 @@ fn refresh_view_controls(app: &AppWindow, session: &Session) {
             .unwrap()
             .into(),
     );
+}
+
+fn bind_docked_tools(app: &AppWindow, ui: &SharedUi) {
+    let access = file_access(ui);
+    hollow_ui::bind_with_access(app, &access);
+    carve_ui::bind_with_access(app, &access);
+    merge_ui::bind_with_access(app, &access);
+    app.global::<CarveTool>().on_choose_material({
+        let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
+        move || browse("@carve")
+    });
+    primitive_ui::bind_with_access(app, &access);
+    app.global::<ShapeTool>().on_browse_material({
+        let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
+        move || browse("@primitive")
+    });
+    app.global::<PolygonTool>().on_browse_material({
+        let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
+        move || browse("@polygon")
+    });
+    app.global::<EntityTool>().on_browse_material({
+        let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
+        move || browse("@decal")
+    });
+    app.global::<EntityTool>().on_browse_model({
+        let (app, ui) = (app.as_weak(), Rc::downgrade(ui));
+        move || {
+            if let (Some(app), Some(ui)) = (app.upgrade(), ui.upgrade()) {
+                browse_entity_model(&app, &ui);
+            }
+        }
+    });
+    app.global::<EntityTool>().on_load_fgd({
+        let (app, ui) = (app.as_weak(), Rc::downgrade(ui));
+        move || {
+            if let (Some(app), Some(ui)) = (app.upgrade(), ui.upgrade()) {
+                load_fgd(&app, &ui);
+            }
+        }
+    });
+    paste_ui::bind_with_access(app, &access);
+    rope_tool_ui::bind_with_access(app, &access);
+    volume_ui::bind_with_access(app, &access);
+    app.global::<RopeTool>().on_browse_material({
+        let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
+        move || browse("@rope")
+    });
+    app.global::<TextureTool>().on_browse_material({
+        let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
+        move || browse("@textures")
+    });
+    app.global::<TextureTool>().on_more({
+        let app = app.as_weak();
+        move || {
+            if let Some(app) = app.upgrade() {
+                app.invoke_edit_face_textures();
+            }
+        }
+    });
+    app.global::<OverlayTool>().on_browse_material({
+        let browse = material_browser(app.as_weak(), Rc::downgrade(ui));
+        move || browse("@place-overlay")
+    });
+    app.global::<OverlayTool>().on_fit_faces({
+        let app = app.as_weak();
+        move || {
+            if let Some(app) = app.upgrade() {
+                app.invoke_create_overlay();
+            }
+        }
+    });
+    app.global::<MeasureTool>().on_rulers({
+        let app = app.as_weak();
+        move || {
+            if let Some(app) = app.upgrade() {
+                app.invoke_measurements();
+            }
+        }
+    });
+    let mut ui = ui.borrow_mut();
+    ui.overlay_tool = Some(overlay_tool_ui::Controller::new(app, &access));
+    ui.texture_tool = Some(texture_tool_ui::Controller::new(app, &access));
+    ui.path_tool = Some(path_tool_ui::Controller::new(app, &access));
+    ui.measure_tool = Some(measure_ui::Controller::new(app, &access));
+    ui.entity_tool = Some(entity_tool_ui::Controller::new(app, &access));
+    ui.polygon = Some(polygon_ui::Controller::new(app, &access));
+    ui.placement = Some(placement_ui::Controller::new(app, &access));
+    ui.repeat = Some(repeat_ui::Controller::new(app, &access));
+}
+
+fn model_browser_ready(app: &AppWindow, ui: &SharedUi) -> bool {
+    if ui.borrow().model_browser.is_some() {
+        return true;
+    }
+    match model_browser_ui::Controller::new_with_access(&file_access(ui)) {
+        Ok(controller) => {
+            ui.borrow_mut().model_browser = Some(controller);
+            true
+        }
+        Err(error) => {
+            app.set_message(error.to_string().into());
+            false
+        }
+    }
+}
+
+fn open_paste_tool(app: &AppWindow, ui: &SharedUi) {
+    app.invoke_open_tool(DockedTool::Paste);
+    paste_ui::open(app, &mut lock(&session_of(ui)));
+}
+
+fn browse_entity_model(app: &AppWindow, ui: &SharedUi) {
+    if !model_browser_ready(app, ui) {
+        return;
+    }
+    let shared = session_of(ui);
+    let state = ui.borrow();
+    let Some(controller) = &state.model_browser else {
+        return;
+    };
+    let choose = {
+        let app = app.as_weak();
+        move |path: &str, skin, body| {
+            if let Some(app) = app.upgrade() {
+                let tool = app.global::<EntityTool>();
+                tool.set_model(path.into());
+                tool.set_skin(skin);
+                tool.set_body(body);
+            }
+        }
+    };
+    let current = app.global::<EntityTool>().get_model();
+    let result = controller.initialize_pick(&mut lock(&shared), &current, choose);
+    match result.and_then(|_| controller.window.show().map_err(|error| error.to_string())) {
+        Ok(()) if !current.is_empty() => controller.window.invoke_preview_model(),
+        Ok(()) => (),
+        Err(error) => app.set_message(error.into()),
+    }
+}
+
+fn refresh_outdated_ropes(ui: &mut Ui, now: Instant) {
+    let snapshot = {
+        let session = lock(&ui.session);
+        let clock = session.rope_preview_clock();
+        (session.view().rope_preview
+            && !clock.busy
+            && matches!(clock.status, "stale" | "not_prepared"))
+        .then_some(clock.snapshot)
+    };
+    let Some(snapshot) = snapshot else {
+        ui.outdated_ropes = None;
+        return;
+    };
+    match &ui.outdated_ropes {
+        Some((seen, since)) if *seen == snapshot => {
+            if now.duration_since(*since) < ROPE_SETTLE_TIME {
+                return;
+            }
+        }
+        _ => {
+            ui.outdated_ropes = Some((snapshot, now));
+            return;
+        }
+    }
+    ui.outdated_ropes = None;
+    let _ = ui.document_access().rope_preview(
+        Actor::User,
+        &snapshot,
+        crate::session::ropes::Command::Prepare,
+        true,
+    );
+}
+
+fn refresh_docked_tool(app: &AppWindow, ui: &Ui, session: &mut Session) {
+    match app.get_docked_tool() {
+        DockedTool::Hollow => hollow_ui::refresh_changed(&app.global::<HollowTool>(), session),
+        DockedTool::Carve => carve_ui::refresh_changed(&app.global::<CarveTool>(), session),
+        DockedTool::Merge => merge_ui::refresh_changed(&app.global::<MergeTool>(), session),
+        DockedTool::Array | DockedTool::Scatter => {
+            if let Some(controller) = &ui.repeat {
+                controller.refresh(session);
+            }
+        }
+        DockedTool::Placement => {
+            if let Some(controller) = &ui.placement {
+                controller.refresh(session);
+            }
+        }
+        DockedTool::Shape => primitive_ui::refresh_changed(&app.global::<ShapeTool>(), session),
+        DockedTool::Polygon => {
+            if let Some(controller) = &ui.polygon {
+                controller.refresh(session);
+            }
+        }
+        DockedTool::Rope => rope_tool_ui::refresh(&app.global::<RopeTool>(), session),
+        DockedTool::Paste => paste_ui::refresh(&app.global::<PasteTool>(), session),
+        DockedTool::Volume => volume_ui::refresh(&app.global::<VolumeTool>(), session),
+        DockedTool::Texture => {
+            if let Some(controller) = &ui.texture_tool {
+                controller.refresh(session);
+            }
+        }
+        DockedTool::Overlay => {
+            if let Some(controller) = &ui.overlay_tool {
+                controller.refresh(session);
+            }
+        }
+        DockedTool::Entity | DockedTool::Path | DockedTool::Measure | DockedTool::None => {}
+    }
 }
 
 fn refresh_sky_preview_status(app: &AppWindow, session: &mut Session) {
@@ -897,6 +1106,7 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
             app.set_material(side.material.to_ascii_lowercase().into());
         }
     }
+    app.set_selection_material(session.shared_material().unwrap_or_default().into());
     app.set_selection_title(title.into());
     app.set_selection_detail(detail.into());
     app.set_inspector_target(target.into());
@@ -1040,6 +1250,7 @@ fn create_document_window(
 
     let ui = Rc::new(RefCell::new(Ui::for_document(document, ctx)));
     bind_view_panes(&app, &ui);
+    bind_docked_tools(&app, &ui);
 
     root_callback!(app, ui, on_open_map, |app| open_dialog(&app.unwrap(), &ui));
     root_callback!(app, ui, on_import_brush_batch, |app| {
@@ -1311,38 +1522,8 @@ fn create_document_window(
     });
     root_callback!(app, ui, on_place_rope, |app| {
         let app = app.unwrap();
-        if ui.borrow().rope_placement.is_none() {
-            match rope_placement_ui::Controller::new_with_access(&file_access(&ui)) {
-                Ok(controller) => {
-                    controller.window.on_browse_material({
-                        let browse = material_browser(app.as_weak(), Rc::downgrade(&ui));
-                        move || browse("@rope")
-                    });
-                    controller.window.on_applied({
-                        let app = app.as_weak();
-                        move || {
-                            if let Some(app) = app.upgrade() {
-                                app.set_message("Rope placed. View → Previews → Rope preview… → Enable rope preview, then Prepare preview shows the committed span.".into());
-                            }
-                        }
-                    });
-                    ui.borrow_mut().rope_placement = Some(controller);
-                }
-                Err(error) => {
-                    app.set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let state = ui.borrow();
-        let controller = state.rope_placement.as_ref().unwrap();
-        controller.set_viewport((
-            app.get_viewport_width().round().max(1.0) as u32,
-            app.get_viewport_height().round().max(1.0) as u32,
-        ));
-        if let Err(error) = controller.show(&lock(&state.session)) {
-            app.set_message(error.to_string().into());
-        }
+        app.invoke_open_tool(DockedTool::Rope);
+        rope_tool_ui::open(&app, &mut lock(&session_of(&ui)));
     });
     root_callback!(app, ui, on_inspect_rope_preview, |app| {
         let mut ui = ui.borrow_mut();
@@ -1456,15 +1637,16 @@ fn create_document_window(
     palette::bind(&app, &file_access(&ui));
     outliner::bind(&app, &file_access(&ui));
     editor_visibility::bind(&app, &file_access(&ui));
-    root_callback!(app, ui, on_place_entity, |app| show_entity_window(
-        &app.unwrap(),
-        &ui,
-        false
-    ));
+    root_callback!(app, ui, on_place_entity, |app| {
+        let app = app.unwrap();
+        app.invoke_open_tool(DockedTool::Entity);
+        if let Some(controller) = &ui.borrow().entity_tool {
+            controller.open(&mut lock(&session_of(&ui)));
+        }
+    });
     root_callback!(app, ui, on_tie_entity, |app| show_entity_window(
         &app.unwrap(),
-        &ui,
-        true
+        &ui
     ));
     root_callback!(app, ui, on_move_to_world, |app| show_bulk_entities_window(
         &app.unwrap(),
@@ -1520,65 +1702,19 @@ fn create_document_window(
         &ui
     ));
     root_callback!(app, ui, on_hollow_brushes, |app| {
-        if ui.borrow().hollow_window.is_none() {
-            match HollowWindow::new() {
-                Ok(window) => {
-                    hollow_ui::bind_with_access(&window, &file_access(&ui));
-                    ui.borrow_mut().hollow_window = Some(window);
-                }
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let window = ui.borrow().hollow_window.as_ref().unwrap().clone_strong();
-        hollow_ui::refresh(&window, &lock(&session_of(&ui)));
-        if let Err(error) = window.show() {
-            app.unwrap().set_message(error.to_string().into());
-        }
+        let app = app.unwrap();
+        app.invoke_open_tool(DockedTool::Hollow);
+        hollow_ui::open(&app.global::<HollowTool>(), &mut lock(&session_of(&ui)));
     });
     root_callback!(app, ui, on_carve_brushes, |app| {
-        if ui.borrow().carve_window.is_none() {
-            match CarveWindow::new() {
-                Ok(window) => {
-                    carve_ui::bind_with_access(&window, &file_access(&ui));
-                    window.on_choose_material({
-                        let browse = material_browser(app.clone(), Rc::downgrade(&ui));
-                        move || browse("@carve")
-                    });
-                    ui.borrow_mut().carve_window = Some(window);
-                }
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let window = ui.borrow().carve_window.as_ref().unwrap().clone_strong();
-        carve_ui::refresh(&window, &lock(&session_of(&ui)));
-        if let Err(error) = window.show() {
-            app.unwrap().set_message(error.to_string().into());
-        }
+        let app = app.unwrap();
+        app.invoke_open_tool(DockedTool::Carve);
+        carve_ui::open(&app.global::<CarveTool>(), &mut lock(&session_of(&ui)));
     });
     root_callback!(app, ui, on_merge_brushes, |app| {
-        if ui.borrow().merge_window.is_none() {
-            match MergeWindow::new() {
-                Ok(window) => {
-                    merge_ui::bind_with_access(&window, &file_access(&ui));
-                    ui.borrow_mut().merge_window = Some(window);
-                }
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let window = ui.borrow().merge_window.as_ref().unwrap().clone_strong();
-        merge_ui::refresh(&window, &lock(&session_of(&ui)));
-        if let Err(error) = window.show() {
-            app.unwrap().set_message(error.to_string().into());
-        }
+        let app = app.unwrap();
+        app.invoke_open_tool(DockedTool::Merge);
+        merge_ui::open(&app.global::<MergeTool>(), &mut lock(&session_of(&ui)));
     });
     root_callback!(app, ui, on_brush_components, |app| {
         if ui.borrow().components_window.is_none() {
@@ -1696,64 +1832,22 @@ fn create_document_window(
     });
     root_callback!(app, ui, on_draw_polygon, |app| {
         let app = app.unwrap();
-        if ui.borrow().polygon.is_none() {
-            match polygon_ui::Controller::new_with_access(&file_access(&ui)) {
-                Ok(controller) => {
-                    controller.window.on_browse_material({
-                        let browse = material_browser(app.as_weak(), Rc::downgrade(&ui));
-                        move || browse("@polygon")
-                    });
-                    ui.borrow_mut().polygon = Some(controller);
-                }
-                Err(error) => {
-                    app.set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let shared = session_of(&ui);
-        let ui = ui.borrow();
-        let controller = ui.polygon.as_ref().unwrap();
-        controller
-            .window
-            .set_aspect(app.get_viewport_width() / app.get_viewport_height().max(1.0));
-        match controller.initialize(&mut lock(&shared), &app.get_material()) {
-            Ok(()) => {
-                let _ = controller.window.show();
-            }
-            Err(error) => app.set_message(error.into()),
+        app.invoke_open_tool(DockedTool::Polygon);
+        if let Some(controller) = &ui.borrow().polygon {
+            controller.open(
+                &mut lock(&session_of(&ui)),
+                docked_tool::drawing_material(&app.get_material()),
+            );
         }
     });
     root_callback!(app, ui, on_brush_shapes, |app| {
         let app = app.unwrap();
-        if ui.borrow().primitive_window.is_none() {
-            match PrimitiveWindow::new() {
-                Ok(window) => {
-                    primitive_ui::bind_with_access(&window, &file_access(&ui));
-                    window.on_browse_material({
-                        let browse = material_browser(app.as_weak(), Rc::downgrade(&ui));
-                        move || browse("@primitive")
-                    });
-                    ui.borrow_mut().primitive_window = Some(window);
-                }
-                Err(error) => {
-                    app.set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let window = ui
-            .borrow()
-            .primitive_window
-            .as_ref()
-            .unwrap()
-            .clone_strong();
-        window
-            .set_aspect((app.get_viewport_width() / app.get_viewport_height().max(1.0)).max(0.01));
-        primitive_ui::initialize(&window, &mut lock(&session_of(&ui)), &app.get_material());
-        if let Err(error) = window.show() {
-            app.set_message(error.to_string().into());
-        }
+        app.invoke_open_tool(DockedTool::Shape);
+        primitive_ui::open(
+            &app.global::<ShapeTool>(),
+            &mut lock(&session_of(&ui)),
+            docked_tool::drawing_material(&app.get_material()),
+        );
     });
     root_callback!(app, ui, on_design_context, |app| {
         let app = app.unwrap();
@@ -1878,6 +1972,30 @@ fn create_document_window(
         &app.unwrap(),
         &ui
     ));
+    root_callback!(app, ui, on_edit_textures, |app| {
+        app.unwrap().invoke_open_tool(DockedTool::Texture);
+        if let Some(controller) = &ui.borrow().texture_tool {
+            controller.open(&mut lock(&session_of(&ui)));
+        }
+    });
+    root_callback!(app, ui, on_place_overlay, |app| {
+        app.unwrap().invoke_open_tool(DockedTool::Overlay);
+        if let Some(controller) = &ui.borrow().overlay_tool {
+            controller.open(&lock(&session_of(&ui)));
+        }
+    });
+    root_callback!(app, ui, on_measure, |app| {
+        app.unwrap().invoke_open_tool(DockedTool::Measure);
+        if let Some(controller) = &ui.borrow().measure_tool {
+            controller.open(&mut lock(&session_of(&ui)));
+        }
+    });
+    root_callback!(app, ui, on_draw_path, |app| {
+        app.unwrap().invoke_open_tool(DockedTool::Path);
+        if let Some(controller) = &ui.borrow().path_tool {
+            controller.open(&mut lock(&session_of(&ui)));
+        }
+    });
     root_callback!(app, ui, on_create_linked_path, |app| {
         let shared = session_of(&ui);
         if ui.borrow().linked_path.is_none() {
@@ -1945,24 +2063,9 @@ fn create_document_window(
         }
     });
     root_callback!(app, ui, on_select_volume, |app| {
-        let shared = session_of(&ui);
-        if ui.borrow().volume.is_none() {
-            let viewport = app.clone();
-            match volume_ui::Controller::new_with_access(&file_access(&ui), move || {
-                let app = viewport.upgrade()?;
-                Some((app.get_viewport_width() / app.get_viewport_height().max(1.0)).max(0.01))
-            }) {
-                Ok(controller) => ui.borrow_mut().volume = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let ui = ui.borrow();
-        let controller = ui.volume.as_ref().unwrap();
-        controller.initialize(&mut lock(&shared));
-        let _ = controller.window.show();
+        let app = app.unwrap();
+        app.invoke_open_tool(DockedTool::Volume);
+        volume_ui::open(&app, &mut lock(&session_of(&ui)));
     });
     root_callback!(app, ui, on_map_face_group, |app| {
         let shared = session_of(&ui);
@@ -2152,60 +2255,43 @@ fn create_document_window(
         true
     ));
     root_callback!(app, ui, on_paste_objects, |app| {
+        let app = app.unwrap();
         let shared = session_of(&ui);
-        if ui.borrow().clipboard.is_none() {
-            match clipboard_ui::Controller::new_with_access(&file_access(&ui)) {
-                Ok(controller) => ui.borrow_mut().clipboard = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
+        if lock(&shared).paste_options().is_some() {
+            open_paste_tool(&app, &ui);
+            return;
         }
-        let ui = ui.borrow();
-        let controller = ui.clipboard.as_ref().unwrap();
-        controller.initialize(&mut lock(&shared), true);
-        let _ = controller.window.show();
+        let pasted = lock(&shared).paste_at_source(Actor::User);
+        app.set_message(match pasted {
+            Ok(objects) => format!(
+                "Pasted {}. Edit → Paste special… can also move, turn and scale the copy.",
+                crate::count::count(objects, "object", "objects")
+            )
+            .into(),
+            Err(error) => error.into(),
+        });
     });
+    root_callback!(app, ui, on_paste_special, |app| open_paste_tool(
+        &app.unwrap(),
+        &ui
+    ));
     root_callback!(app, ui, on_repeat_array, |app| {
-        let shared = session_of(&ui);
-        if ui.borrow().repeat.is_none() {
-            match repeat_ui::Controller::new_with_access(&file_access(&ui)) {
-                Ok(controller) => ui.borrow_mut().repeat = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let ui = ui.borrow();
-        let controller = ui.repeat.as_ref().unwrap();
-        show_inspector_tool(
-            &app.unwrap(),
-            &shared,
-            |session| controller.initialize(session),
-            || controller.window.show(),
-        );
+        let app = app.unwrap();
+        app.invoke_open_tool(DockedTool::Array);
+        ui.borrow()
+            .repeat
+            .as_ref()
+            .unwrap()
+            .open(&mut lock(&session_of(&ui)), false);
     });
     root_callback!(app, ui, on_surface_scatter, |app| {
-        let shared = session_of(&ui);
-        if ui.borrow().repeat.is_none() {
-            match repeat_ui::Controller::new_with_access(&file_access(&ui)) {
-                Ok(controller) => ui.borrow_mut().repeat = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let ui = ui.borrow();
-        let controller = ui.repeat.as_ref().unwrap();
-        match controller.initialize_scatter(&lock(&shared)) {
-            Ok(()) => {
-                let _ = controller.window.show();
-            }
-            Err(error) => app.unwrap().set_message(error.into()),
-        }
+        let app = app.unwrap();
+        app.invoke_open_tool(DockedTool::Scatter);
+        ui.borrow()
+            .repeat
+            .as_ref()
+            .unwrap()
+            .open(&mut lock(&session_of(&ui)), true);
     });
     root_callback!(app, ui, on_object_groups, |app| {
         let mut ui = ui.borrow_mut();
@@ -2280,10 +2366,22 @@ fn create_document_window(
         }
     });
     root_callback!(app, ui, on_prefabs, |app| {
+        let shared_ui = Rc::downgrade(&ui);
         let mut ui = ui.borrow_mut();
         if ui.prefabs.is_none() {
             match prefabs_ui::Controller::new_with_access(&ui.session, &ui.document_access()) {
-                Ok(controller) => ui.prefabs = Some(controller),
+                Ok(controller) => {
+                    controller.window.on_placed({
+                        let (app, ui) = (app.clone(), shared_ui.clone());
+                        move || {
+                            if let (Some(app), Some(ui)) = (app.upgrade(), ui.upgrade()) {
+                                open_paste_tool(&app, &ui);
+                                paste_ui::settle(&app, &mut lock(&session_of(&ui)));
+                            }
+                        }
+                    });
+                    ui.prefabs = Some(controller);
+                }
                 Err(error) => {
                     app.unwrap().set_message(error.to_string().into());
                     return;
@@ -2295,27 +2393,13 @@ fn create_document_window(
         }
     });
     root_callback!(app, ui, on_place_on_surface, |app| {
-        let shared = session_of(&ui);
-        if ui.borrow().placement.is_none() {
-            match placement_ui::Controller::new_with_access(&file_access(&ui)) {
-                Ok(controller) => ui.borrow_mut().placement = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
-        }
-        let ui = ui.borrow();
-        let controller = ui.placement.as_ref().unwrap();
-        controller.window.set_aspect(
-            app.unwrap().get_viewport_width() / app.unwrap().get_viewport_height().max(1.0),
-        );
-        show_inspector_tool(
-            &app.unwrap(),
-            &shared,
-            |session| controller.initialize(session),
-            || controller.window.show(),
-        );
+        let app = app.unwrap();
+        app.invoke_open_tool(DockedTool::Placement);
+        ui.borrow()
+            .placement
+            .as_ref()
+            .unwrap()
+            .open(&mut lock(&session_of(&ui)));
     });
     root_callback!(app, ui, on_browse_particle, |app| {
         let shared = session_of(&ui);
@@ -2359,14 +2443,8 @@ fn create_document_window(
     });
     root_callback!(app, ui, on_browse_model, |app| {
         let shared = session_of(&ui);
-        if ui.borrow().model_browser.is_none() {
-            match model_browser_ui::Controller::new_with_access(&file_access(&ui)) {
-                Ok(controller) => ui.borrow_mut().model_browser = Some(controller),
-                Err(error) => {
-                    app.unwrap().set_message(error.to_string().into());
-                    return;
-                }
-            }
+        if !model_browser_ready(&app.unwrap(), &ui) {
+            return;
         }
         let ui = ui.borrow();
         let controller = ui.model_browser.as_ref().unwrap();
@@ -2561,6 +2639,11 @@ fn create_document_window(
                 return;
             }
             if button == 0 && down {
+                if app.get_docked_tool() == DockedTool::Texture
+                    && let Some(controller) = &ui.texture_tool
+                {
+                    controller.keep_changes(&mut lock(&ui.session));
+                }
                 ui.object_cycle = object_picking::Gesture::default();
             } else if button != 0 && down {
                 ui.object_cycle.cancel();
@@ -2587,7 +2670,7 @@ fn create_document_window(
             }
             if button == 0 && overlay_handles_interactive(&app, &lock(&ui.session), ui.viewport.camera) {
                 let Some(controller) = &ui.overlay else {
-                    app.set_message("Open Overlay… and Show draft before using shared corner handles.".into());
+                    app.set_message("Open Fit overlays to faces… and click Show draft to use these corner handles.".into());
                     return;
                 };
                 let pointer = Pointer {
@@ -2620,7 +2703,7 @@ fn create_document_window(
             let path_handling = !lock(&ui.session).linked_path()["preview"]["handles"].is_null();
             if button == 0 && path_handling {
                 let Some(controller) = &ui.linked_path else {
-                    app.set_message("Open Linked paths… and Review preview before moving nodes.".into());
+                    app.set_message("An agent is editing this path. Open Edit linked path… and click Review preview to take over.".into());
                     return;
                 };
                 let pointer = Pointer {
@@ -2642,7 +2725,7 @@ fn create_document_window(
                 if down {
                     ui.pick_release = true;
                     let Some(controller) = ui.linked_path.as_ref() else {
-                        app.set_message("Open Linked paths… and Review preview before picking.".into());
+                        app.set_message("An agent is editing this path. Open Edit linked path… and click Review preview to take over.".into());
                         return;
                     };
                     let mut session = lock(&ui.session);
@@ -2703,86 +2786,104 @@ fn create_document_window(
             }
             let rope_report = lock(&ui.session).get_rope_placement();
             let rope_picking = !rope_report["draft"]["picking_endpoint"].is_null();
-            if button == 0 && rope_picking {
-                if down {
-                    ui.pick_release = true;
-                    if rope_report["draft"]["owner"] != Actor::User.label() {
-                        app.set_message("Review shared placement in Place rope… before picking endpoints.".into());
-                        return;
-                    }
-                    let Some(controller) = &ui.rope_placement else {
-                        app.set_message("Open Place rope… and review shared placement before picking endpoints.".into());
-                        return;
-                    };
-                    let mut session = lock(&ui.session);
-                    let result = if session.camera() != ui.viewport.camera {
-                        Err("Viewport camera changed; choose Pick start or Pick end again".into())
-                    } else {
-                        controller.pick_at_pixel(
-                            &mut session,
-                            DVec2::new(f64::from(x), f64::from(y)),
-                            (
-                                viewport_size.0.round().max(1.0) as u32,
-                                viewport_size.1.round().max(1.0) as u32,
-                            ),
-                        )
-                    };
-                    if let Err(error) = result {
-                        controller.report_error(&session, &error);
-                        app.set_message(error.into());
-                        let _ = controller.window.show();
-                    } else {
-                        app.set_message("Rope endpoint picked. Review the pending span, then Apply rope.".into());
-                    }
-                    refresh_interaction(&app, &session);
-                }
-                return;
+            if button == 0 && down && rope_picking && app.get_docked_tool() != DockedTool::Rope {
+                app.invoke_open_tool(DockedTool::Rope);
+                rope_tool_ui::open(&app, &mut lock(&ui.session));
             }
             let entity_picking =
                 lock(&ui.session).get_entity_placement()["draft"]["picking"] == true;
-            if button == 0 && entity_picking {
+            if button == 0 && down && entity_picking && app.get_docked_tool() != DockedTool::Entity {
+                app.invoke_open_tool(DockedTool::Entity);
+                if let Some(controller) = &ui.entity_tool {
+                    controller.open(&mut lock(&ui.session));
+                }
+            }
+            let drawing_tool = app.get_docked_tool();
+            if button == 0 && app.get_drawing_tool() {
                 if down {
                     ui.pick_release = true;
-                    if ui.entity_placement.is_none() {
-                        match entity_placement_ui::Controller::new_with_access(&ui.document_access()) {
-                            Ok(controller) => ui.entity_placement = Some(controller),
-                            Err(error) => {
-                                app.set_message(error.to_string().into());
-                                return;
-                            }
-                        }
-                    }
-                    let controller = ui.entity_placement.as_ref().unwrap();
-                    let size = (viewport_size.0.max(1.0), viewport_size.1.max(1.0));
-                    let (origin, direction) = ui.viewport.camera.ray(
-                        2.0 * x / size.0 - 1.0,
-                        1.0 - 2.0 * y / size.1,
-                        size.0 / size.1,
-                    );
-                    let result = {
-                        let mut session = lock(&ui.session);
-                        controller.initialize(&session, "light");
-                        controller.pick_at_ray(
-                            &mut session,
-                            Ray {
-                                origin: origin.as_dvec3(),
-                                direction: direction.as_dvec3(),
-                            },
-                        )
+                    let pointer = Pointer {
+                        position: glam::DVec2::new(f64::from(x), f64::from(y)),
+                        size: (
+                            viewport_size.0.round().max(1.0) as u32,
+                            viewport_size.1.round().max(1.0) as u32,
+                        ),
                     };
-                    match result {
-                        Ok(()) => {
-                            let _ = controller.window.show();
-                            app.set_message(
-                                "Review the entity bounds, then Apply entity or Cancel.".into(),
-                            );
-                        }
-                        Err(error) => {
-                            if !controller.window.get_owned() {
-                                let _ = controller.window.show();
+                    let mut session = lock(&ui.session);
+                    let camera = ui.viewport.camera;
+                    let result = match drawing_tool {
+                        DockedTool::Shape => primitive_ui::place(
+                            &app.global::<ShapeTool>(),
+                            &mut session,
+                            camera,
+                            pointer,
+                        ),
+                        DockedTool::Entity => {
+                            if let Some(controller) = &ui.entity_tool {
+                                controller.place(&mut session, camera, pointer);
                             }
-                            app.set_message(error.into());
+                            Ok(())
                         }
+                        DockedTool::Rope => {
+                            let tool = app.global::<RopeTool>();
+                            if let Err(error) =
+                                rope_tool_ui::place(&tool, &mut session, camera, pointer)
+                            {
+                                tool.set_message(error.into());
+                            }
+                            Ok(())
+                        }
+                        DockedTool::Paste => {
+                            let tool = app.global::<PasteTool>();
+                            if let Err(error) =
+                                paste_ui::place(&tool, &mut session, camera, pointer)
+                            {
+                                tool.set_message(error.into());
+                            }
+                            Ok(())
+                        }
+                        DockedTool::Overlay => {
+                            let placed = ui
+                                .overlay_tool
+                                .as_ref()
+                                .map_or(Ok(()), |controller| {
+                                    controller.place(&mut session, camera, pointer)
+                                });
+                            if let Err(error) = placed {
+                                app.global::<OverlayTool>().set_message(error.into());
+                            }
+                            Ok(())
+                        }
+                        DockedTool::Path => {
+                            let placed = ui
+                                .path_tool
+                                .as_ref()
+                                .map_or(Ok(()), |controller| {
+                                    controller.add_point(&mut session, camera, pointer)
+                                });
+                            if let Err(error) = placed {
+                                app.global::<PathTool>().set_message(error.into());
+                            }
+                            Ok(())
+                        }
+                        DockedTool::Measure => {
+                            let placed = ui
+                                .measure_tool
+                                .as_ref()
+                                .map_or(Ok(()), |controller| {
+                                    controller.place(&mut session, camera, pointer)
+                                });
+                            if let Err(error) = placed {
+                                app.global::<MeasureTool>().set_message(error.into());
+                            }
+                            Ok(())
+                        }
+                        _ => ui.polygon.as_ref().map_or(Ok(()), |controller| {
+                            controller.add_corner(&mut session, camera, pointer)
+                        }),
+                    };
+                    if let Err(error) = result {
+                        app.set_message(error.into());
                     }
                 }
                 return;
@@ -2791,18 +2892,11 @@ fn create_document_window(
             if button == 0 && placement_picking {
                 if down {
                     ui.pick_release = true;
-                    if ui.placement.is_none() {
-                        match placement_ui::Controller::new_with_access(&ui.document_access()) {
-                            Ok(controller) => ui.placement = Some(controller),
-                            Err(error) => {
-                                app.set_message(error.to_string().into());
-                                return;
-                            }
-                        }
+                    if app.get_docked_tool() != DockedTool::Placement {
+                        app.invoke_open_tool(DockedTool::Placement);
                     }
                     let controller = ui.placement.as_ref().unwrap();
                     let size = (viewport_size.0.max(1.0), viewport_size.1.max(1.0));
-                    controller.window.set_aspect(size.0 / size.1);
                     let (origin, direction) = ui.viewport.camera.ray(
                         2.0 * x / size.0 - 1.0,
                         1.0 - 2.0 * y / size.1,
@@ -2810,24 +2904,17 @@ fn create_document_window(
                     );
                     let result = {
                         let mut session = lock(&ui.session);
-                        controller.initialize(&mut session).and_then(|_| {
-                            controller.pick_at_ray(
-                                &mut session,
-                                Ray {
-                                    origin: origin.as_dvec3(),
-                                    direction: direction.as_dvec3(),
-                                },
-                            )
-                        })
+                        controller.refresh(&mut session);
+                        controller.pick_at_ray(
+                            &mut session,
+                            Ray {
+                                origin: origin.as_dvec3(),
+                                direction: direction.as_dvec3(),
+                            },
+                        )
                     };
-                    match result {
-                        Ok(()) => {
-                            let _ = controller.window.show();
-                            app.set_message(
-                                "Review the surface placement, then Apply or Cancel.".into(),
-                            );
-                        }
-                        Err(error) => app.set_message(error.into()),
+                    if let Err(error) = result {
+                        app.set_message(error.into());
                     }
                 }
                 return;
@@ -3543,10 +3630,13 @@ fn create_document_window(
                         ui.seen_materials = session.materials().generation();
                         refresh_material_preview(&app, &mut session);
                         refresh_texture_brush_sample_assets(&app, &session);
-                        if let Some(window) = &ui.primitive_window
-                            && window.window().is_visible()
+                        if app.get_docked_tool() == DockedTool::Texture
+                            && let Some(controller) = &ui.texture_tool
                         {
-                            primitive_ui::refresh(window, &mut session);
+                            controller.refresh_material(&session);
+                        }
+                        if app.get_docked_tool() == DockedTool::Shape {
+                            primitive_ui::refresh(&app.global::<ShapeTool>(), &mut session);
                         }
                         if let Some(window) = &ui.components_window
                             && window.window().is_visible()
@@ -3568,8 +3658,8 @@ fn create_document_window(
                         {
                             controller.refresh_materials(&session);
                         }
-                        if let Some(controller) = &ui.polygon
-                            && controller.window.window().is_visible()
+                        if app.get_docked_tool() == DockedTool::Polygon
+                            && let Some(controller) = &ui.polygon
                         {
                             controller.refresh_material(&session);
                         }
@@ -3581,6 +3671,11 @@ fn create_document_window(
                         ui.seen_definitions_status = session.definitions_status_serial();
                         if let Some(window) = &ui.entity_window {
                             refresh_entity_window(window, &session);
+                        }
+                        if app.get_docked_tool() == DockedTool::Entity
+                            && let Some(controller) = &ui.entity_tool
+                        {
+                            controller.refresh_classes(&session);
                         }
                         if let Some(window) = &ui.material_window
                             && window.window().is_visible()
@@ -3676,11 +3771,6 @@ fn create_document_window(
                             preview_error.push_str(&format!("Viewport unavailable: {error}"));
                         }
                         app.set_preview_error(preview_error.into());
-                        if let Some(controller) = &ui.volume
-                            && controller.window.window().is_visible()
-                        {
-                            controller.refresh(&session);
-                        }
                         if let Some(controller) = &ui.surface_group
                             && controller.window.window().is_visible()
                         {
@@ -3705,21 +3795,6 @@ fn create_document_window(
                             && controller.window.window().is_visible()
                         {
                             controller.refresh(&mut session);
-                        }
-                        if let Some(controller) = &ui.repeat
-                            && controller.window.window().is_visible()
-                        {
-                            controller.refresh(&session);
-                        }
-                        if let Some(controller) = &ui.clipboard
-                            && controller.window.window().is_visible()
-                        {
-                            controller.refresh(&session);
-                        }
-                        if let Some(controller) = &ui.placement
-                            && (controller.window.window().is_visible() || controller.is_picking())
-                        {
-                            controller.refresh(&session);
                         }
                         if let Some(controller) = &ui.lighting
                             && controller.window.window().is_visible()
@@ -3800,26 +3875,6 @@ fn create_document_window(
                             && controller.window.window().is_visible()
                         {
                             controller.refresh(&mut session);
-                        }
-                        if let Some(controller) = &ui.repeat
-                            && controller.window.window().is_visible()
-                        {
-                            controller.refresh(&session);
-                        }
-                        if let Some(controller) = &ui.clipboard
-                            && controller.window.window().is_visible()
-                        {
-                            controller.refresh(&session);
-                        }
-                        if let Some(controller) = &ui.placement
-                            && (controller.window.window().is_visible() || controller.is_picking())
-                        {
-                            controller.refresh(&session);
-                        }
-                        if let Some(controller) = &ui.volume
-                            && controller.window.window().is_visible()
-                        {
-                            controller.refresh(&session);
                         }
                         if let Some(controller) = &ui.surface_group
                             && controller.window.window().is_visible()
@@ -3942,15 +3997,18 @@ fn create_document_window(
                     }
                     if session.primitive_serial() != ui.seen_primitive {
                         ui.seen_primitive = session.primitive_serial();
-                        if let Some(window) = &ui.primitive_window
-                            && window.window().is_visible()
+                        if app.get_docked_tool() == DockedTool::Texture
+                            && let Some(controller) = &ui.texture_tool
                         {
-                            primitive_ui::refresh(window, &mut session);
+                            controller.refresh_material(&session);
                         }
-                        if let Some(controller) = &ui.polygon
-                            && controller.window.window().is_visible()
+                        if app.get_docked_tool() == DockedTool::Shape {
+                            primitive_ui::refresh(&app.global::<ShapeTool>(), &mut session);
+                        }
+                        if app.get_docked_tool() == DockedTool::Polygon
+                            && let Some(controller) = &ui.polygon
                         {
-                            controller.refresh(&session);
+                            controller.refresh(&mut session);
                         }
                     }
                     let context = (session.context_serial(), session.scene_serial());
@@ -4044,6 +4102,7 @@ fn create_document_window(
                 if let Some(layout) = workspace_layout {
                     workspace_defaults_ui::adopt_layout(&app, layout);
                 }
+                refresh_outdated_ropes(ui, now);
 
                 if now.duration_since(ui.last_log_refresh) >= Duration::from_millis(500) {
                     ui.last_log_refresh = now;
@@ -4069,21 +4128,7 @@ fn create_document_window(
                         lock(&ui.session).selection_preferences_error().is_some(),
                     );
                     shortcuts_ui::refresh_hint(&app, &lock(&ui.session));
-                    if let Some(window) = &ui.hollow_window
-                        && window.window().is_visible()
-                    {
-                        hollow_ui::refresh_changed(window, &lock(&ui.session));
-                    }
-                    if let Some(window) = &ui.carve_window
-                        && window.window().is_visible()
-                    {
-                        carve_ui::refresh_changed(window, &lock(&ui.session));
-                    }
-                    if let Some(window) = &ui.merge_window
-                        && window.window().is_visible()
-                    {
-                        merge_ui::refresh_changed(window, &lock(&ui.session));
-                    }
+                    refresh_docked_tool(&app, ui, &mut lock(&ui.session));
                     if let Some(window) = &ui.components_window
                         && window.window().is_visible()
                     {
@@ -4233,18 +4278,6 @@ fn create_document_window(
                         || measurement_picking
                         || path_picking,
                 );
-                if let Some(controller) = &ui.entity_placement
-                    && controller.window.window().is_visible()
-                {
-                    controller.refresh(&lock(&ui.session));
-                }
-                if let Some(controller) = &ui.rope_placement {
-                    controller.set_viewport((
-                        app.get_viewport_width().round().max(1.0) as u32,
-                        app.get_viewport_height().round().max(1.0) as u32,
-                    ));
-                    controller.refresh(&lock(&ui.session));
-                }
                 app.set_terrain_triangle_picking(
                     ui.terrain_triangles
                         .as_ref()

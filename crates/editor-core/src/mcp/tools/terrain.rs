@@ -615,7 +615,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Atomically retain exact terrain vertices inside a guarded volume box as the shared cyan selection/brush mask. Arguments and filtering match get_terrain_volume_vertices. Returns targets and highlight token/kind/stale state. Source/history/face selection stay fixed; invalid/stale batches preserve prior guides. UI: preview Select a volume… then Vertices mode → Select in volume."
+        description = "Atomically retain exact terrain vertices inside a guarded volume box as the shared cyan selection/brush mask. Arguments and filtering match get_terrain_volume_vertices. Returns targets and highlight token/kind/stale state. Source/history/face selection stay fixed; invalid/stale batches preserve prior guides. UI: preview Select in a box… then Vertices mode → Select in volume."
     )]
     pub(in crate::mcp) fn select_terrain_vertices_in_volume(
         &self,
@@ -753,7 +753,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Find native terrain triangles within a current select_volume(preview=true) box, using its contained/intersecting rule and actual displaced positions. volume_token is required; faces defaults to selected terrain faces (1–16). Hidden owners/tool-filtered faces stay excluded. Returns bounded targets suitable for highlight_terrain_triangles or classification edits, without changing VMF/history/face selection. Stale/replaced volume tokens reject. UI: preview a Select a volume… box, then Terrain triangles… → Select in volume.",
+        description = "Find native terrain triangles within a current select_volume(preview=true) box, using its contained/intersecting rule and actual displaced positions. volume_token is required; faces defaults to selected terrain faces (1–16). Hidden owners/tool-filtered faces stay excluded. Returns bounded targets suitable for highlight_terrain_triangles or classification edits, without changing VMF/history/face selection. Stale/replaced volume tokens reject. UI: preview a Select in a box… box, then Terrain triangles… → Select in volume.",
         annotations(read_only_hint = true)
     )]
     pub(in crate::mcp) fn get_terrain_volume_triangles(

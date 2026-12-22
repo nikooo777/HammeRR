@@ -5,7 +5,7 @@
 Fit flat faces independently or together, or automatically pack separate face UV islands into a rectangular part of an existing material image.
 
 1. Click **Faces** in the toolbar and select faces.
-2. Open **Edit face textures…**, then **Fit atlas region…**.
+2. Open **Wrap, copy or vary textures…**, then **Fit atlas region…**.
 3. Enter **Material**, or click **Browse…**. Then click **Load image**.
 4. Drag between two edges on the image, or enter **X**, **Y**, **Width** and **Height** in source image pixels.
 5. Set **Padding** in whole source image pixels. Use `0` for the full rectangle.

@@ -2,25 +2,29 @@
 
 # Cut, copy and paste
 
-Transfer a detached set of objects within or between maps.
+Copy objects within a map, or from one map to another.
 
-1. Choose **Objects** in the toolbar.
-2. Select the objects.
-3. Click **Copy** or **Cut**.
-4. Open the destination map if required.
-5. Click **Paste…**.
-6. Check **Destination** and the object counts.
-7. Under **Placement**, choose **Same place**, or **Moved** and enter **Move by**.
-8. If needed, expand **Rotate and scale** and set **Rotation (°)** and **Scale**.
-9. Leave **Rotate around** at **Center**, or choose **Custom** and enter **Pivot**.
-10. Set **Keep textures attached** as required.
-11. Review external links.
-12. Click **Preview**.
-13. Inspect the result.
-14. Click **Apply paste**.
+1. Choose **Objects** in the toolbar and select the objects.
+2. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to copy or <kbd>Ctrl</kbd>+<kbd>X</kbd> to cut.
+3. Open the other map if required.
+4. Press <kbd>Ctrl</kbd>+<kbd>V</kbd>.
+
+The copy lands at the original place. If the original is still there, the copy moves
+one grid step aside. It is selected, ready to move. Paste is one Undo step.
+Text fields retain their normal text shortcuts.
+
+## Move, turn or scale the copy
+
+1. Open **Edit → Paste special…**. The copy appears as a preview.
+2. Click in the viewport to put it there, or enter **Move by**. **Original place**
+   moves it back.
+3. If needed, open **Rotate and scale**. Leave **Around** at **Center**, or choose
+   **Custom point** and enter it.
+4. Set **Keep textures attached** as required.
+5. Click **Paste**, or press <kbd>Enter</kbd>.
 
 Scale and rotation use world XYZ axes around the source pivot, with positive scale first.
-Custom pivot coordinates belong to the copied map.
+A custom point uses the coordinates of the copied map.
 **Move by** is added last, in world units.
 Saved face partitions transfer with their materials and texture plans.
 
@@ -28,20 +32,20 @@ Saved face partitions transfer with their materials and texture plans.
 
 Left: source. Right: a 35° rotation and 1.25× scale with textures attached.
 
-Viewport shortcuts are <kbd>Ctrl</kbd>+<kbd>C</kbd>, <kbd>Ctrl</kbd>+<kbd>X</kbd> and <kbd>Ctrl</kbd>+<kbd>V</kbd>.
-Text fields retain their normal text shortcuts.
-Cancel discards the paste preview; a completed Cut remains a separate Undo step.
+**Cancel** or <kbd>Escape</kbd> discards the preview; a completed Cut remains a separate Undo step.
 
 ## References
 
-Supported internal references follow the new unique names.
-External references require **Keep links to objects outside the copy**.
-For an unchanged same-map Cut, **Give cut objects their old names back** can reconnect incoming references.
+Links between the copied objects follow their new unique names. **New names** lists them.
+Links to other objects stay as they are. Paste special lists them. Clear
+**Keep links to objects outside the copy** to make sure that a copy has none; the
+paste then stops at the first one.
+When you cut and paste in the same map, the objects get their old names back, so links to them work again.
 An intervening edit, Undo or definition reload invalidates that receipt.
 
 ## Between editors
 
-**Read clipboard** and **Copy to clipboard** use UTF-8 VMF text for HammeRR.
+Copy, Cut and Paste use the system clipboard with UTF-8 VMF text, so they work between HammeRR windows.
 Hammer/Hammer++ keeps copied map objects in process; ordinary VMF text is not its native object-paste format.
 Use a VMF file to hand objects between these editors.
 

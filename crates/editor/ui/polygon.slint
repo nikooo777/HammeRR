@@ -1,126 +1,86 @@
 import { Theme } from "theme.slint";
-import { Icon, IconButton, MaterialField, SectionHeader } from "kit.slint";
-import {Button,CheckBox,ComboBox,LineEdit,ScrollView} from "widgets.slint";
+import { FieldRow, Icon, IconButton, MaterialBlock, SectionHeader, Segmented, ToolPanel } from "kit.slint";
+import { Button, LineEdit } from "widgets.slint";
 
-export struct PolygonCorner { label:string, u:string, v:string, x:float, y:float }
+export struct PolygonCorner { u: string, v: string }
 
-export component PolygonWindow inherits Window {
-    default-font-size: Theme.font;
-    background: Theme.panel;
-    title:"Draw polygon - HammeRR";preferred-width: 860px;
-    preferred-height: 680px;
-    min-width: 760px;
-    min-height: 620px;
-    in-out property <int> axis:2;
-    in-out property <string> base:"0";
-    in-out property <string> depth:"64";
-    in-out property <bool> snap:true;
-    in-out property <string> center-u:"0";
-    in-out property <string> center-v:"0";
-    in-out property <string> span:"512";
-    in-out property <string> corner-u:"0";
-    in-out property <string> corner-v:"0";
+export global PolygonTool {
+    in-out property <int> axis: 2;
+    in-out property <string> start: "0";
+    in-out property <string> depth: "64";
     in-out property <string> material;
     in property <image> material-image;
     in property <[PolygonCorner]> corners;
-    in property <string> outline;
+    in property <bool> ready;
     in property <string> summary;
     in property <string> message;
-    in property <bool> ready;
-    in property <float> aspect:1;
-    callback add-corner();callback draw-corner(float,float);callback remove-corner(int);
-    callback clear-corners();callback undo-corner();callback change-corner(int,string,string);
-    callback edited();callback view-edited();callback preview();callback frame();
-    callback apply();callback cancel();callback browse-material();
-    forward-focus:dialog-focus;
-    dialog-focus:=FocusScope {
-        key-pressed(event)=>{if event.text==Key.Escape{root.cancel();accept}else{reject}}
+    in-out property <bool> preview-due;
+    callback edited();
+    callback change-corner(int, string, string);
+    callback remove-corner(int);
+    callback undo-corner();
+    callback clear-corners();
+    callback preview();
+    callback apply();
+    callback cancel();
+    callback browse-material();
+}
+
+export component PolygonPanel inherits ToolPanel {
+    title: "Draw polygon";
+    hint: PolygonTool.corners.length == 0 ? "Click in a view to place the first corner. In 3D, click a surface to draw on it."
+        : PolygonTool.corners.length < 3 ? "Click the next corners around the outline. It closes by itself."
+        : "Click to add more corners. Backspace removes the last one.";
+    summary: PolygonTool.summary;
+    message: PolygonTool.message;
+    apply-text: "Create brushes";
+    ready: PolygonTool.ready;
+    preview-due <=> PolygonTool.preview-due;
+    preview => { PolygonTool.preview(); }
+    apply => { PolygonTool.apply(); }
+    cancel => { PolygonTool.cancel(); }
+    FieldRow {
+        label: "Direction"; inset: false;
         VerticalLayout {
-            padding: Theme.space-xl;spacing:Theme.space-lg;
-            Text {text:"Draw polygon";font-size: Theme.font-display;font-weight:600;}
-            Text {text:"Click the corners in order around the outline. It closes by itself.";wrap:word-wrap;color:Theme.text-muted;}
-            HorizontalLayout {
-                spacing:Theme.space;
-                Text {text:"Plane";vertical-alignment:center;color:Theme.text-muted;}
-                ComboBox {width:200px;model:["YZ · depth along X","XZ · depth along Y","XY · depth along Z"];current-index<=>root.axis;selected=>{root.edited();}}
-                Rectangle {horizontal-stretch:1;}
-                Text {text:"Start";vertical-alignment:center;color:Theme.text-muted;}
-                LineEdit {width:75px;text<=>root.base;input-type:decimal;edited=>{root.edited();}}
-                Text {text:"Depth";vertical-alignment:center;color:Theme.text-muted;}
-                LineEdit {width:75px;text<=>root.depth;input-type:decimal;edited=>{root.edited();}}
-                CheckBox {text:"Snap corners to grid";checked<=>root.snap;toggled=>{root.edited();}}
-            }
-            HorizontalLayout {
-                spacing:Theme.space-xl;vertical-stretch:1;
-                VerticalLayout {
-                    spacing:Theme.space;horizontal-stretch:1;
-                    Rectangle {
-                        background:Theme.control;border-width:1px;border-color:Theme.border-strong;clip:true;
-                        min-height:320px;vertical-stretch:1;
-                        pad:=Rectangle {
-                        width:min(parent.width,parent.height);height:self.width;
-                        x:(parent.width - self.width)/2;y:(parent.height - self.height)/2;
-                        for i in 17:Rectangle {x:parent.width*i/16;y:0;width:1px;height:parent.height;background:i==8 ? Theme.border-strong : Theme.border;}
-                        for i in 17:Rectangle {x:0;y:parent.height*i/16;width:parent.width;height:1px;background:i==8 ? Theme.border-strong : Theme.border;}
-                        Path {width:parent.width;height:parent.height;viewbox-width:512;viewbox-height:512;commands:root.outline;stroke:Theme.info;stroke-width:2px;fill:Theme.info-soft;}
-                        for corner in root.corners:Rectangle {
-                            x:parent.width*corner.x - 4px;y:parent.height*corner.y - 4px;
-                            width:8px;height:8px;border-radius:4px;background:Theme.warning;
-                        }
-                        TouchArea {clicked=>{root.draw-corner(self.mouse-x/self.width,self.mouse-y/self.height);}}
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing:Theme.space;
-                        Text {text:"View center";vertical-alignment:center;color:Theme.text-muted;}
-                        LineEdit {width:90px;text<=>root.center-u;input-type:decimal;edited=>{root.view-edited();}}
-                        LineEdit {width:90px;text<=>root.center-v;input-type:decimal;edited=>{root.view-edited();}}
-                        Text {text:"Span";vertical-alignment:center;color:Theme.text-muted;}
-                        LineEdit {width:90px;text<=>root.span;input-type:decimal;edited=>{root.view-edited();}}
-                    }
-                    HorizontalLayout {
-                        spacing:Theme.space;
-                        Button {text:"Undo corner";enabled:root.corners.length>0;clicked=>{root.undo-corner();}}
-                        Button {text:"Clear outline";enabled:root.corners.length>0;clicked=>{root.clear-corners();}}
-                        Rectangle {horizontal-stretch:1;}
-                    }
-                }
-                VerticalLayout {
-                    width:300px;horizontal-stretch:0;spacing:Theme.space;
-                    SectionHeader { text: root.axis == 0 ? "CORNERS · Y / Z" : root.axis == 1 ? "CORNERS · X / Z" : "CORNERS · X / Y"; collapsible: false; inset: false; }
-                    ScrollView {
-                        vertical-stretch:1;
-                        VerticalLayout {
-                            spacing:Theme.space-xs;
-                            for corner[index] in root.corners:HorizontalLayout {
-                                spacing:Theme.space-xs;min-height:32px;max-height:32px;
-                                Text {text:corner.label;vertical-alignment:center;width:22px;}
-                                LineEdit {width:90px;text:corner.u;input-type:decimal;accepted=>{root.change-corner(index,self.text,corner.v);}}
-                                LineEdit {width:90px;text:corner.v;input-type:decimal;accepted=>{root.change-corner(index,corner.u,self.text);}}
-                                IconButton { icon: Icon.trash; tooltip: "Remove corner"; clicked => { root.remove-corner(index); } }
-                            }
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing:Theme.space-xs;
-                        LineEdit {width:85px;text<=>root.corner-u;input-type:decimal;}
-                        LineEdit {width:85px;text<=>root.corner-v;input-type:decimal;}
-                        Button {text:"Add corner";width:90px;clicked=>{root.add-corner();}}
-                    }
-                    Text {text:"Press Enter to apply a changed corner. A concave outline becomes several brushes.";wrap:word-wrap;color:Theme.text-faint;}
-                }
-            }
-            MaterialField { thumbnail: root.material-image; material <=> root.material; edited => { root.edited(); } browse => { root.browse-material(); } }
-            if root.summary!="": Text {text:root.summary;wrap:word-wrap;}
-            if root.message!="": Text {text:root.message;wrap:word-wrap;color:Theme.text-muted;}
-            HorizontalLayout {
-                spacing:Theme.space;
-                Button {text:"Cancel";clicked=>{root.cancel();}}
-                Rectangle {horizontal-stretch:1;}
-                Button {text:"Preview polygon";enabled:root.corners.length>=3;clicked=>{root.preview();}}
-                Button {text:"Frame preview";enabled:root.ready;clicked=>{root.frame();}}
-                Button {text:"Create brushes";primary:true;enabled:root.ready;clicked=>{root.apply();}}
-            }
+            alignment: center;
+            Segmented { label: "direction"; options: ["X", "Y", "Z"]; current: PolygonTool.axis; activated(index) => { PolygonTool.axis = index; PolygonTool.edited(); } }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    FieldRow {
+        label: "Depth"; inset: false;
+        LineEdit { horizontal-stretch: 1; text <=> PolygonTool.depth; input-type: decimal; accessible-label: "Depth"; edited => { PolygonTool.edited(); } }
+        Text { text: "units"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    FieldRow {
+        label: "Starts at"; inset: false;
+        LineEdit { horizontal-stretch: 1; text <=> PolygonTool.start; input-type: decimal; accessible-label: "Start position"; edited => { PolygonTool.edited(); } }
+        Text { text: PolygonTool.axis == 0 ? "on X" : PolygonTool.axis == 1 ? "on Y" : "on Z"; color: Theme.text-muted; vertical-alignment: center; }
+    }
+    SectionHeader { text: "Corners"; detail: PolygonTool.corners.length > 0 ? PolygonTool.corners.length : ""; inset: false; collapsible: false; }
+    if PolygonTool.corners.length > 0: HorizontalLayout {
+        spacing: Theme.space-sm;
+        Rectangle { width: 20px; }
+        Text { text: PolygonTool.axis == 0 ? "Y" : "X"; color: Theme.text-faint; font-size: Theme.font-small; horizontal-stretch: 1; preferred-width: 0px; }
+        Text { text: PolygonTool.axis == 2 ? "Y" : "Z"; color: Theme.text-faint; font-size: Theme.font-small; horizontal-stretch: 1; preferred-width: 0px; }
+        Rectangle { width: 26px; }
+    }
+    for corner[index] in PolygonTool.corners: HorizontalLayout {
+        spacing: Theme.space-sm;
+        Text { text: index + 1; width: 20px; color: Theme.text-muted; vertical-alignment: center; }
+        u := LineEdit { horizontal-stretch: 1; min-width: 40px; preferred-width: 0px; text: corner.u; input-type: decimal; accessible-label: "Corner \{index + 1} first coordinate"; edited(value) => { PolygonTool.change-corner(index, value, v.text); } }
+        v := LineEdit { horizontal-stretch: 1; min-width: 40px; preferred-width: 0px; text: corner.v; input-type: decimal; accessible-label: "Corner \{index + 1} second coordinate"; edited(value) => { PolygonTool.change-corner(index, u.text, value); } }
+        VerticalLayout {
+            alignment: center;
+            IconButton { icon: Icon.trash; tooltip: "Remove corner"; clicked => { PolygonTool.remove-corner(index); } }
         }
     }
+    if PolygonTool.corners.length > 0: HorizontalLayout {
+        spacing: Theme.space;
+        Button { text: "Undo corner"; clicked => { PolygonTool.undo-corner(); } }
+        Button { text: "Start again"; clicked => { PolygonTool.clear-corners(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    SectionHeader { text: "Material"; inset: false; collapsible: false; }
+    MaterialBlock { thumbnail: PolygonTool.material-image; material <=> PolygonTool.material; edited => { PolygonTool.edited(); } browse => { PolygonTool.browse-material(); } }
 }

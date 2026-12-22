@@ -154,9 +154,6 @@ impl DocumentWindow {
                 .try_borrow_mut()
                 .map_err(|_| "The document view is busy; retry switching tabs")?;
             release_pane_input(app, &mut ui);
-            if let Some(controller) = &ui.rope_placement {
-                controller.suspend();
-            }
             if let Some(timer) = &self.frame_timer {
                 timer.stop();
             }
@@ -262,9 +259,6 @@ impl Drop for DocumentWindow {
 
 impl Ui {
     fn hide_children(&self, errors: &mut Vec<String>) {
-        if let Some(controller) = &self.rope_placement {
-            controller.suspend();
-        }
         if let Some(pickers) = &self.property_pickers {
             pickers.hide_windows(errors);
         }
@@ -302,14 +296,10 @@ impl Ui {
             statistics_window,
             pointfile_window,
             components_window,
-            hollow_window,
-            carve_window,
-            merge_window,
             recovery_window,
             recent_maps_window,
             checks_window,
             context_window,
-            primitive_window,
             rename_window,
             color_window,
             material_window,
@@ -318,20 +308,14 @@ impl Ui {
         hide_controller!(
             bulk_entities,
             bulk_rename,
-            polygon,
             linked_path,
             model,
             model_browser,
             model_animation,
             sounds,
             particles,
-            placement,
-            entity_placement,
             arrangement,
-            rope_placement,
             entity_gallery,
-            repeat,
-            clipboard,
             object_groups,
             layers,
             compile_region,
@@ -348,7 +332,6 @@ impl Ui {
             terrain_triangles,
             material_replace,
             surface_group,
-            volume,
             ropes,
             saved_views,
             history,

@@ -37,7 +37,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Arm start or end surface picking for the owned rope token using the latest pick_snapshot and captured camera/viewport. Omitted camera uses the shared camera. Subsequent ray or pixel picks must use this current capture. UI: Pick start / Pick end."
+        description = "Arm start or end surface picking for the owned rope token using the latest pick_snapshot and captured camera/viewport. Omitted camera uses the shared camera. Subsequent ray or pixel picks must use this current capture. UI: Place rope… → Start / End."
     )]
     pub(in crate::mcp) fn begin_rope_placement_pick(
         &self,
@@ -96,7 +96,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Stop surface picking for the matching owned rope token while retaining the draft and its settings. Does not edit the map. UI: Cancel picking."
+        description = "Stop surface picking for the matching owned rope token while retaining the draft and its settings. Does not edit the map. UI: Escape."
     )]
     pub(in crate::mcp) fn cancel_rope_placement_pick(
         &self,
@@ -109,7 +109,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Review and take ownership of the current rope draft, returning a new token. The old owner's token becomes invalid. Stale drafts remain unavailable; Cancel and Begin again for fresh endpoint picks. UI: Review shared placement."
+        description = "Review and take ownership of the current rope draft, returning a new token. The old owner's token becomes invalid. Stale drafts remain unavailable; Cancel and Begin again for fresh endpoint picks. UI: opening Place rope… takes the draft over."
     )]
     pub(in crate::mcp) fn review_rope_placement(
         &self,
@@ -122,7 +122,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Apply the owned ready rope preview as two uniquely named endpoint entities with their NextKey link in one atomic Undo step. Rechecks captured map, picks and asset sources; stale, foreign or replaced drafts reject without partial creation. UI: Apply rope."
+        description = "Apply the owned ready rope preview as two uniquely named endpoint entities with their NextKey link in one atomic Undo step. Rechecks captured map, picks and asset sources; stale, foreign or replaced drafts reject without partial creation. UI: Place rope… → Add rope."
     )]
     pub(in crate::mcp) fn apply_rope_placement(
         &self,

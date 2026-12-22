@@ -296,9 +296,7 @@ impl Session {
             return Err("Native float and Nearest byte require Retile surface triangles".into());
         }
         if request.partition_neighbors && !request.terrain_mode.allows_neighbor_partition() {
-            return Err(
-                "Partition selected neighbors is unavailable for Retile flat terrain".into(),
-            );
+            return Err("Split neighboring terrain is unavailable for Retile flat terrain".into());
         }
         let cutters = request.cutters;
         let targets = request.targets;

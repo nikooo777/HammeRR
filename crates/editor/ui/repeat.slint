@@ -1,30 +1,23 @@
 import { Theme } from "theme.slint";
-import { FieldRow, MutedText, SectionHeader, VectorRow } from "kit.slint";
-import { Button, CheckBox, ComboBox, LineEdit, ScrollView, SpinBox } from "widgets.slint";
+import { FieldRow, MutedText, SectionHeader, ToolPanel, VectorRow } from "kit.slint";
+import { Button, CheckBox, ComboBox, LineEdit, SpinBox } from "widgets.slint";
 
 component RangeRow inherits FieldRow {
     in-out property <string> minimum;
     in-out property <string> maximum;
     callback edited();
-    label-width: Theme.workspace-field-label-width;
     inset: false;
-    Text { text: "From"; vertical-alignment: center; color: Theme.text-muted; }
-    LineEdit { min-width: Theme.placement-field-min-width; horizontal-stretch: 1; text <=> root.minimum; input-type: decimal; edited => { root.edited(); } }
-    Text { text: "To"; vertical-alignment: center; color: Theme.text-muted; }
-    LineEdit { min-width: Theme.placement-field-min-width; horizontal-stretch: 1; text <=> root.maximum; input-type: decimal; edited => { root.edited(); } }
+    LineEdit { min-width: 56px; horizontal-stretch: 1; text <=> root.minimum; input-type: decimal; accessible-label: root.label + " from"; edited => { root.edited(); } }
+    Text { text: "to"; vertical-alignment: center; color: Theme.text-muted; }
+    LineEdit { min-width: 56px; horizontal-stretch: 1; text <=> root.maximum; input-type: decimal; accessible-label: root.label + " to"; edited => { root.edited(); } }
 }
 
-export component RepeatWindow inherits Window {
-    background: Theme.panel;
-    default-font-size: Theme.font;
-    title: (root.scatter-mode ? "Surface scatter" : "Repeat array") + " - HammeRR";
-    preferred-width: 600px;
-    preferred-height: root.scatter-mode ? 640px : 560px;
-    min-width: 540px;
-    min-height: 420px;
+export global RepeatTool {
     in property <bool> scatter-mode;
     in property <string> selection;
     in property <string> target-faces;
+    in property <bool> has-sources;
+    in property <bool> has-faces;
     in-out property <int> count: 3;
     in-out property <int> space-index: 0;
     in-out property <int> pivot-source: 0;
@@ -59,135 +52,105 @@ export component RepeatWindow inherits Window {
     in-out property <bool> texture-lock: true;
     in property <bool> ready;
     in property <string> summary;
+    in property <string> detail;
     in property <string> message;
+    in-out property <bool> preview-due;
     callback preview();
     callback apply();
     callback cancel();
     callback invalidate();
     callback use-last-settings();
-    callback capture-sources();
-    callback capture-faces();
-    forward-focus: dialog-focus;
-    dialog-focus := FocusScope {
-        key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
-        VerticalLayout {
-            padding: Theme.space-xl;
-            spacing: Theme.space-lg;
-            Text { text: root.scatter-mode ? "Surface scatter" : "Repeat array"; font-size: Theme.font-display; font-weight: 600; color: Theme.text; }
-            ScrollView {
-                vertical-stretch: 1;
-                content-width: self.visible-width;
-                VerticalLayout {
-                    alignment: start;
-                    padding-right: Theme.space-lg;
-                    spacing: Theme.space-lg;
-                    if root.scatter-mode: VerticalLayout {
-                        spacing: Theme.space;
-                        HorizontalLayout {
-                            spacing: Theme.space;
-                            Button { text: "Use selected objects"; clicked => { root.capture-sources(); } }
-                            Text { text: root.selection; horizontal-stretch: 1; wrap: word-wrap; color: Theme.text-muted; vertical-alignment: center; }
-                        }
-                        HorizontalLayout {
-                            spacing: Theme.space;
-                            Button { text: "Use selected faces"; clicked => { root.capture-faces(); } }
-                            Text { text: root.target-faces; horizontal-stretch: 1; wrap: word-wrap; color: Theme.text-muted; vertical-alignment: center; }
-                        }
-                    }
-                    if !root.scatter-mode && root.selection != "": Text { text: root.selection; wrap: word-wrap; color: Theme.text-muted; }
-                    if !root.scatter-mode: HorizontalLayout {
-                        alignment: start;
-                        Button { text: "Use last array settings"; enabled: root.last-settings-available; clicked => { root.use-last-settings(); } }
-                    }
-                    FieldRow {
-                            label: "Copies"; label-width: Theme.workspace-field-label-width; inset: false;
-                        SpinBox { horizontal-stretch: 1; minimum: 1; maximum: 64; value <=> root.count; edited => { root.invalidate(); } }
-                    }
-                    if root.scatter-mode: VerticalLayout {
-                        spacing: Theme.space-lg;
-                        FieldRow {
-                            label: "Seed"; label-width: Theme.workspace-field-label-width; inset: false;
-                            LineEdit { horizontal-stretch: 1; text <=> root.seed; edited => { root.invalidate(); } }
-                        }
-                        MutedText { text: "Keep the seed to repeat a layout. Copies can overlap."; }
-                        CheckBox { text: "Align to surface"; checked <=> root.align; toggled => { root.invalidate(); } }
-                        MutedText { text: "The first object sets the up direction."; }
-                        RangeRow { label: "Heading (°)"; minimum <=> root.heading-min; maximum <=> root.heading-max; edited => { root.invalidate(); } }
-                        RangeRow { label: "Scale"; minimum <=> root.uniform-scale-min; maximum <=> root.uniform-scale-max; edited => { root.invalidate(); } }
-                        FieldRow {
-                            label: "Distance from surface"; label-width: Theme.workspace-field-label-width; inset: false;
-                            LineEdit { horizontal-stretch: 1; text <=> root.normal-offset; input-type: decimal; edited => { root.invalidate(); } }
-                        }
-                        MutedText { text: "Every copy gets a random heading and scale in these ranges."; }
-                    }
-                    if !root.scatter-mode: VerticalLayout {
-                        spacing: Theme.space-lg;
-                        FieldRow {
-                            label: "Direction"; label-width: Theme.workspace-field-label-width; inset: false;
-                            ComboBox { horizontal-stretch: 1; model: ["World", "Object"]; current-index <=> root.space-index; selected => { root.invalidate(); } }
-                        }
-                        VectorRow { label: "Move by"; label-width: Theme.workspace-field-label-width; x-text <=> root.move-x; y-text <=> root.move-y; z-text <=> root.move-z; edited => { root.invalidate(); } }
-                        VectorRow { label: "Rotate by (°)"; label-width: Theme.workspace-field-label-width; x-text <=> root.rotate-x; y-text <=> root.rotate-y; z-text <=> root.rotate-z; edited => { root.invalidate(); } }
-                        VectorRow { label: "Scale by"; label-width: Theme.workspace-field-label-width; x-text <=> root.scale-x; y-text <=> root.scale-y; z-text <=> root.scale-z; edited => { root.invalidate(); } }
-                        MutedText { text: "Each copy adds one more step. 1 keeps the size and 1.1 adds 10%. Models need the same scale on every axis."; }
-                        if root.space-index == 1: MutedText { text: "Preview identifies the source for local axes."; }
-                    }
-                    if root.scatter-mode: CheckBox { text: "Choose the anchor automatically"; checked <=> root.automatic-anchor; toggled => { root.invalidate(); } }
-                    if root.scatter-mode && root.automatic-anchor: MutedText { text: "Uses the origin of a point entity, or the center of the selection."; }
-                    if !root.scatter-mode || !root.automatic-anchor: FieldRow {
-                            label: "Pivot"; label-width: Theme.workspace-field-label-width; inset: false;
-                        ComboBox { horizontal-stretch: 1; model: ["Selection center", "Current transform pivot", "Custom world point"]; current-index <=> root.pivot-source; selected => { root.invalidate(); } }
-                    }
-                    if (!root.scatter-mode || !root.automatic-anchor) && root.pivot-source == 2: VectorRow { label: "Custom world point"; label-width: Theme.workspace-field-label-width; x-text <=> root.pivot-x; y-text <=> root.pivot-y; z-text <=> root.pivot-z; edited => { root.invalidate(); } }
-                    if root.scatter-mode: MutedText { text: "Models require uniform scale. Preview checks the supported range."; }
-                    CheckBox { text: "Keep textures attached"; checked <=> root.texture-lock; toggled => { root.invalidate(); } }
-                    SectionHeader {
-                        inset: false;
-                        text: "NAMES AND LINKS";
-                        expanded <=> root.naming-expanded;
-                        detail: root.naming-expanded ? "" : (root.name-style == 0 && root.name-prefix == "" && root.name-suffix == "_copy" && root.name-start == 1 && root.internal-links == 0 && root.external-links == 0 ? "Default names and links" : "Custom names and links");
-                    }
-                    if root.naming-expanded: VerticalLayout {
-                        spacing: Theme.space-lg;
-                        FieldRow {
-                            label: "Name format"; label-width: Theme.workspace-field-label-width; inset: false;
-                            ComboBox { horizontal-stretch: 1; model: ["Source name + index", "Index before source name"]; current-index <=> root.name-style; selected => { root.invalidate(); } }
-                        }
-                        FieldRow {
-                            label: "Name prefix"; label-width: Theme.workspace-field-label-width; inset: false;
-                            LineEdit { horizontal-stretch: 1; text <=> root.name-prefix; edited => { root.invalidate(); } }
-                        }
-                        FieldRow {
-                            label: "Name suffix"; label-width: Theme.workspace-field-label-width; inset: false;
-                            LineEdit { horizontal-stretch: 1; text <=> root.name-suffix; edited => { root.invalidate(); } }
-                        }
-                        FieldRow {
-                            label: "Start index"; label-width: Theme.workspace-field-label-width; inset: false;
-                            SpinBox { minimum: 1; maximum: 1000000; value <=> root.name-start; edited => { root.invalidate(); } }
-                        }
-                        MutedText { text: root.name-style == 0 ? "Name = prefix + source name + suffix + index." : "Name = prefix + index + _ + source name + suffix."; }
-                        MutedText { text: "Preview checks the names and shows collision suffixes."; }
-                        FieldRow {
-                            label: "Internal links"; label-width: Theme.workspace-field-label-width; inset: false;
-                            ComboBox { horizontal-stretch: 1; model: ["Follow each copy", "Keep original targets"]; current-index <=> root.internal-links; selected => { root.invalidate(); } }
-                        }
-                        FieldRow {
-                            label: "External links"; label-width: Theme.workspace-field-label-width; inset: false;
-                            ComboBox { horizontal-stretch: 1; model: ["Keep external links", "Refuse external links"]; current-index <=> root.external-links; selected => { root.invalidate(); } }
-                        }
-                        MutedText { text: "Rotation or scaling can require you to resolve unsupported spatial metadata first."; }
-                    }
-                    if root.summary != "": Text { text: root.summary; wrap: word-wrap; color: Theme.text; }
-                }
-            }
-            if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
-            HorizontalLayout {
-                spacing: Theme.space;
-                Button { text: "Cancel"; clicked => { root.cancel(); } }
-                Rectangle { horizontal-stretch: 1; }
-                Button { text: root.scatter-mode ? "Preview scatter" : "Preview array"; clicked => { root.preview(); } }
-                Button { text: root.scatter-mode ? "Create copies" : "Create array"; primary: true; enabled: root.ready; clicked => { root.apply(); } }
-            }
+    callback shuffle();
+}
+
+export component RepeatPanel inherits ToolPanel {
+    title: RepeatTool.scatter-mode ? "Surface scatter" : "Repeat array";
+    hint: !RepeatTool.has-sources ? "Select the objects to copy."
+        : RepeatTool.scatter-mode && !RepeatTool.has-faces ? "Now click Faces in the toolbar and select the surfaces to cover." : "";
+    summary: RepeatTool.summary;
+    message: RepeatTool.message;
+    apply-text: RepeatTool.scatter-mode ? "Create copies" : "Create array";
+    ready: RepeatTool.ready;
+    preview-due <=> RepeatTool.preview-due;
+    preview => { RepeatTool.preview(); }
+    apply => { RepeatTool.apply(); }
+    cancel => { RepeatTool.cancel(); }
+    if RepeatTool.scatter-mode: FieldRow {
+        label: "Copy"; inset: false;
+        Text { text: RepeatTool.selection; horizontal-stretch: 1; overflow: elide; color: Theme.text; vertical-alignment: center; }
+    }
+    if RepeatTool.scatter-mode: FieldRow {
+        label: "Onto"; inset: false;
+        Text { text: RepeatTool.target-faces; horizontal-stretch: 1; overflow: elide; color: Theme.text; vertical-alignment: center; }
+    }
+    FieldRow {
+        label: "Copies"; inset: false;
+        SpinBox { horizontal-stretch: 1; minimum: 1; maximum: 64; value <=> RepeatTool.count; edited => { RepeatTool.invalidate(); } }
+    }
+    if RepeatTool.scatter-mode: FieldRow {
+        label: "Layout"; inset: false;
+        LineEdit { horizontal-stretch: 1; text <=> RepeatTool.seed; accessible-label: "Layout number"; edited => { RepeatTool.invalidate(); } }
+        Button { text: "Shuffle"; clicked => { RepeatTool.shuffle(); } }
+    }
+    if RepeatTool.scatter-mode: RangeRow { label: "Turn (°)"; minimum <=> RepeatTool.heading-min; maximum <=> RepeatTool.heading-max; edited => { RepeatTool.invalidate(); } }
+    if RepeatTool.scatter-mode: RangeRow { label: "Scale"; minimum <=> RepeatTool.uniform-scale-min; maximum <=> RepeatTool.uniform-scale-max; edited => { RepeatTool.invalidate(); } }
+    if RepeatTool.scatter-mode: FieldRow {
+        label: "Distance"; inset: false;
+        LineEdit { horizontal-stretch: 1; text <=> RepeatTool.normal-offset; input-type: decimal; accessible-label: "Distance from the surface"; edited => { RepeatTool.invalidate(); } }
+        Text { text: "units"; vertical-alignment: center; color: Theme.text-muted; }
+    }
+    if RepeatTool.scatter-mode: CheckBox { text: "Turn to match the surface"; checked <=> RepeatTool.align; toggled => { RepeatTool.invalidate(); } }
+    if !RepeatTool.scatter-mode: SectionHeader { text: "Each copy"; inset: false; collapsible: false; }
+    if !RepeatTool.scatter-mode: VectorRow { label: "Moves"; label-width: 56px; x-text <=> RepeatTool.move-x; y-text <=> RepeatTool.move-y; z-text <=> RepeatTool.move-z; edited => { RepeatTool.invalidate(); } }
+    if !RepeatTool.scatter-mode: VectorRow { label: "Turns (°)"; label-width: 56px; x-text <=> RepeatTool.rotate-x; y-text <=> RepeatTool.rotate-y; z-text <=> RepeatTool.rotate-z; edited => { RepeatTool.invalidate(); } }
+    if !RepeatTool.scatter-mode: VectorRow { label: "Scales"; label-width: 56px; x-text <=> RepeatTool.scale-x; y-text <=> RepeatTool.scale-y; z-text <=> RepeatTool.scale-z; edited => { RepeatTool.invalidate(); } }
+    if !RepeatTool.scatter-mode: FieldRow {
+        label: "Along"; inset: false;
+        ComboBox { horizontal-stretch: 1; model: ["World axes", "The object's own axes"]; current-index <=> RepeatTool.space-index; accessible-label: "Along"; selected => { RepeatTool.invalidate(); } }
+    }
+    if RepeatTool.scatter-mode: CheckBox { text: "Stand on the origin or center"; checked <=> RepeatTool.automatic-anchor; toggled => { RepeatTool.invalidate(); } }
+    if !RepeatTool.scatter-mode || !RepeatTool.automatic-anchor: FieldRow {
+        label: "Pivot"; inset: false;
+        ComboBox { horizontal-stretch: 1; model: ["Selection center", "Current transform pivot", "World point"]; current-index <=> RepeatTool.pivot-source; accessible-label: "Pivot"; selected => { RepeatTool.invalidate(); } }
+    }
+    if (!RepeatTool.scatter-mode || !RepeatTool.automatic-anchor) && RepeatTool.pivot-source == 2: VectorRow { label: "Point"; label-width: 56px; x-text <=> RepeatTool.pivot-x; y-text <=> RepeatTool.pivot-y; z-text <=> RepeatTool.pivot-z; edited => { RepeatTool.invalidate(); } }
+    CheckBox { text: "Keep textures attached"; checked <=> RepeatTool.texture-lock; toggled => { RepeatTool.invalidate(); } }
+    if !RepeatTool.scatter-mode && RepeatTool.last-settings-available: HorizontalLayout {
+        alignment: start;
+        Button { text: "Use the last settings"; clicked => { RepeatTool.use-last-settings(); } }
+    }
+    SectionHeader {
+        inset: false;
+        text: "Names and links";
+        expanded <=> RepeatTool.naming-expanded;
+        detail: RepeatTool.naming-expanded || (RepeatTool.name-style == 0 && RepeatTool.name-prefix == "" && RepeatTool.name-suffix == "_copy" && RepeatTool.name-start == 1 && RepeatTool.internal-links == 0 && RepeatTool.external-links == 0) ? "" : "Changed";
+    }
+    if RepeatTool.naming-expanded: VerticalLayout {
+        spacing: Theme.space;
+        FieldRow {
+            label: "Format"; inset: false;
+            ComboBox { horizontal-stretch: 1; model: ["Name, then number", "Number, then name"]; current-index <=> RepeatTool.name-style; accessible-label: "Name format"; selected => { RepeatTool.invalidate(); } }
         }
+        FieldRow {
+            label: "Prefix"; inset: false;
+            LineEdit { horizontal-stretch: 1; text <=> RepeatTool.name-prefix; accessible-label: "Name prefix"; edited => { RepeatTool.invalidate(); } }
+        }
+        FieldRow {
+            label: "Suffix"; inset: false;
+            LineEdit { horizontal-stretch: 1; text <=> RepeatTool.name-suffix; accessible-label: "Name suffix"; edited => { RepeatTool.invalidate(); } }
+        }
+        FieldRow {
+            label: "First number"; inset: false;
+            SpinBox { horizontal-stretch: 1; minimum: 1; maximum: 1000000; value <=> RepeatTool.name-start; edited => { RepeatTool.invalidate(); } }
+        }
+        FieldRow {
+            label: "Inside links"; inset: false;
+            ComboBox { horizontal-stretch: 1; model: ["Point to the copy", "Keep pointing to the original"]; current-index <=> RepeatTool.internal-links; accessible-label: "Links between the copied objects"; selected => { RepeatTool.invalidate(); } }
+        }
+        FieldRow {
+            label: "Other links"; inset: false;
+            ComboBox { horizontal-stretch: 1; model: ["Keep", "Do not allow"]; current-index <=> RepeatTool.external-links; accessible-label: "Links to other objects"; selected => { RepeatTool.invalidate(); } }
+        }
+        if RepeatTool.detail != "": MutedText { text: RepeatTool.detail; font-size: Theme.font-small; }
     }
 }

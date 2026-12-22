@@ -5,7 +5,7 @@
 Compile decorative atlas cards or fixed cross/tri shapes without collision.
 
 1. Open **World settings…** and set **Detail material file**.
-2. Place custom class `prop_detail_sprite` through **Entity…**.
+2. Place custom class `prop_detail_sprite` through **Place entity**.
 3. Under **Advanced properties**, set the atlas and shape values below.
 4. Compile with **Direct LDR**.
 5. Inspect **Detail props**, **Sprite entries** and **Diagnostics**.

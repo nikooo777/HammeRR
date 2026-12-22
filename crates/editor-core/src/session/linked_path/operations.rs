@@ -256,7 +256,7 @@ impl Session {
     ) -> Result<Value, String> {
         let preview = self.checked_linked_path(token)?;
         if preview.owner != actor {
-            return Err("Review the other actor's linked path before positioning it".into());
+            return Err("Someone else is working on this path. Open its window, or review the draft over MCP, to take it over.".into());
         }
         if preview.picking.is_some() || preview.handles.is_some() {
             return Err("Finish or cancel viewport positioning before editing a path row".into());

@@ -296,15 +296,7 @@ pub(super) fn refresh_terrain_controls(app: &AppWindow, session: &Session) {
             .corners
             .iter()
             .enumerate()
-            .map(|(index, p)| {
-                format!(
-                    "Corner {} · X {:.1} · Y {:.1} · Z {:.1}",
-                    index + 1,
-                    p.x,
-                    p.y,
-                    p.z
-                )
-            })
+            .map(|(index, p)| format!("Corner {} · {:.0}, {:.0}, {:.0}", index + 1, p.x, p.y, p.z))
             .collect::<Vec<_>>(),
         _ => (1..=4)
             .map(|index| format!("Corner {index} · each face"))

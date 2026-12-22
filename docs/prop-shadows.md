@@ -4,7 +4,7 @@
 
 Use static model triangles to block baked light.
 
-1. Place a compatible `prop_static` with **Entity…**.
+1. Place a compatible `prop_static` with **Place entity**.
 2. Choose its model through **World Model → Browse…**.
 3. Open **Build settings…**.
 4. Choose **Direct LDR** or **Direct LDR + HDR**.

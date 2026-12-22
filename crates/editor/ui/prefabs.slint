@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
-import { FieldRow, ListFrame, MutedText, Pager, VectorRow } from "kit.slint";
-import {Button,CheckBox,ComboBox,LineEdit,ScrollView,TextEdit} from "widgets.slint";
+import { FieldRow, ListFrame, MutedText, Pager } from "kit.slint";
+import {Button,ComboBox,LineEdit,ScrollView,TextEdit} from "widgets.slint";
 export struct PrefabRow {name:string,detail:string,thumbnail:image,has-image:bool,status:string}
 export struct PrefabGalleryRow {first:PrefabRow,second:PrefabRow,has-second:bool}
 component PrefabCard inherits Rectangle {
@@ -75,20 +75,6 @@ export component PrefabsWindow inherits Window {
     in-out property <string> organization-category;
     in-out property <string> organization-tags;
     in-out property <string> prefab-name;
-    in-out property <string> center-x:"0";
-    in-out property <string> center-y:"0";
-    in-out property <string> center-z:"0";
-    in-out property <string> rotation-x:"0";
-    in-out property <string> rotation-y:"0";
-    in-out property <string> rotation-z:"0";
-    in-out property <string> scale-x:"1";
-    in-out property <string> scale-y:"1";
-    in-out property <string> scale-z:"1";
-    in-out property <int> pivot-mode;
-    in-out property <string> pivot-x:"0";
-    in-out property <string> pivot-y:"0";
-    in-out property <string> pivot-z:"0";
-    in-out property <bool> keep-external;
     callback choose(string);
     callback search();
     callback page(int);
@@ -104,6 +90,7 @@ export component PrefabsWindow inherits Window {
     callback begin-organize();
     callback organize();
     callback preview();
+    callback placed();
     callback render-thumbnail();
     callback render-gallery();
     callback thumbnail-style-changed();
@@ -208,16 +195,6 @@ export component PrefabsWindow inherits Window {
                         }
                         if root.thumbnail-status!="": Text {text:root.thumbnail-status;wrap:word-wrap;color:Theme.text-muted;}
                         if root.detail!="": Text {text:root.detail;wrap:word-wrap;color:Theme.text-muted;}
-                        VectorRow { label: "Position"; label-width: 72px; x-text <=> root.center-x; y-text <=> root.center-y; z-text <=> root.center-z; }
-                        VectorRow { label: "Rotation"; label-width: 72px; x-text <=> root.rotation-x; y-text <=> root.rotation-y; z-text <=> root.rotation-z; }
-                        VectorRow { label: "Scale"; label-width: 72px; x-text <=> root.scale-x; y-text <=> root.scale-y; z-text <=> root.scale-z; }
-                        FieldRow {
-                            label: "Pivot"; label-width: 72px; inset: false;
-                            ComboBox { horizontal-stretch: 1; model: ["Center", "Original origin", "Custom"]; current-index <=> root.pivot-mode; accessible-label: "Pivot"; }
-                        }
-                        if root.pivot-mode == 2: VectorRow { label: "Pivot at"; label-width: 72px; x-text <=> root.pivot-x; y-text <=> root.pivot-y; z-text <=> root.pivot-z; }
-                        Text {text:"Models need the same scale on every axis. Static props cannot be scaled.";wrap:word-wrap;color:Theme.text-muted;}
-                        CheckBox {text:"Keep links to objects outside the prefab";checked<=>root.keep-external;}
                       }
                     }
                     if root.editing: Rectangle {vertical-stretch:1;}
@@ -230,7 +207,7 @@ export component PrefabsWindow inherits Window {
                 if !root.editing: Button { text: "Close"; clicked => { root.close-dialog(); } }
                 if root.editing: Button {text:"Cancel";clicked=>{root.cancel();}}
                 Rectangle {horizontal-stretch:1;}
-                if !root.editing: Button {text:"Place in map…";primary:true;enabled:root.can-preview;clicked=>{root.preview();}}
+                if !root.editing: Button {text:"Place in map";primary:true;enabled:root.can-preview;clicked=>{root.preview();}}
                 if root.saving: Button {text:"Save prefab";primary:true;enabled:root.prefab-name!="";clicked=>{root.save();}}
                 if root.deleting: Button {text:"Delete prefab";primary:true;clicked=>{root.delete();}}
                 if root.renaming: Button {text:"Rename prefab";primary:true;enabled:root.prefab-name!=""&&root.prefab-name!=root.selected;clicked=>{root.rename();}}

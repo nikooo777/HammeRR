@@ -3,6 +3,7 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, VecModel};
 
+use crate::count::count;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 
 use crate::session::history::{INITIAL_STATE, PAGE_SIZE, Report};
@@ -27,7 +28,7 @@ fn cancel(window: &HistoryWindow, form: &RefCell<Form>) {
     form.borrow_mut().selected = None;
     window.set_selected_state("".into());
     window.set_can_navigate(false);
-    window.set_detail("Choose a step to see what it changed, or click Go to the start.".into());
+    window.set_detail("".into());
 }
 
 fn update_navigation(window: &HistoryWindow, session: &Session, form: &Form) {
@@ -40,11 +41,16 @@ fn update_navigation(window: &HistoryWindow, session: &Session, form: &Form) {
             window.set_can_navigate(plan.steps > 0);
             window.set_message(
                 if plan.steps == 0 {
-                    "Already at this state. No changes will be made.".into()
+                    "The map is at this step now.".to_owned()
                 } else {
                     format!(
-                        "Go to this step will {} {} edit(s), from step {} to step {}. Save the map to keep the result.",
-                        plan.direction, plan.steps, plan.from, plan.to
+                        "{} {}. Save the map to keep the result.",
+                        if plan.direction == "undo" {
+                            "Undoes"
+                        } else {
+                            "Redoes"
+                        },
+                        count(plan.steps, "edit", "edits")
                     )
                 }
                 .into(),
@@ -66,17 +72,12 @@ fn refresh(window: &HistoryWindow, session: &Session, form: &RefCell<Form>) {
                 && report.navigation_blocked != blocked
             {
                 report.navigation_blocked = blocked.clone();
-                window.set_message(
-                    blocked
-                        .unwrap_or_else(|| "Ready to navigate history.".into())
-                        .into(),
-                );
+                window.set_message(blocked.unwrap_or_default().into());
             }
         }
         update_navigation(window, session, &form.borrow());
         return;
     }
-    let previous = !form.borrow().snapshot.is_empty();
     let offset = form.borrow().offset;
     let report = session
         .inspect_history(offset, PAGE_SIZE)
@@ -86,17 +87,22 @@ fn refresh(window: &HistoryWindow, session: &Session, form: &RefCell<Form>) {
             cancel(window, form);
             window.set_document_title(report.title.clone().into());
             window.set_position(
-                format!(
-                    "{} applied · {} available to redo · Current state {} · {}",
-                    report.undo_count,
-                    report.redo_count,
-                    report.current_state,
+                [
+                    count(report.undo_count, "edit", "edits"),
+                    match report.redo_count {
+                        0 => String::new(),
+                        undone => format!("{undone} undone"),
+                    },
                     if report.unsaved_changes {
-                        "Unsaved changes"
+                        "Unsaved changes".into()
                     } else {
-                        "Saved"
-                    }
-                )
+                        "Saved".into()
+                    },
+                ]
+                .into_iter()
+                .filter(|part: &String| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ")
                 .into(),
             );
             window.set_rows(
@@ -113,18 +119,13 @@ fn refresh(window: &HistoryWindow, session: &Session, form: &RefCell<Form>) {
                                 if entry.label_truncated { "…" } else { "" }
                             )
                             .into(),
-                            status: format!(
-                                "{} · {} · State {}",
-                                entry.actor,
-                                if entry.current {
-                                    "Current state"
-                                } else if entry.applied {
-                                    "Applied"
-                                } else {
-                                    "Available to redo"
-                                },
-                                entry.state
-                            )
+                            status: if entry.current {
+                                format!("{} · Current", entry.actor)
+                            } else if entry.applied {
+                                entry.actor.to_string()
+                            } else {
+                                format!("{} · Undone", entry.actor)
+                            }
                             .into(),
                             summary: change_summary(entry).into(),
                             current: entry.current,
@@ -135,7 +136,7 @@ fn refresh(window: &HistoryWindow, session: &Session, form: &RefCell<Form>) {
             );
             window.set_page(
                 if report.total == 0 {
-                    "0 transactions".into()
+                    "".into()
                 } else {
                     format!(
                         "{}–{} of {}",
@@ -148,19 +149,7 @@ fn refresh(window: &HistoryWindow, session: &Session, form: &RefCell<Form>) {
             );
             window.set_has_newer(report.offset > 0);
             window.set_has_older(report.next_offset.is_some());
-            window.set_message(
-                report
-                    .navigation_blocked
-                    .clone()
-                    .unwrap_or_else(|| {
-                        if previous {
-                            "History changed. Select the state again.".into()
-                        } else {
-                            "Inspection leaves the map unchanged.".into()
-                        }
-                    })
-                    .into(),
-            );
+            window.set_message(report.navigation_blocked.clone().unwrap_or_default().into());
             let mut form = form.borrow_mut();
             form.snapshot = report.snapshot.clone();
             form.offset = report.offset;
@@ -172,12 +161,20 @@ fn refresh(window: &HistoryWindow, session: &Session, form: &RefCell<Form>) {
 }
 
 fn change_summary(entry: &crate::session::history::Entry) -> String {
-    let mut result = format!(
-        "{} added · {} modified · {} removed",
-        entry.added, entry.modified, entry.removed
-    );
+    let mut result = [
+        (entry.added, "added"),
+        (entry.modified, "changed"),
+        (entry.removed, "removed"),
+    ]
+    .into_iter()
+    .filter(|(objects, _)| *objects > 0)
+    .map(|(objects, verb)| format!("{objects} {verb}"))
+    .collect::<Vec<_>>()
+    .join(" · ");
     if !entry.sections.is_empty() {
-        result.push_str(" · ");
+        if !result.is_empty() {
+            result.push_str(" · ");
+        }
         result.push_str(&entry.sections.join(", "));
     }
     result
@@ -189,10 +186,7 @@ fn choose(window: &HistoryWindow, session: &Session, form: &RefCell<Form>, targe
         return;
     }
     let detail = if target == INITIAL_STATE {
-        Some(
-            "Start: the map before its first recorded edit. Opening a map starts a new history."
-                .to_owned(),
-        )
+        Some("The map as it was opened.".to_owned())
     } else {
         form.borrow().report.as_ref().and_then(|report| {
             report
@@ -234,10 +228,7 @@ fn choose(window: &HistoryWindow, session: &Session, form: &RefCell<Form>, targe
         }
         None => {
             cancel(window, form);
-            window.set_message(
-                "This state is not on the displayed page. Refresh history and select it again."
-                    .into(),
-            );
+            window.set_message("The history changed. Choose the step again.".into());
         }
     }
 }
@@ -248,26 +239,13 @@ fn navigate(window: &HistoryWindow, session: &mut Session, form: &RefCell<Form>)
         (form.snapshot.clone(), form.selected.clone())
     };
     let Some(target) = target else {
-        window.set_message("Select a history state first.".into());
+        window.set_message("Choose a step first.".into());
         return;
     };
     match session.navigate_history(Actor::User, &snapshot, &target) {
-        Ok(result) => {
+        Ok(_) => {
             refresh(window, session, form);
-            window.set_message(
-                format!(
-                    "Navigation complete: {} {} transaction(s); now at state {}. {}",
-                    result.plan.direction,
-                    result.plan.steps,
-                    result.current_state,
-                    if result.unsaved_changes {
-                        "Unsaved changes."
-                    } else {
-                        "Saved."
-                    }
-                )
-                .into(),
-            );
+            window.set_message("".into());
         }
         Err(error) => {
             refresh(window, session, form);
@@ -358,7 +336,7 @@ impl Controller {
             move || {
                 if let Some(window) = window.upgrade() {
                     cancel(&window, &form);
-                    window.set_message("Selection cancelled. Map and history unchanged.".into());
+                    window.set_message("".into());
                 }
             }
         });

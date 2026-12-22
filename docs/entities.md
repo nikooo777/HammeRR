@@ -6,13 +6,21 @@ Place game objects, edit their properties and connect outputs to inputs.
 
 ## Place an entity
 
-1. Click **Entity…**.
-2. Search for a class.
-3. Set its position and initial properties.
-4. Click **Place entity**.
+1. Click **Place entity** in the tool rail, or open **Entity → Place entity…**.
+2. In the **Entity** tab, choose a class. Search by name if it is not listed under
+   **Recent** or **Common**.
+3. Choose a **Model** or decal material when the class needs one.
+4. Click in the viewport. The entity stands where you clicked.
+5. Click again for another one, or click **Done**.
 
-For surface placement, choose **Pick surface…**, set **Offset**, and optionally enable **Tilt to follow the surface**.
-Pick the surface, inspect the bounds, then click **Apply entity**.
+In a 3D view the entity lands on the surface under the pointer. In a flat view it
+keeps the depth of the selected entity. **Distance** keeps it away from the surface
+and **Turn to match the surface** turns it with a wall or slope. **Place in the
+center** uses the middle of the view.
+
+The new entity is selected. Open the **Inspector** tab to set it up; the tool waits
+until you return to its tab. Each placement is one Undo step.
+
 For surface marks, see [Place a decal](overlays.md#place-a-decal).
 
 ## Edit properties
@@ -112,7 +120,7 @@ another helper asset never replaces it.
 ## Load extended entity definitions
 
 1. Create a root FGD that includes the game FGD and extensions.
-2. Open **Entity… → Load FGD…**.
+2. Open **Entity → Place entity…** and click the folder button, **Load FGD…**.
 3. Choose the root FGD.
 4. Check the note at the bottom of the window. It shows how many classes were
    loaded, or what went wrong.

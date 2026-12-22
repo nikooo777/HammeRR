@@ -2,13 +2,22 @@
 
 # Linked paths
 
-Create linked nodes and configure a brush train.
+Draw a path of linked nodes and set up a brush train on it.
 
-## Create or edit a path
+## Draw a path
 
-1. Open **Brush → Linked paths…**.
-2. Choose **Class** and **Name prefix**. To edit a path, select a node and click **Load selected path**.
-3. Enter point coordinates. Use **Add point**, **Remove**, **Move up** and **Move down** to set the order.
+1. Click **Draw path** in the tool rail, or open **Entity → Draw path…**.
+2. Choose what the path is for: **Trains** makes `path_track` points, **Other movers** makes `path_corner` points.
+3. Set **Name**, and **Height** if the path runs above the surfaces you click.
+4. Click the points in order. <kbd>Backspace</kbd> removes the last one.
+5. Turn on **Closed loop** to link the last point to the first.
+6. Click **Create path**, or press <kbd>Enter</kbd>.
+
+## Edit a path
+
+1. Select a path node and open **Entity → Edit linked path…**.
+2. Click **Load selected path**.
+3. Change the point coordinates. Use **Add point**, **Remove point**, **Move up** and **Move down** to set the order.
 4. Set **Closed loop**. Do not repeat the first point.
 5. Click **Preview**. Cyan arrows show the link direction. Inspect the nodes, then click **Apply** or **Cancel**.
 
@@ -30,7 +39,7 @@ Use **Pick…** to place a point on a visible surface. **Cancel position pick** 
 
 1. Create the train brushes. Use **Tie to entity…** to make a `func_train` for `path_corner`, or a `func_tracktrain` for `path_track`.
 2. Give the train a unique name.
-3. Select a path node. Open **Linked paths… → Load selected path**.
+3. Select a path node. Open **Entity → Edit linked path…** and click **Load selected path**.
 4. Choose **Set up train** under **Operation**.
 5. Enter **Train entity ID**, or select the train and click **Use selected train**.
 6. Set **Speed** and **Start moving**.

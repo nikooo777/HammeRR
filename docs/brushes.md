@@ -18,19 +18,17 @@ Use [Polygon brushes](polygon-brushes.md) for custom outlines.
 
 ## Brush shapes
 
-1. Open **Brush shapes…**.
-2. Choose **Wedge / ramp**, **Cylinder**, **Cone**, **Faceted sphere** or **Arch / ring**.
-3. Enter the bounds and height axis.
-4. Choose the material.
-5. Set the curved shape's segment count.
-6. Click **Preview shape**.
-7. Use **Frame preview** to inspect it.
-8. Click **Add shape**.
+1. Click **Brush shapes** in the tool rail. The shape appears in the viewport and follows every change.
+2. Choose **Ramp**, **Cylinder**, **Cone**, **Sphere** or **Arch**.
+3. Set the **Size**. If brushes were selected, the shape starts with their size and place.
+4. Click a surface in the viewport to move the shape there, or type where it **Stands at**.
+5. Choose the **Axis**, the number of **Sides** and the **Material**.
+6. Click **Add shape**.
 
 ![Editable arch, cylinder, cone, sphere, wedge and polygon brushes](images/primitive-gallery.png)
 
-Arches also have inset, start-angle and sweep controls.
-Their bounds describe the complete ellipse; a 180° sweep creates half an ellipse.
+An arch also has a **Thickness** and the part of the ellipse it **Covers**:
+180° makes half an ellipse and 360° a ring. Its size is that of the full ellipse.
 
 ## Import a block batch
 

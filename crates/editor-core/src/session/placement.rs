@@ -610,7 +610,7 @@ impl Session {
         reject_ambiguous: bool,
     ) -> Result<PickedSurface, String> {
         self.placement_surface_candidate(ids, ray, reject_ambiguous)?
-            .ok_or("The ray did not hit a visible brush, terrain sheet or supported model".into())
+            .ok_or("There is no visible brush, terrain or model here".into())
     }
 
     fn placement_surface_candidate(

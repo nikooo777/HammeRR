@@ -414,7 +414,7 @@ fn update_input(window: &FogWindow, form: &Form) {
             .and_then(|target| target["id"].as_str())
             .map_or_else(
                 || "Choose a controller".to_owned(),
-                |controller| format!("{controller}"),
+                |controller| controller.to_string(),
             )
             .into(),
     );

@@ -145,7 +145,13 @@ fn refresh(window: &CubemapFacesWindow, session: &Session, form: &RefCell<Form>)
         .into(),
     );
     let selected = session.selected_faces();
-    window.set_selection_label(format!("{} selected faces", selected.len()).into());
+    window.set_selection_label(
+        format!(
+            "{} selected",
+            crate::count::count(selected.len(), "face", "faces")
+        )
+        .into(),
+    );
     let current = inspection_current(session, &form);
     let manual = manual_faces(&form);
     let valid =

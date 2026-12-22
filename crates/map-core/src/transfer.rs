@@ -561,7 +561,7 @@ pub fn paste(
     }
     if !options.keep_external && !external.is_empty() {
         return Err(invalid(format!(
-            "{} external entity links need explicit Keep external links by name",
+            "{} links lead outside the copy. Turn on Keep links to objects outside the copy",
             external.len()
         )));
     }

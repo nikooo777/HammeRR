@@ -88,15 +88,16 @@ Escape cancels the drag. Changing the area controls discards any pending preview
 
 ## Volume selection
 
-1. Open **Select a volume…**.
-2. Set **Minimum**, **Maximum**, **Match** and **Combine**.
-3. Click **Preview matches**, then **Frame box**.
-4. Inspect the geometry inside the box.
-5. Click **Select matches**, or **Cancel**.
+1. Open **Select → Select in a box…**. The box starts around the selection, or
+   around the map when nothing is selected.
+2. Set the corners under **From** and **To**. The matches are highlighted as you type.
+3. Choose **Objects** or **Faces**, and whether they **touch the box** or **fit inside it**.
+4. Choose what happens to the current selection.
+5. Click **Select**, or press <kbd>Enter</kbd>.
 
 ![A selection volume highlights geometry in part of the courtyard](images/selection-volume.png)
 
-For terrain samples, retain the volume and use **Terrain triangles… → Select in volume**.
+For terrain samples, leave the box open and use **Terrain triangles… → Select in volume**.
 
 ## Paint selection
 

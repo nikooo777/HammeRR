@@ -88,12 +88,12 @@ impl Session {
         if draft.owner != actor {
             return Some(if self.checked_overlay(draft.token).is_ok() {
                 format!(
-                    "Overlay handles belong to {}. Open Overlay… and Show draft to take ownership.",
+                    "Overlay handles belong to {}. Open Fit overlays to faces… and click Show draft to take over.",
                     draft.owner.label()
                 )
             } else {
                 format!(
-                    "Stale overlay handles belong to {}. Their owner can cancel them, or preview a new corner draft in Overlay….",
+                    "Stale overlay handles belong to {}. Their owner can cancel them, or preview new corners in Fit overlays to faces….",
                     draft.owner.label()
                 )
             });

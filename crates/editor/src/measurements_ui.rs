@@ -242,7 +242,8 @@ fn refresh(window: &MeasurementsWindow, session: &Session, form: &RefCell<Form>)
     let status = if let Some(error) = state["metadata_error"].as_str() {
         format!("The saved rulers in this map cannot be read, so they cannot be edited: {error}")
     } else if !current {
-        "Map changed. Reopen Measurements… or select a saved measurement to continue.".into()
+        "Map changed. Reopen Rulers and reference plane… or select a saved ruler to continue."
+            .into()
     } else if let Some(error) = state["edit_error"].as_str() {
         error.into()
     } else if draft.is_null() {

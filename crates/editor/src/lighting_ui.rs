@@ -274,8 +274,13 @@ impl Controller {
             return Err("Select faces before editing their lighting settings".into());
         }
         session.cancel_face_preview();
-        self.window
-            .set_selection_label(format!("Settings for {} selected faces", faces.len()).into());
+        self.window.set_selection_label(
+            format!(
+                "Settings for {}",
+                crate::count::count(faces.len(), "selected face", "selected faces")
+            )
+            .into(),
+        );
         self.window
             .set_lightmap_scale(crate::ui::common_face_number(
                 session.document(),

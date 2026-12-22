@@ -12,8 +12,11 @@ use crate::{
     displacement::surface, edit, plane::ON_EPSILON, surface::FaceId,
 };
 
+mod placement;
 mod terrain;
 pub mod water;
+
+pub use placement::{Placement, create_placed, place};
 
 const BASIS_TOLERANCE: f64 = 0.01;
 const QUAD_AREA_EPSILON: f64 = 1e-8;
@@ -993,6 +996,14 @@ fn create_faces_with_kind(
     water_transition: bool,
 ) -> Result<ObjectId, EditError> {
     let definition = fit_faces(tx.document().vmf(), faces, options).map_err(EditError::Invalid)?;
+    create_definition(tx, &definition, water_transition)
+}
+
+fn create_definition(
+    tx: &mut Transaction<'_>,
+    definition: &Definition,
+    water_transition: bool,
+) -> Result<ObjectId, EditError> {
     let options = &definition.options;
     let mut properties = vec![
         ("material".into(), options.material.clone()),
@@ -1023,7 +1034,7 @@ fn create_faces_with_kind(
         ),
         ("RenderOrder".into(), options.render_order.to_string()),
     ];
-    properties.extend(corner_fields(&definition));
+    properties.extend(corner_fields(definition));
     for (key, value) in [
         ("StartU", options.u[0]),
         ("EndU", options.u[1]),

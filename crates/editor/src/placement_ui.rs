@@ -4,68 +4,48 @@ use std::{
 };
 
 use map_core::{ObjectId, query::Ray, subobject::Component};
+use serde_json::Value;
 use slint::ComponentHandle;
 
 use crate::{
-    PlacementWindow,
-    runtime::{DocumentAccess, DocumentContinuation},
+    AppWindow, PlacementTool,
+    docked_tool::Link,
+    runtime::DocumentAccess,
     session::{
         Actor, Session,
         placement::{Method, Options, SourceCorner},
     },
 };
 
-#[derive(Clone)]
+const PICK_SURFACE: i32 = 2;
+const PICK_CORNER: i32 = 3;
+
 struct Context {
     ids: Vec<ObjectId>,
     generation: u64,
     revision: u64,
-    source_corner: Option<Component>,
     corners: Vec<Component>,
 }
 
+impl Context {
+    fn current(&self, session: &Session) -> bool {
+        self.generation == session.document_generation()
+            && self.revision == session.document().revision()
+            && self.ids == session.selected_ids()
+    }
+}
+
+#[derive(Default)]
+struct State {
+    context: RefCell<Option<Context>>,
+    token: Cell<Option<u64>>,
+    ray: Cell<Option<Ray>>,
+    edited: Cell<bool>,
+}
+
 pub struct Controller {
-    pub window: PlacementWindow,
-    context: Rc<RefCell<Option<Context>>>,
-    token: Rc<Cell<Option<u64>>>,
-    picking: Rc<Cell<bool>>,
-    dirty: Rc<Cell<bool>>,
-}
-
-fn validate(
-    session: &Session,
-    context: &RefCell<Option<Context>>,
-    token: Option<u64>,
-) -> Result<Vec<ObjectId>, String> {
-    let context = context.borrow();
-    let context = context.as_ref().ok_or("Reopen surface placement")?;
-    if context.generation != session.document_generation()
-        || context.revision != session.document().revision()
-        || context.ids != session.selected_ids()
-    {
-        return Err("Map or selection changed; reopen surface placement".into());
-    }
-    if session.surface_placement()["token"].as_u64() != token {
-        return Err("Surface placement was replaced; reopen this window to review it".into());
-    }
-    Ok(context.ids.clone())
-}
-
-fn options(window: &PlacementWindow, source: Option<Component>) -> Result<Options, String> {
-    let offset = window
-        .get_offset()
-        .parse::<f64>()
-        .map_err(|_| "Enter a finite surface offset")?;
-    Ok(Options {
-        source_corner: if window.get_method() == 3 {
-            Some(source.ok_or("Choose a Source corner before picking the target")?)
-        } else {
-            None
-        },
-        align: window.get_align(),
-        offset,
-        texture_lock: window.get_texture_lock(),
-    })
+    app: slint::Weak<AppWindow>,
+    state: Rc<State>,
 }
 
 fn source_label(session: &Session, source: &SourceCorner) -> slint::SharedString {
@@ -81,446 +61,409 @@ fn source_label(session: &Session, source: &SourceCorner) -> slint::SharedString
             ),
     };
     format!(
-        "{label} · {:.3}, {:.3}, {:.3} · brush {} · faces {:?}",
-        source.position.x,
-        source.position.y,
-        source.position.z,
-        source.component.solid,
-        source.component.sides
+        "{:.0} {:.0} {:.0} · {label}",
+        source.position.x, source.position.y, source.position.z
     )
     .into()
 }
 
-fn present(window: &PlacementWindow, report: &serde_json::Value) {
-    window.set_ready(report["valid"] == true && !report["plan"].is_null());
-    window.set_picking(report["picking"] == true);
-    if let Some(error) = report["error"].as_str() {
-        window.set_message(error.into());
-        return;
-    }
-    let plan = &report["plan"];
-    window.set_summary(if plan.is_null() {
-        "".into()
-    } else if !plan["corner"].is_null() {
-        let source = &plan["corner"]["source"];
-        let target = &plan["corner"]["position"];
-        let delta = &plan["translation"];
-        let identity = &plan["corner"]["target"];
-        let target_label = if identity["kind"] == "terrain_vertex" {
-            format!("Target terrain vertex · brush {} · face {} · triangle {}\nGrid {} × {} · vertex {} (row {}, column {}) · prepared surface",
-                identity["solid"], identity["side"], identity["triangle"],
-                identity["grid_size"], identity["grid_size"], identity["index"], identity["row"], identity["column"])
-        } else if identity["kind"] == "model_vertex" {
-            format!("Part {} · triangle {} · vertex {}", identity["part"], identity["triangle"], identity["vertex"])
+fn source_corner(tool: &PlacementTool, state: &State) -> Option<Component> {
+    let index = usize::try_from(tool.get_source_index() - 1).ok()?;
+    state
+        .context
+        .borrow()
+        .as_ref()
+        .and_then(|context| context.corners.get(index).cloned())
+}
+
+fn options(tool: &PlacementTool, state: &State) -> Result<Options, String> {
+    let offset = tool
+        .get_offset()
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| "Enter the distance as a number.")?;
+    Ok(Options {
+        source_corner: if tool.get_method() == PICK_CORNER {
+            Some(source_corner(tool, state).ok_or("Choose which corner to move first.")?)
         } else {
-            format!("Target brush corner · brush {} · faces {}", identity["solid"], identity["sides"])
-        };
-        let point_label = if identity["kind"] == "model_vertex" { "Target model vertex" } else { "Target corner" };
-        format!("{} · {:.3}, {:.3}, {:.3}\n{}\nSource corner · {:.3}, {:.3}, {:.3}\nMove · {:.3}, {:.3}, {:.3}",
-            point_label,
-            target[0].as_f64().unwrap(),target[1].as_f64().unwrap(),target[2].as_f64().unwrap(),
-            target_label,
-            source[0].as_f64().unwrap(),source[1].as_f64().unwrap(),source[2].as_f64().unwrap(),
-            delta[0].as_f64().unwrap(),delta[1].as_f64().unwrap(),delta[2].as_f64().unwrap()).into()
+            None
+        },
+        align: tool.get_align(),
+        offset,
+        texture_lock: tool.get_texture_lock(),
+    })
+}
+
+fn selected(state: &State) -> Vec<ObjectId> {
+    state
+        .context
+        .borrow()
+        .as_ref()
+        .map(|context| context.ids.clone())
+        .unwrap_or_default()
+}
+
+fn drop_draft(tool: &PlacementTool, session: &mut Session, state: &State) {
+    if let Some(token) = state.token.take() {
+        let _ = session.cancel_surface_placement(token);
+    }
+    state.ray.set(None);
+    state.edited.set(false);
+    tool.set_ready(false);
+    tool.set_picking(false);
+    tool.set_summary("".into());
+    tool.set_message("".into());
+}
+
+fn adopt(tool: &PlacementTool, state: &State, report: &Value) {
+    state.token.set(report["token"].as_u64());
+    state.edited.set(false);
+    present(tool, report);
+}
+
+fn present(tool: &PlacementTool, report: &Value) {
+    let plan = &report["plan"];
+    tool.set_ready(report["valid"] == true && !plan.is_null());
+    tool.set_picking(report["picking"] == true);
+    tool.set_message(report["error"].as_str().unwrap_or_default().into());
+    let distance = |axis: usize| {
+        (plan["translation"][axis].as_f64().unwrap_or_default() * 100.0).round() / 100.0 + 0.0
+    };
+    tool.set_summary(if plan.is_null() {
+        "".into()
     } else {
-        let move_by = &plan["translation"];
         format!(
-            "Move · X {:.2} · Y {:.2} · Z {:.2}\nSurface offset · {:.3} units",
-            move_by[0].as_f64().unwrap(),
-            move_by[1].as_f64().unwrap(),
-            move_by[2].as_f64().unwrap(),
-            plan["contact_offset"].as_f64().unwrap()
+            "Moves by X {} · Y {} · Z {}",
+            distance(0),
+            distance(1),
+            distance(2)
         )
         .into()
     });
-    window.set_message(if report["picking"] == true {
-        if report["method"] == "brush_corner" { "Click a visible brush face, terrain triangle or model mesh; its nearest corner is the target. Escape cancels picking.".into() }
-        else { "Click a visible surface in the viewport. Escape cancels picking.".into() }
+}
+
+fn preview(tool: &PlacementTool, session: &mut Session, state: &State) -> Result<(), String> {
+    let ids = selected(state);
+    let method = match tool.get_method() {
+        0 => Method::Floor,
+        1 => Method::Ceiling,
+        PICK_SURFACE => Method::Ray,
+        _ => Method::BrushCorner,
+    };
+    let ray = state.ray.get();
+    if ids.is_empty() || (tool.get_method() >= PICK_SURFACE && ray.is_none()) {
+        return Ok(());
+    }
+    let options = options(tool, state)?;
+    let report = session.preview_surface_placement(
+        Actor::User,
+        &ids,
+        method,
+        ray.filter(|_| tool.get_method() >= PICK_SURFACE),
+        options,
+    )?;
+    adopt(tool, state, &report);
+    Ok(())
+}
+
+fn pick(tool: &PlacementTool, session: &mut Session, state: &State) {
+    drop_draft(tool, session, state);
+    let result = options(tool, state)
+        .and_then(|options| session.begin_surface_placement_pick(&selected(state), options));
+    match result {
+        Ok(report) => adopt(tool, state, &report),
+        Err(error) => tool.set_message(error.into()),
+    }
+}
+
+fn choose_method(tool: &PlacementTool, session: &mut Session, state: &State) {
+    drop_draft(tool, session, state);
+    if tool.get_method() == PICK_CORNER {
+        tool.set_align(false);
+        tool.set_offset("0".into());
+    }
+    if selected(state).is_empty() {
+        return;
+    }
+    if tool.get_method() < PICK_SURFACE {
+        tool.set_preview_due(true);
+    } else if tool.get_method() == PICK_SURFACE || tool.get_source_index() > 0 {
+        pick(tool, session, state);
+    }
+}
+
+fn edited(tool: &PlacementTool, state: &State) {
+    state.edited.set(true);
+    tool.set_ready(false);
+    tool.set_message("".into());
+    if tool.get_method() < PICK_SURFACE || state.ray.get().is_some() {
+        tool.set_preview_due(true);
+    }
+}
+
+fn corner_choices(
+    session: &mut Session,
+    ids: &[ObjectId],
+    report: Option<&Value>,
+) -> (Vec<SourceCorner>, Option<usize>, Option<String>) {
+    let chosen = if let Some(report) = report {
+        report["source_corner"]["solid"]
+            .as_u64()
+            .map(|solid| Component {
+                solid: solid as u32,
+                sides: report["source_corner"]["sides"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|side| side.as_u64().unwrap() as u32)
+                    .collect(),
+            })
+    } else if session.component_selection().len() == 1 {
+        session.component_selection().iter().next().cloned()
     } else {
-        "Review the placement. Apply placement changes the map in one Undo step.".into()
+        None
+    };
+    let choices = session.surface_placement_source_corners(ids);
+    let error = choices.as_ref().err().cloned();
+    let mut choices = choices.unwrap_or_default();
+    if let Some(component) = &chosen
+        && !choices.iter().any(|choice| &choice.component == component)
+        && let Ok(shapes) = session.component_topology(&[component.solid])
+        && let Some(shape) = shapes.first()
+        && let Ok(indices) = shape.resolve(&component.sides)
+        && indices.len() == 1
+        && component.sides.len() >= 3
+        && let Some(owner) = session.document().owner_of_solid(component.solid)
+        && ids.contains(&owner)
+    {
+        choices.push(SourceCorner {
+            component: component.clone(),
+            owner,
+            position: report
+                .and_then(|report| {
+                    serde_json::from_value::<[f64; 3]>(report["source_position"].clone()).ok()
+                })
+                .map_or(shape.vertices[indices[0]].position, glam::DVec3::from_array),
+        });
+    }
+    let index =
+        chosen.and_then(|corner| choices.iter().position(|choice| choice.component == corner));
+    (choices, index, error)
+}
+
+fn load(tool: &PlacementTool, report: &Value) {
+    tool.set_offset(report["offset"].as_f64().unwrap().to_string().into());
+    tool.set_align(report["align"] == true);
+    tool.set_texture_lock(report["texture_lock"] == true);
+    tool.set_method(match report["method"].as_str() {
+        Some("ceiling") => 1,
+        Some("ray") => PICK_SURFACE,
+        Some("brush_corner") => PICK_CORNER,
+        _ => 0,
     });
 }
 
-fn with_session<R>(
-    window: &slint::Weak<PlacementWindow>,
-    access: &DocumentContinuation,
-    body: impl FnOnce(&PlacementWindow, &mut Session) -> R,
-) -> Option<R> {
-    let window = window.upgrade()?;
-    match access
-        .upgrade()
-        .and_then(|access| access.with_session(|session| Ok(body(&window, session))))
-    {
-        Ok(result) => Some(result),
-        Err(error) => {
-            window.set_message(error.into());
-            None
-        }
+fn follow_selection(tool: &PlacementTool, session: &mut Session, state: &State) {
+    let ids = session.selected_ids();
+    let report = session.surface_placement();
+    let shared = report["valid"] == true
+        && report["ids"]
+            == serde_json::json!(
+                ids.iter()
+                    .copied()
+                    .map(crate::identity::id_string)
+                    .collect::<Vec<_>>()
+            );
+    if !shared {
+        drop_draft(tool, session, state);
+    }
+    let (choices, index, error) = if ids.is_empty() {
+        (Vec::new(), None, None)
+    } else {
+        corner_choices(session, &ids, shared.then_some(&report))
+    };
+    tool.set_source_error(
+        error
+            .unwrap_or_else(|| {
+                if choices.is_empty() {
+                    "Only flat brushes have corners to move.".into()
+                } else {
+                    String::new()
+                }
+            })
+            .into(),
+    );
+    tool.set_source_choices(slint::ModelRc::new(slint::VecModel::from(
+        std::iter::once("Choose a corner".into())
+            .chain(choices.iter().map(|choice| source_label(session, choice)))
+            .collect::<Vec<slint::SharedString>>(),
+    )));
+    tool.set_source_index(index.map_or(0, |index| index as i32 + 1));
+    tool.set_has_selection(!ids.is_empty());
+    let root_objects = session.require_root_objects(&ids);
+    *state.context.borrow_mut() = Some(Context {
+        ids: ids.clone(),
+        generation: session.document_generation(),
+        revision: session.document().revision(),
+        corners: choices.into_iter().map(|choice| choice.component).collect(),
+    });
+    if shared {
+        load(tool, &report);
+        adopt(tool, state, &report);
+    } else if let Err(error) = root_objects {
+        tool.set_message(error.into());
+    } else if !ids.is_empty() && tool.get_method() < PICK_SURFACE {
+        tool.set_preview_due(true);
     }
 }
 
-impl Controller {
-    pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
-        let access = access.downgrade();
-        let window = PlacementWindow::new()?;
-        let context = Rc::new(RefCell::new(None::<Context>));
-        let token = Rc::new(Cell::new(None));
-        let picking = Rc::new(Cell::new(false));
-        let dirty = Rc::new(Cell::new(false));
-        window.on_invalidate({
-            let (window, access, dirty) = (window.as_weak(), access.clone(), dirty.clone());
-            move || {
-                with_session(&window, &access, |window, _session| {
-                    dirty.set(true);
-                    window.set_ready(false);
-                    window.set_message("Preview changed settings before applying them.".into());
-                });
-            }
-        });
-        window.on_choose_source({
-            let (window, access, context, dirty) = (
-                window.as_weak(),
-                access.clone(),
-                context.clone(),
-                dirty.clone(),
-            );
-            move |index| {
-                with_session(&window, &access, |window, _session| {
-                    if let Some(context) = context.borrow_mut().as_mut() {
-                        context.source_corner = usize::try_from(index - 1)
-                            .ok()
-                            .and_then(|index| context.corners.get(index).cloned());
-                    }
-                    dirty.set(true);
-                    window.set_ready(false);
-                    window
-                        .set_message("Pick the target again to preview this source corner.".into());
-                });
-            }
-        });
-        window.on_preview({
-            let (window, access, context, token, picking, dirty) = (
-                window.as_weak(),
-                access.clone(),
-                context.clone(),
-                token.clone(),
-                picking.clone(),
-                dirty.clone(),
-            );
-            move || {
-                with_session(&window, &access, |window, session| {
-                    let result = (|| {
-                        let ids = validate(session, &context, token.get())?;
-                        let options = options(
-                            window,
-                            context
-                                .borrow()
-                                .as_ref()
-                                .and_then(|context| context.source_corner.clone()),
-                        )?;
-                        if window.get_method() >= 2 {
-                            session.begin_surface_placement_pick(&ids, options)
-                        } else {
-                            session.preview_surface_placement(
-                                Actor::User,
-                                &ids,
-                                if window.get_method() == 1 {
-                                    Method::Ceiling
-                                } else {
-                                    Method::Floor
-                                },
-                                None,
-                                options,
-                            )
-                        }
-                    })();
-                    match result {
-                        Ok(report) => {
-                            token.set(report["token"].as_u64());
-                            picking.set(report["picking"] == true);
-                            dirty.set(false);
-                            present(window, &report);
-                            if picking.get() {
-                                let _ = window.hide();
-                            }
-                        }
-                        Err(error) => window.set_message(error.into()),
-                    }
-                });
-            }
-        });
-        window.on_apply({
-            let (window, access, token, context, dirty) = (
-                window.as_weak(),
-                access.clone(),
-                token.clone(),
-                context.clone(),
-                dirty.clone(),
-            );
-            move || {
-                with_session(&window, &access, |window, session| {
-                    let result = (|| {
-                        if dirty.get() {
-                            return Err("Preview changed settings before applying them".into());
-                        }
-
-                        validate(session, &context, token.get())?;
-                        session.apply_surface_placement(
-                            Actor::User,
-                            token.get().ok_or("Click Preview placement first")?,
-                        )
-                    })();
-                    match result {
-                        Ok(_) => {
-                            token.set(None);
-                            let _ = window.hide();
-                        }
-                        Err(error) => window.set_message(error.into()),
-                    }
-                });
-            }
-        });
-        window.on_frame({
-            let (window, access, token, context, dirty) = (
-                window.as_weak(),
-                access.clone(),
-                token.clone(),
-                context.clone(),
-                dirty.clone(),
-            );
-            move || {
-                with_session(&window, &access, |window, session| {
-                    let result = (|| {
-                        validate(session, &context, token.get())?;
-                        if dirty.get() || session.surface_placement()["valid"] != true {
-                            return Err("Preview placement before framing".into());
-                        }
-                        session.frame_selection(Actor::User, window.get_aspect())
-                    })();
-                    if let Err(error) = result {
-                        window.set_message(error.into());
-                    }
-                });
-            }
-        });
-        window.on_cancel({
-            let (window, access, token, picking) = (
-                window.as_weak(),
-                access.clone(),
-                token.clone(),
-                picking.clone(),
-            );
-            move || {
-                with_session(&window, &access, |_window, session| {
-                    if let Some(token) = token.take() {
-                        let _ = session.cancel_surface_placement(token);
-                    }
-                    picking.set(false);
-                });
-                if let Some(window) = window.upgrade() {
-                    let _ = window.hide();
-                }
-            }
-        });
-        window.window().on_close_requested({
-            let window = window.as_weak();
-            move || {
-                if let Some(window) = window.upgrade() {
-                    window.invoke_cancel();
-                }
-                slint::CloseRequestResponse::HideWindow
-            }
-        });
-        Ok(Self {
-            window,
-            context,
-            token,
-            picking,
-            dirty,
-        })
-    }
-
-    pub fn initialize(&self, session: &mut Session) -> Result<(), String> {
-        let ids = session.selected_ids();
-        if ids.is_empty() {
-            return Err("Select objects to place".into());
+fn bind(app: &AppWindow, access: &DocumentAccess, state: &Rc<State>) {
+    let link = Link::new(app, access);
+    let tool = app.global::<PlacementTool>();
+    tool.on_invalidate({
+        let (link, state) = (link.clone(), state.clone());
+        move || {
+            link.with(|app, _| edited(&app.global::<PlacementTool>(), &state));
         }
-        session.require_root_objects(&ids)?;
-        let report = session.surface_placement();
-        let expected = serde_json::json!(
-            ids.iter()
-                .copied()
-                .map(crate::identity::id_string)
-                .collect::<Vec<_>>()
-        );
-        let resume = report["valid"] == true && report["ids"] == expected;
-        if !resume {
-            if let Some(token) = self.token.take() {
-                let _ = session.cancel_surface_placement(token);
-            }
-            if report["valid"] != true
-                && let Some(token) = report["token"].as_u64()
-            {
-                let _ = session.cancel_surface_placement(token);
-            }
-        }
-        let source_corner = if resume {
-            report["source_corner"]["solid"]
-                .as_u64()
-                .map(|solid| Component {
-                    solid: solid as u32,
-                    sides: report["source_corner"]["sides"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|side| side.as_u64().unwrap() as u32)
-                        .collect(),
-                })
-        } else if session.component_selection().len() == 1 {
-            session.component_selection().iter().next().cloned()
-        } else {
-            None
-        };
-        let choices = session.surface_placement_source_corners(&ids);
-        let source_error = choices.as_ref().err().cloned();
-        let mut choices = choices.unwrap_or_default();
-        if let Some(component) = &source_corner
-            && !choices.iter().any(|choice| &choice.component == component)
-            && let Ok(shapes) = session.component_topology(&[component.solid])
-            && let Some(shape) = shapes.first()
-            && let Ok(indices) = shape.resolve(&component.sides)
-            && indices.len() == 1
-            && component.sides.len() >= 3
-            && let Some(owner) = session.document().owner_of_solid(component.solid)
-            && ids.contains(&owner)
-        {
-            choices.push(SourceCorner {
-                component: component.clone(),
-                owner,
-                position: if resume {
-                    serde_json::from_value::<[f64; 3]>(report["source_position"].clone())
-                        .map(glam::DVec3::from_array)
-                        .unwrap_or(shape.vertices[indices[0]].position)
-                } else {
-                    shape.vertices[indices[0]].position
-                },
+    });
+    tool.on_choose_method({
+        let (link, state) = (link.clone(), state.clone());
+        move || {
+            link.with(|app, session| {
+                choose_method(&app.global::<PlacementTool>(), session, &state);
             });
         }
-        let source_index = source_corner.as_ref().and_then(|corner| {
-            choices
-                .iter()
-                .position(|choice| &choice.component == corner)
-        });
-        let source_corner = source_index.map(|index| choices[index].component.clone());
-        self.window
-            .set_source_choices(slint::ModelRc::new(slint::VecModel::from(
-                std::iter::once("Choose a source corner…".into())
-                    .chain(choices.iter().map(|choice| source_label(session, choice)))
-                    .collect::<Vec<slint::SharedString>>(),
-            )));
-        self.window
-            .set_source_index(source_index.map_or(0, |index| index as i32 + 1));
-        self.window.set_source_error(source_error.map_or_else(
-            || {
-                if choices.is_empty() {
-                    "Select a visible flat brush to supply the source corner.".into()
+    });
+    tool.on_choose_source({
+        let (link, state) = (link.clone(), state.clone());
+        move |index| {
+            link.with(|app, session| {
+                let tool = app.global::<PlacementTool>();
+                if index > 0 {
+                    pick(&tool, session, &state);
                 } else {
-                    "".into()
+                    drop_draft(&tool, session, &state);
                 }
-            },
-            Into::into,
-        ));
-        *self.context.borrow_mut() = Some(Context {
-            ids: ids.clone(),
-            generation: session.document_generation(),
-            revision: session.document().revision(),
-            source_corner,
-            corners: choices.into_iter().map(|choice| choice.component).collect(),
-        });
-        self.token.set(if resume {
-            report["token"].as_u64()
-        } else {
-            None
-        });
-        self.dirty.set(false);
-        self.picking.set(resume && report["picking"] == true);
-        self.window.set_selection(
-            format!(
-                "{} object{}",
-                ids.len(),
-                if ids.len() == 1 { "" } else { "s" }
-            )
-            .into(),
-        );
-        self.window.set_offset(if resume {
-            report["offset"].as_f64().unwrap().to_string().into()
-        } else {
-            "0".into()
-        });
-        self.window.set_align(resume && report["align"] == true);
-        self.window.set_texture_lock(if resume {
-            report["texture_lock"] == true
-        } else {
-            session.transform_tool().texture_lock
-        });
-        self.window.set_method({
-            match report["method"].as_str() {
-                Some("ceiling") => 1,
-                Some("ray") => 2,
-                Some("brush_corner") => 3,
-                _ => 0,
-            }
-        });
-        self.window.set_summary("".into());
-        self.window.set_ready(false);
-        self.window
-            .set_message("Choose a target and preview the placement.".into());
-        if resume {
-            present(&self.window, &report);
+            });
         }
-        Ok(())
-    }
-
-    pub fn refresh(&self, session: &Session) {
-        if let Some(token) = self.token.get() {
-            let report = session.surface_placement();
-            if report["token"] != token {
-                self.picking.set(false);
-                self.window.set_ready(false);
-                self.window
-                    .set_message("Surface placement was replaced; reopen to review it.".into());
-            } else {
-                self.picking.set(report["picking"] == true);
-                if !self.dirty.get() {
-                    present(&self.window, &report);
+    });
+    tool.on_pick({
+        let (link, state) = (link.clone(), state.clone());
+        move || {
+            link.with(|app, session| pick(&app.global::<PlacementTool>(), session, &state));
+        }
+    });
+    tool.on_preview({
+        let (link, state) = (link.clone(), state.clone());
+        move || {
+            link.with(|app, session| {
+                let tool = app.global::<PlacementTool>();
+                if let Err(error) = preview(&tool, session, &state) {
+                    tool.set_summary("".into());
+                    tool.set_message(error.into());
                 }
+            });
+        }
+    });
+    tool.on_frame({
+        let link = link.clone();
+        move || {
+            link.with(|app, session| {
+                let aspect = app.get_viewport_width() / app.get_viewport_height().max(1.0);
+                if let Err(error) = session.frame_selection(Actor::User, aspect) {
+                    app.global::<PlacementTool>().set_message(error.into());
+                }
+            });
+        }
+    });
+    tool.on_apply({
+        let (link, state) = (link.clone(), state.clone());
+        move || {
+            let applied = link.with(|app, session| {
+                let Some(token) = state.token.get().filter(|_| !state.edited.get()) else {
+                    return false;
+                };
+                match session.apply_surface_placement(Actor::User, token) {
+                    Ok(_) => {
+                        state.token.set(None);
+                        true
+                    }
+                    Err(error) => {
+                        app.global::<PlacementTool>().set_message(error.into());
+                        false
+                    }
+                }
+            });
+            if applied == Some(true) {
+                link.finish();
             }
         }
+    });
+    tool.on_cancel({
+        let state = state.clone();
+        move || {
+            link.with(|app, session| {
+                drop_draft(&app.global::<PlacementTool>(), session, &state);
+            });
+            link.finish();
+        }
+    });
+}
+
+impl Controller {
+    pub fn new(app: &AppWindow, access: &DocumentAccess) -> Self {
+        let state = Rc::new(State::default());
+        bind(app, access, &state);
+        Self {
+            app: app.as_weak(),
+            state,
+        }
     }
 
-    pub fn is_picking(&self) -> bool {
-        self.picking.get()
+    pub fn open(&self, session: &mut Session) {
+        if let Some(app) = self.app.upgrade() {
+            let tool = app.global::<PlacementTool>();
+            tool.set_texture_lock(session.transform_tool().texture_lock);
+            follow_selection(&tool, session, &self.state);
+        }
+    }
+
+    pub fn refresh(&self, session: &mut Session) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let tool = app.global::<PlacementTool>();
+        let current = self
+            .state
+            .context
+            .borrow()
+            .as_ref()
+            .is_some_and(|context| context.current(session));
+        let report = session.surface_placement();
+        let token = report["token"].as_u64();
+        if !current || (token.is_some() && token != self.state.token.get()) {
+            follow_selection(&tool, session, &self.state);
+        } else if token.is_some() && !self.state.edited.get() {
+            present(&tool, &report);
+        }
     }
 
     pub fn pick_at_ray(&self, session: &mut Session, ray: Ray) -> Result<(), String> {
-        validate(session, &self.context, self.token.get())?;
-        let report = session.pick_surface_placement(
-            Actor::User,
-            self.token.get().ok_or("Start Pick surface first")?,
-            ray,
-        )?;
-        self.picking.set(false);
-        self.dirty.set(false);
-        present(&self.window, &report);
+        let app = self.app.upgrade().ok_or("The editor window is closed")?;
+        let token = self
+            .state
+            .token
+            .get()
+            .ok_or("Click Pick a surface first.")?;
+        let report = session.pick_surface_placement(Actor::User, token, ray)?;
+        self.state.ray.set(Some(ray));
+        adopt(&app.global::<PlacementTool>(), &self.state, &report);
         Ok(())
     }
 
     pub fn cancel_pick(&self, session: &mut Session) {
-        if let Some(token) = self.token.take() {
-            let _ = session.cancel_surface_placement(token);
+        if let Some(app) = self.app.upgrade() {
+            drop_draft(&app.global::<PlacementTool>(), session, &self.state);
         }
-        self.picking.set(false);
-        self.window.set_ready(false);
-        self.window.set_message("Surface picking cancelled.".into());
     }
 }

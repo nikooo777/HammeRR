@@ -1,4 +1,6 @@
 use super::*;
+use crate::count::count;
+use source_formats::vmf::format_number;
 use std::collections::BTreeSet;
 
 fn clip_replacement_counts(result: &map_core::clip::ClipResult) -> (usize, usize) {
@@ -29,8 +31,67 @@ fn clip_blend_bound(value: f64) -> String {
     }
 }
 
+fn shows_plane(app: &AppWindow, plane: map_core::Plane) -> bool {
+    let normal = input_vector([
+        app.get_clip_normal_x(),
+        app.get_clip_normal_y(),
+        app.get_clip_normal_z(),
+    ]);
+    let (Ok(normal), Ok(distance)) = (normal, app.get_clip_distance().trim().parse::<f64>()) else {
+        return false;
+    };
+    let length = normal.length();
+    length > 0.0
+        && (normal / length).abs_diff_eq(plane.normal, 1e-6)
+        && (distance / length - plane.dist).abs() < 1e-6
+}
+
+fn clip_summary(preview: &session::clipping::ClipPreview) -> String {
+    let result = &preview.result;
+    let (cuts, split_neighbors) = clip_replacement_counts(result);
+    let pieces = if result.terrain.is_empty() {
+        let pieces = result.cuts.iter().map(|cut| cut.solids.len()).sum();
+        count(pieces, "piece", "pieces")
+    } else {
+        let patches = result.terrain.iter().map(|cut| cut.faces.len()).sum();
+        count(patches, "terrain patch", "terrain patches")
+    };
+    let mut summary = format!("{} → {pieces}", count(cuts, "brush", "brushes"));
+    if split_neighbors > 0 {
+        summary.push_str(&format!(
+            " · {} split",
+            count(split_neighbors, "neighbor", "neighbors")
+        ));
+    }
+    if !result.unchanged.is_empty() {
+        summary.push_str(&format!(" · {} not reached", result.unchanged.len()));
+    }
+    if result.terrain.is_empty() {
+        return summary;
+    }
+    let blend_error = result
+        .terrain
+        .iter()
+        .filter_map(|cut| cut.blend_error)
+        .map(|error| error.packed.into_iter().fold(0.0, f64::max))
+        .reduce(f64::max);
+    let limit = clip_blend_bound(preview.blend_mode.error_limits().1);
+    summary.push_str(&match blend_error {
+        Some(error) => format!(
+            "\nBlend values change by up to {} of 255 (limit {limit})",
+            clip_blend_bound(error)
+        ),
+        None if preview.blend_mode == map_core::clip::TerrainBlendMode::Exact => {
+            "\nBlend values stay exact".into()
+        }
+        None => format!("\nBlend values may change by up to {limit} of 255"),
+    });
+    summary
+}
+
 pub(super) fn refresh_clip(app: &AppWindow, session: &Session) {
     app.set_can_clip(session.can_clip_selection());
+    app.set_clip_has_terrain(session.clip_tool() && session.clip_selection_has_terrain());
     app.set_clipping(session.clip_tool());
     app.set_clip_positioning(session.clip_drag().is_some());
     app.set_clip_terrain_mode_index(match session.clip_terrain_mode() {
@@ -61,12 +122,12 @@ pub(super) fn refresh_clip(app: &AppWindow, session: &Session) {
             .points
             .iter()
             .enumerate()
-            .map(|(i, p)| format!("{}: {:.2}, {:.2}, {:.2}", i + 1, p.x, p.y, p.z))
+            .map(|(i, p)| format!("{}: {:.2} {:.2} {:.2}", i + 1, p.x, p.y, p.z))
             .collect::<Vec<_>>()
-            .join("  ·  ");
+            .join("\n");
         app.set_clip_points_summary(
             format!(
-                "{} / 3 points · click surfaces to add points; drag handles to position the plane\n{}",
+                "Click three points on brush surfaces. {} of 3 set.\n{}",
                 draft.points.len(),
                 positions
             )
@@ -74,83 +135,24 @@ pub(super) fn refresh_clip(app: &AppWindow, session: &Session) {
         );
     }
     let summary = if let Some(preview) = session.clip_preview() {
-        app.set_clip_normal_x(preview.plane.normal.x.to_string().into());
-        app.set_clip_normal_y(preview.plane.normal.y.to_string().into());
-        app.set_clip_normal_z(preview.plane.normal.z.to_string().into());
-        app.set_clip_distance(preview.plane.dist.to_string().into());
+        if !shows_plane(app, preview.plane) {
+            app.set_clip_normal_x(format_number(preview.plane.normal.x).into());
+            app.set_clip_normal_y(format_number(preview.plane.normal.y).into());
+            app.set_clip_normal_z(format_number(preview.plane.normal.z).into());
+            app.set_clip_distance(format_number(preview.plane.dist).into());
+        }
         app.set_clip_keep_index(match preview.keep {
             map_core::clip::Keep::Front => 0,
             map_core::clip::Keep::Back => 1,
             map_core::clip::Keep::Both => 2,
         });
-        app.set_clip_material(preview.material.clone().unwrap_or_default().into());
-        let (cut_count, partitioned_count) = clip_replacement_counts(&preview.result);
-        let replacements = if preview.partition_neighbors || partitioned_count > 0 {
-            format!("Brush cuts: {cut_count} · Neighbor partitions: {partitioned_count}")
-        } else {
-            format!("Brush cuts: {cut_count}")
-        };
-        let mut summary = if preview.result.terrain.is_empty() {
-            format!(
-                "{replacements} · {} pieces · {} unchanged · preview only",
-                preview
-                    .result
-                    .cuts
-                    .iter()
-                    .map(|cut| cut.solids.len())
-                    .sum::<usize>(),
-                preview.result.unchanged.len()
-            )
-        } else {
-            format!(
-                "{replacements} · {} native terrain patches · {} unchanged · preview only",
-                preview
-                    .result
-                    .terrain
-                    .iter()
-                    .map(|cut| cut.faces.len())
-                    .sum::<usize>(),
-                preview.result.unchanged.len()
-            )
-        };
-        if !preview.result.terrain.is_empty() {
-            let blend_error = preview
-                .result
-                .terrain
-                .iter()
-                .filter_map(|cut| cut.blend_error)
-                .map(|error| (error.raw, error.packed.into_iter().fold(0.0, f64::max)))
-                .reduce(|(raw, packed), (next_raw, next_packed)| {
-                    (raw.max(next_raw), packed.max(next_packed))
-                });
-            let blend_mode = match preview.blend_mode {
-                map_core::clip::TerrainBlendMode::Exact => "Exact fields",
-                map_core::clip::TerrainBlendMode::NativeFloat => "Native float",
-                map_core::clip::TerrainBlendMode::NearestByte => "Nearest byte",
-            };
-            let (raw_limit, packed_limit) = preview.blend_mode.error_limits();
-            summary.push_str(&format!("\nBlend samples: {blend_mode}"));
-            if let Some((raw, packed)) = blend_error {
-                let raw = clip_blend_bound(raw);
-                let packed = clip_blend_bound(packed);
-                let raw_limit = clip_blend_bound(raw_limit);
-                let packed_limit = clip_blend_bound(packed_limit);
-                summary.push_str(&format!(
-                    "\nRaw bound {raw}/255 · limit {raw_limit}/255\nNative bound {packed}/255 · limit {packed_limit}/255"
-                ));
-            } else if preview.blend_mode == map_core::clip::TerrainBlendMode::Exact {
-                summary.push_str("\nRaw/native fields certified exact");
-            } else {
-                let raw_limit = clip_blend_bound(raw_limit);
-                let packed_limit = clip_blend_bound(packed_limit);
-                summary.push_str(&format!(
-                    "\nBlend error bounds unavailable (limits: raw {raw_limit}/255 · native {packed_limit}/255)"
-                ));
-            }
+        let material = preview.material.clone().unwrap_or_default();
+        if app.get_clip_material().trim() != material {
+            app.set_clip_material(material.into());
         }
-        summary
+        clip_summary(preview)
     } else {
-        "Draw a cut or preview a plane · the map stays unchanged until Apply cut".to_owned()
+        String::new()
     };
     let preview_error = session.clip_preview_error();
     let error = preview_error
@@ -158,7 +160,13 @@ pub(super) fn refresh_clip(app: &AppWindow, session: &Session) {
         .or_else(|| session.clip_drag().and_then(|drag| drag.error.as_deref()));
     let summary = error.unwrap_or(&summary);
     app.set_clip_issue(error.is_some());
-    app.set_clip_toolbar_summary(summary.lines().next().unwrap_or_default().into());
+    app.set_clip_toolbar_summary(
+        summary
+            .lines()
+            .next()
+            .unwrap_or("Drag a line across the brushes in a flat view")
+            .into(),
+    );
     app.set_clip_summary(summary.into());
 }
 
@@ -212,23 +220,13 @@ pub(super) fn apply_clip(app: &AppWindow, session: &mut Session) {
     match session.commit_clip_preview(Actor::User) {
         Ok(result) => {
             let (cut_count, partitioned_count) = clip_replacement_counts(&result);
-            let replacements = if partitioned_count > 0 {
-                format!("Clipped brushes: {cut_count} · Partitioned neighbors: {partitioned_count}")
-            } else {
-                format!("Clipped brushes: {cut_count}")
-            };
-            let message = if result.terrain.is_empty() {
-                format!("{replacements} in one undo step")
-            } else {
-                format!(
-                    "{replacements} · {} native terrain patches · one undo step",
-                    result
-                        .terrain
-                        .iter()
-                        .map(|cut| cut.faces.len())
-                        .sum::<usize>()
-                )
-            };
+            let mut message = format!("Cut {}", count(cut_count, "brush", "brushes"));
+            if partitioned_count > 0 {
+                message.push_str(&format!(
+                    " and split {}",
+                    count(partitioned_count, "neighbor", "neighbors")
+                ));
+            }
             app.set_message(message.into());
         }
         Err(error) => app.set_message(error.into()),

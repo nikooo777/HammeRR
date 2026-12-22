@@ -8,26 +8,25 @@ contact with the world.
 ## Place a rope between surfaces
 
 1. Choose **Textured**, then open **Entity → Place rope…**.
-2. Set **Material**, or click **Browse…** to choose a mounted material.
-   Set **Slack** and **Width**.
-3. Click **Pick start**, then click a visible world surface in a 3D viewport.
-4. Click **Pick end**, then click the second surface.
-5. Review both positions and the displayed span, then click **Apply rope**.
+2. In the 3D view, click the surface where the rope starts, then the surface where
+   it ends. The rope appears between them.
+3. Set **Slack**, **Width** and **Material**. To move an end, click **Start** or
+   **End** in the panel and click another surface.
+4. Click **Add rope**, or press <kbd>Enter</kbd>.
+5. Click the start of the next rope, or press <kbd>Escape</kbd> to close the tool.
 
 ![Ropes placed between lantern-lit posts](images/rope-placement.png)
 
-The operation creates a named `move_rope` and `keyframe_rope` with their
-**Next KeyFrame** link. One Undo removes the pair.
-To display the placed span, [prepare its preview](#preview-a-rope).
+This creates a `move_rope` and a `keyframe_rope` that are linked by **Next
+KeyFrame**. One Undo removes both. The [rope preview](#preview-a-rope) turns on so
+that the new rope stays visible.
 
-Surface picks capture fixed world positions. They do not parent the endpoints
-to the picked objects. Use **Cancel** to discard the placement. Apply or cancel
-before saving, compiling or playing.
+The ends stay at fixed world positions. They do not follow the objects you clicked.
+Add or cancel the rope before saving, compiling or playing.
 
-The form starts with `cable/rope`, Slack 150 and Width 2. Use `cable/cable` or
-`cable/chain` when supplied by the mounted game. A shared placement keeps its
-reviewed settings; click **Review shared placement** when prompted. **Close**
-leaves that shared draft unchanged.
+The panel starts with `cable/rope`, Slack 150 and Width 2. Use `cable/cable` or
+`cable/chain` when the mounted game supplies them. If an agent has started a rope,
+**Place rope** takes it over.
 
 **Slack** is the native length setting. Its nominal extra length is
 `Slack − 100` units. A value of 100 adds no nominal length; larger values allow
@@ -36,7 +35,7 @@ not a force or a tension measurement.
 
 ## Build a chain
 
-1. Use **Entity…** to place `move_rope` and `keyframe_rope` entities.
+1. Use **Place entity** to place `move_rope` and `keyframe_rope` entities.
 2. Give each endpoint a unique **Name**.
 3. Set **Next KeyFrame** to the next endpoint's name. Leave this field empty
    on the final `keyframe_rope`.
@@ -105,9 +104,9 @@ animated models are unavailable.
 2. Click a span to select its source entity.
 3. Press <kbd>F</kbd> to frame that source's helper and complete outgoing span,
    including its width.
-4. Use a marquee or **Select a volume…** around the curve to select its source.
-   Choose **Fully inside the box** to require the complete helper and span,
-   or **Intersects the box** to accept overlap. Marquee uses **Fully inside**
+4. Use a marquee or **Select in a box…** around the curve to select its source.
+   Choose **fit inside it** to require the complete helper and span,
+   or **touch the box** to accept overlap. Marquee uses **Fully inside**
    and **Intersects**.
 
 Rendering, picking and presentation bounds use the same prepared pose.
@@ -125,9 +124,9 @@ ordinary endpoint-helper bounds.
 
 - Surface placement accepts visible world and `func_detail` brushes and
   terrain. Model props, brush-model entities, instance contents and moving
-  attachments are unavailable. **Apply rope** checks the map, surfaces and
-  material again and refuses stale placement. Cancel and start again when a
-  placement becomes stale; **Review shared placement** does not refresh it.
+  attachments are unavailable. **Add rope** checks the map, surfaces and
+  material again and refuses stale placement. Click the start
+  again when the map changed in between.
 - The placement span uses five seconds of settling with gravity 1500 units/s²,
   zero wind and no collision. Set **Collide with world** to **Yes** in
   **Inspector**, then prepare the placed rope when world contact is needed.

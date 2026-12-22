@@ -1375,7 +1375,7 @@ pub fn terrain_partition_faces(
     }
     if !mode.allows_neighbor_partition() {
         return Err(invalid(
-            "Partition selected neighbors is unavailable for Retile flat terrain",
+            "Split neighboring terrain is unavailable for Retile flat terrain",
         ));
     }
     let plane = normalized_plane(plane)?;
@@ -1516,7 +1516,7 @@ pub fn clip_with_options(
 ) -> std::result::Result<ClipResult, EditError> {
     if options.partition_neighbors && !options.terrain_mode.allows_neighbor_partition() {
         return Err(invalid(
-            "Partition selected neighbors is unavailable for Retile flat terrain",
+            "Split neighboring terrain is unavailable for Retile flat terrain",
         ));
     }
     if options.blend_mode != TerrainBlendMode::Exact

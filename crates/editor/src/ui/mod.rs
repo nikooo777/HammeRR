@@ -25,6 +25,8 @@ mod clipping;
 use clipping::*;
 mod entities;
 use entities::*;
+mod typed_property;
+use typed_property::TypedProperty;
 mod files;
 use files::*;
 mod admission;
@@ -98,6 +100,7 @@ struct Ui {
     connection_batch_window: Option<ConnectionBatchWindow>,
     bulk_entities: Option<bulk_entities_ui::Controller>,
     seen_connections: (u64, u64, u64),
+    typed_property: Option<TypedProperty>,
     properties_window: Option<PropertiesWindow>,
     property_pickers: Option<management_ui::PropertyPickers>,
     report_window: Option<ReportWindow>,
@@ -244,6 +247,7 @@ impl Ui {
             connection_batch_window: None,
             bulk_entities: None,
             seen_connections: (0, 0, 0),
+            typed_property: None,
             properties_window: None,
             property_pickers: None,
             report_window: None,
@@ -2457,32 +2461,15 @@ fn create_document_window(
         |app| refresh_material_preview(&app.unwrap(), &mut lock(&session_of(&ui)))
     );
     root_callback!(app, ui, on_pick_color, |app; key| show_color_window(&app.unwrap(), &ui, &key));
-    root_callback!(app, ui, on_property_component_edited, |app; key, index, value| {
-        edit_inspected_entity(&app.unwrap(), &session_of(&ui), |session, id| {
-            session.set_entity_component(Actor::User, id, &key, index as usize, &value)
-        });
-    });
+    typed_property::bind(&app, &ui);
     root_callback!(app, ui, on_bulk_rename, |app| show_bulk_rename_window(
         &app.unwrap(),
         &ui
     ));
     root_callback!(app, ui, on_edit_references, |app| show_rename_window(
         &app.unwrap(),
-        &ui,
-        None
+        &ui
     ));
-    root_callback!(app, ui, on_property_edited, |app; key, value| {
-        if key.trim().is_empty() {
-            return;
-        }
-        if key.eq_ignore_ascii_case("targetname") {
-            show_rename_window(&app.unwrap(), &ui, Some(value.to_string()));
-            return;
-        }
-        edit_inspected_entity(&app.unwrap(), &session_of(&ui), |session, id| {
-            session.set_entity_properties(Actor::User, id, &[(key.to_string(), Some(value.to_string()))])
-        });
-    });
     root_callback!(app, ui, on_property_removed, |app; key| {
         edit_inspected_entity(&app.unwrap(), &session_of(&ui), |session, id| {
             session.set_entity_properties(Actor::User, id, &[(key.to_string(), None)])
@@ -3424,9 +3411,11 @@ fn create_document_window(
         move || {
             if weak.upgrade().is_none_or(|app| !app.get_workspace_active()) {
                 last_tick = Instant::now();
+                scope.frame(|app, ui| typed_property::apply(&app, &ui));
                 return;
             }
             scope.frame(|app, ui| {
+                typed_property::apply_when_left(&app, &ui);
                 let now = Instant::now();
                 let dt = (now - last_tick).as_secs_f32().min(0.1);
                 last_tick = now;

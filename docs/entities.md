@@ -30,8 +30,9 @@ For surface marks, see [Place a decal](overlays.md#place-a-decal).
 3. Use sliders, color pickers and asset browsers where available.
 4. Use **Advanced properties** for additional raw keys.
 
-If the selection changes before you apply an edit, the Inspector
-refreshes and stops the edit. Check the selection and try again.
+A typed value applies when you leave its field, press **Enter**, select
+something else or use a command such as **Save**. It always goes to the entity
+you typed it for. Press **Esc** to bring back the old value.
 
 If a key occurs more than once, check its stored spelling and values.
 Resolve duplicates before editing that key. If the value changes while
@@ -220,6 +221,12 @@ Class matching ignores letter case. With **Exact class** off, it matches part
 of the class name.
 
 ## Rename safely
+
+For a quick rename, type the new name in the Inspector's **Name** field. Links that
+use the old name follow in the same undo step. If a choice is needed, for example
+because several entities share the old name, **References and rename…** opens.
+
+To check the links first:
 
 1. Open **References and rename…** for the selected entity.
 2. Review incoming references and connections.

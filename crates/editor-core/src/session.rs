@@ -1386,10 +1386,11 @@ impl Session {
         let component = components
             .get_mut(index)
             .ok_or_else(|| format!("invalid component {index} for {key}"))?;
-        let number = value.parse::<f64>().map_err(|error| error.to_string())?;
-        if !number.is_finite() {
-            return Err("component must be finite".into());
-        }
+        let number = value
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite())
+            .ok_or_else(|| format!("{value:?} is not a number"))?;
         if field.control == inspector::Control::Color {
             let max = if field.kind == "color1" { 1.0 } else { 255.0 };
             if number < 0.0

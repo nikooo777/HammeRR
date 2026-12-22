@@ -87,6 +87,7 @@ fn close_workspace(owner: &WeakOwner) {
     let Some(retained) = owner.upgrade() else {
         return;
     };
+    controls::apply_typed_properties(&retained);
     open_documents(owner);
     let controller = retained.borrow().dialog.clone();
     if let Some(controller) = controller {

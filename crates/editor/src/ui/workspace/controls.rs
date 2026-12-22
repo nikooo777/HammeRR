@@ -489,6 +489,22 @@ pub(super) fn review_quit(owner: &SharedOwner, controller: &Rc<Controller>) {
     }
 }
 
+pub(super) fn apply_typed_properties(owner: &SharedOwner) {
+    let documents = owner
+        .borrow()
+        .hosts
+        .iter()
+        .filter_map(|(_, host)| {
+            let host = host.borrow();
+            let app = host.window.app.as_ref()?.clone_strong();
+            Some((app, host.window.weak_ui().upgrade()?))
+        })
+        .collect::<Vec<_>>();
+    for (app, ui) in documents {
+        typed_property::apply(&app, &ui);
+    }
+}
+
 pub(super) fn request_close(owner: &SharedOwner, selector: &str) {
     let host = owner
         .borrow()

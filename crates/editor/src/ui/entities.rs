@@ -788,12 +788,21 @@ pub(super) fn show_report_window(app: &AppWindow, ui: &SharedUi) {
     }
 }
 
-pub(super) fn show_rename_window(app: &AppWindow, ui: &SharedUi, name: Option<String>) {
+pub(super) fn show_rename_window(app: &AppWindow, ui: &SharedUi) {
+    let entity = inspected_entity(app, &mut lock(&session_of(ui)));
+    if let Some(entity) = entity {
+        show_entity_rename_window(app, ui, entity, None);
+    }
+}
+
+pub(super) fn show_entity_rename_window(
+    app: &AppWindow,
+    ui: &SharedUi,
+    entity: u32,
+    name: Option<String>,
+) {
     let shared = session_of(ui);
     let mut session = lock(&shared);
-    let Some(entity) = inspected_entity(app, &mut session) else {
-        return;
-    };
     if ui.borrow().rename_window.is_none() {
         let window = match RenameWindow::new() {
             Ok(window) => window,

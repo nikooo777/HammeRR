@@ -1241,7 +1241,7 @@ component PropertyField inherits VerticalLayout {
             accessible-label: root.field.label + " brightness";
             released(value) => { root.component-edited(3, "\{round(value)}"); }
         }
-        LineEdit { width: 64px; accessible-label: root.field.label + " brightness"; text: root.field.intensity; property <string> stored: root.field.intensity; changed stored => { self.text = self.stored; } input-type: decimal; enabled: !root.field.read-only; accepted(value) => { self.clear-focus(); root.component-edited(3, value); } }
+        LineEdit { width: 64px; accessible-label: root.field.label + " brightness"; text: root.field.intensity; property <string> stored: root.field.intensity; changed stored => { self.text = self.stored; } input-type: decimal; enabled: !root.field.read-only; edited(value) => { root.component-typed(3, value); } accepted(value) => { self.clear-focus(); root.component-edited(3, value); } }
     }
     if root.advanced && (root.field.control == "color" || root.field.control == "vector" || root.field.control == "flags"): LineEdit {
         text: root.field.value;
@@ -1249,6 +1249,7 @@ component PropertyField inherits VerticalLayout {
         changed stored => { self.text = self.stored; }
         placeholder-text: "Stored value";
         enabled: !root.field.read-only;
+        edited(value) => { root.typed(value); }
         accepted(value) => { self.clear-focus(); root.edited(value); }
     }
     if root.advanced: Button { text: "Remove property"; enabled: root.field.key != "classname" && !root.field.read-only; clicked => { root.removed(); } }
@@ -2587,6 +2588,14 @@ export component AppWindow inherits Window {
     callback material-playback-changed(bool);
     callback particle-preview-changed();
     callback property-edited(key: string, value: string);
+    callback property-typed(key: string, value: string);
+    callback property-component-typed(key: string, index: int, value: string);
+    callback new-property-typed();
+    callback new-property-entered();
+    callback property-typing-cancelled();
+    in-out property <string> new-property-key;
+    in-out property <string> new-property-value;
+    out property <bool> new-property-focused;
     callback property-removed(key: string);
     callback flag-toggled(key: string, flag: string, checked: bool);
     callback place-entity();
@@ -3405,6 +3414,7 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if TextInputInterface.text-input-focused && event.text == Key.Escape && !root.palette-open {
+                root.property-typing-cancelled();
                 focus.focus();
                 return accept;
             }
@@ -4417,7 +4427,9 @@ export component AppWindow inherits Window {
                                                 advanced: root.advanced-properties;
                                                 model-browsing: true;
                                                 edited(value) => { root.property-edited(row.key, value); }
+                                                typed(value) => { root.property-typed(row.key, value); }
                                                 component-edited(index, value) => { root.property-component-edited(row.key, index, value); }
+                                                component-typed(index, value) => { root.property-component-typed(row.key, index, value); }
                                                 removed => { root.property-removed(row.key); }
                                                 flag-toggled(flag, checked) => { root.flag-toggled(row.key, flag, checked); }
                                                 pick-color => { root.pick-color(row.key); }
@@ -4438,18 +4450,23 @@ export component AppWindow inherits Window {
                                         spacing: Theme.space-sm;
                                         property <string> target: root.inspector-target;
                                         changed target => {
-                                            new-key.text = "";
-                                            new-value.text = "";
+                                            root.new-property-key = "";
+                                            root.new-property-value = "";
                                         }
-                                        new-key := LineEdit { width: 110px; placeholder-text: "Property key"; }
+                                        property <bool> focused: new-key.has-focus || new-value.has-focus;
+                                        changed focused => { root.new-property-focused = self.focused; }
+                                        new-key := LineEdit {
+                                            width: 110px;
+                                            placeholder-text: "Property key";
+                                            text <=> root.new-property-key;
+                                            edited => { root.new-property-typed(); }
+                                        }
                                         new-value := LineEdit {
                                             horizontal-stretch: 1;
                                             placeholder-text: "Value";
-                                            accepted(text) => {
-                                                root.property-edited(new-key.text, text);
-                                                new-key.text = "";
-                                                self.text = "";
-                                            }
+                                            text <=> root.new-property-value;
+                                            edited => { root.new-property-typed(); }
+                                            accepted => { root.new-property-entered(); }
                                         }
                                     }
                                 }

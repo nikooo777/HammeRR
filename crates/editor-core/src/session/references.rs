@@ -292,6 +292,42 @@ impl Session {
         Ok(plan)
     }
 
+    pub fn rename_entity_directly(
+        &mut self,
+        actor: Actor,
+        entity: u32,
+        name: &str,
+    ) -> Result<bool, String> {
+        self.begin_entity_rename(entity)?;
+        self.update_entity_rename(name.into(), false, false)?;
+        let plan = self.rename_preview()?;
+        if plan.new_name == plan.old_name {
+            self.cancel_entity_rename();
+            return Ok(true);
+        }
+        if self.rename_can_apply(&plan) {
+            self.commit_entity_rename(actor)?;
+            return Ok(true);
+        }
+        let name_is_shared = !plan.old_name.is_empty()
+            && self
+                .document
+                .vmf()
+                .entities
+                .iter()
+                .filter_map(|entity| entity.properties.get("targetname"))
+                .filter(|name| name.eq_ignore_ascii_case(&plan.old_name))
+                .count()
+                > 1;
+        match plan.error {
+            Some(error) if !name_is_shared => {
+                self.cancel_entity_rename();
+                Err(error)
+            }
+            _ => Ok(false),
+        }
+    }
+
     pub fn rename_can_apply(&self, plan: &RenamePlan) -> bool {
         plan.error.is_none()
             && self.rename_draft.as_ref().is_some_and(|draft| {

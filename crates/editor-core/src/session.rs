@@ -282,6 +282,13 @@ impl Actor {
     }
 }
 
+fn file_label(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[derive(Debug, Clone)]
 pub struct LogEntry {
     pub actor: Actor,
@@ -1938,7 +1945,7 @@ impl Session {
         let prepared = recent::PreparedMap::load(destination, &compiler::Control::default())?;
         let message = format!(
             "opened {} ({} brushes, {} entities) in {:.0?}",
-            path.display(),
+            file_label(path),
             prepared.document.vmf().world.solids.len(),
             prepared.document.vmf().entities.len(),
             start.elapsed()
@@ -2022,7 +2029,7 @@ impl Session {
         self.update_recovery_path(recovery_path);
         self.remember_saved_map();
         self.changed();
-        self.log(actor, format!("saved {}", path.display()));
+        self.log(actor, format!("saved {}", file_label(&path)));
         for warning in warnings {
             self.log(actor, format!("{}: {warning}", path.display()));
         }

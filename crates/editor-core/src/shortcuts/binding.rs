@@ -206,6 +206,9 @@ impl Chord {
     }
 
     fn key_label(&self) -> &str {
+        if self.key == "Delete" {
+            return "Del";
+        }
         if !self.physical {
             return &self.key;
         }

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use slint::{Model, ModelRc, VecModel};
+use slint::{ComponentHandle as _, Model, ModelRc, VecModel};
 
 use crate::runtime::DocumentAccess;
 use crate::session::{ObjectFilter, ObjectReport, Session};
@@ -177,6 +177,16 @@ pub(super) fn bind(app: &AppWindow, access: &DocumentAccess) {
     app.on_outliner_toggle({
         let callback = super::admission::SessionCallback::new(app, access);
         move |key| callback.input(|app, session| rebuild(&app, session, Some(&key)))
+    });
+    app.on_outliner_menu({
+        let app = app.as_weak();
+        move |id, x, y| {
+            let Some(shown) = app.upgrade() else { return };
+            if !id.is_empty() {
+                shown.invoke_outliner_pick(id);
+            }
+            super::input::after_selection(&shown, move |app| app.invoke_show_menu_at(x, y));
+        }
     });
     app.on_outliner_pick({
         let callback = super::admission::SessionCallback::new(app, access);

@@ -1852,7 +1852,7 @@ impl Session {
                 let pointfile = if result.output.leak.is_some() {
                     format!(
                         "; pointfile {}",
-                        result.path.with_extension("lin").display()
+                        file_label(&result.path.with_extension("lin"))
                     )
                 } else {
                     String::new()
@@ -1870,7 +1870,7 @@ impl Session {
                 let stats = &result.output.stats;
                 format!(
                     "compiled {}: {} brushes, {} faces in {:.1?}{stale}",
-                    result.path.display(),
+                    file_label(&result.path),
                     stats.brushes,
                     stats.faces,
                     stats.elapsed

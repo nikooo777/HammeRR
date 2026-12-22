@@ -349,7 +349,10 @@ impl Session {
         }
         let receipt = stage.commit().map_err(|e| e.to_string())?;
         drop(claim);
-        self.log(actor, format!("Exported {}", destination.display()));
+        self.log(
+            actor,
+            format!("exported {}", super::file_label(destination)),
+        );
         Ok(
             json!({"path":destination,"files":assets.as_ref().map_or(0,|p|p.entries().len()),"decoded_bytes":assets.as_ref().map_or(0,|p|p.decoded_bytes()),"sha256":assets.as_ref().map(|p|p.digest()),"warning":receipt.warning,"map_data":"preserved; packaging does not repair or validate map geometry"}),
         )

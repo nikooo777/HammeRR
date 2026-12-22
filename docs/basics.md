@@ -37,7 +37,7 @@ Objects select and frame the chosen object. <kbd>Esc</kbd> or a click outside cl
 
 1. Open the **Outliner** tab next to **Inspector**.
 2. Click **World brushes** or a class to expand it.
-3. Click an object to select and frame it.
+3. Click an object to select and frame it. Right-click it for the same menu as in the viewport.
 
 Type in the filter to match an object ID, class, name or material; matching groups expand.
 Highlighted rows contain the current selection. Large groups show their first 500 objects.
@@ -53,6 +53,7 @@ Highlighted rows contain the current selection. Large groups show their first 50
 | Frame the selection | The physical <kbd>F</kbd> position, or **Frame selection** in the viewport header. With no selection, frame the map. |
 | Select / toggle | Click / <kbd>Ctrl</kbd>+click. A flat view takes the smallest object under the pointer and skips sky brushes. |
 | Select an area | Drag on empty space; release to select. |
+| Open a menu | Right-click without dragging. The object or face under the pointer is selected first; over empty space the menu acts on the current selection. See [Selection](selection.md#use-the-viewport-menu). |
 | Duplicate / delete | <kbd>Ctrl</kbd>+<kbd>D</kbd> / <kbd>Del</kbd>. |
 | Undo / redo | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd>. |
 | Cancel an active tool | <kbd>Esc</kbd>. |

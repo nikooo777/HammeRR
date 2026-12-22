@@ -2775,6 +2775,16 @@ export component AppWindow inherits Window {
         : "Place";
     property <bool> viewport-tool: root.docked-tool == DockedTool.shape || root.docked-tool == DockedTool.polygon || root.docked-tool == DockedTool.entity || root.docked-tool == DockedTool.rope || root.docked-tool == DockedTool.paste || root.docked-tool == DockedTool.path || root.docked-tool == DockedTool.measure || root.docked-tool == DockedTool.overlay;
     out property <bool> drawing-tool: root.viewport-tool && root.dock-tab == 3;
+    out property <bool> viewport-menu-ready: root.dock-tab != 3 && !root.drawing-block && !root.clipping && !root.surface-picking && !root.overlay-handling && !root.pivot-picking && !root.linked-path-handling;
+    public function show-menu-at(x: length, y: length) {
+        viewport-menu.show({ x: x - viewport-menu.absolute-position.x, y: y - viewport-menu.absolute-position.y });
+    }
+    public function show-viewport-menu(x: length, y: length) {
+        viewport-menu.show({
+            x: x + (root.active-pane-index == 0 ? pane0.x : root.active-pane-index == 1 ? pane1.x : root.active-pane-index == 2 ? pane2.x : pane3.x),
+            y: y + (root.active-pane-index == 0 ? pane0.y : root.active-pane-index == 1 ? pane1.y : root.active-pane-index == 2 ? pane2.y : pane3.y)
+        });
+    }
     function resume-tool(tool: DockedTool) -> bool {
         if root.docked-tool != tool { return false; }
         if root.dock-tab == 3 { root.cancel-tool(); } else { root.dock-tab = 3; }
@@ -2870,6 +2880,7 @@ export component AppWindow inherits Window {
     callback outliner-refresh();
     callback outliner-toggle(string);
     callback outliner-pick(string);
+    callback outliner-menu(string, length, length);
     changed outliner-visible => {
         if root.outliner-visible {
             root.outliner-refresh();
@@ -3740,6 +3751,38 @@ export component AppWindow inherits Window {
                     min-width: 0px;
                     background: Theme.canvas;
                     clip: true;
+                    viewport-menu := ContextMenuArea {
+                        x: 0px;
+                        y: 0px;
+                        width: 0px;
+                        height: 0px;
+                        Menu {
+                            if root.has-selection || root.has-faces: MenuItem { title: root.with-keys("Frame selection", root.keys.frame-selection); activated => { root.frame-selection(); } }
+                            if root.has-selection || root.has-faces: MenuSeparator { }
+                            if root.has-faces: MenuItem { title: "Browse materials…"; activated => { root.browse-material(""); } }
+                            if root.has-faces: MenuItem { title: "Edit face textures…"; activated => { root.edit-textures(); } }
+                            if root.has-faces: MenuItem { title: "Face lighting…"; activated => { root.edit-face-lighting(); } }
+                            if root.has-faces: MenuItem { title: "Sample face texture"; enabled: root.can-sample-face; activated => { root.sample-face-texture(); } }
+                            if root.has-faces: MenuItem { title: "Create terrain"; enabled: root.can-create-terrain; activated => { root.create-terrain(2, root.terrain-corner-index); } }
+                            if root.has-selection: MenuItem { title: root.with-keys("Cut", root.keys.cut); enabled: root.whole-object-selection; activated => { root.cut-objects(); } }
+                            if root.has-selection: MenuItem { title: root.with-keys("Copy", root.keys.copy); enabled: root.whole-object-selection; activated => { root.copy-objects(); } }
+                            MenuItem { title: root.with-keys("Paste", root.keys.paste); activated => { root.paste-objects(); } }
+                            if root.has-selection: MenuItem { title: root.with-keys("Duplicate", root.keys.duplicate); enabled: root.whole-object-selection; activated => { root.duplicate-selection(); } }
+                            if root.has-selection: MenuItem { title: root.with-keys("Delete", root.keys.delete); activated => { root.delete-selection(); } }
+                            MenuSeparator { }
+                            if root.has-selection && root.can-clip: MenuItem { title: root.with-keys("Clip selected brushes", root.keys.clip); activated => { root.start-clip(); } }
+                            if root.has-selection && root.can-clip: MenuItem { title: "Hollow brushes…"; activated => { root.hollow-brushes(); } }
+                            if root.has-selection && root.can-reshape: MenuItem { title: "Reshape brushes…"; activated => { root.brush-components(); } }
+                            if root.can-tie: MenuItem { title: "Tie to entity…"; activated => { root.tie-entity(); } }
+                            if root.brush-entity-selected: MenuItem { title: "Move to world"; activated => { root.move-to-world(); } }
+                            if root.entity-selected: MenuItem { title: "Connections…"; activated => { root.edit-connections(); } }
+                            if root.has-selection: MenuItem { title: "Place on surface…"; enabled: root.whole-object-selection; activated => { root.place-on-surface(); } }
+                            if root.can-hide-editor-selection: MenuItem { title: root.with-keys("Hide in editor", root.keys.hide-editor); activated => { root.hide-editor-selection(); } }
+                            if !root.has-selection && !root.has-faces: MenuItem { title: root.with-keys(root.projection-index == 0 ? "Add brush" : "Draw brush", root.keys.draw-brush); activated => { root.create-block(); } }
+                            if !root.has-selection && !root.has-faces: MenuItem { title: "Place entity…"; activated => { root.place-entity(); } }
+                            if root.editor-hidden-count > 0: MenuItem { title: "Show all hidden"; activated => { root.show-all-editor-hidden(); } }
+                        }
+                    }
                     focus := FocusScope {
                         width: parent.width;
                         height: parent.height;
@@ -3967,7 +4010,7 @@ export component AppWindow inherits Window {
                                 x: Theme.space;
                                 y: Theme.space-xs;
                                 width: max(0px, parent.width - Theme.space-xl + 1px);
-                                text: root.clipping ? "Drag a line or the arrow to place the cut · Enter cuts · Esc cancels" : root.docked-tool != DockedTool.none && (root.drawing-tool || !root.viewport-tool) ? root.docked-tool-hint : root.handles-mode-index == 5 ? "Drag to paint the sampled texture · release applies · Esc cancels" : root.handles-mode-index == 4 ? "Drag to paint visible hits · release selects · Ctrl toggles · Esc cancels" : root.handles-mode-index != 0 && !root.face-mode ? "Drag a handle · release applies · Esc cancels · drag elsewhere to select an area" : root.face-mode ? "Click or drag to select faces · Ctrl toggles · areas include faces through geometry" : "Click or drag to select · Ctrl toggles · right mouse navigates" + (root.keys.frame-selection == "" ? "" : " · " + root.keys.frame-selection + " frames") + " · Esc cancels";
+                                text: root.clipping ? "Drag a line or the arrow to place the cut · Enter cuts · Esc cancels" : root.docked-tool != DockedTool.none && (root.drawing-tool || !root.viewport-tool) ? root.docked-tool-hint : root.handles-mode-index == 5 ? "Drag to paint the sampled texture · release applies · Esc cancels" : root.handles-mode-index == 4 ? "Drag to paint visible hits · release selects · Ctrl toggles · Esc cancels" : root.handles-mode-index != 0 && !root.face-mode ? "Drag a handle · release applies · Esc cancels · drag elsewhere to select an area" : root.face-mode ? "Click or drag to select faces · Ctrl toggles · areas include faces through geometry" : "Click or drag to select · Ctrl toggles · hold right mouse to look, click it for a menu" + (root.keys.frame-selection == "" ? "" : " · " + root.keys.frame-selection + " frames") + " · Esc cancels";
                                 color: Theme.text-muted;
                                 font-size: Theme.font-small;
                                 overflow: elide;
@@ -4666,6 +4709,11 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                     outliner-touch := TouchArea {
+                                        pointer-event(event) => {
+                                            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up && self.has-hover && row.object && root.viewport-menu-ready {
+                                                root.outliner-menu(row.selected ? "" : row.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                            }
+                                        }
                                         clicked => {
                                             if row.expandable {
                                                 root.outliner-toggle(row.key);

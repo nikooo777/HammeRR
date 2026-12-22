@@ -13,6 +13,16 @@ Choose objects, faces or bounded groups of visible geometry.
 Use **Select → Pick world brushes**, **Pick brush entities** and **Pick point entities and models** to choose which types clicks can select.
 <kbd>Alt</kbd>+click cycles overlapping object hits. **Ignore groups when selecting** selects individual members.
 
+## Use the viewport menu
+
+1. Right-click an object or face without dragging. This selects it. If it is already selected, the whole selection is kept.
+2. Choose an action, such as **Duplicate**, **Tie to entity…** or **Hide in editor**.
+
+![The menu for a roof brush in the 3D view](images/viewport-menu.png)
+
+Over empty space, the menu acts on the current selection. With nothing selected, it offers **Add brush** and **Place entity…**.
+Holding the right button and moving the mouse still looks around. The menu stays closed while a tool uses the viewport.
+
 ## Choose the object selection unit
 
 1. Choose **Objects** in the toolbar.

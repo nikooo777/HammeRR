@@ -19,11 +19,17 @@ const DOLLY_UNITS_PER_PIXEL: f32 = 2.0;
 /// A left press and release closer than this (logical pixels) is a click.
 pub(crate) const CLICK_SLOP: f32 = 4.0;
 
-/// A left click in the viewport, in normalized device coordinates.
+/// A click in the viewport, in normalized device coordinates.
 pub struct Click {
     pub ndc: (f32, f32),
     pub aspect: f32,
     pub control: bool,
+    pub menu: bool,
+}
+
+struct LookPress {
+    position: Vec3,
+    travelled: f32,
 }
 
 pub struct PaneRender {
@@ -136,8 +142,18 @@ pub struct Viewport {
     pub shortcut_input: crate::shortcut_input::State,
     looking: bool,
     last_mouse: Option<(f32, f32)>,
+    look_press: Option<LookPress>,
     left_press: Option<(f32, f32)>,
     scene_error: Option<String>,
+}
+
+fn click_at((x, y): (f32, f32), viewport: (f32, f32), control: bool, menu: bool) -> Option<Click> {
+    (viewport.0 > 0.0 && viewport.1 > 0.0).then(|| Click {
+        ndc: (2.0 * x / viewport.0 - 1.0, 1.0 - 2.0 * y / viewport.1),
+        aspect: viewport.0 / viewport.1,
+        control,
+        menu,
+    })
 }
 
 impl Viewport {
@@ -155,6 +171,7 @@ impl Viewport {
             shortcut_input: Default::default(),
             looking: false,
             last_mouse: None,
+            look_press: None,
             left_press: None,
             scene_error: None,
         }
@@ -247,8 +264,8 @@ impl Viewport {
         }
     }
 
-    /// Returns a click when the left button is released close to where it
-    /// was pressed.
+    /// Returns a click when a button is released close to where it was
+    /// pressed. The right button asks for a menu unless it moved the camera.
     pub fn mouse_button(
         &mut self,
         button: i32,
@@ -258,10 +275,25 @@ impl Viewport {
         control: bool,
     ) -> Option<Click> {
         match (button, down) {
-            (1, _) => {
-                self.looking = down;
-                self.last_mouse = down.then_some((x, y));
+            (1, true) => {
+                self.looking = true;
+                self.last_mouse = Some((x, y));
+                self.look_press = Some(LookPress {
+                    position: self.camera.position,
+                    travelled: 0.0,
+                });
                 None
+            }
+            (1, false) => {
+                self.looking = false;
+                self.last_mouse = None;
+                let press = self.look_press.take()?;
+                let flew = self.camera.projection == Projection::Perspective
+                    && self.camera.position != press.position;
+                if flew || press.travelled > CLICK_SLOP {
+                    return None;
+                }
+                click_at((x, y), viewport, control, true)
             }
             (0, true) => {
                 self.left_press = Some((x, y));
@@ -269,14 +301,10 @@ impl Viewport {
             }
             (0, false) => {
                 let (px, py) = self.left_press.take()?;
-                if (x - px).hypot(y - py) > CLICK_SLOP || viewport.0 <= 0.0 || viewport.1 <= 0.0 {
+                if (x - px).hypot(y - py) > CLICK_SLOP {
                     return None;
                 }
-                Some(Click {
-                    ndc: (2.0 * x / viewport.0 - 1.0, 1.0 - 2.0 * y / viewport.1),
-                    aspect: viewport.0 / viewport.1,
-                    control,
-                })
+                click_at((x, y), viewport, control, false)
             }
             _ => None,
         }
@@ -296,6 +324,9 @@ impl Viewport {
     pub fn look_by(&mut self, dx: f32, dy: f32, height: f32) {
         if !self.looking || (dx == 0.0 && dy == 0.0) {
             return;
+        }
+        if let Some(press) = &mut self.look_press {
+            press.travelled += dx.hypot(dy);
         }
         if self.camera.projection == Projection::Perspective {
             self.camera
@@ -328,6 +359,7 @@ impl Viewport {
         self.clear_keyboard();
         self.looking = false;
         self.last_mouse = None;
+        self.look_press = None;
         self.left_press = None;
     }
 

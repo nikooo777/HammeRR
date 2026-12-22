@@ -1005,8 +1005,8 @@ fn selection_presentation_text(session: &Session) -> String {
     }
     if counts.hidden_or_outside_region > 0 {
         lines.push(format!(
-            "In region {} · hidden/outside {}",
-            counts.in_region, counts.hidden_or_outside_region
+            "{} hidden or outside the working region",
+            counts.hidden_or_outside_region
         ));
     }
     if let Some(error) = presentation.bounds_error {
@@ -1237,7 +1237,7 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
         .take(ACTIVITY_SHOWN)
         .map(|e| Activity {
             actor: e.actor.label().into(),
-            text: e.text.clone().into(),
+            text: sentence_case(&e.text).into(),
             time: activity_age(e.at).into(),
             tool: e.tool.clone().unwrap_or_default().into(),
         })
@@ -1247,6 +1247,18 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
         refresh_material_preview(app, session);
     }
     outliner::refresh(app, session);
+}
+
+fn sentence_case(text: &str) -> String {
+    let first_word = text.split_whitespace().next().unwrap_or_default();
+    if !first_word.bytes().all(|byte| byte.is_ascii_lowercase()) {
+        return text.to_owned();
+    }
+    let mut text = text.to_owned();
+    if let Some(initial) = text.get_mut(..1) {
+        initial.make_ascii_uppercase();
+    }
+    text
 }
 
 fn activity_age(at: Instant) -> String {
@@ -3128,6 +3140,9 @@ fn create_document_window(
                 .mouse_button(button, down, (x, y), viewport_size, control);
             app.set_flying(ui.viewport.looking());
             let Some(click) = click else { return };
+            if click.menu && !app.get_viewport_menu_ready() {
+                return;
+            }
             let (origin, direction) =
                 ui.viewport
                     .camera
@@ -3161,6 +3176,22 @@ fn create_document_window(
                     return;
                 }
             };
+            if click.menu {
+                show_viewport_menu(&app, (x, y));
+            }
+            let kept = click.menu
+                && hit.as_ref().is_none_or(|hit| {
+                    if session.face_mode() {
+                        session.selected_faces().iter().any(|face| {
+                            hit.solid == Some(face.solid) && hit.side == Some(face.side)
+                        })
+                    } else {
+                        session.selection().contains(&hit.object)
+                    }
+                });
+            if kept {
+                return;
+            }
             let result = if session.face_mode() {
                 let face = hit.and_then(|hit| {
                     Some(map_core::surface::FaceId {

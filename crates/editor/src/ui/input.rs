@@ -1,5 +1,7 @@
 use super::*;
 
+const MENU_DELAY: std::time::Duration = std::time::Duration::from_millis(50);
+
 #[derive(Clone, Copy)]
 pub(super) struct PaneCapture {
     pane: usize,
@@ -273,6 +275,19 @@ pub(super) fn change_view_panes(
     if let Err(error) = result {
         app.set_message(error.into());
     }
+}
+
+pub(super) fn show_viewport_menu(app: &AppWindow, (x, y): (f32, f32)) {
+    after_selection(app, move |app| app.invoke_show_viewport_menu(x, y));
+}
+
+pub(super) fn after_selection(app: &AppWindow, show: impl FnOnce(&AppWindow) + 'static) {
+    let app = app.as_weak();
+    slint::Timer::single_shot(MENU_DELAY, move || {
+        if let Some(app) = app.upgrade() {
+            show(&app);
+        }
+    });
 }
 
 pub(super) fn bind_view_panes(app: &AppWindow, ui: &SharedUi) {

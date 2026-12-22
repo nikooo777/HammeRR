@@ -560,7 +560,7 @@ impl Session {
                 let path = request.destination.authored_path().to_owned();
                 let message = format!(
                     "opened {} ({} brushes, {} entities) in {:.0?} · {}",
-                    path.display(),
+                    super::file_label(&path),
                     prepared.map.document.vmf().world.solids.len(),
                     prepared.map.document.vmf().entities.len(),
                     request.started.elapsed(),

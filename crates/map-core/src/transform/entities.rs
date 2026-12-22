@@ -195,13 +195,13 @@ fn validate(entity: &Entity) -> Result<Kind, EditError> {
     let classname = entity.classname().unwrap_or_default().to_ascii_lowercase();
     let kind = kind(&classname).ok_or_else(|| {
         invalid(format!(
-            "Entity {} class {classname:?} has no supported point reflection/shear semantics",
+            "Entity {} ({classname}) cannot be mirrored or skewed",
             entity.id
         ))
     })?;
     if !entity.extra.is_empty() {
         return Err(invalid(format!(
-            "Entity {} has opaque blocks; point reflection/shear cannot transform them safely",
+            "Entity {} has unknown data blocks and cannot be mirrored or skewed",
             entity.id
         )));
     }
@@ -210,13 +210,13 @@ fn validate(entity: &Entity) -> Result<Kind, EditError> {
         let lower = key.to_ascii_lowercase();
         if !keys.insert(lower.clone()) {
             return Err(invalid(format!(
-                "Entity {} repeats property {key}; resolve it before point reflection/shear",
+                "Entity {} has {key} more than once. Fix that before mirroring or skewing it",
                 entity.id
             )));
         }
         if !allowed_field(kind, &classname, &lower) {
             return Err(invalid(format!(
-                "Entity {} property {key} has no supported point reflection/shear semantics",
+                "Entity {} cannot be mirrored or skewed because of its {key} property",
                 entity.id
             )));
         }

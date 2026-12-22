@@ -571,9 +571,9 @@ impl Session {
             "classname":match &draft.plan {Plan::Class{classname,..}=>Some(classname.as_str()),_=>None},
             "targets":draft.rows,"has_incoming_references":draft.has_incoming,
             "warnings":if matches!(draft.plan,Plan::World{..}) {
-                let mut warnings=vec!["Entity behavior and connections are removed. Authored source brush coordinates and UVs are retained; runtime poses are not baked."];
-                if draft.has_incoming {warnings.push("Incoming references are not rewritten and may become unresolved");} warnings
-            } else {vec!["Stored properties and connections are retained. No defaults are inserted or obsolete properties removed."]},
+                let mut warnings=vec!["The entities lose their behavior and connections. The brushes stay where they are in the editor and keep their textures."];
+                if draft.has_incoming {warnings.push("Other entities still refer to these by name. Those references stop working");} warnings
+            } else {vec!["All properties and connections are kept, even ones the new class does not use. No default values are added."]},
             "can_apply":current,"error":(!current).then_some("Map, entity definitions or geometry preview changed; preview again")})
     }
 

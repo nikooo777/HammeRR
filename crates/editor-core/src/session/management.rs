@@ -206,6 +206,21 @@ impl PropertyChange {
             | Self::Component { key, .. } => key,
         }
     }
+
+    fn replaced_by(&self, next: &Self) -> bool {
+        match (self, next) {
+            (Self::Set { key, .. }, Self::Set { key: next, .. }) => key == next,
+            (
+                Self::Component { key, index, .. },
+                Self::Component {
+                    key: next,
+                    index: next_index,
+                    ..
+                },
+            ) => key == next && index == next_index,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -561,6 +576,9 @@ impl Session {
     ) -> Result<(), String> {
         self.check_property_draft(token)?;
         let mut changes = self.property_draft.as_ref().unwrap().changes.clone();
+        if changes.last().is_some_and(|last| last.replaced_by(&change)) {
+            changes.pop();
+        }
         changes.push(change);
         self.update_property_edit(token, changes)
     }

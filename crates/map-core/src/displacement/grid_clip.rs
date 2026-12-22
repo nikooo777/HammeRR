@@ -80,7 +80,7 @@ impl CutLine {
             if grid_line(&positions, size, self.plane, self.rows, self.cut) != Some(self.first_back)
             {
                 return Err(invalid(
-                    "Cut plane cannot preserve complete terrain grid separation for native and compiler reconstruction",
+                    "This cut does not follow the terrain's grid lines exactly. Cut terrain before rotating it",
                 ));
             }
         }

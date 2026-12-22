@@ -12,7 +12,7 @@ See [Preview surface glow](#preview-surface-glow) for the editor display.
    lights/panel 255 192 128 255
    ```
 
-3. Open **World settings…**. Set **Emission file** to `scripts/room.rad` and press Enter.
+3. Open **World settings…**. Set **Emission file** to `scripts/room.rad`.
 4. Click **Apply properties**. **Cancel** discards the draft.
 5. Open **Build settings…** and choose **Direct LDR** or **Direct LDR + HDR**.
 6. Choose **Sampling quality**, then **Compile**.

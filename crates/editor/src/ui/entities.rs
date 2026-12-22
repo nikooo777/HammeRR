@@ -22,6 +22,7 @@ pub(super) fn edit_inspected_entity(
         return;
     };
     if let Err(message) = edit(&mut session, entity) {
+        app.set_entity_properties(ModelRc::default());
         refresh_panel(app, &mut session);
         app.set_message(message.into());
     }
@@ -259,6 +260,73 @@ pub(crate) fn property_row(field: inspector::Field) -> KeyValue {
         maximum: widget_number(range[1]),
         value: field.value.into(),
     }
+}
+
+fn keep_model<T: Clone + PartialEq + 'static>(shown: &ModelRc<T>, next: ModelRc<T>) -> ModelRc<T> {
+    if shown.row_count() != next.row_count() {
+        return next;
+    }
+    for (row, value) in next.iter().enumerate() {
+        if shown.row_data(row).as_ref() != Some(&value) {
+            shown.set_row_data(row, value);
+        }
+    }
+    shown.clone()
+}
+
+fn same_control(shown: &KeyValue, next: &KeyValue) -> bool {
+    shown.key == next.key && shown.control == next.control
+}
+
+fn keep_field(shown: &KeyValue, next: KeyValue) -> KeyValue {
+    KeyValue {
+        choices: keep_model(&shown.choices, next.choices),
+        choice_values: keep_model(&shown.choice_values, next.choice_values),
+        flags: keep_model(&shown.flags, next.flags),
+        components: keep_model(&shown.components, next.components),
+        component_labels: keep_model(&shown.component_labels, next.component_labels),
+        ..next
+    }
+}
+
+pub(crate) fn keep_fields(shown: ModelRc<KeyValue>, next: Vec<KeyValue>) -> ModelRc<KeyValue> {
+    if shown.row_count() != next.len()
+        || !shown
+            .iter()
+            .zip(&next)
+            .all(|(shown, next)| same_control(&shown, next))
+    {
+        return ModelRc::new(VecModel::from(next));
+    }
+    let kept = shown
+        .iter()
+        .zip(next)
+        .map(|(shown, next)| keep_field(&shown, next))
+        .collect::<Vec<_>>();
+    keep_model(&shown, ModelRc::new(VecModel::from(kept)))
+}
+
+pub(crate) fn keep_managed_fields(
+    shown: ModelRc<ManagedFieldRow>,
+    next: Vec<ManagedFieldRow>,
+) -> ModelRc<ManagedFieldRow> {
+    if shown.row_count() != next.len()
+        || !shown
+            .iter()
+            .zip(&next)
+            .all(|(shown, next)| same_control(&shown.field, &next.field))
+    {
+        return ModelRc::new(VecModel::from(next));
+    }
+    let kept = shown
+        .iter()
+        .zip(next)
+        .map(|(shown, next)| ManagedFieldRow {
+            field: keep_field(&shown.field, next.field),
+            ..next
+        })
+        .collect::<Vec<_>>();
+    keep_model(&shown, ModelRc::new(VecModel::from(kept)))
 }
 
 pub(super) fn widget_number(value: f64) -> f32 {
@@ -689,6 +757,9 @@ pub(super) fn show_properties_window(app: &AppWindow, ui: &SharedUi, world: bool
         .as_ref()
         .unwrap()
         .clone_strong();
+    if !window.window().is_visible() {
+        window.set_filter("".into());
+    }
     management_ui::refresh_properties(&window, &session);
     if let Err(error) = window.show() {
         app.set_message(error.to_string().into());

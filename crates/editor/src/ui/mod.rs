@@ -1229,7 +1229,18 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
                     .is_some_and(|entity| !entity.solids.is_empty()),
             }),
     );
-    app.set_entity_properties(ModelRc::new(VecModel::from(properties.unwrap_or_default())));
+    let owner = slint::format!(
+        "{}:{:?}",
+        session.document_generation(),
+        single_selected_entity(session)
+    );
+    let shown = if app.get_entity_properties_owner() == owner {
+        app.get_entity_properties()
+    } else {
+        ModelRc::default()
+    };
+    app.set_entity_properties(keep_fields(shown, properties.unwrap_or_default()));
+    app.set_entity_properties_owner(owner);
     let activity: Vec<Activity> = session
         .recent_log()
         .take(ACTIVITY_SHOWN)
@@ -3853,7 +3864,7 @@ fn create_document_window(
                         if let Some(window) = &ui.properties_window
                             && window.window().is_visible()
                         {
-                            management_ui::refresh_properties(window, &session);
+                            management_ui::follow_properties(window, &session);
                         }
                         if let Some(window) = &ui.report_window
                             && window.window().is_visible()
@@ -4183,7 +4194,7 @@ fn create_document_window(
     ))
 }
 
-pub(crate) use entities::{object_icon, property_row};
+pub(crate) use entities::{keep_managed_fields, object_icon, property_row};
 pub(crate) use materials::{
     bind_material_reload_with_access, bind_material_search_input, common_face_number,
     load_more_materials, pixels_image, preview_image, refresh_material_catalog,

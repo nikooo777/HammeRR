@@ -23,6 +23,7 @@ render.workspace = true
 rfd = "0.17.2"
 serde_json = "1.0.151"
 slint.workspace = true
+i-slint-core.workspace = true
 source-formats.workspace = true
 tokio = { version = "1.53.2", features = ["sync", "net", "io-util", "time"] }
 

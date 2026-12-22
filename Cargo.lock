@@ -1287,6 +1287,7 @@ dependencies = [
  "editor-core",
  "editor-ui",
  "glam",
+ "i-slint-core",
  "map-core",
  "render",
  "rfd",

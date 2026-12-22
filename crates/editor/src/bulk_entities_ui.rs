@@ -43,6 +43,11 @@ fn current(state: &State, session: &Session) -> Result<(), String> {
     Ok(())
 }
 
+fn counted(amount: &Value, one: &str, many: &str) -> String {
+    let amount = amount.as_u64().unwrap_or_default() as usize;
+    crate::count::count(amount, one, many)
+}
+
 fn target_text(row: &Value, move_to_world: bool) -> slint::SharedString {
     let mut text = format!(
         "{} · {} → {}",
@@ -55,8 +60,8 @@ fn target_text(row: &Value, move_to_world: bool) -> slint::SharedString {
     }
     if move_to_world {
         text.push_str(&format!(
-            "\n{} brushes retain their source geometry and UVs.",
-            row["brushes"]
+            "\nKeeps the shape and textures of {}",
+            counted(&row["brushes"], "brush", "brushes")
         ));
         if let Some(properties) = row["removed_properties"].as_array() {
             for property in properties {
@@ -87,8 +92,9 @@ fn target_text(row: &Value, move_to_world: bool) -> slint::SharedString {
         }
     } else {
         text.push_str(&format!(
-            "\n{} properties and {} connections retained",
-            row["retained_properties"], row["retained_connections"]
+            "\n{} and {} kept",
+            counted(&row["retained_properties"], "property", "properties"),
+            counted(&row["retained_connections"], "connection", "connections")
         ));
     }
     text.into()
@@ -186,7 +192,14 @@ impl Controller {
                                 report["classname"].as_str().unwrap_or_default().into();
                             state.dirty = false;
                             window.set_classname(state.classname.clone().into());
-                            window.set_message("Review every target, then Apply once".into());
+                            window.set_message(
+                                if state.move_to_world {
+                                    "Check what is lost, then click Move to world."
+                                } else {
+                                    "Check the list, then click Change classes."
+                                }
+                                .into(),
+                            );
                             refresh(window, &state, session);
                         }
                         Err(error) => {
@@ -333,14 +346,20 @@ impl Controller {
         self.window.set_classname(classname.into());
         self.window.set_summary(
             format!(
-                "{} captured whole entities · selection changes do not retarget this action",
-                entities.len()
+                "{}. Changing the selection does not affect this window.",
+                crate::count::count(entities.len(), "entity", "entities")
             )
             .into(),
         );
         self.window.set_warning("".into());
-        self.window.set_message(if move_to_world {"Review the removed entity behavior, then Apply once"}
-            else {"Enter a loaded compatible FGD class name. Retained properties are validated before preview."}.into());
+        self.window.set_message(
+            if move_to_world {
+                "Check what is lost, then click Move to world."
+            } else {
+                "Enter the new class, then click Preview."
+            }
+            .into(),
+        );
         self.window.set_can_apply(false);
         self.window.set_targets(ModelRc::new(VecModel::from(
             entities

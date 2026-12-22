@@ -1064,7 +1064,9 @@ component PropertyField inherits VerticalLayout {
     property <bool> browsable: root.field.control == "material" || (root.model-browsing && (root.field.control == "model" || root.field.control == "sound" || root.field.control == "particle"));
     property <bool> inline: root.field.control == "text" || root.field.control == "number" || root.field.control == "slider" || root.field.control == "choices" || root.field.control == "boolean" || root.field.control == "material" || root.field.control == "model" || root.field.control == "sound" || root.field.control == "particle";
     callback edited(string);
+    callback typed(string);
     callback component-edited(int, string);
+    callback component-typed(int, string);
     callback removed();
     callback flag-toggled(string, bool);
     callback pick-color();
@@ -1106,6 +1108,8 @@ component PropertyField inherits VerticalLayout {
             horizontal-stretch: 1;
             model: root.field.choices;
             current-index: root.field.choice-index;
+            property <int> stored: root.field.choice-index;
+            changed stored => { self.current-index = self.stored; }
             enabled: !root.field.read-only;
             selected => { root.edited(root.field.choice-values[self.current-index]); }
         }
@@ -1113,12 +1117,16 @@ component PropertyField inherits VerticalLayout {
             horizontal-stretch: 1;
             text: "";
             checked: root.field.value == "1";
+            property <bool> stored: root.field.value == "1";
+            changed stored => { self.checked = self.stored; }
             enabled: !root.field.read-only;
             toggled => { root.edited(self.checked ? "1" : "0"); }
         }
         if root.inline && root.field.control == "slider": Slider {
             horizontal-stretch: 1;
             value: root.field.number-value;
+            property <float> stored: root.field.number-value;
+            changed stored => { self.value = self.stored; }
             minimum: root.field.minimum;
             maximum: root.field.maximum;
             enabled: !root.field.read-only;
@@ -1127,16 +1135,22 @@ component PropertyField inherits VerticalLayout {
         if root.field.control == "slider": LineEdit {
             width: 64px;
             text: root.field.value;
+            property <string> stored: root.field.value;
+            changed stored => { self.text = self.stored; }
             enabled: !root.field.read-only;
             input-type: root.field.numeric ? InputType.decimal : InputType.text;
-            accepted(value) => { root.edited(value); }
+            edited(value) => { root.typed(value); }
+            accepted(value) => { self.clear-focus(); root.edited(value); }
         }
         if root.inline && root.field.control != "choices" && root.field.control != "boolean" && root.field.control != "slider": LineEdit {
             horizontal-stretch: 1;
             text: root.field.value;
+            property <string> stored: root.field.value;
+            changed stored => { self.text = self.stored; }
             enabled: !root.field.read-only;
             input-type: root.field.numeric ? InputType.decimal : InputType.text;
-            accepted(value) => { root.edited(value); }
+            edited(value) => { root.typed(value); }
+            accepted(value) => { self.clear-focus(); root.edited(value); }
         }
         if root.browsable: IconButton { y: -1px; icon: Icon.open; tooltip: "Browse…"; enabled: !root.field.read-only; clicked => { root.browse(); } }
         if root.field.control == "boolean": Rectangle { horizontal-stretch: 1; }
@@ -1151,6 +1165,8 @@ component PropertyField inherits VerticalLayout {
         for flag in root.field.flags: CheckRow {
             text: flag.label;
             checked: flag.checked;
+            property <bool> stored: flag.checked;
+            changed stored => { self.checked = self.stored; }
             enabled: !root.field.read-only;
             toggled => { root.flag-toggled(flag.value, self.checked); }
         }
@@ -1182,6 +1198,8 @@ component PropertyField inherits VerticalLayout {
                     min-width: 0px;
                     preferred-width: 0px;
                     text: component;
+                    property <string> stored: component;
+                    changed stored => { self.text = self.stored; }
                     color: Theme.text;
                     font-size: Theme.font;
                     vertical-alignment: center;
@@ -1189,7 +1207,8 @@ component PropertyField inherits VerticalLayout {
                     input-type: decimal;
                     enabled: !root.field.read-only;
                     accessible-label: root.field.label + " " + root.field.component-labels[index];
-                    accepted => { root.component-edited(index, self.text); }
+                    edited => { root.component-typed(index, self.text); }
+                    accepted => { self.clear-focus(); root.component-edited(index, self.text); }
                 }
             }
         }
@@ -1216,17 +1235,21 @@ component PropertyField inherits VerticalLayout {
             minimum: 0;
             maximum: max(1000, root.field.intensity-value);
             value: root.field.intensity-value;
+            property <float> stored: root.field.intensity-value;
+            changed stored => { self.value = self.stored; }
             enabled: !root.field.read-only;
             accessible-label: root.field.label + " brightness";
             released(value) => { root.component-edited(3, "\{round(value)}"); }
         }
-        LineEdit { width: 64px; accessible-label: root.field.label + " brightness"; text: root.field.intensity; input-type: decimal; enabled: !root.field.read-only; accepted(value) => { root.component-edited(3, value); } }
+        LineEdit { width: 64px; accessible-label: root.field.label + " brightness"; text: root.field.intensity; property <string> stored: root.field.intensity; changed stored => { self.text = self.stored; } input-type: decimal; enabled: !root.field.read-only; accepted(value) => { self.clear-focus(); root.component-edited(3, value); } }
     }
     if root.advanced && (root.field.control == "color" || root.field.control == "vector" || root.field.control == "flags"): LineEdit {
         text: root.field.value;
+        property <string> stored: root.field.value;
+        changed stored => { self.text = self.stored; }
         placeholder-text: "Stored value";
         enabled: !root.field.read-only;
-        accepted(value) => { root.edited(value); }
+        accepted(value) => { self.clear-focus(); root.edited(value); }
     }
     if root.advanced: Button { text: "Remove property"; enabled: root.field.key != "classname" && !root.field.read-only; clicked => { root.removed(); } }
 }
@@ -1248,6 +1271,8 @@ export component PropertiesWindow inherits Window {
     preferred-width: 740px;
     preferred-height: 780px;
     in-out property <string> draft-token;
+    in-out property <string> typed-stamp;
+    in-out property <[string]> invalid-fields;
     in property <string> heading;
     in property <string> summary;
     in property <string> message;
@@ -1261,7 +1286,9 @@ export component PropertiesWindow inherits Window {
     in-out property <string> custom-value;
     callback search();
     callback edit(string, string);
+    callback typed(string, string);
     callback component-edit(string, int, string);
+    callback component-typed(string, int, string);
     callback flag-edit(string, string, bool);
     callback reset(string);
     callback remove(string);
@@ -1293,7 +1320,9 @@ export component PropertiesWindow inherits Window {
                         field: row.field;
                         detail: row.status;
                         edited(value) => { root.edit(row.field.key, value); }
+                        typed(value) => { root.typed(row.field.key, value); }
                         component-edited(index, value) => { root.component-edit(row.field.key, index, value); }
+                        component-typed(index, value) => { root.component-typed(row.field.key, index, value); }
                         flag-toggled(flag, checked) => { root.flag-edit(row.field.key, flag, checked); }
                         pick-color => { root.pick-color(row.field.key); }
                         pick-material => { root.pick-material(row.field.key); }
@@ -2372,6 +2401,7 @@ export component AppWindow inherits Window {
     in property <bool> brush-entity-selected;
     in property <bool> can-tie;
     in property <[KeyValue]> entity-properties;
+    in-out property <string> entity-properties-owner;
     in-out property <bool> advanced-properties;
     in property <image> material-preview;
     in property <bool> has-material-preview;

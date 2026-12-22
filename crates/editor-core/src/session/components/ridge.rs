@@ -298,7 +298,7 @@ fn check_side_references(
                             .is_some_and(|class| class.eq_ignore_ascii_case("info_overlay"))));
             if !remapped && ids.iter().any(|id| sides.contains(id)) {
                 return Err(format!(
-                    "entity:{} {key} binds a selected face; the operation requires one-to-many face rebinding",
+                    "entity:{} is attached to a face that this would split ({key}). Remove it first and add it again afterwards",
                     entity.id
                 ));
             }

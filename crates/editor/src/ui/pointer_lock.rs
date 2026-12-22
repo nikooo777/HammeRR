@@ -4,6 +4,7 @@ use std::{
 };
 
 use editor_core::shortcuts::{canonical_key, canonical_physical_key};
+use i_slint_core::window::WindowInner;
 use slint::ComponentHandle;
 use slint::winit_030::winit::event::{
     DeviceEvent, DeviceId, ElementState, Ime, MouseButton, TouchPhase, WindowEvent,
@@ -67,15 +68,39 @@ pub(super) struct KeyboardFrame {
 
 pub(super) struct Handler;
 
+fn restore_lost_focus(window: &slint::Window) {
+    let window = WindowInner::from_pub(window);
+    let lost = window
+        .focus_item
+        .borrow()
+        .upgrade()
+        .is_none_or(|item| !item.is_visible());
+    if lost && window.active_popups().is_empty() {
+        window.focus_next_item();
+    }
+}
+
 impl CustomApplicationHandler for Handler {
     fn window_event(
         &mut self,
         _event_loop: &ActiveEventLoop,
         window_id: WindowId,
         window: Option<&slint::winit_030::winit::window::Window>,
-        _slint_window: Option<&slint::Window>,
+        slint_window: Option<&slint::Window>,
         event: &WindowEvent,
     ) -> EventResult {
+        if let (
+            Some(slint_window),
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            },
+        ) = (slint_window, event)
+            && event.state == ElementState::Pressed
+        {
+            restore_lost_focus(slint_window);
+        }
         KEYBOARDS.with_borrow_mut(|keyboards| {
             if matches!(event, WindowEvent::Destroyed) {
                 keyboards.remove(&window_id);

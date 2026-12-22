@@ -105,7 +105,7 @@ pub fn attach(side: &Side, before: &[DVec3], after: &[DVec3]) -> Result<Projecti
             || (expected - actual).abs().max_element() > TEXEL_EPSILON
         {
             return Err(invalid(
-                "This face cannot keep every corner's texture coordinates with a single Source projection; disable texture attachment or move the whole face",
+                "The texture cannot stay in place at every corner of this face. Turn off keeping textures at corners, or move the whole face",
             ));
         }
     }

@@ -118,9 +118,13 @@ fn check_coverage(hull: &[Plane], inputs: &[BrushGeometry]) -> std::result::Resu
             return Ok(());
         }
     }
-    Err(invalid(
-        "These brushes do not form one convex shape without gaps",
-    ))
+    Err(not_one_shape())
+}
+
+fn not_one_shape() -> EditError {
+    invalid(
+        "These brushes do not form one convex shape without gaps. Brushes at odd angles can have tiny gaps that are too small to see",
+    )
 }
 
 fn plan(document: &Document, sources: &[u32]) -> std::result::Result<(Solid, Result), EditError> {
@@ -199,6 +203,7 @@ fn plan(document: &Document, sources: &[u32]) -> std::result::Result<(Solid, Res
             });
         }
     }
+    geometry(&planes).map_err(|_| not_one_shape())?;
     crate::brush::refresh_precise(&mut merged, precise)?;
     subobject::topology(&merged).map_err(|error| {
         invalid(format!(

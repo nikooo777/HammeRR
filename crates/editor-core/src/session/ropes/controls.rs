@@ -488,7 +488,6 @@ impl Session {
             self.retire_rope_bounds_reviews();
             self.rope_preview.frame_serial += 1;
         }
-        self.view_serial += 1;
     }
 
     fn unavailable_rope_preview(&mut self, status: &'static str, error: Option<String>) {

@@ -248,7 +248,9 @@ fn invalid(message: impl Into<String>) -> EditError {
 }
 
 fn numeric() -> EditError {
-    invalid("Flat terrain cut exceeds the exact numeric domain")
+    invalid(
+        "This terrain or cut sits at an angle or position that cannot be cut exactly. Cut terrain before rotating it",
+    )
 }
 
 impl Exact {
@@ -498,7 +500,7 @@ fn native_base(
         points.len() != count || points.iter().zip(&profiles[0]).any(|(&a, &b)| !same(a, b))
     }) {
         return Err(invalid(
-            "Terrain retiling requires one exact native base grid across reconstruction profiles",
+            "This terrain's points would shift slightly when it is cut. Cut terrain before rotating it",
         ));
     }
     mesh.base_positions = profiles.into_iter().next().unwrap();
@@ -878,7 +880,7 @@ fn intrinsic_sheet(
             || positions.iter().any(|points| !same(points[index], point))
         {
             return Err(invalid(
-                "Terrain embedded sheets require exact BASE planes and matching authored, native and compiler positions",
+                "This terrain's sculpted points would shift slightly when it is cut. Cut or remove parts before sculpting",
             ));
         }
     }

@@ -143,7 +143,7 @@ fn validate_sources_with_limit(
                         || class.eq_ignore_ascii_case("info_overlay_transition")
                 }) {
                     return Err(invalid(
-                        "Overlay face-ID references are not supported by repeat arrays",
+                        "Overlays cannot be repeated. Repeat the brushes without them, then add overlays to the copies",
                     ));
                 }
                 let class = entity.classname().and_then(|name| catalog.class(name));

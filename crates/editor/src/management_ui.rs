@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model as _, ModelRc, VecModel};
 
 use crate::identity::parse_id;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
@@ -18,6 +18,34 @@ fn token(window: &PropertiesWindow) -> Result<u64, String> {
         .map_err(|_| "Reopen properties".into())
 }
 
+fn draft_stamp(session: &Session) -> slint::SharedString {
+    format!(
+        "{}:{}:{}",
+        session.management_serial(),
+        session.scene_serial(),
+        session.definitions_serial()
+    )
+    .into()
+}
+
+fn show_pending(window: &PropertiesWindow, pending: usize) {
+    window.set_summary(
+        if pending == 0 {
+            String::new()
+        } else {
+            crate::count::count(pending, "staged change", "staged changes")
+        }
+        .into(),
+    );
+    window.set_can_apply(pending > 0);
+}
+
+pub fn follow_properties(window: &PropertiesWindow, session: &Session) {
+    if window.get_typed_stamp() != draft_stamp(session) {
+        refresh_properties(window, session);
+    }
+}
+
 pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
     window.set_can_apply(false);
     window.set_world_settings(false);
@@ -26,6 +54,14 @@ pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
         window.set_message("Property edit closed. Reopen properties to start again.".into());
         return;
     };
+    let same_draft = window.get_draft_token() == draft.token.to_string();
+    let all_valid = window.get_invalid_fields().row_count() == 0;
+    let shown = if same_draft && all_valid {
+        window.get_fields()
+    } else {
+        ModelRc::default()
+    };
+    window.set_invalid_fields(ModelRc::default());
     window.set_draft_token(draft.token.to_string().into());
     window.set_world_settings(draft.target == PropertyTarget::World);
     let preview = match session.preview_property_edit() {
@@ -44,15 +80,7 @@ pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
         )
         .into()
     });
-    window.set_summary(
-        if preview.pending == 0 {
-            String::new()
-        } else {
-            crate::count::count(preview.pending, "staged change", "staged changes")
-        }
-        .into(),
-    );
-    window.set_can_apply(preview.pending > 0);
+    show_pending(window, preview.pending);
     window.set_message("".into());
     let filter = window.get_filter().to_lowercase();
     let stored_only = window.get_stored_only();
@@ -127,7 +155,7 @@ pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
             }
         })
         .collect::<Vec<_>>();
-    window.set_fields(ModelRc::new(VecModel::from(rows)));
+    window.set_fields(crate::ui::keep_managed_fields(shown, rows));
 }
 
 fn world_group(key: &str) -> (u8, &'static str) {
@@ -151,10 +179,67 @@ fn world_group(key: &str) -> (u8, &'static str) {
 
 fn stage(window: &PropertiesWindow, session: &mut Session, change: PropertyChange) {
     let result = token(window).and_then(|token| session.append_property_change(token, change));
+    if result.is_err() {
+        window.set_fields(ModelRc::default());
+    }
     refresh_properties(window, session);
     if let Err(error) = result {
         window.set_message(error.into());
     }
+}
+
+fn mark_typed_field(window: &PropertiesWindow, field: &str, valid: bool) {
+    let mut invalid = window
+        .get_invalid_fields()
+        .iter()
+        .filter(|name| name != field)
+        .collect::<Vec<_>>();
+    if !valid {
+        invalid.push(field.into());
+    }
+    window.set_invalid_fields(ModelRc::new(VecModel::from(invalid)));
+}
+
+fn stage_typed(
+    window: &PropertiesWindow,
+    session: &mut Session,
+    field: &str,
+    change: Result<PropertyChange, String>,
+) {
+    let staged = change.and_then(|change| {
+        session.append_property_change(token(window)?, change)?;
+        session.preview_property_edit()
+    });
+    mark_typed_field(window, field, staged.is_ok());
+    match staged {
+        Ok(preview) => {
+            show_pending(window, preview.pending);
+            window.set_message("".into());
+            if window.get_invalid_fields().row_count() > 0 {
+                window.set_can_apply(false);
+                window.set_message("Correct the other field you changed first.".into());
+            }
+        }
+        Err(error) => {
+            window.set_can_apply(false);
+            window.set_message(error.into());
+        }
+    }
+    window.set_typed_stamp(draft_stamp(session));
+}
+
+fn component_change(
+    window: &PropertiesWindow,
+    key: slint::SharedString,
+    index: i32,
+    value: &str,
+) -> Result<PropertyChange, String> {
+    let value = property_component(window.get_world_settings(), &key, index, value)?;
+    Ok(PropertyChange::Component {
+        key: key.into(),
+        index: index as usize,
+        value,
+    })
 }
 
 fn property_component(world: bool, key: &str, index: i32, value: &str) -> Result<f64, String> {
@@ -310,27 +395,34 @@ pub(crate) fn bind_properties_with_access(
     window.on_component_edit({
         let (window, access) = (window.as_weak(), access.downgrade());
         move |key, index, value| {
-            with_properties(
-                &window,
-                &access,
-                |window, session| match property_component(
-                    window.get_world_settings(),
-                    &key,
-                    index,
-                    &value,
-                ) {
-                    Ok(value) => stage(
-                        window,
-                        session,
-                        PropertyChange::Component {
-                            key: key.into(),
-                            index: index as usize,
-                            value,
-                        },
-                    ),
+            with_properties(&window, &access, |window, session| {
+                match component_change(window, key, index, &value) {
+                    Ok(change) => stage(window, session, change),
                     Err(error) => window.set_message(error.into()),
-                },
-            );
+                }
+            });
+        }
+    });
+    window.on_typed({
+        let (window, access) = (window.as_weak(), access.downgrade());
+        move |key, value| {
+            with_properties(&window, &access, |window, session| {
+                let change = PropertyChange::Set {
+                    key: key.to_string(),
+                    value: value.into(),
+                };
+                stage_typed(window, session, &key, Ok(change));
+            });
+        }
+    });
+    window.on_component_typed({
+        let (window, access) = (window.as_weak(), access.downgrade());
+        move |key, index, value| {
+            with_properties(&window, &access, |window, session| {
+                let field = format!("{key}:{index}");
+                let change = component_change(window, key, index, &value);
+                stage_typed(window, session, &field, change);
+            });
         }
     });
     window.on_apply({

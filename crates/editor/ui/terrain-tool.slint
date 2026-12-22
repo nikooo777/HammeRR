@@ -256,6 +256,7 @@ export component TerrainPanel inherits ToolPanel {
     in property <bool> can-create;
     in property <string> creation-error;
     callback create(int);
+    property <int> new-power: 3;
     title: "Terrain";
     hint: TerrainTool.surfaces == 0
         ? (root.can-create ? "Make terrain from the selected face, or click terrain to edit it." : "Click terrain to edit it, or a brush face with four corners to make new terrain.")
@@ -273,9 +274,12 @@ export component TerrainPanel inherits ToolPanel {
     cancel => { TerrainTool.cancel(); }
     if TerrainTool.surfaces == 0 && root.can-create: FieldRow {
         label: "Grid"; inset: false;
-        new-grid := Segmented { label: "grid"; options: ["5 × 5", "9 × 9", "17 × 17"]; current: 1; activated(index) => { self.current = index; } }
+        Segmented { label: "grid"; options: ["5 × 5", "9 × 9", "17 × 17"]; current: root.new-power - 2; activated(index) => { root.new-power = index + 2; } }
         Rectangle { horizontal-stretch: 1; }
-        Button { text: "Create terrain"; primary: true; clicked => { root.create(new-grid.current + 2); } }
+    }
+    if TerrainTool.surfaces == 0 && root.can-create: HorizontalLayout {
+        alignment: end;
+        Button { text: "Create terrain"; primary: true; clicked => { root.create(root.new-power); } }
     }
     if TerrainTool.surfaces > 0: FieldRow {
         label: "Editing"; inset: false;

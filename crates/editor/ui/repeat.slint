@@ -132,17 +132,17 @@ export component RepeatPanel inherits ToolPanel {
         spacing: Theme.space;
         FieldRow {
             label: "Format"; inset: false;
-            ComboBox { horizontal-stretch: 1; model: ["Name, then number", "Number, then name"]; current-index <=> RepeatTool.name-style; accessible-label: "Name format"; selected => { RepeatTool.invalidate(); } }
+            ComboBox { horizontal-stretch: 1; model: ["Name, then number", "Number, then name", "Same name"]; current-index <=> RepeatTool.name-style; accessible-label: "Name format"; selected => { RepeatTool.invalidate(); } }
         }
-        FieldRow {
+        if RepeatTool.name-style != 2: FieldRow {
             label: "Prefix"; inset: false;
             LineEdit { horizontal-stretch: 1; text <=> RepeatTool.name-prefix; accessible-label: "Name prefix"; edited => { RepeatTool.invalidate(); } }
         }
-        FieldRow {
+        if RepeatTool.name-style != 2: FieldRow {
             label: "Suffix"; inset: false;
             LineEdit { horizontal-stretch: 1; text <=> RepeatTool.name-suffix; accessible-label: "Name suffix"; edited => { RepeatTool.invalidate(); } }
         }
-        FieldRow {
+        if RepeatTool.name-style != 2: FieldRow {
             label: "First number"; inset: false;
             SpinBox { horizontal-stretch: 1; minimum: 1; maximum: 1000000; value <=> RepeatTool.name-start; edited => { RepeatTool.invalidate(); } }
         }

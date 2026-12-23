@@ -10,8 +10,21 @@ Choose objects, faces or bounded groups of visible geometry.
 2. Click the target.
 3. Use <kbd>Ctrl</kbd>+click to toggle membership.
 
+Switching keeps your selection. **Faces** selects every face of the selected brushes,
+and **Objects** selects the brushes that own the selected faces.
+
+
 Use **Select → Pick world brushes**, **Pick brush entities** and **Pick point entities and models** to choose which types clicks can select.
 <kbd>Alt</kbd>+click cycles overlapping object hits. **Ignore groups when selecting** selects individual members.
+
+## Pick from a list
+
+1. Open the **Outliner** tab, or **Select → Find objects…** and type a search.
+2. Click an object to select it.
+3. Hold <kbd>Ctrl</kbd> and click to add or remove one more.
+4. Hold <kbd>Shift</kbd> and click to select everything in between. Hold both keys to add the range.
+
+**Select all matches** in **Find objects** selects the whole list.
 
 ## Use the viewport menu
 

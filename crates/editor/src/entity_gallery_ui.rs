@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use glam::DVec3;
@@ -422,7 +423,7 @@ impl Controller {
         if let Err(error) = browse(&self.window, &self.state, session) {
             self.window.set_message(error.into());
         }
-        self.window.show()
+        self.window.show_in_front()
     }
 
     pub fn refresh(&self, session: &Session, aspect: f32) {

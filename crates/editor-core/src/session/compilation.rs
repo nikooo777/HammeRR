@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+mod changes;
 mod ownership;
 pub(crate) use ownership::Origin as CompileOrigin;
 use ownership::Ticket;
@@ -619,10 +620,16 @@ pub(crate) fn stats_json(stats: &compiler::Stats) -> Value {
 }
 
 const MAX_RETAINED_DIAGNOSTICS: usize = 100;
+const LEAK_HALF_EXTENT: f32 = 96.0;
 
 fn diagnostic_world_position(diagnostic: &Value) -> Result<DVec3, String> {
     if diagnostic["position_space"].as_str() != Some("world") {
-        return Err("This diagnostic has no certified world position".into());
+        return Err(if diagnostic["position"].is_null() {
+            "It has no position in the map"
+        } else {
+            "Its position may be relative to a model"
+        }
+        .into());
     }
     let coordinates = diagnostic["position"]
         .as_array()
@@ -1307,36 +1314,14 @@ impl Session {
             if options.brush_texture_shadows != self.compilation.options.brush_texture_shadows {
                 self.cubemap_bindings.texture_shadows_changed();
             }
+            let changed = changes::describe(self.compilation.options, options);
             self.compilation.options = options;
             self.compilation.recipes.set_active(None);
             self.compilation.recipes.changed_local();
             if remember {
                 self.remember_current_map_context();
             }
-            self.log(
-                actor,
-                format!(
-                    "Build settings: {} · {} · {} · {} · {} visibility · {} diffuse bounces · {}° brush smoothing · {} lighting work units · ambient probe refinement {} · brush texture shadows {} · colored texture shadows {} · static-prop vertex lighting {} · reflected static-prop light {} · reflections {} · radar {} · sky packing {} · liquid packing {} · static-prop packing {}",
-                    options.lighting.label(),
-                    options.terrain_lighting_normals.label(),
-                    options.physics.label(),
-                    options.postprocess_order.label(),
-                    options.visibility.label(),
-                    options.bounces,
-                    options.smoothing_angle,
-                    options.lighting_work_limit,
-                    if options.refine_ambient_probes { "on" } else { "off" },
-                    if options.brush_texture_shadows { "on" } else { "off" },
-                    if options.colored_texture_shadows { "on" } else { "off" },
-                    if options.bake_static_prop_vertices { "on" } else { "off" },
-                    if options.reflect_static_props { "on" } else { "off" },
-                    if options.generate_reflections { "on" } else { "off" },
-                    options.radar_overview.setting(),
-                    if options.pack_sky_assets { "on" } else { "off" },
-                    if options.pack_water_assets { "on" } else { "off" },
-                    if options.pack_static_prop_assets { "on" } else { "off" }
-                ),
-            );
+            self.log(actor, format!("Build settings: {changed}"));
         }
         Ok(self.compile_settings())
     }
@@ -1919,7 +1904,7 @@ impl Session {
         self.ensure_not_closing()?;
         super::inspection_framing::validate_aspect(aspect)?;
         self.inspection_viewport_ready("framing a recorded build position")?;
-        let (position, snapshot) = {
+        let (position, leak_start, snapshot) = {
             let job = self
                 .compilation
                 .job
@@ -1931,24 +1916,50 @@ impl Session {
             if matches!(job.status(), "queued" | "running") {
                 return Err("Wait for the build to finish before framing a diagnostic".into());
             }
-            let diagnostic = job
-                .result
-                .as_ref()
+            let result = job.result.as_ref();
+            let diagnostic = result
                 .and_then(|result| result["diagnostics"].as_array())
                 .and_then(|diagnostics| diagnostics.get(index))
                 .ok_or("The diagnostic index is outside the retained build report")?;
-            (diagnostic_world_position(diagnostic)?, job.snapshot.clone())
+            let is_leak =
+                diagnostic["code"].as_str() == Some(compiler::DiagnosticCode::Leak.name());
+            let leak_start = result
+                .filter(|_| is_leak)
+                .and_then(|result| {
+                    serde_json::from_value::<[f64; 3]>(result["leak"]["points"][0].clone()).ok()
+                })
+                .map(DVec3::from_array);
+            (
+                diagnostic_world_position(diagnostic)?,
+                leak_start,
+                job.snapshot.clone(),
+            )
         };
         let center = position.as_vec3();
-        let half = glam::Vec3::splat(super::inspection_framing::ORIGIN_HALF_EXTENT);
+        let mut view = self.camera;
+        let half = if let Some(start) = leak_start {
+            super::inspection_framing::look_along(&mut view, position - start);
+            LEAK_HALF_EXTENT
+        } else {
+            super::inspection_framing::ORIGIN_HALF_EXTENT
+        };
+        let half = glam::Vec3::splat(half);
         let (mins, maxs) = (center - half, center + half);
-        let camera =
-            self.inspection_frame_camera(mins, maxs, aspect, "Recorded build diagnostic")?;
+        let camera = super::inspection_framing::frame_from(
+            view,
+            mins,
+            maxs,
+            aspect,
+            "Recorded build diagnostic",
+        )?;
         self.try_set_camera(camera)?;
-        self.log(
-            actor,
-            format!("framed recorded build diagnostic {index} from job {job_token}"),
-        );
+        if leak_start.is_some() {
+            self.set_view(super::ViewOptions {
+                leak_path: true,
+                ..self.view
+            })?;
+        }
+        self.log(actor, format!("showed message {} of the build", index + 1));
         Ok(json!({
             "job_token":job_token,
             "index":index,
@@ -2068,8 +2079,26 @@ impl Session {
                 }
             ),
             "cancelled" => "Build cancelled. The previous build is still there.".into(),
-            _ => "The build failed. Open Build results to see why.".into(),
+            _ if self.compile_leaked() => {
+                "The build failed: the map leaks to the outside. Build results show where.".into()
+            }
+            _ => "The build failed. Build results show why.".into(),
         }
+    }
+
+    pub fn compile_leaked(&self) -> bool {
+        self.compilation
+            .job
+            .as_ref()
+            .and_then(|job| job.result.as_ref())
+            .is_some_and(|result| result["leak"].is_object())
+    }
+
+    pub fn compile_failed(&self) -> bool {
+        self.compilation
+            .job
+            .as_ref()
+            .is_some_and(|job| job.status() == "failed")
     }
 
     pub fn compile_cancellable(&self) -> bool {

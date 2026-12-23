@@ -1,4 +1,5 @@
 use super::*;
+use crate::present::Present;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use std::cell::Cell;
 
@@ -338,7 +339,7 @@ impl Controller {
     fn open_admitted(&self, shared: &SharedSession, entity: Option<u32>) {
         if lock(shared).get_instance_collapse()["token"].is_number() {
             self.refresh_admitted(shared);
-            let _ = self.window.show();
+            let _ = self.window.show_in_front();
             return;
         }
         self.generation.set(self.generation.get().wrapping_add(1));
@@ -347,7 +348,7 @@ impl Controller {
         let result = lock(shared).begin_instance_reference(Actor::User, entity);
         self.result(result);
         self.refresh_admitted(shared);
-        let _ = self.window.show();
+        let _ = self.window.show_in_front();
     }
 
     fn reset_fields(&self) {

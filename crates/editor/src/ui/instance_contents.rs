@@ -1,4 +1,5 @@
 use super::*;
+use crate::present::Present;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use std::cell::Cell;
 
@@ -650,7 +651,7 @@ fn bind_controller(app: &AppWindow, controller: Rc<Controller>) {
                         .window
                         .set_aspect(app.get_viewport_width() / app.get_viewport_height().max(1.0));
                     controller.refresh_admitted(shared);
-                    let _ = controller.window.show();
+                    let _ = controller.window.show_in_front();
                 })
                 .is_none()
             {

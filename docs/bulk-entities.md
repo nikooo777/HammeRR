@@ -116,4 +116,4 @@ visibility, group and layer metadata. Runtime poses are not baked.
 
 ---
 
-[← Entities and logic](entities.md) · [Manual](README.md) · [Point-entity gallery →](entity-gallery.md)
+[← Switchable lights](switchable-lights.md) · [Manual](README.md) · [Point-entity gallery →](entity-gallery.md)

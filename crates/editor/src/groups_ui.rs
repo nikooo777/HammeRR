@@ -1,9 +1,11 @@
+use crate::present::Present;
 use std::{cell::RefCell, rc::Rc};
 
 use map_core::groups::Member;
 use serde_json::Value;
 use slint::{ComponentHandle, VecModel};
 
+use crate::kept_rows::keep_rows;
 use crate::runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock};
 use crate::session::{Actor, SelectMode, Session, groups::parse_member};
 use crate::{ObjectGroupMemberRow, ObjectGroupRow, ObjectGroupsWindow};
@@ -166,7 +168,7 @@ fn refresh(window: &ObjectGroupsWindow, session: &Session, state: &RefCell<Form>
             }
         })
         .collect::<Vec<_>>();
-    window.set_groups(Rc::new(VecModel::from(rows)).into());
+    window.set_groups(keep_rows(&window.get_groups(), rows));
     window.set_selected(
         form.selected
             .map_or_else(String::new, |id| id.to_string())
@@ -512,6 +514,6 @@ impl Controller {
     pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
         self.window.set_message("".into());
         refresh(&self.window, session, &self.form, true);
-        self.window.show()
+        self.window.show_in_front()
     }
 }

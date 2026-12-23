@@ -1,4 +1,5 @@
 use super::*;
+use crate::present::Present;
 use editor_core::materials::MAX_MATERIAL_PAGE;
 use editor_core::runtime::{DocumentAccess, DocumentContinuation};
 use slint::Model;
@@ -333,7 +334,8 @@ pub(super) fn show_atlas_window(app: &AppWindow, ui: &SharedUi, material: &str) 
         )
     });
     if let Some((result, window)) = initialized {
-        let result = result.and_then(|()| window.show().map_err(|error| error.to_string()));
+        let result =
+            result.and_then(|()| window.show_in_front().map_err(|error| error.to_string()));
         if let Err(error) = result {
             app.set_message(error.into());
         }
@@ -658,6 +660,9 @@ fn load_material_tiles(
     window.set_favorite(favorites.contains(&window.get_material()));
 }
 
+const NEXT_MATERIAL: &str = "@next";
+const PAINT_TEXTURE_TOOL: i32 = 5;
+
 fn bind_material_choice(window: &MaterialWindow, app: &AppWindow, ui: &SharedUi) {
     let target = file_access(ui).downgrade();
     window.on_use_material({
@@ -772,8 +777,19 @@ fn bind_material_choice(window: &MaterialWindow, app: &AppWindow, ui: &SharedUi)
                         controller.choose_material(&session, &material);
                     }
                 } else {
-                    app.set_material(material);
+                    app.set_material(material.clone());
                     refresh_material_preview(&app, &mut session);
+                    let targets = session.material_targets();
+                    let painting = app.get_handles_mode_index() == PAINT_TEXTURE_TOOL;
+                    if !ui.borrow().material_for_next
+                        && !painting
+                        && !targets.is_empty()
+                        && let Err(error) =
+                            session.apply_material(Actor::User, &targets, material.trim())
+                    {
+                        window.set_detail(error.into());
+                        return;
+                    }
                 }
                 drop(session);
                 let _ = window.hide();
@@ -810,6 +826,7 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
     let shared = session_of(ui);
     let mut session = lock(&shared);
     let target = if key.is_empty()
+        || key == NEXT_MATERIAL
         || key == "@carve"
         || key == "@rope"
         || key == "@place-overlay"
@@ -840,6 +857,7 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
         None
     };
     ui.borrow_mut().carve_material_target = carve_target;
+    ui.borrow_mut().material_for_next = key == NEXT_MATERIAL;
     ui.borrow_mut().material_for_rope = key == "@rope";
     ui.borrow_mut().material_for_overlay_tool = key == "@place-overlay";
     ui.borrow_mut().material_for_texture_tool = key == "@textures";
@@ -977,7 +995,7 @@ pub(super) fn show_material_window(app: &AppWindow, ui: &SharedUi, key: &str) {
         window.set_detail(error.into());
     }
     drop(session);
-    if let Err(error) = window.show() {
+    if let Err(error) = window.show_in_front() {
         app.set_message(error.to_string().into());
     }
 }

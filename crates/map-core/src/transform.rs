@@ -64,6 +64,18 @@ struct Mapping {
     reverses_winding: bool,
 }
 
+const FINE_GRID: f64 = 1024.0;
+const ROUNDING_NOISE: f64 = 1e-9;
+
+fn without_rounding_noise(value: f64) -> f64 {
+    let settled = (value * FINE_GRID).round() / FINE_GRID;
+    if (value - settled).abs() < ROUNDING_NOISE {
+        settled
+    } else {
+        value
+    }
+}
+
 fn invalid(message: impl Into<String>) -> EditError {
     EditError::Invalid(message.into())
 }
@@ -232,7 +244,9 @@ impl Mapping {
         if !result.is_finite() {
             return Err(invalid("Transform produces a nonfinite coordinate"));
         }
-        Ok(result)
+        Ok(DVec3::from_array(
+            result.to_array().map(without_rounding_noise),
+        ))
     }
 
     fn axis(&self, axis: &mut UvAxis) -> Result<(), EditError> {

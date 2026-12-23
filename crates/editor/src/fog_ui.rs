@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -1425,7 +1426,7 @@ impl Controller {
         if let Err(error) = present(&self.window, &self.form, session) {
             unavailable(&self.window, &error);
         }
-        self.window.show()
+        self.window.show_in_front()
     }
 
     pub fn refresh(&self, session: &Session) {

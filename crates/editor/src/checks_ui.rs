@@ -1,5 +1,6 @@
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::ComponentHandle;
 
+use crate::kept_rows::keep_rows;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use crate::session::{Actor, Session};
 use crate::{CheckIssueRow, ChecksWindow};
@@ -136,7 +137,7 @@ pub fn refresh(window: &ChecksWindow, session: &Session) {
             }
         })
         .collect::<Vec<_>>();
-    window.set_rows(ModelRc::new(VecModel::from(rows)));
+    window.set_rows(keep_rows(&window.get_rows(), rows));
     window.set_page_summary(if report["report"].is_null() {
         "No report".into()
     } else {

@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -375,7 +376,9 @@ impl Controller {
                 .collect::<Vec<slint::SharedString>>(),
         )));
         self.refresh(session);
-        self.window.show().map_err(|error| error.to_string())
+        self.window
+            .show_in_front()
+            .map_err(|error| error.to_string())
     }
 
     pub fn refresh(&self, session: &Session) {

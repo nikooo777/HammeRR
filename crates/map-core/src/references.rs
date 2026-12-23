@@ -42,7 +42,7 @@ pub struct Reference {
 }
 
 impl Reference {
-    fn picks_one(&self) -> bool {
+    pub(crate) fn picks_one(&self) -> bool {
         !matches!(self.location, Location::Connection { field: 0, .. })
     }
 }
@@ -671,8 +671,9 @@ pub fn plan(
                 if new_match { "join" } else { "leave" }
             )
         } else {
-            review = true;
-            "Existing reference to the new name will start addressing the renamed group".into()
+            review = !old_name.is_empty();
+            reach = Reach::Added;
+            format!("It already uses {new_name}, so it will reach this entity.")
         };
         let changed = after != reference.value;
         if check {

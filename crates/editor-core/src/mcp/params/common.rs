@@ -740,7 +740,7 @@ pub struct CompileSettingsArgs {
     pub radar_overview: Option<String>,
     /// Whole degrees 0–90; zero disables automatic smoothing on unassigned world/model faces.
     pub smoothing_angle: Option<u8>,
-    /// Exact integer work units shared by preparation, LDR and HDR lighting. Range 1–10,000,000,000; default 1,000,000,000. Retains sampling quality and independent resource limits; omitted/null retains the current value.
+    /// Exact integer work units shared by preparation, LDR and HDR lighting. Range 1–1,000,000,000,000; default 100,000,000,000. Retains sampling quality and independent resource limits; omitted/null retains the current value.
     #[schemars(range(min = compiler::MIN_LIGHTING_WORK_LIMIT, max = compiler::MAX_LIGHTING_WORK_LIMIT))]
     pub lighting_work_limit: Option<u64>,
     /// 0 (direct only, default) through 4 diffuse bounces from world/terrain and eligible stationary Shadows Yes root/assembled-child func_brush sources into world/model and opted-in prop receivers; both lit modes.

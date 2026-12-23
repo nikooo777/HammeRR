@@ -8,6 +8,8 @@ use source_formats::vmf::{Entity, Properties, Solid};
 use super::{Actor, SelectMode, Session};
 use crate::inspector;
 
+const SKY_KEY: &str = "skyname";
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectFilter {
@@ -831,6 +833,9 @@ impl Session {
         });
         let mut properties = Vec::new();
         for mut field in fields {
+            if target == PropertyTarget::World && field.key.eq_ignore_ascii_case(SKY_KEY) {
+                self.offer_installed_skies(&mut field);
+            }
             let native_emission = target == PropertyTarget::World
                 && compiler::is_material_emission_native_direct_key(&field.key);
             let exact_emission = target == PropertyTarget::World
@@ -952,29 +957,45 @@ impl Session {
         })
     }
 
+    fn property_draft_label(&self, draft: &PropertyDraft, entities: &[Entity]) -> String {
+        let owner = match (&draft.target, entities) {
+            (PropertyTarget::World, _) => "the map".to_owned(),
+            (_, [entity]) => entity.classname().unwrap_or("the entity").to_owned(),
+            (_, entities) => format!("{} entities", entities.len()),
+        };
+        let keys: BTreeSet<&str> = draft.changes.iter().map(PropertyChange::key).collect();
+        let (Some(key), 1) = (keys.first().copied(), keys.len()) else {
+            return format!("change {} properties of {owner}", keys.len());
+        };
+        let action = match draft.changes.as_slice() {
+            [PropertyChange::Remove { .. }] => "remove",
+            [PropertyChange::Default { .. }] => "reset",
+            _ => "set",
+        };
+        let property = entities
+            .first()
+            .and_then(Entity::classname)
+            .and_then(|class| self.definitions.class(class))
+            .and_then(|class| class.property(key));
+        format!("{action} {} of {owner}", inspector::label(key, property))
+    }
+
     pub fn commit_property_edit(&mut self, actor: Actor, token: u64) -> Result<(), String> {
         self.check_property_draft(token)?;
         let draft = self.property_draft.as_ref().unwrap().clone();
         let mut entities = self.property_entities(&draft.target)?;
         self.apply_property_changes(&mut entities, &draft.changes)?;
-        self.edit(
-            actor,
-            if draft.target == PropertyTarget::World {
-                "edit world settings"
-            } else {
-                "edit entity property batch"
-            },
-            |tx| {
-                for entity in entities {
-                    if draft.target == PropertyTarget::World {
-                        *tx.world_properties_mut() = entity.properties;
-                    } else {
-                        tx.entity_mut(entity.id)?.properties = entity.properties;
-                    }
+        let label = self.property_draft_label(&draft, &entities);
+        self.edit(actor, &label, |tx| {
+            for entity in entities {
+                if draft.target == PropertyTarget::World {
+                    *tx.world_properties_mut() = entity.properties;
+                } else {
+                    tx.entity_mut(entity.id)?.properties = entity.properties;
                 }
-                Ok(())
-            },
-        )?;
+            }
+            Ok(())
+        })?;
         self.cancel_property_edit(token)
     }
 }

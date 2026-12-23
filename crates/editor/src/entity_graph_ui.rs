@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -925,7 +926,7 @@ impl Form {
             use_map(&self.window, session);
         }
         self.window.set_aspect(aspect);
-        self.window.show()?;
+        self.window.show_in_front()?;
         if !self.state.borrow().retired {
             refresh(&self.window, session, &self.state);
         }

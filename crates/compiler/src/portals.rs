@@ -7,7 +7,7 @@ use crate::map::MapEntity;
 use crate::planes::PlaneSet;
 use crate::tree::Tree;
 use crate::winding::{MIN_AREA, Side, Winding};
-use crate::{Control, Diagnostic, Report};
+use crate::{Control, Diagnostic, DiagnosticCode, Report};
 
 mod budget;
 use budget::Budget;
@@ -169,6 +169,18 @@ fn clip_back(
     }
 }
 
+const TOUCHING: f64 = 1.0;
+
+fn touches_open_space(tree: &Tree, planes: &PlaneSet, origin: DVec3) -> bool {
+    [DVec3::X, DVec3::Y, DVec3::Z]
+        .into_iter()
+        .flat_map(|axis| [axis, -axis])
+        .any(|direction| {
+            let leaf = tree.leaf_at(origin + direction * TOUCHING, planes);
+            !tree.nodes[leaf].solid()
+        })
+}
+
 pub fn flood(
     tree: &mut Tree,
     planes: &PlaneSet,
@@ -207,14 +219,17 @@ pub fn flood_controlled<'a>(
         };
         let leaf = tree.leaf_at(origin, planes);
         if tree.nodes[leaf].solid() {
-            report.diagnostics.push(
-                Diagnostic::warning(
-                    format!("{} is inside solid space", entity.classname),
-                    Some(format!("entity:{}", entity.id)),
-                    Some(origin),
-                )
-                .with_world_position(),
-            );
+            if !touches_open_space(tree, planes, origin) {
+                report.diagnostics.push(
+                    Diagnostic::warning(
+                        format!("{} is inside a brush", entity.classname),
+                        Some(format!("entity:{}", entity.id)),
+                        Some(origin),
+                    )
+                    .with_code(DiagnosticCode::OriginInSolid)
+                    .with_world_position(),
+                );
+            }
         } else if !reached[leaf] {
             reached[leaf] = true;
             seeds[leaf] = Some((entity.id, origin));
@@ -234,18 +249,28 @@ pub fn flood_controlled<'a>(
         if leaf == outside {
             let mut points = Vec::new();
             let mut cursor = outside;
+            let mut gap = None;
             while let Some((parent, portal)) = previous[cursor] {
-                points.push(portals[portal].winding.center());
+                let winding = &portals[portal].winding;
+                let (area, center) = (winding.area(), winding.center());
+                if gap.is_none_or(|(smallest, _)| area < smallest) {
+                    gap = Some((area, center));
+                }
+                points.push(center);
                 cursor = parent;
             }
             let (entity, origin) = seeds[cursor].unwrap();
             points.push(origin);
             points.reverse();
-            report.diagnostics.push(Diagnostic::error(
-                "map leaks to the outside",
-                Some(format!("entity:{entity}")),
-                Some(origin),
-            ));
+            report.diagnostics.push(
+                Diagnostic::error(
+                    "The map leaks to the outside. Close the gap with a world brush; terrain, details and brush entities do not seal",
+                    Some(format!("entity:{entity}")),
+                    Some(gap.map_or(origin, |(_, center)| center)),
+                )
+                .with_code(DiagnosticCode::Leak)
+                .with_world_position(),
+            );
             return Ok(Some(Leak { entity, points }));
         }
         for &(next, portal) in &edges[leaf] {

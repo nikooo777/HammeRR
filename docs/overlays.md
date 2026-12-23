@@ -9,7 +9,7 @@ Put a sign, poster, stain or road marking on a wall, floor or terrain. Use a [de
 1. Click **Place overlay** in the tool rail, or open **Brush → Place overlay…**.
 2. Click **Browse materials…** and choose a material. The browser opens at the **Decals** kind. A click in the [asset panel](asset-panel.md) works too.
 3. Click a wall, a floor or terrain. The overlay appears upright at its texture size.
-4. Click again to move it. Set **Width**, **Height** and **Rotation** to change it. **Keep proportions** matches the height to the width.
+4. Click again to move it. Set **Width**, **Height** and **Rotation** to change it. **Keep proportions** matches the height to the width. A size that you set stays when you choose another material.
 5. Press **Enter** or click **Add overlay**. Click another surface to place the next one.
 
 An overlay that reaches past the edge continues on connected faces in the same plane.

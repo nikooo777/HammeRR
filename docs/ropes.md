@@ -2,14 +2,14 @@
 
 # Ropes
 
-Place a rope between surfaces. Preview its material, motion and supported
+Hang a rope or cable between surfaces and models. Preview its material, motion and supported
 contact with the world.
 
-## Place a rope between surfaces
+## Place a rope
 
 1. Choose **Textured**, then open **Entity → Place rope…**.
-2. In the 3D view, click the surface where the rope starts, then the surface where
-   it ends. The rope appears between them.
+2. In the 3D view, click the wall, floor or model where the rope starts, then the one
+   where it ends. The rope appears between them.
 3. Set **Slack**, **Width** and **Material**. To move an end, click **Start** or
    **End** in the panel and click another surface.
 4. Click **Add rope**, or press <kbd>Enter</kbd>.
@@ -122,9 +122,9 @@ ordinary endpoint-helper bounds.
 
 ## Limits
 
-- Surface placement accepts visible world and `func_detail` brushes and
-  terrain. Model props, brush-model entities, instance contents and moving
-  attachments are unavailable. **Add rope** checks the map, surfaces and
+- A rope end accepts visible world and `func_detail` brushes, terrain and
+  models that stay in place. It keeps its place in the map, so physics props,
+  parented models, brush entities and instance contents are refused. **Add rope** checks the map, surfaces and
   material again and refuses stale placement. Click the start
   again when the map changed in between.
 - The placement span uses five seconds of settling with gravity 1500 units/s²,

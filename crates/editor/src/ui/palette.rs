@@ -57,6 +57,8 @@ fn search_terms(id: &str) -> &'static str {
         "measure" => "ruler distance length measurements",
         "draw-path" => "linked path_track path_corner train waypoint node",
         "linked-path" => "path_track path_corner train waypoint duplicate",
+        "outliner" => "objects tree list hierarchy",
+        "inspector" => "properties object entity panel",
         "paste-special" => "clipboard rotate scale offset",
         "browse-materials" => "browser texture",
         "browse-model" => "browse browser prop mesh",
@@ -111,6 +113,9 @@ fn search_terms(id: &str) -> &'static str {
     }
 }
 
+const SCATTERED_MATCH: usize = 3;
+const MAKING_VERBS: [&str; 3] = ["place ", "create ", "draw "];
+
 fn word_stem(word: &str) -> &str {
     ["ing", "ers", "er", "es", "e", "s"]
         .iter()
@@ -135,14 +140,21 @@ fn command_rows(app: &AppWindow, session: &Session, query: &str) -> Vec<PaletteR
                 .iter()
                 .all(|word| text.contains(word_stem(word)))
                 .then(|| {
-                    let distance = if title.starts_with(words.first().map_or("", String::as_str)) {
+                    let first_word = words.first().map_or("", String::as_str);
+                    let made_thing = MAKING_VERBS
+                        .iter()
+                        .find_map(|verb| title.strip_prefix(verb));
+                    let distance = if made_thing.is_some_and(|thing| thing.starts_with(first_word))
+                    {
                         0
-                    } else if words.iter().all(|word| title.contains(word_stem(word))) {
+                    } else if title.starts_with(first_word) {
                         1
-                    } else if words.iter().any(|word| title.contains(word_stem(word))) {
+                    } else if words.iter().all(|word| title.contains(word_stem(word))) {
                         2
+                    } else if words.iter().any(|word| title.contains(word_stem(word))) {
+                        SCATTERED_MATCH
                     } else {
-                        3
+                        4
                     };
                     let row = PaletteRow {
                         object: false,
@@ -157,7 +169,7 @@ fn command_rows(app: &AppWindow, session: &Session, query: &str) -> Vec<PaletteR
                         kind: Default::default(),
                         enabled: command.enabled,
                     };
-                    ((distance == 2, !row.enabled, distance), row)
+                    ((distance == SCATTERED_MATCH, !row.enabled, distance), row)
                 })
         })
         .collect();

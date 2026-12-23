@@ -46,7 +46,7 @@ policies, with no old object IDs or captured source frame.
 ## Set names and links
 
 1. Expand **Names and links** and choose a **Format**.
-2. Set the **Prefix**, **Suffix** and **First number**.
+2. Set the **Prefix**, **Suffix** and **First number**. **Same name** needs none of them.
 3. Choose **Inside links** and **Other links**.
 4. Check the new names below the settings, then click **Create array**.
 
@@ -54,6 +54,7 @@ policies, with no old object IDs or captured source frame.
 | --- | --- |
 | **Name, then number** | Prefix + original name + suffix + number. |
 | **Number, then name** | Prefix + number + `_` + original name + suffix. |
+| **Same name** | Copies keep the original name, so one link reaches them all. Use it for lights that switch together. |
 | **Inside links → Point to the copy** | Links between the copied objects target the same copy. |
 | **Inside links → Keep pointing to the original** | These links keep targeting the originals. |
 | **Other links → Keep** | Links to other objects keep their targets. |
@@ -61,7 +62,8 @@ policies, with no old object IDs or captured source frame.
 
 The default names use the original name, `_copy` and an index starting at 1.
 Entities that share a name share the new name in each copy.
-Name collisions receive a checked suffix. Ambiguous links and names that would
+**Same name** is refused for path nodes and other objects whose links can use
+only one entity. Other name collisions receive a checked suffix. Ambiguous links and names that would
 acquire existing references refuse. Procedural `!` targets keep their intrinsic
 behavior.
 

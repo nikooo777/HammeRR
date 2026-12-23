@@ -52,7 +52,7 @@ impl Draft {
                 policies,
                 ..
             } => {
-                json!({"train":train.map(|id|object_name(ObjectId::Entity(id))),"offset":offset.to_array(),"naming":{"style":match policies.naming.style {map_core::repeat::NameStyle::SourceSuffix=>"source_suffix",map_core::repeat::NameStyle::IndexedPrefix=>"indexed_prefix"},"prefix":policies.naming.prefix,"suffix":policies.naming.suffix,"start_index":policies.naming.start_index},"external":match policies.external {map_core::repeat::ExternalReferences::Keep=>"keep",map_core::repeat::ExternalReferences::Reject=>"reject"}})
+                json!({"train":train.map(|id|object_name(ObjectId::Entity(id))),"offset":offset.to_array(),"naming":{"style":match policies.naming.style {map_core::repeat::NameStyle::SourceSuffix=>"source_suffix",map_core::repeat::NameStyle::IndexedPrefix=>"indexed_prefix",map_core::repeat::NameStyle::Same=>"same"},"prefix":policies.naming.prefix,"suffix":policies.naming.suffix,"start_index":policies.naming.start_index},"external":match policies.external {map_core::repeat::ExternalReferences::Keep=>"keep",map_core::repeat::ExternalReferences::Reject=>"reject"}})
             }
         }
     }

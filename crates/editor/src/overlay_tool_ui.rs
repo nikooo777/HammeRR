@@ -33,6 +33,7 @@ struct State {
     token: Cell<Option<u64>>,
     spot: RefCell<Option<OverlaySpot>>,
     texture: Cell<[f64; 2]>,
+    sized: Cell<bool>,
     seen: RefCell<String>,
     faces: RefCell<Vec<FaceId>>,
     target: Cell<Option<u32>>,
@@ -78,6 +79,17 @@ fn show_texture_size(tool: &OverlayTool, state: &State) {
     let [width, height] = state.texture.get();
     tool.set_overlay_width(format_number(width).into());
     tool.set_overlay_height(format_number(height).into());
+}
+
+fn follow_material_size(tool: &OverlayTool, state: &State) {
+    let [width, height] = state.texture.get();
+    match number(&tool.get_overlay_width(), "width") {
+        Ok(chosen) if state.sized.get() && tool.get_keep_proportions() => {
+            tool.set_overlay_height(format_number(chosen * height / width).into());
+        }
+        Ok(_) if state.sized.get() => (),
+        _ => show_texture_size(tool, state),
+    }
 }
 
 fn drop_preview(tool: &OverlayTool, session: &mut Session, state: &State) {
@@ -621,7 +633,7 @@ fn forget_spot(tool: &OverlayTool, state: &State) {
 fn use_material(tool: &OverlayTool, session: &Session, state: &State, material: &str) {
     tool.set_material(material.into());
     show_material(tool, session, state);
-    show_texture_size(tool, state);
+    follow_material_size(tool, state);
 }
 
 impl Controller {
@@ -631,6 +643,7 @@ impl Controller {
             token: Cell::new(None),
             spot: RefCell::new(None),
             texture: Cell::new(FALLBACK_SIZE),
+            sized: Cell::new(false),
             seen: RefCell::default(),
             faces: RefCell::default(),
             target: Cell::new(None),
@@ -647,7 +660,7 @@ impl Controller {
                 link.with(|app, session| {
                     let tool = app.global::<OverlayTool>();
                     show_material(&tool, session, &state);
-                    show_texture_size(&tool, &state);
+                    follow_material_size(&tool, &state);
                 });
             }
         });
@@ -658,6 +671,7 @@ impl Controller {
                     return;
                 };
                 let tool = app.global::<OverlayTool>();
+                state.sized.set(true);
                 if !tool.get_keep_proportions() {
                     return;
                 }
@@ -675,6 +689,7 @@ impl Controller {
             let (app, state) = (app.as_weak(), state.clone());
             move || {
                 if let Some(app) = app.upgrade() {
+                    state.sized.set(false);
                     show_texture_size(&app.global::<OverlayTool>(), &state);
                 }
             }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::present::Present;
 use editor_core::runtime::{DocumentAccess, DocumentContinuation};
 use editor_core::session::BufferReplacementReview;
 
@@ -350,7 +351,7 @@ pub(super) fn show_game_log(app: &AppWindow, ui: &SharedUi) {
     }
     if let Some(window) = &ui.game_log_window {
         window.set_content(log.text().into());
-        if let Err(error) = window.show() {
+        if let Err(error) = window.show_in_front() {
             app.set_message(error.to_string().into());
         }
     }

@@ -1,3 +1,4 @@
+use crate::present::Present;
 use glam::DVec3;
 use map_core::compile_region::{Bounds, Definition, Edit, MAX_ACTIVE, Selection};
 use serde_json::Value;
@@ -618,7 +619,7 @@ impl Controller {
         self.window
             .set_message("Click Preview to see the region in the view.".into());
         update(&self.window, &session.compile_region_state(), &self.form);
-        self.window.show()
+        self.window.show_in_front()
     }
 
     pub fn refresh(&self, session: &Session) {

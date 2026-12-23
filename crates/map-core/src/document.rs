@@ -71,6 +71,7 @@ struct Change {
 #[derive(Debug, Clone)]
 pub struct Step {
     id: u64,
+    previous_id: u64,
     pub label: String,
     changes: Vec<Change>,
     world: Option<(Properties, Properties)>,
@@ -120,13 +121,20 @@ impl Step {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Content {
+    step: u64,
+    assets: u64,
+}
+
 #[derive(Debug, Clone)]
 pub struct Document {
     vmf: Vmf,
     undo: Vec<Step>,
     redo: Vec<Step>,
     revision: u64,
-    saved_revision: u64,
+    content: Content,
+    saved_content: Option<Content>,
     next_object_id: u64,
     next_side_id: u64,
     next_visgroup_id: u64,
@@ -173,7 +181,8 @@ impl Document {
             undo: Vec::new(),
             redo: Vec::new(),
             revision: 0,
-            saved_revision: 0,
+            content: Content::default(),
+            saved_content: Some(Content::default()),
         }
     }
 
@@ -245,7 +254,8 @@ impl Document {
             undo: Vec::new(),
             redo: Vec::new(),
             revision: self.revision,
-            saved_revision: self.saved_revision,
+            content: self.content,
+            saved_content: self.saved_content,
             next_object_id: self.next_object_id,
             next_side_id: self.next_side_id,
             next_visgroup_id: self.next_visgroup_id,
@@ -281,15 +291,15 @@ impl Document {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.revision != self.saved_revision
+        self.saved_content != Some(self.content)
     }
 
     pub fn mark_saved(&mut self) {
-        self.saved_revision = self.revision;
+        self.saved_content = Some(self.content);
     }
 
     pub fn mark_unsaved(&mut self) {
-        self.saved_revision = u64::MAX;
+        self.saved_content = None;
     }
 
     pub fn set_map_assets(
@@ -299,6 +309,7 @@ impl Document {
         if self.vmf.assets != assets {
             self.vmf.assets = assets;
             self.revision += 1;
+            self.content.assets = self.revision;
         }
     }
 
@@ -461,6 +472,7 @@ impl Document {
                 .map(|change| (change.id, change.before.clone())),
         );
         self.revision += 1;
+        self.content.step = step.previous_id;
         self.redo.push(step);
         self.redo.last()
     }
@@ -491,6 +503,7 @@ impl Document {
                 .map(|change| (change.id, change.after.clone())),
         );
         self.revision += 1;
+        self.content.step = step.id;
         self.undo.push(step);
         self.undo.last()
     }
@@ -1015,6 +1028,7 @@ impl Transaction<'_> {
         }
         doc.undo.push(Step {
             id: doc.revision + 1,
+            previous_id: doc.content.step,
             label,
             changes,
             world,
@@ -1025,6 +1039,7 @@ impl Transaction<'_> {
         });
         doc.redo.clear();
         doc.revision += 1;
+        doc.content.step = doc.revision;
     }
 
     fn rollback(self) {

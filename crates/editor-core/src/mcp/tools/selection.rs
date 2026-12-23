@@ -302,7 +302,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Switch the shared viewport selection mode: objects or faces. Clears the previous selection and cancels obsolete previews."
+        description = "Switch the shared viewport selection mode: objects or faces. Selected brushes become their faces, and selected faces become their brushes. Cancels obsolete previews."
     )]
     pub(in crate::mcp) fn set_selection_mode(
         &self,
@@ -314,7 +314,7 @@ impl EditorServer {
                 "faces" => true,
                 _ => return Err("mode must be objects or faces".into()),
             };
-            self.session().set_face_mode(enabled);
+            self.session().switch_selection_mode(enabled);
             Ok(json!({"mode": args.mode}))
         })
     }

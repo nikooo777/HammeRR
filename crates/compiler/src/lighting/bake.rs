@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use glam::DVec3;
 use map_core::Plane;
 use source_formats::bsp::{
@@ -260,6 +263,10 @@ pub(super) fn sample_workspace(
     plans: &[Plan],
     budget: &mut Budget<'_>,
 ) -> Result<super::surface_samples::Workspace, String> {
+    super::surface_samples::Workspace::new(workspace_vertices(plans, budget)?, budget)
+}
+
+pub(super) fn workspace_vertices(plans: &[Plan], budget: &mut Budget<'_>) -> Result<usize, String> {
     let mut vertices = 0;
     for plan in plans {
         budget.consume(1)?;
@@ -267,7 +274,7 @@ pub(super) fn sample_workspace(
             vertices = vertices.max(sampling.vertex_count());
         }
     }
-    super::surface_samples::Workspace::new(vertices, budget)
+    Ok(vertices)
 }
 
 fn checked_model_point(point: DVec3) -> Result<(), String> {
@@ -279,6 +286,8 @@ fn checked_model_point(point: DVec3) -> Result<(), String> {
     Ok(())
 }
 
+const WORK_MILLION: u64 = 1_000_000;
+
 pub(super) struct Budget<'a> {
     work: usize,
     progress: LightingProgress,
@@ -287,17 +296,75 @@ pub(super) struct Budget<'a> {
     contributor: Contributor,
     source: Option<(u32, &'static str)>,
     control: &'a Control,
-    live_bytes: std::rc::Rc<std::cell::Cell<usize>>,
+    live_bytes: Arc<AtomicUsize>,
+}
+
+pub(super) struct Share<'a> {
+    pub(super) work: u64,
+    limit: u64,
+    channel: LightingChannel,
+    phase: LightingPhase,
+    quality: crate::SkyQuality,
+    dual: bool,
+    control: &'a Control,
+    live_bytes: Arc<AtomicUsize>,
+}
+
+impl<'a> Share<'a> {
+    pub(super) fn budget(&self) -> Budget<'a> {
+        let mut progress = LightingProgress::new(self.limit, self.quality);
+        progress.current_channel = self.channel;
+        progress.current_phase = self.phase;
+        Budget {
+            work: 0,
+            progress,
+            quality: self.quality,
+            dual: self.dual,
+            contributor: Contributor::Unattributed,
+            source: None,
+            control: self.control,
+            live_bytes: self.live_bytes.clone(),
+        }
+    }
+}
+
+impl<'a> Budget<'a> {
+    pub(super) fn share(&self) -> Share<'a> {
+        Share {
+            work: self.progress.work,
+            limit: self.progress.limit,
+            channel: self.progress.current_channel,
+            phase: self.progress.current_phase,
+            quality: self.quality,
+            dual: self.dual,
+            control: self.control,
+            live_bytes: self.live_bytes.clone(),
+        }
+    }
+
+    pub(super) fn set_spent(&mut self, work: u64) {
+        self.progress.work = work;
+    }
+
+    pub(super) fn finished_samples(&self) -> u64 {
+        self.progress.phases[self.progress.phase_index()].samples_completed
+    }
+
+    pub(super) fn absorb(&mut self, work: usize, samples: u64) -> Result<(), String> {
+        let index = self.progress.phase_index();
+        self.progress.phases[index].samples_completed += samples;
+        self.consume(work)
+    }
 }
 
 pub(super) struct Allocation {
     bytes: usize,
-    live_bytes: std::rc::Rc<std::cell::Cell<usize>>,
+    live_bytes: Arc<AtomicUsize>,
 }
 
 impl Allocation {
     pub(super) fn grow(&mut self, budget: &Budget<'_>, bytes: usize) -> Result<(), String> {
-        if !std::rc::Rc::ptr_eq(&self.live_bytes, &budget.live_bytes) {
+        if !Arc::ptr_eq(&self.live_bytes, &budget.live_bytes) {
             return Err("Lighting allocation belongs to another budget".into());
         }
         let mut additional = budget.reserve_bytes(bytes)?;
@@ -309,7 +376,7 @@ impl Allocation {
 
 impl Drop for Allocation {
     fn drop(&mut self) {
-        self.live_bytes.set(self.live_bytes.get() - self.bytes);
+        self.live_bytes.fetch_sub(self.bytes, Ordering::Relaxed);
     }
 }
 
@@ -463,13 +530,13 @@ impl Budget<'_> {
 
     pub(super) fn reserve_bytes(&self, bytes: usize) -> Result<Allocation, String> {
         self.control.checkpoint()?;
-        let live = self
-            .live_bytes
-            .get()
-            .checked_add(bytes)
-            .filter(|&live| live <= MAX_LIGHTING_LIVE_BYTES)
-            .ok_or("Lighting exceeds its shared 512 MiB live channel-allocation budget")?;
-        self.live_bytes.set(live);
+        #[allow(deprecated, reason = "Atomic::try_update requires Rust 1.95")]
+        self.live_bytes
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |live| {
+                live.checked_add(bytes)
+                    .filter(|&live| live <= MAX_LIGHTING_LIVE_BYTES)
+            })
+            .map_err(|_| "Lighting exceeds its shared 512 MiB live channel-allocation budget")?;
         Ok(Allocation {
             bytes,
             live_bytes: self.live_bytes.clone(),
@@ -495,16 +562,15 @@ impl Budget<'_> {
             };
             let allowance = if self.progress.limit < crate::MAX_LIGHTING_WORK_LIMIT {
                 format!(
-                    "increase the lighting work limit (maximum {}), ",
-                    crate::MAX_LIGHTING_WORK_LIMIT
+                    "increase the lighting work limit (maximum {} million), ",
+                    crate::MAX_LIGHTING_WORK_LIMIT / WORK_MILLION
                 )
             } else {
                 String::new()
             };
             return Err(format!(
-                "Lighting exceeded its shared {} work-unit limit after {} attempted units ({:?}/{:?}, {:?} sampling); {}{}use fewer bounces, point-light distance limits, larger lightmap scales or Fullbright",
-                self.progress.limit,
-                self.progress.work,
+                "Lighting needs more work than the limit of {} million ({:?}/{:?}, {:?} sampling); {}{}use fewer bounces, point-light distance limits, larger lightmap scales or Fullbright",
+                self.progress.limit / WORK_MILLION,
                 self.progress.current_channel,
                 self.progress.current_phase,
                 self.quality,
@@ -1267,7 +1333,7 @@ fn bake_inner(
     if !map.terrains.is_empty()
         && options.terrain_lighting_normals == crate::TerrainLightingNormals::Authored
     {
-        report.diagnostics.push(Diagnostic::warning("Terrain lighting shares border normals across verified full/half edges, using each surface’s Automatic, hard-border or angle-limit choice; other fractional neighbor spans are unsupported", None, None));
+        report.diagnostics.push(Diagnostic::info("Terrain lighting shares border normals across verified full/half edges, using each surface’s Automatic, hard-border or angle-limit choice; other fractional neighbor spans are unsupported", None, None));
     }
     let shadows = ShadowIndex::new(visibility_hulls, &mut |amount| budget.consume(amount))?;
     let terrain_shadows = super::terrain_shadows::build(map, brush_textures.as_ref(), budget)?;

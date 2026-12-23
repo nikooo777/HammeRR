@@ -70,6 +70,9 @@ position across layouts, choose **Position**, **KeyZ** and **Ctrl** under **Deta
   Enter; an unbound Tab moves focus. Pointing at the viewport gives it keyboard
   focus unless text is being edited. The desktop must deliver the combination.
 - **Escape** stays reserved. In a text field of the main window it returns the keyboard to the view.
+- The shortcuts for **New map**, **Open map**, **Save map** and **Save map as**
+  also work while a text field of the main window has focus. Saving includes
+  the text you just typed.
 - Exact <kbd>Ctrl</kbd>+<kbd>K</kbd> opens command search, also while a
   text field has focus; modified
   alternatives such as <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> can be assigned.
@@ -82,7 +85,7 @@ position across layouts, choose **Position**, **KeyZ** and **Ctrl** under **Deta
   the original file, clipboard and logical camera bindings for any missing fields.
 - Hide requires selected objects and committed geometry. Show all restores only
   temporary editor-hidden objects, including during a preview.
-- Changing Objects/Faces clears obsolete selection and drafts. Faces also stops
+- Changing Objects/Faces carries the selection over and clears drafts. Faces also stops
   brush drawing and clipping. Display toggles do not save grid or preview defaults.
 - Invalid or changed storage requires **Reload saved** before another write,
   or **Restore defaults**. Failures preserve the current bindings

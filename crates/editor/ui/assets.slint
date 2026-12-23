@@ -3,7 +3,7 @@ import { AssetGroup, AssetGroupList, DockTab, EmptyListMessage, Icon, IconButton
 import { Button, LineEdit, ListView } from "widgets.slint";
 
 export enum AssetKind { materials, models, sounds, particles, prefabs }
-export struct AssetTile { id: string, name: string, detail: string, picture: image, pictured: bool, status: string }
+export struct AssetTile { id: string, name: string, short-name: string, detail: string, picture: image, pictured: bool, status: string }
 
 export global AssetShelf {
     in-out property <AssetKind> kind;
@@ -40,7 +40,7 @@ export global AssetShelf {
     }
 }
 
-component PictureTile inherits Rectangle {
+export component PictureTile inherits Rectangle {
     in property <AssetTile> tile;
     in property <bool> chosen;
     in property <bool> hovered;
@@ -59,7 +59,7 @@ component PictureTile inherits Rectangle {
             if root.tile.pictured: Image { width: parent.width; height: parent.height; source: root.tile.picture; image-fit: contain; }
             if !root.tile.pictured: Text { width: parent.width; height: parent.height; text: root.tile.status; color: Theme.text-faint; font-size: Theme.font-small; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; overflow: elide; }
         }
-        Text { height: 15px; text: root.tile.name; color: root.chosen ? Theme.text : Theme.text-muted; font-size: Theme.font-small; overflow: elide; horizontal-alignment: center; }
+        Text { height: 15px; text: root.tile.short-name; color: root.chosen ? Theme.text : Theme.text-muted; font-size: Theme.font-small; overflow: elide; horizontal-alignment: center; }
     }
 }
 

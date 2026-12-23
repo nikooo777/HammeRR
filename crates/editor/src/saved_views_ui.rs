@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -212,6 +213,6 @@ impl Controller {
         *self.form.borrow_mut() = Form::default();
         self.window.set_message("".into());
         self.refresh(session);
-        self.window.show()
+        self.window.show_in_front()
     }
 }

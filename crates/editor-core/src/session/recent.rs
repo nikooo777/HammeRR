@@ -337,13 +337,16 @@ impl Session {
         let Some(entry) = self.recent_maps.authority().entry(physical_path) else {
             return;
         };
-        if entry.content.is_some() {
-            if entry.content != self.current_content_profile_config() {
-                self.log(Actor::System, "This map has a remembered content configuration; use Recent maps to restore it");
+        let current = self.current_content_profile_config();
+        if let Some(content) = &entry.content {
+            let same_files = current.is_some_and(|current| {
+                current.gameinfo == content.gameinfo && current.fgd == content.fgd
+            });
+            if !same_files {
+                self.log(Actor::System, "This map was last used with other game files. Open it from Recent maps to use them again");
+                return;
             }
-            return;
-        }
-        if entry.game_directory != self.recent_game_directory() {
+        } else if entry.game_directory != self.recent_game_directory() {
             self.log(
                 Actor::System,
                 "Recent map content differs from the mounted game; kept current build settings",

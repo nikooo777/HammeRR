@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::{cell::RefCell, rc::Rc};
 
 use serde_json::Value;
@@ -190,6 +191,6 @@ impl Controller {
     pub(super) fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
         self.window.set_message("".into());
         self.refresh(session);
-        self.window.show()
+        self.window.show_in_front()
     }
 }

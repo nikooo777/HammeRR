@@ -14,7 +14,7 @@ use source_formats::{fgd::ClassKind, gamefs::GameFs, vmf::Entity};
 use super::{Actor, Pointer, SelectMode, Session, viewport_pick};
 
 const SOURCE_METADATA_BYTES: usize = 8 * 1024 * 1024;
-const LIMITS: &str = "Two static world-space anchors on visible authored world, func_detail or terrain surfaces. No model, instance or runtime parent attachment. The pending span uses the existing five-second settled rope preview with gravity 1500, zero wind and no collision; the rope tube may cross surfaces. Slack is the native signed integer: nominal length is truncated float32 endpoint distance + Slack - 100, with integer segment rounding.";
+const LIMITS: &str = "Two static world-space anchors on visible world, func_detail or terrain surfaces, or on models that stay in place. Physics props, parented models, instance contents and runtime attachments are refused. The pending span uses the existing five-second settled rope preview with gravity 1500, zero wind and no collision; the rope tube may cross surfaces. Slack is the native signed integer: nominal length is truncated float32 endpoint distance + Slack - 100, with integer segment rounding.";
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
@@ -465,18 +465,7 @@ impl Session {
         let endpoint = self.checked_rope_pick(actor, token)?.endpoint;
         let request = self.owned_rope_placement(actor, token)?.request.clone();
         let surface = self.placement_surface(&[], ray, true)?;
-        let solid = surface.hit.solid.ok_or("Rope placement supports visible authored world/detail/terrain surfaces, not model or instance anchors")?;
-        let (owner, _) =
-            map_core::subobject::solid(&self.document, solid).map_err(|error| error.to_string())?;
-        if let ObjectId::Entity(entity) = owner {
-            let entity = self
-                .document
-                .entity(entity)
-                .ok_or("Rope surface owner disappeared")?;
-            if !map_core::brush::is_detail(entity) {
-                return Err("That brush belongs to an entity. Click a wall, a floor or a detail brush instead.".into());
-            }
-        }
+        self.ensure_rope_can_hang(&surface)?;
         let mut endpoints = self.owned_rope_placement(actor, token)?.endpoints;
         endpoints[endpoint.index()] = Some(surface);
         let plan = self.plan_rope_placement(&request, endpoints)?;
@@ -486,6 +475,39 @@ impl Session {
         draft.picking = None;
         self.rope_placement_changed();
         Ok(self.get_rope_placement())
+    }
+
+    fn ensure_rope_can_hang(&self, surface: &SurfaceHit) -> Result<(), String> {
+        let ObjectId::Entity(id) = surface.hit.object else {
+            return Ok(());
+        };
+        let entity = self
+            .document
+            .entity(id)
+            .ok_or("The clicked object is no longer in the map")?;
+        if surface.hit.solid.is_some() {
+            if map_core::brush::is_detail(entity) {
+                return Ok(());
+            }
+            return Err(
+                "That brush belongs to an entity. Click a wall, a floor or a detail brush instead."
+                    .into(),
+            );
+        }
+        let class = entity.classname().unwrap_or_default().to_ascii_lowercase();
+        let parented = entity
+            .properties
+            .get("parentname")
+            .is_some_and(|parent| !parent.trim().is_empty());
+        if class.starts_with("prop_physics") || class == "prop_ragdoll" || parented {
+            return Err("That model can move and would leave the rope behind. Click a model or surface that stays in place.".into());
+        }
+        if class == "func_instance" {
+            return Err(
+                "That model is inside an instance. Click a model or surface of this map.".into(),
+            );
+        }
+        Ok(())
     }
 
     pub fn pick_rope_placement_pixel(

@@ -12,6 +12,8 @@ export component ComboBoxBase {
 
     // Set from the ComboBox when the popup has the focus
     in-out property <bool> popup-has-focus;
+    out property <int> highlighted;
+    out property <int> longest-text;
 
     callback selected(current-value: string);
     callback show-popup();
@@ -38,14 +40,35 @@ export component ComboBoxBase {
         root.select(Math.min(root.current-index + 1, root.model.length - 1));
     }
 
+    public function open-list() {
+        root.highlighted = root.current-index;
+        root.show-popup();
+    }
+
+    function highlight(index: int) {
+        root.highlighted = index.clamp(0, max(0, root.model.length - 1));
+    }
+
     public function popup-key-handler(event: KeyEvent) -> EventResult {
         if (event.text == Key.UpArrow) {
-            root.move-selection-up();
+            root.highlight(root.highlighted - 1);
             return accept;
         } else if (event.text == Key.DownArrow) {
-            root.move-selection-down();
+            root.highlight(root.highlighted + 1);
             return accept;
-        } else if (event.text == Key.Return || event.text == Key.Escape) {
+        } else if (event.text == Key.Home) {
+            root.highlight(0);
+            return accept;
+        } else if (event.text == Key.End) {
+            root.highlight(root.model.length - 1);
+            return accept;
+        } else if (event.text == Key.Return) {
+            if root.highlighted != root.current-index {
+                root.select(root.highlighted);
+            }
+            root.close-popup();
+            return accept;
+        } else if (event.text == Key.Escape) {
             root.close-popup();
             return accept;
         }
@@ -111,6 +134,7 @@ export component ComboBoxBase {
         visible: false;
         property <bool> matches: item == root.current-value;
         init => {
+            root.longest-text = max(root.longest-text, item.character-count);
             if self.matches {
                 root.select-matching(index);
             }
@@ -145,7 +169,7 @@ export component ComboBoxBase {
                 root.move-selection-down();
                 return accept;
             } else if (event.text == Key.Return) {
-                root.show-popup();
+                root.open-list();
             }
             return reject;
         }
@@ -155,7 +179,7 @@ export component ComboBoxBase {
 
             clicked => {
                 root.focus();
-                root.show-popup();
+                root.open-list();
             }
 
             scroll-event(event) => {

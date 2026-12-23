@@ -34,9 +34,10 @@ pub(super) fn bind(window: &CompileWindow, access: &DocumentAccess) {
                     )
                 })
             });
+        let failed = result.is_err();
         let message = match result {
-            Ok(_) => format!("Framed recorded world position from build {token}."),
-            Err(error) => format!("Frame unavailable: {error}"),
+            Ok(_) => "The view shows it now.".to_owned(),
+            Err(error) => format!("Cannot show it: {error}"),
         };
         let rows = window.get_diagnostic_rows();
         if let Some((slot, mut row)) = rows
@@ -45,11 +46,38 @@ pub(super) fn bind(window: &CompileWindow, access: &DocumentAccess) {
             .find(|(_, row)| row.job_token.as_str() == token.as_str() && row.index == index)
         {
             row.feedback = message.into();
+            row.feedback_failed = failed;
             rows.set_row_data(slot, row);
         } else {
             window.set_message(message.into());
         }
     });
+}
+
+const TECHNICAL_NOTES: &str = "Technical notes";
+
+fn level_counts<'a>(diagnostics: impl Iterator<Item = &'a Value>) -> String {
+    let (mut errors, mut warnings, mut notes) = (0, 0, 0);
+    for diagnostic in diagnostics {
+        match diagnostic["level"].as_str() {
+            Some("error") => errors += 1,
+            Some("warning") => warnings += 1,
+            _ => notes += 1,
+        }
+    }
+    if errors + warnings == 0 {
+        return "No problems found.".to_owned();
+    }
+    [
+        (errors, "error", "errors"),
+        (warnings, "warning", "warnings"),
+        (notes, "note", "notes"),
+    ]
+    .into_iter()
+    .filter(|(count, ..)| *count > 0)
+    .map(|(count, one, many)| crate::count::count(count, one, many))
+    .collect::<Vec<_>>()
+    .join(" · ")
 }
 
 pub(super) fn refresh(window: &CompileWindow, job: &Value) {
@@ -95,6 +123,9 @@ pub(super) fn refresh(window: &CompileWindow, job: &Value) {
                     },
                 )
             };
+            let kept = previous
+                .row_data(slot)
+                .filter(|row| row.job_token.as_str() == token && row.index == index);
             BuildDiagnosticRow {
                 job_token: token.into(),
                 index,
@@ -112,23 +143,23 @@ pub(super) fn refresh(window: &CompileWindow, job: &Value) {
                 },
                 frame_available: available,
                 unavailable_reason: reason.into(),
-                feedback: previous
-                    .row_data(slot)
-                    .filter(|row| row.job_token.as_str() == token && row.index == index)
-                    .map(|row| row.feedback)
+                feedback: kept
+                    .as_ref()
+                    .map(|row| row.feedback.clone())
                     .unwrap_or_default(),
+                feedback_failed: kept.is_some_and(|row| row.feedback_failed),
             }
         })
         .collect::<Vec<_>>();
     let count = result["diagnostic_count"].as_u64().unwrap_or_default();
     let summary = if result.is_null() {
-        "Diagnostics appear when the build finishes.".to_owned()
+        "Problems appear here when the build finishes.".to_owned()
     } else if count > rows.len() as u64 {
-        format!("Showing the first {} of {count} diagnostics.", rows.len())
+        format!("Showing the first {} of {count} messages.", rows.len())
     } else if count == 0 {
-        "No diagnostics.".to_owned()
+        "No problems found.".to_owned()
     } else {
-        format!("{count} diagnostics.")
+        level_counts(diagnostics.into_iter().flatten())
     };
     if count > rows.len() as u64 || messages.is_empty() {
         messages.push(summary.clone());
@@ -138,7 +169,19 @@ pub(super) fn refresh(window: &CompileWindow, job: &Value) {
     if !previous.iter().eq(rows.iter().cloned()) {
         window.set_diagnostic_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
     }
-    let groups = result["diagnostic_groups"]
+    let severity = |group: &BuildDiagnosticGroupRow| {
+        let level = group
+            .indices
+            .row_data(0)
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| result["diagnostics"][index]["level"].as_str());
+        match level {
+            Some("error") => 0,
+            Some("warning") => 1,
+            _ => 2,
+        }
+    };
+    let mut groups = result["diagnostic_groups"]
         .as_array()
         .into_iter()
         .flatten()
@@ -153,9 +196,25 @@ pub(super) fn refresh(window: &CompileWindow, job: &Value) {
                 title: group["title"].as_str().unwrap_or_default().into(),
                 indices: slint::ModelRc::new(slint::VecModel::from(indices)),
                 expanded: false,
+                notes: false,
             }
         })
         .collect::<Vec<_>>();
+    groups.sort_by_key(severity);
+    let first_note = groups.partition_point(|group| severity(group) < 2);
+    let notes = groups
+        .split_off(first_note)
+        .iter()
+        .flat_map(|group| group.indices.iter())
+        .collect::<Vec<_>>();
+    if !notes.is_empty() {
+        groups.push(BuildDiagnosticGroupRow {
+            title: TECHNICAL_NOTES.into(),
+            indices: slint::ModelRc::new(slint::VecModel::from(notes)),
+            expanded: false,
+            notes: true,
+        });
+    }
     let previous_groups = window.get_diagnostic_groups();
     if previous_groups.row_count() != groups.len()
         || !previous_groups.iter().zip(&groups).all(|(before, after)| {

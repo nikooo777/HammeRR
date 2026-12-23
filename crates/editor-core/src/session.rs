@@ -10,6 +10,7 @@ use std::sync::{
 use std::time::Instant;
 
 use glam::{DVec2, DVec3};
+use map_core::document::ChangeKind;
 use map_core::query::{self, Hit, Ray};
 use map_core::surface::{self, FaceId, SurfaceEdit};
 use map_core::{Document, EditError, ObjectId, Transaction};
@@ -68,6 +69,7 @@ mod detail_dictionary;
 pub mod entity_gallery;
 pub mod entity_graph;
 pub mod entity_placement;
+pub mod extent;
 pub mod external_comparison;
 mod favorites;
 pub mod fgd_helpers;
@@ -125,6 +127,7 @@ mod viewport_pick;
 mod worker;
 pub use view::ViewUpdate;
 pub mod editor_visibility;
+mod installed_skies;
 mod recovery;
 pub mod repeat;
 pub mod rope_placement;
@@ -337,6 +340,7 @@ pub struct Session {
     game_error: Option<String>,
     document: Document,
     history_actors: BTreeMap<u64, Actor>,
+    history_selections: BTreeMap<u64, BTreeSet<ObjectId>>,
     history_save_serial: u64,
     path: Option<PathBuf>,
     selection: BTreeSet<ObjectId>,
@@ -431,6 +435,7 @@ pub struct Session {
     native_capture: native_capture::State,
     native_activity: Option<crate::runtime::native_activity::Client>,
     native_cleanup_error: Option<String>,
+    installed_skies: std::cell::RefCell<installed_skies::InstalledSkies>,
     content_epoch: u64,
     pending_launch: Option<LaunchOrigin>,
     launch_serial: u64,
@@ -730,6 +735,7 @@ impl Session {
             game_error: content.error,
             document: Document::empty(),
             history_actors: BTreeMap::new(),
+            history_selections: BTreeMap::new(),
             history_save_serial: 0,
             path: None,
             selection: BTreeSet::new(),
@@ -833,6 +839,7 @@ impl Session {
             native_activity: None,
             native_cleanup_error: None,
             content_epoch: 0,
+            installed_skies: Default::default(),
             pending_launch: None,
             launch_serial: 0,
             compiled: None,
@@ -960,6 +967,28 @@ impl Session {
             self.face_selection.clear();
             self.changed();
         }
+    }
+
+    pub fn switch_selection_mode(&mut self, faces: bool) {
+        if self.face_mode == faces {
+            self.set_face_mode(faces);
+        } else if faces {
+            self.select_faces_of_selection();
+        } else {
+            self.select_owners_of_faces();
+        }
+    }
+
+    fn select_owners_of_faces(&mut self) {
+        let owners = self
+            .face_selection
+            .iter()
+            .filter_map(|face| self.document.owner_of_solid(face.solid))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        self.set_face_mode(false);
+        let _ = self.select_exact(&owners, SelectMode::Replace);
     }
 
     pub fn select_faces_of_selection(&mut self) {
@@ -1643,9 +1672,32 @@ impl Session {
         changes: &[(String, Option<String>)],
     ) -> Result<(), String> {
         let changes = self.checked_entity_property_changes(entity, changes)?;
-        self.edit(actor, "edit entity properties", |tx| {
+        let label = self.property_edit_label(entity, &changes);
+        self.edit(actor, &label, |tx| {
             map_core::edit::set_properties(tx, entity, &changes)
         })
+    }
+
+    fn property_edit_label(&self, entity: u32, changes: &[(String, Option<String>)]) -> String {
+        let [(key, value)] = changes else {
+            return "edit entity properties".into();
+        };
+        let Some(source) = self.document.entity(entity) else {
+            return "edit entity properties".into();
+        };
+        let class = source.classname().unwrap_or("entity");
+        let property = self
+            .definitions()
+            .class(class)
+            .and_then(|class| class.property(key));
+        let property = crate::inspector::label(key, property);
+        let owner = source
+            .properties
+            .get("targetname")
+            .filter(|name| !name.is_empty())
+            .unwrap_or(class);
+        let action = if value.is_some() { "set" } else { "remove" };
+        format!("{action} {property} of {owner}")
     }
 
     pub fn tie_to_entity(
@@ -1892,6 +1944,7 @@ impl Session {
         self.camera = camera;
         self.document = document;
         self.history_actors.clear();
+        self.history_selections.clear();
         self.reset_fog_preview();
         self.saved_cameras = [None; 4];
         self.document_generation += 1;
@@ -2102,12 +2155,15 @@ impl Session {
             .iter()
             .map(|step| step.id())
             .collect::<Vec<_>>();
+        let selected = self.selection.clone();
         let result = self.document.edit(label, f).map_err(|e| e.to_string())?;
         if self.document.revision() != before {
             for id in discarded {
                 self.history_actors.remove(&id);
+                self.history_selections.remove(&id);
             }
             self.history_actors.insert(self.document.revision(), actor);
+            self.keep_selection_for_undo(selected);
             self.prune_selection();
             self.changed();
             self.log(actor, label);
@@ -2116,8 +2172,17 @@ impl Session {
     }
 
     pub fn undo(&mut self, actor: Actor) -> Option<String> {
-        let label = self.document.undo()?.label.clone();
+        let step = self.document.undo()?;
+        let label = step.label.clone();
+        let id = step.id();
         self.prune_selection();
+        if self.selection.is_empty()
+            && !self.face_mode
+            && let Some(selected) = self.history_selections.get(&id)
+        {
+            self.selection.clone_from(selected);
+            self.prune_selection();
+        }
         self.changed();
         self.log(actor, format!("undo {label}"));
         Some(label)
@@ -2129,6 +2194,18 @@ impl Session {
         self.changed();
         self.log(actor, format!("redo {label}"));
         Some(label)
+    }
+
+    fn keep_selection_for_undo(&mut self, selected: BTreeSet<ObjectId>) {
+        let Some(step) = self.document.undo_steps().last() else {
+            return;
+        };
+        let replaces_objects = step
+            .object_changes()
+            .any(|(_, kind)| kind != ChangeKind::Modified);
+        if replaces_objects && !selected.is_empty() {
+            self.history_selections.insert(step.id(), selected);
+        }
     }
 
     fn prune_selection(&mut self) {

@@ -1,8 +1,8 @@
 import { Theme } from "theme.slint";
-import { AssetGroup, AssetGroupList, AssetRow, EmptyListMessage, FieldRow, MutedText, SectionHeader } from "kit.slint";
+import { AssetGroup, AssetGroupList, EmptyListMessage, FieldRow, MutedText, SectionHeader, SelectableRow } from "kit.slint";
+import { AssetTile, PictureTile } from "assets.slint";
 import { Button, ComboBox, LineEdit, ListView, ScrollView, SpinBox } from "widgets.slint";
 
-export struct ModelChoiceRow { path: string, name: string, folder: string }
 export struct ModelBodygroupRow { index: int, label: string, choices: [string], selected: int }
 
 export component ModelBrowserWindow inherits Window {
@@ -18,7 +18,8 @@ export component ModelBrowserWindow inherits Window {
     in-out property <string> group: "all";
     in property <[string]> source-labels;
     in-out property <int> source-index;
-    in property <[ModelChoiceRow]> rows;
+    in property <[AssetTile]> rows;
+    in-out property <bool> pictures-due;
     in property <int> total;
     in-out property <string> path;
     in-out property <int> skin;
@@ -41,6 +42,7 @@ export component ModelBrowserWindow inherits Window {
     in property <bool> source-mixed;
     callback search();
     callback load-more();
+    callback draw-pictures(int, int);
     callback choose(string);
     callback preview-model();
     callback bodygroup-changed(int, int);
@@ -50,6 +52,11 @@ export component ModelBrowserWindow inherits Window {
     function restart() {
         list.content-y = 0px;
         root.search();
+    }
+    Timer {
+        interval: 16ms;
+        running: root.pictures-due;
+        triggered => { root.draw-pictures(list.first * list.columns, list.rows-shown * list.columns); }
     }
     forward-focus: dialog-focus;
     dialog-focus := FocusScope {
@@ -84,12 +91,32 @@ export component ModelBrowserWindow inherits Window {
                         list := ListView {
                             property <bool> near-end: root.rows.length > 0 && -self.content-y + self.visible-height > self.content-height - 240px;
                             changed near-end => { if self.near-end && root.rows.length < root.total { root.load-more(); } }
-                            for row in root.rows: AssetRow {
-                                name: row.name;
-                                detail: row.folder;
-                                selected: root.path == row.path;
-                                clicked => { root.choose(row.path); }
-                                double-clicked => { if root.can-apply { root.apply(); } }
+                            private property <length> room: max(1px, self.width - Theme.space-xl);
+                            property <int> columns: max(1, floor(self.room / 136px));
+                            private property <length> tile-width: self.room / self.columns;
+                            private property <length> tile-height: 124px;
+                            property <int> first: max(0, floor(-self.content-y / self.tile-height));
+                            property <int> rows-shown: ceil(self.visible-height / self.tile-height) + 1;
+                            content-width: self.width;
+                            horizontal-scrollbar-policy: always-off;
+                            changed first => { root.pictures-due = true; }
+                            changed rows-shown => { root.pictures-due = true; }
+                            changed columns => { root.pictures-due = true; }
+                            for line in ceil(root.rows.length / list.columns): Rectangle {
+                                height: list.tile-height;
+                                for column in min(list.columns, root.rows.length - line * list.columns): SelectableRow {
+                                    property <AssetTile> tile: root.rows[line * list.columns + column];
+                                    x: column * list.tile-width + Theme.space-xs;
+                                    y: Theme.space-xs;
+                                    width: list.tile-width - Theme.space-xs;
+                                    height: list.tile-height - Theme.space-xs;
+                                    label: self.tile.name + ", " + self.tile.detail;
+                                    selected: root.path == self.tile.id;
+                                    fill: transparent;
+                                    clicked => { root.choose(self.tile.id); }
+                                    double-clicked => { if root.can-apply { root.apply(); } }
+                                    PictureTile { tile: parent.tile; chosen: parent.selected; hovered: parent.hovered; }
+                                }
                             }
                         }
                         if root.rows.length == 0: EmptyListMessage { text: "No models match. Clear the search or choose another folder."; }

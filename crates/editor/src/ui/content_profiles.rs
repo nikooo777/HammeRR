@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::{
     cell::RefCell,
     path::PathBuf,
@@ -631,6 +632,6 @@ impl Controller {
             choose(&self.window, session, &mut form, None);
         }
         present(&self.window, &form, &state);
-        self.window.show()
+        self.window.show_in_front()
     }
 }

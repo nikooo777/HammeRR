@@ -1,10 +1,11 @@
 use i_slint_core::{item_tree::ItemWeak, window::WindowInner};
 
 use super::*;
+use session::extent::Extent;
 
 pub(super) struct TypedProperty {
     generation: u64,
-    entity: u32,
+    objects: Vec<ObjectId>,
     field: Field,
     shown: Option<String>,
     text: String,
@@ -16,16 +17,33 @@ pub(super) enum Field {
     Value(String),
     Component(String, usize),
     New(String),
+    Extent(Extent, usize),
 }
 
 impl Field {
     fn key(&self) -> &str {
         match self {
             Self::Value(key) | Self::Component(key, _) | Self::New(key) => key,
+            Self::Extent(..) => "",
         }
     }
 
-    fn shown(&self, session: &Session, entity: u32) -> Option<String> {
+    fn target(&self, session: &Session) -> Vec<ObjectId> {
+        match self {
+            Self::Extent(..) => session.selected_ids(),
+            _ => single_selected_entity(session)
+                .map(ObjectId::Entity)
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    fn shown(&self, session: &Session, objects: &[ObjectId]) -> Option<String> {
+        if let Self::Extent(extent, axis) = self {
+            let value = session.brush_extent(objects, *extent)?[*axis];
+            return Some(crate::components_ui::number(value));
+        }
+        let entity = only_entity(objects)?;
         let inspector = session.entity_inspector(entity).ok()?;
         let field = inspector
             .properties
@@ -37,9 +55,21 @@ impl Field {
                 .split_whitespace()
                 .nth(*index)
                 .map(str::to_owned),
-            Self::Value(_) | Self::New(_) => Some(field.value.clone()),
+            _ => Some(field.value.clone()),
         }
     }
+}
+
+fn only_entity(objects: &[ObjectId]) -> Option<u32> {
+    match objects {
+        [ObjectId::Entity(id)] => Some(*id),
+        _ => None,
+    }
+}
+
+fn extent_field(corner: bool, axis: i32) -> Field {
+    let extent = if corner { Extent::Corner } else { Extent::Size };
+    Field::Extent(extent, axis as usize)
 }
 
 pub(super) fn bind(app: &AppWindow, ui: &SharedUi) {
@@ -75,6 +105,12 @@ pub(super) fn bind(app: &AppWindow, ui: &SharedUi) {
             commit(&app, &ui, Field::New(key.trim().into()), value.into());
         }
     });
+    root_callback!(@typing app, ui, on_extent_typed, |app; corner, axis, value| {
+        remember(&app.unwrap(), &ui, extent_field(corner, axis), value.into());
+    });
+    root_callback!(@typing app, ui, on_extent_edited, |app; corner, axis, value| {
+        commit(&app.unwrap(), &ui, extent_field(corner, axis), value.into());
+    });
     root_callback!(@typing app, ui, on_property_typing_cancelled, |app| {
         let app = app.unwrap();
         if ui.borrow_mut().typed_property.take().is_some() {
@@ -98,13 +134,14 @@ fn remember(app: &AppWindow, ui: &SharedUi, field: Field, text: String) {
     if app.get_inspector_target() != session.selection_stamp().as_str() {
         return;
     }
-    let Some(entity) = single_selected_entity(&session) else {
+    let objects = field.target(&session);
+    if objects.is_empty() {
         return;
-    };
+    }
     let typed = TypedProperty {
         generation: session.document_generation(),
-        entity,
-        shown: field.shown(&session, entity),
+        shown: field.shown(&session, &objects),
+        objects,
         field,
         text,
         focus: WindowInner::from_pub(app.window())
@@ -127,9 +164,19 @@ fn commit(app: &AppWindow, ui: &SharedUi, field: Field, text: String) {
         }
     }
     apply(app, ui);
-    let entity = inspected_entity(app, &mut lock(&session_of(ui)));
-    if let Some(entity) = entity {
-        write(app, ui, entity, &field, text);
+    let objects = {
+        let shared = session_of(ui);
+        let mut session = lock(&shared);
+        match field {
+            Field::Extent(..) => field.target(&session),
+            _ => inspected_entity(app, &mut session)
+                .map(ObjectId::Entity)
+                .into_iter()
+                .collect(),
+        }
+    };
+    if !objects.is_empty() {
+        write(app, ui, &objects, &field, text);
     }
 }
 
@@ -145,12 +192,15 @@ pub(super) fn apply(app: &AppWindow, ui: &SharedUi) {
         let shared = session_of(ui);
         let session = lock(&shared);
         session.document_generation() == typed.generation
-            && session.document().entity(typed.entity).is_some()
-            && typed.field.shown(&session, typed.entity) == typed.shown
+            && typed
+                .objects
+                .iter()
+                .all(|id| session.document().contains(*id))
+            && typed.field.shown(&session, &typed.objects) == typed.shown
             && typed.shown.as_deref() != Some(typed.text.as_str())
     };
     if changed {
-        write(app, ui, typed.entity, &typed.field, typed.text);
+        write(app, ui, &typed.objects, &typed.field, typed.text);
     } else if matches!(typed.field, Field::New(_)) {
         clear_new_property(app);
     }
@@ -165,7 +215,7 @@ pub(super) fn apply_when_left(app: &AppWindow, ui: &SharedUi) {
         if ui.pane_capture.is_some() {
             return;
         }
-        field_left(app, typed) || single_selected_entity(&lock(&ui.session)) != Some(typed.entity)
+        field_left(app, typed) || typed.field.target(&lock(&ui.session)) != typed.objects
     };
     if left {
         apply(app, ui);
@@ -183,7 +233,14 @@ fn field_left(app: &AppWindow, typed: &TypedProperty) -> bool {
     gone || (*focus != typed.focus && !in_new_property)
 }
 
-fn write(app: &AppWindow, ui: &SharedUi, entity: u32, field: &Field, text: String) {
+fn write(app: &AppWindow, ui: &SharedUi, objects: &[ObjectId], field: &Field, text: String) {
+    if let Field::Extent(extent, axis) = field {
+        resize(app, ui, objects, (*extent, *axis), &text);
+        return;
+    }
+    let Some(entity) = only_entity(objects) else {
+        return;
+    };
     if matches!(field, Field::New(_)) {
         clear_new_property(app);
     }
@@ -200,9 +257,39 @@ fn write(app: &AppWindow, ui: &SharedUi, entity: u32, field: &Field, text: Strin
         Field::Value(key) | Field::New(key) => {
             session.set_entity_properties(Actor::User, entity, &[(key.clone(), Some(text))])
         }
+        Field::Extent(..) => Ok(()),
     };
     if let Err(message) = result {
         show_stored(app, &mut session);
+        app.set_message(message.into());
+    }
+}
+
+fn resize(
+    app: &AppWindow,
+    ui: &SharedUi,
+    objects: &[ObjectId],
+    (extent, axis): (Extent, usize),
+    text: &str,
+) {
+    let shared = session_of(ui);
+    let mut session = lock(&shared);
+    let result = text
+        .trim()
+        .parse()
+        .map_err(|_| format!("{text} is not a number"))
+        .and_then(|value| {
+            session.set_brush_extent(
+                Actor::User,
+                objects,
+                extent,
+                axis,
+                value,
+                app.get_transform_texture_lock(),
+            )
+        });
+    if let Err(message) = result {
+        app.set_brush_extent_resets(app.get_brush_extent_resets() + 1);
         app.set_message(message.into());
     }
 }

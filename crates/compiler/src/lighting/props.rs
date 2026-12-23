@@ -1,7 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::ControlFlow,
-    rc::Rc,
     sync::Arc,
 };
 
@@ -103,7 +102,7 @@ pub(super) struct PropTriangle {
     triangle: Triangle,
     primitive: PropPrimitive,
     alpha: Option<(Arc<alpha::Material>, [DVec2; 3])>,
-    exact: Option<Rc<ExactPropSource>>,
+    exact: Option<Arc<ExactPropSource>>,
 }
 
 impl PropTriangle {
@@ -722,7 +721,7 @@ fn append(
                     + path.len()
                     + material_path.len(),
             )?;
-            Some(Rc::new(ExactPropSource {
+            Some(Arc::new(ExactPropSource {
                 model: path.to_owned(),
                 material: material_path.clone(),
                 material_index: material,
@@ -946,10 +945,10 @@ pub(super) fn build(
                                 match loaded {
                                 Some((_, material)) if !needs_material_warning(&material) => {}
                                 Some(_) => report.diagnostics.push(Diagnostic::warning(
-                                    format!("{path}: static-prop shadows use opaque mesh triangles; texture alpha, translucency, nonstandard shaders and material animation/conditional blocks are not evaluated"),
+                                    format!("{path}: its baked shadow is solid. See-through parts, special shaders and animated materials are not taken into account"),
                                     Some(format!("entity:{}", entity.id)), entity.origin())),
                                 None => report.diagnostics.push(Diagnostic::warning(
-                                    format!("{path}: shadow material {} was not found; mesh casts opaque shadows", model.materials[material]),
+                                    format!("{path}: material {} was not found, so its baked shadow is solid", model.materials[material]),
                                     Some(format!("entity:{}", entity.id)), entity.origin())),
                                 }
                                 None

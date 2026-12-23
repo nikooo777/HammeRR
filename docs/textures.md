@@ -10,8 +10,7 @@ Apply materials and control their placement on brush faces.
 2. Select faces. Use <kbd>Ctrl</kbd>+click to toggle a face.
 3. Click **Browse materials…**.
 4. Search, or choose a folder or category.
-5. Select a thumbnail, then click **Use material**.
-6. Click **Apply** in the inspector.
+5. Select a thumbnail, then click **Use material**. The selection changes at once.
 
 Or drag a material from the [asset panel](asset-panel.md) onto a face.
 

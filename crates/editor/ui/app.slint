@@ -66,7 +66,7 @@ export { LightingGroup, LightingTool } from "lighting.slint";
 export { ContextWindow, ContextRow } from "context.slint";
 export {ModelWindow} from "models.slint";
 export { AssetGroup } from "kit.slint";
-export {ModelBrowserWindow, ModelChoiceRow, ModelBodygroupRow} from "model-browser.slint";
+export {ModelBrowserWindow, ModelBodygroupRow} from "model-browser.slint";
 export {SoundBrowserWindow, SoundChoiceRow} from "sounds.slint";
 export {ParticleBrowserWindow, ParticleChoiceRow} from "particles.slint";
 export {RopePreviewWindow, RopePreviewRow} from "rope-preview.slint";
@@ -117,58 +117,118 @@ export struct ConnectionRow {
     selected: bool,
 }
 
-component ConnectionField inherits VerticalLayout {
+component ConnectionField inherits Rectangle {
     in property <string> label;
     in property <string> placeholder;
     in property <[Suggestion]> suggestions;
     in property <string> help;
     in-out property <string> value;
     property <bool> open;
+    in property <bool> explained;
+    out property <int> marked: -1;
+    out property <bool> listing: root.open && root.suggestions.length > 0;
+    out property <length> list-x: 110px + Theme.space;
+    out property <length> list-y: root.y + field.height + Theme.space-xs;
     callback changed();
-    spacing: Theme.space-xs;
-    FieldRow {
-        label: root.label;
-        label-width: 110px;
-        inset: false;
-        LineEdit {
-            horizontal-stretch: 1;
-            text <=> root.value;
-            placeholder-text: root.placeholder;
-            accessible-label: root.label;
-            edited => { root.open = true; root.changed(); }
-            accepted => { root.open = false; }
-        }
-        if root.suggestions.length > 0: IconButton {
-            icon: root.open ? Icon.chevron-up : Icon.chevron-down;
-            tooltip: root.open ? "Hide suggestions" : "Show suggestions";
-            checked: root.open;
-            clicked => { root.open = !root.open; }
-        }
+    function mark(index: int) {
+        root.open = true;
+        root.marked = clamp(index, 0, root.suggestions.length - 1);
     }
-    if root.open && root.suggestions.length > 0: HorizontalLayout {
-        padding-left: 110px + Theme.space;
-        ListFrame {
-            height: min(6, root.suggestions.length) * 26px + 2px;
-            ListView {
-                for choice in root.suggestions: SelectableRow {
-                    height: 26px;
-                    label: choice.name;
-                    selected: choice.name == root.value;
-                    clicked => { root.value = choice.name; root.open = false; root.changed(); }
-                    HorizontalLayout {
-                        padding-left: Theme.space;
-                        padding-right: Theme.space;
-                        spacing: Theme.space;
-                        Text { text: choice.name; color: Theme.text; vertical-alignment: center; overflow: elide; }
-                        Text { text: choice.detail; color: Theme.text-faint; font-size: Theme.font-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+    public function choose(name: string) {
+        root.value = name;
+        root.open = false;
+        root.changed();
+    }
+    VerticalLayout {
+        alignment: start;
+        spacing: Theme.space-xs;
+        field := FieldRow {
+            label: root.label;
+            label-width: 110px;
+            inset: false;
+            edit := LineEdit {
+                horizontal-stretch: 1;
+                text <=> root.value;
+                placeholder-text: root.placeholder;
+                accessible-label: root.label;
+                edited => { root.marked = -1; root.open = true; root.changed(); }
+                key-pressed(event) => {
+                    if event.text == Key.DownArrow && root.suggestions.length > 0 {
+                        root.mark(root.listing ? root.marked + 1 : 0);
+                        return accept;
                     }
+                    if event.text == Key.UpArrow && root.listing {
+                        root.mark(root.marked - 1);
+                        return accept;
+                    }
+                    if event.text == Key.Escape && root.listing {
+                        root.open = false;
+                        return accept;
+                    }
+                    if event.text == Key.Return && root.listing && root.marked >= 0 {
+                        root.choose(root.suggestions[root.marked].name);
+                        return accept;
+                    }
+                    if event.text == Key.Return || event.text == Key.Tab || event.text == Key.Backtab {
+                        root.open = false;
+                    }
+                    reject
                 }
+                changed has-focus => { if !self.has-focus { root.open = false; } }
+            }
+            if root.suggestions.length > 0: IconButton {
+                icon: root.open ? Icon.chevron-up : Icon.chevron-down;
+                tooltip: root.open ? "Hide suggestions" : "Show suggestions";
+                checked: root.open;
+                clicked => { edit.focus(); root.marked = -1; root.open = !root.open; }
             }
         }
+        if root.explained: HorizontalLayout {
+            padding-left: root.list-x;
+            Text { text: root.help == "" ? " " : root.help; wrap: word-wrap; font-size: Theme.font-small; color: Theme.text-faint; }
+        }
     }
-    if root.help != "" && !root.open: HorizontalLayout {
-        padding-left: 110px + Theme.space;
-        Text { text: root.help; wrap: word-wrap; font-size: Theme.font-small; color: Theme.text-faint; }
+}
+
+component SuggestionList inherits Rectangle {
+    in property <[Suggestion]> suggestions;
+    in property <string> value;
+    in property <int> marked;
+    property <length> row-height: 26px;
+    callback chosen(name: string);
+    height: min(6, root.suggestions.length) * root.row-height + 2px;
+    background: Theme.base;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    clip: true;
+    TouchArea { }
+    ListView {
+        property <int> marked: root.marked;
+        changed marked => {
+            if self.marked >= 0 && self.marked * root.row-height < -self.viewport-y {
+                self.viewport-y = -self.marked * root.row-height;
+            } else if (self.marked + 1) * root.row-height > self.visible-height - self.viewport-y {
+                self.viewport-y = self.visible-height - (self.marked + 1) * root.row-height;
+            }
+        }
+        for choice[index] in root.suggestions: Rectangle {
+            height: root.row-height;
+            background: index == root.marked || (root.marked < 0 && choice.name == root.value) ? Theme.selection : row-touch.has-hover ? Theme.hover : transparent;
+            accessible-role: list-item;
+            accessible-label: choice.name;
+            accessible-item-index: index;
+            accessible-item-selected: index == root.marked;
+            accessible-action-default => { root.chosen(choice.name); }
+            row-touch := TouchArea { clicked => { root.chosen(choice.name); } }
+            HorizontalLayout {
+                padding-left: Theme.space;
+                padding-right: Theme.space;
+                spacing: Theme.space;
+                Text { text: choice.name; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                Text { text: choice.detail; color: Theme.text-faint; font-size: Theme.font-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            }
+        }
     }
 }
 
@@ -276,11 +336,13 @@ export component ConnectionWindow inherits Window {
                 if root.editing: ScrollView {
                     horizontal-stretch: 1;
                     content-width: self.visible-width;
-                    VerticalLayout {
+                    content-height: max(self.visible-height, fields.preferred-height);
+                    fields := VerticalLayout {
                         alignment: start;
                         padding-right: Theme.space-lg;
-                        spacing: Theme.space-lg;
-                        ConnectionField {
+                        spacing: Theme.space;
+                        output-field := ConnectionField {
+                            explained: true;
                             label: "When this fires";
                             value <=> root.output;
                             suggestions: root.outputs;
@@ -288,7 +350,8 @@ export component ConnectionWindow inherits Window {
                             placeholder: "Output, for example OnTrigger";
                             changed => { root.fields-changed(); }
                         }
-                        ConnectionField {
+                        target-field := ConnectionField {
+                            explained: true;
                             label: "Send to";
                             value <=> root.target;
                             suggestions: root.targets;
@@ -296,7 +359,8 @@ export component ConnectionWindow inherits Window {
                             placeholder: "Target name, prefix* or !self";
                             changed => { root.fields-changed(); }
                         }
-                        ConnectionField {
+                        input-field := ConnectionField {
+                            explained: true;
                             label: "Run this input";
                             value <=> root.input;
                             suggestions: root.inputs;
@@ -339,6 +403,33 @@ export component ConnectionWindow inherits Window {
                             }
                         }
                         if root.warnings != "": Text { text: root.warnings; wrap: word-wrap; color: Theme.warning; }
+                    }
+                    if output-field.listing: SuggestionList {
+                        x: output-field.list-x;
+                        y: output-field.list-y;
+                        width: output-field.width - self.x;
+                        suggestions: root.outputs;
+                        value: root.output;
+                        marked: output-field.marked;
+                        chosen(name) => { output-field.choose(name); }
+                    }
+                    if target-field.listing: SuggestionList {
+                        x: target-field.list-x;
+                        y: target-field.list-y;
+                        width: target-field.width - self.x;
+                        suggestions: root.targets;
+                        value: root.target;
+                        marked: target-field.marked;
+                        chosen(name) => { target-field.choose(name); }
+                    }
+                    if input-field.listing: SuggestionList {
+                        x: input-field.list-x;
+                        y: input-field.list-y;
+                        width: input-field.width - self.x;
+                        suggestions: root.inputs;
+                        value: root.input;
+                        marked: input-field.marked;
+                        chosen(name) => { input-field.choose(name); }
                     }
                 }
             }
@@ -515,6 +606,7 @@ export component EntityWindow inherits Window {
                     input-type: search;
                     text <=> root.filter;
                     edited => { root.filter-changed(); }
+                    accepted => { if root.classname != "" { root.create(); } }
                 }
                 Button { text: "Load FGD…"; clicked => { root.load-fgd(); } }
             }
@@ -579,6 +671,7 @@ export component EntityWindow inherits Window {
                     accessible-label: "Class name";
                     text <=> root.classname;
                     edited => { root.class-selected(); }
+                    accepted => { if root.classname != "" { root.create(); } }
                 }
             }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: Theme.text-muted; }
@@ -1163,7 +1256,10 @@ component PropertyField inherits VerticalLayout {
         padding-left: root.label-width + Theme.space;
         Text { text: root.field.note; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font-small; }
     }
-    if root.advanced: Text { text: root.field.key + " · " + root.field.type-name; color: Theme.text-faint; font-size: Theme.font-small; }
+    if root.advanced: HorizontalLayout {
+        Text { text: root.field.key + " · " + root.field.type-name; color: Theme.text-faint; font-size: Theme.font-small; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        IconButton { icon: Icon.trash; tooltip: "Remove " + root.field.key; enabled: root.field.key != "classname" && !root.field.read-only; clicked => { root.removed(); } }
+    }
     if root.show-help && root.field.description != "": Text { text: root.field.description; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font-small; }
     if root.show-help && root.detail != "": Text { text: root.detail; wrap: word-wrap; color: Theme.text-faint; font-size: Theme.font-small; }
     if root.field.control == "flags": VerticalLayout {
@@ -1258,7 +1354,6 @@ component PropertyField inherits VerticalLayout {
         edited(value) => { root.typed(value); }
         accepted(value) => { self.clear-focus(); root.edited(value); }
     }
-    if root.advanced: Button { text: "Remove property"; enabled: root.field.key != "classname" && !root.field.read-only; clicked => { root.removed(); } }
 }
 
 export struct ManagedFieldRow {
@@ -1360,7 +1455,7 @@ export component PropertiesWindow inherits Window {
     }
 }
 
-export struct ObjectReportRow { id: string, label: string, detail: string, kind: string, hidden: bool }
+export struct ObjectReportRow { id: string, label: string, detail: string, kind: string, hidden: bool, selected: bool }
 
 export struct RecoveryRow { id: string, title: string, detail: string }
 
@@ -1915,7 +2010,8 @@ export component ReportWindow inherits Window {
     in property <string> summary;
     in property <string> message;
     callback search();
-    callback select-result(string, bool);
+    callback select-result(id: string, control: bool, shift: bool);
+    callback frame-result(string);
     callback select-all(bool);
     callback visibility-action(string);
     callback cancel();
@@ -1998,7 +2094,8 @@ export component ReportWindow inherits Window {
                         height: 30px;
                         label: row.label + ", " + row.detail;
                         fill: transparent;
-                        clicked => { root.select-result(row.id, false); }
+                        selected: row.selected;
+                        clicked => { root.select-result(row.id, self.with-control, self.with-shift); }
                         HorizontalLayout {
                             padding-left: Theme.space;
                             padding-right: Theme.space-xl;
@@ -2007,7 +2104,7 @@ export component ReportWindow inherits Window {
                             Text { width: 210px; text: row.label; color: Theme.text; vertical-alignment: center; overflow: elide; }
                             Text { text: row.detail; color: Theme.text-faint; font-size: Theme.font-small; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                             if row.hidden: Image { y: (parent.height - self.height) / 2; width: 14px; height: 14px; source: Icon.eye-off; colorize: Theme.text-faint; }
-                            IconButton { y: (parent.height - self.height) / 2; icon: Icon.frame; tooltip: "Select and frame"; clicked => { root.select-result(row.id, true); } }
+                            IconButton { y: (parent.height - self.height) / 2; icon: Icon.frame; tooltip: "Select and frame"; clicked => { root.frame-result(row.id); } }
                         }
                     }
                 }
@@ -2126,6 +2223,104 @@ component StatusText inherits Text {
     font-size: Theme.font;
 }
 
+component StatusAction inherits Rectangle {
+    in property <string> text;
+    in property <string> hint;
+    in property <image> icon;
+    in property <color> tint: Theme.text-muted;
+    in property <bool> enabled: true;
+    callback clicked();
+    horizontal-stretch: 0;
+    background: touch.has-hover && root.enabled ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: Theme.space-sm;
+        padding-right: Theme.space-sm;
+        spacing: 5px;
+        if root.icon.width > 0: Image { y: (parent.height - self.height) / 2; width: 13px; height: 13px; source: root.icon; colorize: root.tint; }
+        StatusText { text: root.text; color: root.enabled ? root.tint : Theme.text-disabled; }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    if root.hint != "": Tooltip { text: @markdown("\{root.hint}"); }
+}
+
+component BuildStatus inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> failed;
+    in property <bool> running;
+    in property <bool> cancellable;
+    callback results();
+    callback cancel();
+    horizontal-stretch: 0;
+    StatusAction {
+        text: root.label;
+        hint: "Show the build results";
+        icon: root.failed ? Icon.warning : Icon.compile;
+        tint: root.failed ? Theme.danger : root.running ? Theme.info : Theme.text-muted;
+        clicked => { root.results(); }
+    }
+    if root.running: StatusAction {
+        text: "Cancel build";
+        enabled: root.cancellable;
+        clicked => { root.cancel(); }
+    }
+}
+
+export struct AxisTexts { x: string, y: string, z: string }
+
+component AxisField inherits HorizontalLayout {
+    in property <string> axis;
+    in property <color> tint;
+    in property <string> stored;
+    in property <int> resets;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback typed(string);
+    callback edited(string);
+    spacing: Theme.space;
+    horizontal-stretch: 1;
+    Text { text: root.axis; color: root.tint; vertical-alignment: center; }
+    LineEdit {
+        min-width: 0px;
+        preferred-width: 80px;
+        horizontal-stretch: 1;
+        enabled: root.enabled;
+        input-type: decimal;
+        accessible-label: root.label + " " + root.axis;
+        text: root.stored;
+        property <string> stored: root.stored;
+        changed stored => { self.text = self.stored; }
+        property <int> resets: root.resets;
+        changed resets => { self.text = self.stored; }
+        edited(value) => { root.typed(value); }
+        accepted(value) => { self.clear-focus(); root.edited(value); }
+    }
+}
+
+component ExtentRow inherits VerticalLayout {
+    in property <string> label;
+    in property <AxisTexts> stored;
+    in property <int> resets;
+    in property <bool> enabled: true;
+    callback typed(int, string);
+    callback edited(int, string);
+    spacing: Theme.space-xs;
+    Text { text: root.label + " · units"; color: Theme.text-faint; font-size: Theme.font-small; }
+    HorizontalLayout {
+        spacing: Theme.space;
+        AxisField { axis: "X"; tint: Theme.axis-x; label: root.label; stored: root.stored.x; resets: root.resets; enabled: root.enabled; typed(value) => { root.typed(0, value); } edited(value) => { root.edited(0, value); } }
+        AxisField { axis: "Y"; tint: Theme.axis-y; label: root.label; stored: root.stored.y; resets: root.resets; enabled: root.enabled; typed(value) => { root.typed(1, value); } edited(value) => { root.edited(1, value); } }
+        AxisField { axis: "Z"; tint: Theme.axis-z; label: root.label; stored: root.stored.z; resets: root.resets; enabled: root.enabled; typed(value) => { root.typed(2, value); } edited(value) => { root.edited(2, value); } }
+    }
+}
+
 component TransformVector inherits HorizontalLayout {
     in-out property <string> x-value: "0";
     in-out property <string> y-value: "0";
@@ -2198,6 +2393,8 @@ export component AppWindow inherits Window {
     in property <bool> compiling;
     in property <string> compile-label;
     in property <string> compile-token;
+    in property <bool> compile-failed;
+    property <string> closed-build-banner;
     in property <bool> compile-cancellable;
     callback build-status(bool);
     callback inspect-build(string);
@@ -2599,6 +2796,12 @@ export component AppWindow inherits Window {
     callback new-property-typed();
     callback new-property-entered();
     callback property-typing-cancelled();
+    in property <bool> has-brush-extent;
+    in property <AxisTexts> brush-size;
+    in property <AxisTexts> brush-corner;
+    in-out property <int> brush-extent-resets;
+    callback extent-typed(corner: bool, axis: int, value: string);
+    callback extent-edited(corner: bool, axis: int, value: string);
     in-out property <string> new-property-key;
     in-out property <string> new-property-value;
     out property <bool> new-property-focused;
@@ -2782,7 +2985,7 @@ export component AppWindow inherits Window {
     out property <bool> outliner-visible: root.dock-shown && root.dock-tab == 2;
     callback outliner-refresh();
     callback outliner-toggle(string);
-    callback outliner-pick(string);
+    callback outliner-pick(id: string, control: bool, shift: bool);
     callback outliner-menu(string, length, length);
     changed outliner-visible => {
         if root.outliner-visible {
@@ -2823,6 +3026,8 @@ export component AppWindow inherits Window {
         { id: "navigation-defaults", title: "Navigation defaults…", group: "Edit › Preferences", enabled: true },
         { id: "preview-defaults", title: "Preview defaults…", group: "Edit › Preferences", enabled: true },
         { id: "asset-panel", title: root.workspace-assets-visible ? "Hide asset panel" : "Show asset panel", group: "View", enabled: true },
+        { id: "inspector", title: "Inspector", group: "View", enabled: root.dock-shown },
+        { id: "outliner", title: "Outliner", group: "View", enabled: root.dock-shown },
         { id: "workspace-defaults", title: "Workspace layout…", group: "View", enabled: true },
         { id: "selection-defaults", title: "Selection defaults…", group: "Edit › Preferences", enabled: true },
         { id: "keyboard-shortcuts", title: "Keyboard shortcuts…", group: "Edit › Preferences", enabled: true },
@@ -2851,6 +3056,13 @@ export component AppWindow inherits Window {
         { id: "show-grid", title: root.grid-visible ? "Hide grid" : "Show grid", group: "View", enabled: true },
         { id: "snap", title: root.snap-grid ? "Turn off snap to grid" : "Turn on snap to grid", group: "View", enabled: true },
         { id: "selection-outlines", title: root.selection-outlines ? "Hide selection outlines" : "Show selection outlines", group: "View", enabled: true },
+        { id: "view-sky", title: root.sky-preview ? "Hide 2D sky" : "Show 2D sky", group: "View › Previews", enabled: true },
+        { id: "view-models", title: root.authored-models ? "Hide models" : "Show models", group: "View", enabled: true },
+        { id: "view-sprites", title: root.sprite-resources ? "Hide sprites" : "Show sprites", group: "View", enabled: true },
+        { id: "view-entity-helpers", title: root.entity-helpers ? "Hide entity helpers" : "Show entity helpers", group: "View", enabled: true },
+        { id: "view-entity-icons", title: root.entity-images ? "Hide entity icons" : "Show entity icons", group: "View", enabled: true },
+        { id: "view-normal-maps", title: root.normal-maps ? "Turn off normal maps" : "Turn on normal maps", group: "View › Previews", enabled: true },
+        { id: "view-instance-contents", title: root.instance-contents ? "Hide instance contents" : "Show instance contents", group: "View › Previews", enabled: true },
         { id: "authored-lighting", title: root.lighting-preview ? "Turn off map lights" : "Turn on map lights", group: "View › Previews", enabled: true },
         { id: "sky3d", title: "3D sky preview…", group: "View › Previews", enabled: true },
         { id: "fog", title: "Fog preview…", group: "View › Previews", enabled: true },
@@ -3059,9 +3271,18 @@ export component AppWindow inherits Window {
         else if id == "draw-path" { root.draw-path(); }
         else if id == "measurements" { root.measurements(); }
         else if id == "overlays" { root.overlays-open = true; }
+        else if id == "view-sky" { root.sky-preview = !root.sky-preview; root.options-changed(); }
+        else if id == "view-models" { root.authored-models = !root.authored-models; root.options-changed(); }
+        else if id == "view-sprites" { root.sprite-resources = !root.sprite-resources; root.options-changed(); }
+        else if id == "view-entity-helpers" { root.entity-helpers = !root.entity-helpers; root.options-changed(); }
+        else if id == "view-entity-icons" { root.entity-images = !root.entity-images; root.options-changed(); }
+        else if id == "view-normal-maps" { root.normal-maps = !root.normal-maps; root.options-changed(); }
+        else if id == "view-instance-contents" { root.instance-contents = !root.instance-contents; root.options-changed(); }
         else if id == "tool-textures" { root.show-tools = !root.show-tools; root.options-changed(); }
         else if id == "leak-path" { root.show-leak = !root.show-leak; root.options-changed(); }
         else if id == "asset-panel" { root.toggle-assets(); }
+        else if id == "inspector" { root.dock-tab = 0; }
+        else if id == "outliner" { root.dock-tab = 2; }
         else if id == "show-grid" { root.grid-visible = !root.grid-visible; root.spatial-changed(); }
         else if id == "snap" { root.snap-grid = !root.snap-grid; root.spatial-changed(); }
         else if id == "selection-outlines" { root.selection-outlines = !root.selection-outlines; root.options-changed(); }
@@ -3421,10 +3642,11 @@ export component AppWindow inherits Window {
             }
             if TextInputInterface.text-input-focused && event.text == Key.Escape && !root.palette-open {
                 root.property-typing-cancelled();
+                root.brush-extent-resets += 1;
                 focus.focus();
                 return accept;
             }
-            if root.shortcut-input-blocked { return reject; }
+            if root.palette-open { return reject; }
             root.key(event.text, true, event.repeat, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.modifiers.meta) ? EventResult.accept : EventResult.reject
         }
         key-released(event) => {
@@ -3500,7 +3722,7 @@ export component AppWindow inherits Window {
                         search-touch := TouchArea { clicked => { root.open-palette(); } }
                     }
                     Rectangle { width: Theme.space-lg; }
-                    if root.compile-label == "": Text { text: root.compile-region-label == "Compile region…" ? "" : root.compile-region-label; color: Theme.text-faint; vertical-alignment: center; overflow: elide; }
+                    Text { text: root.compile-region-label == "Compile region…" ? "" : root.compile-region-label; color: Theme.text-faint; vertical-alignment: center; overflow: elide; }
                     Rectangle { width: Theme.space; }
                     Button { y: 7px; height: 26px; text: root.compiling ? "Compiling…" : "Compile"; icon: Icon.compile; colorize-icon: true; enabled: !root.compiling && !root.launching; clicked => { root.compile-map(); } }
                     Rectangle { width: Theme.space-sm; }
@@ -3613,17 +3835,17 @@ export component AppWindow inherits Window {
                     Button { y: 3px; height: 26px; text: "Clear"; clicked => { root.clear-working-region(); } }
                 }
             }
-            if root.compile-label != "": Rectangle {
+            if root.compile-failed && root.closed-build-banner != root.compile-token: Rectangle {
                 height: 32px;
-                background: Theme.info-soft;
+                background: Theme.danger-soft;
                 HorizontalLayout {
                     padding-left: Theme.space-lg;
                     padding-right: Theme.space;
                     spacing: Theme.space;
-                    Image { y: (parent.height - self.height) / 2; width: 14px; height: 14px; source: Icon.compile; colorize: Theme.info; }
+                    Image { y: (parent.height - self.height) / 2; width: 14px; height: 14px; source: Icon.warning; colorize: Theme.danger; }
                     Text { text: root.compile-label; vertical-alignment: center; horizontal-stretch: 1; color: Theme.text; overflow: elide; }
                     Button { y: 3px; height: 26px; text: "Build results…"; clicked => { root.build-status(true); } }
-                    if root.compiling: Button { y: 3px; height: 26px; text: "Cancel build"; enabled: root.compile-cancellable; clicked => { root.cancel-build(); } }
+                    IconButton { y: 2px; icon: Icon.close; tooltip: "Close"; clicked => { root.closed-build-banner = root.compile-token; } }
                 }
             }
 
@@ -4156,7 +4378,7 @@ export component AppWindow inherits Window {
                         left => { focus.focus(); }
                         resized(height) => { root.workspace-assets-height = clamp(round(height / 1px), 160, 560); }
                         resize-finished => { root.assets-resized(); }
-                        browse => { if AssetShelf.kind == AssetKind.materials { root.browse-material(""); } else { root.prefabs(); } }
+                        browse => { if AssetShelf.kind == AssetKind.materials { root.browse-material("@next"); } else { root.prefabs(); } }
                         closed => { root.toggle-assets(); }
                     }
                 }
@@ -4267,6 +4489,22 @@ export component AppWindow inherits Window {
                                     padding-right: Theme.space-lg;
                                     spacing: Theme.space-sm;
                                     if root.has-transform-preview: Text { text: root.transform-preview-summary; color: Theme.text; font-size: Theme.font-small; wrap: word-wrap; }
+                                    if root.has-brush-extent: ExtentRow {
+                                        label: "Size";
+                                        stored: root.brush-size;
+                                        resets: root.brush-extent-resets;
+                                        enabled: !root.has-transform-preview;
+                                        typed(axis, value) => { root.extent-typed(false, axis, value); }
+                                        edited(axis, value) => { root.extent-edited(false, axis, value); }
+                                    }
+                                    if root.has-brush-extent: ExtentRow {
+                                        label: "Lowest corner";
+                                        stored: root.brush-corner;
+                                        resets: root.brush-extent-resets;
+                                        enabled: !root.has-transform-preview;
+                                        typed(axis, value) => { root.extent-typed(true, axis, value); }
+                                        edited(axis, value) => { root.extent-edited(true, axis, value); }
+                                    }
                                     ComboBox {
                                         enabled: !root.has-transform-preview;
                                         model: ["Move", "Rotate", "Scale", "Mirror", "Shear"];
@@ -4414,7 +4652,18 @@ export component AppWindow inherits Window {
                                     if root.magnetic-status != "": MutedText { text: root.magnetic-status; font-size: Theme.font-small; }
                                 }
 
-                                if root.entity-selected: SectionHeader { text: "PROPERTIES"; expanded <=> root.show-properties; }
+                                if root.entity-selected || root.whole-entity-selection: SectionHeader { text: "PROPERTIES"; expanded <=> root.show-properties; }
+                                if !root.entity-selected && root.whole-entity-selection && root.show-properties: VerticalLayout {
+                                    padding-left: Theme.space-lg;
+                                    padding-right: Theme.space-lg;
+                                    spacing: Theme.space-sm;
+                                    Button { text: "Edit properties…"; clicked => { root.batch-properties(); } }
+                                    HorizontalLayout {
+                                        spacing: Theme.space-sm;
+                                        Button { text: "Connections…"; clicked => { root.bulk-connections(); } }
+                                        Button { text: "Rename…"; clicked => { root.bulk-rename(); } }
+                                    }
+                                }
                                 if root.entity-selected && root.show-properties: VerticalLayout {
                                     padding-left: Theme.space-lg;
                                     padding-right: Theme.space-lg;
@@ -4646,7 +4895,13 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                     outliner-touch := TouchArea {
+                                        property <bool> with-control;
+                                        property <bool> with-shift;
                                         pointer-event(event) => {
+                                            if event.kind == PointerEventKind.down {
+                                                self.with-control = event.modifiers.control;
+                                                self.with-shift = event.modifiers.shift;
+                                            }
                                             if event.button == PointerEventButton.right && event.kind == PointerEventKind.up && self.has-hover && row.object && root.viewport-menu-ready {
                                                 root.outliner-menu(row.selected ? "" : row.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                                             }
@@ -4655,7 +4910,7 @@ export component AppWindow inherits Window {
                                             if row.expandable {
                                                 root.outliner-toggle(row.key);
                                             } else if row.object {
-                                                root.outliner-pick(row.key);
+                                                root.outliner-pick(row.key, self.with-control, self.with-shift);
                                             }
                                         }
                                     }
@@ -4873,6 +5128,15 @@ export component AppWindow inherits Window {
                         color: Theme.text-muted;
                         horizontal-stretch: 1;
                         overflow: elide;
+                    }
+
+                    if root.compile-label != "": BuildStatus {
+                        label: root.compile-label;
+                        failed: root.compile-failed;
+                        running: root.compiling;
+                        cancellable: root.compile-cancellable;
+                        results => { root.build-status(true); }
+                        cancel => { root.cancel-build(); }
                     }
 
                     StatusText {

@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::{cell::RefCell, rc::Rc};
 
 use editor_core::session::baked_surfaces::{FrameTarget, MAX_SAMPLE_ROWS};
@@ -413,7 +414,9 @@ impl Form {
             state.observation = Some(observation);
             self.window.set_message(error.clone().into());
         }
-        self.window.show().map_err(|error| error.to_string())?;
+        self.window
+            .show_in_front()
+            .map_err(|error| error.to_string())?;
         result
     }
 

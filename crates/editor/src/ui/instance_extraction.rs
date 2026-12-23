@@ -1,6 +1,7 @@
 use super::*;
 use crate::InstanceExtractionWindow;
 use crate::path_picker::{Picker, Target};
+use crate::present::Present;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use session::instance_extraction::Pivot;
 use source_formats::vmf::{format_number, format_vec3, parse_vec3};
@@ -335,7 +336,7 @@ fn bind_controller(app: &AppWindow, controller: Rc<Controller>) {
                 .with_shared(true, |shared| {
                     controller.refresh_admitted(shared);
                     controller.window.set_message("".into());
-                    let _ = controller.window.show();
+                    let _ = controller.window.show_in_front();
                 })
                 .is_none()
             {

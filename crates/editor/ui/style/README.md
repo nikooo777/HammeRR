@@ -14,6 +14,9 @@ HammeRR changes, all required because user code cannot use compiler internals:
 - `fluent/lineedit.slint`, `common/lineedit-base.slint`: explicit property
   forwarding instead of the experimental `interface`/`implement` feature.
 - `common/combobox-base.slint`: per-row matching instead of experimental `index-of`.
+  Arrow keys move a highlight in the open list and Enter takes it, so passing
+  over an option does not apply it.
+- `fluent/combobox.slint`: the list is as wide as its longest text and taller.
 - `fluent/scrollview.slint`, `textedit.slint`, `tableview.slint`: no `@deprecated`/`@shadowable`.
 - `fluent/menu.slint`, `common/menus.slint`: theme colours, compact rows and an
   explicit font size. Slint opens menus without a parent window, so they would

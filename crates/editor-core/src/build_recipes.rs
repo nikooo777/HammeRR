@@ -109,7 +109,7 @@ pub(crate) fn builtins() -> [Recipe; 2] {
                 visibility: compiler::VisibilityMode::Detailed,
                 bounces: compiler::MAX_LIGHT_BOUNCES,
                 smoothing_angle: 45,
-                lighting_work_limit: compiler::DEFAULT_LIGHTING_WORK_LIMIT,
+                lighting_work_limit: compiler::MAX_LIGHTING_WORK_LIMIT,
                 generate_reflections: false,
                 radar_overview: compiler::radar::Mode::Off,
                 pack_sky_assets: false,

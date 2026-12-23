@@ -15,7 +15,7 @@ The compiler remains experimental. Check diagnostics before using a build.
 6. Choose **Build lighting → Direct LDR** or **Direct LDR + HDR**.
 7. On Linux, choose **Physics bodies → CS:S engine physics** for physical collision. On Windows, use **No physics bodies** and leave **Generate reflections** off.
 8. Click **Compile**. The window switches to **Results**.
-9. Read **DIAGNOSTICS** and repair errors.
+9. Read **WARNINGS AND ERRORS**. Click **Show in viewport** to go to a problem.
 10. Click **Play built map**.
 
 ![A courtyard compiled by HammeRR and displayed in CS:S](images/showcase-native-pool.png)
@@ -35,9 +35,9 @@ that file, cleanup reports the change and leaves the replacement in place.
 | **Inspect compiled map** | **Build** menu | Open baked lightmaps, surfaces, prop vertices, lights, visibility or details. |
 | **Compile** | Toolbar | Build without launching the game. |
 | **Run map** | Toolbar | Build and play. |
-| **Build results…** | Build status bar | Open the same **Results** view. |
-| **Play built map** | Build status bar | Launch the last successful compatible output. |
-| **Cancel build** | Build status bar | Cancel the owned job and wait for cleanup. |
+| **Build results…** | Status bar at the bottom | Open the same **Results** view. |
+| **Play built map** | Status bar at the bottom | Launch the last successful compatible output. |
+| **Cancel build** | Status bar at the bottom | Cancel the owned job and wait for cleanup. |
 | **Stop map** | Toolbar, while the game runs | Stop the owned game process. |
 | **Game log** | Toolbar | Read game output. |
 
@@ -52,7 +52,7 @@ Unused runtime assets are outside this guard.
 ## Frame a build diagnostic
 
 1. Click **Compile** and wait for the build to finish.
-2. Open **Build results…** below the toolbar.
+2. Open **Build results…** in the status bar at the bottom.
 3. Expand a grouped warning if shown. Find a diagnostic with a recorded world position.
 4. Click **Show in viewport** to move the camera there.
 5. Enable **Full report** to copy the complete retained report.
@@ -61,10 +61,13 @@ Framing preserves selection and map edits. Coordinates belong to that build;
 they can refer to an older map state. Finish or cancel active viewport gestures
 before framing.
 
+Errors come first, then warnings. **Technical notes** at the end describe how the
+map was built and need no action.
+
 Only the latest finished job's first 100 diagnostics are retained. You can frame
-lighting receiver errors, including material-emission failures, missing-probe
-cell references, entity inside-solid warnings, and point/spot source diagnostics
-with valid world origins. Invalid or absent
+leaks, warnings about an entity, lighting receiver errors, including
+material-emission failures, missing-probe cell references, and point/spot source
+diagnostics with valid world origins. Invalid or absent
 origins, unclassified positions and model-local positions remain unavailable.
 This action does not select or resolve an authored object.
 
@@ -98,7 +101,8 @@ what it does. A greyed-out option says what it needs.
 
 **Lighting work limit (millions)**, under **ADVANCED**, bounds lighting preparation, ray searches and shading. Click **Apply work limit** after editing it.
 Exceeding the allowance fails explicitly. Increase it only when the intended map and settings justify more work.
-Use [build recipes](build-recipes.md) to retain settings.
+The highest limit is 1,000,000 million.
+The settings of a map come back when you open it again. Use [build recipes](build-recipes.md) to share them between maps.
 
 **Postprocess order** applies immediately to the next build. Read the effective
 plan beneath it for stages skipped by the current lighting and physics settings.
@@ -479,7 +483,13 @@ A leak connects the playable interior to outside space.
 Close gaps between world brushes, even if a player cannot pass through.
 Leak checks and visibility keep narrow portal fragments with an area
 greater than 0.0001 square units after BSP clipping.
-Read the build diagnostic, then use **Leak path** to display the route.
+Terrain, detail brushes and brush entities do not seal a map. Put a world brush
+behind them; a `tools/toolsnodraw` floor under terrain is enough.
+
+1. Open **Build results…**. The error gives the position of the gap.
+2. Click **Show in viewport**. The view turns to the gap and shows the leak path.
+3. Close the gap and compile again. Hide the line with **Leak path** in the **View** menu.
+
 For an external pointfile, open **Pointfile…**, click **Load**, then **Show whole path**.
 Use **Previous**, **Next** and **Go to point** to inspect points. **Unload path** removes the guide.
 

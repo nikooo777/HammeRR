@@ -196,10 +196,10 @@ impl Session {
                 if enabled { "" } else { " · preview off" }
             )
         } else {
-            format!(
-                "Rope preview {} · prepare a complete pose",
-                self.rope_preview.status
-            )
+            match self.rope_preview.status {
+                "not_prepared" => "Prepare the preview to see the ropes move".into(),
+                status => format!("Rope preview {}", status.replace('_', " ")),
+            }
         }
     }
 }

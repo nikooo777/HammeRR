@@ -201,9 +201,7 @@ impl Session {
                 });
             camera.position = position.as_vec3();
             if let Some(direction) = direction {
-                let direction = direction.normalize();
-                camera.yaw_degrees = direction.y.atan2(direction.x).to_degrees() as f32;
-                camera.pitch_degrees = direction.z.clamp(-1.0, 1.0).asin().to_degrees() as f32;
+                super::inspection_framing::look_along(&mut camera, direction);
             }
         } else {
             camera = Camera::planar(camera.projection, position.as_vec3(), camera.ortho_height);

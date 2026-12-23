@@ -128,6 +128,43 @@ fn event_key(text: &str) -> Option<String> {
         .or_else(|| canonical_key(text))
 }
 
+fn key_input(key: &ViewportKey<'_>, native: Option<&NativeKey>) -> KeyInput {
+    KeyInput {
+        logical: native
+            .and_then(|native| native.logical.clone())
+            .or_else(|| event_key(key.text)),
+        physical: native.and_then(|native| native.physical.clone()),
+        control: key.control,
+        shift: key.shift,
+        alt: key.alt,
+        meta: key.meta,
+    }
+}
+
+const SPECIAL_KEYS: std::ops::RangeInclusive<char> = '\u{F700}'..='\u{F8FF}';
+
+fn enters_text(key: &ViewportKey<'_>) -> bool {
+    let special = |letter: char| letter.is_control() || SPECIAL_KEYS.contains(&letter);
+    !key.control && !key.alt && !key.meta && !key.text.chars().any(special)
+}
+
+pub fn command_while_typing(
+    session: &Session,
+    key: &ViewportKey<'_>,
+    native: Option<&NativeKey>,
+) -> Option<Command> {
+    let ignored = native.is_some_and(|native| native.repeat || native.synthetic || native.dead);
+    if !key.down || key.repeat || ignored || enters_text(key) {
+        return None;
+    }
+    match session.resolve_editor_shortcut_sequence(&[key_input(key, native)]) {
+        Ok(Resolution::Command(command)) => {
+            (!command.is_camera() && !command.edits_text()).then_some(command)
+        }
+        _ => None,
+    }
+}
+
 pub fn route_viewport_key(
     state: &mut State,
     session: &Session,
@@ -152,16 +189,7 @@ pub fn route_viewport_key(
             Routed::Unhandled
         });
     }
-    let input = KeyInput {
-        logical: native
-            .and_then(|native| native.logical.clone())
-            .or_else(|| event_key(key.text)),
-        physical: native.and_then(|native| native.physical.clone()),
-        control: key.control,
-        shift: key.shift,
-        alt: key.alt,
-        meta: key.meta,
-    };
+    let input = key_input(key, native);
     if input.is_command_search() {
         if key.repeat || native.is_some_and(|native| native.repeat) {
             state.reset();

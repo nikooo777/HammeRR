@@ -1,4 +1,6 @@
 use super::*;
+use crate::entity_tool_ui::ranked_classes;
+use crate::present::Present;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 
 pub(super) fn inspected_entity(app: &AppWindow, session: &mut Session) -> Option<u32> {
@@ -113,10 +115,26 @@ pub(super) fn selection_summary(session: &Session) -> (String, String, Option<Ve
             ("Brush".into(), detail, None)
         }
         _ => (
-            crate::count::count(ids.len(), "object", "objects"),
+            shared_title(doc, &ids),
             center_text(query::bounds_of(doc, &ids)),
             None,
         ),
+    }
+}
+
+fn shared_title(doc: &map_core::Document, ids: &[ObjectId]) -> String {
+    if ids.iter().all(|id| matches!(id, ObjectId::Solid(_))) {
+        return crate::count::count(ids.len(), "brush", "brushes");
+    }
+    let mut classes = ids.iter().map(|id| match id {
+        ObjectId::Entity(entity) => doc.entity(*entity)?.classname(),
+        ObjectId::Solid(_) => None,
+    });
+    match classes.next().flatten() {
+        Some(class) if classes.all(|other| other == Some(class)) => {
+            format!("{} × {}", ids.len(), crate::inspector::title(class))
+        }
+        _ => crate::count::count(ids.len(), "object", "objects"),
     }
 }
 
@@ -347,6 +365,18 @@ pub(super) fn widget_number(value: f64) -> f32 {
     value.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32
 }
 
+fn choose_best_match(window: &EntityWindow, session: &Session) {
+    let filter = window.get_filter().trim().to_ascii_lowercase();
+    if filter.is_empty() {
+        return;
+    }
+    let best = ranked_classes(session, &filter, ClassKind::Solid)
+        .first()
+        .map_or_else(String::new, |(_, class)| class.name.clone());
+    window.set_classname(best.into());
+    window.set_message("".into());
+}
+
 pub(super) fn refresh_entity_window(window: &EntityWindow, session: &Session) {
     let report = session.entity_definitions_report();
     let outdated = report
@@ -365,12 +395,17 @@ pub(super) fn refresh_entity_window(window: &EntityWindow, session: &Session) {
         }
         .into(),
     );
-    let classes: Vec<EntityClassRow> = session
-        .search_entity_classes(&window.get_filter(), Some(ClassKind::Solid), 1000)
+    let filter = window.get_filter().trim().to_ascii_lowercase();
+    let classes: Vec<EntityClassRow> = ranked_classes(session, &filter, ClassKind::Solid)
         .iter()
-        .map(|class| EntityClassRow {
+        .map(|(_, class)| EntityClassRow {
             classname: class.name.clone().into(),
-            description: class.description.clone().into(),
+            description: class
+                .description
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .into(),
         })
         .collect();
     window.set_classes(ModelRc::new(VecModel::from(classes)));
@@ -572,7 +607,9 @@ fn bind_entity_actions(
                 &access,
                 || alive(),
                 |window, shared| {
-                    refresh_entity_window(window, &lock(shared));
+                    let session = lock(shared);
+                    choose_best_match(window, &session);
+                    refresh_entity_window(window, &session);
                 },
             );
         }
@@ -683,7 +720,7 @@ pub(super) fn show_entity_window(app: &AppWindow, ui: &SharedUi) {
     window.set_classname(selected.unwrap_or("func_detail").into());
     window.set_message("".into());
     refresh_entity_window(&window, &session);
-    if let Err(error) = window.show() {
+    if let Err(error) = window.show_in_front() {
         app.set_message(error.to_string().into());
     }
 }
@@ -713,7 +750,7 @@ pub(super) fn show_connection_window(app: &AppWindow, ui: &SharedUi) {
         .clone_strong();
     window.set_source_id(id_string(ObjectId::Entity(source)).into());
     connection_ui::refresh(&window, &session);
-    if let Err(error) = window.show() {
+    if let Err(error) = window.show_in_front() {
         app.set_message(error.to_string().into());
     }
 }
@@ -775,7 +812,7 @@ pub(super) fn show_properties_window(app: &AppWindow, ui: &SharedUi, world: bool
         window.set_filter("".into());
     }
     management_ui::refresh_properties(&window, &session);
-    if let Err(error) = window.show() {
+    if let Err(error) = window.show_in_front() {
         app.set_message(error.to_string().into());
     }
 }
@@ -797,7 +834,7 @@ pub(super) fn show_report_window(app: &AppWindow, ui: &SharedUi) {
     let window = ui.borrow().report_window.as_ref().unwrap().clone_strong();
     window.set_aspect((app.get_viewport_width() / app.get_viewport_height().max(1.0)).max(0.01));
     management_ui::refresh_report(&window, &lock(&shared));
-    if let Err(error) = window.show() {
+    if let Err(error) = window.show_in_front() {
         app.set_message(error.to_string().into());
     }
 }
@@ -850,7 +887,7 @@ pub(super) fn show_entity_rename_window(
     }
     let window = ui.borrow().rename_window.as_ref().unwrap().clone_strong();
     rename_ui::refresh(&window, &session);
-    if let Err(error) = window.show() {
+    if let Err(error) = window.show_in_front() {
         app.set_message(error.to_string().into());
     }
 }
@@ -991,7 +1028,7 @@ pub(super) fn show_color_window(app: &AppWindow, ui: &SharedUi, key: &str) {
         generation,
         field,
     }));
-    if let Err(error) = window.show() {
+    if let Err(error) = window.show_in_front() {
         app.set_message(error.to_string().into());
     }
 }
@@ -1050,7 +1087,7 @@ pub(super) fn show_connection_batch_window(app: &AppWindow, ui: &SharedUi) {
         .clone_strong();
     let shared = session_of(ui);
     connection_ui::load_batch_selection(&window, &lock(&shared));
-    if let Err(error) = window.show() {
+    if let Err(error) = window.show_in_front() {
         app.set_message(error.to_string().into());
     }
 }
@@ -1084,7 +1121,7 @@ pub(super) fn show_bulk_rename_window(app: &AppWindow, ui: &SharedUi) {
         .unwrap()
         .window
         .clone_strong();
-    if let Err(error) = window.show() {
+    if let Err(error) = window.show_in_front() {
         app.set_message(error.to_string().into());
     }
 }

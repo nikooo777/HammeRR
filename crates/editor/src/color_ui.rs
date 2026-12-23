@@ -230,34 +230,28 @@ pub fn refresh_palette(window: &ColorWindow, session: &Session) {
     window.set_palette_snapshot(state["snapshot"].as_str().unwrap().into());
     window.set_palette_ready(state["ready"] == true);
     window.set_palette_reload_available(state["reload_available"] == true);
-    let mut status = if let Some(entries) = entries {
-        format!(
-            "{} / 16 saved colors · {}",
-            entries.len(),
-            if state["ready"] == true {
-                "Palette ready"
-            } else {
-                "Palette unavailable"
-            }
-        )
-    } else {
-        "Map palette unavailable".to_owned()
-    };
-    if let Some(path) = state["path"].as_str() {
-        status.push_str(&format!("\n{path}"));
+    let mut notes = Vec::new();
+    if entries.is_none() {
+        notes.push("The palette of this map cannot be used.".to_owned());
+    } else if state["ready"] != true {
+        notes.push(match state["path"].as_str() {
+            Some(path) => format!("The palette file cannot be used: {path}"),
+            None => "The palette cannot be used.".to_owned(),
+        });
     }
     if let Some(error) = state["error"].as_str() {
-        status.push_str(&format!("\n{error}"));
+        notes.push(error.to_owned());
     }
     if state["write_committed"] == true && state["ready"] != true {
-        status.push_str(
-            "\nThe palette was written but could not be verified. Reload the palette before using it.",
+        notes.push(
+            "The palette was written but could not be verified. Reload the palette before using it."
+                .to_owned(),
         );
     }
     if palette_source(window) == PaletteSource::Map {
-        status.push_str("\nMap palette edits use Undo/Redo. Save the map to keep them.");
+        notes.push("Map palette edits use Undo/Redo. Save the map to keep them.".to_owned());
     }
-    window.set_palette_status(status.into());
+    window.set_palette_status(notes.join("\n").into());
 }
 
 fn palette_source(window: &ColorWindow) -> PaletteSource {

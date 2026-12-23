@@ -2,6 +2,7 @@ use map_core::ObjectId;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::identity::{id_string, parse_id};
+use crate::kept_rows::keep_rows;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use crate::session::{
     Actor, ConnectionBatchAction, ConnectionFields, ConnectionPatch, ConnectionRecord,
@@ -49,12 +50,16 @@ fn rows(
         records
             .into_iter()
             .map(|record| {
+                let reached = record.targets.len();
                 let (label, detail) = record
                     .spec
                     .map(|spec| {
                         let mut detail = timing(spec.delay, spec.times);
                         if !spec.parameter.is_empty() {
                             detail.push_str(&format!(" · with {}", spec.parameter));
+                        }
+                        if reached > 1 {
+                            detail.push_str(&format!(" · {reached} entities"));
                         }
                         (
                             format!("{} → {} · {}", spec.output, spec.target, spec.input),
@@ -97,6 +102,22 @@ pub fn timing(delay: f32, times: i32) -> String {
     } else {
         format!("{count} · after {delay} s")
     }
+}
+
+fn group_summary(entities: String) -> String {
+    let members = entities.split("; ").collect::<Vec<_>>();
+    if members.len() < 2 || !members.iter().all(|member| member.contains(" · entity:")) {
+        return entities;
+    }
+    let classes = members
+        .iter()
+        .filter_map(|member| member.split(" · ").next())
+        .collect::<std::collections::BTreeSet<_>>();
+    format!(
+        "{} entities · {}",
+        members.len(),
+        classes.into_iter().collect::<Vec<_>>().join(", ")
+    )
 }
 
 fn suggestions(values: Vec<(String, String)>, typed: &str) -> ModelRc<Suggestion> {
@@ -236,7 +257,11 @@ pub fn refresh(window: &ConnectionWindow, session: &Session) {
             .collect(),
         &fields.input,
     ));
-    let targets = session.connection_targets("");
+    let targets = session
+        .connection_targets("")
+        .into_iter()
+        .map(|(name, entities)| (name, group_summary(entities)))
+        .collect::<Vec<_>>();
     window.set_target_help(
         targets
             .iter()
@@ -351,7 +376,8 @@ fn capture_report(window: &ConnectionBatchWindow, session: &Session, report: &se
         .flatten()
         .filter_map(|row| row["identity"].as_str())
         .collect::<std::collections::BTreeSet<_>>();
-    window.set_rows(ModelRc::new(VecModel::from(
+    window.set_rows(keep_rows(
+        &window.get_rows(),
         report["rows"]
             .as_array()
             .into_iter()
@@ -368,7 +394,7 @@ fn capture_report(window: &ConnectionBatchWindow, session: &Session, report: &se
                 }
             })
             .collect::<Vec<_>>(),
-    )));
+    ));
 }
 
 pub fn load_batch_selection(window: &ConnectionBatchWindow, session: &Session) {
@@ -575,7 +601,7 @@ pub fn bind_batch_with_access(window: &ConnectionBatchWindow, access: &DocumentA
                         row
                     })
                     .collect::<Vec<_>>();
-                window.set_rows(ModelRc::new(VecModel::from(rows)));
+                window.set_rows(keep_rows(&window.get_rows(), rows));
             }
         }
     });

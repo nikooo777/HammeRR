@@ -1,7 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 use editor_core::materials::CatalogFilter;
 use map_core::{ObjectId, edit::FaceTarget, query::Ray};
@@ -10,8 +9,8 @@ use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::asset_catalog::{self, ALL, PAGE_SIZE};
+use crate::asset_pictures::{ModelPictures, draw_tiles, shorten_names};
 use crate::docked_tool::Link;
-use crate::model_preview::PreviewRenderer;
 use crate::runtime::DocumentAccess;
 use crate::session::prefabs::{Placement, ThumbnailStyle};
 use crate::session::{Actor, Pointer, Session};
@@ -22,9 +21,6 @@ use crate::{
 };
 
 const USED: &str = "used";
-const PICTURE_SIZE: (u32, u32) = (224, 152);
-const MAX_MODEL_PICTURES: usize = 512;
-const DRAWING_TIME: Duration = Duration::from_millis(12);
 const SOUND_CLASS: &str = "ambient_generic";
 const PLAY_FROM_START: &str = "0";
 const PARTICLE_CLASS: &str = "info_particle_system";
@@ -52,13 +48,6 @@ struct Page {
     tiles: Vec<AssetTile>,
     total: usize,
     label: SharedString,
-}
-
-#[derive(Default)]
-struct ModelPictures {
-    renderer: PreviewRenderer,
-    drawn: HashMap<String, Result<slint::Image, String>>,
-    materials: u64,
 }
 
 #[derive(Default)]
@@ -105,7 +94,7 @@ fn shown(session: &Session, request: Request) -> Shown {
     }
 }
 
-fn path_tile(path: &str, root: &str, extension: &str) -> AssetTile {
+pub fn path_tile(path: &str, root: &str, extension: &str) -> AssetTile {
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
     AssetTile {
         id: path.into(),
@@ -275,7 +264,8 @@ fn load(shelf: &AssetShelf, session: &mut Session, state: &State, start: usize) 
     }
     shelf.set_group(request.group.clone().into());
     match result {
-        Ok(page) => {
+        Ok(mut page) => {
+            shorten_names(&mut page.tiles);
             shelf.set_message("".into());
             shelf.set_groups(page.groups);
             shelf.set_total(page.total as i32);
@@ -298,28 +288,6 @@ fn load(shelf: &AssetShelf, session: &mut Session, state: &State, start: usize) 
     state.shown.replace(Some(shown(session, request)));
 }
 
-fn model_picture(
-    pictures: &mut ModelPictures,
-    session: &Session,
-    path: &str,
-) -> Result<slint::Image, String> {
-    let generation = session.materials().generation();
-    if pictures.materials != generation || pictures.drawn.len() >= MAX_MODEL_PICTURES {
-        pictures.drawn.clear();
-        pictures.materials = generation;
-    }
-    if let Some(drawn) = pictures.drawn.get(path) {
-        return drawn.clone();
-    }
-    let (width, height) = PICTURE_SIZE;
-    let drawn = pictures
-        .renderer
-        .render(session, path, 0, 0, width, height)
-        .map(|pixels| pixels_image(&pixels, width, height));
-    pictures.drawn.insert(path.into(), drawn.clone());
-    drawn
-}
-
 fn picture(
     session: &mut Session,
     state: &State,
@@ -330,7 +298,7 @@ fn picture(
         AssetKind::Materials => session
             .material_preview(id)
             .map(|preview| preview.image.is_some().then(|| preview_image(&preview))),
-        AssetKind::Models => model_picture(&mut state.models.borrow_mut(), session, id).map(Some),
+        AssetKind::Models => state.models.borrow_mut().picture(session, id).map(Some),
         AssetKind::Prefabs => session
             .prefab_thumbnail_with_style(id, false, ThumbnailStyle::Flat)
             .map(|thumbnail| {
@@ -341,40 +309,13 @@ fn picture(
     }
 }
 
-fn draw_pictures(
-    shelf: &AssetShelf,
-    session: &mut Session,
-    state: &State,
-    first: usize,
-    count: usize,
-) {
+fn draw_pictures(shelf: &AssetShelf, session: &mut Session, state: &State, first: i32, count: i32) {
     let kind = shelf.get_kind();
-    if matches!(kind, AssetKind::Sounds | AssetKind::Particles) {
-        shelf.set_pictures_due(false);
-        return;
-    }
-    let tiles = shelf.get_tiles();
-    let started = Instant::now();
-    for index in first..(first + count).min(tiles.row_count()) {
-        let Some(mut tile) = tiles.row_data(index) else {
-            break;
-        };
-        if tile.pictured || !tile.status.is_empty() {
-            continue;
-        }
-        if started.elapsed() > DRAWING_TIME {
-            return;
-        }
-        match picture(session, state, kind, &tile.id) {
-            Ok(Some(image)) => {
-                tile.picture = image;
-                tile.pictured = true;
-            }
-            Ok(None) | Err(_) => tile.status = "No picture".into(),
-        }
-        tiles.set_row_data(index, tile);
-    }
-    shelf.set_pictures_due(false);
+    let finished = matches!(kind, AssetKind::Sounds | AssetKind::Particles)
+        || draw_tiles(&shelf.get_tiles(), first, count, |id| {
+            picture(session, state, kind, id)
+        });
+    shelf.set_pictures_due(!finished);
 }
 
 fn selected_entities(session: &Session) -> Vec<u32> {
@@ -623,13 +564,7 @@ impl Controller {
             let (link, state) = (link.clone(), state.clone());
             move |first, count| {
                 link.with(|app, session| {
-                    draw_pictures(
-                        &app.global::<AssetShelf>(),
-                        session,
-                        &state,
-                        first.max(0) as usize,
-                        count.max(0) as usize,
-                    );
+                    draw_pictures(&app.global::<AssetShelf>(), session, &state, first, count);
                 });
             }
         });

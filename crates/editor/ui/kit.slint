@@ -9,6 +9,9 @@ export component SelectableRow inherits Rectangle {
     in property <bool> selected;
     in property <bool> enabled: true;
     in property <brush> fill: Theme.base;
+    out property <bool> hovered: touch.has-hover && root.enabled;
+    out property <bool> with-control;
+    out property <bool> with-shift;
     callback clicked();
     callback double-clicked();
     forward-focus: row-focus;
@@ -31,6 +34,12 @@ export component SelectableRow inherits Rectangle {
             root.clicked();
         }
         double-clicked => { root.double-clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.with-control = event.modifiers.control;
+                root.with-shift = event.modifiers.shift;
+            }
+        }
     }
     row-focus := FocusScope {
         width: 0px;
@@ -38,6 +47,8 @@ export component SelectableRow inherits Rectangle {
         enabled: root.enabled;
         key-pressed(event) => {
             if root.enabled && (event.text == Key.Space || event.text == Key.Return) {
+                root.with-control = event.modifiers.control;
+                root.with-shift = event.modifiers.shift;
                 root.clicked();
                 accept
             } else { reject }

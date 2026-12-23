@@ -1,9 +1,13 @@
+use crate::present::Present;
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use slint::{ComponentHandle, Model as _, ModelRc, VecModel};
 
 use crate::identity::parse_id;
+use crate::kept_rows::keep_rows;
+use crate::list_picks::{Gesture, ListPicks, parse_ids};
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use crate::session::{Actor, ObjectFilter, PropertyChange, PropertyTarget, SelectMode, Session};
 use crate::{
@@ -496,7 +500,7 @@ fn bind_detail_dictionary(
                     window.set_source(text.clone());
                     window.set_original(text);
                     window.set_status(edit.read_only_reason.unwrap_or_default().into());
-                    window.show().map_err(|error| error.to_string())
+                    window.show_in_front().map_err(|error| error.to_string())
                 });
                 if let Err(error) = result {
                     parent.set_message(error.into());
@@ -603,7 +607,7 @@ fn bind_color(
                     window.set_message(
                         "Color applies to every target. Brightness stays unchanged.".into(),
                     );
-                    window.show().map_err(|error| error.to_string())
+                    window.show_in_front().map_err(|error| error.to_string())
                 });
                 if let Err(error) = result {
                     parent.set_message(error.into());
@@ -699,7 +703,7 @@ fn bind_material(
                     window.set_loaded(0);
                     crate::ui::refresh_material_catalog(&window, session);
                     crate::ui::refresh_material_window(&window, session);
-                    window.show().map_err(|error| error.to_string())
+                    window.show_in_front().map_err(|error| error.to_string())
                 });
                 if let Err(error) = result {
                     parent.set_message(error.into());
@@ -868,11 +872,13 @@ fn filter(window: &ReportWindow) -> Result<ObjectFilter, String> {
 pub fn refresh_report(window: &ReportWindow, session: &Session) {
     match filter(window).and_then(|filter| session.object_report(&filter)) {
         Ok(rows) => {
+            let selected = selected_owners(session);
             window.set_message("".into());
             window.set_generation(session.document_generation().to_string().into());
             window.set_revision(session.document().revision().to_string().into());
             window.set_summary(crate::count::count(rows.len(), "match", "matches").into());
-            window.set_rows(ModelRc::new(VecModel::from(
+            window.set_rows(keep_rows(
+                &window.get_rows(),
                 rows.into_iter()
                     .map(|row| ObjectReportRow {
                         id: row.id.clone().into(),
@@ -886,6 +892,7 @@ pub fn refresh_report(window: &ReportWindow, session: &Session) {
                         kind: crate::ui::object_icon(&row.classname, row.kind != "point_entity")
                             .into(),
                         hidden: row.hidden,
+                        selected: selected.contains(&row.id),
                         detail: [
                             row.classname.clone(),
                             row.id.clone(),
@@ -905,7 +912,7 @@ pub fn refresh_report(window: &ReportWindow, session: &Session) {
                         .into(),
                     })
                     .collect::<Vec<_>>(),
-            )));
+            ));
         }
         Err(error) => {
             window.set_rows(ModelRc::default());
@@ -913,6 +920,41 @@ pub fn refresh_report(window: &ReportWindow, session: &Session) {
             window.set_message(error.into());
         }
     }
+}
+
+fn chosen_mode(window: &ReportWindow) -> SelectMode {
+    match window.get_selection_mode() {
+        1 => SelectMode::Add,
+        2 => SelectMode::Remove,
+        3 => SelectMode::Toggle,
+        _ => SelectMode::Replace,
+    }
+}
+
+fn ensure_results_current(window: &ReportWindow, session: &Session) -> Result<(), String> {
+    if window.get_generation() == session.document_generation().to_string()
+        && window.get_revision() == session.document().revision().to_string()
+    {
+        Ok(())
+    } else {
+        Err("Map changed; refresh results before selecting".into())
+    }
+}
+
+fn selected_owners(session: &Session) -> BTreeSet<String> {
+    let document = session.document();
+    session
+        .selected_ids()
+        .into_iter()
+        .flat_map(|id| {
+            let owner = match id {
+                map_core::ObjectId::Solid(solid) => document.owner_of_solid(solid),
+                map_core::ObjectId::Entity(_) => None,
+            };
+            std::iter::once(id).chain(owner)
+        })
+        .map(crate::identity::id_string)
+        .collect()
 }
 
 fn with_report<R>(
@@ -945,21 +987,31 @@ pub fn bind_report_with_access(window: &ReportWindow, access: &DocumentAccess) {
     });
     window.on_select_result({
         let (window, access) = (window.as_weak(), access.clone());
-        move |id, frame| {
+        let picks = RefCell::new(ListPicks::default());
+        move |id, control, shift| {
             with_report(&window, &access, |window, session| {
-                let result = if window.get_generation() != session.document_generation().to_string()
-                    || window.get_revision() != session.document().revision().to_string()
-                {
-                    Err("Map changed; refresh results before selecting".into())
-                } else {
-                    parse_id(&id).and_then(|id| {
-                        session.select(&[id], SelectMode::Replace)?;
-                        if frame {
-                            session.frame_selection(Actor::User, window.get_aspect())?;
-                        }
-                        Ok(())
-                    })
-                };
+                let rows: Vec<String> = window.get_rows().iter().map(|row| row.id.into()).collect();
+                let (ids, mode) = picks.borrow_mut().pick(
+                    &rows,
+                    &id,
+                    Gesture::from_keys(control, shift),
+                    chosen_mode(window),
+                );
+                let result = ensure_results_current(window, session)
+                    .and_then(|()| parse_ids(&ids))
+                    .and_then(|ids| session.select(&ids, mode));
+                window.set_message(result.err().unwrap_or_default().into());
+            });
+        }
+    });
+    window.on_frame_result({
+        let (window, access) = (window.as_weak(), access.clone());
+        move |id| {
+            with_report(&window, &access, |window, session| {
+                let result = ensure_results_current(window, session)
+                    .and_then(|()| parse_id(&id))
+                    .and_then(|id| session.select(&[id], SelectMode::Replace))
+                    .and_then(|()| session.frame_selection(Actor::User, window.get_aspect()));
                 window.set_message(result.err().unwrap_or_default().into());
             });
         }
@@ -968,12 +1020,7 @@ pub fn bind_report_with_access(window: &ReportWindow, access: &DocumentAccess) {
         let (window, access) = (window.as_weak(), access.clone());
         move |frame| {
             with_report(&window, &access, |window, session| {
-                let mode = match window.get_selection_mode() {
-                    1 => SelectMode::Add,
-                    2 => SelectMode::Remove,
-                    3 => SelectMode::Toggle,
-                    _ => SelectMode::Replace,
-                };
+                let mode = chosen_mode(window);
                 let result = filter(window).and_then(|filter| {
                     session.select_report(Actor::User, &filter, mode, frame, window.get_aspect())
                 });

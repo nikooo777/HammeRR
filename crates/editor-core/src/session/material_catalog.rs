@@ -115,7 +115,8 @@ impl Session {
         let mut selected = BTreeSet::new();
         for name in names {
             if !matcher.matches(&name)
-                || filter.exclude_generated_map_materials && name.starts_with("maps/")
+                || filter.exclude_generated_map_materials
+                    && name.starts_with(crate::materials::GENERATED_MATERIALS)
             {
                 continue;
             }

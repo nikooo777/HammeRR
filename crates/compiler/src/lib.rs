@@ -233,8 +233,8 @@ pub const MAX_BRUSH_SHADOW_MATERIAL_LOOKUPS: usize = 65_536;
 pub const MAX_BRUSH_SHADOW_TRANSFORM: f64 = 1024.0;
 
 pub const MIN_LIGHTING_WORK_LIMIT: u64 = 1;
-pub const DEFAULT_LIGHTING_WORK_LIMIT: u64 = 1_000_000_000;
-pub const MAX_LIGHTING_WORK_LIMIT: u64 = 10_000_000_000;
+pub const DEFAULT_LIGHTING_WORK_LIMIT: u64 = 100_000_000_000;
+pub const MAX_LIGHTING_WORK_LIMIT: u64 = 1_000_000_000_000;
 
 pub fn validate_lighting_work_limit(value: u64) -> Result<u64, String> {
     if !(MIN_LIGHTING_WORK_LIMIT..=MAX_LIGHTING_WORK_LIMIT).contains(&value) {
@@ -473,18 +473,24 @@ pub enum DiagnosticPositionSpace {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticCode {
+    Leak,
+    OriginInSolid,
     ReflectionsDisabled,
 }
 
 impl DiagnosticCode {
     pub fn name(self) -> &'static str {
         match self {
+            Self::Leak => "leak",
+            Self::OriginInSolid => "origin_in_solid",
             Self::ReflectionsDisabled => "reflections_disabled",
         }
     }
 
     pub fn group_title(self) -> &'static str {
         match self {
+            Self::Leak => "The map leaks",
+            Self::OriginInSolid => "Entities inside brushes",
             Self::ReflectionsDisabled => "Map reflections are not generated",
         }
     }
@@ -2244,6 +2250,23 @@ pub fn compile_with_source_controlled(
     )
 }
 
+fn mark_entity_positions(map: &Vmf, diagnostics: &mut [Diagnostic]) {
+    let origins = map
+        .entities
+        .iter()
+        .filter_map(|entity| Some((format!("entity:{}", entity.id), entity.origin()?)))
+        .collect::<std::collections::HashMap<_, _>>();
+    for diagnostic in diagnostics {
+        let origin = diagnostic
+            .object
+            .as_ref()
+            .and_then(|object| origins.get(object));
+        if origin.is_some() && origin == diagnostic.position.as_ref() {
+            diagnostic.position_space = DiagnosticPositionSpace::World;
+        }
+    }
+}
+
 pub fn compile_with_resources_controlled(
     vmf: &Vmf,
     fs: &GameFs,
@@ -2323,6 +2346,12 @@ pub fn compile_with_resources_controlled(
                     .report
                     .diagnostics
                     .push(Diagnostic::error(message, None, None));
+            }
+            if let Ok(map) = prepared.compilation_vmf() {
+                mark_entity_positions(
+                    map,
+                    &mut output.report.diagnostics[diagnostics_before_build..],
+                );
             }
             if let Some(progress) = &mut output.stats.lighting_progress {
                 for contributor in &mut progress.contributors {

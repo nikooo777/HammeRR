@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -1041,7 +1042,7 @@ impl Controller {
             }
         }
         self.refresh(session);
-        self.window.show()
+        self.window.show_in_front()
     }
 
     pub fn refresh(&self, session: &Session) {

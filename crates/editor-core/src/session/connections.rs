@@ -78,6 +78,27 @@ pub struct ConnectionRecord {
     pub identity: String,
 }
 
+const USUAL_OUTPUTS: [&str; 6] = [
+    "OnPressed",
+    "OnTrigger",
+    "OnStartTouch",
+    "OnMapSpawn",
+    "OnOpen",
+    "OnBreak",
+];
+
+fn usual_output(outputs: Vec<Io>) -> String {
+    let usual = USUAL_OUTPUTS
+        .iter()
+        .find_map(|name| outputs.iter().find(|io| io.name.eq_ignore_ascii_case(name)));
+    let own = || outputs.iter().find(|io| !io.name.starts_with("OnUser"));
+    usual
+        .or_else(own)
+        .or(outputs.first())
+        .map(|io| io.name.clone())
+        .unwrap_or_default()
+}
+
 impl Session {
     pub fn connection_serial(&self) -> u64 {
         self.connection_serial
@@ -235,9 +256,6 @@ impl Session {
         } else if targets.is_empty() {
             warnings.push(self.missing_target_message(&spec.target));
         }
-        if include_context && targets.len() > 1 {
-            warnings.push(format!("This reaches {} entities", targets.len()));
-        }
         for &id in targets {
             if !check_definitions {
                 continue;
@@ -378,11 +396,7 @@ impl Session {
             ConnectionFields::from_raw(raw)
         } else {
             ConnectionFields {
-                output: self
-                    .connection_outputs(source)
-                    .first()
-                    .map(|output| output.name.clone())
-                    .unwrap_or_default(),
+                output: usual_output(self.connection_outputs(source)),
                 target: String::new(),
                 input: String::new(),
                 parameter: String::new(),

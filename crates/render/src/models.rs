@@ -774,7 +774,9 @@ impl Instance {
     }
 
     pub fn editor_guide(entity: &Entity, asset: Arc<Asset>) -> Result<Self, String> {
-        Self::with_appearance(entity, asset, false)
+        let mut guide = Self::with_appearance(entity, asset, false)?;
+        guide.rotation *= guide.asset.model.reference_facing().inverse();
+        guide.checked_bounds()
     }
 
     fn with_appearance(entity: &Entity, asset: Arc<Asset>, authored: bool) -> Result<Self, String> {

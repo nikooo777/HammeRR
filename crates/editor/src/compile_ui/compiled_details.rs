@@ -1,4 +1,5 @@
 use super::inspection_text;
+use crate::present::Present;
 use std::{cell::RefCell, rc::Rc, str::FromStr};
 
 use render::LightingChannel;
@@ -748,7 +749,7 @@ pub(super) fn bind(
                 if let Err(error) = perform(&window, shared, &state, Action::Inspect) {
                     window.set_message(error.into());
                 }
-                let _ = window.show();
+                let _ = window.show_in_front();
             })
         }
     });

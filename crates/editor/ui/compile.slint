@@ -11,12 +11,13 @@ export struct BuildDiagnosticRow {
     frame-available: bool,
     unavailable-reason: string,
     feedback: string,
+    feedback-failed: bool,
 }
 
 export struct BuildDiagnosticGroupRow {
     title: string,
     indices: [int],
-    expanded: bool,
+    expanded: bool, notes: bool,
 }
 
 component DiagnosticView inherits VerticalLayout {
@@ -29,9 +30,10 @@ component DiagnosticView inherits VerticalLayout {
     if root.entry.position != "" || root.entry.frame-available: HorizontalLayout {
         spacing: Theme.space;
         Button { text: "Show in viewport"; enabled: root.entry.frame-available; clicked => { root.frame(root.entry.job-token, root.entry.index); } }
-        if !root.entry.frame-available: Text { text: "Cannot show it: " + root.entry.unavailable-reason; wrap: word-wrap; color: Theme.text-muted; horizontal-stretch: 1; }
+        if !root.entry.frame-available: Text { text: "Cannot show it: " + root.entry.unavailable-reason; wrap: word-wrap; color: Theme.text-muted; vertical-alignment: center; horizontal-stretch: 1; }
+        if root.entry.frame-available: Rectangle { horizontal-stretch: 1; }
     }
-    if root.entry.feedback != "": Text { text: root.entry.feedback; wrap: word-wrap; color: Theme.warning; }
+    if root.entry.feedback != "": Text { text: root.entry.feedback; wrap: word-wrap; color: root.entry.feedback-failed ? Theme.warning : Theme.text-muted; }
 }
 
 export component CompileWindow inherits Window {
@@ -401,7 +403,7 @@ export component CompileWindow inherits Window {
                         }
                         OptionRow {
                             label: "Lighting work limit (millions)";
-                            help: "Stops lighting that would take too long. The default is 1000 million work units and the maximum is 10000. Raising it does not change quality.";
+                            help: "Stops lighting that would take too long. The default is 100000 million work units and the maximum is 1000000. Raising it does not change quality.";
                             LineEdit {
                                 accessible-label: "Lighting work limit (millions)";
                                 text <=> root.lighting-work-limit-millions;
@@ -418,10 +420,10 @@ export component CompileWindow inherits Window {
                     spacing: Theme.space-lg;
                     if root.summary != "": Text { text: root.summary; font-size: Theme.font-heading; font-weight: 600; wrap: word-wrap; }
                     if root.launch-details != "": Text { text: root.launch-details; wrap: word-wrap; color: Theme.text-muted; }
-                    SectionHeader { inset: false; text: "DIAGNOSTICS"; collapsible: false; }
+                    SectionHeader { inset: false; text: "WARNINGS AND ERRORS"; collapsible: false; }
                     if root.diagnostic-summary != "": Text { text: root.diagnostic-summary; wrap: word-wrap; }
                     if root.diagnostic-error != "": Text { text: root.diagnostic-error; wrap: word-wrap; color: Theme.warning; }
-                    if root.diagnostic-rows.length > 0: Text { text: "Frame uses recorded world positions. These can belong to an older map."; wrap: word-wrap; color: Theme.text-muted; }
+                    if root.diagnostic-rows.length > 0: Text { text: "Positions are those of the built map. Later edits can have moved things."; wrap: word-wrap; color: Theme.text-muted; }
                     if root.diagnostic-groups.length == 0: VerticalLayout {
                         spacing: Theme.space-lg;
                         for entry in root.diagnostic-rows: DiagnosticView {
@@ -431,13 +433,13 @@ export component CompileWindow inherits Window {
                     }
                     for group in root.diagnostic-groups: VerticalLayout {
                         spacing: Theme.space;
-                        if group.indices.length > 1: SectionHeader {
+                        if group.indices.length > 1 || group.notes: SectionHeader {
                             inset: false;
                             text: group.title;
-                            detail: "\{group.indices.length} diagnostics";
+                            detail: group.indices.length;
                             expanded <=> group.expanded;
                         }
-                        if group.indices.length == 1 || group.expanded: VerticalLayout {
+                        if (group.indices.length == 1 && !group.notes) || group.expanded: VerticalLayout {
                             spacing: Theme.space-lg;
                             for member in group.indices: DiagnosticView {
                                 entry: root.diagnostic-rows[member];

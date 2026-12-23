@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -367,6 +368,6 @@ impl Controller {
         let id = selected(&self.window, &data).ok();
         refresh(&self.window, &mut data, session, id);
         self.window.set_message("".into());
-        self.window.show()
+        self.window.show_in_front()
     }
 }

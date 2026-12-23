@@ -4,8 +4,10 @@ use std::rc::Rc;
 use slint::{ComponentHandle, Model};
 
 use crate::{
-    ModelBodygroupRow, ModelBrowserWindow, ModelChoiceRow,
+    AssetTile, ModelBodygroupRow, ModelBrowserWindow,
     asset_catalog::{self, ALL, PAGE_SIZE},
+    asset_panel_ui::path_tile,
+    asset_pictures::{ModelPictures, draw_tiles, shorten_names},
     model_preview::PreviewRenderer,
     runtime::{DocumentAccess, DocumentContinuation},
     session::{Actor, Session},
@@ -88,25 +90,15 @@ fn load_catalog(
         load_catalog(window, session, sources, 0);
         return;
     }
-    let rows = report["entries"]
+    let mut rows = report["entries"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|row| ModelChoiceRow {
-            path: row["path"].as_str().unwrap().into(),
-            name: row["name"]
-                .as_str()
-                .unwrap()
-                .trim_end_matches(".mdl")
-                .into(),
-            folder: row["folder"]
-                .as_str()
-                .unwrap()
-                .trim_start_matches("models/")
-                .into(),
-        })
-        .collect();
+        .map(|row| path_tile(row["path"].as_str().unwrap(), "models/", ".mdl"))
+        .collect::<Vec<AssetTile>>();
+    shorten_names(&mut rows);
     window.set_rows(asset_catalog::extend_rows(window.get_rows(), start, rows));
+    window.set_pictures_due(true);
     let total = asset_catalog::total(&report);
     window.set_total(total as i32);
     window.set_catalog_label(asset_catalog::count_label(total, "model", "models"));
@@ -380,6 +372,18 @@ impl Controller {
         let sources = Rc::new(RefCell::new(Vec::new()));
         let renderer = Rc::new(RefCell::new(Preview::default()));
         let picked = Rc::new(RefCell::new(None::<PickModel>));
+        let pictures = RefCell::new(ModelPictures::default());
+        window.on_draw_pictures({
+            let (window, continuation) = (window.as_weak(), continuation.clone());
+            move |first, count| {
+                callback(&window, &continuation, |window, session| {
+                    let finished = draw_tiles(&window.get_rows(), first, count, |path| {
+                        pictures.borrow_mut().picture(session, path).map(Some)
+                    });
+                    window.set_pictures_due(!finished);
+                })
+            }
+        });
         window.on_search({
             let (window, continuation, sources) =
                 (window.as_weak(), continuation.clone(), sources.clone());

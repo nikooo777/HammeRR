@@ -7,12 +7,13 @@ Preview the map sky, static miniature fog and mounted LDR and HDR assets.
 ## Set and preview the sky
 
 1. Open **World settings…**.
-2. Set **SkyBox Texture Name**, then click **Apply properties**.
+2. Choose a sky from the **SkyBox Texture Name** list, or type a name. Click **Apply properties**.
 3. Apply `tools/toolsskybox` to the intended sky surfaces.
 4. Choose **Perspective** and **Textured**.
-5. Enable **2D sky**.
+5. Enable **2D sky** under **Overlays**, or press <kbd>Ctrl</kbd>+<kbd>K</kbd> and type `sky`.
 6. Select **Sky channel → LDR**.
 
+The list shows installed skies that have all six sides.
 Sky previews fill eligible sky surfaces, even when **Tool textures** is off. They do not add compiled sunlight.
 Use a `light_environment` for [sun and sky lighting](compile-and-play.md#lighting).
 

@@ -21,6 +21,7 @@ use super::{
 pub mod magnetic;
 
 const MAX_POINTS: usize = 1_000_000;
+const TRIGGER_MATERIAL: &str = "tools/toolstrigger";
 pub const MAX_SOURCE_BRUSHES: usize = super::components::MAX_SOURCE_PAGE_SIZE;
 pub const MAX_SOURCE_CORNERS: usize = 4096;
 
@@ -135,6 +136,13 @@ fn corner_translation(source: DVec3, position: DVec3, grid: f64) -> DVec3 {
         }
     }
     delta
+}
+
+fn is_trigger(solid: &Solid) -> bool {
+    solid
+        .sides
+        .iter()
+        .all(|side| side.material.eq_ignore_ascii_case(TRIGGER_MATERIAL))
 }
 
 fn compare_surface_hits(a: &query::Hit, b: &query::Hit) -> Ordering {
@@ -646,11 +654,11 @@ impl Session {
         }
         let hidden = self.hidden_brushes_for(false);
         let ordinary = query::pick_surface(&self.document, &ray, |solid| {
-            !solids.contains(&solid.id) && !hidden.contains(&solid.id)
+            !solids.contains(&solid.id) && !hidden.contains(&solid.id) && !is_trigger(solid)
         });
         let invalid = if reject_ambiguous && ordinary.is_none() {
             query::pick_face(&self.document, &ray, |solid| {
-                !solids.contains(&solid.id) && !hidden.contains(&solid.id)
+                !solids.contains(&solid.id) && !hidden.contains(&solid.id) && !is_trigger(solid)
             })
         } else {
             None

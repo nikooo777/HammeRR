@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -368,6 +369,6 @@ impl Controller {
     pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
         *self.form.borrow_mut() = Form::default();
         self.refresh(session);
-        self.window.show()
+        self.window.show_in_front()
     }
 }

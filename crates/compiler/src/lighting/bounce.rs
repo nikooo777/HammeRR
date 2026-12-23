@@ -2,10 +2,12 @@ use glam::DVec3;
 use source_formats::bsp::{Bsp, Face, Lighting, LightingKind, RgbExp32, TexInfo};
 
 use super::Occluder;
-use super::bake::{Budget, OriginContext, Plan};
+use super::bake::{Budget, OriginContext, Plan, Share};
 use super::shadows::ShadowIndex;
 use crate::SkyQuality;
 use crate::map::Map;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 const LIGHTMAP_SCALE: f64 = 255.0;
 const GOLDEN_ANGLE: f64 = 2.399_963_229_728_653;
@@ -155,12 +157,6 @@ pub(super) fn bake(
     budget.consume(ctx.quality.directions())?;
     let directions = directions(ctx.quality.directions());
     let cone = (1.0 - 1.0 / directions.len() as f64).acos().tan();
-    let mut stats = Stats {
-        rays: 0,
-        samples: 0,
-        model_faces: 0,
-        model_samples: 0,
-    };
     let lighting = match direct {
         Some(direct) => Lighting::parse(&direct.colors).map_err(|error| error.to_string())?,
         None => bsp
@@ -182,57 +178,249 @@ pub(super) fn bake(
             &current_faces
         }
     };
-    let mut sample_workspace = super::bake::sample_workspace(ctx.plans, budget)?;
-    for plan in ctx.plans {
+    let _baked_allocation = budget.reserve_bytes(source_formats::bsp::MAX_LIGHTING_BYTES)?;
+    let receivers = Receivers {
+        instances: ctx.instances,
+        map: ctx.map,
+        face_sources: ctx.face_sources,
+        infos: ctx.infos,
+        plans: ctx.plans,
+        shadows: ctx.shadows,
+        terrain: ctx.terrain,
+        prop_shadows: ctx.prop_shadows,
+        model_shadows: ctx.model_shadows,
+        surfaces: &surfaces,
+        lighting,
+        faces: direct_faces,
+        directions: &directions,
+        cone,
+        workspace_vertices: super::bake::workspace_vertices(ctx.plans, budget)?,
+    };
+    let mut stats = Stats {
+        rays: 0,
+        samples: 0,
+        model_faces: 0,
+        model_samples: 0,
+    };
+    for (plan, baked) in ctx
+        .plans
+        .iter()
+        .zip(receivers.bake_all(budget, ctx.report)?)
+    {
+        let start = std::mem::size_of_val(emitted.as_slice());
+        if start + std::mem::size_of_val(baked.colors.as_slice())
+            > source_formats::bsp::MAX_LIGHTING_BYTES
+        {
+            return Err("Bounced lighting exceeds Source's 16 MiB limit".into());
+        }
+        emitted.extend_from_slice(&baked.colors);
+        ctx.faces[plan.face].styles = baked.styles;
+        ctx.faces[plan.face].light_offset = start as i32 + baked.offset;
+        stats.rays += baked.rays;
+        stats.samples += baked.samples;
+        if plan.model != 0 {
+            stats.model_faces += 1;
+            stats.model_samples += baked.samples;
+        }
+    }
+    *colors = emitted;
+    Ok((stats, surfaces))
+}
+
+struct Receivers<'a> {
+    instances: &'a crate::instances::Prepared<'a>,
+    map: &'a Map<'a>,
+    face_sources: &'a [std::sync::Arc<[u32]>],
+    infos: &'a [TexInfo],
+    plans: &'a [Plan],
+    shadows: &'a ShadowIndex<Occluder>,
+    terrain: &'a ShadowIndex<super::terrain_shadows::TerrainTriangle>,
+    prop_shadows: &'a ShadowIndex<super::props::PropTriangle>,
+    model_shadows: &'a [Option<ShadowIndex<Occluder>>],
+    surfaces: &'a super::radiance::SurfaceIndex,
+    lighting: Lighting<'a>,
+    faces: &'a [Face],
+    directions: &'a [DVec3],
+    cone: f64,
+    workspace_vertices: usize,
+}
+
+struct Baked {
+    colors: Vec<RgbExp32>,
+    styles: [u8; 4],
+    offset: i32,
+    rays: usize,
+    samples: usize,
+}
+
+struct Failure {
+    index: usize,
+    message: String,
+    report: crate::Report,
+}
+
+#[derive(Default)]
+struct Queue {
+    next: AtomicUsize,
+    spent: AtomicU64,
+    stopped: AtomicBool,
+    failure: Mutex<Option<Failure>>,
+}
+
+impl Queue {
+    fn fail(&self, failure: Failure) {
+        self.stopped.store(true, Ordering::Relaxed);
+        let mut first = self.failure.lock().unwrap();
+        if first
+            .as_ref()
+            .is_none_or(|first| failure.index < first.index)
+        {
+            *first = Some(failure);
+        }
+    }
+}
+
+struct Finished {
+    baked: Vec<(usize, Baked)>,
+    work: usize,
+    samples: u64,
+}
+
+fn worker_count(plans: usize) -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, |count| count.get().saturating_sub(1))
+        .min(plans)
+        .max(1)
+}
+
+impl Receivers<'_> {
+    fn bake_all(
+        &self,
+        budget: &mut Budget<'_>,
+        report: &mut crate::Report,
+    ) -> Result<Vec<Baked>, String> {
+        let queue = Queue::default();
+        let share = budget.share();
+        let finished = std::thread::scope(|scope| {
+            (0..worker_count(self.plans.len()))
+                .map(|_| scope.spawn(|| self.work(&queue, &share)))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|worker| {
+                    worker
+                        .join()
+                        .unwrap_or_else(|_| Err("A lighting worker stopped unexpectedly".into()))
+                })
+                .collect::<Result<Vec<_>, String>>()
+        })?;
+        let mut baked = self.plans.iter().map(|_| None).collect::<Vec<_>>();
+        let mut charged = Ok(());
+        for group in finished {
+            charged = charged.and(budget.absorb(group.work, group.samples));
+            for (index, face) in group.baked {
+                baked[index] = Some(face);
+            }
+        }
+        if let Some(failure) = queue.failure.into_inner().unwrap() {
+            report.diagnostics.extend(failure.report.diagnostics);
+            return Err(failure.message);
+        }
+        charged?;
+        baked
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| "A lighting worker skipped a surface".into())
+    }
+
+    fn work(&self, queue: &Queue, share: &Share<'_>) -> Result<Finished, String> {
+        let mut budget = share.budget();
+        let mut workspace =
+            super::surface_samples::Workspace::new(self.workspace_vertices, &mut budget)?;
+        let mut baked = Vec::new();
+        while !queue.stopped.load(Ordering::Relaxed) {
+            let index = queue.next.fetch_add(1, Ordering::Relaxed);
+            let Some(plan) = self.plans.get(index) else {
+                break;
+            };
+            let mut report = crate::Report::default();
+            let before = budget.work();
+            budget.set_spent(share.work + queue.spent.load(Ordering::Relaxed));
+            let result = self.bake(plan, &mut workspace, &mut budget, &mut report);
+            queue
+                .spent
+                .fetch_add((budget.work() - before) as u64, Ordering::Relaxed);
+            match result {
+                Ok(face) => baked.push((index, face)),
+                Err(message) => queue.fail(Failure {
+                    index,
+                    message,
+                    report,
+                }),
+            }
+        }
+        Ok(Finished {
+            baked,
+            work: budget.work(),
+            samples: budget.finished_samples(),
+        })
+    }
+
+    fn bake(
+        &self,
+        plan: &Plan,
+        workspace: &mut super::surface_samples::Workspace,
+        budget: &mut Budget<'_>,
+        report: &mut crate::Report,
+    ) -> Result<Baked, String> {
         budget.consume(1)?;
-        stats.model_faces += usize::from(plan.model != 0);
-        let face = direct_faces[plan.face];
-        let info = ctx.infos[face.texinfo as usize];
-        let source = lighting
+        let mut rays = 0;
+        let mut samples = 0;
+        let face = self.faces[plan.face];
+        let info = self.infos[face.texinfo as usize];
+        let source = self
+            .lighting
             .face(&face, &info)
             .map_err(|error| error.to_string())?
             .ok_or("Bounce receiver has no direct map")?;
-        let mut channels = super::styles::Channels::restore(&source, emitted.len(), budget)?;
+        let mut channels = super::styles::Channels::restore(&source, 0, budget)?;
         let [width, height] = plan.dimensions();
         let scene = super::transport::Scene {
-            shadows: ctx.shadows,
-            terrain: ctx.terrain,
-            props: ctx.prop_shadows,
-            model: ctx.model_shadows[plan.model].as_ref(),
+            shadows: self.shadows,
+            terrain: self.terrain,
+            props: self.prop_shadows,
+            model: self.model_shadows[plan.model].as_ref(),
         };
         let origin_context = OriginContext {
-            map: ctx.map,
-            face_sources: ctx.face_sources,
+            map: self.map,
+            face_sources: self.face_sources,
             scene: &scene,
         };
         for t in 0..height {
             for s in 0..width {
-                let (point, normal) =
-                    plan.sample(s, t, &mut sample_workspace, budget)
-                        .map_err(|message| {
-                            super::bake::channel_failure(
-                                ctx.instances,
-                                ctx.map,
-                                ctx.face_sources,
-                                plan,
-                                None,
-                                std::iter::empty(),
-                                format!("Lighting sample [{s}, {t}]: {message}"),
-                                ctx.report,
-                            )
-                        })?;
+                let (point, normal) = plan.sample(s, t, workspace, budget).map_err(|message| {
+                    super::bake::channel_failure(
+                        self.instances,
+                        self.map,
+                        self.face_sources,
+                        plan,
+                        None,
+                        std::iter::empty(),
+                        format!("Lighting sample [{s}, {t}]: {message}"),
+                        report,
+                    )
+                })?;
                 let origin = plan
                     .origin(&origin_context, [s, t], point, normal, budget)
                     .map_err(|message| {
                         super::bake::channel_failure(
-                            ctx.instances,
-                            ctx.map,
-                            ctx.face_sources,
+                            self.instances,
+                            self.map,
+                            self.face_sources,
                             plan,
                             Some(point),
                             std::iter::empty(),
                             message,
-                            ctx.report,
+                            report,
                         )
                     })?;
                 let super::sample_origins::Origin::Open(origin) = origin else {
@@ -247,13 +435,13 @@ pub(super) fn bake(
                 let normals = plan.shading_normals(normal, budget)?;
                 let mut colors = [[DVec3::ZERO; super::bump::MAPS]; 4];
                 for (map, &normal) in normals.iter().enumerate().take(plan.map_count()) {
-                    let bounce = gather(normal, &directions, &mut |direction| {
-                        stats.rays += 1;
+                    let bounce = gather(normal, self.directions, &mut |direction| {
+                        rays += 1;
                         let mut total = DVec3::ZERO;
-                        surfaces.trace(
+                        self.surfaces.trace(
                             origin,
                             direction,
-                            cone,
+                            self.cone,
                             &scene,
                             None,
                             budget,
@@ -261,13 +449,13 @@ pub(super) fn bake(
                                 if hit.sky || !hit.front {
                                     return Ok(());
                                 }
-                                let styles = surfaces.styled_colors(hit, cone, budget)?;
+                                let styles = self.surfaces.styled_colors(hit, self.cone, budget)?;
                                 for &(style, color) in
                                     styles.iter().skip(1).filter(|(style, _)| *style != 255)
                                 {
                                     let mut contribution = [DVec3::ZERO; super::bump::MAPS];
                                     contribution[map] =
-                                        color * (LIGHTMAP_SCALE / directions.len() as f64);
+                                        color * (LIGHTMAP_SCALE / self.directions.len() as f64);
                                     channels
                                         .add(style, None, &contribution, &mut colors, budget)
                                         .map_err(|message| {
@@ -276,14 +464,14 @@ pub(super) fn bake(
                                                 .filter(|(present, _)| *present != style)
                                                 .chain(std::iter::once((style, None)));
                                             super::bake::channel_failure(
-                                                ctx.instances,
-                                                ctx.map,
-                                                ctx.face_sources,
+                                                self.instances,
+                                                self.map,
+                                                self.face_sources,
                                                 plan,
                                                 Some(point),
                                                 sources,
                                                 message,
-                                                ctx.report,
+                                                report,
                                             )
                                         })?;
                                 }
@@ -299,15 +487,17 @@ pub(super) fn bake(
                 }
                 let positive = channels.finish_bounce_sample(t * width + s, &colors, budget)?;
                 budget.finish_sample();
-                stats.samples += usize::from(positive);
-                stats.model_samples += usize::from(plan.model != 0 && positive);
+                samples += usize::from(positive);
             }
         }
-        let (styles, offset, _) = channels.emit(&mut emitted)?;
-        ctx.faces[plan.face].styles = styles;
-        ctx.faces[plan.face].light_offset = offset;
+        let mut colors = Vec::new();
+        let (styles, offset, _) = channels.emit(&mut colors)?;
+        Ok(Baked {
+            colors,
+            styles,
+            offset,
+            rays,
+            samples,
+        })
     }
-    drop(sample_workspace);
-    *colors = emitted;
-    Ok((stats, surfaces))
 }

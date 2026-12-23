@@ -790,6 +790,7 @@ impl Session {
         if self.document.revision() != before {
             for id in discarded {
                 self.history_actors.remove(&id);
+                self.history_selections.remove(&id);
             }
             self.history_actors.insert(self.document.revision(), actor);
             self.selection = selection;

@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::path::PathBuf;
 
 use slint::ComponentHandle;
@@ -236,6 +237,6 @@ impl Controller {
 
     pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
         present(&self.window, session);
-        self.window.show()
+        self.window.show_in_front()
     }
 }

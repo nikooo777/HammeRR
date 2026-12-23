@@ -8,6 +8,7 @@ pub enum NameStyle {
     #[default]
     SourceSuffix,
     IndexedPrefix,
+    Same,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +82,27 @@ impl Policies {
     }
 }
 
+fn same_names(
+    names: &SourceNames,
+    scan: &[references::Reference],
+) -> std::result::Result<BTreeMap<String, String>, EditError> {
+    for (key, members) in names {
+        let single = scan.iter().find(|reference| {
+            reference.picks_one() && connections::name_matches(key, &reference.target)
+        });
+        if let Some(reference) = single {
+            return Err(invalid(format!(
+                "Copies cannot share the name {}. Entity {} can use only one entity with that name",
+                members[0].1, reference.source
+            )));
+        }
+    }
+    Ok(names
+        .iter()
+        .map(|(key, members)| (key.clone(), members[0].1.clone()))
+        .collect())
+}
+
 pub(super) fn planned_names_with(
     document: &Document,
     names: &SourceNames,
@@ -89,6 +111,9 @@ pub(super) fn planned_names_with(
     policies: &Policies,
 ) -> std::result::Result<Vec<BTreeMap<String, String>>, EditError> {
     policies.validate(count)?;
+    if policies.naming.style == NameStyle::Same {
+        return same_names(names, scan).map(|batch| vec![batch; count as usize]);
+    }
     let mut occupied = document
         .vmf()
         .entities
@@ -111,6 +136,7 @@ pub(super) fn planned_names_with(
                 NameStyle::IndexedPrefix => {
                     format!("{}{index}_{name}{}", naming.prefix, naming.suffix)
                 }
+                NameStyle::Same => name.clone(),
             };
             let mut candidate = stem.clone();
             let mut collision = 2_u64;

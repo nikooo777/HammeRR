@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::{cell::RefCell, path::Path, rc::Rc};
 
 use glam::DVec3;
@@ -996,7 +997,7 @@ impl Controller {
 
     pub fn show(&self, session: &mut Session) -> Result<(), slint::PlatformError> {
         reload(&self.window, session, &self.snapshot, &self.rules, true, "");
-        self.window.show()
+        self.window.show_in_front()
     }
 
     pub fn refresh(&self, session: &mut Session) {

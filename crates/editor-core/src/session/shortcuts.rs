@@ -306,7 +306,7 @@ impl Session {
             Command::Objects | Command::Faces => {
                 let enabled = command == Command::Faces;
                 result["mode_changed"] = json!(self.face_mode() != enabled);
-                self.set_face_mode(enabled);
+                self.switch_selection_mode(enabled);
                 result["mode"] = json!(if self.face_mode() { "faces" } else { "objects" });
             }
             Command::SelectTool | Command::MoveTool | Command::RotateTool | Command::ScaleTool => {

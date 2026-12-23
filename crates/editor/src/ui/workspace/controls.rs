@@ -1,4 +1,5 @@
 use super::*;
+use crate::present::Present;
 use crate::{OpenDocumentRow, OpenDocumentsWindow};
 use serde_json::Value;
 
@@ -462,7 +463,7 @@ pub(super) fn open(owner: &SharedOwner, origin: runtime::DocumentId) {
     }
     owner.borrow_mut().dialog = Some(controller.clone());
     refresh(owner);
-    if let Err(error) = controller.window.show() {
+    if let Err(error) = controller.window.show_in_front() {
         report_origin(owner, origin, &error.to_string());
     }
 }

@@ -16,8 +16,8 @@ export component ComboBox {
     callback selected <=> base.selected;
 
     property <length> popup-padding: 4px;
-    property <length> popup-scroll-y: -max(0, root.current-index - root.visible-items + 1) * FluentSizeSettings.item-height;
-    property <int> visible-items: min(6, model.length);
+    property <int> visible-items: min(12, model.length);
+    property <length> list-width: min(base.longest-text * 7px + 48px, 420px);
 
     min-width: max(96px, layout.min-width);
     min-height: max(26px, layout.min-height);
@@ -30,7 +30,7 @@ export component ComboBox {
     accessible-expandable: true;
     accessible-expanded: base.popup-has-focus;
     accessible-value <=> root.current-value;
-    accessible-action-expand => { base.show-popup(); }
+    accessible-action-expand => { base.open-list(); }
 
     states [
         disabled when !root.enabled : {
@@ -107,7 +107,7 @@ export component ComboBox {
         // Position the popup so that the first element is over the popup.
         // Ideally it should be so that the current element is over the popup.
         y: -4px;
-        width: root.width;
+        width: max(root.width, root.list-width);
         height: root.visible-items * FluentSizeSettings.item-height + 2 * root.popup-padding;
         close-policy: close-on-click-outside;
         forward-focus: inner-fs;
@@ -122,8 +122,18 @@ export component ComboBox {
             }
 
             MenuBorder {
-                ScrollView {
-                    content-y: root.popup-scroll-y;
+                list := ScrollView {
+                    property <length> highlight-top: base.highlighted * FluentSizeSettings.item-height;
+                    property <length> highlight-bottom: self.highlight-top + FluentSizeSettings.item-height + 2 * root.popup-padding;
+                    content-y: min(0px, self.visible-height - self.highlight-bottom);
+
+                    changed highlight-top => {
+                        if -self.content-y > self.highlight-top {
+                            self.content-y = -self.highlight-top;
+                        } else if self.highlight-bottom + self.content-y > self.visible-height {
+                            self.content-y = self.visible-height - self.highlight-bottom;
+                        }
+                    }
 
                     VerticalLayout {
                         alignment: start;
@@ -131,7 +141,7 @@ export component ComboBox {
 
                         for value[index] in root.model : ListItem {
                             item: { text: value };
-                            is-selected: index == root.current-index;
+                            is-selected: index == base.highlighted;
                             has-hover: touch-area.has-hover;
                             pressed: touch-area.pressed;
 

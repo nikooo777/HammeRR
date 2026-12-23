@@ -1,4 +1,5 @@
 use super::inspection_text;
+use crate::present::Present;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -441,7 +442,7 @@ pub(super) fn bind(
                     &lists,
                     query(&window, true),
                 );
-                let _ = window.show();
+                let _ = window.show_in_front();
             });
         }
     });

@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
@@ -115,6 +116,6 @@ impl Controller {
     pub fn show(&self, session: &mut Session) -> Result<(), slint::PlatformError> {
         refresh(&self.window, &self.identity, session);
         self.window.set_message("".into());
-        self.window.show()
+        self.window.show_in_front()
     }
 }

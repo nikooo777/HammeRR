@@ -85,6 +85,7 @@ fn policies(tool: &RepeatTool) -> Result<Policies, String> {
     let style = match tool.get_name_style() {
         0 => "source_suffix",
         1 => "indexed_prefix",
+        2 => "same",
         _ => return Err("Choose a name format".into()),
     };
     let internal = match tool.get_internal_links() {
@@ -185,7 +186,11 @@ fn scatter_options(tool: &RepeatTool, generation: u64) -> Result<ScatterRequest,
 
 fn load_policies(tool: &RepeatTool, policies: &Policies) {
     let policies = json!(policies);
-    tool.set_name_style(i32::from(policies["naming"]["style"] == "indexed_prefix"));
+    tool.set_name_style(match policies["naming"]["style"].as_str() {
+        Some("indexed_prefix") => 1,
+        Some("same") => 2,
+        _ => 0,
+    });
     tool.set_name_prefix(
         policies["naming"]["prefix"]
             .as_str()

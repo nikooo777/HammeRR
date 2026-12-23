@@ -14,9 +14,9 @@ ragdoll or drop selected props onto support brushes.
 3. Search by name, or choose a folder on the left. **Used in this map** lists
    the models the map already has.
 4. To search one directory or VPK only, change **All sources**.
-5. Click a model to preview it. The viewport shows it in place as well.
+5. Click a picture to preview the model. The viewport shows it in place as well.
 6. Choose **Skin** and the body parts, if the model has them.
-7. Click **Use model**, or double-click the model in the list.
+7. Click **Use model**, or double-click its picture.
 
 To place a model in one step, drag it into the view from the [asset panel](asset-panel.md).
 

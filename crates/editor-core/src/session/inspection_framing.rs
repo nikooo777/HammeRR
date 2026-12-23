@@ -34,18 +34,39 @@ impl Session {
         aspect: f32,
         subject: &str,
     ) -> Result<Camera, String> {
-        let camera = self.camera.frame_bounds(mins, maxs, aspect);
-        if !camera.position.is_finite()
-            || !camera.view_projection(aspect).is_finite()
-            || !camera.yaw_degrees.is_finite()
-            || !camera.pitch_degrees.is_finite()
-            || !camera.fov_y_degrees.is_finite()
-            || !camera.ortho_height.is_finite()
-        {
-            return Err(format!(
-                "{subject} cannot be framed with the current camera"
-            ));
-        }
-        Ok(camera)
+        frame_from(self.camera, mins, maxs, aspect, subject)
     }
+}
+
+pub(super) fn look_along(camera: &mut Camera, direction: glam::DVec3) {
+    let Some(direction) = direction
+        .try_normalize()
+        .filter(|_| camera.projection == render::Projection::Perspective)
+    else {
+        return;
+    };
+    camera.yaw_degrees = direction.y.atan2(direction.x).to_degrees() as f32;
+    camera.pitch_degrees = direction.z.clamp(-1.0, 1.0).asin().to_degrees() as f32;
+}
+
+pub(super) fn frame_from(
+    view: Camera,
+    mins: Vec3,
+    maxs: Vec3,
+    aspect: f32,
+    subject: &str,
+) -> Result<Camera, String> {
+    let camera = view.frame_bounds(mins, maxs, aspect);
+    if !camera.position.is_finite()
+        || !camera.view_projection(aspect).is_finite()
+        || !camera.yaw_degrees.is_finite()
+        || !camera.pitch_degrees.is_finite()
+        || !camera.fov_y_degrees.is_finite()
+        || !camera.ortho_height.is_finite()
+    {
+        return Err(format!(
+            "{subject} cannot be framed with the current camera"
+        ));
+    }
+    Ok(camera)
 }

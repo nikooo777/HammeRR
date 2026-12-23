@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -1187,7 +1188,14 @@ impl Controller {
             return;
         }
         self.window.set_has_build(true);
-        self.window.set_summary(session.compile_label().into());
+        self.window
+            .set_summary(if session.compile_failed() && session.compile_leaked() {
+                "The build failed: the map leaks to the outside.".into()
+            } else if session.compile_failed() {
+                "The build failed.".into()
+            } else {
+                session.compile_label().into()
+            });
         let queue_details = match job["queue"]["position"].as_u64() {
             Some(position) => format!(
                 "\nQueue position: {position} · {} / {} jobs admitted",
@@ -1660,7 +1668,7 @@ impl Controller {
         self.window.set_terrain_normals_error("".into());
         self.window.set_message("".into());
         self.refresh(session);
-        self.window.show()
+        self.window.show_in_front()
     }
 
     pub fn is_visible(&self) -> bool {

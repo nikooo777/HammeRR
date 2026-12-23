@@ -287,6 +287,8 @@ pub fn category(name: &str) -> &'static str {
     "Other"
 }
 
+pub(crate) const GENERATED_MATERIALS: &str = "maps/";
+
 pub fn browse(
     names: &[String],
     used: &BTreeSet<String>,
@@ -318,6 +320,7 @@ pub fn browse(
             name,
         })
         .collect();
+    entries.sort_by_key(|entry| entry.name.starts_with(GENERATED_MATERIALS));
     let mut counts = BTreeMap::new();
     for entry in &entries {
         *counts

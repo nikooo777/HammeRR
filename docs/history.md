@@ -15,6 +15,8 @@ The target is the state immediately after that transaction.
 **Clear choice** clears the target.
 **Refresh** reloads the list.
 
+When you undo or redo to the saved state, the map no longer counts as changed.
+
 ## Limits
 
 - History and navigation snapshots belong to one open document. They are not saved in the VMF.

@@ -1,5 +1,6 @@
 use super::*;
 use crate::count::count;
+use crate::present::Present;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use crate::session::arrangement::Change;
 use serde_json::Value;
@@ -293,7 +294,7 @@ impl Controller {
     pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
         self.window.set_message("".into());
         self.form.borrow_mut().refresh(&self.window, session);
-        self.window.show()
+        self.window.show_in_front()
     }
 }
 

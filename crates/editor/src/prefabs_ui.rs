@@ -1,3 +1,4 @@
+use crate::present::Present;
 use crate::session::prefabs::{Filter, GalleryReview, MAX_GALLERY_ENTRIES, ThumbnailStyle};
 use crate::{
     PrefabGalleryRow, PrefabRow, PrefabsWindow,
@@ -892,7 +893,7 @@ impl Controller {
     }
     pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
         refresh(&self.window, session, &self.form, true);
-        self.window.show()
+        self.window.show_in_front()
     }
     pub fn refresh(&self, session: &Session) {
         if self.window.window().is_visible() {

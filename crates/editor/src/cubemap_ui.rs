@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::{cell::RefCell, rc::Rc};
 
 use map_core::surface::FaceId;
@@ -638,7 +639,7 @@ impl Controller {
         } else {
             refresh(&self.window, session, &self.form);
         }
-        self.window.show()
+        self.window.show_in_front()
     }
 
     pub fn refresh(&self, session: &Session) {

@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -257,7 +258,7 @@ impl Controller {
         self.refresh(session);
         self.choose_only_camera(session);
         self.window.set_message("".into());
-        self.window.show()
+        self.window.show_in_front()
     }
 
     fn choose_only_camera(&self, session: &mut Session) {

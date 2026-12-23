@@ -155,6 +155,13 @@ impl Command {
         )
     }
 
+    pub fn edits_text(self) -> bool {
+        matches!(
+            self,
+            Self::Copy | Self::Cut | Self::Paste | Self::Undo | Self::Redo | Self::DeleteSelection
+        )
+    }
+
     pub fn is_frontend(self) -> bool {
         matches!(
             self,

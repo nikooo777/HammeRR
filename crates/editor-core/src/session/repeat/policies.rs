@@ -8,6 +8,7 @@ pub enum NameStyle {
     #[default]
     SourceSuffix,
     IndexedPrefix,
+    Same,
 }
 
 #[derive(
@@ -66,6 +67,7 @@ impl Policies {
                 style: match self.naming.style {
                     NameStyle::SourceSuffix => core::NameStyle::SourceSuffix,
                     NameStyle::IndexedPrefix => core::NameStyle::IndexedPrefix,
+                    NameStyle::Same => core::NameStyle::Same,
                 },
                 prefix: self.naming.prefix.clone(),
                 suffix: self.naming.suffix.clone(),

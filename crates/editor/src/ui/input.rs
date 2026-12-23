@@ -643,6 +643,20 @@ fn frontend_shortcut(
     Ok(())
 }
 
+fn run_shortcut(app: &AppWindow, shared: &SharedSession, command: editor_core::shortcuts::Command) {
+    let result = if command.is_frontend() {
+        frontend_shortcut(app, command)
+    } else {
+        let aspect = app.get_viewport_width() / app.get_viewport_height().max(1.0);
+        lock(shared)
+            .execute_editor_command(Actor::User, command, aspect)
+            .map(drop)
+    };
+    if let Err(error) = result {
+        app.set_message(error.into());
+    }
+}
+
 pub(super) fn synchronize_shortcut_input(app: &AppWindow, viewport: &mut Viewport) -> Option<bool> {
     let keyboard = pointer_lock::keyboard_frame(app);
     for identity in keyboard.released {
@@ -677,12 +691,18 @@ pub(super) fn route_shortcut_key(
         }
     }
     if synchronize_shortcut_input(app, &mut ui.borrow_mut().viewport).is_none() {
+        let command = shortcut_input::command_while_typing(&lock(&shared), &key, native.as_ref());
+        if let Some(command) = command.filter(|_| !app.get_palette_open()) {
+            super::typed_property::apply(app, ui);
+            run_shortcut(app, &shared, command);
+            return true;
+        }
         return false;
     }
     if !key.down {
         return false;
     }
-    let mut session = lock(&shared);
+    let session = lock(&shared);
     let routed = {
         let mut ui = ui.borrow_mut();
         ui.viewport.sync_shortcuts(session.shortcuts_stamp());
@@ -705,18 +725,8 @@ pub(super) fn route_shortcut_key(
             true
         }
         Ok(shortcut_input::Routed::Command(command)) => {
-            let result = if command.is_frontend() {
-                drop(session);
-                frontend_shortcut(app, command)
-            } else {
-                let aspect = app.get_viewport_width() / app.get_viewport_height().max(1.0);
-                session
-                    .execute_editor_command(Actor::User, command, aspect)
-                    .map(|_| ())
-            };
-            if let Err(error) = result {
-                app.set_message(error.into());
-            }
+            drop(session);
+            run_shortcut(app, &shared, command);
             true
         }
         Ok(shortcut_input::Routed::Unhandled) => {

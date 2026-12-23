@@ -1,4 +1,4 @@
-use std::{io, rc::Rc, sync::Arc};
+use std::{io, sync::Arc};
 
 use glam::DVec3;
 use source_formats::{gamefs::GameFs, model::Model, vmt::Material, vtf::Vtf};
@@ -171,7 +171,7 @@ impl<'fs, 'tracking> Assets<'fs, 'tracking> {
         model: &Model,
         index: usize,
         budget: &mut Budget<'_>,
-    ) -> Result<Rc<SourceMaterial>, String> {
+    ) -> Result<Arc<SourceMaterial>, String> {
         let _decoded = budget.reserve_bytes(MAX_MATERIAL_BYTES * 128)?;
         let (name, material) = self.find_material(model, index, budget)?;
         budget.consume(material.params.len() + 32)?;
@@ -224,7 +224,7 @@ impl<'fs, 'tracking> Assets<'fs, 'tracking> {
         let allocation = budget.reserve_bytes(
             size_of::<SourceMaterial>() + 2 * size_of::<usize>() + name.len() + base.path.len(),
         )?;
-        Ok(Rc::new(SourceMaterial {
+        Ok(Arc::new(SourceMaterial {
             name,
             base: base.path,
             reflectivity: DVec3::from_array(reflectivity.map(f64::from)),

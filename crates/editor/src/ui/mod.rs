@@ -1,4 +1,5 @@
 use crate::identity::id_string;
+use crate::present::Present;
 use crate::*;
 use glam::{DVec2, DVec3, Vec3};
 use map_core::{
@@ -7,6 +8,7 @@ use map_core::{
 };
 use render::Projection;
 use render::models::FxWarp;
+use session::extent::Extent;
 use session::{Pointer, SelectMode, TransformTool};
 use slint::{ComponentHandle, Model as _, ModelRc, SharedString, VecModel, platform::Key};
 use source_formats::fgd::ClassKind;
@@ -165,6 +167,7 @@ struct Ui {
     preferences: Option<preferences_ui::Preferences>,
     history: Option<history_ui::Controller>,
     measurements: Option<measurements_ui::Controller>,
+    material_for_next: bool,
     material_for_group: bool,
     material_for_atlas: bool,
     material_for_decal: bool,
@@ -312,6 +315,7 @@ impl Ui {
             preferences: None,
             history: None,
             measurements: None,
+            material_for_next: false,
             material_for_group: false,
             material_for_atlas: false,
             material_for_decal: false,
@@ -634,7 +638,12 @@ fn browse_entity_model(app: &AppWindow, ui: &SharedUi) {
     };
     let current = app.global::<EntityTool>().get_model();
     let result = controller.initialize_pick(&mut lock(&shared), &current, choose);
-    match result.and_then(|_| controller.window.show().map_err(|error| error.to_string())) {
+    match result.and_then(|_| {
+        controller
+            .window
+            .show_in_front()
+            .map_err(|error| error.to_string())
+    }) {
         Ok(()) if !current.is_empty() => controller.window.invoke_preview_model(),
         Ok(()) => (),
         Err(error) => app.set_message(error.into()),
@@ -1105,6 +1114,15 @@ fn show_build_window(
     }
 }
 
+fn axis_texts(values: Option<[String; 3]>) -> AxisTexts {
+    let [x, y, z] = values.unwrap_or_default();
+    AxisTexts {
+        x: x.into(),
+        y: y.into(),
+        z: z.into(),
+    }
+}
+
 fn refresh_panel(app: &AppWindow, session: &mut Session) {
     refresh_clip(app, session);
     refresh_view_controls(app, session);
@@ -1147,6 +1165,15 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
             .unwrap_or_default()
             .into(),
     );
+    let extent = |extent| {
+        session
+            .brush_extent(&session.selected_ids(), extent)
+            .map(|value| value.to_array().map(crate::components_ui::number))
+    };
+    let size = extent(Extent::Size);
+    app.set_has_brush_extent(size.is_some());
+    app.set_brush_size(axis_texts(size));
+    app.set_brush_corner(axis_texts(extent(Extent::Corner)));
     let (title, detail, properties) = selection_summary(session);
     let target = session.selection_stamp();
     let selection_changed = app.get_inspector_target() != target.as_str()
@@ -1168,8 +1195,11 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
                 _ => None,
             }
         };
-        if let Some(side) = material {
-            app.set_material(side.material.to_ascii_lowercase().into());
+        if let Some(material) = material
+            .map(|side| side.material.clone())
+            .or_else(|| session.shared_material())
+        {
+            app.set_material(material.to_ascii_lowercase().into());
         }
     }
     app.set_selection_material(session.shared_material().unwrap_or_default().into());
@@ -1386,7 +1416,7 @@ fn create_document_window(
         window.set_confirm_clear(false);
         window.set_message("".into());
         recent_maps_ui::refresh(&window, &lock(&session_of(&ui)));
-        if let Err(error) = window.show() {
+        if let Err(error) = window.show_in_front() {
             app.set_message(error.to_string().into());
         }
     });
@@ -1780,7 +1810,7 @@ fn create_document_window(
             app.unwrap().set_message(error.into());
         }
     });
-    root_callback!(app, ui, on_selection_mode_changed, |_app; mode| lock(&session_of(&ui)).set_face_mode(mode == 1));
+    root_callback!(app, ui, on_selection_mode_changed, |_app; mode| lock(&session_of(&ui)).switch_selection_mode(mode == 1));
     root_callback!(app, ui, on_world_settings, |app| show_properties_window(
         &app.unwrap(),
         &ui,
@@ -1838,7 +1868,7 @@ fn create_document_window(
         window
             .set_aspect((app.get_viewport_width() / app.get_viewport_height().max(1.0)).max(0.01));
         pointfile_ui::refresh(&window, &lock(&session_of(&ui)));
-        if let Err(error) = window.show() {
+        if let Err(error) = window.show_in_front() {
             app.set_message(error.to_string().into());
         }
     });
@@ -1862,7 +1892,7 @@ fn create_document_window(
             .unwrap()
             .clone_strong();
         statistics_ui::refresh(&window, &lock(&session_of(&ui)));
-        if let Err(error) = window.show() {
+        if let Err(error) = window.show_in_front() {
             app.unwrap().set_message(error.to_string().into());
         }
     });
@@ -1888,7 +1918,7 @@ fn create_document_window(
         if window.get_report_token().is_empty() {
             window.invoke_run_checks();
         }
-        if let Err(error) = window.show() {
+        if let Err(error) = window.show_in_front() {
             app.set_message(error.to_string().into());
         }
     });
@@ -1930,7 +1960,7 @@ fn create_document_window(
             .set_aspect((app.get_viewport_width() / app.get_viewport_height().max(1.0)).max(0.01));
         window.set_message("".into());
         context_ui::refresh(&window, &lock(&session_of(&ui)));
-        if let Err(error) = window.show() {
+        if let Err(error) = window.show_in_front() {
             app.set_message(error.to_string().into());
         }
     });
@@ -1954,7 +1984,7 @@ fn create_document_window(
         window.set_confirm_delete(false);
         window.set_message("".into());
         recovery_ui::refresh(&window, &lock(&session_of(&ui)));
-        if let Err(error) = window.show() {
+        if let Err(error) = window.show_in_front() {
             app.set_message(error.to_string().into());
         }
     });
@@ -2181,7 +2211,7 @@ fn create_document_window(
         let ui = ui.borrow();
         let controller = ui.material_replace.as_ref().unwrap();
         controller.initialize(&mut lock(&shared), &app.unwrap().get_material());
-        let _ = controller.window.show();
+        let _ = controller.window.show_in_front();
     });
     bind_terrain_controls_with_access(&app, &file_access(&ui));
     root_callback!(app, ui, on_edit_terrain, |app| {
@@ -2409,7 +2439,7 @@ fn create_document_window(
             &app.unwrap(),
             &shared,
             |session| controller.initialize_selected(session),
-            || controller.window.show(),
+            || controller.window.show_in_front(),
         );
     });
     root_callback!(app, ui, on_browse_sound, |app; key| {
@@ -2429,7 +2459,7 @@ fn create_document_window(
             &app.unwrap(),
             &shared,
             |session| controller.initialize_selected(session, &key),
-            || controller.window.show(),
+            || controller.window.show_in_front(),
         );
     });
     root_callback!(app, ui, on_browse_model, |app| {
@@ -2450,7 +2480,7 @@ fn create_document_window(
                 {
                     controller.window.invoke_preview_model();
                 }
-                controller.window.show()
+                controller.window.show_in_front()
             },
         );
     });
@@ -2529,7 +2559,7 @@ fn create_document_window(
                 app.unwrap().get_viewport_width() / app.unwrap().get_viewport_height().max(1.0),
             );
             controller.initialize(&mut session, id);
-            let _ = controller.window.show();
+            let _ = controller.window.show_in_front();
         }
     });
     root_callback!(app, ui, on_reload_model_guides, |app| {
@@ -2704,7 +2734,7 @@ fn create_document_window(
                     };
                     match result {
                         Ok(()) => app.set_message("Position picked into the path preview; Apply is still required.".into()),
-                        Err(error) => { controller.window.set_message(error.clone().into()); app.set_message(error.into()); controller.refresh(&session); let _ = controller.window.show(); }
+                        Err(error) => { controller.window.set_message(error.clone().into()); app.set_message(error.into()); controller.refresh(&session); let _ = controller.window.show_in_front(); }
                     }
                     refresh_interaction(&app,&session);
                 }
@@ -3470,6 +3500,7 @@ fn create_document_window(
                             .unwrap_or_default()
                             .into(),
                     );
+                    app.set_compile_failed(session.compile_failed());
                     app.set_compile_cancellable(session.compile_cancellable());
                     if ui
                         .clip_drag

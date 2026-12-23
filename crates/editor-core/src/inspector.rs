@@ -90,7 +90,7 @@ fn words(value: &str) -> String {
     text
 }
 
-fn label(key: &str, property: Option<&Property>) -> String {
+pub(crate) fn label(key: &str, property: Option<&Property>) -> String {
     match key.to_ascii_lowercase().as_str() {
         "classname" => "Entity class".into(),
         "targetname" => "Name".into(),
@@ -104,6 +104,7 @@ fn label(key: &str, property: Option<&Property>) -> String {
         "_generated_detail_lighting_tint" => "Generated detail lighting tint · linear RGB".into(),
         "style" => "Light pattern".into(),
         "spawnflags" => "Options".into(),
+        "teamnum" => "Team".into(),
         _ => property
             .filter(|property| !property.label.is_empty())
             .map_or_else(|| words(key), |property| property.label.clone()),
@@ -120,6 +121,59 @@ fn dynamic_model(entity: &Entity, class: Option<&Class>) -> bool {
         && !entity
             .classname()
             .is_some_and(|name| name.eq_ignore_ascii_case("prop_static"))
+}
+
+const MOVING_CLASSES: [&str; 6] = [
+    "func_door",
+    "func_door_rotating",
+    "func_button",
+    "func_rot_button",
+    "func_movelinear",
+    "func_rotating",
+];
+
+const MOTION_FIELDS: [&str; 13] = [
+    "speed",
+    "maxspeed",
+    "movedir",
+    "wait",
+    "lip",
+    "spawnpos",
+    "distance",
+    "movedistance",
+    "startposition",
+    "dmg",
+    "sounds",
+    "noise1",
+    "noise2",
+];
+
+const SHORT_LIST: usize = 8;
+
+fn show_short_list(fields: &mut [Field], class: Option<&Class>) {
+    let Some(class) = class else {
+        return;
+    };
+    let hidden = |field: &Field| {
+        field.advanced
+            && !field.read_only
+            && !matches!(field.kind.as_str(), "sidelist" | "side")
+            && class.property(&field.key).is_some()
+    };
+    if fields.iter().filter(|field| hidden(field)).count() > SHORT_LIST {
+        return;
+    }
+    for field in fields.iter_mut().filter(|field| hidden(field)) {
+        field.advanced = false;
+    }
+}
+
+fn moves(entity: &Entity) -> bool {
+    entity.classname().is_some_and(|name| {
+        MOVING_CLASSES
+            .iter()
+            .any(|class| class.eq_ignore_ascii_case(name))
+    })
 }
 
 fn preview_choices(
@@ -276,7 +330,8 @@ fn field(
                 | "material"
                 | "model"
                 | "skin"
-        ),
+                | "teamnum"
+        ) && !(moves(entity) && MOTION_FIELDS.contains(&lower.as_str())),
         read_only: property.is_some_and(|property| property.read_only),
         stored: stored_value.is_some(),
         choices: Vec::new(),
@@ -522,6 +577,11 @@ fn field(
         _ if lower == "material" => result.control = Control::Material,
         _ => {}
     }
+    if lower == "teamnum"
+        && let Some(unset) = result.choices.iter_mut().find(|choice| choice.value == "0")
+    {
+        unset.label = "None".into();
+    }
     if lower == "rendercolor" && kind == "color255" {
         result.intensity = None;
         if dynamic_model {
@@ -695,6 +755,7 @@ pub fn inspect(entity: &Entity, class: Option<&Class>) -> Inspector {
             field(entity, class, key, value, duplicate)
         })
         .collect();
+    show_short_list(&mut properties, class);
     properties.sort_by_key(|field| {
         let priority = match field.key.to_ascii_lowercase().as_str() {
             "targetname" => 0,

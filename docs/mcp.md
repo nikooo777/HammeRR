@@ -316,7 +316,7 @@ Resolve ambiguous bindings before you apply the edit.
 Use `get_object_selection_mode` and `set_object_selection_mode` with
 `mode:"groups"`, `"objects"` or `"solids"` for the shared click, overlap, area,
 volume and paint rules. Type filters still classify each seed by its owning type.
-`set_selection_mode` independently switches Objects/Faces.
+`set_selection_mode` switches Objects/Faces and carries the selection over.
 
 For an exact brush selection, call `select_solids` with numeric `solids` and
 optional `mode:"replace"`, `"add"`, `"remove"` or `"toggle"`. Entity reports from
@@ -2026,6 +2026,8 @@ Both placement tools accept `policies` with these omission defaults:
 
 `source_suffix` forms `prefix + source name + suffix + index`.
 `indexed_prefix` forms `prefix + index + "_" + source name + suffix`.
+`same` keeps the source name on every copy and ignores the other naming fields; it
+refuses names that a link must resolve to one entity, such as path nodes.
 Existing-name collisions receive a checked suffix. Prefix/suffix each fit
 32 UTF-8 bytes; generated names fit 128 bytes and indices stay within
 1–1,000,000. Invalid names and names that acquire existing references refuse.
@@ -2526,8 +2528,9 @@ preview. It uses gravity 1500, zero wind and no collision. After Apply, use
 [Rope preview](#rope-preview) to prepare the placed span.
 
 Both pick methods require an armed capture. Pixel dimensions must match the
-captured viewport. Picks use the first visible authored world or `func_detail`
-brush or terrain surface. The endpoints stay at fixed world positions;
+captured viewport. Picks use the first visible world or `func_detail` brush,
+terrain or model surface. Physics props, parented models and instance contents
+are refused. The endpoints stay at fixed world positions;
 placement does not bind them to moving objects or model attachments. There is
 no direct endpoint-coordinate setter.
 
@@ -2825,8 +2828,11 @@ The result gives `recorded_position`, `captured_snapshot` and `framed_bounds`.
 Only the latest finished job's first 100 rows can be framed. Coordinates can
 belong to an older map state; this does not resolve a current authored object.
 Lighting receiver errors, including material-emission failures, missing-probe
-cell references, entity inside-solid warnings and point/spot source diagnostics
-with valid world origins are certified.
+cell references, leaks, warnings at an entity's origin and point/spot source
+diagnostics with valid world origins are certified.
+
+A leak gives the narrowest opening on the way out. Framing it looks from the
+inside along the leak path and turns the path on.
 Unclassified, model-local, invalid or absent positions remain unavailable. Active viewport
 gestures block framing. Map edits, selection, history and other drafts stay intact.
 Channel-independent unreachable/unsupported-light warnings appear once in the
@@ -3648,7 +3654,7 @@ These groups locate the available operations.
 | [Entity properties and connections](entities.md) | `begin_connection_edit`, `begin_entity_rename`, `begin_property_edit`, `cancel_connection_edit`, `cancel_entity_rename`, `cancel_property_edit`, `commit_connection_edit`, `commit_entity_rename`, `commit_property_edit`, `convert_color`, `create_entity`, `delete_entity_connection`, `get_connection_choices`, `get_entity_class`, `get_entity_connections`, `inspect_entity_graph`, `inspect_entity_graph_diagram`, `layout_entity_graph`, `update_entity_graph_diagram`, `reset_entity_graph_diagram`, `select_entity_graph`, `frame_entity_graph`, `get_entity_definitions`, `get_entity_inspector`, `get_entity_references`, `get_property_edit`, `get_property_inspector`, `load_entity_definitions`, `move_to_world`, `search_entity_classes`, `set_entity_color`, `set_entity_color_space`, `set_entity_properties`, `tie_to_entity`, `update_connection_draft`, `update_entity_rename`, `update_property_edit` |
 | [Bulk entity workflows](bulk-entities.md) | `apply_bulk_entities`, `begin_connection_batch`, `begin_entity_rename_batch`, `cancel_bulk_entities`, `cancel_entity_rename_batch`, `commit_connection_batch`, `commit_entity_rename_batch`, `get_bulk_entities`, `get_connection_batch_state`, `get_entity_rename_batch`, `preview_entity_class_change`, `preview_move_entities_to_world`, `update_connection_batch`, `update_entity_rename_batch` |
 | [Entity placement](entities.md) | `apply_entity_placement`, `begin_entity_placement`, `cancel_entity_placement`, `get_entity_placement`, `pick_entity_placement`, `review_entity_placement` |
-| [Rope placement](ropes.md#place-a-rope-between-surfaces) | `apply_rope_placement`, `begin_rope_placement`, `begin_rope_placement_pick`, `cancel_rope_placement`, `cancel_rope_placement_pick`, `get_rope_placement`, `pick_rope_placement_pixel`, `pick_rope_placement_ray`, `review_rope_placement`, `update_rope_placement` |
+| [Rope placement](ropes.md#place-a-rope) | `apply_rope_placement`, `begin_rope_placement`, `begin_rope_placement_pick`, `cancel_rope_placement`, `cancel_rope_placement_pick`, `get_rope_placement`, `pick_rope_placement_pixel`, `pick_rope_placement_ray`, `review_rope_placement`, `update_rope_placement` |
 | [Map files](getting-started.md) | `clear_recent_maps`, `close_document`, `find_objects`, `get_map_info`, `get_map_statistics`, `get_objects`, `get_recent_maps`, `new_map`, `open_map`, `open_recent_map`, `relocate_recent_map`, `cancel_recent_map`, `redo`, `reload_recent_maps`, `remove_recent_map`, `save_map`, `undo` |
 | [Reference images](reference-images.md) | `add_reference_image`, `delete_reference_image`, `frame_reference_image`, `get_reference_images`, `reload_reference_image`, `update_reference_image` |
 | [Magnetic movement](placement.md#magnetic-translation) | `cancel_magnetic_translation`, `commit_magnetic_translation`, `get_magnetic_snap_sources`, `get_magnetic_snapping`, `preview_magnetic_translation`, `set_magnetic_snapping` |

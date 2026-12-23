@@ -107,7 +107,7 @@ fn check_buy_team(entity: &Entity, location: &Location, report: &mut Report) {
             format!("Legacy team {legacy} overrides TeamNum when the zone spawns. CS:S uses team {effective}.")
         }
         [Some(2 | 3), _] => return,
-        _ => "Neither playing team can buy here at spawn. Set TeamNum to 2 (T) or 3 (CT), or assign it at runtime.".into(),
+        _ => "Neither team can buy here at spawn. Set Team to Terrorist or Counter-Terrorist, or assign it at runtime.".into(),
     };
     report.add(
         Severity::Warning,

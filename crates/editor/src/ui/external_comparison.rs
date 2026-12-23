@@ -1,4 +1,5 @@
 use super::*;
+use crate::present::Present;
 use std::cell::Cell;
 
 use editor_core::session::external_comparison::{Action, Filter, Query};
@@ -446,7 +447,7 @@ impl Controller {
         }
         self.aspect.set(aspect);
         self.refresh();
-        self.window.show()
+        self.window.show_in_front()
     }
     pub(super) fn retire(&self, errors: &mut Vec<String>) {
         self.retired.set(true);

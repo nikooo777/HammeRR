@@ -96,6 +96,26 @@ impl Attachment {
     }
 }
 
+const FACING_ATTACHMENT: &str = "forward";
+
+impl Model {
+    pub fn reference_facing(&self) -> glam::DQuat {
+        if self.header.is_static_prop() {
+            return glam::DQuat::IDENTITY;
+        }
+        self.attachments
+            .iter()
+            .find(|attachment| attachment.name.eq_ignore_ascii_case(FACING_ATTACHMENT))
+            .map(|attachment| attachment.transform.matrix3.x_axis)
+            .filter(|forward| forward.truncate().length() > 0.5)
+            .map_or(glam::DQuat::IDENTITY, |forward| {
+                let quarter = std::f64::consts::FRAC_PI_2;
+                let turns = (forward.y.atan2(forward.x) / quarter).round();
+                glam::DQuat::from_rotation_z(turns * quarter)
+            })
+    }
+}
+
 impl BodyGroup {
     pub fn selected(&self, body: u32) -> usize {
         if self.variants.len() <= 1 {

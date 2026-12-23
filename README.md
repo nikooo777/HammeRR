@@ -140,12 +140,17 @@ Tools open in the side panel, so the map stays visible while you work. Previews 
 | [Water and slime](docs/water.md) | [Ropes](docs/ropes.md) |
 | --- | --- |
 | ![A compiled reflecting pool](docs/images/water-native.png) | ![Ropes hung between lantern-lit posts](docs/images/rope-placement.png) |
-| Preview water reflections and refraction. Build water or slime with fluid physics. | Place ropes between surfaces and preview their motion, materials and world contact. |
+| Preview water reflections and refraction. Build water or slime with fluid physics. | Hang ropes between walls and models and preview their motion, materials and world contact. |
 
 | [Fog](docs/fog.md) | [Color correction](docs/color-correction.md) |
 | --- | --- |
 | ![The chapel hill without fog on the left and with fog on the right](docs/images/fog-comparison.png) | ![The chapel hill in its own colors on the left and through a warm color table on the right](docs/images/color-correction-comparison.png) |
 | See the fog while you edit it, and play its transitions. | Look at the map through a color table and blend its weight. |
+
+| [Switchable lights](docs/switchable-lights.md) | [Sun, sky and terrain](docs/compile-and-play.md#lighting) |
+| --- | --- |
+| ![One room in CS:S with its main lights on, and with only the red emergency lights](docs/images/switchable-lights.png) | ![A gravel yard at dusk in CS:S, half of it in the shadow of a wall](docs/images/dusk-yard.png) |
+| Turn off the power and let the emergency lights take over. | Build soft daylight and bounced light into your map. |
 
 ### Finding your way around
 

@@ -13,7 +13,8 @@ Place game objects, edit their properties and connect outputs to inputs.
 4. Click in the viewport. The entity stands where you clicked.
 5. Click again for another one, or click **Done**.
 
-In a 3D view the entity lands on the surface under the pointer. In a flat view it
+In a 3D view the entity lands on the surface under the pointer. Trigger volumes are
+skipped, so you can place things inside a buy zone or bomb site. In a flat view it
 keeps the depth of the selected entity. **Distance** keeps it away from the surface
 and **Turn to match the surface** turns it with a wall or slope. **Place in the
 center** uses the middle of the view.
@@ -31,7 +32,7 @@ For surface marks, see [Place a decal](overlays.md#place-a-decal).
 4. Use **Advanced properties** for additional raw keys.
 
 A typed value applies when you leave its field, press **Enter**, select
-something else or use a command such as **Save**. It always goes to the entity
+something else or use a command such as **Save** or **Duplicate**. It always goes to the entity
 you typed it for. Press **Esc** to bring back the old value.
 
 If a key occurs more than once, check its stored spelling and values.
@@ -41,7 +42,7 @@ the color picker is open, reopen the picker before applying a color.
 If a choice list omits its declared default, select **(FGD default)** to
 restore that value. A different unlisted value appears as **(stored value)**.
 
-For a batch, open **Edit selected entity properties…**.
+With several entities selected, click **Edit properties…** in the Inspector.
 Blank mixed fields preserve each entity's value. Click **Apply properties** to commit the draft.
 
 ### Colors
@@ -169,6 +170,8 @@ An `origin` material brush can define a supported runtime pivot; see [compilatio
 2. Click **Add connection**, or click a connection in the list to edit it.
 3. Fill in **When this fires**, **Send to** and **Run this input**. Matching
    names appear while you type; the arrow shows all of them.
+   Press <kbd>↓</kbd> and <kbd>Enter</kbd> to take one, or <kbd>Tab</kbd> to
+   go on to the next field.
 4. Set the parameter and delay.
 5. Under **How often**, choose **Every time**, **Only once** or **Limited number of times**.
 6. Click **Apply connection**.
@@ -259,6 +262,7 @@ if a field such as **Parent** points at the only entity with that name.
 A build supports 32 named light groups, and one surface can take light from three
 of them besides unnamed lights. Share a name between lights that switch together.
 They must also share **Light pattern** and **Initially dark**.
+See [Switchable lights](switchable-lights.md) for a complete light switch.
 [Linked paths](path-authoring.md), ropes and parents need a name that only one entity has.
 
 ## World settings
@@ -285,4 +289,4 @@ Click **Apply properties** to keep the draft, or **Cancel** to discard it.
 
 ---
 
-[← Sounds](sounds.md) · [Manual](README.md) · [Bulk entity workflows →](bulk-entities.md)
+[← Sounds](sounds.md) · [Manual](README.md) · [Switchable lights →](switchable-lights.md)

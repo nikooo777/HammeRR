@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::{cell::RefCell, rc::Rc};
 
 use editor_core::session::baked_surfaces::{FrameTarget, MAX_ROWS, PreparationOptions, RecordKind};
@@ -609,7 +610,7 @@ pub(super) fn bind(
                 if let Err(error) = perform(&window, shared, &state, Action::Inspect) {
                     window.set_message(error.into());
                 }
-                let _ = window.show();
+                let _ = window.show_in_front();
             })
         }
     });

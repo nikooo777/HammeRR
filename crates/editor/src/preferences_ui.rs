@@ -1,3 +1,4 @@
+use crate::present::Present;
 use slint::ComponentHandle;
 
 use crate::{
@@ -68,6 +69,6 @@ impl Preferences {
             self.shortcuts.open(session);
         }
         self.window.set_page(page);
-        self.window.show()
+        self.window.show_in_front()
     }
 }

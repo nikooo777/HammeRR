@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use glam::{DVec2, DVec3};
 use source_formats::vhv::Bgra8;
@@ -22,20 +22,20 @@ pub(in crate::lighting) struct SourceTriangle {
 
 pub(super) struct Geometry {
     triangles: Vec<SourceTriangle>,
-    _materials: Vec<Rc<SourceMaterial>>,
+    _materials: Vec<Arc<SourceMaterial>>,
     _allocations: Vec<Allocation>,
     _allocation: Allocation,
 }
 
 struct SnapshotData {
-    geometry: Rc<Geometry>,
+    geometry: Arc<Geometry>,
     colors: Vec<Bgra8>,
     _allocation: Allocation,
 }
 
 #[derive(Clone)]
 pub(in crate::lighting) struct SourceSnapshot {
-    data: Rc<SnapshotData>,
+    data: Arc<SnapshotData>,
 }
 
 impl SourceSnapshot {
@@ -49,8 +49,8 @@ impl SourceSnapshot {
             .map(|index| self.data.colors[index as usize])
     }
 
-    pub(super) fn same_geometry(&self, geometry: &Rc<Geometry>) -> bool {
-        Rc::ptr_eq(&self.data.geometry, geometry)
+    pub(super) fn same_geometry(&self, geometry: &Arc<Geometry>) -> bool {
+        Arc::ptr_eq(&self.data.geometry, geometry)
     }
 
     pub(super) fn all_colors(&self) -> &[Bgra8] {
@@ -69,9 +69,9 @@ impl SourceSnapshot {
         Ok((Vec::with_capacity(vertices), allocation))
     }
 
-    pub(super) fn new(geometry: Rc<Geometry>, colors: Vec<Bgra8>, allocation: Allocation) -> Self {
+    pub(super) fn new(geometry: Arc<Geometry>, colors: Vec<Bgra8>, allocation: Allocation) -> Self {
         Self {
-            data: Rc::new(SnapshotData {
+            data: Arc::new(SnapshotData {
                 geometry,
                 colors,
                 _allocation: allocation,
@@ -86,7 +86,7 @@ pub(super) struct UsedModel {
 }
 
 pub(super) struct Plan {
-    pub(super) geometry: Rc<Geometry>,
+    pub(super) geometry: Arc<Geometry>,
     pub(super) models: Vec<UsedModel>,
     pub(super) ranges: Vec<Range<usize>>,
     pub(super) vertices: usize,
@@ -105,7 +105,7 @@ impl Plan {
 pub(super) fn prepare(
     models: &[ModelData],
     receivers: &[BoundReceiver],
-    materials: BTreeMap<(usize, usize), Rc<SourceMaterial>>,
+    materials: BTreeMap<(usize, usize), Arc<SourceMaterial>>,
     shadows: &ShadowIndex<PropTriangle>,
     allocations: Vec<Allocation>,
     report: &mut Report,
@@ -172,7 +172,7 @@ pub(super) fn prepare(
     }
     let geometry_bytes = triangle_count
         .checked_mul(size_of::<SourceTriangle>())
-        .and_then(|bytes| bytes.checked_add(materials.len() * size_of::<Rc<SourceMaterial>>()))
+        .and_then(|bytes| bytes.checked_add(materials.len() * size_of::<Arc<SourceMaterial>>()))
         .and_then(|bytes| bytes.checked_add(allocations.capacity() * size_of::<Allocation>()))
         .and_then(|bytes| bytes.checked_add(size_of::<Geometry>() + 2 * size_of::<usize>()))
         .ok_or("Reflected prop source geometry allocation overflow")?;
@@ -319,7 +319,7 @@ pub(super) fn prepare(
         return Err("Reflected prop source primitive order is not unique".into());
     }
     Ok(Plan {
-        geometry: Rc::new(Geometry {
+        geometry: Arc::new(Geometry {
             triangles,
             _materials: materials.into_values().collect(),
             _allocations: allocations,

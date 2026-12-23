@@ -1191,6 +1191,9 @@ pub(crate) fn bake(
                 );
             }
             let entity = &map.entities[models[actual.index].entity];
+            if !moves_by_physics(&entity.classname) {
+                continue;
+            }
             report.diagnostics.push(Diagnostic::info(
                 format!("Brush-model base mass is {mass} kg from {property} density/thickness; runtime massScale and overrides can change it"),
                 Some(format!("entity:{}", entity.id)), entity.origin));
@@ -1198,12 +1201,21 @@ pub(crate) fn bake(
     }
     bsp.set_physics(&physics)
         .map_err(|error| error.to_string())?;
-    if models.len() > 1 {
+    let has_physics_props = models
+        .iter()
+        .any(|model| moves_by_physics(&map.entities[model.entity].classname));
+    if has_physics_props {
         report.diagnostics.push(Diagnostic::info("Engine physics derives brush-model base masses from native material density and thickness using the dominant emitted surface area; runtime massScale and override scripts remain effective. Per-face contact surfaces remain independent", None, None));
     } else {
         report.diagnostics.push(Diagnostic::info("Engine physics compiles checked brush/fluid hulls and world terrain meshes with authored primary and alpha-selected secondary surface properties; broader collision validation remains unfinished", None, None));
     }
     Ok(stats)
+}
+
+fn moves_by_physics(class: &str) -> bool {
+    ["func_physbox", "func_physbox_multiplayer", "func_pushable"]
+        .iter()
+        .any(|physics| physics.eq_ignore_ascii_case(class))
 }
 
 pub fn run_worker() -> Result<(), String> {

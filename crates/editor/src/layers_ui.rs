@@ -1,3 +1,5 @@
+use crate::kept_rows::keep_rows;
+use crate::present::Present;
 use crate::{
     LayerRow, LayersWindow,
     runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock},
@@ -106,7 +108,7 @@ fn refresh(window: &LayersWindow, session: &Session, state: &RefCell<Form>, forc
             ),
         })
         .collect::<Vec<_>>();
-    window.set_layers(Rc::new(VecModel::from(rows)).into());
+    window.set_layers(keep_rows(&window.get_layers(), rows));
     window.set_previous(form.offset > 0);
     window.set_next(!report["next_offset"].is_null());
     window.set_page_label(
@@ -550,6 +552,6 @@ impl Controller {
     }
     pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
         refresh(&self.window, session, &self.form, true);
-        self.window.show()
+        self.window.show_in_front()
     }
 }

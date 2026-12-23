@@ -63,6 +63,16 @@ Escape cancels the drag.
 Choose **World axes** or **Local axes** for handle orientation.
 **Snap** uses the grid; **Angle snap** sets the rotation step.
 
+## Set an exact size or position
+
+1. Select one or more brushes and expand **Transform** in the Inspector.
+2. Type the **Size** in X, Y and Z. The lowest corner stays where it is.
+3. Type the **Lowest corner** to move the brushes to an exact place.
+
+A value applies with <kbd>Enter</kbd>, <kbd>Tab</kbd> or a click elsewhere;
+<kbd>Escape</kbd> restores the old one. Each value is one **Undo** step.
+Textures keep their scale. Several brushes are treated as one box.
+
 ## Exact transforms
 
 1. Select the objects and expand **Transform** in the Inspector.

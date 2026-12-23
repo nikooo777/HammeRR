@@ -1,9 +1,12 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use slint::{ComponentHandle as _, Model, ModelRc, VecModel};
 
+use crate::kept_rows::keep_rows;
+use crate::list_picks::{Gesture, ListPicks, parse_ids};
 use crate::runtime::DocumentAccess;
-use crate::session::{ObjectFilter, ObjectReport, Session};
+use crate::session::{ObjectFilter, ObjectReport, SelectMode, Session};
 use crate::{AppWindow, OutlinerRow};
 
 const GROUP_ROWS: usize = 500;
@@ -160,7 +163,7 @@ fn rebuild(app: &AppWindow, session: &Session, toggle: Option<&str>) {
             "The map is empty".to_owned()
         }));
     }
-    app.set_outliner_rows(ModelRc::new(VecModel::from(rows)));
+    app.set_outliner_rows(keep_rows(&app.get_outliner_rows(), rows));
 }
 
 pub(super) fn refresh(app: &AppWindow, session: &Session) {
@@ -183,7 +186,7 @@ pub(super) fn bind(app: &AppWindow, access: &DocumentAccess) {
         move |id, x, y| {
             let Some(shown) = app.upgrade() else { return };
             if !id.is_empty() {
-                shown.invoke_outliner_pick(id);
+                shown.invoke_outliner_pick(id, false, false);
             }
             shown.set_overlay_at_pointer(0);
             super::input::after_selection(&shown, move |app| app.invoke_show_menu_at(x, y));
@@ -191,9 +194,25 @@ pub(super) fn bind(app: &AppWindow, access: &DocumentAccess) {
     });
     app.on_outliner_pick({
         let callback = super::admission::SessionCallback::new(app, access);
-        move |id| {
+        let picks = RefCell::new(ListPicks::default());
+        move |id, control, shift| {
             callback.input(|app, session| {
-                if let Err(error) = super::palette::pick_object(&app, session, &id) {
+                let gesture = Gesture::from_keys(control, shift);
+                let rows: Vec<String> = app
+                    .get_outliner_rows()
+                    .iter()
+                    .filter(|row| row.object)
+                    .map(|row| row.key.into())
+                    .collect();
+                let (ids, mode) = picks
+                    .borrow_mut()
+                    .pick(&rows, &id, gesture, SelectMode::Replace);
+                let result = if gesture == Gesture::Plain {
+                    super::palette::pick_object(&app, session, &id)
+                } else {
+                    parse_ids(&ids).and_then(|ids| session.select(&ids, mode))
+                };
+                if let Err(error) = result {
                     app.set_message(error.into());
                 }
                 rebuild(&app, session, None);

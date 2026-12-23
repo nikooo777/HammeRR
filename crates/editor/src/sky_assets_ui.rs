@@ -1,3 +1,4 @@
+use crate::present::Present;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -245,7 +246,7 @@ impl Controller {
 
     fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
         present(&self.window, session.inspect_sky_assets());
-        self.window.show()
+        self.window.show_in_front()
     }
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::present::Present;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use crate::session::model_animation::Action;
 use serde_json::Value;
@@ -312,7 +313,7 @@ impl Controller {
         self.form
             .borrow_mut()
             .update(&self.window, session.model_animation());
-        self.window.show()
+        self.window.show_in_front()
     }
 }
 

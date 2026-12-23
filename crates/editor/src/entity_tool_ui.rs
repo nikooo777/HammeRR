@@ -91,9 +91,13 @@ fn grouped_choices(session: &Session, recent: &[String]) -> Vec<EntityChoice> {
     choices
 }
 
-fn matching_choices(session: &Session, filter: &str) -> Vec<EntityChoice> {
-    let mut names = session
-        .search_entity_classes(filter, Some(ClassKind::Point), MAX_CLASSES)
+pub fn ranked_classes<'a>(
+    session: &'a Session,
+    filter: &str,
+    kind: ClassKind,
+) -> Vec<(u8, &'a fgd::Class)> {
+    let mut classes = session
+        .search_entity_classes(filter, Some(kind), MAX_CLASSES)
         .into_iter()
         .map(|class| {
             let name = class.name.to_ascii_lowercase();
@@ -106,12 +110,19 @@ fn matching_choices(session: &Session, filter: &str) -> Vec<EntityChoice> {
             } else {
                 3
             };
-            (rank, class.name.as_str())
+            (rank, class)
         })
         .collect::<Vec<_>>();
-    names.sort_unstable();
-    let exact = names.first().is_some_and(|(rank, _)| *rank == 0);
-    let mut choices = section("", names.into_iter().map(|(_, name)| name));
+    classes.sort_by(|(rank, class), (other_rank, other)| {
+        (rank, &class.name).cmp(&(other_rank, &other.name))
+    });
+    classes
+}
+
+fn matching_choices(session: &Session, filter: &str) -> Vec<EntityChoice> {
+    let classes = ranked_classes(session, filter, ClassKind::Point);
+    let exact = classes.first().is_some_and(|(rank, _)| *rank == 0);
+    let mut choices = section("", classes.iter().map(|(_, class)| class.name.as_str()));
     let valid = filter
         .chars()
         .all(|letter| letter.is_ascii_alphanumeric() || letter == '_');
@@ -128,11 +139,16 @@ fn list_classes(tool: &EntityTool, session: &Session, recent: &[String]) {
     } else {
         matching_choices(session, &filter)
     };
-    let listed = choices
-        .iter()
-        .any(|choice| choice.classname == tool.get_classname());
-    if !listed && let Some(first) = choices.first() {
+    let kept = filter.is_empty()
+        && choices
+            .iter()
+            .any(|choice| choice.classname == tool.get_classname());
+    if !kept
+        && let Some(first) = choices.first()
+        && first.classname != tool.get_classname()
+    {
         tool.set_classname(first.classname.clone());
+        tool.set_message("".into());
     }
     tool.set_choices(ModelRc::new(VecModel::from(choices)));
     describe(tool, session);

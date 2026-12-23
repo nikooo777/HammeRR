@@ -1,4 +1,5 @@
 use super::inspection_text;
+use crate::present::Present;
 use std::{cell::RefCell, rc::Rc};
 
 use editor_core::session::compiled_visibility::{
@@ -580,7 +581,7 @@ pub(super) fn bind(
                 if let Err(error) = result {
                     failure(&window, &state, error);
                 }
-                let _ = window.show();
+                let _ = window.show_in_front();
             });
         }
     });
@@ -655,7 +656,9 @@ impl Form {
             report: Some(report),
             observation: Some(session.compiled_visibility_observation()),
         };
-        self.window.show().map_err(|error| error.to_string())
+        self.window
+            .show_in_front()
+            .map_err(|error| error.to_string())
     }
 
     pub(super) fn set_aspect(&self, aspect: f32) {

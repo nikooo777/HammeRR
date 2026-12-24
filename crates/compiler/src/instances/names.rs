@@ -1,7 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use map_core::entity_helpers::bounded_preview;
 use map_core::instance_order::NestedCounts;
 
 use super::*;
@@ -438,23 +437,30 @@ impl From<&str> for NameError {
 impl std::fmt::Display for NameError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         const LEFT_OUT: &str = "… ";
-        const MAX_REASON_BYTES: usize = MAX_FIELD_BYTES / 4 * 3;
+        const SEPARATOR: &str = ": ";
         const MIN_PLACE_BYTES: usize = 32;
-        let mut text = match self.places.is_empty() {
-            true => bounded_preview(&self.reason, MAX_FIELD_BYTES),
-            false => bounded_preview(&self.reason, MAX_REASON_BYTES),
+        const MAX_PLACES_BYTES: usize = MAX_FIELD_BYTES / 4;
+        let places = self
+            .places
+            .iter()
+            .map(|place| place.len() + SEPARATOR.len());
+        let places = places.sum::<usize>();
+        let room = match places + self.reason.len() <= MAX_FIELD_BYTES {
+            true => MAX_FIELD_BYTES,
+            false => MAX_FIELD_BYTES - LEFT_OUT.len() - places.min(MAX_PLACES_BYTES),
         };
+        let mut text = without_middle(&self.reason, room);
         for place in &self.places {
-            let longer = format!("{place}: {text}");
+            let longer = format!("{place}{SEPARATOR}{text}");
             if longer.len() <= MAX_FIELD_BYTES {
                 text = longer;
                 continue;
             }
-            let taken = LEFT_OUT.len() + ": ".len() + text.len();
+            let taken = LEFT_OUT.len() + SEPARATOR.len() + text.len();
             let room = MAX_FIELD_BYTES.saturating_sub(taken);
             if room >= MIN_PLACE_BYTES {
                 let start = place.ceil_char_boundary(place.len() - room);
-                text = format!("{LEFT_OUT}{}: {text}", &place[start..]);
+                text = format!("{LEFT_OUT}{}{SEPARATOR}{text}", &place[start..]);
             } else if text.len() + LEFT_OUT.len() <= MAX_FIELD_BYTES {
                 text.insert_str(0, LEFT_OUT);
             }
@@ -462,6 +468,18 @@ impl std::fmt::Display for NameError {
         }
         formatter.write_str(&text)
     }
+}
+
+/// Long names and values stand in the middle of a message.
+fn without_middle(text: &str, max_bytes: usize) -> String {
+    const LEFT_OUT: &str = "…";
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let kept = (max_bytes - LEFT_OUT.len()) / 2;
+    let start = &text[..text.floor_char_boundary(kept)];
+    let end = &text[text.ceil_char_boundary(text.len() - kept)..];
+    format!("{start}{LEFT_OUT}{end}")
 }
 
 impl NameError {

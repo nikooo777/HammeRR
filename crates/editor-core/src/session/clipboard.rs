@@ -211,6 +211,7 @@ impl Session {
     }
 
     pub fn clipboard_report(&self) -> Value {
+        let _look = self.one_look();
         let payload = self.geometry.clipboard.payload.as_ref().map(|payload| {
             let in_instances=self.shown_to_copies(payload.document());
             let links=payload.external(&self.definitions,&self.document,&in_instances,self.can_restore_cut_names());

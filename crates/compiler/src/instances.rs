@@ -352,14 +352,14 @@ pub struct DependencyGuard {
 
 impl DependencyGuard {
     /// The same relative paths can lead to other files after the map was moved.
-    pub fn reads_same_files(&self, other: &Self) -> bool {
-        let paths = |guard: &Self| {
+    pub fn read_the_same(&self, other: &Self) -> bool {
+        let contents = |guard: &Self| {
             let files = guard.files.iter();
             files
-                .map(|(_, file)| file.path().to_owned())
+                .map(|(_, file)| (file.path().to_owned(), file.sha256().map(str::to_owned)))
                 .collect::<Vec<_>>()
         };
-        paths(self) == paths(other)
+        contents(self) == contents(other)
     }
 
     pub fn tracks_materials(&self) -> bool {
@@ -431,12 +431,18 @@ impl DependencyGuard {
         Ok(())
     }
 
-    pub fn verify(&self, control: &Control) -> io::Result<()> {
+    /// Not every system tells by the metadata that a file has other content.
+    pub fn verify_contents(&self, control: &Control) -> io::Result<()> {
         self.verify_metadata()?;
-        self.source.verify(control)?;
         for (_, identity) in &self.files {
             identity.verify(control)?;
         }
+        Ok(())
+    }
+
+    pub fn verify(&self, control: &Control) -> io::Result<()> {
+        self.verify_contents(control)?;
+        self.source.verify(control)?;
         self.verify_metadata()
     }
 }

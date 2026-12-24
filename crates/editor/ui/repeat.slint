@@ -55,6 +55,7 @@ export global RepeatTool {
     in property <string> detail;
     in property <string> message;
     in-out property <bool> preview-due;
+    in-out property <bool> held;
     callback preview();
     callback apply();
     callback cancel();
@@ -72,6 +73,7 @@ export component RepeatPanel inherits ToolPanel {
     apply-text: RepeatTool.scatter-mode ? "Create copies" : "Create array";
     ready: RepeatTool.ready;
     preview-due <=> RepeatTool.preview-due;
+    held <=> RepeatTool.held;
     preview => { RepeatTool.preview(); }
     apply => { RepeatTool.apply(); }
     cancel => { RepeatTool.cancel(); }

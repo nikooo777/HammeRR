@@ -57,6 +57,9 @@ fn set_vector(tool: &PasteTool, setters: [Setter; 3], value: DVec3) {
 
 const NEW_NAMES: &str = "The map changed after the cut, so the objects get new names. Check the preview, then click Paste.";
 
+const INSTANCE_CHANGED: &str =
+    "An instance changed, so links may lead elsewhere. Check the preview, then click Paste.";
+
 fn restores_names(tool: &PasteTool, session: &Session) -> bool {
     session.can_restore_cut_names() && tool.get_restore_names()
 }
@@ -116,10 +119,8 @@ fn token(session: &Session) -> SharedString {
         .into()
 }
 
-/// The links in the panel also depend on the files of instances.
-fn shown_state(session: &Session) -> String {
-    let instances = session.outside_changes().instances;
-    format!("{}:{instances}", session.clipboard_stamp())
+fn instances(session: &Session) -> SharedString {
+    session.outside_changes().instances.to_string().into()
 }
 
 fn contents(session: &Session) -> SharedString {
@@ -127,6 +128,7 @@ fn contents(session: &Session) -> SharedString {
 }
 
 fn present(tool: &PasteTool, session: &Session) {
+    let _look = session.one_look();
     let report = session.clipboard_report();
     let payload = &report["payload"];
     let preview = &report["preview"];
@@ -140,7 +142,8 @@ fn present(tool: &PasteTool, session: &Session) {
     );
     tool.set_can_restore(report["can_restore_cut_names"] == true);
     tool.set_token(token(session));
-    tool.set_stamp(shown_state(session).into());
+    tool.set_stamp(session.clipboard_stamp().into());
+    tool.set_seen_instances(instances(session));
     if !preview.is_null() {
         tool.set_seen_contents(contents(session));
     }
@@ -176,10 +179,14 @@ fn present(tool: &PasteTool, session: &Session) {
             link_count("external_link_count_only_with_cut_names")
         };
     tool.set_outside_links(outside_links as i32);
-    let not_found = match payload["instances_error"].is_string() {
-        true => "not found, but not all instances could be read",
-        false => "not in this map",
+    let notice = session.instances_notice();
+    let notice = notice.filter(|_| payload["instances_error"].is_string());
+    let not_found = match notice {
+        Some(_) => "not found",
+        None => "not in this map",
     };
+    let notice = notice.filter(|_| outside_links > 0 || restores);
+    tool.set_instances_notice(notice.unwrap_or_default().into());
     let mut listed = 0;
     let mut lines = Vec::new();
     for link in payload["external_links"].as_array().into_iter().flatten() {
@@ -248,9 +255,16 @@ fn preview(tool: &PasteTool, session: &mut Session) {
         None
     };
     tool.set_refused(result.is_err());
+    let is_previewed = result.is_ok();
     tool.set_message(result.err().unwrap_or_default().into());
+    let seen_instances = tool.get_seen_instances();
+    let had_outside_links = tool.get_outside_links() > 0;
     present(tool, session);
-    if let Some(changed) = changed {
+    let may_lead_elsewhere = is_previewed
+        && !seen_instances.is_empty()
+        && seen_instances != tool.get_seen_instances()
+        && (had_outside_links || tool.get_outside_links() > 0);
+    if let Some(changed) = changed.or(may_lead_elsewhere.then_some(INSTANCE_CHANGED)) {
         tool.set_held(true);
         tool.set_message(changed.into());
     }
@@ -269,6 +283,7 @@ pub fn open(app: &AppWindow, session: &mut Session) {
     tool.set_held(false);
     tool.set_promised_old_names(false);
     tool.set_import_failed(false);
+    tool.set_seen_instances("".into());
     if let Some(options) = session.paste_options() {
         load(&tool, &options);
         present(&tool, session);
@@ -306,10 +321,10 @@ pub fn refresh(tool: &PasteTool, session: &Session) {
     if tool.get_preview_due() {
         return;
     }
-    if tool.get_outside_links() > 0 {
-        session.look_at_instances();
-    }
-    if tool.get_stamp() == shown_state(session) {
+    session.look_at_instances();
+    if tool.get_stamp() == session.clipboard_stamp()
+        && tool.get_seen_instances() == instances(session)
+    {
         tool.set_ready(session.paste_options().is_some() && !tool.get_refused());
         return;
     }

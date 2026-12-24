@@ -339,6 +339,7 @@ impl Session {
         limit: usize,
         selected: Option<&str>,
     ) -> Value {
+        let _look = self.one_look();
         let filter = FilterKey::new(filter);
         let (categories, tags) = organization_catalog(&snapshot.entries);
         let mut result = json!({"limits":{"entries":prefabs::MAX_ENTRIES,"file_bytes":transfer::MAX_BYTES,"library_bytes":prefabs::MAX_TOTAL_BYTES,"scanned_directory_entries":prefabs::MAX_SCAN,"name_bytes":prefabs::MAX_NAME_BYTES,"query_bytes":MAX_QUERY_BYTES,"category_bytes":prefabs::MAX_CATEGORY_BYTES,"tags":prefabs::MAX_TAGS,"tag_bytes":prefabs::MAX_TAG_BYTES},"selected_objects":self.selected_ids().iter().copied().map(crate::identity::id_string).collect::<Vec<_>>(),"directory":snapshot.directory.as_ref().map(|path|path.to_string_lossy()),"registry_revision":snapshot.revision,"write_error":snapshot.write_error,"categories":categories,"tags":tags,"catalog_total":snapshot.entries.len(),"entries":[]});

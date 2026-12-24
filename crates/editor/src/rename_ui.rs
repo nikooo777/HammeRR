@@ -16,8 +16,9 @@ fn guard(window: &RenameWindow, session: &Session) -> Result<(), String> {
 
 pub fn refresh(window: &RenameWindow, session: &mut Session) {
     window.set_can_apply(false);
-    window.set_instances_notice(session.instances_notice().unwrap_or_default().into());
+    let _look = session.one_look();
     let shown = session.show_rename_preview(Actor::User);
+    window.set_instances_notice(session.instances_notice().unwrap_or_default().into());
     let Some(draft) = session.rename_draft() else {
         window.set_summary("No active rename preview".into());
         clear_rows(window);

@@ -298,6 +298,7 @@ impl EditorServer {
     ) -> ToolResult {
         run(|| {
             let session = self.session();
+            let _look = session.one_look();
             let source = single_entity(&session, args.id.as_deref())?;
             let (incoming, incoming_error) = match session.incoming_connections(source) {
                 Ok(incoming) => (incoming, None),
@@ -323,6 +324,7 @@ impl EditorServer {
     ) -> ToolResult {
         run(|| {
             let session = self.session();
+            let _look = session.one_look();
             let source = single_entity(&session, args.id.as_deref())?;
             let io_json = |io: source_formats::fgd::Io| json!({"name":io.name,"type":io.kind,"description":io.description});
             let target = args.target.as_deref().unwrap_or_default();
@@ -454,6 +456,7 @@ impl EditorServer {
     ) -> ToolResult {
         run(|| {
             let mut session = self.session();
+            let _look = session.one_look();
             let entity = single_entity(&session, args.id.as_deref())?;
             let references = session.entity_references(entity)?;
             let draft = rename_draft_json(&mut session);

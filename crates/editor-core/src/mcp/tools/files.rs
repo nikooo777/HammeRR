@@ -52,6 +52,7 @@ impl EditorServer {
         let rendering = self.rendering_status();
         let mut session = self.session();
         session.poll_game();
+        let _look = session.one_look();
         let skybox = skybox_state(&mut session);
         let sky3d_preview = session.sky3d_preview_state();
         let working_region = session.working_region_summary();

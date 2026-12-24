@@ -295,6 +295,7 @@ impl Session {
         show: impl FnOnce(&Self) -> R,
         has_shown_it: impl FnOnce(&R) -> bool,
     ) -> R {
+        let _look = self.one_look();
         let Some(draft) = &self.connection_draft else {
             return show(self);
         };
@@ -307,6 +308,7 @@ impl Session {
     }
 
     pub fn connection_draft_report(&self) -> serde_json::Value {
+        let _look = self.one_look();
         if self
             .connection_draft
             .as_ref()

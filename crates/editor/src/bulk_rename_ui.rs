@@ -88,8 +88,10 @@ fn shared_names(plan: &BulkRenamePlan, session: &Session) -> String {
 
 fn show_plan(window: &BulkRenameWindow, session: &Session, reset_names: bool) {
     window.set_can_apply(false);
+    let _look = session.one_look();
+    let plan = token(window).and_then(|token| session.entity_rename_batch_preview(token));
     window.set_instances_notice(session.instances_notice().unwrap_or_default().into());
-    let plan = match token(window).and_then(|token| session.entity_rename_batch_preview(token)) {
+    let plan = match plan {
         Ok(plan) => plan,
         Err(error) => {
             window.set_ready(false);

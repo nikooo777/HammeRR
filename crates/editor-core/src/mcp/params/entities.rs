@@ -253,6 +253,7 @@ pub(in crate::mcp) fn rename_plan_json(
 }
 
 pub(in crate::mcp) fn rename_draft_json(session: &mut Session) -> Value {
+    let _look = session.one_look();
     let shown = session.show_rename_preview(Actor::Agent);
     let Some(draft) = session.rename_draft() else {
         return Value::Null;

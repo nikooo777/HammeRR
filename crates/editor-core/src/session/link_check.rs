@@ -2,6 +2,7 @@ use std::cell::{Cell, LazyCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use compiler::instances::{self, DependencyGuard, PreparedInstances};
@@ -88,6 +89,19 @@ pub(super) struct ShownInstances {
     /// Counts what changed without an edit of the map.
     serial: Cell<u64>,
     watched: Cell<Option<Instant>>,
+    /// How many views keep to one look at the moment, and which look it is.
+    views: Arc<AtomicUsize>,
+    look: Cell<u64>,
+}
+
+/// While it lives, all that a view tells about instances comes from one look.
+#[must_use]
+pub struct OneLook(Arc<AtomicUsize>);
+
+impl Drop for OneLook {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 struct Shown {
@@ -95,6 +109,9 @@ struct Shown {
     looked: Instant,
     /// How long to wait before another try to read what could not be read.
     retry_after: Duration,
+    is_outdated: bool,
+    /// The last look that found it current.
+    look: Option<u64>,
     files: Option<DependencyGuard>,
     unusable: Vec<u32>,
     expansion: Option<Expansion>,
@@ -105,12 +122,23 @@ impl ShownInstances {
     pub(super) fn serial(&self) -> u64 {
         self.serial.get()
     }
+
+    fn kept_look(&self) -> Option<u64> {
+        (self.views.load(Ordering::Relaxed) > 0).then(|| self.look.get())
+    }
 }
 
 impl Shown {
-    fn is_current(&self, map: &(u64, u64, Option<PathBuf>)) -> bool {
+    fn is_current(&self) -> bool {
         let is_fresh = self.problem.is_none() || self.looked.elapsed() < self.retry_after;
-        self.map == *map && is_fresh && self.has_same_files()
+        is_fresh && self.has_same_files()
+    }
+
+    fn is_certain(&self) -> bool {
+        let files = self.files.as_ref();
+        let has_same_contents =
+            || files.is_none_or(|files| files.verify_contents(&Control::default()).is_ok());
+        self.problem.is_none() && has_same_contents()
     }
 
     /// A map that is too large stays that way until it is edited.
@@ -128,14 +156,13 @@ impl Shown {
         let recipients = |shown: &Self| {
             CompiledMap::new(document, shown.expansion.clone()).recipients_in_instances()
         };
-        let reads_same_files = match (&self.files, &before.files) {
-            (Some(now), Some(before)) => now.reads_same_files(before),
+        let read_the_same = match (&self.files, &before.files) {
+            (Some(now), Some(before)) => now.read_the_same(before),
             (now, before) => now.is_none() && before.is_none(),
         };
         self.problem == before.problem
             && self.unusable == before.unusable
-            && reads_same_files
-            && before.has_same_files()
+            && read_the_same
             && recipients(self) == recipients(before)
     }
 }
@@ -617,10 +644,14 @@ impl Session {
             self.document.revision(),
             self.path.clone(),
         );
+        let look = self.shown_instances.kept_look();
+        let is_kept = |old: &Shown| look.is_some() && old.look == look;
+        let is_usable =
+            |old: &Shown| old.map == map && !old.is_outdated && (is_kept(old) || old.is_current());
         let mut shown = self.shown_instances.shown.borrow_mut();
         let old = shown.take();
         let shown = shown.insert(match old {
-            Some(old) if old.is_current(&map) => old,
+            Some(old) if is_usable(&old) => Shown { look, ..old },
             old => {
                 let start = Instant::now();
                 let built = self.link_check().build(self.document.vmf());
@@ -631,6 +662,8 @@ impl Session {
                         true => Duration::MAX,
                         false => RETRY_TIME.max(start.elapsed() * RETRY_PAUSE),
                     },
+                    is_outdated: false,
+                    look,
                     expansion: built.expansion(&self.document),
                     problem: built.problem(),
                     unusable: built.unusable.into_keys().collect(),
@@ -667,7 +700,7 @@ impl Session {
     pub fn instances_notice(&self) -> Option<String> {
         let problem = self.instances_problem()?;
         Some(format!(
-            "Links may lead to more entities, because not all instances could be read. {problem}"
+            "Links may lead to other entities, because not all instances could be read. {problem}"
         ))
     }
 
@@ -684,14 +717,24 @@ impl Session {
     }
 
     /// The built map for what depends on it now. An instance that could not be
-    /// read a moment ago is read again.
+    /// read a moment ago is read again, and so is one with other content.
     pub(super) fn map_now(&self) -> CompiledMap<'_> {
         if let Some(shown) = &mut *self.shown_instances.shown.borrow_mut()
             && shown.can_change()
+            && !shown.is_certain()
         {
-            shown.retry_after = Duration::ZERO;
+            shown.is_outdated = true;
         }
         self.shown_map()
+    }
+
+    /// Files can change, and be read again, between two parts of one answer.
+    pub fn one_look(&self) -> OneLook {
+        let ShownInstances { views, look, .. } = &self.shown_instances;
+        if views.fetch_add(1, Ordering::Relaxed) == 0 {
+            look.set(look.get() + 1);
+        }
+        OneLook(views.clone())
     }
 
     /// Whether the files of instances still are what someone has `seen`. They can
@@ -769,7 +812,7 @@ impl Session {
         }
     }
 
-    /// Why their links may find more than these views show.
+    /// Why their links may lead elsewhere than these views show.
     pub(super) fn problem_for_copies(&self, copies: &Document) -> Option<String> {
         match copies.vmf().entities.is_empty() {
             true => None,

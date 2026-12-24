@@ -409,7 +409,7 @@ impl Session {
             return Err("Map or definitions changed. Cancel and reopen the rename preview.".into());
         }
         let mut plan = references::plan(
-            &self.link_check().map(&self.document),
+            &self.map_now(),
             &self.definitions,
             draft.entity,
             &draft.new_name,
@@ -534,7 +534,7 @@ impl Session {
         map_core::edit::change_properties(&mut changed, changes)
             .map_err(|error| error.to_string())?;
         let plan = references::plan_with_changes(
-            &self.link_check().map(&self.document),
+            &self.map_now(),
             &self.definitions,
             entity,
             name,

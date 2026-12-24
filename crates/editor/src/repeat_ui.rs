@@ -58,6 +58,7 @@ impl Context {
 struct State {
     context: RefCell<Option<Context>>,
     token: Cell<Option<u64>>,
+    seen_instances: Cell<Option<u64>>,
     tint: HiddenTint,
 }
 
@@ -420,6 +421,16 @@ fn preview(tool: &RepeatTool, session: &mut Session, state: &State) -> Result<()
     };
     state.token.set(report["preview"]["token"].as_u64());
     present(tool, &report);
+    let has_entities = used.ids.iter().any(|id| matches!(id, ObjectId::Entity(_)));
+    let instances = session.outside_changes().instances;
+    let seen = state.seen_instances.replace(Some(instances));
+    if has_entities && seen.is_some_and(|seen| seen != instances) {
+        tool.set_held(true);
+        tool.set_message(
+            "An instance changed, so links may lead elsewhere. Check the preview, then create the copies."
+                .into(),
+        );
+    }
     Ok(())
 }
 
@@ -559,6 +570,8 @@ fn adopt_shared(tool: &RepeatTool, session: &Session, state: &State) -> Result<b
         definitions: session.definitions_serial(),
     });
     state.token.set(preview["token"].as_u64());
+    let instances = session.outside_changes().instances;
+    state.seen_instances.set(Some(instances));
     present(tool, &report);
     Ok(true)
 }
@@ -666,6 +679,8 @@ impl Controller {
             self.state.tint.restore(session);
         }
         tool.set_last_settings_available(session.last_repeat_array_settings().is_some());
+        tool.set_held(false);
+        self.state.seen_instances.set(None);
         match adopt_shared(&tool, session, &self.state) {
             Ok(true) => return,
             Ok(false) => {}

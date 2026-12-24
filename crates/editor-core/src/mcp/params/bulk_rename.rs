@@ -33,6 +33,7 @@ pub(in crate::mcp) struct RenameBatchTokenArgs {
 }
 
 pub(in crate::mcp) fn rename_batch_json(session: &Session, token: u64) -> Result<Value, String> {
+    let _look = session.one_look();
     let plan = session.entity_rename_batch_preview(token)?;
     let changed = plan
         .names

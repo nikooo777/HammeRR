@@ -270,7 +270,7 @@ In `get_entity_connections`, `targets` lists up to 256 entities of this map and
 `target_count` counts them all. `targets_in_instances` counts those in instances,
 which have no ID here. `incoming_error` says why `incoming` could not be listed; the other
 parts still count. `instances_error` says why an instance could not be read, so links may
-reach entities that are not listed. `get_connection_choices`, `get_entity_references`, both
+reach other entities than those listed. `get_connection_choices`, `get_entity_references`, both
 kinds of rename previews and `get_map_info.connection_draft` have it too.
 In `get_connection_choices`, `inputs_error` says why the inputs of a target are not known,
 for example when an instance file is missing.
@@ -3634,8 +3634,9 @@ always lead outside first, and up to 32
 `destination_matches` for each; `external_link_count` and `destination_match_count` are the
 totals. `destination_matches_in_instances` counts those in instances, found by name or by
 class, which have no ID in this map. `external_link_count_only_with_cut_names` counts the
-entries of that kind. `payload.instances_error` says why an instance could not be read, so
-these links may find more than the counts show.
+entries of that kind. `payload.instances_error` says why an instance could not be read. The
+links may then find other entities than those counted: more of them, or a name in an
+instance instead of entities of this map that were found by class.
 
 `export_clipboard` takes the exact `payload.content_revision`. Its default
 `destination: "response"` returns UTF-8 VMF text for `import_clipboard` in another

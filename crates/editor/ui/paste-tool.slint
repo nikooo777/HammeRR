@@ -6,6 +6,7 @@ export global PasteTool {
     in property <string> title: "Paste special";
     in property <string> contents;
     in property <string> links;
+    in property <string> instances-notice;
     in property <string> renames;
     in property <int> outside-links;
     in property <bool> can-restore;
@@ -29,6 +30,7 @@ export global PasteTool {
     in-out property <string> token;
     in-out property <string> stamp;
     in-out property <string> seen-contents;
+    in-out property <string> seen-instances;
     in-out property <bool> refused;
     in-out property <bool> import-failed;
     in-out property <bool> promised-old-names;
@@ -80,6 +82,7 @@ export component PastePanel inherits ToolPanel {
     if PasteTool.can-restore: CheckBox { text: "Give cut objects their old names back"; checked <=> PasteTool.restore-names; toggled => { root.preview-due = true; } }
     if PasteTool.outside-links > 0: CheckBox { text: "Keep links to objects outside the copy"; checked <=> PasteTool.keep-links; toggled => { root.preview-due = true; } }
     if PasteTool.outside-links > 0: MutedText { text: PasteTool.links; }
+    if PasteTool.instances-notice != "": Text { text: PasteTool.instances-notice; wrap: word-wrap; color: Theme.warning; }
     if PasteTool.renames != "": SectionHeader { text: "New names"; inset: false; expanded <=> root.show-names; }
     if PasteTool.renames != "" && root.show-names: MutedText { text: PasteTool.renames; }
 }

@@ -502,6 +502,7 @@ impl Session {
         let Some(batch) = &draft.batch else {
             return Value::Null;
         };
+        let _look = self.one_look();
         let planned = self.plan_connection_batch();
         let original = batch
             .rows

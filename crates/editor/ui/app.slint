@@ -3004,7 +3004,7 @@ export component AppWindow inherits Window {
         if root.docked-tool == DockedTool.hollow && HollowTool.ready { HollowTool.apply(); return true; }
         if root.docked-tool == DockedTool.carve && CarveTool.ready { CarveTool.apply(); return true; }
         if root.docked-tool == DockedTool.merge && MergeTool.ready { MergeTool.apply(); return true; }
-        if (root.docked-tool == DockedTool.array || root.docked-tool == DockedTool.scatter) && RepeatTool.ready { RepeatTool.apply(); return true; }
+        if (root.docked-tool == DockedTool.array || root.docked-tool == DockedTool.scatter) && RepeatTool.ready && !RepeatTool.held { RepeatTool.apply(); return true; }
         if root.docked-tool == DockedTool.placement && PlacementTool.ready { PlacementTool.apply(); return true; }
         if root.docked-tool == DockedTool.shape && ShapeTool.ready { ShapeTool.apply(); return true; }
         if root.docked-tool == DockedTool.polygon && PolygonTool.ready { PolygonTool.apply(); return true; }

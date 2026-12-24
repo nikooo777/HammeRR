@@ -209,7 +209,7 @@ impl Session {
             clipboard: self.outside_changes.clipboard
                 + SYSTEM_CLIPBOARD_CHANGES.load(Ordering::SeqCst),
             clipboard_is_written,
-            instances: self.shown_instances.serial(),
+            instances: self.shown_instances.changes(),
             shown: self.outside_changes.shown + shared_lists::changes_by_agents(),
             ..self.outside_changes
         }

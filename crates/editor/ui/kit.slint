@@ -612,6 +612,7 @@ export component ToolFooter inherits VerticalLayout {
     vertical-stretch: 0;
     in property <string> summary;
     in property <string> message;
+    in property <bool> shows-summary: root.message == "";
     in property <string> cancel-text: "Cancel";
     in property <string> apply-text: "Apply";
     in property <bool> ready;
@@ -622,7 +623,7 @@ export component ToolFooter inherits VerticalLayout {
         padding: Theme.space-lg;
         spacing: Theme.space;
         if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }
-        if root.message == "" && root.summary != "": Text { text: root.summary; color: Theme.text-muted; wrap: word-wrap; }
+        if root.shows-summary && root.summary != "": Text { text: root.summary; color: Theme.text-muted; wrap: word-wrap; }
         HorizontalLayout {
             spacing: Theme.space;
             Button { text: root.cancel-text; clicked => { root.cancel(); } }
@@ -684,6 +685,7 @@ export component ToolPanel inherits VerticalLayout {
             ToolFooter {
                 summary: root.summary;
                 message: root.message;
+                shows-summary: root.message == "" || root.ready;
                 cancel-text: root.cancel-text;
                 apply-text: root.apply-text;
                 ready: (root.ready || root.preview-due) && !root.held;

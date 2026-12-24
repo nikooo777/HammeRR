@@ -10,7 +10,7 @@ use slint::{ComponentHandle, VecModel};
 use std::{cell::RefCell, rc::Rc};
 
 const PAGE: usize = MAX_GALLERY_ENTRIES;
-type Observation = (u64, u64, u64, u64, u64, u64, u64);
+type Observation = (u64, u64, u64, u64, u64, u64, u64, u64);
 
 fn observation(session: &Session, registry_revision: u64) -> Observation {
     (
@@ -21,6 +21,7 @@ fn observation(session: &Session, registry_revision: u64) -> Observation {
         session.build_content_epoch(),
         session.definitions_serial(),
         session.prefab_thumbnail_serial(),
+        session.outside_changes().instances,
     )
 }
 
@@ -238,6 +239,10 @@ fn refresh_thumbnail(window: &PrefabsWindow, session: &Session, selected: Option
 }
 fn refresh(window: &PrefabsWindow, session: &Session, state: &RefCell<Form>, force: bool) {
     let mut form = state.borrow_mut();
+    if form.selected.is_some() {
+        session.look_at_instances();
+    }
+    let _look = session.one_look();
     let seen = observation(session, session.prefab_registry_serial());
     if !force && form.seen == Some(seen) {
         return;
@@ -439,8 +444,12 @@ fn refresh(window: &PrefabsWindow, session: &Session, state: &RefCell<Form>, for
                     .unwrap_or("Reference analysis could not be read")
             ),
         };
+        let problem = selected["instances_error"].as_str();
+        let notice = problem.map_or_else(String::new, |problem| {
+            format!("\n{}", Session::notice_of(problem))
+        });
         format!(
-            "{} · {}\n{links}\n{}",
+            "{} · {}\n{links}{notice}\n{}",
             crate::count::count(
                 selected["objects"].as_u64().unwrap_or_default() as usize,
                 "object",

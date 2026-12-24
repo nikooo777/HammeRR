@@ -2104,7 +2104,8 @@ Procedural `!` targets keep their intrinsic behavior. Ambiguous internal links
 and unsupported scripted or numeric references still refuse.
 `preview.narrowed_references` counts copied links whose name also belongs to
 entities outside the sources: the copies reach only each other. `"reject"`
-refuses them.
+refuses them. `preview.instances_error` says why an instance could not be read for the
+preview, so entities with the new names may already be in it.
 
 `get_repeat_array.last_settings` is null until an array is successfully applied.
 It then reports `count`, `translation`, `rotation`, `scale`, `space`,
@@ -3656,6 +3657,10 @@ listed tag. Pass the same filters to `render_prefab_gallery`.
 committed selection or explicit IDs and retains its organization. `organize_prefab`
 takes `organization: {category, tags}`. Use `rename_prefab` and `delete_prefab` for
 file management. These operations leave placed copies and map history unchanged.
+
+`selected.external_link_count` counts the links that lead outside the prefab in this map.
+Entities of instances can decide whether an input takes a name, so
+`selected.instances_error` says why an instance could not be read.
 
 Malformed metadata reports `organization: null` and `organization_error`.
 Name browsing and Delete remain available. `complete`, `catalog_complete` and

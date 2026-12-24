@@ -197,6 +197,15 @@ impl Session {
             .map(|preview| preview.token)
     }
 
+    /// The files of instances that the preview read for its links and names.
+    pub fn instances_in_paste(&self) -> Option<&str> {
+        self.reached_by_paste().map(|reach| &*reach.contents)
+    }
+
+    pub(super) fn reached_by_paste(&self) -> Option<&Reach> {
+        self.geometry.clipboard.preview.as_ref()?.reach.as_ref()
+    }
+
     pub fn can_restore_cut_names(&self) -> bool {
         self.geometry
             .clipboard

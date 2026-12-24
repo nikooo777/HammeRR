@@ -58,7 +58,7 @@ fn set_vector(tool: &PasteTool, setters: [Setter; 3], value: DVec3) {
 const NEW_NAMES: &str = "The map changed after the cut, so the objects get new names. Check the preview, then click Paste.";
 
 const INSTANCE_CHANGED: &str =
-    "An instance changed, so links may lead elsewhere. Check the preview, then click Paste.";
+    "An instance changed, so links or names may be different. Check the preview, then click Paste.";
 
 fn restores_names(tool: &PasteTool, session: &Session) -> bool {
     session.can_restore_cut_names() && tool.get_restore_names()
@@ -146,6 +146,8 @@ fn present(tool: &PasteTool, session: &Session) {
     tool.set_seen_instances(instances(session));
     if !preview.is_null() {
         tool.set_seen_contents(contents(session));
+        let previewed = session.instances_in_paste().unwrap_or_default();
+        tool.set_previewed_instances(previewed.into());
     }
     tool.set_ready(preview["valid"] == true && !tool.get_refused());
     let objects = payload["objects"].as_array().map_or(0, Vec::len);
@@ -185,8 +187,6 @@ fn present(tool: &PasteTool, session: &Session) {
         Some(_) => "not found",
         None => "not in this map",
     };
-    let notice = notice.filter(|_| outside_links > 0 || restores);
-    tool.set_instances_notice(notice.unwrap_or_default().into());
     let mut listed = 0;
     let mut lines = Vec::new();
     for link in payload["external_links"].as_array().into_iter().flatten() {
@@ -217,18 +217,17 @@ fn present(tool: &PasteTool, session: &Session) {
     }
     tool.set_links(lines.join("\n").into());
     let name = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    tool.set_renames(
-        preview["result"]["names"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|entry| (name(&entry["before"]), name(&entry["after"])))
-            .filter(|(before, after)| before != after)
-            .map(|(before, after)| format!("{before} → {after}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-            .into(),
-    );
+    let renames = preview["result"]["names"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| (name(&entry["before"]), name(&entry["after"])))
+        .filter(|(before, after)| before != after)
+        .map(|(before, after)| format!("{before} → {after}"))
+        .collect::<Vec<_>>();
+    let notice = notice.filter(|_| outside_links > 0 || restores || !renames.is_empty());
+    tool.set_instances_notice(notice.unwrap_or_default().into());
+    tool.set_renames(renames.join("\n").into());
 }
 
 fn preview(tool: &PasteTool, session: &mut Session) {
@@ -257,14 +256,16 @@ fn preview(tool: &PasteTool, session: &mut Session) {
     tool.set_refused(result.is_err());
     let is_previewed = result.is_ok();
     tool.set_message(result.err().unwrap_or_default().into());
+    let previewed = tool.get_previewed_instances();
     let seen_instances = tool.get_seen_instances();
-    let had_outside_links = tool.get_outside_links() > 0;
     present(tool, session);
-    let may_lead_elsewhere = is_previewed
-        && !seen_instances.is_empty()
-        && seen_instances != tool.get_seen_instances()
-        && (had_outside_links || tool.get_outside_links() > 0);
-    if let Some(changed) = changed.or(may_lead_elsewhere.then_some(INSTANCE_CHANGED)) {
+    let is_new = if previewed.is_empty() {
+        !seen_instances.is_empty() && seen_instances != tool.get_seen_instances()
+    } else {
+        previewed != tool.get_previewed_instances()
+    };
+    let is_new = is_new && is_previewed && session.instances_in_paste().is_some();
+    if let Some(changed) = changed.or(is_new.then_some(INSTANCE_CHANGED)) {
         tool.set_held(true);
         tool.set_message(changed.into());
     }
@@ -284,6 +285,7 @@ pub fn open(app: &AppWindow, session: &mut Session) {
     tool.set_promised_old_names(false);
     tool.set_import_failed(false);
     tool.set_seen_instances("".into());
+    tool.set_previewed_instances("".into());
     if let Some(options) = session.paste_options() {
         load(&tool, &options);
         present(&tool, session);
@@ -322,13 +324,13 @@ pub fn refresh(tool: &PasteTool, session: &Session) {
         return;
     }
     session.look_at_instances();
-    if tool.get_stamp() == session.clipboard_stamp()
-        && tool.get_seen_instances() == instances(session)
-    {
+    let is_behind = tool.get_seen_instances() != instances(session);
+    if tool.get_stamp() == session.clipboard_stamp() && !is_behind {
         tool.set_ready(session.paste_options().is_some() && !tool.get_refused());
         return;
     }
-    if tool.get_token() != token(session) {
+    let is_replaced = tool.get_token() != token(session);
+    if is_replaced {
         let message = match session.paste_options() {
             Some(options) => {
                 tool.set_import_failed(false);
@@ -341,6 +343,8 @@ pub fn refresh(tool: &PasteTool, session: &Session) {
         tool.set_message(message.into());
     }
     present(tool, session);
+    let has_preview = !tool.get_token().is_empty() || tool.get_refused();
+    tool.set_preview_due(is_behind && !is_replaced && has_preview);
 }
 
 pub fn place(

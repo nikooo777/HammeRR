@@ -58,8 +58,21 @@ impl Context {
 struct State {
     context: RefCell<Option<Context>>,
     token: Cell<Option<u64>>,
-    seen_instances: Cell<Option<u64>>,
+    previewed_instances: RefCell<Option<String>>,
+    seen_instances: Cell<u64>,
     tint: HiddenTint,
+}
+
+impl State {
+    /// Whether the last preview read other files than the one before.
+    fn shows_other_instances(&self, session: &Session) -> bool {
+        self.seen_instances.set(session.outside_changes().instances);
+        let now = session.instances_in_repeat().map(str::to_owned);
+        let before = self.previewed_instances.replace(now.clone());
+        before
+            .zip(now)
+            .is_some_and(|(before, now)| !before.is_empty() && before != now)
+    }
 }
 
 pub struct Controller {
@@ -350,6 +363,7 @@ fn drop_draft(tool: &RepeatTool, session: &mut Session, state: &State) {
     tool.set_ready(false);
     tool.set_summary("".into());
     tool.set_detail("".into());
+    tool.set_instances_notice("".into());
     tool.set_message("".into());
 }
 
@@ -394,6 +408,11 @@ fn present(tool: &RepeatTool, report: &Value) {
             .into(),
     );
     let names = name_changes(preview);
+    let problem = preview["instances_error"].as_str();
+    let notice = problem
+        .filter(|_| !names.is_empty())
+        .map(Session::notice_of);
+    tool.set_instances_notice(notice.unwrap_or_default().into());
     let hidden = names.len().saturating_sub(LISTED_NAMES);
     let mut lines = names.into_iter().take(LISTED_NAMES).collect::<Vec<_>>();
     if hidden > 0 {
@@ -421,13 +440,10 @@ fn preview(tool: &RepeatTool, session: &mut Session, state: &State) -> Result<()
     };
     state.token.set(report["preview"]["token"].as_u64());
     present(tool, &report);
-    let has_entities = used.ids.iter().any(|id| matches!(id, ObjectId::Entity(_)));
-    let instances = session.outside_changes().instances;
-    let seen = state.seen_instances.replace(Some(instances));
-    if has_entities && seen.is_some_and(|seen| seen != instances) {
+    if state.shows_other_instances(session) {
         tool.set_held(true);
         tool.set_message(
-            "An instance changed, so links may lead elsewhere. Check the preview, then create the copies."
+            "An instance changed, so links or names may be different. Check the preview, then create the copies."
                 .into(),
         );
     }
@@ -570,8 +586,7 @@ fn adopt_shared(tool: &RepeatTool, session: &Session, state: &State) -> Result<b
         definitions: session.definitions_serial(),
     });
     state.token.set(preview["token"].as_u64());
-    let instances = session.outside_changes().instances;
-    state.seen_instances.set(Some(instances));
+    state.shows_other_instances(session);
     present(tool, &report);
     Ok(true)
 }
@@ -680,7 +695,9 @@ impl Controller {
         }
         tool.set_last_settings_available(session.last_repeat_array_settings().is_some());
         tool.set_held(false);
-        self.state.seen_instances.set(None);
+        self.state.previewed_instances.take();
+        let instances = session.outside_changes().instances;
+        self.state.seen_instances.set(instances);
         match adopt_shared(&tool, session, &self.state) {
             Ok(true) => return,
             Ok(false) => {}
@@ -713,6 +730,14 @@ impl Controller {
         if token.is_none() && self.state.token.take().is_some() {
             tool.set_ready(false);
             tool.set_summary("".into());
+            tool.set_instances_notice("".into());
+        }
+        session.look_at_instances();
+        let instances = session.outside_changes().instances;
+        let is_behind = self.state.seen_instances.replace(instances) != instances;
+        let has_preview = self.state.token.get().is_some() || !tool.get_message().is_empty();
+        if is_behind && has_preview {
+            tool.set_preview_due(true);
         }
         let current = self
             .state

@@ -88,10 +88,14 @@ pub(super) struct ShownInstances {
     shown: RefCell<Option<Shown>>,
     /// Counts what changed without an edit of the map.
     serial: Cell<u64>,
+    /// The same for instances that are only in the paste preview.
+    in_paste: Cell<u64>,
     watched: Cell<Option<Instant>>,
     /// How many views keep to one look at the moment, and which look it is.
     views: Arc<AtomicUsize>,
     look: Cell<u64>,
+    /// The last look that also compared what the files contain.
+    certain_look: Cell<Option<u64>>,
 }
 
 /// While it lives, all that a view tells about instances comes from one look.
@@ -119,8 +123,8 @@ struct Shown {
 }
 
 impl ShownInstances {
-    pub(super) fn serial(&self) -> u64 {
-        self.serial.get()
+    pub(super) fn changes(&self) -> u64 {
+        self.serial.get() + self.in_paste.get()
     }
 
     fn kept_look(&self) -> Option<u64> {
@@ -131,7 +135,7 @@ impl ShownInstances {
 impl Shown {
     fn is_current(&self) -> bool {
         let is_fresh = self.problem.is_none() || self.looked.elapsed() < self.retry_after;
-        is_fresh && self.has_same_files()
+        is_fresh && are_unchanged(self.files.as_ref())
     }
 
     fn is_certain(&self) -> bool {
@@ -146,23 +150,15 @@ impl Shown {
         self.retry_after != Duration::MAX
     }
 
-    fn has_same_files(&self) -> bool {
-        let files = self.files.as_ref();
-        files.is_none_or(|files| files.verify_metadata().is_ok())
-    }
-
     /// Whether links of the same map still find the same.
     fn leads_to_same(&self, before: &Self, document: &Document) -> bool {
         let recipients = |shown: &Self| {
             CompiledMap::new(document, shown.expansion.clone()).recipients_in_instances()
         };
-        let read_the_same = match (&self.files, &before.files) {
-            (Some(now), Some(before)) => now.read_the_same(before),
-            (now, before) => now.is_none() && before.is_none(),
-        };
+        let contents = |shown: &Self| shown.files.as_ref().map(DependencyGuard::contents);
         self.problem == before.problem
             && self.unusable == before.unusable
-            && read_the_same
+            && contents(self) == contents(before)
             && recipients(self) == recipients(before)
     }
 }
@@ -206,6 +202,15 @@ impl Built {
             1 => format!("{} Another instance has a problem too.", first.message),
             more => format!("{} {more} more instances have problems too.", first.message),
         })
+    }
+
+    /// Tells whether another look read the same.
+    fn contents(&self) -> String {
+        let failure = self.failure.as_ref();
+        self.files.as_ref().map_or_else(
+            || failure.map_or_else(String::new, |failure| failure.message.clone()),
+            DependencyGuard::contents,
+        )
     }
 
     fn expansion(&self, document: &Document) -> Option<Expansion> {
@@ -307,6 +312,10 @@ impl Built {
     }
 }
 
+fn are_unchanged(files: Option<&DependencyGuard>) -> bool {
+    files.is_none_or(|files| files.verify_metadata().is_ok())
+}
+
 fn is_about_names(error: &Diagnostic) -> bool {
     error.code == Some(DiagnosticCode::InstanceName)
 }
@@ -348,10 +357,21 @@ impl InstancesAtCut {
 
 /// Who links can find in instances before and after an edit that copies them.
 /// Nobody is known in a map that is too large, which an edit can change.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub(super) struct Reach {
     before: Vec<InstanceRecipient>,
     after: Vec<InstanceRecipient>,
+    /// The files that were read for it, also those of copied instances.
+    files: Option<DependencyGuard>,
+    pub(super) contents: String,
+    pub(super) problem: Option<String>,
+    is_outdated: Cell<bool>,
+}
+
+impl Reach {
+    fn becomes_outdated(&self) -> bool {
+        !are_unchanged(self.files.as_ref()) && !self.is_outdated.replace(true)
+    }
 }
 
 /// The map in a preview, and who the links of its copies find in instances.
@@ -564,6 +584,10 @@ impl LinkCheck<'_> {
         let reach = planned.map(|planned| Reach {
             before: planned.to_vec(),
             after: map.recipients_in_instances(),
+            files: after.files.clone(),
+            contents: after.contents(),
+            problem: after.problem(),
+            is_outdated: Cell::new(!are_unchanged(after.files.as_ref())),
         });
         if let Some(reach) = &reach {
             let is_changed = |id: u32| changes.instances.contains(&id);
@@ -698,10 +722,14 @@ impl Session {
 
     /// The same for the user.
     pub fn instances_notice(&self) -> Option<String> {
-        let problem = self.instances_problem()?;
-        Some(format!(
+        self.instances_problem()
+            .map(|problem| Self::notice_of(&problem))
+    }
+
+    pub fn notice_of(problem: &str) -> String {
+        format!(
             "Links may lead to other entities, because not all instances could be read. {problem}"
-        ))
+        )
     }
 
     /// Notices about once a second when the files of instances changed.
@@ -712,6 +740,11 @@ impl Session {
             .is_none_or(|looked| looked.elapsed() >= RETRY_TIME);
         if is_due {
             self.shown_map();
+            let pasted = self.reached_by_paste();
+            if pasted.is_some_and(Reach::becomes_outdated) {
+                let changes = &self.shown_instances.in_paste;
+                changes.set(changes.get() + 1);
+            }
             looked.set(Some(Instant::now()));
         }
     }
@@ -719,7 +752,10 @@ impl Session {
     /// The built map for what depends on it now. An instance that could not be
     /// read a moment ago is read again, and so is one with other content.
     pub(super) fn map_now(&self) -> CompiledMap<'_> {
-        if let Some(shown) = &mut *self.shown_instances.shown.borrow_mut()
+        let look = self.shown_instances.kept_look();
+        let last = self.shown_instances.certain_look.replace(look);
+        if (look.is_none() || last != look)
+            && let Some(shown) = &mut *self.shown_instances.shown.borrow_mut()
             && shown.can_change()
             && !shown.is_certain()
         {
@@ -741,7 +777,7 @@ impl Session {
     /// change between two looks, just before something is applied.
     pub(super) fn keep_seen_instances(&self, seen: u64) -> Result<(), String> {
         self.map_now();
-        match self.shown_instances.serial() == seen {
+        match self.shown_instances.serial.get() == seen {
             true => Ok(()),
             false => Err(CHANGED_JUST_NOW.into()),
         }

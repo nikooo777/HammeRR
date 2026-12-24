@@ -108,6 +108,12 @@ impl Session {
         )
     }
 
+    /// The files of instances that the preview read for its links and names.
+    pub fn instances_in_repeat(&self) -> Option<&str> {
+        let preview = self.geometry.repeat.preview.as_ref()?;
+        preview.reach.as_ref().map(|reach| &*reach.contents)
+    }
+
     pub fn repeat_array(&self) -> Value {
         let preview = self.geometry.repeat.preview.as_ref().map(|preview| {
             let objects = preview.result.objects();
@@ -136,6 +142,7 @@ impl Session {
                 }).collect::<Vec<_>>(),
                 "object_count": objects.len(),
                 "narrowed_references": preview.result.narrowed_references,
+                "instances_error": preview.reach.as_ref().and_then(|reach| reach.problem.as_ref()),
                 "valid":stale.is_none(),"stale_error":stale,
             });
             match &preview.intent {

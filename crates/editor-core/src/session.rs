@@ -23,7 +23,7 @@ use source_formats::vmf::{Vmf, parse_vec3};
 use crate::game;
 use crate::inspector;
 use crate::spatial;
-use link_check::{LinkCheck, NewNames, Reach};
+use link_check::{DIFFERS_FROM_PREVIEW, LinkCheck, NewNames, Previewed};
 use save_all::MapFile;
 
 pub mod arrangement;
@@ -2264,13 +2264,13 @@ impl Session {
         self.edit_as_shown(actor, label, new_names, None, f)
     }
 
-    /// Applies a copy whose preview showed these entities in the instances.
+    /// Applies only what a preview has shown.
     fn edit_as_shown<R>(
         &mut self,
         actor: Actor,
         label: &str,
         new_names: NewNames<'_>,
-        shown: Option<&Reach>,
+        previewed: Option<Previewed<'_>>,
         f: impl FnOnce(&mut Transaction) -> Result<R, EditError>,
     ) -> Result<R, String> {
         let before = self.document.revision();
@@ -2291,7 +2291,11 @@ impl Session {
         let result = self
             .document
             .edit_with_finalizer(label, f, |tx, _| {
-                links.check(tx, new_names, shown).map(|_| ())
+                if previewed.is_some_and(|previewed| tx.document().vmf() != previewed.map) {
+                    return Err(EditError::Invalid(DIFFERS_FROM_PREVIEW.into()));
+                }
+                let reach = previewed.and_then(|previewed| previewed.reach);
+                links.check(tx, new_names, reach).map(|_| ())
             })
             .map_err(|e| e.to_string())?;
         if self.document.revision() != before {

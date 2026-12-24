@@ -13,9 +13,11 @@ impl EditorServer {
         run(|| {
             let session = self.session();
             let sources = connection_source_ids(args.ids.as_deref())?;
-            session.show_connection_draft(Actor::Agent, |session| {
-                session.connection_batch_state(sources.as_deref())
-            })
+            session.show_connection_draft(
+                Actor::Agent,
+                |session| session.connection_batch_state(sources.as_deref()),
+                Result::is_ok,
+            )
         })
     }
 

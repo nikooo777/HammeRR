@@ -289,10 +289,18 @@ impl Session {
     }
 
     /// What the user or an agent gets to see here is what they can apply.
-    pub fn show_connection_draft<R>(&self, actor: Actor, show: impl FnOnce(&Self) -> R) -> R {
+    pub fn show_connection_draft<R>(
+        &self,
+        actor: Actor,
+        show: impl FnOnce(&Self) -> R,
+        has_shown_it: impl FnOnce(&R) -> bool,
+    ) -> R {
+        let Some(draft) = &self.connection_draft else {
+            return show(self);
+        };
         let instances = self.instances_serial_now();
         let shown = show(self);
-        if let Some(draft) = &self.connection_draft {
+        if has_shown_it(&shown) {
             draft.seen_instances.by(actor).set(instances);
         }
         shown

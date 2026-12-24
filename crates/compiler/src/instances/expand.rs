@@ -31,6 +31,8 @@ struct Placed {
     origin_custody: Vec<map_core::instance_order::OriginCustody>,
     /// Why the build refuses a name in it.
     misnamed: Option<Diagnostic>,
+    /// What the survey already counted.
+    repeated_work: usize,
 }
 
 struct EntitySpec {
@@ -370,16 +372,19 @@ impl<'a> Expansion<'a> {
     /// Reads the files of a root instance and notes its names, before anything is placed.
     pub fn survey(&mut self, root: &Entity) -> Result<Survey, NameError> {
         self.check_wasted_work()?;
-        if self.survey_work > MAX_SURVEY_WORK {
+        let allowance = MAX_SURVEY_WORK.saturating_sub(self.survey_work);
+        if allowance == 0 {
             return Err("Not looked into, because the instances need too much work".into());
         }
         admit_helper(root, false)?;
-        let mut survey = Survey { work: 0 };
+        let unavailable = MAX_GEOMETRY_WORK.saturating_sub(allowance);
+        let mut survey = Survey { work: unavailable };
         let mut path = Vec::with_capacity(MAX_EXPANSION_DEPTH);
         let mut ancestors = vec![self.source.root.clone()];
         let surveyed =
             self.survey_placement(root, root, &mut path, &mut ancestors, &mut 0, &mut survey);
-        self.survey_work = self.survey_work.saturating_add(survey.work);
+        survey.work -= unavailable;
+        self.survey_work += survey.work;
         if let Err(error) = surveyed {
             self.names.forget(root.id);
             return Err(error);
@@ -581,12 +586,11 @@ impl<'a> Expansion<'a> {
                     .classname()
                     .is_some_and(|class| class.eq_ignore_ascii_case("func_instance"))
                 {
-                    let mut counted_in_survey = 0;
                     let effective = bindings
                         .resolve(
                             entity,
                             |entity| admit_helper(entity, false),
-                            &mut counted_in_survey,
+                            &mut self.placed.repeated_work,
                             self.control,
                         )
                         .map_err(|error| {
@@ -1387,21 +1391,21 @@ impl<'a> Expansion<'a> {
         let mut hulls = crate::visclusters::HullBudget::default();
         for solid in solids {
             self.control.checkpoint().map_err(EditError::Invalid)?;
+            crate::visclusters::source_rules(entity, solid).map_err(EditError::Invalid)?;
+            let geometry = checked_solid_geometry_controlled(solid, self.control)
+                .map_err(EditError::Invalid)?;
+            let unused = hulls.check(solid, &geometry).map_err(EditError::Invalid)?;
+            self.control.checkpoint().map_err(EditError::Invalid)?;
+            let used = crate::visclusters::hull_work(solid.sides.len()) - unused;
             self.work = self
                 .work
-                .checked_add(crate::visclusters::hull_work(solid.sides.len()))
+                .checked_add(used)
                 .filter(|&work| work <= MAX_GEOMETRY_WORK)
                 .ok_or_else(|| {
                     EditError::Invalid(
                         "Instance expansion exceeds its combined geometry-work limit".into(),
                     )
                 })?;
-            crate::visclusters::source_rules(entity, solid).map_err(EditError::Invalid)?;
-            let geometry = checked_solid_geometry_controlled(solid, self.control)
-                .map_err(EditError::Invalid)?;
-            let refund = hulls.check(solid, &geometry).map_err(EditError::Invalid)?;
-            self.control.checkpoint().map_err(EditError::Invalid)?;
-            self.work -= refund;
         }
         Ok(())
     }
@@ -1750,12 +1754,11 @@ impl<'a> Expansion<'a> {
     /// Drops what a root instance left behind that could not be placed. The
     /// other instances may use its share of the limits.
     fn take_back(&mut self, before: Used) {
-        self.placed = Placed::default();
+        let placed = std::mem::take(&mut self.placed);
         self.names.drop_placed();
         self.current_occurrence = None;
-        self.wasted_work = self
-            .wasted_work
-            .saturating_add(self.work.saturating_sub(before.work));
+        let work = self.work.saturating_sub(before.work);
+        self.wasted_work += work + placed.repeated_work;
         self.wasted_terrain_work = self
             .wasted_terrain_work
             .saturating_add(self.terrain.work.saturating_sub(before.terrain.work));

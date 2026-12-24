@@ -437,10 +437,22 @@ impl NameError {
         matches!(self, Self::Unusable(_)).then_some(DiagnosticCode::InstanceName)
     }
 
+    /// The innermost place and the reason matter most when not all of it fits.
     pub fn within(self, place: &str) -> Self {
+        const LEFT_OUT: &str = "… ";
+        let add_place = |message: String| {
+            if message.starts_with(LEFT_OUT) {
+                return message;
+            }
+            let longer = format!("{place}: {message}");
+            match longer.len() <= MAX_FIELD_BYTES {
+                true => longer,
+                false => format!("{LEFT_OUT}{message}"),
+            }
+        };
         match self {
-            Self::Unusable(message) => Self::Unusable(format!("{place}: {message}")),
-            Self::Other(message) => Self::Other(format!("{place}: {message}")),
+            Self::Unusable(message) => Self::Unusable(add_place(message)),
+            Self::Other(message) => Self::Other(add_place(message)),
         }
     }
 }

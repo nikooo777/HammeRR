@@ -3,7 +3,7 @@ use glam::DVec3;
 use map_core::{Document, EditError, ObjectId, repeat};
 use serde_json::{Value, json};
 
-use super::link_check::Reach;
+use super::link_check::{DIFFERS_FROM_PREVIEW, Previewed, Reach};
 pub use super::transform_pivot::PivotSource;
 use super::{Actor, NewNames, SelectMode, Session};
 
@@ -353,6 +353,10 @@ impl Session {
         let definitions = self.definitions.clone();
         let shown = preview.reach.clone();
         let in_instances = self.still_reached(shown.as_ref())?;
+        let previewed = Previewed {
+            map: &expected,
+            reach: shown.as_ref(),
+        };
         let result = self.edit_as_shown(
             actor,
             if kind == "array" {
@@ -361,14 +365,12 @@ impl Session {
                 "surface scatter"
             },
             NewNames::Unplanned,
-            shown.as_ref(),
+            Some(previewed),
             |tx| {
                 tx.set_recipients_in_instances(in_instances);
                 let result = repeat::create_plan(tx, &sources, &plan, &definitions)?;
-                if result != expected_result || tx.document().vmf() != &expected {
-                    return Err(EditError::Invalid(
-                        "Placement differs from its preview; preview the placement again".into(),
-                    ));
+                if result != expected_result {
+                    return Err(EditError::Invalid(DIFFERS_FROM_PREVIEW.into()));
                 }
                 Ok(result)
             },

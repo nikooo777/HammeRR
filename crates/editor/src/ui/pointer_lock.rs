@@ -399,16 +399,23 @@ struct Composition {
     is_over: bool,
     /// When the editor had handled everything that came with its end.
     handled_since: Option<Instant>,
+    /// Text that arrived in time was handled when the next events are.
+    has_expired: bool,
 }
 
-/// The text can arrive a moment after the composition is over.
+/// How long after its composition the text can arrive on X11.
 const COMPOSED_TEXT_DELAY: Duration = Duration::from_millis(100);
 
-impl Composition {
-    fn is_settled(&self) -> bool {
-        let handled = self.handled_since;
-        handled.is_some_and(|since| since.elapsed() >= COMPOSED_TEXT_DELAY)
-    }
+/// Other systems send the text together with the end of its composition.
+#[cfg(target_os = "linux")]
+fn sends_composed_text_later(event_loop: &ActiveEventLoop) -> bool {
+    use slint::winit_030::winit::platform::x11::ActiveEventLoopExtX11;
+    event_loop.is_x11()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn sends_composed_text_later(_event_loop: &ActiveEventLoop) -> bool {
+    false
 }
 
 #[derive(Default)]
@@ -435,13 +442,6 @@ impl Keyboard {
         event: &WindowEvent,
         focused: impl FnOnce() -> Option<FocusedText>,
     ) -> Option<FocusedText> {
-        if self
-            .composition
-            .as_ref()
-            .is_some_and(Composition::is_settled)
-        {
-            self.composition = None;
-        }
         let is_over = self.composition.as_ref().is_none_or(|it| it.is_over);
         match event {
             WindowEvent::Ime(Ime::Preedit(text, _)) if !text.is_empty() => {
@@ -450,6 +450,7 @@ impl Keyboard {
                         began_with,
                         is_over: false,
                         handled_since: None,
+                        has_expired: false,
                     });
                 }
             }
@@ -464,7 +465,10 @@ impl Keyboard {
             WindowEvent::Ime(Ime::Disabled) | WindowEvent::Focused(false) => {
                 self.composition = None;
             }
-            WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } if is_over => {
+            WindowEvent::KeyboardInput { event, .. } if is_over && event.state.is_pressed() => {
+                self.composition = None;
+            }
+            WindowEvent::MouseInput { state, .. } if is_over && state.is_pressed() => {
                 self.composition = None;
             }
             _ => {}
@@ -472,12 +476,16 @@ impl Keyboard {
         None
     }
 
-    fn events_are_handled(&mut self) {
-        if let Some(composition) = &mut self.composition
-            && composition.is_over
-        {
-            composition.handled_since.get_or_insert_with(Instant::now);
+    fn events_are_handled(&mut self, composed_text_comes_later: bool) {
+        let Some(composition) = self.composition.as_mut().filter(|it| it.is_over) else {
+            return;
+        };
+        if composition.has_expired || !composed_text_comes_later {
+            self.composition = None;
+            return;
         }
+        let since = composition.handled_since.get_or_insert_with(Instant::now);
+        composition.has_expired = since.elapsed() >= COMPOSED_TEXT_DELAY;
     }
 
     fn retire_pending(&mut self) {
@@ -790,12 +798,13 @@ impl CustomApplicationHandler for Handler {
         EventResult::PreventDefault
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) -> EventResult {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) -> EventResult {
         finish_input();
+        let composed_text_comes_later = sends_composed_text_later(event_loop);
         KEYBOARDS.with_borrow_mut(|keyboards| {
             keyboards
                 .values_mut()
-                .for_each(Keyboard::events_are_handled);
+                .for_each(|keyboard| keyboard.events_are_handled(composed_text_comes_later));
         });
         EventResult::Propagate
     }

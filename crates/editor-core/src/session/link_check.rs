@@ -57,6 +57,8 @@ type PlaceInCut = (usize, Vec<u32>, String, u32);
 pub(super) const INSTANCE_CHANGED: &str =
     "The file of an instance changed since the preview. Check a new preview, then apply it";
 
+pub(super) const DIFFERS_FROM_PREVIEW: &str = "This differs from its preview. Preview it again";
+
 const CHANGED_DURING_CHECK: &str = "An instance changed while its links were checked. Try again";
 
 const TOO_LARGE: &str = "The map is too large to look into its instances.";
@@ -126,8 +128,13 @@ impl Shown {
         let recipients = |shown: &Self| {
             CompiledMap::new(document, shown.expansion.clone()).recipients_in_instances()
         };
+        let reads_same_files = match (&self.files, &before.files) {
+            (Some(now), Some(before)) => now.reads_same_files(before),
+            (now, before) => now.is_none() && before.is_none(),
+        };
         self.problem == before.problem
             && self.unusable == before.unusable
+            && reads_same_files
             && before.has_same_files()
             && recipients(self) == recipients(before)
     }
@@ -318,6 +325,13 @@ impl InstancesAtCut {
 pub(super) struct Reach {
     before: Vec<InstanceRecipient>,
     after: Vec<InstanceRecipient>,
+}
+
+/// The map in a preview, and who the links of its copies find in instances.
+#[derive(Clone, Copy)]
+pub(super) struct Previewed<'a> {
+    pub(super) map: &'a Vmf,
+    pub(super) reach: Option<&'a Reach>,
 }
 
 /// An edit in a copy of the map.
@@ -528,8 +542,13 @@ impl LinkCheck<'_> {
             let is_changed = |id: u32| changes.instances.contains(&id);
             let others = reach.after.iter();
             let others = others.filter(|recipient| !is_in_one_of(recipient, is_changed));
-            let is_known = || !after.is_too_large && !before.is_too_large;
-            if !are_same(reach.before.iter(), others) && is_known() {
+            let is_as_planned = if after.is_too_large {
+                let now = || before.with(&document_before).recipients_in_instances();
+                before.is_too_large || are_same(reach.before.iter(), now().iter())
+            } else {
+                are_same(reach.before.iter(), others) || before.is_too_large
+            };
+            if !is_as_planned {
                 return Err(EditError::Invalid(CHANGED_DURING_CHECK.into()));
             }
             if shown.is_some_and(|shown| shown.after != reach.after) {
@@ -732,6 +751,14 @@ impl Session {
     pub(super) fn reached_by_copies(&self, sources: &[ObjectId]) -> Option<Vec<InstanceRecipient>> {
         self.whole_entities(sources).next()?;
         Some(self.recipients_in_instances())
+    }
+
+    /// The same for views of what could be pasted.
+    pub(super) fn shown_to_copies(&self, copies: &Document) -> Vec<InstanceRecipient> {
+        match copies.vmf().entities.is_empty() {
+            true => Vec::new(),
+            false => self.shown_map().recipients_in_instances(),
+        }
     }
 
     /// The same for an applied copy, if it still is what the preview showed.

@@ -7,7 +7,7 @@ use glam::DVec3;
 use map_core::{Document, EditError, ObjectId, Transaction, edit, transfer};
 use serde_json::{Value, json};
 
-use super::link_check::{InstancesAtCut, Reach, Tried};
+use super::link_check::{DIFFERS_FROM_PREVIEW, InstancesAtCut, Previewed, Reach, Tried};
 use super::{Actor, NewNames, SelectMode, Session};
 
 mod native;
@@ -211,7 +211,8 @@ impl Session {
 
     pub fn clipboard_report(&self) -> Value {
         let payload = self.geometry.clipboard.payload.as_ref().map(|payload| {
-            let links=payload.external(&self.definitions,&self.document,&self.recipients_in_instances(),self.can_restore_cut_names());
+            let in_instances=self.shown_to_copies(payload.document());
+            let links=payload.external(&self.definitions,&self.document,&in_instances,self.can_restore_cut_names());
             json!({
             "content_revision":self.geometry.clipboard.content,
             "bytes":payload.text().len(),
@@ -672,17 +673,18 @@ impl Session {
         let paste = |tx: &mut Transaction| {
             tx.set_recipients_in_instances(in_instances);
             let result = transfer::paste(tx, &payload, options, &catalog)?;
-            if tx.document().vmf() != &expected || result != expected_result {
-                return Err(EditError::Invalid(
-                    "Paste differs from its preview; preview again".into(),
-                ));
+            if result != expected_result {
+                return Err(EditError::Invalid(DIFFERS_FROM_PREVIEW.into()));
             }
             Ok(result)
         };
         let at_cut = self.instances_at_cut();
         let new_names = names_of_paste(&options, &at_cut);
-        let shown = shown.as_ref();
-        let result = self.edit_as_shown(actor, "paste objects", new_names, shown, paste)?;
+        let previewed = Some(Previewed {
+            map: &expected,
+            reach: shown.as_ref(),
+        });
+        let result = self.edit_as_shown(actor, "paste objects", new_names, previewed, paste)?;
         self.select(&result.objects, SelectMode::Replace)?;
         if let Some(note) = narrowed_links_note(narrowed_by_paste(&payload, &options)) {
             self.log(actor, format!("pasted objects. {note}"));

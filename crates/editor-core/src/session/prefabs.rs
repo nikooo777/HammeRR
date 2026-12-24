@@ -406,7 +406,7 @@ impl Session {
                         match payload.external(
                             &self.definitions,
                             &self.document,
-                            &self.recipients_in_instances(),
+                            &self.shown_to_copies(payload.document()),
                             false,
                         ) {
                             Ok(links) => {

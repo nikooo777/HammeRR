@@ -898,6 +898,15 @@ impl Transaction<'_> {
         if let Some(extra) = &self.extra {
             before.vmf.extra.clone_from(extra);
         }
+        if let Some(cordon) = &self.cordon {
+            before.vmf.cordon.clone_from(cordon);
+        }
+        if let Some(groups) = &self.groups {
+            before.vmf.world.groups.clone_from(groups);
+        }
+        if let Some(visgroups) = &self.visgroups {
+            before.vmf.visgroups.clone_from(visgroups);
+        }
         before.restore_objects(self.touched.iter().cloned());
         before
     }

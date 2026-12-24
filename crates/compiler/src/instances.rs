@@ -351,6 +351,17 @@ pub struct DependencyGuard {
 }
 
 impl DependencyGuard {
+    /// The same relative paths can lead to other files after the map was moved.
+    pub fn reads_same_files(&self, other: &Self) -> bool {
+        let paths = |guard: &Self| {
+            let files = guard.files.iter();
+            files
+                .map(|(_, file)| file.path().to_owned())
+                .collect::<Vec<_>>()
+        };
+        paths(self) == paths(other)
+    }
+
     pub fn tracks_materials(&self) -> bool {
         self.materials.is_some()
     }

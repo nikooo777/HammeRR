@@ -151,10 +151,11 @@ fn suggestions(values: Vec<(String, String)>, typed: &str) -> ModelRc<Suggestion
 }
 
 pub fn refresh(window: &ConnectionWindow, session: &Session) {
-    session.show_connection_draft(Actor::User, |session| show(window, session));
+    session.show_connection_draft(Actor::User, |session| show(window, session), |shown| *shown);
 }
 
-fn show(window: &ConnectionWindow, session: &Session) {
+/// Whether the window shows the connection that is being edited.
+fn show(window: &ConnectionWindow, session: &Session) -> bool {
     window.set_warnings(session.instances_notice().unwrap_or_default().into());
     if session
         .connection_draft()
@@ -168,13 +169,13 @@ fn show(window: &ConnectionWindow, session: &Session) {
         window.set_message(
             "Use Batch connections to review this multi-row draft, or cancel it.".into(),
         );
-        return;
+        return false;
     }
     if let Some(draft) = session.connection_draft() {
         window.set_source_id(id_string(ObjectId::Entity(draft.source)).into());
     }
     let Ok(source) = source(window) else {
-        return;
+        return false;
     };
     window.set_generation(session.document_generation().to_string().into());
     window.set_revision(session.document().revision().to_string().into());
@@ -185,7 +186,7 @@ fn show(window: &ConnectionWindow, session: &Session) {
         window.set_outgoing(ModelRc::default());
         window.set_incoming(ModelRc::default());
         window.set_message("Cancel and select another entity.".into());
-        return;
+        return false;
     };
     window.set_source_label(
         format!(
@@ -210,7 +211,7 @@ fn show(window: &ConnectionWindow, session: &Session) {
         window.set_editing(false);
         window.set_can_apply(false);
         window.set_message("".into());
-        return;
+        return false;
     };
     window.set_editing(true);
     window.set_draft_token(draft.token.to_string().into());
@@ -277,6 +278,7 @@ fn show(window: &ConnectionWindow, session: &Session) {
     window.set_can_apply(error.is_none());
     window.set_message(error.unwrap_or_default().into());
     window.set_warnings(warnings.join("\n").into());
+    true
 }
 
 fn batch_source_ids(window: &ConnectionBatchWindow) -> Result<Vec<u32>, String> {
@@ -421,10 +423,15 @@ pub fn load_batch_selection(window: &ConnectionBatchWindow, session: &Session) {
 }
 
 pub fn refresh_batch(window: &ConnectionBatchWindow, session: &Session) {
-    session.show_connection_draft(Actor::User, |session| show_batch(window, session));
+    session.show_connection_draft(
+        Actor::User,
+        |session| show_batch(window, session),
+        |shown| *shown,
+    );
 }
 
-fn show_batch(window: &ConnectionBatchWindow, session: &Session) {
+/// Whether the window shows the batch that is being edited.
+fn show_batch(window: &ConnectionBatchWindow, session: &Session) -> bool {
     let report = session.connection_batch_report();
     window.set_has_plan(!report.is_null());
     window.set_current_capture(window.get_snapshot().as_str() == session.connection_batch_stamp());
@@ -436,7 +443,7 @@ fn show_batch(window: &ConnectionBatchWindow, session: &Session) {
         }
         window.set_draft_token("".into());
         window.set_warnings(session.instances_notice().unwrap_or_default().into());
-        return;
+        return false;
     }
     let current = report["generation"].as_u64() == Some(session.document_generation())
         && report["revision"].as_u64() == Some(session.document().revision())
@@ -460,6 +467,7 @@ fn show_batch(window: &ConnectionBatchWindow, session: &Session) {
             Some(error)
         }
     };
+    let shows_rows = row_error.is_none();
     window.set_draft_token(report["token"].to_string().into());
     let add = report["action"] == "add";
     window.set_add_plan(add);
@@ -532,6 +540,7 @@ fn show_batch(window: &ConnectionBatchWindow, session: &Session) {
     if row_error.is_some() {
         window.set_can_apply(false);
     }
+    shows_rows
 }
 
 fn with_batch(

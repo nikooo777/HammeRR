@@ -6,7 +6,7 @@ use map_core::{Document, EditError, ObjectId, Transaction, connections, referenc
 use serde_json::{Value, json};
 use source_formats::fgd::ClassKind;
 
-use super::link_check::Reach;
+use super::link_check::{DIFFERS_FROM_PREVIEW, Previewed, Reach};
 use super::{Actor, NewNames, SelectMode, Session};
 
 pub use map_core::linked_path::{MAX_POINTS, MAX_PREFIX_BYTES, MIN_POINTS};
@@ -265,7 +265,7 @@ impl Session {
             .filter(|(key, _)| key.eq_ignore_ascii_case("targetname"))
             .map(|(_, name)| connections::native_name_key(name))
             .collect::<BTreeSet<_>>();
-        let in_instances = self.recipients_in_instances();
+        let in_instances = self.shown_map().recipients_in_instances();
         occupied.extend(
             in_instances
                 .iter()
@@ -536,12 +536,14 @@ impl Session {
         let shown = preview.reach.clone();
         let in_instances = self.still_reached(shown.as_ref())?;
         let new_names = NewNames::Unplanned;
-        let objects = self.edit_as_shown(actor, label, new_names, shown.as_ref(), |tx| {
+        let previewed = Previewed {
+            map: &expected,
+            reach: shown.as_ref(),
+        };
+        let objects = self.edit_as_shown(actor, label, new_names, Some(previewed), |tx| {
             let (objects, outcome) = operations::apply(tx, &plan, &definitions, in_instances)?;
-            if objects != expected_objects || tx.document().vmf() != &expected {
-                return Err(EditError::Invalid(
-                    "Linked path differs from its preview; preview it again".into(),
-                ));
+            if objects != expected_objects {
+                return Err(EditError::Invalid(DIFFERS_FROM_PREVIEW.into()));
             }
             Ok(outcome.map_or(objects, |outcome| outcome.objects))
         })?;

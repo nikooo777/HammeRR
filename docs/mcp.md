@@ -264,7 +264,8 @@ For connections, pass the capture's `snapshot` and `action:"add"`, `"edit"` or
 An explicit empty string clears a field when that field permits it. Inspect
 `get_map_info.connection_draft` before Apply. Source-qualified identities prevent edits
 to unrelated rows at equal indices. If the file of an instance changed after an agent last
-read the draft, Apply is refused: inspect the draft again, then repeat it.
+read the draft, Apply is refused: inspect the draft again, then repeat it. The same applies
+when the map was saved in another folder, where its instances lead to other files.
 In `get_entity_connections`, `targets` lists up to 256 entities of this map and
 `target_count` counts them all. `targets_in_instances` counts those in instances,
 which have no ID here. `incoming_error` says why `incoming` could not be listed; the other

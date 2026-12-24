@@ -694,7 +694,7 @@ impl Session {
         match result {
             Ok(spec) => (None, self.connection_warnings(draft.source, &spec)),
             Err(error) => {
-                let target = Some(&*draft.fields.target).filter(|target| !target.is_empty());
+                let target = Some(draft.fields.target.trim()).filter(|target| !target.is_empty());
                 let inputs = target.map(|target| self.connection_inputs(draft.source, target));
                 let unknown = inputs.and_then(Result::err);
                 let warnings = unknown.into_iter().chain(self.instances_notice());
@@ -762,6 +762,7 @@ impl Session {
             return Err("Use Apply captured connections for this draft".into());
         }
         self.check_connection_snapshot(draft.generation, draft.revision)?;
+        self.keep_shown_instances()?;
         let index =
             self.set_entity_connection(actor, draft.source, draft.index, &draft.fields.spec()?)?;
         self.cancel_connection_edit();

@@ -439,6 +439,7 @@ pub(super) fn bind(app: &AppWindow, ui: &SharedUi) {
                     && (changed && refuse(&app) || refuses_action(&app, &ui))
             }
             Press::OtherFinger | Press::Typing | Press::CloseWindow => return Verdict::Pass,
+            Press::ComposedForOtherText => refuse(&app),
             Press::Escape { repeat } => {
                 has_open_tool(&app) && (repeat || refuses_action(&app, &ui))
             }
@@ -490,6 +491,10 @@ fn judge_dialog(app: &AppWindow, ui: &SharedUi, id: WindowId, press: Press) -> V
     let mut changed_while_held = false;
     let pressed = match press {
         Press::OtherFinger => return Verdict::Pass,
+        Press::ComposedForOtherText => {
+            refuse();
+            return Verdict::Refuse;
+        }
         Press::FieldFocus => {
             ui.borrow_mut().seen_changes.typing_ends();
             return Verdict::Pass;

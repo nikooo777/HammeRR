@@ -66,14 +66,12 @@ pub const MAX_TOTAL_NODES: usize = 1_048_576;
 pub const MAX_DEPTH: usize = 32;
 pub const MAX_FIELD_BYTES: usize = 512;
 pub const MAX_GEOMETRY_WORK: usize = 64_000_000;
+const MAX_WASTED_WORK: usize = MAX_GEOMETRY_WORK / 4;
 pub const MAX_PARENT_BYTES: u64 = 128 * 1024 * 1024;
 pub const MAX_TERRAIN_SOURCE_VERTICES: usize = 65_536;
 pub const MAX_TERRAIN_EXPANDED_VERTICES: usize = 262_144;
 pub const MAX_TERRAIN_GRID_WORK: usize = 2_097_152;
 pub const MAX_LIGHTING_ORIGIN_NAME_BYTES: usize = 127;
-/// Names are checked last. An instance that fails there may have used up a limit
-/// that others need, so they get another chance without it.
-const MAX_ATTEMPTS: usize = 8;
 pub const MAX_PREVIEW_MATERIAL_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_PREVIEW_MATERIAL_METADATA: usize = 4 * 1024 * 1024;
 pub const MAX_PREVIEW_MATERIAL_PATHS: usize = 512;
@@ -1448,6 +1446,16 @@ fn consume_helpers(
     Ok(document.into_vmf())
 }
 
+fn refusal(root: &Entity, error: NameError) -> Diagnostic {
+    let mut diagnostic = Diagnostic::error(
+        map_core::entity_helpers::bounded_preview(&error.to_string(), MAX_FIELD_BYTES),
+        Some(format!("entity:{}", root.id)),
+        root.origin().filter(|point| point.is_finite()),
+    );
+    diagnostic.code = error.code();
+    diagnostic
+}
+
 fn prepare_purpose_roots<'a>(
     vmf: &'a Vmf,
     source: Option<&SourceContext>,
@@ -1533,15 +1541,6 @@ fn prepare_purpose_roots<'a>(
         .filter(|entity| !entity.hidden && roots.is_none_or(|roots| roots.contains(&entity.id)))
         .take(MAX_INSTANCES + 1)
         .collect::<Vec<_>>();
-    let refusal = |entity: &Entity, error: NameError| {
-        let mut diagnostic = Diagnostic::error(
-            map_core::entity_helpers::bounded_preview(&error.to_string(), MAX_FIELD_BYTES),
-            Some(format!("entity:{}", entity.id)),
-            entity.origin().filter(|point| point.is_finite()),
-        );
-        diagnostic.code = error.code();
-        diagnostic
-    };
     let failure = |entity: &Entity, message: String| refusal(entity, message.into());
     let first = helpers[0];
     let check = |result: Result<(), String>| result.map_err(|error| failure(first, error));
@@ -1561,65 +1560,35 @@ fn prepare_purpose_roots<'a>(
     let mut expansion = expand::Expansion::new(vmf, source, control, report, purpose, order_work);
     let skips_unusable = matches!(purpose, PreparationPurpose::Entities(_));
     let mut unusable = names::Unusable::new();
-    let mut admitted = Vec::with_capacity(helpers.len());
-    for helper in helpers {
-        match admit_helper(helper, false).map_err(|error| refusal(helper, error)) {
-            Ok(()) => admitted.push(helper),
-            Err(problem) if skips_unusable => {
-                unusable.insert(helper.id, problem);
-            }
-            Err(problem) => return Err(problem),
+    let mut leave_out = |root: &Entity, problem: Diagnostic| {
+        if !skips_unusable {
+            return Err(problem);
+        }
+        unusable.insert(root.id, problem);
+        Ok(())
+    };
+    let mut surveyed = Vec::with_capacity(helpers.len());
+    for root in helpers {
+        match expansion.survey(root) {
+            Ok(()) => surveyed.push(root),
+            Err(error) => leave_out(root, refusal(root, error))?,
         }
     }
-    let start = expansion.used();
-    let mut attempt = 1;
-    let (mut expanded, selected) = loop {
-        let mut document =
-            Document::try_new(vmf.clone()).map_err(|error| failure(first, error.to_string()))?;
-        let mut not_expanded = names::Unusable::new();
-        for &helper in &admitted {
-            let before = expansion.used();
-            let expanded = document
-                .edit("expand brush instance", |tx| {
-                    expansion.helper(
-                        tx,
-                        helper,
-                        helper,
-                        &mut Vec::with_capacity(MAX_EXPANSION_DEPTH),
-                        &mut vec![source.root.clone()],
-                    )
-                })
-                .map_err(|error| error.to_string());
-            if let Err(message) = expanded {
-                let refused = expansion.refused_name.take();
-                let problem = refusal(helper, refused.unwrap_or_else(|| message.into()));
-                if !skips_unusable {
-                    return Err(problem);
-                }
-                not_expanded.insert(helper.id, problem);
-                expansion.forget(helper.id, &before);
-            }
+    expansion
+        .begin_placing(vmf, &order_plan)
+        .map_err(|error| Diagnostic::error(error, None, None))?;
+    let mut document =
+        Document::try_new(vmf.clone()).map_err(|error| failure(first, error.to_string()))?;
+    let mut placed = Vec::with_capacity(surveyed.len());
+    for root in surveyed {
+        match expansion.place(&mut document, root) {
+            Ok(()) => placed.push(root),
+            Err(problem) => leave_out(root, problem)?,
         }
-        let helpers = admitted.iter().copied();
-        let helpers = helpers
-            .filter(|helper| !not_expanded.contains_key(&helper.id))
-            .collect::<Vec<_>>();
-        let mut expanded = consume_helpers(document, &helpers, declaration)
-            .map_err(|error| failure(first, error))?;
-        check(expanded.validate_ids().map_err(|error| error.to_string()))?;
-        let mut misnamed = names::Unusable::new();
-        let left_out = skips_unusable.then_some(&mut misnamed);
-        let selected = expansion.apply_names(vmf, &mut expanded, &order_plan, left_out)?;
-        let gives_room = !misnamed.is_empty() && !not_expanded.is_empty();
-        admitted.retain(|helper| !misnamed.contains_key(&helper.id));
-        unusable.extend(misnamed);
-        if !gives_room || attempt == MAX_ATTEMPTS {
-            unusable.extend(not_expanded);
-            break (expanded, selected);
-        }
-        expansion.start_over(&unusable, &start);
-        attempt += 1;
-    };
+    }
+    let mut expanded =
+        consume_helpers(document, &placed, declaration).map_err(|error| failure(first, error))?;
+    check(expanded.validate_ids().map_err(|error| error.to_string()))?;
     prepared.unusable = unusable;
     let mut expanded_sources = expansion.finish();
     ordering::apply(
@@ -1637,7 +1606,7 @@ fn prepare_purpose_roots<'a>(
                 &order_plan,
                 &expanded,
                 &expanded_sources.provenance,
-                &selected,
+                &expanded_sources.nested_counts,
                 expanded_sources.origin_custody,
                 &mut expanded_sources.work,
                 control,

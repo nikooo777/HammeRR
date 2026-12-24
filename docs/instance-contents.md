@@ -95,8 +95,9 @@ Builds read saved files. If a source changes, discard the stale preview
 and refresh. Close any other document that owns the child before you save it.
 
 **Preview** and **Save instance map** are refused if the change would cut off a link in the
-open parent, or if a new name in the child would take one over. Other parents that use the
-same file are not checked: run [Check map…](map-tools.md#check-the-map) there.
+open parent, or if a new name in the child would take one over. They are also refused if the
+parent is too large to check its links. Open the child map itself then. Other parents that use
+the same file are not checked: run [Check map…](map-tools.md#check-the-map) there.
 
 ## Limits
 

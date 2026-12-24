@@ -9,7 +9,6 @@ pub(super) struct Budget {
     source_vertices: usize,
     pub patches: usize,
     pub vertices: usize,
-    source_work: usize,
     work: usize,
 }
 
@@ -41,15 +40,12 @@ impl Budget {
                     "Instance terrain exceeds {MAX_TERRAIN_SOURCE_VERTICES} cached-source grid vertices"
                 )
             })?;
-        self.source_work = self.source_work.saturating_add(grid.work);
         self.charge_work(grid.work)
     }
 
-    /// Takes placements back. The files that were read since `before` stay known.
-    pub fn take_back(&mut self, before: &Self) {
-        self.patches = before.patches;
-        self.vertices = before.vertices;
-        self.work = before.work + (self.source_work - before.source_work);
+    /// A file that cannot be used is not kept, but it was read.
+    pub fn drop_source(&mut self, before: &Self) {
+        self.source_vertices = before.source_vertices;
     }
 
     fn charge_work(&mut self, work: usize) -> Result<(), String> {

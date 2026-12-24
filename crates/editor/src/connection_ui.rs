@@ -223,12 +223,12 @@ pub fn refresh(window: &ConnectionWindow, session: &Session) {
         _ => 2,
     });
     let outputs = session.connection_outputs(source);
-    let inputs = session.connection_inputs(source, &fields.target);
+    let inputs = session.connection_inputs(source, fields.target.trim());
     let inputs = inputs.unwrap_or_default();
     window.set_output_help(
         outputs
             .iter()
-            .find(|io| io.name.eq_ignore_ascii_case(&fields.output))
+            .find(|io| io.name.eq_ignore_ascii_case(fields.output.trim()))
             .map(|io| io.description.clone())
             .unwrap_or_default()
             .into(),
@@ -236,7 +236,7 @@ pub fn refresh(window: &ConnectionWindow, session: &Session) {
     window.set_input_help(
         inputs
             .iter()
-            .find(|io| io.name.eq_ignore_ascii_case(&fields.input))
+            .find(|io| io.name.eq_ignore_ascii_case(fields.input.trim()))
             .map(|io| format!("{} · {}", io.kind, io.description))
             .unwrap_or_default()
             .into(),

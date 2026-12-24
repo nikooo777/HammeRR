@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use map_core::Transaction;
 use map_core::instance_order::NestedCounts;
 
 use super::*;
@@ -145,7 +146,8 @@ const UNKNOWN_NUMBER: &str = "An earlier unselected branch determines this neste
 #[derive(Default)]
 pub(super) struct Plan {
     scopes: BTreeMap<Vec<u32>, Scope>,
-    counts: BTreeMap<u32, NestedCounts>,
+    pub counts: BTreeMap<u32, NestedCounts>,
+    registry: Registry,
 }
 
 enum Visit {
@@ -170,7 +172,7 @@ impl Plan {
     pub fn capture(
         &mut self,
         entity: &Entity,
-        occurrence: &OccurrencePath,
+        path: Vec<u32>,
         child: Arc<ordering::ScopePlan>,
         work: &mut usize,
         control: &Control,
@@ -197,10 +199,6 @@ impl Plan {
             charge(work, raw.len(), control)?;
             validate_fixup_name(raw).map(|()| raw.to_owned())
         };
-        let path = occurrence
-            .steps()
-            .map(|step| step.helper)
-            .collect::<Vec<_>>();
         charge(work, path.len() + 1 + child.name_slots.len(), control)?;
         let counts = self.counts.entry(path[0]).or_default();
         if path.len() > 1 {
@@ -277,101 +275,77 @@ impl Plan {
         self.counts.remove(&root);
     }
 
-    pub fn keep_only(&mut self, roots: &Unusable) {
-        self.scopes.retain(|path, _| roots.contains_key(&path[0]));
-        self.counts.retain(|root, _| roots.contains_key(root));
+    /// Others can use the names of an instance that is left out. It still counts
+    /// for automatic names.
+    pub fn release(&mut self, root: u32) {
+        self.registry.generated.retain(|_, holder| *holder != root);
     }
 
-    /// With a place for `unusable` instances, the names of the others are still applied.
-    #[allow(clippy::too_many_arguments)]
-    pub fn apply(
+    /// Every instance must be known by now.
+    pub fn begin(
         &mut self,
         parent: &Vmf,
-        expanded: &mut Vmf,
-        provenance: &Provenance,
         order: &ordering::ScopePlan,
-        mut unusable: Option<&mut Unusable>,
         work: &mut usize,
         control: &Control,
-    ) -> Result<BTreeMap<u32, NestedCounts>, Diagnostic> {
-        self.number(order, control)
-            .map_err(|error| Diagnostic::error(error, None, None))?;
-        let mut registry = None;
-        for entity in &mut expanded.entities {
-            charge(work, 1, control).map_err(|error| Diagnostic::error(error, None, None))?;
-            use entities::Kind;
-            let Some(kind) = entities::kind(entity) else {
-                continue;
-            };
+    ) -> Result<(), String> {
+        self.number(order, control)?;
+        self.registry = Registry::new(parent, work, control)?;
+        Ok(())
+    }
+
+    /// Gives entities of an instance the names that they have in the game.
+    pub fn apply(
+        &mut self,
+        tx: &mut Transaction<'_>,
+        placed: &[(u32, entities::Kind)],
+        provenance: &Provenance,
+        work: &mut usize,
+        control: &Control,
+    ) -> Result<(), Diagnostic> {
+        use entities::Kind;
+        for &(id, kind) in placed {
             let key = match kind {
                 Kind::LightingOrigin | Kind::SpotlightTarget => "targetname",
                 Kind::Spot => "target",
                 Kind::StaticProp => "lightingorigin",
                 _ => continue,
             };
+            let source = provenance.get(&format!("entity:{id}"));
+            let Some((entity, source)) = tx.document().entity(id).zip(source) else {
+                continue;
+            };
             let Some(raw) = entity.properties.get(key).filter(|raw| !raw.is_empty()) else {
                 continue;
             };
-            let Some(source) = provenance.get(&format!("entity:{}", entity.id)) else {
-                continue;
-            };
-            let root = source.legacy.0;
-            if unusable
-                .as_ref()
-                .is_some_and(|unusable| unusable.contains_key(&root))
-            {
-                continue;
-            }
-            let mut resolve = || -> Result<String, NameError> {
-                let path = source
-                    .occurrence
-                    .steps()
-                    .map(|step| step.helper)
-                    .collect::<Vec<_>>();
-                let name = self.compose(&path, raw, work, control)?;
-                charge(work, key.len() + name.len(), control)?;
-                if key == "targetname" {
-                    if registry.is_none() {
-                        registry = Some(Registry::new(parent, work, control)?);
+            let (root, file, original, _) = &source.legacy;
+            let path = source.occurrence.steps().map(|step| step.helper);
+            let resolve = || -> Result<String, NameError> {
+                let name = self.compose(&path.collect::<Vec<_>>(), raw, work, control)?;
+                charge(work, key.len() + name.len() + 1, control)?;
+                match kind {
+                    Kind::LightingOrigin => self.registry.insert(&name, *root, work, control)?,
+                    Kind::SpotlightTarget => {
+                        self.registry.insert_target(&name, *root, work, control)?;
                     }
-                    let registry = registry.as_mut().unwrap();
-                    if matches!(kind, Kind::SpotlightTarget) {
-                        registry.insert_target(&name, root, parent, work, control)?;
-                    } else {
-                        registry.insert(&name, root, work, control)?;
-                    }
+                    _ => {}
                 }
                 Ok(name)
             };
-            let name = match resolve().map_err(|error| {
-                let mut diagnostic = Diagnostic::error(
-                    format!(
-                        "Instance {}: child {} {}: {error}",
-                        source.legacy.1,
-                        kind.label(),
-                        source.legacy.2
-                    ),
-                    Some(format!("entity:{root}")),
-                    entity.origin(),
-                );
+            let name = resolve().map_err(|error| {
+                let label = kind.label();
+                let message = format!("Instance {file}: child {label} {original}: {error}");
+                let root = Some(format!("entity:{root}"));
+                let mut diagnostic = Diagnostic::error(message, root, entity.origin());
                 diagnostic.code = error.code();
                 diagnostic
-            }) {
-                Ok(name) => name,
-                Err(problem) => {
-                    let Some(unusable) = &mut unusable else {
-                        return Err(problem);
-                    };
-                    unusable.insert(root, problem);
-                    if let Some(registry) = &mut registry {
-                        registry.release(root);
-                    }
-                    continue;
-                }
-            };
+            })?;
+            let entity = tx.entity_mut(id);
+            let entity =
+                entity.map_err(|error| Diagnostic::error(error.to_string(), None, None))?;
             entity.properties.set(key, name);
         }
-        Ok(self.counts.clone())
+        Ok(())
     }
 
     fn compose(
@@ -494,40 +468,33 @@ impl NameError {
     }
 }
 
+#[derive(Default)]
 struct Registry {
-    roots: BTreeSet<String>,
-    target_roots: Option<BTreeSet<String>>,
+    lighting_origins: BTreeSet<String>,
+    entities: BTreeSet<String>,
     /// With the root instance that has the name.
     generated: BTreeMap<String, u32>,
 }
 
 impl Registry {
-    pub fn new(vmf: &Vmf, work: &mut usize, control: &Control) -> Result<Self, String> {
-        let mut roots = BTreeSet::new();
-        for helper in &vmf.entities {
+    pub fn new(parent: &Vmf, work: &mut usize, control: &Control) -> Result<Self, String> {
+        let mut registry = Self::default();
+        for entity in parent.entities.iter().filter(|entity| !entity.hidden) {
             charge(work, 1, control)?;
-            if helper.hidden
-                || !helper
-                    .classname()
-                    .is_some_and(|class| class.eq_ignore_ascii_case("info_lighting"))
-            {
-                continue;
-            }
-            for name in helper.properties.get_all("targetname") {
+            let class = entity.classname();
+            let is_origin = class.is_some_and(|class| class.eq_ignore_ascii_case("info_lighting"));
+            let properties = entity.properties.iter();
+            let names = properties.filter(|(key, _)| key.eq_ignore_ascii_case("targetname"));
+            for (_, name) in names {
                 charge(work, name.len(), control)?;
-                roots.insert(name.to_ascii_lowercase());
+                let name = name.to_ascii_lowercase();
+                if is_origin {
+                    registry.lighting_origins.insert(name.clone());
+                }
+                registry.entities.insert(name);
             }
         }
-        Ok(Self {
-            roots,
-            target_roots: None,
-            generated: BTreeMap::new(),
-        })
-    }
-
-    /// Others can use the names of an instance that is left out.
-    pub fn release(&mut self, root: u32) {
-        self.generated.retain(|_, holder| *holder != root);
+        Ok(registry)
     }
 
     pub fn insert(
@@ -539,7 +506,7 @@ impl Registry {
     ) -> Result<(), NameError> {
         charge(work, name.len(), control)?;
         let folded = name.to_ascii_lowercase();
-        if self.roots.contains(&folded) {
+        if self.lighting_origins.contains(&folded) {
             return Err(NameError::Unusable(format!(
                 "Scoped lighting origin name collides with a visible root helper: {name}"
             )));
@@ -557,37 +524,17 @@ impl Registry {
         &mut self,
         name: &str,
         root: u32,
-        vmf: &Vmf,
         work: &mut usize,
         control: &Control,
     ) -> Result<(), NameError> {
         charge(work, name.len(), control)?;
-        if self.generated.contains_key(&name.to_ascii_lowercase()) {
+        let folded = name.to_ascii_lowercase();
+        if self.generated.contains_key(&folded) {
             return Err(NameError::Unusable(format!(
                 "Scoped spotlight target name collides with another generated helper: {name}"
             )));
         }
-        if self.target_roots.is_none() {
-            let mut roots = BTreeSet::new();
-            for entity in vmf.entities.iter().filter(|entity| !entity.hidden) {
-                charge(work, 1, control)?;
-                for (_, name) in entity
-                    .properties
-                    .iter()
-                    .filter(|(key, _)| key.eq_ignore_ascii_case("targetname"))
-                {
-                    charge(work, name.len(), control)?;
-                    roots.insert(name.to_ascii_lowercase());
-                }
-            }
-            self.target_roots = Some(roots);
-        }
-        if self
-            .target_roots
-            .as_ref()
-            .unwrap()
-            .contains(&name.to_ascii_lowercase())
-        {
+        if self.entities.contains(&folded) {
             return Err(NameError::Unusable(format!(
                 "Scoped spotlight target name collides with a visible root entity: {name}"
             )));

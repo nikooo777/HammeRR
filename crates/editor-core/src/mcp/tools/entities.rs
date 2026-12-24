@@ -53,7 +53,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Apply the owned captured connection batch by token in one atomic Undo step. Revalidates every source and exact raw row, map generation/revision, definitions, requested fields and original separators before changing anything. Add creates one reviewed connection on every source; Edit replaces only explicitly chosen fields on every selected row; Remove deletes the exact captured rows in safe descending per-source order. Missing sources, foreign/stale row identities, stale definitions, invalid fields or work bounds reject the whole operation and retain the draft. Custom or unresolved I/O warnings do not silently drop rows. Returns affected_rows, sources and changed; a semantically unchanged request creates no extra history. Cancel uses cancel_connection_edit."
+        description = "Apply the owned captured connection batch by token in one atomic Undo step. Revalidates every source and exact raw row, map generation/revision, definitions, requested fields and original separators before changing anything. Add creates one reviewed connection on every source; Edit replaces only explicitly chosen fields on every selected row; Remove deletes the exact captured rows in safe descending per-source order. Missing sources, foreign/stale row identities, stale definitions, invalid fields, work bounds or an instance file that just changed reject the whole operation and retain the draft. Custom or unresolved I/O warnings do not silently drop rows. Returns affected_rows, sources and changed; a semantically unchanged request creates no extra history. Cancel uses cancel_connection_edit."
     )]
     pub(in crate::mcp) fn commit_connection_batch(
         &self,
@@ -381,7 +381,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Apply the shared I/O draft in one undo step. Rejects invalid fields and drafts made stale by map edits; unresolved/custom I/O generates warnings, not rejection."
+        description = "Apply the shared I/O draft in one undo step. Rejects invalid fields and drafts made stale by map edits, and once after the file of an instance changed; unresolved/custom I/O generates warnings, not rejection."
     )]
     pub(in crate::mcp) fn commit_connection_edit(
         &self,

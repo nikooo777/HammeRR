@@ -14,6 +14,7 @@ use source_formats::fgd::Catalog;
 use source_formats::vmf::{Entity, Vmf};
 
 use super::Session;
+use super::outside_changes::CHANGED_JUST_NOW;
 use super::save_all::MapFile;
 
 /// Looks at a map together with the entities of its live instances.
@@ -38,6 +39,8 @@ pub(super) enum NewNames<'a> {
 pub(super) struct InstancesAtCut {
     cut: Vec<CutRecipient>,
     left: Vec<InstanceRecipient>,
+    /// The map was too large to look.
+    is_unknown: bool,
 }
 
 /// An entity of a cut instance that links can find.
@@ -106,6 +109,11 @@ impl Shown {
     fn is_current(&self, map: &(u64, u64, Option<PathBuf>)) -> bool {
         let is_fresh = self.problem.is_none() || self.looked.elapsed() < self.retry_after;
         self.map == *map && is_fresh && self.has_same_files()
+    }
+
+    /// A map that is too large stays that way until it is edited.
+    fn can_change(&self) -> bool {
+        self.retry_after != Duration::MAX
     }
 
     fn has_same_files(&self) -> bool {
@@ -241,7 +249,10 @@ impl Built {
             .enumerate()
             .map(|(place, id)| (id, place))
             .collect::<HashMap<_, _>>();
-        let mut around = InstancesAtCut::default();
+        let mut around = InstancesAtCut {
+            is_unknown: self.is_too_large,
+            ..InstancesAtCut::default()
+        };
         for recipient in self.with(document).recipients_in_instances() {
             let placement = &recipient.placement;
             let instance = placement.instances.split_first();
@@ -275,6 +286,9 @@ impl InstancesAtCut {
     /// The entities that came into instances since the cut, or that links find
     /// in another way than then.
     fn changed_until(&self, now: Self) -> HashSet<u32> {
+        if self.is_unknown {
+            return HashSet::new();
+        }
         let cut = self.cut.iter();
         let cut = cut
             .map(|entity| (&entity.place, &entity.recipient))
@@ -372,8 +386,11 @@ impl LinkCheck<'_> {
     ) -> Result<(), String> {
         let before = self.build(document.vmf());
         let after = self.build_with(document.vmf(), Some((file, text)));
-        if before.failure.is_some() {
-            return Ok(());
+        if let Some(failure) = before.failure {
+            return Err(format!(
+                "{}. The links of the open map into this file cannot be checked. Open the file itself to edit it.",
+                failure.message.trim_end_matches('.')
+            ));
         }
         let map = after.with(document);
         let newcomers = after.newcomers_since(&before);
@@ -501,7 +518,8 @@ impl LinkCheck<'_> {
             let is_changed = |id: u32| changes.instances.contains(&id);
             let others = in_reach.iter();
             let others = others.filter(|recipient| !is_in_one_of(recipient, is_changed));
-            if !are_same(planned.iter(), others) {
+            let is_known = || !after.is_too_large && !before.is_too_large;
+            if !are_same(planned.iter(), others) && is_known() {
                 return Err(EditError::Invalid(CHANGED_DURING_CHECK.into()));
             }
             if shown.is_some_and(|shown| shown != in_reach) {
@@ -631,6 +649,20 @@ impl Session {
         if is_due {
             self.shown_map();
             looked.set(Some(Instant::now()));
+        }
+    }
+
+    /// The files can change between two looks, just before something is applied.
+    pub(super) fn keep_shown_instances(&self) -> Result<(), String> {
+        let shown = self.shown_instances.serial();
+        if let Some(shown) = &mut *self.shown_instances.shown.borrow_mut()
+            && shown.can_change()
+        {
+            shown.retry_after = Duration::ZERO;
+        }
+        match self.instances_serial_now() == shown {
+            true => Ok(()),
+            false => Err(CHANGED_JUST_NOW.into()),
         }
     }
 

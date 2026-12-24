@@ -6,6 +6,7 @@ use std::{
 };
 
 use editor_core::shortcuts::{canonical_key, canonical_physical_key};
+use i_slint_core::item_tree::ItemWeak;
 use i_slint_core::items::{EventResult as KeyResult, KeyEvent, TextInput};
 use i_slint_core::window::WindowInner;
 use slint::ComponentHandle;
@@ -93,6 +94,8 @@ pub(super) enum Press {
     Composition {
         goes_on: bool,
     },
+    /// Composed text arrives, but its field was filled anew since it began.
+    ComposedForOtherText,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -386,6 +389,16 @@ fn touch_press(first: &mut Option<Finger>, touch: &Touch) -> Option<Press> {
     }
 }
 
+/// The field with the keyboard and its text, without what is being composed.
+type FocusedText = (ItemWeak, slint::SharedString);
+
+/// What an input method composes text for.
+struct Composition {
+    began_with: FocusedText,
+    /// Its text can still arrive as the next event.
+    is_over: bool,
+}
+
 #[derive(Default)]
 struct Keyboard {
     pending: Option<NativeKey>,
@@ -394,6 +407,7 @@ struct Keyboard {
     focused: bool,
     shift: bool,
     composing: bool,
+    composition: Option<Composition>,
     reset: bool,
     cancel_prefix: bool,
     mouse_buttons: HashSet<MouseButton>,
@@ -403,6 +417,41 @@ struct Keyboard {
 }
 
 impl Keyboard {
+    /// What composed text that arrives now was meant for.
+    fn follow_composition(
+        &mut self,
+        event: &WindowEvent,
+        focused: impl FnOnce() -> Option<FocusedText>,
+    ) -> Option<FocusedText> {
+        let is_over = self.composition.as_ref().is_none_or(|it| it.is_over);
+        match event {
+            WindowEvent::Ime(Ime::Preedit(text, _)) if !text.is_empty() => {
+                if is_over {
+                    self.composition = focused().map(|began_with| Composition {
+                        began_with,
+                        is_over: false,
+                    });
+                }
+            }
+            WindowEvent::Ime(Ime::Preedit(..)) => {
+                if let Some(composition) = &mut self.composition {
+                    composition.is_over = true;
+                }
+            }
+            WindowEvent::Ime(Ime::Commit(_)) => {
+                return self.composition.take().map(|it| it.began_with);
+            }
+            WindowEvent::Ime(Ime::Disabled) | WindowEvent::Focused(false) => {
+                self.composition = None;
+            }
+            WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } if is_over => {
+                self.composition = None;
+            }
+            _ => {}
+        }
+        None
+    }
+
     fn retire_pending(&mut self) {
         if self
             .pending
@@ -449,6 +498,13 @@ fn update_hover(window: &slint::Window, event: &WindowEvent) {
             position: slint::LogicalPosition::new(position.x, position.y),
         });
     }
+}
+
+fn focused_text(window: &slint::Window) -> Option<FocusedText> {
+    let field = WindowInner::from_pub(window).focus_item.borrow().clone();
+    let input = field.upgrade()?.downcast::<TextInput>()?;
+    let text = input.as_pin_ref().text();
+    Some((field, text))
 }
 
 fn writes_text(window: &slint::Window, press: Press) -> bool {
@@ -536,6 +592,7 @@ impl CustomApplicationHandler for Handler {
         }
         finish_input();
         let check = begin_input(window_id, event);
+        let mut composed_for = None;
         let press = KEYBOARDS.with_borrow_mut(|keyboards| {
             if matches!(event, WindowEvent::Destroyed) {
                 keyboards.remove(&window_id);
@@ -546,6 +603,8 @@ impl CustomApplicationHandler for Handler {
                 ..Keyboard::default()
             });
             keyboard.retire_pending();
+            composed_for =
+                keyboard.follow_composition(event, || slint_window.and_then(focused_text));
             match event {
                 WindowEvent::KeyboardInput {
                     event,
@@ -664,11 +723,17 @@ impl CustomApplicationHandler for Handler {
             let types = in_dialog && slint_window.is_some_and(|window| writes_text(window, press));
             if types { Press::Typing } else { press }
         });
-        let verdict = check
-            .zip(press)
-            .map_or(Verdict::Pass, |((check, place), press)| {
-                (check.judge)(place, press)
-            });
+        let judge = |press| {
+            let check = check.as_ref();
+            check.map_or(Verdict::Pass, |(check, place)| (check.judge)(*place, press))
+        };
+        let verdict = press.map_or(Verdict::Pass, judge);
+        let is_for_other_text =
+            composed_for.is_some() && slint_window.and_then(focused_text) != composed_for;
+        let verdict = match verdict {
+            Verdict::Pass if is_for_other_text => judge(Press::ComposedForOtherText),
+            verdict => verdict,
+        };
         let verdict = match event {
             WindowEvent::Ime(Ime::Commit(text))
                 if verdict == Verdict::Pass

@@ -544,6 +544,7 @@ impl Session {
     pub fn commit_connection_batch(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
         self.require_seen_draft(actor, "connections")?;
         self.check_connection_draft(token)?;
+        self.keep_shown_instances()?;
         let planned = self.plan_connection_batch()?;
         let draft = self
             .connection_draft

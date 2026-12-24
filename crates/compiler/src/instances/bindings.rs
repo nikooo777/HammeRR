@@ -421,15 +421,15 @@ impl<'a> Bindings<'a> {
                             entity.id
                         );
                         if nested {
-                            NameError::Unusable(missing)
+                            NameError::unusable(missing)
                         } else {
-                            NameError::Other(missing)
+                            missing.into()
                         }
                     })?;
                     if nested && key == "targetname" {
                         charge(work, binding.value.len(), control)?;
                         validate_fixup_name(binding.value).map_err(|error| {
-                            NameError::Unusable(format!(
+                            NameError::unusable(format!(
                                 "Child instance {} has an invalid ${name}. {error}",
                                 entity.id
                             ))

@@ -440,6 +440,7 @@ impl Keyboard {
     fn follow_composition(
         &mut self,
         event: &WindowEvent,
+        composed_text_comes_later: bool,
         focused: impl FnOnce() -> Option<FocusedText>,
     ) -> Option<FocusedText> {
         let is_over = self.composition.as_ref().is_none_or(|it| it.is_over);
@@ -453,6 +454,9 @@ impl Keyboard {
                         has_expired: false,
                     });
                 }
+            }
+            WindowEvent::Ime(Ime::Preedit(..)) if is_over && !composed_text_comes_later => {
+                self.composition = None;
             }
             WindowEvent::Ime(Ime::Preedit(..)) => {
                 if let Some(composition) = &mut self.composition {
@@ -608,7 +612,7 @@ fn restore_lost_focus(window: &slint::Window) {
 impl CustomApplicationHandler for Handler {
     fn window_event(
         &mut self,
-        _event_loop: &ActiveEventLoop,
+        event_loop: &ActiveEventLoop,
         window_id: WindowId,
         window: Option<&slint::winit_030::winit::window::Window>,
         slint_window: Option<&slint::Window>,
@@ -640,7 +644,9 @@ impl CustomApplicationHandler for Handler {
             });
             keyboard.retire_pending();
             composed_for =
-                keyboard.follow_composition(event, || slint_window.and_then(focused_text));
+                keyboard.follow_composition(event, sends_composed_text_later(event_loop), || {
+                    slint_window.and_then(focused_text)
+                });
             match event {
                 WindowEvent::KeyboardInput {
                     event,

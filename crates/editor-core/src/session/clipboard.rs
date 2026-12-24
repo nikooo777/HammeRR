@@ -4,6 +4,7 @@ use std::{
 };
 
 use glam::DVec3;
+use map_core::references::InstanceRecipient;
 use map_core::{Document, EditError, ObjectId, Transaction, edit, transfer};
 use serde_json::{Value, json};
 
@@ -225,6 +226,7 @@ impl Session {
             "external_link_count_only_with_cut_names":links.as_ref().ok().map(|links|links.iter().filter(|link|link.with_cut_name).count()),
             "external_links":links.as_ref().ok().map(|links|external_links_json(links)),
             "reference_error":links.err().map(|error|error.to_string()),
+            "instances_error":self.problem_for_copies(payload.document()),
             "narrowed_references":payload.narrowed_references(),
         }) });
         let preview = self.geometry.clipboard.preview.as_ref().map(|preview| {
@@ -311,7 +313,9 @@ impl Session {
                 restore_names: true,
                 ..Default::default()
             };
-            self.paste_into(draft, &payload, paste_back, &at_cut)
+            let in_instances =
+                |map: &Document| self.link_check().map(map).recipients_in_instances();
+            self.paste_into(draft, &payload, paste_back, &at_cut, in_instances)
                 .map_err(|error| {
                     format!("Not cut, because these objects could not be pasted back: {error}")
                 })?;
@@ -501,10 +505,11 @@ impl Session {
         payload: &transfer::Payload,
         options: transfer::Options,
         at_cut: &InstancesAtCut,
+        in_instances: impl FnOnce(&Document) -> Vec<InstanceRecipient>,
     ) -> Result<Tried<transfer::Result>, String> {
         let links = self.link_check();
         let has_links = !payload.document().vmf().entities.is_empty();
-        let in_instances = has_links.then(|| links.map(&document).recipients_in_instances());
+        let in_instances = has_links.then(|| in_instances(&document));
         let new_names = names_of_paste(&options, at_cut);
         let pasted = links.try_edit(document, "preview paste", new_names, |tx| {
             tx.set_recipients_in_instances(in_instances);
@@ -527,7 +532,8 @@ impl Session {
         }
         let document = self.document.preview_snapshot();
         let at_cut = self.instances_at_cut();
-        let pasted = self.paste_into(document, payload, options, &at_cut)?;
+        let in_instances = |_: &Document| self.recipients_in_instances();
+        let pasted = self.paste_into(document, payload, options, &at_cut, in_instances)?;
         if let Some(source) = &prefab_source {
             self.check_prefab_preview_source(source)?;
         }

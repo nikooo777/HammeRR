@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use map_core::entity_helpers::bounded_preview;
 use map_core::instance_order::NestedCounts;
 
 use super::*;
@@ -346,7 +347,7 @@ impl Plan {
         }
         let unusable = |error: &&str| match *error {
             UNKNOWN_NUMBER => NameError::from(*error),
-            error => NameError::Unusable(error.to_owned()),
+            error => NameError::unusable(error.to_owned()),
         };
         let raw = scope.name.as_deref().map_err(unusable)?;
         let name = if scope.inherit {
@@ -356,7 +357,7 @@ impl Plan {
         };
         let length = local.len() + 1 + name.len();
         if length > MAX_LIGHTING_ORIGIN_NAME_BYTES {
-            return Err(NameError::Unusable(format!(
+            return Err(NameError::unusable(format!(
                 "Scoped instance name exceeds {MAX_LIGHTING_ORIGIN_NAME_BYTES} bytes"
             )));
         }
@@ -406,54 +407,79 @@ impl LocalIndex {
     }
 }
 
-/// Tells a name that the build refuses from other problems of an instance.
+/// Why an instance cannot be used, and where in it.
 #[derive(Debug)]
-pub(super) enum NameError {
-    Unusable(String),
-    Other(String),
+pub(super) struct NameError {
+    reason: String,
+    /// The innermost comes first.
+    places: Vec<String>,
+    /// The build refuses a name, which is not like other problems.
+    is_unusable_name: bool,
 }
 
 impl From<String> for NameError {
-    fn from(error: String) -> Self {
-        Self::Other(error)
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            places: Vec::new(),
+            is_unusable_name: false,
+        }
     }
 }
 
 impl From<&str> for NameError {
-    fn from(error: &str) -> Self {
-        Self::Other(error.to_owned())
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
     }
 }
 
+/// The reason and the innermost place matter most when not all of it fits. The
+/// end of a long path says more than its start.
 impl std::fmt::Display for NameError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (Self::Unusable(message) | Self::Other(message)) = self;
-        formatter.write_str(message)
+        const LEFT_OUT: &str = "… ";
+        const MAX_REASON_BYTES: usize = MAX_FIELD_BYTES / 4 * 3;
+        const MIN_PLACE_BYTES: usize = 32;
+        let mut text = match self.places.is_empty() {
+            true => bounded_preview(&self.reason, MAX_FIELD_BYTES),
+            false => bounded_preview(&self.reason, MAX_REASON_BYTES),
+        };
+        for place in &self.places {
+            let longer = format!("{place}: {text}");
+            if longer.len() <= MAX_FIELD_BYTES {
+                text = longer;
+                continue;
+            }
+            let taken = LEFT_OUT.len() + ": ".len() + text.len();
+            let room = MAX_FIELD_BYTES.saturating_sub(taken);
+            if room >= MIN_PLACE_BYTES {
+                let start = place.ceil_char_boundary(place.len() - room);
+                text = format!("{LEFT_OUT}{}: {text}", &place[start..]);
+            } else if text.len() + LEFT_OUT.len() <= MAX_FIELD_BYTES {
+                text.insert_str(0, LEFT_OUT);
+            }
+            break;
+        }
+        formatter.write_str(&text)
     }
 }
 
 impl NameError {
-    pub fn code(&self) -> Option<DiagnosticCode> {
-        matches!(self, Self::Unusable(_)).then_some(DiagnosticCode::InstanceName)
+    pub fn unusable(reason: String) -> Self {
+        Self {
+            is_unusable_name: true,
+            ..reason.into()
+        }
     }
 
-    /// The innermost place and the reason matter most when not all of it fits.
-    pub fn within(self, place: &str) -> Self {
-        const LEFT_OUT: &str = "… ";
-        let add_place = |message: String| {
-            if message.starts_with(LEFT_OUT) {
-                return message;
-            }
-            let longer = format!("{place}: {message}");
-            match longer.len() <= MAX_FIELD_BYTES {
-                true => longer,
-                false => format!("{LEFT_OUT}{message}"),
-            }
-        };
-        match self {
-            Self::Unusable(message) => Self::Unusable(add_place(message)),
-            Self::Other(message) => Self::Other(add_place(message)),
-        }
+    pub fn code(&self) -> Option<DiagnosticCode> {
+        self.is_unusable_name
+            .then_some(DiagnosticCode::InstanceName)
+    }
+
+    pub fn within(mut self, place: String) -> Self {
+        self.places.push(place);
+        self
     }
 }
 
@@ -495,12 +521,12 @@ impl Registry {
         charge(work, name.len(), control)?;
         let folded = name.to_ascii_lowercase();
         if self.lighting_origins.contains(&folded) {
-            return Err(NameError::Unusable(format!(
+            return Err(NameError::unusable(format!(
                 "Scoped lighting origin name collides with a visible root helper: {name}"
             )));
         }
         if self.is_generated(&folded) {
-            return Err(NameError::Unusable(format!(
+            return Err(NameError::unusable(format!(
                 "Scoped lighting origin name collides with another generated helper: {name}"
             )));
         }
@@ -521,12 +547,12 @@ impl Registry {
         charge(work, name.len(), control)?;
         let folded = name.to_ascii_lowercase();
         if self.is_generated(&folded) {
-            return Err(NameError::Unusable(format!(
+            return Err(NameError::unusable(format!(
                 "Scoped spotlight target name collides with another generated helper: {name}"
             )));
         }
         if self.entities.contains(&folded) {
-            return Err(NameError::Unusable(format!(
+            return Err(NameError::unusable(format!(
                 "Scoped spotlight target name collides with a visible root entity: {name}"
             )));
         }

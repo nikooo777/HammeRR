@@ -116,6 +116,12 @@ fn token(session: &Session) -> SharedString {
         .into()
 }
 
+/// The links in the panel also depend on the files of instances.
+fn shown_state(session: &Session) -> String {
+    let instances = session.outside_changes().instances;
+    format!("{}:{instances}", session.clipboard_stamp())
+}
+
 fn contents(session: &Session) -> SharedString {
     session.clipboard_contents().to_string().into()
 }
@@ -134,7 +140,7 @@ fn present(tool: &PasteTool, session: &Session) {
     );
     tool.set_can_restore(report["can_restore_cut_names"] == true);
     tool.set_token(token(session));
-    tool.set_stamp(session.clipboard_stamp().into());
+    tool.set_stamp(shown_state(session).into());
     if !preview.is_null() {
         tool.set_seen_contents(contents(session));
     }
@@ -170,6 +176,10 @@ fn present(tool: &PasteTool, session: &Session) {
             link_count("external_link_count_only_with_cut_names")
         };
     tool.set_outside_links(outside_links as i32);
+    let not_found = match payload["instances_error"].is_string() {
+        true => "not found, but not all instances could be read",
+        false => "not in this map",
+    };
     let mut listed = 0;
     let mut lines = Vec::new();
     for link in payload["external_links"].as_array().into_iter().flatten() {
@@ -181,7 +191,7 @@ fn present(tool: &PasteTool, session: &Session) {
             "{} → {}",
             link["target"].as_str().unwrap_or_default(),
             match link["destination_match_count"].as_u64().unwrap_or_default() {
-                0 => "not in this map".to_owned(),
+                0 => not_found.to_owned(),
                 matches => format!(
                     "{} in this map",
                     count(matches as usize, "object", "objects")
@@ -296,7 +306,10 @@ pub fn refresh(tool: &PasteTool, session: &Session) {
     if tool.get_preview_due() {
         return;
     }
-    if tool.get_stamp() == session.clipboard_stamp() {
+    if tool.get_outside_links() > 0 {
+        session.look_at_instances();
+    }
+    if tool.get_stamp() == shown_state(session) {
         tool.set_ready(session.paste_options().is_some() && !tool.get_refused());
         return;
     }

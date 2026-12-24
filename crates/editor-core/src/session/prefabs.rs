@@ -403,6 +403,8 @@ impl Session {
                             json!(entry.organization.as_ref().ok());
                         result["selected"]["organization_error"] =
                             json!(entry.organization.as_ref().err());
+                        result["selected"]["instances_error"] =
+                            json!(self.problem_for_copies(payload.document()));
                         match payload.external(
                             &self.definitions,
                             &self.document,

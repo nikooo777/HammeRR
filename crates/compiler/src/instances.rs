@@ -625,9 +625,9 @@ fn admit_helper(entity: &Entity, template: bool) -> Result<(), NameError> {
         let lower = key.to_ascii_lowercase();
         field(value).map_err(|error| {
             if matches!(lower.as_str(), "targetname" | "fixup_style") {
-                NameError::Unusable(error)
+                NameError::unusable(error)
             } else {
-                NameError::Other(error)
+                error.into()
             }
         })?;
         if !keys.insert(lower.clone()) {
@@ -638,12 +638,12 @@ fn admit_helper(entity: &Entity, template: bool) -> Result<(), NameError> {
                 .map_err(|error| format!("Instance {key}: {error}"))?;
         } else if matches!(lower.as_str(), "targetname" | "fixup_style") && value.contains('$') {
             if entity_parameter(entity.classname().unwrap_or_default(), key, value).is_none() {
-                return Err(NameError::Unusable(format!(
+                return Err(NameError::unusable(format!(
                     "Instance {key} requires one whole $name and a canonical field name"
                 )));
             }
             if !template {
-                return Err(NameError::Unusable(format!(
+                return Err(NameError::unusable(format!(
                     "Instance {key} needs an immediate parent binding for {value}"
                 )));
             }
@@ -672,7 +672,7 @@ fn admit_helper(entity: &Entity, template: bool) -> Result<(), NameError> {
     }
     vector(entity, "angles")?;
     if !bound_style {
-        names::fixup(entity).map_err(NameError::Unusable)?;
+        names::fixup(entity).map_err(NameError::unusable)?;
     }
     Ok(())
 }
@@ -1460,7 +1460,7 @@ fn consume_helpers(
 
 fn refusal(root: &Entity, error: NameError) -> Diagnostic {
     let mut diagnostic = Diagnostic::error(
-        map_core::entity_helpers::bounded_preview(&error.to_string(), MAX_FIELD_BYTES),
+        error.to_string(),
         Some(format!("entity:{}", root.id)),
         root.origin().filter(|point| point.is_finite()),
     );

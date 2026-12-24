@@ -111,8 +111,21 @@ pub(crate) fn source_rules(entity: &Entity, solid: &Solid) -> Result<(), String>
     Ok(())
 }
 
-pub(crate) fn hull_work(sides: usize) -> usize {
-    clipping_work(sides) * 2 + MAX_POINTS * MAX_POINTS
+fn hull_work(sides: usize) -> usize {
+    geometry_work(sides) + MAX_POINTS * MAX_POINTS
+}
+
+pub(crate) fn geometry_work(sides: usize) -> usize {
+    clipping_work(sides) * 2
+}
+
+/// A hull with too many points is refused before it is checked.
+pub(crate) fn point_work(geometry: &BrushGeometry) -> usize {
+    let points = point_count(geometry);
+    if points > MAX_POINTS {
+        return 0;
+    }
+    points * points
 }
 
 #[derive(Default)]

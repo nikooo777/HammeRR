@@ -265,7 +265,7 @@ impl Session {
             .filter(|(key, _)| key.eq_ignore_ascii_case("targetname"))
             .map(|(_, name)| connections::native_name_key(name))
             .collect::<BTreeSet<_>>();
-        let in_instances = self.shown_map().recipients_in_instances();
+        let in_instances = self.recipients_in_instances();
         occupied.extend(
             in_instances
                 .iter()

@@ -215,7 +215,10 @@ impl Session {
         }
         let scene = instances::Scene::new(self, &counts, &mut result);
         let shows_instances = !scene.complete() && !scene.is_too_large;
-        let shown_instances = shows_instances.then(|| self.instances_serial_now());
+        let shown_instances = shows_instances.then(|| {
+            self.map_now();
+            self.instances_serial_now()
+        });
         let built_map = match &scene.expanded {
             Some(prepared) => LinkCheck::map_from(&self.document, prepared),
             None if shows_instances => self.shown_map(),

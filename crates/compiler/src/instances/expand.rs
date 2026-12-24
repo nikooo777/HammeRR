@@ -31,6 +31,8 @@ struct Placed {
     origin_custody: Vec<map_core::instance_order::OriginCustody>,
     /// Why the build refuses a name in it.
     misnamed: Option<Diagnostic>,
+    /// Why it cannot be placed, and where in it.
+    problem: Option<NameError>,
     /// What the survey already counted.
     repeated_work: usize,
 }
@@ -168,13 +170,11 @@ impl<'a> Expansion<'a> {
         relative: &str,
         owner: &Entity,
         ancestors: &[FileIdentity],
-    ) -> Result<Arc<Child>, String> {
+    ) -> Result<Arc<Child>, NameError> {
         let known = match self.files.get(relative) {
             Some(known) => known.clone(),
             None if self.files.len() >= MAX_FILES => {
-                return Err(format!(
-                    "Instance {relative}: Instances exceed {MAX_FILES} unique files"
-                ));
+                Err(format!("Instances exceed {MAX_FILES} unique files"))
             }
             None => {
                 let terrain = self.terrain.clone();
@@ -189,35 +189,36 @@ impl<'a> Expansion<'a> {
                 child
             }
         };
-        let child = known?;
-        check_cycle(relative, &child.identity, ancestors)?;
-        Ok(child)
+        let usable = known.and_then(|child| {
+            check_cycle(&child.identity, ancestors)?;
+            Ok(child)
+        });
+        usable.map_err(|reason| NameError::from(reason).within(instance(relative)))
     }
 
     fn read_file(&self, relative: &str) -> Result<(FileIdentity, Cow<'a, [u8]>), String> {
-        let path = resolve_path(self.source, relative)
-            .map_err(|error| format!("Instance {relative}: {error}"))?;
+        let path = resolve_path(self.source, relative).map_err(|error| error.to_string())?;
         let limit = MAX_FILE_BYTES.min(MAX_TOTAL_BYTES.saturating_sub(self.bytes));
         let (identity, input) = match self.purpose.changed_file() {
             Some((file, text)) if file == relative => {
                 if text.len() > limit {
                     return Err(format!(
-                        "Edited child {relative} exceeds the remaining {limit} source bytes"
+                        "The edited text exceeds the remaining {limit} source bytes"
                     ));
                 }
                 let identity =
                     FileIdentity::capture_bounded(&path, MAX_FILE_BYTES as u64, self.control)
-                        .map_err(|error| format!("Instance {relative}: {error}"))?;
+                        .map_err(|error| error.to_string())?;
                 (identity, Cow::Borrowed(text.as_bytes()))
             }
             _ => {
                 let (identity, input) =
                     FileIdentity::read_bounded(&path, limit as u64, self.control)
-                        .map_err(|error| format!("Instance {relative}: {error}"))?;
+                        .map_err(|error| error.to_string())?;
                 (identity, Cow::Owned(input))
             }
         };
-        check_cycle(relative, &identity, std::slice::from_ref(&self.source.root))?;
+        check_cycle(&identity, std::slice::from_ref(&self.source.root))?;
         Ok((identity, input))
     }
 
@@ -232,14 +233,13 @@ impl<'a> Expansion<'a> {
         if self.bytes > MAX_TOTAL_BYTES {
             return Err(format!("Instance sources exceed {MAX_TOTAL_BYTES} bytes"));
         }
-        let text =
-            std::str::from_utf8(input).map_err(|error| format!("Instance {relative}: {error}"))?;
+        let text = std::str::from_utf8(input).map_err(|error| error.to_string())?;
         let parsed = keyvalues::parse_bounded(
             text,
             MAX_DEPTH,
             MAX_FILE_NODES.min(MAX_TOTAL_NODES.saturating_sub(self.nodes)),
         )
-        .map_err(|error| format!("Instance {relative}: {error}"))?;
+        .map_err(|error| error.to_string())?;
         let mut stack = parsed
             .iter()
             .map(|node| {
@@ -260,7 +260,7 @@ impl<'a> Expansion<'a> {
                     } else {
                         terrain::source_grid(children, &mut self.terrain, self.control)
                     };
-                    result.map_err(|error| format!("Instance {relative}: {error}"))?;
+                    result?;
                 }
                 let hidden = hidden || node.key == "hidden";
                 stack.extend(children.iter().map(|child| (child, hidden, editor_only)));
@@ -269,56 +269,38 @@ impl<'a> Expansion<'a> {
         if self.nodes > MAX_TOTAL_NODES {
             return Err(format!("Instance sources exceed {MAX_TOTAL_NODES} nodes"));
         }
-        let mut child =
-            Vmf::from_nodes(&parsed).map_err(|error| format!("Instance {relative}: {error}"))?;
-        validate_precise(&child, self.control)
-            .map_err(|error| format!("Instance {relative}: {error}"))?;
-        if crate::lighting::emission::material_emission_native_direct(&child.world.properties)
-            .map_err(|error| format!("Instance {relative}: {error}"))?
-        {
-            return Err(format!(
-                "Instance {relative}: child Native direct emission is unsupported; enable the policy in the root World settings"
-            ));
+        let mut child = Vmf::from_nodes(&parsed).map_err(|error| error.to_string())?;
+        validate_precise(&child, self.control)?;
+        if crate::lighting::emission::material_emission_native_direct(&child.world.properties)? {
+            return Err("Child Native direct emission is unsupported; enable the policy in the root World settings".into());
         }
-        if crate::lighting::emission::material_emission_exact_visibility(&child.world.properties)
-            .map_err(|error| format!("Instance {relative}: {error}"))?
-        {
-            return Err(format!(
-                "Instance {relative}: child Exact emission visibility is unsupported; enable the policy in the root World settings"
-            ));
+        if crate::lighting::emission::material_emission_exact_visibility(&child.world.properties)? {
+            return Err("Child Exact emission visibility is unsupported; enable the policy in the root World settings".into());
         }
-        if crate::lighting::emission::file(&child.world.properties)
-            .map_err(|error| format!("Instance {relative}: {error}"))?
-            .is_some()
-        {
-            return Err(format!(
-                "Instance {relative}: child Emission file is unsupported; select the assembled material declaration file in the root World settings"
-            ));
+        if crate::lighting::emission::file(&child.world.properties)?.is_some() {
+            return Err("Child Emission file is unsupported; select the assembled material declaration file in the root World settings".into());
         }
-        let ordering = Arc::new(
-            ordering::ScopePlan::capture(&child, false, &mut self.file_work, self.control)
-                .map_err(|error| format!("Instance {relative}: {error}"))?,
-        );
-        let targets = targets::LocalIndex::new(&child, &mut self.file_work, self.control)
-            .map_err(|error| format!("Instance {relative}: {error}"))?;
-        let positions = targets
-            .positions(&mut self.file_work, self.control)
-            .map_err(|error| format!("Instance {relative}: {error}"))?;
-        child_admission(&child, self.control, &positions)
-            .map_err(|error| format!("Instance {relative}: {error}"))?;
-        let declaration = parameter_declaration(&child)
-            .map_err(|error| format!("Instance {relative}: {}", error.message))?;
+        let ordering = Arc::new(ordering::ScopePlan::capture(
+            &child,
+            false,
+            &mut self.file_work,
+            self.control,
+        )?);
+        let targets = targets::LocalIndex::new(&child, &mut self.file_work, self.control)?;
+        let positions = targets.positions(&mut self.file_work, self.control)?;
+        child_admission(&child, self.control, &positions)?;
+        let declaration = parameter_declaration(&child).map_err(|error| error.message)?;
         if self.purpose.is_collapse() {
-            collapse::child(&child).map_err(|error| format!("Instance {relative}: {error}"))?;
+            collapse::child(&child)?;
             if self.purpose.materials().is_none()
                 && child
                     .entities
                     .iter()
                     .any(|entity| !entity.hidden && brush_models::is_model(entity))
             {
-                return Err(format!(
-                    "Instance {relative}: editable brush-model collapse requires material-aware preparation"
-                ));
+                return Err(
+                    "Editable brush-model collapse requires material-aware preparation".into(),
+                );
             }
         }
         drop(positions);
@@ -352,8 +334,7 @@ impl<'a> Expansion<'a> {
                 owner.origin(),
             ));
         }
-        let names = names::LocalIndex::new(&child, &mut self.file_work, self.control)
-            .map_err(|error| format!("Instance {relative}: {error}"))?;
+        let names = names::LocalIndex::new(&child, &mut self.file_work, self.control)?;
         let entities = child.entities.iter().enumerate();
         let nested = entities.filter(|(_, entity)| !entity.hidden && is_instance(entity));
         let nested = nested.map(|(index, _)| index).collect();
@@ -413,7 +394,7 @@ impl<'a> Expansion<'a> {
         }
         let relative = filename(helper.properties.get("file").unwrap())?;
         let child = self.child(&relative, owner, ancestors)?;
-        let within = |error: NameError| error.within(&format!("Instance {relative}"));
+        let within = |error: NameError| error.within(instance(&relative));
         let bindings = bindings::Bindings::new(helper)?;
         let (size, template) = (child.bytes, child.binding_parameters);
         bindings
@@ -433,7 +414,7 @@ impl<'a> Expansion<'a> {
                     &mut survey.work,
                     self.control,
                 )
-                .map_err(|error| within(error.within(&format!("Child instance {}", nested.id))))?;
+                .map_err(|error| within(error.within(format!("Child instance {}", nested.id))))?;
             self.survey_placement(&effective, owner, path, ancestors, placements, survey)
                 .map_err(within)?;
         }
@@ -469,10 +450,12 @@ impl<'a> Expansion<'a> {
             self.helper(tx, root, root, &mut transforms)
         });
         if let Err(error) = placed {
-            let misnamed = self.placed.misnamed.take();
-            self.take_back(before);
+            let Placed {
+                misnamed, problem, ..
+            } = self.take_back(before);
             self.work -= survey.work;
-            return Err(misnamed.unwrap_or_else(|| refused(error.to_string())));
+            let problem = problem.unwrap_or_else(|| error.to_string().into());
+            return Err(misnamed.unwrap_or_else(|| refusal(root, problem)));
         }
         self.keep_placed();
         Ok(())
@@ -748,7 +731,11 @@ impl<'a> Expansion<'a> {
         })();
         self.current_occurrence = previous_occurrence;
         transforms.pop();
-        result.map_err(|error| EditError::Invalid(format!("Instance {relative}: {error}")))
+        result.inspect_err(|error| {
+            let problem = self.placed.problem.take();
+            let problem = problem.unwrap_or_else(|| error.to_string().into());
+            self.placed.problem = Some(problem.within(instance(&relative)));
+        })
     }
 
     fn overlay(
@@ -1379,6 +1366,18 @@ impl<'a> Expansion<'a> {
         Ok(())
     }
 
+    fn count_geometry(&mut self, amount: usize) -> Result<(), EditError> {
+        let work = self.work.checked_add(amount);
+        self.work = work
+            .filter(|&work| work <= MAX_GEOMETRY_WORK)
+            .ok_or_else(|| {
+                EditError::Invalid(
+                    "Instance expansion exceeds its combined geometry-work limit".into(),
+                )
+            })?;
+        Ok(())
+    }
+
     fn viscluster_pose(&mut self, entity: &Entity) -> Result<(), EditError> {
         self.control.checkpoint().map_err(EditError::Invalid)?;
         visclusters::check_pose(entity).map_err(EditError::Invalid)?;
@@ -1392,20 +1391,12 @@ impl<'a> Expansion<'a> {
         for solid in solids {
             self.control.checkpoint().map_err(EditError::Invalid)?;
             crate::visclusters::source_rules(entity, solid).map_err(EditError::Invalid)?;
+            self.count_geometry(crate::visclusters::geometry_work(solid.sides.len()))?;
             let geometry = checked_solid_geometry_controlled(solid, self.control)
                 .map_err(EditError::Invalid)?;
-            let unused = hulls.check(solid, &geometry).map_err(EditError::Invalid)?;
+            self.count_geometry(crate::visclusters::point_work(&geometry))?;
+            hulls.check(solid, &geometry).map_err(EditError::Invalid)?;
             self.control.checkpoint().map_err(EditError::Invalid)?;
-            let used = crate::visclusters::hull_work(solid.sides.len()) - unused;
-            self.work = self
-                .work
-                .checked_add(used)
-                .filter(|&work| work <= MAX_GEOMETRY_WORK)
-                .ok_or_else(|| {
-                    EditError::Invalid(
-                        "Instance expansion exceeds its combined geometry-work limit".into(),
-                    )
-                })?;
         }
         Ok(())
     }
@@ -1515,11 +1506,10 @@ impl<'a> Expansion<'a> {
             .names
             .apply(entity, kind, occurrence, &mut self.work, self.control);
         named.map_err(|error| {
-            let message = format!(
-                "Instance {relative}: child {} {}: {error}",
-                kind.label(),
-                original.id
-            );
+            let reason = EditError::Invalid(error.to_string());
+            let error = error
+                .within(format!("child {} {}", kind.label(), original.id))
+                .within(instance(relative));
             let place = original.origin().and_then(|origin| {
                 let mut outwards = transforms.iter().rev();
                 let place = outwards.try_fold(origin, |place, transform| {
@@ -1528,10 +1518,10 @@ impl<'a> Expansion<'a> {
                 place.ok()
             });
             let root = Some(format!("entity:{owner}"));
-            let mut misnamed = Diagnostic::error(message, root, place);
+            let mut misnamed = Diagnostic::error(error.to_string(), root, place);
             misnamed.code = error.code();
             self.placed.misnamed = Some(misnamed);
-            EditError::Invalid(error.to_string())
+            reason
         })
     }
 
@@ -1751,9 +1741,9 @@ impl<'a> Expansion<'a> {
         self.names.keep_placed();
     }
 
-    /// Drops what a root instance left behind that could not be placed. The
+    /// Takes back what a root instance left behind that could not be placed. The
     /// other instances may use its share of the limits.
-    fn take_back(&mut self, before: Used) {
+    fn take_back(&mut self, before: Used) -> Placed {
         let placed = std::mem::take(&mut self.placed);
         self.names.drop_placed();
         self.current_occurrence = None;
@@ -1768,6 +1758,7 @@ impl<'a> Expansion<'a> {
         self.terrain = before.terrain;
         self.stats = before.stats;
         self.occurrence_budget = before.occurrence_budget;
+        placed
     }
 
     /// Instances that cannot be used may not take any amount of time.
@@ -1827,18 +1818,16 @@ fn too_many_placements() -> String {
     format!("Instance expansion exceeds {MAX_INSTANCES} total helper occurrences")
 }
 
-fn check_cycle(
-    relative: &str,
-    identity: &FileIdentity,
-    ancestors: &[FileIdentity],
-) -> Result<(), String> {
+fn instance(relative: &str) -> String {
+    format!("Instance {relative}")
+}
+
+fn check_cycle(identity: &FileIdentity, ancestors: &[FileIdentity]) -> Result<(), String> {
     if ancestors
         .iter()
         .any(|ancestor| identity.same_file(ancestor))
     {
-        return Err(format!(
-            "Instance {relative} forms an ancestor reference cycle"
-        ));
+        return Err("This file leads back to itself through its instances".into());
     }
     Ok(())
 }

@@ -683,15 +683,22 @@ impl Session {
         }
     }
 
-    /// Whether the files of instances still are what someone has `seen`. They can
-    /// change between two looks, just before something is applied.
-    pub(super) fn keep_seen_instances(&self, seen: u64) -> Result<(), String> {
+    /// The built map for what depends on it now. An instance that could not be
+    /// read a moment ago is read again.
+    pub(super) fn map_now(&self) -> CompiledMap<'_> {
         if let Some(shown) = &mut *self.shown_instances.shown.borrow_mut()
             && shown.can_change()
         {
             shown.retry_after = Duration::ZERO;
         }
-        match self.instances_serial_now() == seen {
+        self.shown_map()
+    }
+
+    /// Whether the files of instances still are what someone has `seen`. They can
+    /// change between two looks, just before something is applied.
+    pub(super) fn keep_seen_instances(&self, seen: u64) -> Result<(), String> {
+        self.map_now();
+        match self.shown_instances.serial() == seen {
             true => Ok(()),
             false => Err(CHANGED_JUST_NOW.into()),
         }
@@ -753,7 +760,8 @@ impl Session {
         Some(self.recipients_in_instances())
     }
 
-    /// The same for views of what could be pasted.
+    /// The same for views of what could be pasted, without another try to read
+    /// what could not be read.
     pub(super) fn shown_to_copies(&self, copies: &Document) -> Vec<InstanceRecipient> {
         match copies.vmf().entities.is_empty() {
             true => Vec::new(),
@@ -761,7 +769,15 @@ impl Session {
         }
     }
 
-    /// The same for an applied copy, if it still is what the preview showed.
+    /// Why their links may find more than these views show.
+    pub(super) fn problem_for_copies(&self, copies: &Document) -> Option<String> {
+        match copies.vmf().entities.is_empty() {
+            true => None,
+            false => self.instances_problem(),
+        }
+    }
+
+    /// What links of an applied copy find, if it still is what its preview showed.
     pub(super) fn still_reached(
         &self,
         shown: Option<&Reach>,
@@ -777,9 +793,7 @@ impl Session {
     }
 
     pub(super) fn recipients_in_instances(&self) -> Vec<InstanceRecipient> {
-        self.link_check()
-            .map(&self.document)
-            .recipients_in_instances()
+        self.map_now().recipients_in_instances()
     }
 
     pub(super) fn whole_entities(&self, ids: &[ObjectId]) -> impl Iterator<Item = &Entity> {

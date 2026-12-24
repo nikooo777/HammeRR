@@ -3634,7 +3634,8 @@ always lead outside first, and up to 32
 `destination_matches` for each; `external_link_count` and `destination_match_count` are the
 totals. `destination_matches_in_instances` counts those in instances, found by name or by
 class, which have no ID in this map. `external_link_count_only_with_cut_names` counts the
-entries of that kind.
+entries of that kind. `payload.instances_error` says why an instance could not be read, so
+these links may find more than the counts show.
 
 `export_clipboard` takes the exact `payload.content_revision`. Its default
 `destination: "response"` returns UTF-8 VMF text for `import_clipboard` in another

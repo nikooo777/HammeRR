@@ -269,7 +269,7 @@ In `get_entity_connections`, `targets` lists up to 256 entities of this map and
 which have no ID here. `incoming_error` says why `incoming` could not be listed; the other
 parts still count. `instances_error` says why an instance could not be read, so links may
 reach entities that are not listed. `get_connection_choices`, `get_entity_references`, both
-kinds of rename previews and `get_map_info.connection_draft` for a batch have it too.
+kinds of rename previews and `get_map_info.connection_draft` have it too.
 In `get_connection_choices`, `inputs_error` says why the inputs of a target are not known,
 for example when an instance file is missing.
 

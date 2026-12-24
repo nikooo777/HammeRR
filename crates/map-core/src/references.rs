@@ -21,6 +21,7 @@ pub use batch::{
 use build_links::BuildLinks;
 pub use checked::{
     CollapseCatalog, admit_collapse_snapshot, admit_snapshot_storage, has_incoming_checked,
+    is_too_large_to_copy,
 };
 pub use compiled_map::{CompiledMap, Expansion, InstanceRecipient, Placement};
 pub(crate) use findable::Destination;

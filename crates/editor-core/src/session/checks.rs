@@ -114,6 +114,12 @@ impl Session {
         self.checks.draft.as_ref()
     }
 
+    pub fn map_checks_follow_instances(&self) -> bool {
+        self.checks.report.as_ref().is_some_and(|report| {
+            report.instance_dependencies.is_some() || report.shown_instances.is_some()
+        })
+    }
+
     pub fn map_checks_stale(&self) -> bool {
         self.checks.report.as_ref().is_some_and(|report| {
             report.generation != self.document_generation

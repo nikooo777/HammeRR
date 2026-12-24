@@ -180,6 +180,8 @@ An `origin` material brush can define a supported runtime pivot; see [compilatio
 
 Names that only exist in an [instance](instances.md) are offered too and marked
 **in an instance**. Hidden entities do not count as targets, because the build leaves them out.
+If an instance cannot be read, or the map is too large for that, the window says so.
+Links may then reach entities that are not listed.
 Switch to **Incoming** to see what triggers this entity.
 **Close** discards an unfinished connection.
 FGD suggestions describe available names and parameters; they do not prove runtime support.

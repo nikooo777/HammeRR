@@ -71,6 +71,9 @@ pub const MAX_TERRAIN_SOURCE_VERTICES: usize = 65_536;
 pub const MAX_TERRAIN_EXPANDED_VERTICES: usize = 262_144;
 pub const MAX_TERRAIN_GRID_WORK: usize = 2_097_152;
 pub const MAX_LIGHTING_ORIGIN_NAME_BYTES: usize = 127;
+/// Names are checked last. An instance that fails there may have used up a limit
+/// that others need, so they get another chance without it.
+const MAX_ATTEMPTS: usize = 8;
 pub const MAX_PREVIEW_MATERIAL_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_PREVIEW_MATERIAL_METADATA: usize = 4 * 1024 * 1024;
 pub const MAX_PREVIEW_MATERIAL_PATHS: usize = 512;
@@ -1558,48 +1561,65 @@ fn prepare_purpose_roots<'a>(
     let mut expansion = expand::Expansion::new(vmf, source, control, report, purpose, order_work);
     let skips_unusable = matches!(purpose, PreparationPurpose::Entities(_));
     let mut unusable = names::Unusable::new();
-    let mut leave_out = |helper: &Entity, problem: Diagnostic| {
-        if !skips_unusable {
-            return Err(problem);
-        }
-        unusable.insert(helper.id, problem);
-        Ok(())
-    };
-    let mut usable = Vec::with_capacity(helpers.len());
+    let mut admitted = Vec::with_capacity(helpers.len());
     for helper in helpers {
-        match admit_helper(helper, false) {
-            Ok(()) => usable.push(helper),
-            Err(error) => leave_out(helper, refusal(helper, error))?,
+        match admit_helper(helper, false).map_err(|error| refusal(helper, error)) {
+            Ok(()) => admitted.push(helper),
+            Err(problem) if skips_unusable => {
+                unusable.insert(helper.id, problem);
+            }
+            Err(problem) => return Err(problem),
         }
     }
-    let mut document =
-        Document::try_new(vmf.clone()).map_err(|error| failure(first, error.to_string()))?;
-    for helper in &usable {
-        let before = expansion.used();
-        let expanded = document
-            .edit("expand brush instance", |tx| {
-                expansion.helper(
-                    tx,
-                    helper,
-                    helper,
-                    &mut Vec::with_capacity(MAX_EXPANSION_DEPTH),
-                    &mut vec![source.root.clone()],
-                )
-            })
-            .map_err(|error| error.to_string());
-        if let Err(message) = expanded {
-            let refused = expansion.refused_name.take();
-            let refused = refused.unwrap_or_else(|| message.into());
-            leave_out(helper, refusal(helper, refused))?;
-            expansion.forget(helper.id, before);
+    let start = expansion.used();
+    let mut attempt = 1;
+    let (mut expanded, selected) = loop {
+        let mut document =
+            Document::try_new(vmf.clone()).map_err(|error| failure(first, error.to_string()))?;
+        let mut not_expanded = names::Unusable::new();
+        for &helper in &admitted {
+            let before = expansion.used();
+            let expanded = document
+                .edit("expand brush instance", |tx| {
+                    expansion.helper(
+                        tx,
+                        helper,
+                        helper,
+                        &mut Vec::with_capacity(MAX_EXPANSION_DEPTH),
+                        &mut vec![source.root.clone()],
+                    )
+                })
+                .map_err(|error| error.to_string());
+            if let Err(message) = expanded {
+                let refused = expansion.refused_name.take();
+                let problem = refusal(helper, refused.unwrap_or_else(|| message.into()));
+                if !skips_unusable {
+                    return Err(problem);
+                }
+                not_expanded.insert(helper.id, problem);
+                expansion.forget(helper.id, &before);
+            }
         }
-    }
-    usable.retain(|helper| !unusable.contains_key(&helper.id));
-    let mut expanded =
-        consume_helpers(document, &usable, declaration).map_err(|error| failure(first, error))?;
-    check(expanded.validate_ids().map_err(|error| error.to_string()))?;
-    let left_out = skips_unusable.then_some(&mut unusable);
-    let selected = expansion.apply_names(vmf, &mut expanded, &order_plan, left_out)?;
+        let helpers = admitted.iter().copied();
+        let helpers = helpers
+            .filter(|helper| !not_expanded.contains_key(&helper.id))
+            .collect::<Vec<_>>();
+        let mut expanded = consume_helpers(document, &helpers, declaration)
+            .map_err(|error| failure(first, error))?;
+        check(expanded.validate_ids().map_err(|error| error.to_string()))?;
+        let mut misnamed = names::Unusable::new();
+        let left_out = skips_unusable.then_some(&mut misnamed);
+        let selected = expansion.apply_names(vmf, &mut expanded, &order_plan, left_out)?;
+        let gives_room = !misnamed.is_empty() && !not_expanded.is_empty();
+        admitted.retain(|helper| !misnamed.contains_key(&helper.id));
+        unusable.extend(misnamed);
+        if !gives_room || attempt == MAX_ATTEMPTS {
+            unusable.extend(not_expanded);
+            break (expanded, selected);
+        }
+        expansion.start_over(&unusable, &start);
+        attempt += 1;
+    };
     prepared.unusable = unusable;
     let mut expanded_sources = expansion.finish();
     ordering::apply(

@@ -16,6 +16,7 @@ fn guard(window: &RenameWindow, session: &Session) -> Result<(), String> {
 
 pub fn refresh(window: &RenameWindow, session: &mut Session) {
     window.set_can_apply(false);
+    window.set_instances_notice(session.instances_notice().unwrap_or_default().into());
     let shown = session.show_rename_preview(Actor::User);
     let Some(draft) = session.rename_draft() else {
         window.set_summary("No active rename preview".into());
@@ -45,7 +46,6 @@ pub fn refresh(window: &RenameWindow, session: &mut Session) {
             return;
         }
     };
-    window.set_instances_notice(session.instances_notice().unwrap_or_default().into());
     let review_is_accepted = session.review_is_accepted(&plan);
     window.set_accept_review(review_is_accepted);
     let entity = session.document().entity(draft.entity).unwrap();
@@ -169,7 +169,7 @@ pub fn refresh(window: &RenameWindow, session: &mut Session) {
                         plan.new_name
                     )
                 } else if review > 0 && !review_is_accepted {
-                    "Check the fields below, then choose whether to keep them unchanged.".into()
+                    "Check the fields above, then choose whether to keep them unchanged.".into()
                 } else if plan.new_name.is_empty() && proposal {
                     "This entity will have no name.".into()
                 } else if plan.count_left() > 0 {

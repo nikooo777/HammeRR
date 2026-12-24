@@ -56,6 +56,8 @@ pub(super) const INSTANCE_CHANGED: &str =
 
 const CHANGED_DURING_CHECK: &str = "An instance changed while its links were checked. Try again";
 
+const TOO_LARGE: &str = "The map is too large to look into its instances.";
+
 const RETRY_TIME: Duration = Duration::from_secs(1);
 /// How much longer than a try to read the instances the pause after it is.
 const RETRY_PAUSE: u32 = 20;
@@ -70,6 +72,8 @@ struct Built {
     unusable: BTreeMap<u32, Diagnostic>,
     /// Why nothing is known about any instance.
     failure: Option<Diagnostic>,
+    /// Another copy of the map would need too much memory.
+    is_too_large: bool,
 }
 
 /// What the views show of the live instances until the map or a file changes.
@@ -87,8 +91,15 @@ struct Shown {
     /// How long to wait before another try to read what could not be read.
     retry_after: Duration,
     files: Option<DependencyGuard>,
+    unusable: Vec<u32>,
     expansion: Option<Expansion>,
     problem: Option<String>,
+}
+
+impl ShownInstances {
+    pub(super) fn serial(&self) -> u64 {
+        self.serial.get()
+    }
 }
 
 impl Shown {
@@ -100,6 +111,17 @@ impl Shown {
     fn has_same_files(&self) -> bool {
         let files = self.files.as_ref();
         files.is_none_or(|files| files.verify_metadata().is_ok())
+    }
+
+    /// Whether links of the same map still find the same.
+    fn leads_to_same(&self, before: &Self, document: &Document) -> bool {
+        let recipients = |shown: &Self| {
+            CompiledMap::new(document, shown.expansion.clone()).recipients_in_instances()
+        };
+        self.problem == before.problem
+            && self.unusable == before.unusable
+            && before.has_same_files()
+            && recipients(self) == recipients(before)
     }
 }
 
@@ -127,6 +149,7 @@ impl Built {
             files: prepared.dependencies().cloned(),
             unusable: unusable.clone(),
             failure: None,
+            is_too_large: false,
             entities,
         }
     }
@@ -317,9 +340,16 @@ impl LinkCheck<'_> {
         if !instances::requires_source(vmf) {
             return Ok(Built::default());
         }
+        let failed = |message: String| Diagnostic::error(message, None, None);
+        if references::is_too_large_to_copy(vmf) {
+            return Ok(Built {
+                failure: Some(failed(TOO_LARGE.into())),
+                is_too_large: true,
+                ..Built::default()
+            });
+        }
         let control = Control::default();
         let mut report = Report::default();
-        let failed = |message: String| Diagnostic::error(message, None, None);
         let source = self.file.instance_location().map_err(failed)?;
         let source = source.hydrate(&control);
         let source = source.map_err(|error| failed(error.to_string()))?;
@@ -409,8 +439,8 @@ impl LinkCheck<'_> {
     ) -> Result<(), EditError> {
         let (document, after) = after;
         let (document_before, before) = before;
-        let worked_before = before.failure.is_none() && before.files.is_some();
-        if let Some(failure) = after.failure.as_ref().filter(|_| worked_before) {
+        let is_new = before.failure.is_none() && before.files.is_some() && !after.is_too_large;
+        if let Some(failure) = after.failure.as_ref().filter(|_| is_new) {
             return Err(EditError::Invalid(format!(
                 "The build could no longer use the instances. {}",
                 failure.message
@@ -547,21 +577,25 @@ impl Session {
             old => {
                 let start = Instant::now();
                 let built = self.link_check().build(self.document.vmf());
-                let problem = built.problem();
+                let now = Shown {
+                    map,
+                    looked: Instant::now(),
+                    retry_after: match built.is_too_large {
+                        true => Duration::MAX,
+                        false => RETRY_TIME.max(start.elapsed() * RETRY_PAUSE),
+                    },
+                    expansion: built.expansion(&self.document),
+                    problem: built.problem(),
+                    unusable: built.unusable.into_keys().collect(),
+                    files: built.files,
+                };
                 let is_same =
-                    |old: Shown| old.map != map || old.problem == problem && old.has_same_files();
+                    |old: Shown| old.map != now.map || now.leads_to_same(&old, &self.document);
                 if !old.is_none_or(is_same) {
                     let serial = &self.shown_instances.serial;
                     serial.set(serial.get() + 1);
                 }
-                Shown {
-                    map,
-                    looked: Instant::now(),
-                    retry_after: RETRY_TIME.max(start.elapsed() * RETRY_PAUSE),
-                    expansion: built.expansion(&self.document),
-                    problem,
-                    files: built.files,
-                }
+                now
             }
         });
         let map = CompiledMap::new(&self.document, shown.expansion.clone());
@@ -588,21 +622,19 @@ impl Session {
         ))
     }
 
-    /// Another number when the files of instances changed, looked at about once a second.
-    pub fn instances_serial(&self) -> u64 {
+    /// Notices about once a second when the files of instances changed.
+    pub fn look_at_instances(&self) {
         let looked = &self.shown_instances.watched;
         let is_due = looked
             .get()
             .is_none_or(|looked| looked.elapsed() >= RETRY_TIME);
-        if !is_due {
-            return self.shown_instances.serial.get();
+        if is_due {
+            self.shown_map();
+            looked.set(Some(Instant::now()));
         }
-        let serial = self.instances_serial_now();
-        looked.set(Some(Instant::now()));
-        serial
     }
 
-    /// The same, but looks at the files at once.
+    /// Another number when the files of instances changed.
     pub(super) fn instances_serial_now(&self) -> u64 {
         self.shown_map();
         self.shown_instances.serial.get()

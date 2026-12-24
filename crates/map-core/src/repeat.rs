@@ -342,7 +342,7 @@ impl Places {
     }
 
     pub(crate) fn own(&self, entity: &source_formats::vmf::Entity) -> Place {
-        let is_overlay = light::own_class_in_game(entity) == Some(light::OVERLAY_IN_GAME);
+        let is_overlay = light::is_overlay_with_name(entity);
         let place = self.0.get(&entity.id).copied().unwrap_or(usize::MAX / 4);
         (is_overlay, 2 * place + 1, 0)
     }

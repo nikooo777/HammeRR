@@ -91,7 +91,7 @@ impl<'a> Findable<'a> {
             .enumerate()
             .filter_map(|(place, entity)| {
                 let found = in_game(entity, None).filter(|found| !found.hidden)?;
-                let place = (found.class == light::OVERLAY_IN_GAME, place);
+                let place = (found.is_overlay, place);
                 let holder = Holder {
                     id: entity.id,
                     place,

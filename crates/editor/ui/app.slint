@@ -126,14 +126,18 @@ component ConnectionField inherits Rectangle {
     in-out property <string> value;
     property <bool> open;
     in property <bool> explained;
-    out property <int> marked: -1;
+    property <int> marked-index: -1;
+    property <string> marked-name;
+    // Another list can have another name in that row.
+    out property <int> marked: root.marked-index >= 0 && root.marked-index < root.suggestions.length && root.suggestions[root.marked-index].name == root.marked-name ? root.marked-index : -1;
     out property <bool> listing: root.open && root.suggestions.length > 0;
     out property <length> list-x: 110px + Theme.space;
     out property <length> list-y: root.y + field.height + Theme.space-xs;
     callback changed();
     function mark(index: int) {
         root.open = true;
-        root.marked = clamp(index, 0, root.suggestions.length - 1);
+        root.marked-index = clamp(index, 0, root.suggestions.length - 1);
+        root.marked-name = root.suggestions[root.marked-index].name;
     }
     public function choose(name: string) {
         root.value = name;
@@ -152,7 +156,7 @@ component ConnectionField inherits Rectangle {
                 text <=> root.value;
                 placeholder-text: root.placeholder;
                 accessible-label: root.label;
-                edited => { root.marked = -1; root.open = true; root.changed(); }
+                edited => { root.marked-index = -1; root.open = true; root.changed(); }
                 key-pressed(event) => {
                     if event.text == Key.DownArrow && root.suggestions.length > 0 {
                         root.mark(root.listing ? root.marked + 1 : 0);
@@ -181,7 +185,7 @@ component ConnectionField inherits Rectangle {
                 icon: root.open ? Icon.chevron-up : Icon.chevron-down;
                 tooltip: root.open ? "Hide suggestions" : "Show suggestions";
                 checked: root.open;
-                clicked => { edit.focus(); root.marked = -1; root.open = !root.open; }
+                clicked => { edit.focus(); root.marked-index = -1; root.open = !root.open; }
             }
         }
         if root.explained: HorizontalLayout {

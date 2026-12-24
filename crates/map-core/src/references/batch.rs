@@ -67,6 +67,7 @@ pub(super) struct InGame<'a> {
     pub(super) name: &'a str,
     pub(super) class: &'a str,
     pub(super) hidden: bool,
+    pub(super) is_overlay: bool,
 }
 
 pub(super) fn in_game<'a>(entity: &'a Entity, after: Option<After<'a>>) -> Option<InGame<'a>> {
@@ -76,10 +77,12 @@ pub(super) fn in_game<'a>(entity: &'a Entity, after: Option<After<'a>>) -> Optio
     let class = after
         .and_then(|after| after.classes.get(&entity.id).copied())
         .unwrap_or_else(|| entity.classname().unwrap_or_default());
+    let is_overlay = light::is_named_overlay(class, name);
     light::class_in_game(class, name).map(|class| InGame {
         name,
         class,
         hidden: light::is_left_out_as(entity, class),
+        is_overlay,
     })
 }
 
@@ -203,8 +206,9 @@ fn first_named<'a>(
     let mut first_overlay = None;
     for &entity in compiled {
         work.charge(super::properties_work(entity, "targetname"))?;
-        let Some(InGame { name, class, .. }) =
-            in_game(entity, after).filter(|entity| !entity.hidden)
+        let Some(InGame {
+            name, is_overlay, ..
+        }) = in_game(entity, after).filter(|entity| !entity.hidden)
         else {
             continue;
         };
@@ -212,7 +216,7 @@ fn first_named<'a>(
         if name.is_empty() || !native_match(name, query) {
             continue;
         }
-        if class != light::OVERLAY_IN_GAME {
+        if !is_overlay {
             return Ok(Some(entity.id));
         }
         first_overlay.get_or_insert(entity.id);

@@ -278,7 +278,7 @@ impl Session {
                 "source": crate::identity::id_string(map_core::ObjectId::Entity(draft.source)),
                 "index": draft.index, "token": draft.token,
                 "fields": draft.fields, "generation": draft.generation, "revision": draft.revision,
-                "error": error, "warnings": warnings,
+                "error": error, "warnings": warnings, "instances_error": self.instances_problem(),
             })
         })
     }
@@ -693,7 +693,13 @@ impl Session {
             });
         match result {
             Ok(spec) => (None, self.connection_warnings(draft.source, &spec)),
-            Err(error) => (Some(error), Vec::new()),
+            Err(error) => {
+                let target = Some(&*draft.fields.target).filter(|target| !target.is_empty());
+                let inputs = target.map(|target| self.connection_inputs(draft.source, target));
+                let unknown = inputs.and_then(Result::err);
+                let warnings = unknown.into_iter().chain(self.instances_notice());
+                (Some(error), warnings.collect())
+            }
         }
     }
 

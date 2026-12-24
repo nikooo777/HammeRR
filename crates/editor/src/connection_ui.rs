@@ -151,6 +151,7 @@ fn suggestions(values: Vec<(String, String)>, typed: &str) -> ModelRc<Suggestion
 }
 
 pub fn refresh(window: &ConnectionWindow, session: &Session) {
+    window.set_warnings(session.instances_notice().unwrap_or_default().into());
     if session
         .connection_draft()
         .is_some_and(|draft| draft.batch.is_some())
@@ -205,7 +206,6 @@ pub fn refresh(window: &ConnectionWindow, session: &Session) {
         window.set_editing(false);
         window.set_can_apply(false);
         window.set_message("".into());
-        window.set_warnings(session.instances_notice().unwrap_or_default().into());
         return;
     };
     window.set_editing(true);

@@ -89,6 +89,10 @@ pub(super) enum Press {
     /// Assistive technology activates a control.
     Assistive,
     Typing,
+    /// An input method shows text that is not complete yet, or stops that.
+    Composition {
+        goes_on: bool,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -297,7 +301,8 @@ fn begin_input(id: WindowId, event: &WindowEvent) -> Option<(Rc<PressCheck>, Pla
         WindowEvent::KeyboardInput { .. }
             | WindowEvent::MouseInput { .. }
             | WindowEvent::Touch(_)
-            | WindowEvent::Ime(Ime::Commit(_))
+            | WindowEvent::Ime(_)
+            | WindowEvent::Focused(false)
             | WindowEvent::CloseRequested
     );
     if !acts {
@@ -347,6 +352,12 @@ fn press(event: &WindowEvent) -> Option<Press> {
         },
         WindowEvent::CloseRequested => Some(Press::CloseWindow),
         WindowEvent::Ime(Ime::Commit(_)) => Some(Press::Typing),
+        WindowEvent::Ime(Ime::Preedit(text, _)) => Some(Press::Composition {
+            goes_on: !text.is_empty(),
+        }),
+        WindowEvent::Ime(Ime::Disabled) | WindowEvent::Focused(false) => {
+            Some(Press::Composition { goes_on: false })
+        }
         _ => None,
     }
 }

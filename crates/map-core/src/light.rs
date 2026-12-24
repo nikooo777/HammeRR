@@ -167,9 +167,22 @@ pub fn is_not_compiled_as_entity(classname: &str) -> bool {
 /// entities, some only without a name, and a named overlay becomes an accessor.
 pub(crate) const OVERLAY_IN_GAME: &str = "info_overlay_accessor";
 
+/// The build writes the accessors of these after all other entities. One that
+/// is placed in the map stays where it is, like any entity.
+pub(crate) fn is_named_overlay(classname: &str, name: &str) -> bool {
+    classname.eq_ignore_ascii_case("info_overlay") && !name.trim().is_empty()
+}
+
+pub(crate) fn is_overlay_with_name(entity: &Entity) -> bool {
+    is_named_overlay(
+        entity.classname().unwrap_or_default(),
+        entity.properties.get("targetname").unwrap_or_default(),
+    )
+}
+
 pub(crate) fn class_in_game<'a>(classname: &'a str, name: &str) -> Option<&'a str> {
     if classname.eq_ignore_ascii_case("info_overlay") {
-        return (!name.trim().is_empty()).then_some(OVERLAY_IN_GAME);
+        return is_named_overlay(classname, name).then_some(OVERLAY_IN_GAME);
     }
     let is_one_of = |known: &[&str]| {
         known
@@ -277,7 +290,7 @@ fn aim_position(
     entity: &Entity,
     is_origin_material: &mut impl FnMut(&str) -> bool,
 ) -> Option<DVec3> {
-    if own_class_in_game(entity) == Some(OVERLAY_IN_GAME) {
+    if is_overlay_with_name(entity) {
         return overlay::position(entity);
     }
     let mut solids = visible_solids(entity);
@@ -308,8 +321,7 @@ pub fn dynamic_targets<'a>(
 ) -> Targets<'a> {
     let aims = |entity: &Entity| entity.classname().is_some_and(is_dynamic);
     let can_be_found = |entity: &Entity| {
-        entity.classname().is_none_or(stays_an_entity)
-            || own_class_in_game(entity) == Some(OVERLAY_IN_GAME)
+        entity.classname().is_none_or(stays_an_entity) || is_overlay_with_name(entity)
     };
     targets_of(entities, aims, can_be_found, is_origin_material)
 }

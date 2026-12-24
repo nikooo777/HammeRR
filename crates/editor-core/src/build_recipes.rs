@@ -76,6 +76,8 @@ struct Registry {
     disk: Option<ObservedSource>,
     load_failed: bool,
     error: Option<String>,
+    /// Holds only until the saved file is as expected again.
+    disk_error: Option<String>,
 }
 
 impl Default for Registry {
@@ -87,6 +89,7 @@ impl Default for Registry {
             disk: None,
             load_failed: false,
             error: None,
+            disk_error: None,
         }
     }
 }
@@ -300,13 +303,13 @@ impl Authority {
                 state.file = file;
                 state.disk = Some(disk);
                 state.load_failed = false;
-                state.error = None;
+                state.set_error(None);
                 Ok(())
             }
             Err(error) => {
                 state.load_failed = true;
                 let error = format!("Build recipes could not load: {error}");
-                state.error = Some(error.clone());
+                state.set_error(Some(error.clone()));
                 Err(error)
             }
         }
@@ -336,7 +339,7 @@ impl Authority {
             .as_deref()
             .ok_or("Build recipe storage is unavailable; session-only recipes remain editable")?;
         let loaded = load(path);
-        let was_fine = !state.load_failed && state.error.is_none();
+        let was_fine = !state.load_failed && state.error.is_none() && state.disk_error.is_none();
         match loaded {
             Ok((_, disk)) if was_fine && disk.has_same_content(state.disk.as_ref()) => {
                 state.disk = Some(disk);
@@ -347,7 +350,7 @@ impl Authority {
                 state.file = file;
                 state.disk = Some(disk);
                 state.load_failed = false;
-                state.error = None;
+                state.set_error(None);
                 Ok(state.snapshot())
             }
             Err(error) => {
@@ -357,7 +360,7 @@ impl Authority {
                     &format!("Build recipes could not reload: {error}"),
                     MAX_ERROR_BYTES,
                 );
-                state.error = Some(error.clone());
+                state.set_error(Some(error.clone()));
                 Err(error)
             }
         }
@@ -450,7 +453,7 @@ impl Registry {
             revision: self.revision,
             path: self.path.clone(),
             load_failed: self.load_failed,
-            error: self.error.clone(),
+            error: self.disk_error.as_ref().or(self.error.as_ref()).cloned(),
         }
     }
     fn check_revision(&self, expected: Option<u64>) -> Result<(), String> {
@@ -461,13 +464,15 @@ impl Registry {
         }
         Ok(())
     }
+    fn set_error(&mut self, error: Option<String>) {
+        self.error = error;
+        self.disk_error = None;
+    }
     fn check_disk(&mut self) -> Result<(), String> {
-        let Err(error) = self.compare_with_disk() else {
-            return Ok(());
-        };
-        let error = format!("Build recipes could not save: {error}");
-        self.error = Some(error.clone());
-        Err(error)
+        let compared = self.compare_with_disk();
+        let checked = compared.map_err(|error| format!("Build recipes could not save: {error}"));
+        self.disk_error = checked.as_ref().err().cloned();
+        checked
     }
     fn compare_with_disk(&self) -> Result<(), String> {
         if self.load_failed {
@@ -534,12 +539,12 @@ impl Registry {
             } else {
                 format!("Build recipes could not save: {error}")
             };
-            state.error = Some(error.clone());
+            state.set_error(Some(error.clone()));
             return Err(error);
         }
         state.file = file;
         shared_lists::advance(&mut state.revision);
-        state.error = None;
+        state.set_error(None);
         Ok(())
     }
 }

@@ -80,32 +80,28 @@ fn show(ui: &SharedUi, mut session: MutexGuard<'_, Session>) {
 }
 
 /// What these windows tell about links also depends on the files of instances,
-/// which change without an edit.
+/// which change without an edit. All windows follow them like an agent's edit.
 pub(super) fn follow_links(ui: &mut Ui, session: &mut Session) {
     fn shown<W: ComponentHandle>(window: Option<&W>) -> Option<&W> {
         window.filter(|window| window.window().is_visible())
     }
     let connections = shown(ui.connection_window.as_ref());
     let batch = shown(ui.connection_batch_window.as_ref());
-    let rename = shown(ui.rename_window.as_ref());
-    let renames = shown(ui.bulk_rename.as_ref().map(|form| &form.window));
     let checks = shown(ui.checks_window.as_ref());
     let shows_links = connections.is_some()
         || batch.is_some()
-        || rename.is_some()
-        || renames.is_some()
-        || checks.is_some();
-    if !shows_links {
-        return;
+        || checks.is_some_and(|_| session.map_checks_follow_instances())
+        || shown(ui.rename_window.as_ref()).is_some()
+        || shown(ui.bulk_rename.as_ref().map(|form| &form.window)).is_some();
+    if shows_links {
+        session.look_at_instances();
     }
     let links = (
         session.connection_serial(),
         session.scene_serial(),
         session.definitions_serial(),
-        session.instances_serial(),
     );
-    let seen = ui.seen_links;
-    if links == seen {
+    if links == ui.seen_links || connections.is_none() && batch.is_none() {
         return;
     }
     if let Some(window) = connections {
@@ -113,17 +109,6 @@ pub(super) fn follow_links(ui: &mut Ui, session: &mut Session) {
     }
     if let Some(window) = batch {
         connection_ui::refresh_batch(window, session);
-    }
-    if links.3 != seen.3 {
-        if let Some(window) = rename {
-            rename_ui::refresh(window, session);
-        }
-        if let Some(form) = ui.bulk_rename.as_ref().filter(|_| renames.is_some()) {
-            form.refresh(session);
-        }
-        if let Some(window) = checks {
-            checks_ui::refresh(window, session);
-        }
     }
     ui.seen_links = links;
 }

@@ -26,8 +26,16 @@ struct Typing {
     place: Place,
     before: OutsideChanges,
     last: Instant,
+    /// An input method holds text back until it is complete.
+    composes: bool,
     /// The text to change was replaced since the first key.
     lost_text: bool,
+}
+
+impl Typing {
+    fn goes_on(&self) -> bool {
+        self.composes || self.last.elapsed() < TYPING_AFTER_REFUSAL
+    }
 }
 
 /// What keeps changing a value until it is let go.
@@ -195,16 +203,45 @@ impl SeenChanges {
         let ongoing = self
             .typing
             .take()
-            .filter(|typing| typing.place == place && typing.last.elapsed() < TYPING_AFTER_REFUSAL);
+            .filter(|typing| typing.place == place && typing.goes_on());
         let lost_text = ongoing.as_ref().is_some_and(|typing| typing.lost_text);
+        let composes = ongoing.as_ref().is_some_and(|typing| typing.composes);
         let before = ongoing.map_or_else(|| self.values_noticed_in(place), |typing| typing.before);
         self.typing = Some(Typing {
             place,
             before,
             last: Instant::now(),
+            composes,
             lost_text,
         });
         before
+    }
+
+    /// The complete text arrives after the composition ended, also when that
+    /// took long. It belongs to what was shown when the composition began.
+    fn composes(&mut self, place: Place, composes: bool) {
+        let went_on = self.typing.as_ref().is_some_and(|typing| typing.composes);
+        if !composes && !went_on {
+            return;
+        }
+        if composes {
+            self.typing_began_with(place);
+        }
+        if let Some(typing) = &mut self.typing {
+            typing.composes = composes;
+            typing.last = Instant::now();
+        }
+        let Place::Dialog(window) = place else {
+            return;
+        };
+        if went_on {
+            if let Some(replaced) = self.replaced_drafts.get_mut(&window) {
+                *replaced = Instant::now();
+            }
+        } else {
+            self.replaced_drafts
+                .retain(|_, replaced| replaced.elapsed() < TYPING_AFTER_REFUSAL);
+        }
     }
 
     fn typing_lost_text(&mut self, was_replaced: bool) -> bool {
@@ -214,8 +251,9 @@ impl SeenChanges {
         })
     }
 
+    /// Slint tells about the keyboard late, perhaps after a composition began.
     fn typing_ends(&mut self) {
-        self.typing = None;
+        self.typing = self.typing.take().filter(|typing| typing.composes);
     }
 
     /// Text typed without a pause belongs to the draft that was replaced.
@@ -233,6 +271,7 @@ impl SeenChanges {
 
 fn affects_windows(before: OutsideChanges, now: OutsideChanges) -> bool {
     before.drafts != now.drafts
+        || before.instances != now.instances
         || before.selection != now.selection
         || before.clipboard != now.clipboard
 }
@@ -372,6 +411,10 @@ pub(super) fn bind(app: &AppWindow, ui: &SharedUi) {
                 ui.borrow_mut().seen_changes.typing_ends();
                 return Verdict::Pass;
             }
+            Press::Composition { goes_on } => {
+                ui.borrow_mut().seen_changes.composes(place, goes_on);
+                return Verdict::Pass;
+            }
             Press::NumberChange { typed: false } | Press::NumberKey { repeat: false } => {
                 let refused = shows_old_values(&ui) && refuse(&app) || refuses_action(&app, &ui);
                 if !refused && matches!(press, Press::NumberKey { .. }) {
@@ -449,6 +492,10 @@ fn judge_dialog(app: &AppWindow, ui: &SharedUi, id: WindowId, press: Press) -> V
         Press::OtherFinger => return Verdict::Pass,
         Press::FieldFocus => {
             ui.borrow_mut().seen_changes.typing_ends();
+            return Verdict::Pass;
+        }
+        Press::Composition { goes_on } => {
+            ui.borrow_mut().seen_changes.composes(place, goes_on);
             return Verdict::Pass;
         }
         Press::SliderGrab { by_key: true } if pointer_lock::pointer_held() => {

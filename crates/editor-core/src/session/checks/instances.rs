@@ -65,7 +65,7 @@ impl<'a> Scene<'a> {
         let prepared = if !scene.required {
             instances::parameter_declaration(source).map(|_| None)
         } else if let Err(error) = admit_size(source) {
-            scene.is_too_large = true;
+            scene.is_too_large = map_core::references::is_too_large_to_copy(source);
             Err(compiler::Diagnostic::error(error, None, None))
         } else {
             prepare(session).map(Some)

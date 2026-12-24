@@ -277,10 +277,15 @@ impl Plan {
         self.counts.remove(&root);
     }
 
+    pub fn keep_only(&mut self, roots: &Unusable) {
+        self.scopes.retain(|path, _| roots.contains_key(&path[0]));
+        self.counts.retain(|root, _| roots.contains_key(root));
+    }
+
     /// With a place for `unusable` instances, the names of the others are still applied.
     #[allow(clippy::too_many_arguments)]
     pub fn apply(
-        mut self,
+        &mut self,
         parent: &Vmf,
         expanded: &mut Vmf,
         provenance: &Provenance,
@@ -366,7 +371,7 @@ impl Plan {
             };
             entity.properties.set(key, name);
         }
-        Ok(self.counts)
+        Ok(self.counts.clone())
     }
 
     fn compose(

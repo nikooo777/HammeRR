@@ -37,9 +37,11 @@ pub(super) struct Expansion<'a> {
     source: &'a SourceContext,
     control: &'a Control,
     report: &'a mut Report,
-    files: BTreeMap<String, Arc<Child>>,
+    /// Every file that was read, or why it cannot be used anywhere.
+    files: BTreeMap<String, Result<Arc<Child>, String>>,
     bytes: usize,
     nodes: usize,
+    file_work: usize,
     work: usize,
     objects: usize,
     sides: usize,
@@ -62,7 +64,10 @@ pub(super) struct Expansion<'a> {
 }
 
 /// How much of the limits for all instances together is used.
+#[derive(Clone)]
 pub(super) struct Used {
+    file_work: usize,
+    work: usize,
     objects: usize,
     sides: usize,
     terrain: terrain::Budget,
@@ -86,6 +91,7 @@ impl<'a> Expansion<'a> {
             files: BTreeMap::new(),
             bytes: 0,
             nodes: 0,
+            file_work: 0,
             work,
             objects: vmf.object_ids().count(),
             sides: vmf.side_ids().count(),
@@ -144,13 +150,29 @@ impl<'a> Expansion<'a> {
         owner: &Entity,
         ancestors: &[FileIdentity],
     ) -> Result<Arc<Child>, String> {
-        if let Some(child) = self.files.get(relative) {
+        if let Some(known) = self.files.get(relative) {
+            let child = known.as_ref().map_err(Clone::clone)?;
             check_cycle(relative, &child.identity, ancestors)?;
             return Ok(Arc::clone(child));
         }
         if self.files.len() >= MAX_FILES {
             return Err(format!("Instances exceed {MAX_FILES} unique files"));
         }
+        let child = match self.read_file(relative) {
+            Ok((identity, input)) => {
+                check_cycle(relative, &identity, ancestors)?;
+                let work = self.work;
+                let child = self.load(relative, owner, identity, &input);
+                self.file_work += self.work - work;
+                child.map(Arc::new)
+            }
+            Err(error) => Err(error),
+        };
+        self.files.insert(relative.to_owned(), child.clone());
+        child
+    }
+
+    fn read_file(&self, relative: &str) -> Result<(FileIdentity, Cow<'a, [u8]>), String> {
         let path = resolve_path(self.source, relative)
             .map_err(|error| format!("Instance {relative}: {error}"))?;
         let limit = MAX_FILE_BYTES.min(MAX_TOTAL_BYTES.saturating_sub(self.bytes));
@@ -173,18 +195,29 @@ impl<'a> Expansion<'a> {
                 (identity, Cow::Owned(input))
             }
         };
-        check_cycle(relative, &identity, ancestors)?;
+        check_cycle(relative, &identity, std::slice::from_ref(&self.source.root))?;
+        Ok((identity, input))
+    }
+
+    fn load(
+        &mut self,
+        relative: &str,
+        owner: &Entity,
+        identity: FileIdentity,
+        input: &[u8],
+    ) -> Result<Child, String> {
         self.bytes = self.bytes.saturating_add(input.len());
         if self.bytes > MAX_TOTAL_BYTES {
             return Err(format!("Instance sources exceed {MAX_TOTAL_BYTES} bytes"));
         }
-        let text = std::str::from_utf8(&input).map_err(|error| error.to_string())?;
+        let text =
+            std::str::from_utf8(input).map_err(|error| format!("Instance {relative}: {error}"))?;
         let parsed = keyvalues::parse_bounded(
             text,
             MAX_DEPTH,
             MAX_FILE_NODES.min(MAX_TOTAL_NODES.saturating_sub(self.nodes)),
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| format!("Instance {relative}: {error}"))?;
         let mut stack = parsed
             .iter()
             .map(|node| {
@@ -214,7 +247,8 @@ impl<'a> Expansion<'a> {
         if self.nodes > MAX_TOTAL_NODES {
             return Err(format!("Instance sources exceed {MAX_TOTAL_NODES} nodes"));
         }
-        let mut child = Vmf::from_nodes(&parsed).map_err(|error| error.to_string())?;
+        let mut child =
+            Vmf::from_nodes(&parsed).map_err(|error| format!("Instance {relative}: {error}"))?;
         validate_precise(&child, self.control)
             .map_err(|error| format!("Instance {relative}: {error}"))?;
         if crate::lighting::emission::material_emission_native_direct(&child.world.properties)
@@ -231,7 +265,10 @@ impl<'a> Expansion<'a> {
                 "Instance {relative}: child Exact emission visibility is unsupported; enable the policy in the root World settings"
             ));
         }
-        if crate::lighting::emission::file(&child.world.properties)?.is_some() {
+        if crate::lighting::emission::file(&child.world.properties)
+            .map_err(|error| format!("Instance {relative}: {error}"))?
+            .is_some()
+        {
             return Err(format!(
                 "Instance {relative}: child Emission file is unsupported; select the assembled material declaration file in the root World settings"
             ));
@@ -293,7 +330,7 @@ impl<'a> Expansion<'a> {
         }
         let names = names::LocalIndex::new(&child, &mut self.work, self.control)
             .map_err(|error| format!("Instance {relative}: {error}"))?;
-        let child = Arc::new(Child {
+        Ok(Child {
             binding_parameters: bindings::needs_bindings(&child),
             names,
             targets,
@@ -301,9 +338,7 @@ impl<'a> Expansion<'a> {
             vmf: child,
             identity,
             bytes: input.len(),
-        });
-        self.files.insert(relative.to_owned(), Arc::clone(&child));
-        Ok(child)
+        })
     }
 
     pub fn helper(
@@ -977,6 +1012,7 @@ impl<'a> Expansion<'a> {
             if let Some(custody) = self
                 .files
                 .get(relative)
+                .and_then(|known| known.as_ref().ok())
                 .and_then(|child| child.ordering.origin_custody(original.id))
             {
                 plan.position = Some(
@@ -1551,6 +1587,8 @@ impl<'a> Expansion<'a> {
 
     pub fn used(&self) -> Used {
         Used {
+            file_work: self.file_work,
+            work: self.work,
             objects: self.objects,
             sides: self.sides,
             terrain: self.terrain.clone(),
@@ -1561,19 +1599,35 @@ impl<'a> Expansion<'a> {
 
     /// Drops what a root instance left behind that could not be expanded. The
     /// other instances may use its share of the limits.
-    pub fn forget(&mut self, root: u32, before: Used) {
+    pub fn forget(&mut self, root: u32, before: &Used) {
         self.provenance.retain(|_, source| source.legacy.0 != root);
         let provenance = &self.provenance;
         let is_kept = |id: u32| provenance.contains_key(&format!("entity:{id}"));
         self.static_prop_poses.retain(|id, _| is_kept(*id));
         self.static_prop_bindings.retain(|id, _| is_kept(*id));
         self.name_plan.forget(root);
+        self.take_back(before);
+    }
+
+    /// Begins again without instances whose names were refused. Automatic names
+    /// still count them.
+    pub fn start_over(&mut self, refused: &names::Unusable, start: &Used) {
+        self.provenance.clear();
+        self.static_prop_poses.clear();
+        self.static_prop_bindings.clear();
+        self.name_plan.keep_only(refused);
+        self.take_back(start);
+    }
+
+    /// Files are read once, so they count until the end.
+    fn take_back(&mut self, before: &Used) {
         self.current_occurrence = None;
+        self.work = before.work + (self.file_work - before.file_work);
         self.objects = before.objects;
         self.sides = before.sides;
-        self.terrain = before.terrain;
-        self.stats = before.stats;
-        self.occurrence_budget = before.occurrence_budget;
+        self.terrain.take_back(&before.terrain);
+        self.stats = before.stats.clone();
+        self.occurrence_budget = before.occurrence_budget.clone();
     }
 
     pub fn apply_names(
@@ -1583,7 +1637,7 @@ impl<'a> Expansion<'a> {
         order: &ordering::ScopePlan,
         unusable: Option<&mut names::Unusable>,
     ) -> Result<BTreeMap<u32, map_core::instance_order::NestedCounts>, Diagnostic> {
-        std::mem::take(&mut self.name_plan).apply(
+        self.name_plan.apply(
             parent,
             expanded,
             &self.provenance,
@@ -1597,9 +1651,12 @@ impl<'a> Expansion<'a> {
     pub fn finish(mut self) -> ExpandedSources {
         self.stats.terrain_patches = self.terrain.patches;
         self.stats.terrain_vertices = self.terrain.vertices;
-        self.stats.files = self.files.len();
-        self.stats.dependencies = self
-            .files
+        let files = self.files.into_iter();
+        let files = files
+            .filter_map(|(path, known)| Some((path, known.ok()?)))
+            .collect::<Vec<_>>();
+        self.stats.files = files.len();
+        self.stats.dependencies = files
             .iter()
             .map(|(path, child)| DependencyInfo {
                 path: path.clone(),
@@ -1613,8 +1670,7 @@ impl<'a> Expansion<'a> {
                 },
             })
             .collect();
-        let ordering = self
-            .files
+        let ordering = files
             .iter()
             .map(|(path, child)| (path.clone(), Arc::clone(&child.ordering)))
             .collect();
@@ -1628,8 +1684,7 @@ impl<'a> Expansion<'a> {
             static_prop_poses: self.static_prop_poses,
             static_prop_bindings: self.static_prop_bindings,
             material_sources: self.material_sources,
-            files: self
-                .files
+            files: files
                 .into_iter()
                 .map(|(path, child)| (path, child.identity.clone()))
                 .collect(),

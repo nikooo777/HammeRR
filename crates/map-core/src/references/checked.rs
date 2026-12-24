@@ -40,7 +40,8 @@ pub(super) fn scan_checked(
 }
 
 struct Admission<'a> {
-    input: InputBudget,
+    /// Without it only the memory counts.
+    input: Option<InputBudget>,
     bytes: usize,
     items: usize,
     limit: usize,
@@ -62,16 +63,20 @@ impl Admission<'_> {
         self.items = self
             .items
             .checked_add(len)
-            .filter(|items| *items <= MAX_NODES)
+            .filter(|items| self.input.is_none() || *items <= MAX_NODES)
             .ok_or("Map snapshot exceeds 131072 structural items")?;
         self.bytes(len.saturating_mul(size_of::<T>()))
     }
 
     fn text(&mut self, key: &str, value: &str) -> Result<(), String> {
         self.bytes(key.len().saturating_add(value.len()))?;
-        self.input
-            .text(key, value)
-            .map_err(|error| error.to_string())
+        let input = self.input.as_mut();
+        let checked = input.map(|input| input.text(key, value));
+        checked.unwrap_or(Ok(())).map_err(|error| error.to_string())
+    }
+
+    fn is_too_deep(&self, depth: usize) -> bool {
+        self.input.is_some() && depth > MAX_DEPTH
     }
 
     fn properties(&mut self, properties: &Properties) -> Result<(), String> {
@@ -90,7 +95,7 @@ impl Admission<'_> {
     }
 
     fn nodes(&mut self, nodes: &[Node], depth: usize) -> Result<(), String> {
-        if depth > MAX_DEPTH && !nodes.is_empty() {
+        if self.is_too_deep(depth) && !nodes.is_empty() {
             return Err("Metadata exceeds 64 levels".into());
         }
         self.array::<Node>(nodes.len())?;
@@ -104,7 +109,7 @@ impl Admission<'_> {
     }
 
     fn groups(&mut self, groups: &[VisGroup], depth: usize) -> Result<(), String> {
-        if depth > MAX_DEPTH && !groups.is_empty() {
+        if self.is_too_deep(depth) && !groups.is_empty() {
             return Err("Visgroups exceed 64 levels".into());
         }
         self.array::<VisGroup>(groups.len())?;
@@ -171,12 +176,28 @@ pub fn admit_snapshot_storage(
     checkpoint: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<usize, String> {
     let mut budget = Admission {
-        input: InputBudget::default(),
+        input: Some(InputBudget::default()),
         bytes: size_of::<Vmf>(),
         items: 0,
         limit: limit.min(MAX_STORAGE_BYTES),
         checkpoint,
     };
+    count_snapshot(vmf, &mut budget)
+}
+
+/// Whether a copy of the map needs too much memory, however it is structured.
+pub fn is_too_large_to_copy(vmf: &Vmf) -> bool {
+    let mut budget = Admission {
+        input: None,
+        bytes: size_of::<Vmf>(),
+        items: 0,
+        limit: MAX_STORAGE_BYTES,
+        checkpoint: &mut || Ok(()),
+    };
+    count_snapshot(vmf, &mut budget).is_err()
+}
+
+fn count_snapshot(vmf: &Vmf, budget: &mut Admission<'_>) -> Result<usize, String> {
     budget.bytes(0)?;
     budget.optional_properties(vmf.version_info.as_ref())?;
     budget.optional_properties(vmf.view_settings.as_ref())?;
@@ -220,7 +241,7 @@ impl CollapseCatalog {
     pub fn capture(catalog: &Catalog) -> Result<Self, String> {
         let mut checkpoint = || Ok(());
         let mut budget = Admission {
-            input: InputBudget::default(),
+            input: Some(InputBudget::default()),
             bytes: 0,
             items: 0,
             limit: MAX_STORAGE_BYTES,

@@ -82,6 +82,8 @@ pub struct OutsideChanges {
     pub clipboard_is_written: bool,
     /// What a tool or window holds until it is applied, such as a new name.
     pub drafts: u64,
+    /// The files of instances, as far as anything looked at them.
+    pub instances: u64,
     /// Anything else that the views or panels show, such as a preview.
     pub shown: u64,
     /// How the next build is made.
@@ -207,6 +209,7 @@ impl Session {
             clipboard: self.outside_changes.clipboard
                 + SYSTEM_CLIPBOARD_CHANGES.load(Ordering::SeqCst),
             clipboard_is_written,
+            instances: self.shown_instances.serial(),
             shown: self.outside_changes.shown + shared_lists::changes_by_agents(),
             ..self.outside_changes
         }

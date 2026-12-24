@@ -5,7 +5,7 @@ use slint::{ComponentHandle, SharedString};
 use source_formats::vmf::format_number;
 
 use crate::count::count;
-use crate::docked_tool::{Link, PREVIEW_REMOVED, resting_point};
+use crate::docked_tool::{Link, PREVIEW_OUTDATED, PREVIEW_REMOVED, resting_point};
 use crate::runtime::DocumentAccess;
 use crate::session::clipboard::narrowed_links_note;
 use crate::session::{Actor, PASTE, Pointer, Session};
@@ -319,13 +319,13 @@ pub fn settle(app: &AppWindow, session: &mut Session) {
     let _ = place(&app.global::<PasteTool>(), session, camera, pointer);
 }
 
-pub fn refresh(tool: &PasteTool, session: &mut Session) {
+pub fn refresh(tool: &PasteTool, session: &mut Session, may_renew: bool) {
     if tool.get_preview_due() {
         return;
     }
     session.look_at_instances();
     let is_replaced = tool.get_token() != token(session);
-    if !is_replaced && session.paste_is_behind() {
+    if may_renew && !is_replaced && session.paste_is_behind() {
         preview(tool, session);
         return;
     }
@@ -420,7 +420,7 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                     tool.set_preview_due(false);
                     preview(&tool, session);
                 } else if tool.get_token() != token(session) {
-                    refresh(&tool, session);
+                    refresh(&tool, session, true);
                     if session.paste_token().is_some() {
                         tool.set_message(
                             "The preview changed. Check the settings, then click Paste again."
@@ -438,13 +438,17 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                 match session.apply_paste(Actor::User, token) {
                     Ok(_) => true,
                     Err(_) if session.paste_token() != Some(token) => {
-                        refresh(&tool, session);
+                        refresh(&tool, session, true);
                         false
                     }
                     Err(error) => {
-                        if !session.has_other_draft(PASTE) {
-                            preview(&tool, session);
+                        if !session.may_renew(PASTE) {
+                            tool.set_refused(true);
+                            tool.set_ready(false);
+                            tool.set_message(PREVIEW_OUTDATED.into());
+                            return false;
                         }
+                        preview(&tool, session);
                         if !tool.get_refused() {
                             tool.set_message(error.into());
                         }

@@ -83,7 +83,7 @@ impl Default for State {
     }
 }
 
-pub(super) struct Draft {
+struct Draft {
     token: u64,
     entities: Vec<u32>,
     key: Option<String>,
@@ -260,7 +260,7 @@ impl Session {
             .map(|(report, _)| report)
     }
 
-    pub(super) fn checked_sound_choice(&self, token: u64) -> Result<&Draft, String> {
+    fn checked_sound_choice(&self, token: u64) -> Result<&Draft, String> {
         let draft = self
             .sounds
             .draft

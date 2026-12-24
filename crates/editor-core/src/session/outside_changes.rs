@@ -61,6 +61,7 @@ pub(crate) struct OutsideCall {
     camera: u64,
     unlogged: Unlogged,
     drafts: Drafts,
+    modes: [bool; 4],
     lists: shared_lists::AgentCall,
 }
 
@@ -82,6 +83,8 @@ pub struct OutsideChanges {
     pub clipboard_is_written: bool,
     /// What a tool or window holds until it is applied, such as a new name.
     pub drafts: u64,
+    /// What agents began or ended that a late preview of the user would undo.
+    pub takeovers: u64,
     /// The files of instances, as far as anything looked at them.
     pub instances: u64,
     /// Anything else that the views or panels show, such as a preview.
@@ -258,6 +261,7 @@ impl Session {
             camera: self.camera_serial,
             unlogged: self.unlogged_states(),
             drafts: self.visible_drafts(),
+            modes: self.modes(),
         }
     }
 
@@ -323,6 +327,18 @@ impl Session {
                 self.outside_drafts.insert(kind, draft);
             }
         }
+        let is_open = |(kind, state): (&&str, &Value)| self.is_by_agent(kind, state);
+        let began_mode = self
+            .modes()
+            .iter()
+            .zip(call.modes)
+            .any(|(now, before)| *now && !before);
+        let components = &self.geometry.components.selection;
+        let began_mode = began_mode || !components.is_empty() && call.components != *components;
+        let took_over = match edited || selected {
+            true => began_mode || drafts.iter().any(is_open),
+            false => began_mode || drafted,
+        };
         let acted = self.acted_in_call || call.unlogged != self.unlogged_states();
         let only_looked = call.camera != self.camera_serial;
         let is_counted = edited || selected || copied || shown || configured || drafted;
@@ -333,6 +349,7 @@ impl Session {
         changes.selection += u64::from(selected);
         changes.clipboard += u64::from(copied);
         changes.drafts += u64::from(drafted);
+        changes.takeovers += u64::from(took_over);
         changes.shown += u64::from(shown || acted && !is_counted);
         changes.settings += u64::from(configured);
     }

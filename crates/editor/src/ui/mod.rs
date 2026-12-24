@@ -88,7 +88,7 @@ struct Ui {
     seen_scene: render::SceneKey,
     seen_target: Option<EditTarget>,
     seen_changes: press_check::SeenChanges,
-    seen_drafts: RefCell<session::SeenDrafts>,
+    due_preview: RefCell<due_preview::State>,
     draft_windows: Vec<draft_windows::Follower>,
     seen_camera: u64,
     seen_view: u64,
@@ -241,7 +241,7 @@ impl Ui {
             seen_scene: render::ViewOptions::default().scene_key(0),
             seen_target: None,
             seen_changes: press_check::SeenChanges::default(),
-            seen_drafts: RefCell::default(),
+            due_preview: RefCell::default(),
             draft_windows: Vec::new(),
             seen_camera: 0,
             seen_view: 0,
@@ -729,8 +729,9 @@ fn pointer_ray(camera: &render::Camera, pointer: Pointer) -> Ray {
 }
 
 fn refresh_docked_tool(app: &AppWindow, ui: &Ui, session: &mut Session) {
+    let was_due = due_preview::prepare(app, ui);
     refresh_docked_panel(app, ui, session);
-    due_preview::remember_drafts(app, ui, session);
+    due_preview::follow(app, ui, session, was_due);
 }
 
 fn refresh_docked_panel(app: &AppWindow, ui: &Ui, session: &mut Session) {
@@ -740,7 +741,7 @@ fn refresh_docked_panel(app: &AppWindow, ui: &Ui, session: &mut Session) {
         DockedTool::Merge => merge_ui::refresh_changed(&app.global::<MergeTool>(), session),
         DockedTool::Array | DockedTool::Scatter => {
             if let Some(controller) = &ui.repeat {
-                controller.refresh(session);
+                controller.refresh(session, !due_preview::is_viewport_in_use(ui));
             }
         }
         DockedTool::Placement => {
@@ -755,7 +756,10 @@ fn refresh_docked_panel(app: &AppWindow, ui: &Ui, session: &mut Session) {
             }
         }
         DockedTool::Rope => rope_tool_ui::refresh(&app.global::<RopeTool>(), session),
-        DockedTool::Paste => paste_ui::refresh(&app.global::<PasteTool>(), session),
+        DockedTool::Paste => {
+            let may_renew = !due_preview::is_viewport_in_use(ui);
+            paste_ui::refresh(&app.global::<PasteTool>(), session, may_renew);
+        }
         DockedTool::Volume => volume_ui::refresh(&app.global::<VolumeTool>(), session),
         DockedTool::Reshape => {
             let tool = app.global::<ReshapeTool>();

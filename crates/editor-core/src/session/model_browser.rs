@@ -39,7 +39,7 @@ const MAX_PREVIEW_BYTES: usize = 64 * 1024 * 1024;
 
 type EntityChanges = Vec<(u32, Vec<(String, Option<String>)>)>;
 
-pub(super) struct Draft {
+struct Draft {
     token: u64,
     entities: Vec<u32>,
     generation: u64,
@@ -212,7 +212,7 @@ impl Session {
         )
     }
 
-    pub(super) fn checked_model_choice(&self, token: u64) -> Result<&Draft, String> {
+    fn checked_model_choice(&self, token: u64) -> Result<&Draft, String> {
         let draft = self
             .model_browser
             .draft

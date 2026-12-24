@@ -232,7 +232,7 @@ impl Session {
             return self.can_try_again(PASTE, refused.as_ref());
         };
         self.checked_paste(preview.token).is_ok()
-            && !self.has_other_draft(PASTE)
+            && self.may_renew(PASTE)
             && self.has_other_instances(&preview.document, preview.reach.as_ref())
     }
 

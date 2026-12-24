@@ -1,5 +1,3 @@
-use super::arrangement::ARRANGEMENT;
-use super::document_close::{Drafts, LINKED_PATH, PASTE, REPEAT};
 use super::*;
 
 #[derive(Default)]
@@ -132,35 +130,6 @@ pub(super) enum Kind {
     Paint,
 }
 
-/// What ends when another preview begins, by its name in `Session::drafts`.
-const ENDED_BY_PREVIEWS: [&str; 25] = [
-    ARRANGEMENT,
-    PASTE,
-    REPEAT,
-    LINKED_PATH,
-    "area_selection",
-    "block",
-    "carve",
-    "clip",
-    "clip_drag",
-    "clip_points",
-    "components",
-    "entity_gallery",
-    "entity_placement",
-    "faces",
-    "hollow",
-    "instance_collapse",
-    "merge",
-    "model_animation",
-    "paint",
-    "primitive",
-    "rope_placement",
-    "terrain_triangle_removal",
-    "transform",
-    "transform_drag",
-    "volume",
-];
-
 /// The moment when a preview was refused that the user still wants.
 #[derive(Clone, Copy)]
 pub(super) struct Refusal {
@@ -168,67 +137,30 @@ pub(super) struct Refusal {
     modes: [bool; 4],
 }
 
-/// The drafts that a preview would end, when the user last saw them.
-#[derive(Default)]
-pub struct SeenDrafts(Drafts);
-
 impl Session {
-    /// Whether a draft can be applied now. It stays when a preview begins, but
-    /// has to be made again.
-    fn is_refused_after_previews(&self, kind: &str, state: &serde_json::Value) -> bool {
-        let Some(token) = state.get(1).and_then(serde_json::Value::as_u64) else {
-            return false;
-        };
-        match kind {
-            "cubemap_bindings" => self.checked_cubemap_binding(token).is_ok(),
-            "model_attachment" => self.model_attachment_guide()["valid"] == true,
-            "model_choice" => self.checked_model_choice(token).is_ok(),
-            "overlay" => self.checked_overlay(token).is_ok(),
-            "particle_choice" => self.checked_particle_choice(token).is_ok(),
-            "sound_choice" => self.checked_sound_choice(token).is_ok(),
-            "surface_placement" => self.checked_placement(token).is_ok(),
-            _ => false,
-        }
+    pub fn draft_of(&self, kind: &str) -> Option<serde_json::Value> {
+        self.visible_drafts().remove(kind)
     }
 
-    fn drafts_lost_to_previews(&self) -> Drafts {
-        let mut drafts = self.visible_drafts();
-        drafts.retain(|kind, state| {
-            ENDED_BY_PREVIEWS.contains(kind) || self.is_refused_after_previews(kind, state)
-        });
-        drafts
+    /// A new preview ends some drafts and makes others unusable.
+    fn has_other_draft(&self, kind: &str) -> bool {
+        self.visible_drafts().keys().any(|other| *other != kind)
     }
 
-    /// Whether another preview of this `kind` would take something else away.
-    pub fn has_other_draft(&self, kind: &str) -> bool {
-        let drafts = self.drafts_lost_to_previews();
-        let goes_on = drafts.contains_key(kind);
-        drafts
-            .keys()
-            .any(|other| *other != kind && (!goes_on || ENDED_BY_PREVIEWS.contains(other)))
-    }
-
-    pub fn seen_drafts(&self) -> SeenDrafts {
-        SeenDrafts(self.drafts_lost_to_previews())
-    }
-
-    /// Whether a preview would take something of an agent away that the user has not
-    /// `seen` yet.
-    pub fn has_unseen_draft_of_agent(&self, seen: &SeenDrafts) -> bool {
-        let drafts = self.drafts_lost_to_previews();
-        drafts
-            .iter()
-            .any(|(kind, state)| self.is_by_agent(kind, state) && seen.0.get(kind) != Some(state))
-    }
-
-    /// What else ends with a preview, but is no draft.
-    fn modes(&self) -> [bool; 4] {
+    /// What a new preview turns off.
+    pub(super) fn modes(&self) -> [bool; 4] {
         [
             !self.geometry.components.selection.is_empty(),
             self.clip_tool,
             self.geometry.paint.enabled,
             self.spatial.draw_block,
         ]
+    }
+
+    /// Whether nothing began since the preview of this `kind` that a new one
+    /// would take away.
+    pub fn may_renew(&self, kind: &str) -> bool {
+        !self.modes().contains(&true) && !self.has_other_draft(kind)
     }
 
     pub(super) fn refusal(&self) -> Refusal {

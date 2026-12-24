@@ -11,7 +11,7 @@ use slint::ComponentHandle;
 use crate::{
     AppWindow, RepeatTool,
     count::count,
-    docked_tool::{HiddenTint, Link, PREVIEW_REMOVED, check_same_map},
+    docked_tool::{HiddenTint, Link, PREVIEW_OUTDATED, PREVIEW_REMOVED, check_same_map},
     runtime::DocumentAccess,
     session::{
         Actor, REPEAT, Session,
@@ -649,9 +649,12 @@ fn bind(app: &AppWindow, access: &DocumentAccess, state: &Rc<State>) {
                         false
                     }
                     Err(error) => {
-                        if !session.has_other_draft(REPEAT) {
-                            preview_or_explain(&tool, session, &state);
+                        if !session.may_renew(REPEAT) {
+                            tool.set_ready(false);
+                            tool.set_message(PREVIEW_OUTDATED.into());
+                            return false;
                         }
+                        preview_or_explain(&tool, session, &state);
                         if tool.get_ready() {
                             tool.set_message(error.into());
                         }
@@ -717,7 +720,7 @@ impl Controller {
         follow_selection(&tool, session, &self.state);
     }
 
-    pub fn refresh(&self, session: &mut Session) {
+    pub fn refresh(&self, session: &mut Session, may_renew: bool) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
@@ -742,7 +745,7 @@ impl Controller {
             .is_some_and(|context| context.current(session));
         if !current {
             follow_selection(&tool, session, &self.state);
-        } else if !tool.get_preview_due() && session.repeat_is_behind() {
+        } else if may_renew && !tool.get_preview_due() && session.repeat_is_behind() {
             preview_or_explain(&tool, session, &self.state);
         }
     }

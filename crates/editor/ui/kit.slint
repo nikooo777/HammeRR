@@ -637,6 +637,7 @@ export component ToolFooter inherits VerticalLayout {
 /// until then, which the preview would end.
 export global DuePreview {
     callback gives-way() -> bool;
+    callback finished();
 }
 
 export component ToolPanel inherits VerticalLayout {
@@ -656,6 +657,7 @@ export component ToolPanel inherits VerticalLayout {
         if DuePreview.gives-way() { return false; }
         root.preview-due = false;
         root.preview();
+        DuePreview.finished();
         return true;
     }
     function apply-shown() {

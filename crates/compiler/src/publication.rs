@@ -58,6 +58,11 @@ impl FileStamp {
         &self.path
     }
 
+    pub(crate) fn is_file_within(&self, limit: u64) -> bool {
+        let length = self.stamp.as_ref().map(|stamp| stamp.length);
+        self.kind == 1 && length.is_some_and(|length| length <= limit)
+    }
+
     pub(crate) fn same_file(&self, other: &Self) -> bool {
         #[cfg(unix)]
         if let (Some(a), Some(b)) = (&self.stamp, &other.stamp) {

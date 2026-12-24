@@ -49,7 +49,6 @@ mod save_all;
 mod workspace_snapshot;
 pub use buffer_replacement::BufferReplacementReview;
 pub use document_close::{DocumentCloseReview, LINKED_PATH, PASTE, REPEAT};
-pub use previews::SeenDrafts;
 pub(crate) use workspace_snapshot::WorkspaceSourceGuard;
 pub mod carving;
 pub mod checks;

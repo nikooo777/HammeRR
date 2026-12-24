@@ -366,6 +366,7 @@ pub struct TransformDrag {
     last_angle: f64,
     length: f64,
     extent: DVec3,
+    begun: u64,
     generation: u64,
     revision: u64,
 }
@@ -909,6 +910,7 @@ impl Session {
             amount: DVec2::ZERO,
             initial: DVec2::ZERO,
             last_angle: 0.0,
+            begun: self.view_serial,
             length: f64::from(handles::length(
                 &self.camera,
                 pivot.as_vec3(),
@@ -1226,6 +1228,17 @@ impl Session {
 
 impl TransformDrag {
     pub(super) fn close_draft(&self) -> serde_json::Value {
-        serde_json::json!([self.amount.to_array(), self.last_angle])
+        serde_json::json!({
+            "token": self.begun,
+            "amount": self.amount.to_array(),
+            "angle": self.last_angle,
+        })
+    }
+}
+
+impl AreaPreview {
+    pub(super) fn close_draft(&self) -> serde_json::Value {
+        let begun = (self.camera, self.start, self.rule, self.mode, self.faces);
+        serde_json::json!({"token": format!("{begun:?}"), "end": self.end.to_array()})
     }
 }

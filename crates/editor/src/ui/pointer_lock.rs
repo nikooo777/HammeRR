@@ -299,6 +299,28 @@ fn hold_agents(check: &Rc<PressCheck>) -> Option<()> {
     Some(())
 }
 
+/// Agents wait while this exists, as they do during a click or key.
+pub(super) struct HeldAgents(());
+
+impl Drop for HeldAgents {
+    fn drop(&mut self) {
+        finish_input();
+    }
+}
+
+pub(super) fn hold_agents_for(app: &AppWindow) -> Option<HeldAgents> {
+    if HANDLED_INPUT.with_borrow(Option::is_some) {
+        return None;
+    }
+    let window = app.window() as *const slint::Window;
+    let is_of_app = |check: &PressCheck| {
+        let owner = check.app.upgrade();
+        owner.is_some_and(|owner| std::ptr::eq(owner.window(), window))
+    };
+    hold_agents(&find_check(is_of_app)?)?;
+    Some(HeldAgents(()))
+}
+
 fn begin_input(id: WindowId, event: &WindowEvent) -> Option<(Rc<PressCheck>, Place)> {
     let acts = matches!(
         event,

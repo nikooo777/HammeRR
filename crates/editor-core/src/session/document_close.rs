@@ -205,7 +205,7 @@ impl Session {
                 "area_selection",
                 self.area_preview
                     .as_ref()
-                    .map(|preview| json!([preview.end.to_array()])),
+                    .map(manipulation::AreaPreview::close_draft),
             ),
             (
                 "block",

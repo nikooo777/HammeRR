@@ -208,8 +208,10 @@ impl Built {
             if !problems.contains(&problem) {
                 problems.push(problem);
             }
+            if problems.len() == LISTED_PROBLEMS {
+                break;
+            }
         }
-        problems.truncate(LISTED_PROBLEMS);
         let listed = problems.join(". ");
         Some(match self.unusable.len() - problems.len() {
             0 if problems.len() == 1 => first.clone(),

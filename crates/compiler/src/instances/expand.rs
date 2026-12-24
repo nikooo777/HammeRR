@@ -52,6 +52,7 @@ pub(super) struct ExpandedSources {
     /// Files with contents that cannot be used.
     pub refused_files: Vec<(String, FileIdentity)>,
     pub missing_files: Vec<(String, String)>,
+    pub unusable_files: Vec<(String, FileStamp)>,
     pub has_unread_files: bool,
     pub material_sources: Option<crate::asset_sources::BuildMaterialSources>,
     pub ordering: BTreeMap<String, Arc<ordering::ScopePlan>>,
@@ -71,6 +72,8 @@ pub(super) struct Expansion<'a> {
     refused_files: BTreeMap<String, FileIdentity>,
     /// The paths that lead to no file, and why.
     missing_files: BTreeMap<String, String>,
+    /// Folders, files that are too large, and the map itself.
+    unusable_files: BTreeMap<String, FileStamp>,
     has_unread_files: bool,
     bytes: usize,
     nodes: usize,
@@ -127,6 +130,7 @@ impl<'a> Expansion<'a> {
             files: BTreeMap::new(),
             refused_files: BTreeMap::new(),
             missing_files: BTreeMap::new(),
+            unusable_files: BTreeMap::new(),
             has_unread_files: false,
             bytes: 0,
             nodes: 0,
@@ -217,18 +221,32 @@ impl<'a> Expansion<'a> {
                 .insert(relative.to_owned(), reason.clone());
             reason
         })?;
-        let file = self.read_existing(relative, &path);
-        self.has_unread_files |= file.is_err();
-        file
+        let limit = MAX_FILE_BYTES.min(MAX_TOTAL_BYTES.saturating_sub(self.bytes));
+        let before = FileStamp::capture_container(&path);
+        let file = self.read_existing(relative, &path, limit);
+        let is_unusable = match &file {
+            Ok((identity, _)) => identity.same_file(&self.source.root),
+            Err(_) => before
+                .as_ref()
+                .is_ok_and(|before| !before.is_file_within(limit as u64)),
+        };
+        if let (true, Ok(before)) = (is_unusable, before) {
+            self.unusable_files.insert(relative.to_owned(), before);
+        } else {
+            self.has_unread_files |= file.is_err() || is_unusable;
+        }
+        let (identity, input) = file?;
+        check_cycle(&identity, std::slice::from_ref(&self.source.root))?;
+        Ok((identity, input))
     }
 
     fn read_existing(
         &self,
         relative: &str,
         path: &Path,
+        limit: usize,
     ) -> Result<(FileIdentity, Cow<'a, [u8]>), String> {
-        let limit = MAX_FILE_BYTES.min(MAX_TOTAL_BYTES.saturating_sub(self.bytes));
-        let (identity, input) = match self.purpose.changed_file() {
+        Ok(match self.purpose.changed_file() {
             Some((file, text)) if file == relative => {
                 if text.len() > limit {
                     return Err(format!(
@@ -246,9 +264,7 @@ impl<'a> Expansion<'a> {
                         .map_err(|error| error.to_string())?;
                 (identity, Cow::Owned(input))
             }
-        };
-        check_cycle(&identity, std::slice::from_ref(&self.source.root))?;
-        Ok((identity, input))
+        })
     }
 
     fn load(
@@ -1841,6 +1857,7 @@ impl<'a> Expansion<'a> {
                 .collect(),
             refused_files: self.refused_files.into_iter().collect(),
             missing_files: self.missing_files.into_iter().collect(),
+            unusable_files: self.unusable_files.into_iter().collect(),
             has_unread_files: self.has_unread_files,
         }
     }

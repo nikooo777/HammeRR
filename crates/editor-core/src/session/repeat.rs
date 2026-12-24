@@ -143,8 +143,8 @@ impl Session {
         let Some(preview) = preview else {
             return self.can_try_again(REPEAT, refused.as_ref());
         };
-        self.checked_repeat(preview.token).is_ok()
-            && !self.has_other_draft(REPEAT)
+        self.repeats_this_map(preview)
+            && self.may_renew(REPEAT)
             && self.has_other_instances(&preview.document, preview.reach.as_ref())
     }
 
@@ -229,6 +229,13 @@ impl Session {
         }
     }
 
+    fn repeats_this_map(&self, preview: &Preview) -> bool {
+        preview.generation == self.document_generation
+            && preview.revision == self.document.revision()
+            && preview.definitions == self.definitions_serial
+            && preview.content == self.content_epoch
+    }
+
     fn checked_repeat(&self, token: u64) -> Result<&Preview, String> {
         self.ensure_not_closing()?;
         let preview = self
@@ -238,12 +245,7 @@ impl Session {
             .as_ref()
             .filter(|preview| preview.token == token)
             .ok_or("Repeated-placement preview was closed or replaced")?;
-        if preview.generation != self.document_generation
-            || preview.revision != self.document.revision()
-            || preview.definitions != self.definitions_serial
-            || preview.content != self.content_epoch
-            || preview.scene != self.scene_serial
-        {
+        if !self.repeats_this_map(preview) || preview.scene != self.scene_serial {
             return Err("Map, selection, content, visibility or entity definitions changed; preview the placement again".into());
         }
         Ok(preview)

@@ -2998,11 +2998,13 @@ export component AppWindow inherits Window {
         if DuePreview.gives-way() { return false; }
         if root.clipping {
             if root.clip-preview-due { root.clip-preview-due = false; root.preview-clip-plane(); }
+            DuePreview.finished();
             if !root.has-clip-preview || root.clip-positioning { return false; }
             root.apply-clip();
             return true;
         }
         root.show-due-preview();
+        DuePreview.finished();
         if root.docked-tool == DockedTool.hollow && HollowTool.ready { HollowTool.apply(); return true; }
         if root.docked-tool == DockedTool.carve && CarveTool.ready { CarveTool.apply(); return true; }
         if root.docked-tool == DockedTool.merge && MergeTool.ready { MergeTool.apply(); return true; }

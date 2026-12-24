@@ -351,6 +351,8 @@ pub struct DependencyGuard {
     refused_files: Vec<(String, FileIdentity)>,
     /// The paths that lead to no file, and why.
     missing_files: Vec<(String, String)>,
+    /// What cannot be a child while it stays as it is, such as a folder.
+    unusable_files: Vec<(String, FileStamp)>,
     has_unread_files: bool,
     materials: Option<std::sync::Arc<crate::asset_sources::AssetSourceGuard>>,
 }
@@ -372,9 +374,10 @@ impl DependencyGuard {
     }
 
     /// Whether nothing can be read in another way without a change that
-    /// `verify_metadata` notices. A file can be locked for a moment.
+    /// `verify_metadata` notices. A file can be locked for a moment, and Windows
+    /// does not tell when a file was repaired without another size or time.
     pub fn is_complete(&self) -> bool {
-        !self.has_unread_files
+        !self.has_unread_files && (cfg!(unix) || self.refused_files.is_empty())
     }
 
     pub fn tracks_materials(&self) -> bool {
@@ -445,6 +448,9 @@ impl DependencyGuard {
             if found.err().is_none_or(|error| error.to_string() != *reason) {
                 return Err(io::Error::other("Instance dependency resolution changed"));
             }
+        }
+        for (relative, file) in &self.unusable_files {
+            file.verify_path(&resolve_path(&self.source, relative)?)?;
         }
         if let Some(materials) = &self.materials {
             materials.verify_metadata()?;
@@ -1695,6 +1701,7 @@ fn prepare_purpose_roots<'a>(
         files: expanded_sources.files,
         refused_files: expanded_sources.refused_files,
         missing_files: expanded_sources.missing_files,
+        unusable_files: expanded_sources.unusable_files,
         has_unread_files: expanded_sources.has_unread_files,
         materials,
     });

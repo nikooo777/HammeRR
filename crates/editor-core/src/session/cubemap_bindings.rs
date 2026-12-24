@@ -68,7 +68,7 @@ impl State {
     }
 }
 
-pub(super) struct Draft {
+struct Draft {
     token: u64,
     owner: Actor,
     source: String,
@@ -320,7 +320,7 @@ impl Session {
             .map(|entity| entity.id)
     }
 
-    pub(super) fn checked_cubemap_binding(&self, token: u64) -> Result<&Draft, String> {
+    fn checked_cubemap_binding(&self, token: u64) -> Result<&Draft, String> {
         self.cubemap_binding_context()?;
         let draft = self
             .cubemap_bindings

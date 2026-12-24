@@ -1,4 +1,4 @@
-use std::cell::{LazyCell, RefCell};
+use std::cell::{Cell, LazyCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -57,6 +57,8 @@ pub(super) const INSTANCE_CHANGED: &str =
 const CHANGED_DURING_CHECK: &str = "An instance changed while its links were checked. Try again";
 
 const RETRY_TIME: Duration = Duration::from_secs(1);
+/// How much longer than a try to read the instances the pause after it is.
+const RETRY_PAUSE: u32 = 20;
 
 /// The entities that the build makes from a map and its instances.
 #[derive(Default)]
@@ -64,33 +66,52 @@ struct Built {
     entities: Vec<Entity>,
     in_instances: Arc<BTreeMap<u32, Placement>>,
     files: Option<DependencyGuard>,
+    /// The instances that the build cannot use, and why.
+    unusable: BTreeMap<u32, Diagnostic>,
+    /// Why nothing is known about any instance.
+    failure: Option<Diagnostic>,
 }
 
 /// What the views show of the live instances until the map or a file changes.
 #[derive(Default)]
-pub(super) struct ShownInstances(RefCell<Option<Shown>>);
+pub(super) struct ShownInstances {
+    shown: RefCell<Option<Shown>>,
+    /// Counts what changed without an edit of the map.
+    serial: Cell<u64>,
+    watched: Cell<Option<Instant>>,
+}
 
 struct Shown {
     map: (u64, u64, Option<PathBuf>),
     looked: Instant,
+    /// How long to wait before another try to read what could not be read.
+    retry_after: Duration,
     files: Option<DependencyGuard>,
     expansion: Option<Expansion>,
-    is_complete: bool,
+    problem: Option<String>,
 }
 
 impl Shown {
     fn is_current(&self, map: &(u64, u64, Option<PathBuf>)) -> bool {
-        self.map == *map
-            && self.files.as_ref().map_or_else(
-                || self.looked.elapsed() < RETRY_TIME,
-                |files| files.verify_metadata().is_ok(),
-            )
+        let is_fresh = self.problem.is_none() || self.looked.elapsed() < self.retry_after;
+        self.map == *map && is_fresh && self.has_same_files()
+    }
+
+    fn has_same_files(&self) -> bool {
+        let files = self.files.as_ref();
+        files.is_none_or(|files| files.verify_metadata().is_ok())
     }
 }
 
 impl Built {
     fn of(prepared: &PreparedInstances<'_>) -> Self {
-        let entities = prepared.vmf().entities.clone();
+        let unusable = prepared.unusable();
+        let entities = prepared.vmf().entities.iter();
+        let entities = entities.filter(|entity| {
+            let origin = prepared.entity_origin(entity.id);
+            origin.is_none_or(|(instance, ..)| !unusable.contains_key(&instance))
+        });
+        let entities = entities.cloned().collect::<Vec<_>>();
         let in_instances = entities.iter().filter_map(|entity| {
             let (_, file, original) = prepared.entity_origin(entity.id)?;
             let path = prepared.entity_occurrence(entity.id)?;
@@ -104,8 +125,22 @@ impl Built {
         Self {
             in_instances: Arc::new(in_instances.collect()),
             files: prepared.dependencies().cloned(),
+            unusable: unusable.clone(),
+            failure: None,
             entities,
         }
+    }
+
+    fn problem(&self) -> Option<String> {
+        if let Some(failure) = &self.failure {
+            return Some(failure.message.clone());
+        }
+        let first = self.unusable.values().next()?;
+        Some(match self.unusable.len() - 1 {
+            0 => first.message.clone(),
+            1 => format!("{} Another instance has a problem too.", first.message),
+            more => format!("{} {more} more instances have problems too.", first.message),
+        })
     }
 
     fn expansion(&self, document: &Document) -> Option<Expansion> {
@@ -114,7 +149,16 @@ impl Built {
     }
 
     fn with<'d>(&self, document: &'d Document) -> CompiledMap<'d> {
-        CompiledMap::new(document, self.expansion(document))
+        let map = CompiledMap::new(document, self.expansion(document));
+        match self.failure.is_none() && self.unusable.is_empty() {
+            true => map,
+            false => map.with_unknown_entities(),
+        }
+    }
+
+    /// The name of another entity can decide whether an instance is usable.
+    fn uses_same_instances(&self, before: &Self) -> bool {
+        self.unusable.keys().eq(before.unusable.keys())
     }
 
     /// The same entities of instances in the map after an edit.
@@ -199,14 +243,6 @@ fn is_about_names(error: &Diagnostic) -> bool {
     error.code == Some(DiagnosticCode::InstanceName)
 }
 
-fn with_hidden(vmf: &Vmf, hidden: &HashSet<u32>) -> Vmf {
-    let mut vmf = vmf.clone();
-    for entity in &mut vmf.entities {
-        entity.hidden |= hidden.contains(&entity.id);
-    }
-    vmf
-}
-
 fn is_instance(entity: &Entity) -> bool {
     let class = entity.classname();
     class.is_some_and(|class| class.eq_ignore_ascii_case("func_instance"))
@@ -265,15 +301,19 @@ fn is_in_one_of(recipient: &InstanceRecipient, instances: impl Fn(u32) -> bool) 
 }
 
 impl LinkCheck<'_> {
-    fn build(self, vmf: &Vmf) -> Result<Built, Diagnostic> {
+    fn build(self, vmf: &Vmf) -> Built {
         self.build_with(vmf, None)
     }
 
-    fn build_with(
-        self,
-        vmf: &Vmf,
-        changed_file: Option<(&str, &str)>,
-    ) -> Result<Built, Diagnostic> {
+    fn build_with(self, vmf: &Vmf, changed_file: Option<(&str, &str)>) -> Built {
+        let built = self.try_build(vmf, changed_file);
+        built.unwrap_or_else(|failure| Built {
+            failure: Some(failure),
+            ..Built::default()
+        })
+    }
+
+    fn try_build(self, vmf: &Vmf, changed_file: Option<(&str, &str)>) -> Result<Built, Diagnostic> {
         if !instances::requires_source(vmf) {
             return Ok(Built::default());
         }
@@ -302,9 +342,9 @@ impl LinkCheck<'_> {
     ) -> Result<(), String> {
         let before = self.build(document.vmf());
         let after = self.build_with(document.vmf(), Some((file, text)));
-        let (Ok(before), Ok(after)) = (before, after) else {
+        if before.failure.is_some() {
             return Ok(());
-        };
+        }
         let map = after.with(document);
         let newcomers = after.newcomers_since(&before);
         let nothing_made = HashSet::new();
@@ -326,17 +366,11 @@ impl LinkCheck<'_> {
         document: &Document,
         instances: &HashSet<u32>,
     ) -> InstancesAtCut {
-        let built = self.build(document.vmf()).unwrap_or_default();
-        built.around_cut(document, instances)
+        self.build(document.vmf()).around_cut(document, instances)
     }
 
-    /// A map that cannot be built has no entities from instances: its links
-    /// do not work until that is fixed.
     pub(super) fn map(self, document: &Document) -> CompiledMap<'_> {
-        self.build(document.vmf()).map_or_else(
-            |_| CompiledMap::without_instances(document),
-            |built| built.with(document),
-        )
+        self.build(document.vmf()).with(document)
     }
 
     /// The same for a map whose instances were already prepared.
@@ -368,66 +402,44 @@ impl LinkCheck<'_> {
 
     /// Another name, style or value may not make an instance unusable. Only
     /// another file can need values that the instance does not have yet.
-    fn newly_unusable(
-        self,
-        before: &Document,
-        after: &Document,
-        instances: &[u32],
-    ) -> Option<Diagnostic> {
-        let build = |document: &Document| {
-            let entities = document.vmf().entities.iter();
-            let others = entities.filter(|entity| is_instance(entity));
-            let others = others.map(|entity| entity.id);
-            let others = others.filter(|id| !instances.contains(id)).collect();
-            self.build(&with_hidden(document.vmf(), &others))
-        };
-        let error = build(after).err()?;
-        if build(before).is_ok() {
-            return Some(error);
-        }
-        if instances.len() < 2 {
-            return None;
-        }
-        let (first, second) = instances.split_at(instances.len() / 2);
-        self.newly_unusable(before, after, first)
-            .or_else(|| self.newly_unusable(before, after, second))
-    }
-
-    fn build_after(
-        self,
-        document: &Document,
-        document_before: &Document,
+    fn keep_usable(
+        after: (&Document, &Built),
+        before: (&Document, &Built),
         changes: &NameChanges<'_>,
-        name_was_refused: impl FnOnce() -> bool,
-    ) -> Result<Built, EditError> {
-        let error = match self.build(document.vmf()) {
-            Ok(built) => return Ok(built),
-            Err(error) => error,
-        };
-        if is_about_names(&error) && !name_was_refused() {
+    ) -> Result<(), EditError> {
+        let (document, after) = after;
+        let (document_before, before) = before;
+        let worked_before = before.failure.is_none() && before.files.is_some();
+        if let Some(failure) = after.failure.as_ref().filter(|_| worked_before) {
             return Err(EditError::Invalid(format!(
-                "The build would refuse this name. {}",
-                error.message
+                "The build could no longer use the instances. {}",
+                failure.message
             )));
         }
-        let had_same_file = |id: &u32| {
-            let versions = document_before.entity(*id).zip(document.entity(*id));
+        let has_same_file = |id: u32| {
+            let versions = document_before.entity(id).zip(document.entity(id));
             versions.is_some_and(|(before, after)| {
                 is_instance(before)
                     && !before.hidden
                     && before.properties.get("file") == after.properties.get("file")
             })
         };
-        let kept = changes.instances.iter().copied();
-        let kept = kept.filter(had_same_file).collect::<Vec<_>>();
-        if let Some(error) = self.newly_unusable(document_before, document, &kept) {
-            return Err(EditError::Invalid(format!(
-                "The build could no longer use this instance. {}",
-                error.message
-            )));
+        for (id, problem) in &after.unusable {
+            let earlier = before.unusable.get(id);
+            if is_about_names(problem) && !earlier.is_some_and(is_about_names) {
+                return Err(EditError::Invalid(format!(
+                    "The build would refuse this name. {}",
+                    problem.message
+                )));
+            }
+            if earlier.is_none() && changes.instances.contains(id) && has_same_file(*id) {
+                return Err(EditError::Invalid(format!(
+                    "The build could no longer use this instance. {}",
+                    problem.message
+                )));
+            }
         }
-        let without_changed = with_hidden(document.vmf(), &changes.instances);
-        Ok(self.build(&without_changed).unwrap_or_default())
+        Ok(())
     }
 
     /// An edit may not take over or cut off links that worked before it, or
@@ -447,13 +459,11 @@ impl LinkCheck<'_> {
         }
         let document_before = LazyCell::new(|| tx.document_before());
         let before = LazyCell::new(|| self.build(document_before.vmf()));
-        let before_without_changed = LazyCell::new(|| {
-            let without_changed = with_hidden(document_before.vmf(), &changes.instances);
-            self.build(&without_changed).unwrap_or_default()
-        });
-        let after = self.build_after(tx.document(), &document_before, &changes, || {
-            before.as_ref().is_err_and(is_about_names)
-        })?;
+        let after = self.build(tx.document().vmf());
+        if after.problem().is_some() {
+            let before = (&*document_before, &*before);
+            Self::keep_usable((tx.document(), &after), before, &changes)?;
+        }
         let map = after.with(tx.document());
         let changes_instances = !changes.instances.is_empty();
         let in_reach = planned.map(|_| map.recipients_in_instances());
@@ -471,18 +481,19 @@ impl LinkCheck<'_> {
         if let NewNames::Planned(seen) = new_names {
             let shows_same = |map: &CompiledMap<'_>| map.recipients_in_instances() == seen;
             let is_current = !changes_instances && shows_same(&map)
-                || match before.as_ref() {
-                    Ok(before) => shows_same(&before.with(&document_before)),
-                    Err(_) => seen.is_empty(),
-                };
+                || shows_same(&before.with(&document_before));
             if !is_current {
                 return Err(EditError::Invalid(CHANGED_DURING_CHECK.into()));
             }
         }
-        let in_instances = match changes_instances.then(|| before.as_ref()) {
-            Some(Ok(before)) => after.newcomers_since(before),
-            Some(Err(_)) => after.newcomers_in(&changes.instances),
-            None => Vec::new(),
+        let in_instances = if after.in_instances.is_empty() {
+            Vec::new()
+        } else if before.failure.is_some() {
+            after.newcomers_in(&changes.instances)
+        } else if changes_instances || !after.uses_same_instances(&before) {
+            after.newcomers_since(&before)
+        } else {
+            Vec::new()
         };
         let own = changes.newcomers.iter().copied();
         let everyone = own.chain(in_instances.iter().copied()).collect::<Vec<_>>();
@@ -493,15 +504,15 @@ impl LinkCheck<'_> {
             NewNames::Restored(at_cut) => {
                 let now = after.around_cut(tx.document(), &changes.instances);
                 let came_since = at_cut.changed_until(now);
-                references::keep_restored_links(&map, self.catalog, &changes.made, &came_since)?;
+                let cut = at_cut.cut.iter().map(|entity| &entity.recipient);
+                let made = &changes.made;
+                references::keep_restored_links(&map, self.catalog, made, cut, &came_since)?;
                 let mut newcomers = in_instances;
                 newcomers.retain(|newcomer| came_since.contains(&newcomer.entity));
                 newcomers
             }
         };
         references::keep_recipients(&map, self.catalog, &unplanned, &changes.made, || {
-            let before = before.as_ref();
-            let before = before.unwrap_or_else(|_| &before_without_changed);
             MapBefore {
                 map: before.with(&document_before),
                 now_in_instances: before.now_in(&after),
@@ -529,25 +540,72 @@ impl Session {
             self.document.revision(),
             self.path.clone(),
         );
-        let mut shown = self.shown_instances.0.borrow_mut();
-        let known = shown.take().filter(|shown| shown.is_current(&map));
-        let known = known.unwrap_or_else(|| {
-            let built = self.link_check().build(self.document.vmf());
-            let is_complete = built.is_ok();
-            let built = built.unwrap_or_default();
-            Shown {
-                map,
-                looked: Instant::now(),
-                expansion: built.expansion(&self.document),
-                files: built.files,
-                is_complete,
+        let mut shown = self.shown_instances.shown.borrow_mut();
+        let old = shown.take();
+        let shown = shown.insert(match old {
+            Some(old) if old.is_current(&map) => old,
+            old => {
+                let start = Instant::now();
+                let built = self.link_check().build(self.document.vmf());
+                let problem = built.problem();
+                let is_same =
+                    |old: Shown| old.map != map || old.problem == problem && old.has_same_files();
+                if !old.is_none_or(is_same) {
+                    let serial = &self.shown_instances.serial;
+                    serial.set(serial.get() + 1);
+                }
+                Shown {
+                    map,
+                    looked: Instant::now(),
+                    retry_after: RETRY_TIME.max(start.elapsed() * RETRY_PAUSE),
+                    expansion: built.expansion(&self.document),
+                    problem,
+                    files: built.files,
+                }
             }
         });
-        let shown = shown.insert(known);
-        if !shown.is_complete {
-            return CompiledMap::without_instances(&self.document);
+        let map = CompiledMap::new(&self.document, shown.expansion.clone());
+        match shown.problem {
+            None => map,
+            Some(_) => map.with_unknown_entities(),
         }
-        CompiledMap::new(&self.document, shown.expansion.clone())
+    }
+
+    /// Why links may lead to entities of instances that nothing shows.
+    pub fn instances_problem(&self) -> Option<String> {
+        if self.shown_map().is_complete() {
+            return None;
+        }
+        let shown = self.shown_instances.shown.borrow();
+        shown.as_ref()?.problem.clone()
+    }
+
+    /// The same for the user.
+    pub fn instances_notice(&self) -> Option<String> {
+        let problem = self.instances_problem()?;
+        Some(format!(
+            "Links may lead to more entities, because not all instances could be read. {problem}"
+        ))
+    }
+
+    /// Another number when the files of instances changed, looked at about once a second.
+    pub fn instances_serial(&self) -> u64 {
+        let looked = &self.shown_instances.watched;
+        let is_due = looked
+            .get()
+            .is_none_or(|looked| looked.elapsed() >= RETRY_TIME);
+        if !is_due {
+            return self.shown_instances.serial.get();
+        }
+        let serial = self.instances_serial_now();
+        looked.set(Some(Instant::now()));
+        serial
+    }
+
+    /// The same, but looks at the files at once.
+    pub(super) fn instances_serial_now(&self) -> u64 {
+        self.shown_map();
+        self.shown_instances.serial.get()
     }
 
     /// Makes an edit in a copy of the map, with all its checks.

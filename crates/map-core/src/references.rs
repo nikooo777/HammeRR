@@ -1147,6 +1147,9 @@ fn collect(
     references
 }
 
+pub(crate) const TOO_MANY_INCOMING: &str =
+    "Too many links with similar names to find the ones that lead here";
+
 pub fn incoming(
     map: &CompiledMap<'_>,
     catalog: &Catalog,
@@ -1156,18 +1159,20 @@ pub fn incoming(
     let findable = map.findable();
     let destination = Destination::of(entity);
     let work = RefCell::new(Work::new());
-    let failed = Cell::new(None);
+    let failed = Cell::new(false);
     let leads_here = |reference: &BorrowedReference<'_>| {
         let leads = reference.leads_to(&destination, &findable, &mut work.borrow_mut());
-        leads.unwrap_or_else(|error| {
-            failed.set(Some(error));
+        leads.unwrap_or_else(|_| {
+            failed.set(true);
             false
         })
     };
     let others = Others::default();
     let references = collect(map.document(), &others, catalog, &|_| true, &leads_here);
-    let failed = failed.take();
-    failed.map_or_else(|| Ok(map.own_links(references)), Err)
+    if failed.get() {
+        return Err(TOO_MANY_INCOMING.into());
+    }
+    Ok(map.own_links(references))
 }
 
 pub fn plan(

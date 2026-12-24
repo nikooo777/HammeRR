@@ -3,7 +3,7 @@ use source_formats::bsp::LightingKind;
 use source_formats::vmf::{Entity, Solid, parse_vec3, unique_property};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::brush::BrushGeometry;
+use crate::{brush::BrushGeometry, overlay};
 
 const MAX_PARAMETER_NAME_BYTES: usize = 64;
 
@@ -277,6 +277,9 @@ fn aim_position(
     entity: &Entity,
     is_origin_material: &mut impl FnMut(&str) -> bool,
 ) -> Option<DVec3> {
+    if own_class_in_game(entity) == Some(OVERLAY_IN_GAME) {
+        return overlay::position(entity);
+    }
     let mut solids = visible_solids(entity);
     solids
         .find(|solid| {
@@ -288,21 +291,45 @@ fn aim_position(
         .or_else(|| entity.origin())
 }
 
+/// Where the lights that the build calculates aim.
 pub fn scene_targets<'a>(
     entities: &[&'a Entity],
+    is_origin_material: impl FnMut(&str) -> bool,
+) -> Targets<'a> {
+    let can_be_found = |entity: &Entity| entity.classname().is_none_or(stays_an_entity);
+    targets_of(entities, directional, can_be_found, is_origin_material)
+}
+
+/// Where the lights that only the game calculates aim. It also has an entity
+/// for each named overlay.
+pub fn dynamic_targets<'a>(
+    entities: &[&'a Entity],
+    is_origin_material: impl FnMut(&str) -> bool,
+) -> Targets<'a> {
+    let aims = |entity: &Entity| entity.classname().is_some_and(is_dynamic);
+    let can_be_found = |entity: &Entity| {
+        entity.classname().is_none_or(stays_an_entity)
+            || own_class_in_game(entity) == Some(OVERLAY_IN_GAME)
+    };
+    targets_of(entities, aims, can_be_found, is_origin_material)
+}
+
+fn targets_of<'a>(
+    entities: &[&'a Entity],
+    aims: impl Fn(&Entity) -> bool,
+    can_be_found: impl Fn(&Entity) -> bool,
     mut is_origin_material: impl FnMut(&str) -> bool,
 ) -> Targets<'a> {
     let aimed_at = entities
         .iter()
-        .filter(|entity| directional(entity) || entity.classname().is_some_and(is_dynamic))
+        .filter(|entity| aims(entity))
         .filter_map(|light| light.properties.get("target"))
         .filter(|name| !name.is_empty())
         .collect::<BTreeSet<_>>();
     let mut targets = Targets::new();
     for entity in entities {
-        let name = entity.properties.get("targetname").filter(|name| {
-            aimed_at.contains(name) && entity.classname().is_none_or(stays_an_entity)
-        });
+        let name = entity.properties.get("targetname");
+        let name = name.filter(|name| aimed_at.contains(name) && can_be_found(entity));
         if let Some(name) = name
             && let Some(position) = aim_position(entity, &mut is_origin_material)
         {

@@ -6,7 +6,7 @@ use std::{
 };
 
 use editor_core::shortcuts::{canonical_key, canonical_physical_key};
-use i_slint_core::items::TextInput;
+use i_slint_core::items::{EventResult as KeyResult, KeyEvent, TextInput};
 use i_slint_core::window::WindowInner;
 use slint::ComponentHandle;
 use slint::winit_030::winit::dpi::PhysicalPosition;
@@ -69,7 +69,10 @@ pub(super) enum Press {
         repeat: bool,
     },
     /// A key writes into a text field for a number.
-    DraftText,
+    NumberText {
+        /// Something else than typing changed the text since the last key.
+        was_replaced: bool,
+    },
     /// Another field for a number got the keyboard.
     FieldFocus,
     OtherFinger,
@@ -177,7 +180,9 @@ fn check_controls(
     window.on_slider_step(move |by_key| step(Press::SliderStep { by_key }));
     window.on_number_change(move |typed| change(Press::NumberChange { typed }));
     window.on_number_key(move |repeat| key(Press::NumberKey { repeat }));
-    window.on_number_text(move |key| writes(&key) && write(Press::DraftText));
+    window.on_number_text(move |key, was_replaced| {
+        writes(&key) && write(Press::NumberText { was_replaced })
+    });
     window.on_number_focus(move || {
         focus(Press::FieldFocus);
     });
@@ -447,6 +452,17 @@ fn writes_text(window: &slint::Window, press: Press) -> bool {
     }
 }
 
+/// Slint asks a field before each key, but not before text that an input method composed.
+fn field_refuses(window: &slint::Window, composed: &str) -> bool {
+    let focus = WindowInner::from_pub(window).focus_item.borrow().upgrade();
+    let Some(input) = focus.and_then(|item| item.downcast::<TextInput>()) else {
+        return false;
+    };
+    let mut key = KeyEvent::default();
+    key.text = composed.into();
+    input.as_pin_ref().key_pressed.call(&(key,)) == KeyResult::Accept
+}
+
 fn drop_press(window: &slint::Window, event: &WindowEvent) {
     window.dispatch_event(slint::platform::WindowEvent::PointerExited);
     if matches!(event, WindowEvent::Touch(_)) {
@@ -642,6 +658,15 @@ impl CustomApplicationHandler for Handler {
             .map_or(Verdict::Pass, |((check, place), press)| {
                 (check.judge)(place, press)
             });
+        let verdict = match event {
+            WindowEvent::Ime(Ime::Commit(text))
+                if verdict == Verdict::Pass
+                    && slint_window.is_some_and(|window| field_refuses(window, text)) =>
+            {
+                Verdict::Refuse
+            }
+            _ => verdict,
+        };
         let ends_touch =
             matches!(event, WindowEvent::Touch(touch) if touch.phase != TouchPhase::Started);
         let refused = verdict == Verdict::Refuse && !ends_touch;

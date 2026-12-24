@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use map_core::Document;
@@ -119,41 +120,71 @@ pub(super) struct Reached<'a> {
     listed: Arc<[u32]>,
     own: usize,
     in_instances: usize,
-    /// Each with the first entity that has it.
-    classes: BTreeMap<&'a str, u32>,
+    /// Each with the first entity of this map that has it.
+    classes: BTreeMap<&'a str, Option<u32>>,
+    /// An instance that cannot be read could have an entity with this name.
+    is_uncertain: bool,
+    /// By input and parameter.
+    problems: RefCell<HashMap<(String, String), Rc<InputProblems>>>,
+}
+
+/// Why some of the reached classes do not take an input.
+#[derive(Default)]
+struct InputProblems {
+    warnings: Vec<String>,
+    has_more: bool,
 }
 
 impl<'a> Reached<'a> {
     fn of(map: &CompiledMap<'_>, targets: &[Target<'a>]) -> Self {
-        let mut classes = BTreeMap::new();
+        let own_id = |target: &Target<'_>| Some(target.id).filter(|id| !map.is_in_instance(*id));
+        let mut classes = BTreeMap::<_, Option<u32>>::new();
         for target in targets {
-            classes.entry(target.class).or_insert(target.id);
+            let first = classes.entry(target.class).or_default();
+            *first = first.or_else(|| own_id(target));
         }
-        let ids = targets.iter().map(|target| target.id);
-        let own = ids.filter(|id| !map.is_in_instance(*id));
+        let mut known = HashSet::new();
+        classes.retain(|class, _| known.insert(class.to_ascii_lowercase()));
+        let own = targets.iter().filter_map(own_id);
         let count = own.clone().count();
         Self {
             listed: own.take(MAX_LISTED_TARGETS).collect(),
             own: count,
             in_instances: targets.len() - count,
             classes,
+            is_uncertain: false,
+            problems: RefCell::default(),
         }
     }
 
     pub(super) fn count(&self) -> usize {
         self.own + self.in_instances
     }
+
+    fn problems_with(
+        &self,
+        spec: &Spec,
+        find: impl FnOnce() -> InputProblems,
+    ) -> Rc<InputProblems> {
+        let question = (spec.input.clone(), spec.parameter.clone());
+        let mut known = self.problems.borrow_mut();
+        known
+            .entry(question)
+            .or_insert_with(|| Rc::new(find()))
+            .clone()
+    }
 }
 
-type Found<'a> = Result<Arc<Reached<'a>>, String>;
+type Found<'a> = Result<Rc<Reached<'a>>, String>;
+type Group = Result<Rc<references::Reached>, String>;
 
 /// Looks up targets of outputs. Many outputs often reach the same entities.
 pub(super) struct OutputTargets<'a> {
     map: &'a CompiledMap<'a>,
     findable: Findable<'a>,
     missing: MissingNames<'a>,
-    known: RefCell<HashMap<String, Found<'a>>>,
-    groups: RefCell<HashMap<references::Reached, Arc<Reached<'a>>>>,
+    known: RefCell<HashMap<String, Group>>,
+    groups: RefCell<HashMap<Rc<references::Reached>, Rc<Reached<'a>>>>,
     reached: Cell<usize>,
 }
 
@@ -177,8 +208,31 @@ impl<'a> OutputTargets<'a> {
         &self.missing
     }
 
-    fn look_up(&self, target: &str) -> Found<'a> {
-        let group = self.findable.by_output(target)?;
+    fn group(&self, target: &str) -> Group {
+        if let Some(known) = self.known.borrow().get(target) {
+            return known.clone();
+        }
+        let group = self.findable.by_output(target).map(Rc::new);
+        let mut known = self.known.borrow_mut();
+        known.insert(target.to_owned(), group.clone());
+        group
+    }
+
+    /// How many entities an output reaches, without looking at each one.
+    pub(super) fn count(&self, source: &'a Entity, target: &str) -> Result<usize, String> {
+        if target.starts_with('!') {
+            return Ok(self.reached(source, target)?.count());
+        }
+        Ok(self.findable.count(&*self.group(target)?))
+    }
+
+    pub(super) fn reached(&self, source: &'a Entity, target: &str) -> Found<'a> {
+        if target.starts_with('!') {
+            let itself = connections::itself(source).filter(|_| target == "!self");
+            let itself = itself.into_iter().collect::<Vec<_>>();
+            return Ok(Rc::new(Reached::of(self.map, &itself)));
+        }
+        let group = self.group(target)?;
         if let Some(known) = self.groups.borrow().get(&group) {
             return Ok(known.clone());
         }
@@ -190,24 +244,13 @@ impl<'a> OutputTargets<'a> {
         }
         self.reached.set(reached);
         let targets = self.findable.targets(&group);
-        let found = Arc::new(Reached::of(self.map, &targets));
+        let is_named = !group.is_by_class() && !targets.is_empty();
+        let found = Rc::new(Reached {
+            is_uncertain: !is_named && !self.map.is_complete(),
+            ..Reached::of(self.map, &targets)
+        });
         self.groups.borrow_mut().insert(group, found.clone());
         Ok(found)
-    }
-
-    pub(super) fn reached(&self, source: &'a Entity, target: &str) -> Found<'a> {
-        if target.starts_with('!') {
-            let itself = connections::itself(source).filter(|_| target == "!self");
-            let itself = itself.into_iter().collect::<Vec<_>>();
-            return Ok(Arc::new(Reached::of(self.map, &itself)));
-        }
-        if let Some(found) = self.known.borrow().get(target) {
-            return found.clone();
-        }
-        let found = self.look_up(target);
-        let mut known = self.known.borrow_mut();
-        known.insert(target.to_owned(), found.clone());
-        found
     }
 }
 
@@ -254,6 +297,9 @@ impl Session {
         let map = self.shown_map();
         let targets = OutputTargets::in_map(&map, &self.document);
         let reached = self.reached_by(&targets, source, target)?;
+        if reached.is_uncertain {
+            return Err(targets.missing().message(target));
+        }
         for class in reached.classes.keys() {
             if let Some(class) = self.definitions.class(class) {
                 for input in &class.inputs {
@@ -274,7 +320,7 @@ impl Session {
     ) -> Found<'a> {
         let source = self.document.entity(source);
         source.map_or_else(
-            || Ok(Arc::default()),
+            || Ok(Rc::default()),
             |source| targets.reached(source, target),
         )
     }
@@ -331,7 +377,9 @@ impl Session {
         let map = self.shown_map();
         let targets = OutputTargets::in_map(&map, &self.document);
         let reached = self.reached_by(&targets, source, &spec.target);
-        self.connection_feedback(&targets, source, spec, &reached)
+        let mut warnings = self.connection_feedback(&targets, source, spec, &reached);
+        warnings.extend(self.instances_notice());
+        warnings
     }
 
     fn connection_feedback(
@@ -355,11 +403,8 @@ impl Session {
         source: u32,
         spec: &Spec,
     ) -> Vec<(&'static str, String)> {
-        let is_unknown = |reached: &Reached<'_>| {
-            reached.count() == 0 && !targets.missing().is_certain() && !spec.target.starts_with('!')
-        };
         let reached = match self.reached_by(targets, source, &spec.target) {
-            Ok(reached) if is_unknown(&reached) => Err(targets.missing().message(&spec.target)),
+            Ok(reached) if reached.is_uncertain => Err(targets.missing().message(&spec.target)),
             reached => reached,
         };
         let known = reached.as_ref().ok().map(|reached| (targets, &**reached));
@@ -400,52 +445,20 @@ impl Session {
                         .into(),
                 );
             }
-        } else if let Some((targets, _)) = reached.filter(|(_, reached)| reached.count() == 0) {
+        } else if let Some((targets, _)) =
+            reached.filter(|(_, reached)| reached.count() == 0 || reached.is_uncertain)
+        {
             warnings.push(targets.missing().message(&spec.target));
         }
-        let about_target = warnings.len();
-        let classes = reached.iter().flat_map(|(_, reached)| &reached.classes);
-        for (class, id) in classes.filter(|_| check_definitions) {
-            let input = self.definitions.class(class).and_then(|class| {
-                class
-                    .inputs
-                    .iter()
-                    .find(|input| input.name.eq_ignore_ascii_case(&spec.input))
-            });
-            let Some(input) = input else {
+        if let Some((_, reached)) = reached.filter(|_| check_definitions) {
+            let problems = reached.problems_with(spec, || self.input_problems(reached, spec));
+            warnings.extend(problems.warnings.iter().cloned());
+            if problems.has_more {
                 warnings.push(format!(
-                    "{} is not a known input of {class}; check the spelling unless the game adds it",
-                    spec.input,
+                    "{} may reach more classes with such a problem",
+                    spec.target
                 ));
-                continue;
-            };
-            if !spec.parameter.is_empty() {
-                if input.kind == "void" {
-                    warnings.push(format!("{} takes no parameter (entity:{id})", input.name));
-                } else {
-                    let property = Property {
-                        name: input.name.clone(),
-                        kind: input.kind.clone(),
-                        label: input.name.clone(),
-                        description: input.description.clone(),
-                        default: None,
-                        choices: Vec::new(),
-                        read_only: false,
-                    };
-                    if let Err(error) = property.validate(&spec.parameter) {
-                        warnings.push(format!("entity:{id}: {error}"));
-                    }
-                }
             }
-        }
-        let about_classes = warnings.len() - about_target;
-        if about_classes > MAX_CLASS_WARNINGS {
-            warnings.truncate(about_target + MAX_CLASS_WARNINGS);
-            warnings.push(format!(
-                "{} more classes that {} reaches have the same problem",
-                about_classes - MAX_CLASS_WARNINGS,
-                spec.target
-            ));
         }
         if include_context
             && self
@@ -456,6 +469,52 @@ impl Session {
             warnings.push("This entity is hidden, so it is not in the compiled map".into());
         }
         warnings
+    }
+
+    fn input_problems(&self, reached: &Reached<'_>, spec: &Spec) -> InputProblems {
+        let mut problems = InputProblems::default();
+        let warnings = &mut problems.warnings;
+        for (class, id) in &reached.classes {
+            if warnings.len() >= MAX_CLASS_WARNINGS {
+                problems.has_more = true;
+                break;
+            }
+            let holder = || match id {
+                Some(id) => format!("entity:{id}"),
+                None => format!("{class} in an instance"),
+            };
+            let input = self.definitions.class(class).and_then(|class| {
+                let mut inputs = class.inputs.iter();
+                inputs.find(|input| input.name.eq_ignore_ascii_case(&spec.input))
+            });
+            let Some(input) = input else {
+                warnings.push(format!(
+                    "{} is not a known input of {class}; check the spelling unless the game adds it",
+                    spec.input,
+                ));
+                continue;
+            };
+            if spec.parameter.is_empty() {
+                continue;
+            }
+            if input.kind == "void" {
+                warnings.push(format!("{} takes no parameter ({})", input.name, holder()));
+                continue;
+            }
+            let property = Property {
+                name: input.name.clone(),
+                kind: input.kind.clone(),
+                label: input.name.clone(),
+                description: input.description.clone(),
+                default: None,
+                choices: Vec::new(),
+                read_only: false,
+            };
+            if let Err(error) = property.validate(&spec.parameter) {
+                warnings.push(format!("{}: {error}", holder()));
+            }
+        }
+        problems
     }
 
     pub fn connection_records(&self, source: u32) -> Result<Vec<ConnectionRecord>, String> {

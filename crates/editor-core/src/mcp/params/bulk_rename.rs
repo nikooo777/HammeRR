@@ -51,6 +51,7 @@ pub(in crate::mcp) fn rename_batch_json(session: &Session, token: u64) -> Result
             "after":change.after, "changed":change.changed, "reason":change.reason,
         })).collect::<Vec<_>>(),
         "can_apply":plan.error.is_none() && changed, "error":plan.error,
+        "instances_error":session.instances_problem(),
         "limit":map_core::references::MAX_BULK_RENAME_ENTITIES,
     }))
 }

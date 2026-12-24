@@ -380,8 +380,8 @@ impl Session {
         self.log_recent_map_result(result)
     }
 
-    pub fn clear_recent_maps(&mut self) -> Result<(), String> {
-        let result = self.recent_maps.authority().clear();
+    pub fn clear_recent_maps(&mut self, expected_serial: Option<u64>) -> Result<(), String> {
+        let result = self.recent_maps.authority().clear(expected_serial);
         self.log_recent_map_result(result)
     }
 }

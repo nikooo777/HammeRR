@@ -1,4 +1,5 @@
 use super::*;
+use crate::shared_lists;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -116,7 +117,7 @@ impl State {
     fn error(&mut self, error: String) -> String {
         self.loaded = false;
         self.error = Some(error.clone());
-        self.serial += 1;
+        shared_lists::advance(&mut self.serial);
         error
     }
 
@@ -145,7 +146,7 @@ impl State {
                 self.current = saved.unwrap_or_default();
                 self.loaded = true;
                 self.error = None;
-                self.serial += 1;
+                shared_lists::advance(&mut self.serial);
                 Ok(())
             }
             Err(error) => Err(self.error(error)),
@@ -164,7 +165,7 @@ impl State {
                 self.source = Some(source);
                 self.loaded = true;
                 self.error = None;
-                self.serial += 1;
+                shared_lists::advance(&mut self.serial);
             }
             Err(error) => {
                 self.error(error);

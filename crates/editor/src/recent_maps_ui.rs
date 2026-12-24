@@ -119,6 +119,9 @@ fn serial(listing: &Value) -> String {
         .unwrap_or_default()
 }
 
+const LIST_CHANGED: &str =
+    "The list changed. Look at it, then select Remove every map again to clear it.";
+
 pub fn refresh(window: &RecentMapsWindow, session: &Session) {
     let listing = session.recent_maps();
     let guard = map_guard(session);
@@ -147,6 +150,11 @@ pub fn refresh(window: &RecentMapsWindow, session: &Session) {
     );
     let selected = window.get_selected_path();
     let current_serial = serial(&listing);
+    if window.get_confirm_clear() && window.get_shown_serial() != current_serial {
+        window.set_confirm_clear(false);
+        window.set_message(LIST_CHANGED.into());
+    }
+    window.set_shown_serial(current_serial.as_str().into());
     let reviewed_serial = window.get_list_serial();
     let stale =
         !selected.is_empty() && !reviewed_serial.is_empty() && reviewed_serial != current_serial;
@@ -503,12 +511,15 @@ pub fn bind_with_access(
                     window.set_message("Select Remove every map first.".into());
                     return;
                 }
-                let result = session.clear_recent_maps();
+                window.set_confirm_clear(false);
+                let result = match window.get_shown_serial().parse() {
+                    Ok(shown) => session.clear_recent_maps(Some(shown)),
+                    Err(_) => Err(LIST_CHANGED.to_owned()),
+                };
                 window.set_message(match result {
                     Ok(()) => "List cleared. The files are still on disk.".into(),
                     Err(error) => error.into(),
                 });
-                window.set_confirm_clear(false);
                 refresh(window, session);
             });
         }

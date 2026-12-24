@@ -58,6 +58,13 @@ pub struct Reached {
     pub(super) found: Found,
 }
 
+impl Reached {
+    /// Whether nothing has the name, so that the class counts.
+    pub fn is_by_class(&self) -> bool {
+        self.by_class
+    }
+}
+
 /// Everything in a map that links can find.
 pub struct Findable<'a> {
     names: NameIndex<'a, Holder<'a>>,
@@ -65,6 +72,8 @@ pub struct Findable<'a> {
     /// Everything that the build finds under a name, in any place.
     in_build: NameIndex<'a, &'a Entity>,
     found_by_build: RefCell<HashMap<(Lookup, String), InBuild>>,
+    /// Whether anything has a name like this target.
+    is_name: RefCell<HashMap<String, bool>>,
     first: HashMap<(bool, Range<usize>), Option<Holder<'a>>>,
 }
 
@@ -102,6 +111,7 @@ impl<'a> Findable<'a> {
                 .filter_map(|entity| Some((entity.properties.get("targetname")?, entity)))
                 .collect(),
             found_by_build: RefCell::default(),
+            is_name: RefCell::default(),
             first: HashMap::new(),
         }
     }
@@ -237,18 +247,26 @@ impl<'a> Findable<'a> {
         })
     }
 
-    /// How many entities a link could reach in the game.
-    pub fn count_in_game(&self, reference: &Reference) -> Result<usize, String> {
+    /// What a link could reach in the game.
+    pub fn by_link(&self, reference: &Reference) -> Result<Reached, String> {
         let target = &reference.target;
         let reached = self.reached(target, reference.finds_classes, &mut Work::new());
-        let reached = reached.map_err(|_| too_many_similar(target))?;
-        Ok(self.holders(&reached).count())
+        reached.map_err(|_| too_many_similar(target))
     }
 
     /// Whether a link that also looks for classes finds this class: the game
     /// does so only if nothing has such a name.
     fn finds_class(&self, class: &str, target: &str, work: &mut Work) -> Result<bool, String> {
-        Ok(link_finds(class, target) && self.names.find(target, work)?.is_empty())
+        Ok(link_finds(class, target) && !self.finds_name(target, work)?)
+    }
+
+    fn finds_name(&self, target: &str, work: &mut Work) -> Result<bool, String> {
+        if let Some(&known) = self.is_name.borrow().get(target) {
+            return Ok(known);
+        }
+        let finds = !self.names.find(target, work)?.is_empty();
+        self.is_name.borrow_mut().insert(target.to_owned(), finds);
+        Ok(finds)
     }
 }
 

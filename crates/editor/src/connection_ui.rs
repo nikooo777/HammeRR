@@ -205,7 +205,7 @@ pub fn refresh(window: &ConnectionWindow, session: &Session) {
         window.set_editing(false);
         window.set_can_apply(false);
         window.set_message("".into());
-        window.set_warnings("".into());
+        window.set_warnings(session.instances_notice().unwrap_or_default().into());
         return;
     };
     window.set_editing(true);
@@ -427,7 +427,7 @@ pub fn refresh_batch(window: &ConnectionBatchWindow, session: &Session) {
             window.set_message("The map changed. Click Use selected entities to continue.".into());
         }
         window.set_draft_token("".into());
-        window.set_warnings("".into());
+        window.set_warnings(session.instances_notice().unwrap_or_default().into());
         return;
     }
     let current = report["generation"].as_u64() == Some(session.document_generation())
@@ -508,6 +508,8 @@ pub fn refresh_batch(window: &ConnectionBatchWindow, session: &Session) {
             .into_iter()
             .flatten()
             .filter_map(|warning| warning.as_str())
+            .map(str::to_owned)
+            .chain(session.instances_notice())
             .collect::<Vec<_>>()
             .join("\n")
             .into(),

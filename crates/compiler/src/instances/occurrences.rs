@@ -66,7 +66,7 @@ impl Serialize for OccurrencePath {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct OccurrenceBudget {
     bytes: usize,
     paths_bytes: usize,

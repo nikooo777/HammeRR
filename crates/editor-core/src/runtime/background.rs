@@ -19,7 +19,7 @@ pub struct BackgroundSession<'a> {
 fn lock_after_input(session: &Mutex<Session>) -> MutexGuard<'_, Session> {
     let mut guard = lock(session);
     for _ in 0..USER_INPUT_RETRIES {
-        if !guard.handles_input() {
+        if !guard.must_wait_for_input() {
             break;
         }
         drop(guard);

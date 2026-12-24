@@ -34,10 +34,6 @@ impl Session {
         }
     }
 
-    pub(super) fn color_palette_revision(&self) -> u64 {
-        self.color_palette.authority().revision()
-    }
-
     pub fn color_palette_state(&self) -> serde_json::Value {
         self.color_palette_state_for(PaletteSource::User)
     }

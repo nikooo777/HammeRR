@@ -295,10 +295,15 @@ impl EditorServer {
         run(|| {
             let session = self.session();
             let source = single_entity(&session, args.id.as_deref())?;
+            let (incoming, incoming_error) = match session.incoming_connections(source) {
+                Ok(incoming) => (incoming, None),
+                Err(error) => (Vec::new(), Some(error)),
+            };
             Ok(
                 json!({"source":id_string(ObjectId::Entity(source)), "generation":session.document_generation(), "revision":session.document().revision(),
                 "outgoing":session.connection_records(source)?.into_iter().map(connection_json).collect::<Vec<_>>(),
-                "incoming":session.incoming_connections(source)?.into_iter().map(connection_json).collect::<Vec<_>>(),
+                "incoming":incoming.into_iter().map(connection_json).collect::<Vec<_>>(), "incoming_error":incoming_error,
+                "instances_error":session.instances_problem(),
                 "draft":connection_draft_json(&session)}),
             )
         })
@@ -324,6 +329,7 @@ impl EditorServer {
             Ok(
                 json!({"outputs":session.connection_outputs(source).into_iter().map(io_json).collect::<Vec<_>>(),
                 "inputs":inputs.into_iter().map(io_json).collect::<Vec<_>>(), "inputs_error":inputs_error,
+                "instances_error":session.instances_problem(),
                 "targets":session.connection_targets(args.query.as_deref().unwrap_or_default()).into_iter().map(|(name,description)| json!({"name":name,"description":description})).collect::<Vec<_>>() }),
             )
         })
@@ -450,7 +456,7 @@ impl EditorServer {
             Ok(json!({"entity":id_string(ObjectId::Entity(entity)),
                 "generation":session.document_generation(), "revision":session.document().revision(),
                 "references":references.iter().map(reference_json).collect::<Vec<_>>(),
-                "draft":draft}))
+                "instances_error":session.instances_problem(), "draft":draft}))
         })
     }
 

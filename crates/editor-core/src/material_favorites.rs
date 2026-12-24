@@ -136,7 +136,7 @@ impl Store {
         Ok((materials, source))
     }
 
-    fn target(&self) -> CoordinatedFile<'_> {
+    pub(crate) fn target(&self) -> CoordinatedFile<'_> {
         CoordinatedFile {
             directory: &self.directory,
             file_name: FILE_NAME,

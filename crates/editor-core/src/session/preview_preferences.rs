@@ -87,8 +87,11 @@ impl Session {
                     .preview_preferences
                     .authority()
                     .checked_value(saved.serial, STALE)?;
+                let before = self.view;
                 self.apply_preview_value(value)?;
-                self.log(actor, "applied saved preview defaults");
+                if before != self.view {
+                    self.log(actor, "applied saved preview defaults");
+                }
             }
             "save" | "reset" => {
                 let value = if action == "reset" {

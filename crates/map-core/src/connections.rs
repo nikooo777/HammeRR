@@ -1,6 +1,6 @@
 use source_formats::vmf::{Connection, Entity};
 
-use crate::references::{Destination, Findable, Target, Work};
+use crate::references::{self, Destination, Findable, Target, Work};
 use crate::{Document, EditError, Transaction, light};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -236,7 +236,8 @@ pub fn incoming(
             let leads_here = if name == "!self" {
                 entity.id == target.id && destination.is_in_game()
             } else {
-                destination.is_reached(findable, name, &mut work)?
+                let reached = destination.is_reached(findable, name, &mut work);
+                reached.map_err(|_| references::TOO_MANY_INCOMING)?
             };
             if leads_here {
                 found.push((entity.id, index));

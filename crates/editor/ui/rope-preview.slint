@@ -125,6 +125,7 @@ export component RopePreviewWindow inherits Window {
                 LineEdit {
                     width: 86px;
                     text <=> root.seek-time;
+                    holds-number: true;
                     enabled: root.can-control && !root.busy;
                     accessible-label: "Seek time in seconds";
                     edited => { root.time-dirty = true; }
@@ -142,17 +143,17 @@ export component RopePreviewWindow inherits Window {
                 spacing: Theme.space;
                 FieldRow {
                     inset: false; label: "Gravity"; label-width: 72px;
-                    LineEdit { width: 86px; text <=> root.gravity; enabled: root.can-control && !root.busy; accessible-label: "Rope preview gravity"; edited => { root.edit-environment(); } }
+                    LineEdit { width: 86px; text <=> root.gravity; holds-number: true; enabled: root.can-control && !root.busy; accessible-label: "Rope preview gravity"; edited => { root.edit-environment(); } }
                     Text { text: "units/s²"; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; }
                 }
                 FieldRow {
                     inset: false; label: "Wind"; label-width: 72px;
                     Text { text: "X"; color: Theme.text-faint; vertical-alignment: center; }
-                    LineEdit { text <=> root.wind-x; placeholder-text: "X"; enabled: root.can-control && !root.busy; accessible-label: "Rope preview wind X"; edited => { root.edit-environment(); } }
+                    LineEdit { text <=> root.wind-x; holds-number: true; placeholder-text: "X"; enabled: root.can-control && !root.busy; accessible-label: "Rope preview wind X"; edited => { root.edit-environment(); } }
                     Text { text: "Y"; color: Theme.text-faint; vertical-alignment: center; }
-                    LineEdit { text <=> root.wind-y; placeholder-text: "Y"; enabled: root.can-control && !root.busy; accessible-label: "Rope preview wind Y"; edited => { root.edit-environment(); } }
+                    LineEdit { text <=> root.wind-y; holds-number: true; placeholder-text: "Y"; enabled: root.can-control && !root.busy; accessible-label: "Rope preview wind Y"; edited => { root.edit-environment(); } }
                     Text { text: "Z"; color: Theme.text-faint; vertical-alignment: center; }
-                    LineEdit { text <=> root.wind-z; placeholder-text: "Z"; enabled: root.can-control && !root.busy; accessible-label: "Rope preview wind Z"; edited => { root.edit-environment(); } }
+                    LineEdit { text <=> root.wind-z; holds-number: true; placeholder-text: "Z"; enabled: root.can-control && !root.busy; accessible-label: "Rope preview wind Z"; edited => { root.edit-environment(); } }
                     Text { text: "units/s²"; color: Theme.text-faint; vertical-alignment: center; }
                 }
                 HorizontalLayout {

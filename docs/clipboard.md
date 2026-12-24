@@ -34,7 +34,7 @@ Saved face partitions transfer with their materials and texture plans.
 Left: source. Right: a 35° rotation and 1.25× scale with textures attached.
 
 **Cancel** or <kbd>Escape</kbd> discards the preview; a completed Cut remains a separate Undo step.
-If the file of an instance changed since the preview, **Paste** shows a new preview first. Check it, then click **Paste** again.
+If links can now find other entities in an instance than at the preview, **Paste** shows a new preview first. Check it, then click **Paste** again.
 Opening Paste special also replaces a preview that an agent left. While its panel is open with a preview, <kbd>Ctrl</kbd>+<kbd>V</kbd> returns to that preview instead of reading the clipboard again.
 
 ## References

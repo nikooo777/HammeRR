@@ -306,15 +306,15 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Clear the retained recent-map list and its saved per-map build context. Does not delete map files or edit the current map. Failed storage writes preserve the previous list."
+        description = "Clear the retained recent-map list and its saved per-map build context. Does not delete map files or edit the current map. With the optional serial from get_recent_maps, a list that changed since is kept. Failed storage writes preserve the previous list."
     )]
     pub(in crate::mcp) fn clear_recent_maps(
         &self,
-        Parameters(_args): Parameters<RecentMapsInspectArgs>,
+        Parameters(args): Parameters<ClearRecentMapsArgs>,
     ) -> ToolResult {
         run(|| {
             let mut session = self.session();
-            session.clear_recent_maps()?;
+            session.clear_recent_maps(args.serial)?;
             Ok(session.recent_maps())
         })
     }

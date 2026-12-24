@@ -409,6 +409,7 @@ export component CompileWindow inherits Window {
                             LineEdit {
                                 accessible-label: "Lighting work limit (millions)";
                                 text <=> root.lighting-work-limit-millions;
+                                holds-number: true;
                                 enabled: root.lighting-enabled;
                                 horizontal-stretch: 1;
                                 edited => {

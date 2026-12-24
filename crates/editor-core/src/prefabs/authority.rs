@@ -1,4 +1,5 @@
 use super::{Entry, Organization, Store};
+use crate::shared_lists;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -97,7 +98,7 @@ impl Registry {
             });
         if self.catalog != catalog {
             self.catalog = catalog;
-            self.revision = self.revision.saturating_add(1);
+            shared_lists::advance(&mut self.revision);
         }
         self.observation = observation.ok();
     }
@@ -140,7 +141,7 @@ impl Registry {
     fn completed(&mut self, result: Result<super::Mutation, String>) -> Result<Snapshot, String> {
         let mutation = result?;
         self.write_error = mutation.warning;
-        self.revision = self.revision.saturating_add(1);
+        shared_lists::advance(&mut self.revision);
         Ok(self.snapshot())
     }
 }
@@ -168,7 +169,7 @@ impl Authority {
             .map(|store| &store.directory)
             .map_err(Clone::clone);
         if previous != directory.as_ref().map_err(Clone::clone) || state.write_error.is_some() {
-            state.revision = state.revision.saturating_add(1);
+            shared_lists::advance(&mut state.revision);
         }
         state.write_error = None;
         state.store = directory.map(Store::new);

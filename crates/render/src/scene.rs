@@ -446,6 +446,7 @@ struct Builder<'a> {
     tool_wire_lines: Vec<LineVertex>,
     stats: SceneStats,
     light_targets: map_core::light::Targets<'a>,
+    dynamic_light_targets: map_core::light::Targets<'a>,
     displacements: HashMap<FaceId, Displacement<'a>>,
     terrain_geometry: HashMap<u32, Result<BrushGeometry, String>>,
     unshaded_terrain: HashMap<FaceId, DisplacementMesh>,
@@ -2044,7 +2045,8 @@ impl Builder<'_> {
         let cone = if dynamic {
             match source_formats::bsp::dynamic_light_cone(properties).map_err(|e| e.to_string())? {
                 Some([inner, outer]) => Some((
-                    light::dynamic_direction(entity, &self.light_targets, origin)?.as_vec3(),
+                    light::dynamic_direction(entity, &self.dynamic_light_targets, origin)?
+                        .as_vec3(),
                     inner,
                     outer,
                 )),
@@ -2661,10 +2663,13 @@ impl SceneMesh {
                     .flat_map(|layer| layer.points.iter().map(|point| point.entity)),
             )
             .collect::<Vec<_>>();
-        let light_targets = light::scene_targets(&visible_entities, |name| {
+        let mut is_origin_material = |name: &str| {
             let material = library.load(fs, name);
             library.get(material).origin
-        });
+        };
+        let light_targets = light::scene_targets(&visible_entities, &mut is_origin_material);
+        let dynamic_light_targets =
+            light::dynamic_targets(&visible_entities, &mut is_origin_material);
         let mut builder = Builder {
             authored_surfaces,
             water: None,
@@ -2713,6 +2718,7 @@ impl SceneMesh {
             terrain_geometry: terrain.geometries,
             unshaded_terrain: terrain.unshaded,
             light_targets,
+            dynamic_light_targets,
         };
         for solid in &vmf.world.solids {
             let id = ObjectId::Solid(solid.id);

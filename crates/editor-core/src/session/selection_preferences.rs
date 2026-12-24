@@ -143,8 +143,11 @@ impl Session {
                     .binding
                     .authority()
                     .checked_value(saved.serial, STALE)?;
+                let before = self.selection_filter_revision();
                 self.set_selection_rules(actor, settings.filters, settings.mode)?;
-                self.log(actor, "applied saved selection defaults");
+                if before != self.selection_filter_revision() {
+                    self.log(actor, "applied saved selection defaults");
+                }
             }
             "save" | "reset" => {
                 let filters = if action == "reset" {
@@ -208,8 +211,11 @@ impl Session {
                     .authority()
                     .checked_value(saved.serial, STALE)?;
                 let profile = settings.profile(&id)?;
+                let before = self.selection_filter_revision();
                 self.set_selection_rules(actor, profile.filters, profile.mode)?;
-                self.log(actor, format!("applied selection profile {}", profile.name));
+                if before != self.selection_filter_revision() {
+                    self.log(actor, format!("applied selection profile {}", profile.name));
+                }
                 (Some(id), false, saved)
             }
             edit => {

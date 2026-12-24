@@ -163,8 +163,9 @@ impl Session {
                     .binding
                     .authority()
                     .checked_value(saved.serial, STALE)?;
-                self.apply_workspace_layout(layout)?;
-                self.log(actor, "Applied saved workspace defaults");
+                if self.apply_workspace_layout(layout)? {
+                    self.log(actor, "Applied saved workspace defaults");
+                }
             }
             "save" | "reset" => {
                 let layout = if action == "reset" {

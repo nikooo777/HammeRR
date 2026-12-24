@@ -61,6 +61,15 @@ pub(super) struct Expansion<'a> {
     pub refused_name: Option<NameError>,
 }
 
+/// How much of the limits for all instances together is used.
+pub(super) struct Used {
+    objects: usize,
+    sides: usize,
+    terrain: terrain::Budget,
+    stats: InstanceStats,
+    occurrence_budget: occurrences::OccurrenceBudget,
+}
+
 impl<'a> Expansion<'a> {
     pub fn new(
         vmf: &Vmf,
@@ -1540,17 +1549,46 @@ impl<'a> Expansion<'a> {
         Ok(id)
     }
 
+    pub fn used(&self) -> Used {
+        Used {
+            objects: self.objects,
+            sides: self.sides,
+            terrain: self.terrain.clone(),
+            stats: self.stats.clone(),
+            occurrence_budget: self.occurrence_budget.clone(),
+        }
+    }
+
+    /// Drops what a root instance left behind that could not be expanded. The
+    /// other instances may use its share of the limits.
+    pub fn forget(&mut self, root: u32, before: Used) {
+        self.provenance.retain(|_, source| source.legacy.0 != root);
+        let provenance = &self.provenance;
+        let is_kept = |id: u32| provenance.contains_key(&format!("entity:{id}"));
+        self.static_prop_poses.retain(|id, _| is_kept(*id));
+        self.static_prop_bindings.retain(|id, _| is_kept(*id));
+        self.name_plan.forget(root);
+        self.current_occurrence = None;
+        self.objects = before.objects;
+        self.sides = before.sides;
+        self.terrain = before.terrain;
+        self.stats = before.stats;
+        self.occurrence_budget = before.occurrence_budget;
+    }
+
     pub fn apply_names(
         &mut self,
         parent: &Vmf,
         expanded: &mut Vmf,
         order: &ordering::ScopePlan,
+        unusable: Option<&mut names::Unusable>,
     ) -> Result<BTreeMap<u32, map_core::instance_order::NestedCounts>, Diagnostic> {
         std::mem::take(&mut self.name_plan).apply(
             parent,
             expanded,
             &self.provenance,
             order,
+            unusable,
             &mut self.work,
             self.control,
         )

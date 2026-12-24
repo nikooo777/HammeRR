@@ -14,8 +14,9 @@ export global SliderDrag {
     callback refuses-number(typed: bool) -> bool;
     /// Number boxes and lists ask this when an arrow key changes them.
     callback refuses-number-key(repeat: bool) -> bool;
-    /// Text fields for numbers ask this before each key.
-    callback refuses-text(key: string) -> bool;
+    /// Text fields for numbers ask this before each key, and say whether something
+    /// else than typing changed their text since the last one.
+    callback refuses-text(key: string, was-replaced: bool) -> bool;
     callback number-focused();
 
     public function begin() -> int {

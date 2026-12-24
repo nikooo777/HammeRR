@@ -137,6 +137,11 @@ struct Scope {
     child: Arc<ordering::ScopePlan>,
 }
 
+/// Instances that the build cannot use, and why.
+pub(super) type Unusable = BTreeMap<u32, Diagnostic>;
+
+const UNKNOWN_NUMBER: &str = "An earlier unselected branch determines this nested automatic name. Collapse all or set an explicit Fix Up Name";
+
 #[derive(Default)]
 pub(super) struct Plan {
     scopes: BTreeMap<Vec<u32>, Scope>,
@@ -256,9 +261,9 @@ impl Plan {
                     if scope.style != Fixup::None
                         && matches!(&scope.name, Ok(name) if name.is_empty())
                     {
-                        scope.name = ordinal.map(|i|format!("InstanceAuto{i}")).ok_or(
-                            "An earlier unselected branch determines this nested automatic name. Collapse all or set an explicit Fix Up Name"
-                        );
+                        scope.name = ordinal
+                            .map(|i| format!("InstanceAuto{i}"))
+                            .ok_or(UNKNOWN_NUMBER);
                     }
                     enqueue(&mut queue, &path, &scope.child);
                 }
@@ -267,12 +272,20 @@ impl Plan {
         Ok(())
     }
 
+    pub fn forget(&mut self, root: u32) {
+        self.scopes.retain(|path, _| path[0] != root);
+        self.counts.remove(&root);
+    }
+
+    /// With a place for `unusable` instances, the names of the others are still applied.
+    #[allow(clippy::too_many_arguments)]
     pub fn apply(
         mut self,
         parent: &Vmf,
         expanded: &mut Vmf,
         provenance: &Provenance,
         order: &ordering::ScopePlan,
+        mut unusable: Option<&mut Unusable>,
         work: &mut usize,
         control: &Control,
     ) -> Result<BTreeMap<u32, NestedCounts>, Diagnostic> {
@@ -297,6 +310,13 @@ impl Plan {
             let Some(source) = provenance.get(&format!("entity:{}", entity.id)) else {
                 continue;
             };
+            let root = source.legacy.0;
+            if unusable
+                .as_ref()
+                .is_some_and(|unusable| unusable.contains_key(&root))
+            {
+                continue;
+            }
             let mut resolve = || -> Result<String, NameError> {
                 let path = source
                     .occurrence
@@ -311,14 +331,14 @@ impl Plan {
                     }
                     let registry = registry.as_mut().unwrap();
                     if matches!(kind, Kind::SpotlightTarget) {
-                        registry.insert_target(&name, parent, work, control)?;
+                        registry.insert_target(&name, root, parent, work, control)?;
                     } else {
-                        registry.insert(&name, work, control)?;
+                        registry.insert(&name, root, work, control)?;
                     }
                 }
                 Ok(name)
             };
-            let name = resolve().map_err(|error| {
+            let name = match resolve().map_err(|error| {
                 let mut diagnostic = Diagnostic::error(
                     format!(
                         "Instance {}: child {} {}: {error}",
@@ -326,12 +346,24 @@ impl Plan {
                         kind.label(),
                         source.legacy.2
                     ),
-                    Some(format!("entity:{}", source.legacy.0)),
+                    Some(format!("entity:{root}")),
                     entity.origin(),
                 );
                 diagnostic.code = error.code();
                 diagnostic
-            })?;
+            }) {
+                Ok(name) => name,
+                Err(problem) => {
+                    let Some(unusable) = &mut unusable else {
+                        return Err(problem);
+                    };
+                    unusable.insert(root, problem);
+                    if let Some(registry) = &mut registry {
+                        registry.release(root);
+                    }
+                    continue;
+                }
+            };
             entity.properties.set(key, name);
         }
         Ok(self.counts)
@@ -356,7 +388,10 @@ impl Plan {
             charge(work, local.len(), control)?;
             return Ok(local.to_owned());
         }
-        let unusable = |error: &&str| NameError::Unusable((*error).to_owned());
+        let unusable = |error: &&str| match *error {
+            UNKNOWN_NUMBER => NameError::from(*error),
+            error => NameError::Unusable(error.to_owned()),
+        };
         let raw = scope.name.as_deref().map_err(unusable)?;
         let name = if scope.inherit {
             self.compose(&path[..path.len() - 1], raw, work, control)?
@@ -457,7 +492,8 @@ impl NameError {
 struct Registry {
     roots: BTreeSet<String>,
     target_roots: Option<BTreeSet<String>>,
-    generated: BTreeSet<String>,
+    /// With the root instance that has the name.
+    generated: BTreeMap<String, u32>,
 }
 
 impl Registry {
@@ -480,13 +516,19 @@ impl Registry {
         Ok(Self {
             roots,
             target_roots: None,
-            generated: BTreeSet::new(),
+            generated: BTreeMap::new(),
         })
+    }
+
+    /// Others can use the names of an instance that is left out.
+    pub fn release(&mut self, root: u32) {
+        self.generated.retain(|_, holder| *holder != root);
     }
 
     pub fn insert(
         &mut self,
         name: &str,
+        root: u32,
         work: &mut usize,
         control: &Control,
     ) -> Result<(), NameError> {
@@ -497,23 +539,25 @@ impl Registry {
                 "Scoped lighting origin name collides with a visible root helper: {name}"
             )));
         }
-        if !self.generated.insert(folded) {
+        if self.generated.contains_key(&folded) {
             return Err(NameError::Unusable(format!(
                 "Scoped lighting origin name collides with another generated helper: {name}"
             )));
         }
+        self.generated.insert(folded, root);
         Ok(())
     }
 
     pub fn insert_target(
         &mut self,
         name: &str,
+        root: u32,
         vmf: &Vmf,
         work: &mut usize,
         control: &Control,
     ) -> Result<(), NameError> {
         charge(work, name.len(), control)?;
-        if self.generated.contains(&name.to_ascii_lowercase()) {
+        if self.generated.contains_key(&name.to_ascii_lowercase()) {
             return Err(NameError::Unusable(format!(
                 "Scoped spotlight target name collides with another generated helper: {name}"
             )));
@@ -543,6 +587,6 @@ impl Registry {
                 "Scoped spotlight target name collides with a visible root entity: {name}"
             )));
         }
-        self.insert(name, work, control)
+        self.insert(name, root, work, control)
     }
 }

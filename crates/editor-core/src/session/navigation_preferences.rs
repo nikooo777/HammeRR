@@ -113,8 +113,11 @@ impl Session {
                     .navigation_preferences
                     .authority()
                     .checked_value(saved.serial, STALE)?;
+                let before = self.navigation_current;
                 self.set_fly_speed(value.fly_speed)?;
-                self.log(actor, "applied saved navigation defaults");
+                if before != self.navigation_current {
+                    self.log(actor, "applied saved navigation defaults");
+                }
             }
             "save" | "reset" => {
                 let value = if action == "reset" {

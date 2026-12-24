@@ -31,6 +31,17 @@ pub struct InstanceRecipient {
 }
 
 impl InstanceRecipient {
+    /// What links can look for to find it.
+    pub(super) fn found_as(&self) -> impl Iterator<Item = &str> {
+        let class = self.class_in_game.as_deref();
+        std::iter::once(&*self.name).chain(class)
+    }
+
+    /// Some are only there for the build.
+    pub(crate) fn is_in_game(&self) -> bool {
+        self.class_in_game.is_some()
+    }
+
     fn of(entity: &Entity, placement: &Placement, follows: Option<u32>) -> Option<Self> {
         let name = entity.properties.get("targetname").unwrap_or_default();
         let class_in_game = light::own_class_in_game(entity);
@@ -112,12 +123,11 @@ impl<'a> CompiledMap<'a> {
         }
     }
 
-    /// A map whose instances cannot be built. Their entities are unknown.
-    pub fn without_instances(open: &'a Document) -> Self {
+    /// A map with instances that cannot be built. Their entities are unknown.
+    pub fn with_unknown_entities(self) -> Self {
         Self {
-            open,
-            expansion: None,
             is_complete: false,
+            ..self
         }
     }
 

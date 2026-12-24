@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::build_settings::BuildSettings;
 use crate::preference_file::{CoordinatedFile, ObservedSource, Source};
+use crate::shared_lists;
 
 pub const FILE_NAME: &str = "content-profiles.json";
 pub const MAX_PROFILES: usize = 32;
@@ -280,7 +281,7 @@ impl Authority {
             .map_err(Clone::clone)
             .and_then(|path| load(path));
         state.path = path.ok();
-        state.revision += 1;
+        shared_lists::advance(&mut state.revision);
         match loaded {
             Ok((file, disk)) => {
                 state.accept(file, disk);
@@ -335,12 +336,12 @@ impl Authority {
                 Ok(state.snapshot())
             }
             Ok((file, disk)) => {
-                state.revision += 1;
+                shared_lists::advance(&mut state.revision);
                 state.accept(file, disk);
                 Ok(state.snapshot())
             }
             Err(error) => {
-                state.revision += 1;
+                shared_lists::advance(&mut state.revision);
                 Err(state.block(format!("Content profiles could not reload: {error}")))
             }
         }
@@ -466,7 +467,7 @@ impl Registry {
                 "Content profiles could not verify saved profiles; Reload profiles before using saved profiles: {error}"
             ),
         };
-        self.revision += 1;
+        shared_lists::advance(&mut self.revision);
         Err(self.block(error))
     }
 
@@ -486,18 +487,18 @@ impl Registry {
             Ok(publication) => match publication.source {
                 Ok(disk) => {
                     self.accept(file, disk);
-                    self.revision += 1;
+                    shared_lists::advance(&mut self.revision);
                     Ok(())
                 }
                 Err(error) => {
-                    self.revision += 1;
+                    shared_lists::advance(&mut self.revision);
                     Err(self.block(format!(
                         "The content profile file was written but verification failed; Reload profiles before using saved profiles: {error}"
                     )))
                 }
             },
             Err(error) => {
-                self.revision += 1;
+                shared_lists::advance(&mut self.revision);
                 let message = if error.conflict {
                     format!(
                         "Content profiles changed on disk; Reload profiles before using saved profiles: {}",

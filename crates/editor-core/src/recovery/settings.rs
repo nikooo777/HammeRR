@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::{MAX_SETTINGS_BYTES, Settings, Store};
 use crate::preference_file::{CoordinatedFile, ObservedSource, Publication, SaveError, Source};
+use crate::shared_lists;
 
 const FILE_NAME: &str = "settings.json";
 const LOCK_FILE_NAME: &str = ".recovery-settings.lock";
@@ -165,10 +166,7 @@ impl State {
     }
 
     fn advance(&mut self) {
-        self.revision = self
-            .revision
-            .checked_add(1)
-            .expect("Recovery settings revision exhausted");
+        shared_lists::advance(&mut self.revision);
     }
 
     fn check_revision(&self, expected: Option<u64>) -> Result<(), String> {

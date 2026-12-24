@@ -269,6 +269,12 @@ fn side_budget(count: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Where the build puts the entity of an overlay in the game.
+pub fn position(entity: &Entity) -> Option<DVec3> {
+    let origin = entity.properties.get("BasisOrigin")?;
+    parse_vec3(origin)
+}
+
 fn vector(entity: &Entity, key: &str) -> Result<[f64; 3], String> {
     entity
         .properties
@@ -786,6 +792,7 @@ pub fn fit_existing_refit(
         if reference.is_some_and(|reference| reference != face) {
             return Err("Overlay reference must belong to the existing source bindings".into());
         }
+        check_room(vmf, id, &definition, Change::Projection { sides: true })?;
         return Ok((vec![face], definition));
     }
     let (mut faces, existing) = refit_sources(vmf, id)?;
@@ -798,6 +805,7 @@ pub fn fit_existing_refit(
     faces.remove(index);
     faces.insert(0, reference);
     let definition = fit_faces(vmf, &faces, existing.upright().options)?;
+    check_room(vmf, id, &definition, Change::Projection { sides: false })?;
     Ok((faces, definition))
 }
 
@@ -915,6 +923,7 @@ pub fn with_corner_faces(
     }
     definition.validate()?;
     validate_editable_projection(&definition, &sources.plane)?;
+    check_room(vmf, id, &definition, Change::Corners)?;
     Ok((sources.faces, definition))
 }
 
@@ -926,16 +935,27 @@ pub fn edit_corners(
     let (_, definition) =
         with_corners(tx.document().vmf(), id, corners).map_err(EditError::Invalid)?;
     let stored_v = definition.options.v;
-    let fields = changed_corner_fields(&definition.front_facing(), stored_v);
-    let entity = tx.entity_mut(id)?;
-    if water::is_transition(entity) {
-        water::update(entity, fields).map_err(EditError::Invalid)?;
-    } else {
-        for (key, value) in fields {
-            entity.properties.set(key, value);
-        }
-    }
+    store(tx.entity_mut(id)?, &definition, stored_v, Change::Corners)
+        .map_err(EditError::Invalid)?;
     Ok(ObjectId::Entity(id))
+}
+
+/// What an edit writes into an overlay.
+#[derive(Clone, Copy)]
+enum Change {
+    Corners,
+    Projection { sides: bool },
+}
+
+/// A water overlay can only store a limited number of settings.
+fn check_room(vmf: &Vmf, id: u32, definition: &Definition, change: Change) -> Result<(), String> {
+    let mut entities = vmf.entities.iter();
+    let water = entities.find(|entity| entity.id == id && water::is_transition(entity));
+    let Some(water) = water else {
+        return Ok(());
+    };
+    let stored_v = parse_editable(water)?.options.v;
+    store(&mut water.clone(), definition, stored_v, change)
 }
 
 pub fn fit_rebind(vmf: &Vmf, id: u32, source: FaceId) -> Result<Definition, String> {
@@ -963,8 +983,11 @@ pub fn fit_rebind_faces(
 ) -> Result<(Vec<FaceId>, Definition), String> {
     side_budget(sources.len())?;
     let (previous, existing) = rebind_sources(vmf, id)?;
+    let change = Change::Projection { sides: true };
     if previous.len() == 1 && sources.len() == 1 {
-        return Ok((previous, fit_rebind(vmf, id, sources[0])?));
+        let definition = fit_rebind(vmf, id, sources[0])?;
+        check_room(vmf, id, &definition, change)?;
+        return Ok((previous, definition));
     }
     let definition = fit_faces(vmf, sources, existing.upright().options)?;
     if previous.iter().copied().collect::<BTreeSet<_>>()
@@ -972,6 +995,7 @@ pub fn fit_rebind_faces(
     {
         return Err("Choose different destination faces, or use Refit to its faces".into());
     }
+    check_room(vmf, id, &definition, change)?;
     Ok((previous, definition))
 }
 
@@ -1018,41 +1042,46 @@ fn write_projection(
         .map_err(EditError::Invalid)?
         .options
         .v;
+    let change = Change::Projection {
+        sides: update_bindings,
+    };
+    store(tx.entity_mut(id)?, definition, stored_v, change).map_err(EditError::Invalid)?;
+    Ok(ObjectId::Entity(id))
+}
+
+fn store(
+    entity: &mut Entity,
+    definition: &Definition,
+    stored_v: [f32; 2],
+    change: Change,
+) -> Result<(), String> {
     let definition = &definition.clone().front_facing();
-    let entity = tx.entity_mut(id)?;
-    let mut fields = [
-        ("BasisOrigin", definition.basis_origin),
-        ("BasisNormal", definition.basis_normal),
-        ("BasisU", definition.basis_u),
-        ("BasisV", definition.basis_v),
-    ]
-    .into_iter()
-    .map(|(key, value)| (key.to_owned(), format_vec3(DVec3::from_array(value))))
-    .collect::<Vec<_>>();
-    if update_bindings {
-        fields.push((
-            "sides".into(),
-            definition
-                .sides
-                .iter()
-                .map(u32::to_string)
-                .collect::<Vec<_>>()
-                .join(" "),
-        ));
+    let mut fields = Vec::new();
+    if let Change::Projection { sides } = change {
+        let basis = [
+            ("BasisOrigin", definition.basis_origin),
+            ("BasisNormal", definition.basis_normal),
+            ("BasisU", definition.basis_u),
+            ("BasisV", definition.basis_v),
+        ];
+        let vector = |value| format_vec3(DVec3::from_array(value));
+        fields.extend(basis.map(|(key, value)| (key.to_owned(), vector(value))));
+        if sides {
+            let sides = definition.sides.iter().map(u32::to_string);
+            fields.push(("sides".into(), sides.collect::<Vec<_>>().join(" ")));
+        }
+        entity
+            .properties
+            .set("origin", vector(definition.basis_origin));
     }
     fields.extend(changed_corner_fields(definition, stored_v));
-    entity.properties.set(
-        "origin",
-        format_vec3(DVec3::from_array(definition.basis_origin)),
-    );
     if water::is_transition(entity) {
-        water::update(entity, fields).map_err(EditError::Invalid)?;
-    } else {
-        for (key, value) in fields {
-            entity.properties.set(key, value);
-        }
+        return water::update(entity, fields);
     }
-    Ok(ObjectId::Entity(id))
+    for (key, value) in fields {
+        entity.properties.set(key, value);
+    }
+    Ok(())
 }
 
 fn corner_fields(definition: &Definition) -> impl Iterator<Item = (String, String)> + '_ {

@@ -70,6 +70,8 @@ pub struct MapReport {
     particle_generation: u64,
     map_version: Option<String>,
     instance_dependencies: Option<compiler::instances::DependencyGuard>,
+    /// If the links were checked although not all instances could be read.
+    shown_instances: Option<u64>,
     source_path: Option<std::path::PathBuf>,
     pub elapsed_ms: u128,
     pub result: Report,
@@ -127,6 +129,9 @@ impl Session {
                     .instance_dependencies
                     .as_ref()
                     .is_some_and(|guard| guard.verify_metadata().is_err())
+                || report
+                    .shown_instances
+                    .is_some_and(|serial| serial != self.instances_serial_now())
                 || report.source_path != self.path
         })
     }
@@ -138,11 +143,14 @@ impl Session {
         holds_bomb: bool,
     ) -> Option<(&'static str, String)> {
         let target = &reference.target;
-        let count = match targets.findable().count_in_game(reference) {
-            Ok(count) => count,
+        let reached = match targets.findable().by_link(reference) {
+            Ok(reached) => reached,
             Err(error) => return Some(("reference_unchecked", error)),
         };
-        match count {
+        if reached.is_by_class() && !targets.missing().is_certain() {
+            return Some(nothing_named(targets, target));
+        }
+        match targets.findable().count(&reached) {
             0 => Some(nothing_named(targets, target)),
             count if count > 1 && holds_bomb => Some((
                 "ambiguous_bomb_mount",
@@ -200,10 +208,15 @@ impl Session {
             *face_counts.entry(side.id).or_default() += 1;
         }
         let scene = instances::Scene::new(self, &counts, &mut result);
+        let shows_instances = !scene.complete() && !scene.is_too_large;
+        let shown_instances = shows_instances.then(|| self.instances_serial_now());
         let built_map = match &scene.expanded {
             Some(prepared) => LinkCheck::map_from(&self.document, prepared),
-            None if scene.complete() => CompiledMap::new(&self.document, None),
-            None => CompiledMap::without_instances(&self.document),
+            None if shows_instances => self.shown_map(),
+            None if scene.is_too_large => {
+                CompiledMap::new(&self.document, None).with_unknown_entities()
+            }
+            None => CompiledMap::new(&self.document, None),
         };
         let output_targets = OutputTargets::in_map(&built_map, &self.document);
         let mut asset_checks = self.game_error.is_none();
@@ -562,6 +575,7 @@ impl Session {
                 .get("mapversion")
                 .map(str::to_owned),
             instance_dependencies,
+            shown_instances,
             source_path: self.path.clone(),
             elapsed_ms: start.elapsed().as_millis(),
             result,

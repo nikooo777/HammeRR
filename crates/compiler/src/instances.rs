@@ -962,6 +962,7 @@ pub struct PreparedInstances<'a> {
     occurrence_budget: occurrences::OccurrenceBudget,
     pub(crate) material_sources: Option<crate::asset_sources::BuildMaterialSources>,
     collapse_order: Option<map_core::instance_order::Ordering>,
+    unusable: names::Unusable,
 }
 
 pub(crate) type Prepared<'a> = PreparedInstances<'a>;
@@ -1019,6 +1020,11 @@ impl PreparedInstances<'_> {
             return Err(BRUSH_MODEL_PREPARATION_DEFERRED);
         }
         Ok(self.vmf.as_ref())
+    }
+
+    /// The instances that [`resolve_entities`] left out, and why.
+    pub fn unusable(&self) -> &BTreeMap<u32, Diagnostic> {
+        &self.unusable
     }
 
     pub fn dependencies(&self) -> Option<&DependencyGuard> {
@@ -1173,7 +1179,7 @@ impl PreparedInstances<'_> {
 }
 
 /// Like [`resolve`], but without world and detail brushes of the instances.
-/// Inserting those takes most of the time.
+/// Inserting those takes most of the time. Leaves out instances that cannot be used.
 pub fn resolve_entities<'a>(
     vmf: &'a Vmf,
     source: Option<&SourceContext>,
@@ -1457,6 +1463,7 @@ fn prepare_purpose_roots<'a>(
         occurrence_budget: occurrences::OccurrenceBudget::default(),
         material_sources: None,
         collapse_order: None,
+        unusable: names::Unusable::new(),
     };
     validate_precise(vmf, control).map_err(|message| Diagnostic::error(message, None, None))?;
     let vmf = prepared.vmf.as_ref();
@@ -1549,12 +1556,26 @@ fn prepare_purpose_roots<'a>(
         .verify(control)
         .map_err(|error| failure(first, error.to_string()))?;
     let mut expansion = expand::Expansion::new(vmf, source, control, report, purpose, order_work);
-    for helper in &helpers {
-        admit_helper(helper, false).map_err(|error| refusal(helper, error))?;
+    let skips_unusable = matches!(purpose, PreparationPurpose::Entities(_));
+    let mut unusable = names::Unusable::new();
+    let mut leave_out = |helper: &Entity, problem: Diagnostic| {
+        if !skips_unusable {
+            return Err(problem);
+        }
+        unusable.insert(helper.id, problem);
+        Ok(())
+    };
+    let mut usable = Vec::with_capacity(helpers.len());
+    for helper in helpers {
+        match admit_helper(helper, false) {
+            Ok(()) => usable.push(helper),
+            Err(error) => leave_out(helper, refusal(helper, error))?,
+        }
     }
     let mut document =
         Document::try_new(vmf.clone()).map_err(|error| failure(first, error.to_string()))?;
-    for helper in &helpers {
+    for helper in &usable {
+        let before = expansion.used();
         let expanded = document
             .edit("expand brush instance", |tx| {
                 expansion.helper(
@@ -1566,15 +1587,20 @@ fn prepare_purpose_roots<'a>(
                 )
             })
             .map_err(|error| error.to_string());
-        expanded.map_err(|message| {
+        if let Err(message) = expanded {
             let refused = expansion.refused_name.take();
-            refusal(helper, refused.unwrap_or_else(|| message.into()))
-        })?;
+            let refused = refused.unwrap_or_else(|| message.into());
+            leave_out(helper, refusal(helper, refused))?;
+            expansion.forget(helper.id, before);
+        }
     }
+    usable.retain(|helper| !unusable.contains_key(&helper.id));
     let mut expanded =
-        consume_helpers(document, &helpers, declaration).map_err(|error| failure(first, error))?;
+        consume_helpers(document, &usable, declaration).map_err(|error| failure(first, error))?;
     check(expanded.validate_ids().map_err(|error| error.to_string()))?;
-    let selected = expansion.apply_names(vmf, &mut expanded, &order_plan)?;
+    let left_out = skips_unusable.then_some(&mut unusable);
+    let selected = expansion.apply_names(vmf, &mut expanded, &order_plan, left_out)?;
+    prepared.unusable = unusable;
     let mut expanded_sources = expansion.finish();
     ordering::apply(
         &mut expanded,

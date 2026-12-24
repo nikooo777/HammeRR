@@ -271,8 +271,8 @@ pub(in crate::mcp) fn rename_draft_json(session: &mut Session) -> Value {
         "new_name":draft.new_name, "rename_group":draft.rename_group, "accept_review":accepted,
         "show_details":draft.show_details, "waits_for_user":draft.waits_for_user,
         "generation":draft.generation, "revision":draft.revision,
-        "preview":preview, "error":error, "requires_review":review,
-        "can_apply":can_apply})
+        "preview":preview, "error":error, "instances_error":session.instances_problem(),
+        "requires_review":review, "can_apply":can_apply})
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]

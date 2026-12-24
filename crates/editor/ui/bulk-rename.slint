@@ -28,6 +28,7 @@ export component BulkRenameWindow inherits Window {
     in property <string> draft-token;
     in property <string> summary;
     in property <string> status;
+    in property <string> instances-notice;
     in property <bool> can-apply;
     in property <bool> ready;
     in-out property <bool> dirty;
@@ -105,6 +106,7 @@ export component BulkRenameWindow inherits Window {
                     }
                 }
             }
+            if root.instances-notice != "": Text { text: root.instances-notice; wrap: word-wrap; color: Theme.warning; }
             if root.status != "": Text { text: root.status; wrap: word-wrap; color: Theme.warning; }
             HorizontalLayout {
                 spacing: Theme.space;

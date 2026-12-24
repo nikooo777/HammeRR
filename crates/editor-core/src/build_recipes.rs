@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::preference_file::{CoordinatedFile, ObservedSource, Source};
+use crate::shared_lists;
 
 pub(crate) const FILE_NAME: &str = "build-recipes.json";
 pub(crate) const LOCK_FILE_NAME: &str = ".build-recipes.lock";
@@ -194,6 +195,16 @@ pub struct Authority {
     state: Arc<Mutex<Registry>>,
 }
 
+const NOT_LOADED: &str =
+    "Build recipes did not load; fix storage and Reload recipes before editing custom recipes";
+const NOT_READ: &str = "Reload recipes before writing saved recipes";
+
+pub(crate) struct Edited {
+    pub recipe: Recipe,
+    pub snapshot: Snapshot,
+    pub is_changed: bool,
+}
+
 #[derive(Clone)]
 pub(crate) struct Snapshot {
     pub file: File,
@@ -283,7 +294,7 @@ impl Authority {
             .map_err(Clone::clone)
             .and_then(|path| load(path));
         state.path = path.ok();
-        state.revision += 1;
+        shared_lists::advance(&mut state.revision);
         match loaded {
             Ok((file, disk)) => {
                 state.file = file;
@@ -332,7 +343,7 @@ impl Authority {
                 Ok(state.snapshot())
             }
             Ok((file, disk)) => {
-                state.revision += 1;
+                shared_lists::advance(&mut state.revision);
                 state.file = file;
                 state.disk = Some(disk);
                 state.load_failed = false;
@@ -340,7 +351,7 @@ impl Authority {
                 Ok(state.snapshot())
             }
             Err(error) => {
-                state.revision += 1;
+                shared_lists::advance(&mut state.revision);
                 state.load_failed = true;
                 let error = map_core::entity_helpers::bounded_preview(
                     &format!("Build recipes could not reload: {error}"),
@@ -351,11 +362,7 @@ impl Authority {
             }
         }
     }
-    pub(crate) fn edit(
-        &self,
-        expected: Option<u64>,
-        edit: Edit<'_>,
-    ) -> Result<(Recipe, Snapshot), String> {
+    pub(crate) fn edit(&self, expected: Option<u64>, edit: Edit<'_>) -> Result<Edited, String> {
         let mut state = self.lock();
         state.check_revision(expected)?;
         let mut file = state.file.clone();
@@ -404,6 +411,15 @@ impl Authority {
                     .iter_mut()
                     .find(|recipe| recipe.id == id)
                     .ok_or("Choose an existing custom recipe; built-in recipes cannot change")?;
+                if recipe.name == name {
+                    let recipe = recipe.clone();
+                    state.check_disk()?;
+                    return Ok(Edited {
+                        recipe,
+                        snapshot: state.snapshot(),
+                        is_changed: false,
+                    });
+                }
                 recipe.name = name;
                 recipe.clone()
             }
@@ -419,7 +435,11 @@ impl Authority {
             }
         };
         state.publish(file)?;
-        Ok((recipe, state.snapshot()))
+        Ok(Edited {
+            recipe,
+            snapshot: state.snapshot(),
+            is_changed: true,
+        })
     }
 }
 
@@ -441,23 +461,48 @@ impl Registry {
         }
         Ok(())
     }
+    fn check_disk(&mut self) -> Result<(), String> {
+        let Err(error) = self.compare_with_disk() else {
+            return Ok(());
+        };
+        let error = format!("Build recipes could not save: {error}");
+        self.error = Some(error.clone());
+        Err(error)
+    }
+    fn compare_with_disk(&self) -> Result<(), String> {
+        if self.load_failed {
+            return Err(NOT_LOADED.into());
+        }
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        let expected = self.disk.as_ref().ok_or(NOT_READ)?;
+        let current = target(path)?
+            .observe_following_from(expected)
+            .map_err(|error| {
+                format!(
+                    "Reload recipes before editing; the saved file could not be checked: {error}"
+                )
+            })?;
+        if !current.has_same_content(Some(expected)) {
+            return Err("Build recipes changed on disk; Reload recipes before editing".into());
+        }
+        Ok(())
+    }
     fn publish(&mut self, file: File) -> Result<(), String> {
         validate(&file)?;
         let state = self;
         let mut write_committed = false;
         let result: Result<(), String> = (|| {
             if state.load_failed {
-                return Err("Build recipes did not load; fix storage and Reload recipes before editing custom recipes".into());
+                return Err(NOT_LOADED.into());
             }
             let bytes = serde_json::to_vec_pretty(&file).map_err(|error| error.to_string())?;
             if bytes.len() > MAX_FILE_BYTES {
                 return Err("Build recipes exceed the storage limit".into());
             }
             if let Some(path) = &state.path {
-                let expected = state
-                    .disk
-                    .as_ref()
-                    .ok_or("Reload recipes before writing saved recipes")?;
+                let expected = state.disk.as_ref().ok_or(NOT_READ)?;
                 let publication = target(path)?.publish_following(&bytes, expected).map_err(
                     |error| {
                         if error.conflict {
@@ -493,7 +538,7 @@ impl Registry {
             return Err(error);
         }
         state.file = file;
-        state.revision += 1;
+        shared_lists::advance(&mut state.revision);
         state.error = None;
         Ok(())
     }

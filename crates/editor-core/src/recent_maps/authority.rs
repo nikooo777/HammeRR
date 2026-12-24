@@ -1,4 +1,5 @@
 use super::*;
+use crate::shared_lists;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Clone, Default)]
@@ -62,7 +63,7 @@ impl Authority {
                 state.source = Some(source);
                 state.load_failed = false;
                 state.error = None;
-                state.serial += 1;
+                shared_lists::advance(&mut state.serial);
                 Ok(())
             }
             Err(error) => {
@@ -141,7 +142,7 @@ impl Authority {
                 state.source = Some(source);
                 state.load_failed = false;
                 state.error = None;
-                state.serial += 1;
+                shared_lists::advance(&mut state.serial);
                 Ok(state.snapshot())
             }
             Err(error) => {
@@ -193,7 +194,7 @@ impl Authority {
         if entries == state.entries && state.error.is_none() {
             return Ok(());
         }
-        state.publish(entries)
+        state.store(entries)
     }
 
     pub(crate) fn relocate(
@@ -244,11 +245,12 @@ impl Authority {
         state.publish(entries)
     }
 
-    pub(crate) fn clear(&self) -> Result<(), String> {
+    pub(crate) fn clear(&self, expected: Option<u64>) -> Result<(), String> {
         let mut state = self.lock();
+        state.check_serial(expected)?;
         state.ensure_writable()?;
         if state.entries.is_empty() && state.error.is_none() {
-            return Ok(());
+            return state.check_current();
         }
         state.publish(Vec::new())
     }
@@ -268,7 +270,7 @@ impl State {
     fn error(&mut self, error: String) -> String {
         let error = map_core::entity_helpers::bounded_preview(&error, MAX_ERROR_BYTES);
         self.error = Some(error.clone());
-        self.serial += 1;
+        shared_lists::advance(&mut self.serial);
         error
     }
 
@@ -315,6 +317,14 @@ impl State {
     }
 
     fn publish(&mut self, entries: Vec<Entry>) -> Result<(), String> {
+        self.store(entries)?;
+        shared_lists::count_change();
+        Ok(())
+    }
+
+    /// Saving a map also changes the list. That may not stop what the user does,
+    /// and each row acts on the path that it shows.
+    fn store(&mut self, entries: Vec<Entry>) -> Result<(), String> {
         self.ensure_writable()?;
         validate_entries(&entries)?;
         if let Some(store) = &self.store {

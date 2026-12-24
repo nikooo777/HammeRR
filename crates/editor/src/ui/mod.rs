@@ -110,7 +110,7 @@ struct Ui {
     connection_window: Option<ConnectionWindow>,
     connection_batch_window: Option<ConnectionBatchWindow>,
     bulk_entities: Option<bulk_entities_ui::Controller>,
-    seen_connections: (u64, u64, u64),
+    seen_links: (u64, u64, u64, u64),
     typed_property: Option<TypedProperty>,
     typed_property_refused: bool,
     properties_window: Option<PropertiesWindow>,
@@ -262,7 +262,7 @@ impl Ui {
             connection_window: None,
             connection_batch_window: None,
             bulk_entities: None,
-            seen_connections: (0, 0, 0),
+            seen_links: (0, 0, 0, 0),
             typed_property: None,
             typed_property_refused: false,
             properties_window: None,
@@ -3843,24 +3843,7 @@ fn create_document_window(
                                 .max(0.01),
                         );
                     }
-                    let connections = (
-                        session.connection_serial(),
-                        session.scene_serial(),
-                        session.definitions_serial(),
-                    );
-                    if connections != ui.seen_connections {
-                        ui.seen_connections = connections;
-                        if let Some(window) = &ui.connection_window
-                            && window.window().is_visible()
-                        {
-                            connection_ui::refresh(window, &session);
-                        }
-                        if let Some(window) = &ui.connection_batch_window
-                            && window.window().is_visible()
-                        {
-                            connection_ui::refresh_batch(window, &session);
-                        }
-                    }
+                    draft_windows::follow_links(ui, &mut session);
                     if let Some(controller) = &ui.bulk_entities
                         && controller.window.window().is_visible()
                     {

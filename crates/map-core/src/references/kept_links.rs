@@ -6,7 +6,7 @@ use source_formats::vmf::Entity;
 use super::batch::{Work, in_game, source_label};
 use super::findable::{Findable, Holder, Reached};
 use super::name_index::{Found, NameIndex};
-use super::{CompiledMap, Lookup, Reference, needs_own_name, shared_path_name};
+use super::{CompiledMap, InstanceRecipient, Lookup, Reference, needs_own_name, shared_path_name};
 use crate::connections::{link_finds, native_name_key};
 use crate::light::Usable;
 use crate::{EditError, Newcomer, instance_order};
@@ -422,13 +422,19 @@ pub fn keep_recipients<'a>(
     Ok(())
 }
 
-fn found_by<'a>(entities: impl Iterator<Item = &'a Entity>) -> NameIndex<'a, ()> {
+/// What links can look for to find these entities.
+fn found_as<'a>(
+    map: &'a CompiledMap<'_>,
+    ids: &'a HashSet<u32>,
+) -> impl Iterator<Item = (&'a str, ())> {
+    let entities = map.document().vmf().entities.iter();
+    let entities = entities.filter(|entity| ids.contains(&entity.id));
     let found = entities.flat_map(|entity| {
         let name = entity.properties.get("targetname");
         let class = in_game(entity, None).map(|found| found.class);
         [name, class].into_iter().flatten()
     });
-    found.map(|text| (text, ())).collect()
+    found.map(|text| (text, ()))
 }
 
 struct RestoredLinks<'a> {
@@ -466,25 +472,24 @@ impl RestoredLinks<'_> {
 }
 
 /// Links from or to cut objects that come back may not reach what came into
-/// an instance since the cut.
-pub fn keep_restored_links(
-    map: &CompiledMap<'_>,
+/// an instance since the cut. The cut instances had `cut_with_instances`.
+pub fn keep_restored_links<'a>(
+    map: &'a CompiledMap<'_>,
     catalog: &Catalog,
-    restored: &HashSet<u32>,
-    came_since: &HashSet<u32>,
+    restored: &'a HashSet<u32>,
+    cut_with_instances: impl Iterator<Item = &'a InstanceRecipient>,
+    came_since: &'a HashSet<u32>,
 ) -> Result<(), EditError> {
-    let entities_in = |ids: &HashSet<u32>| {
-        let entities = map.document().vmf().entities.iter();
-        found_by(entities.filter(|entity| ids.contains(&entity.id)))
-    };
-    let new_ones = entities_in(came_since);
+    let new_ones = found_as(map, came_since).collect::<NameIndex<'_, ()>>();
     if new_ones.is_empty() {
         return Ok(());
     }
     let references = map.scan_targets(catalog, &new_ones).map_err(too_many)?;
+    let in_instances = cut_with_instances.flat_map(InstanceRecipient::found_as);
+    let in_instances = in_instances.map(|text| (text, ()));
     let mut links = RestoredLinks {
         findable: findable(map)?,
-        restored: entities_in(restored),
+        restored: found_as(map, restored).chain(in_instances).collect(),
         came_since,
         work: Work::new(),
     };

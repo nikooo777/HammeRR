@@ -11,18 +11,6 @@ impl Session {
         session
     }
 
-    pub(super) fn saved_defaults_revision(&self) -> u64 {
-        let revisions = [
-            self.grid_preferences.authority().revision(),
-            self.pivot_preferences.binding.authority().revision(),
-            self.preview_preferences.authority().revision(),
-            self.workspace_preferences.binding.authority().revision(),
-            self.navigation_preferences.authority().revision(),
-            self.selection_preferences.binding.authority().revision(),
-        ];
-        revisions.into_iter().sum()
-    }
-
     pub(crate) fn use_application_saved_defaults(&mut self, defaults: SavedDefaults) {
         self.grid_preferences = Binding::Application(defaults.grid);
         self.pivot_preferences.binding = Binding::Application(defaults.pivot);

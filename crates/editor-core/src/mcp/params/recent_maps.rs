@@ -6,6 +6,13 @@ pub struct RecentMapsInspectArgs {}
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ClearRecentMapsArgs {
+    /// Shared list serial from get_recent_maps. Clears nothing if the list changed since.
+    pub serial: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct OpenRecentMapArgs {
     /// Exact path returned by get_recent_maps.
     pub path: String,

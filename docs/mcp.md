@@ -266,8 +266,12 @@ An explicit empty string clears a field when that field permits it. Inspect
 to unrelated rows at equal indices.
 In `get_entity_connections`, `targets` lists up to 256 entities of this map and
 `target_count` counts them all. `targets_in_instances` counts those in instances,
-which have no ID here. In `get_connection_choices`, `inputs_error` says why the inputs
-of a target could not be read, for example when an instance file is missing.
+which have no ID here. `incoming_error` says why `incoming` could not be listed; the other
+parts still count. `instances_error` says why an instance could not be read, so links may
+reach entities that are not listed. `get_connection_choices`, `get_entity_references`, both
+kinds of rename previews and `get_map_info.connection_draft` for a batch have it too.
+In `get_connection_choices`, `inputs_error` says why the inputs of a target are not known,
+for example when an instance file is missing.
 
 Rename capture needs current `generation` and `revision`. Update takes every
 captured `{entity,new_name}` pair once. A changed proposal returns a new token;
@@ -1039,6 +1043,7 @@ intent reject without substituting the current configuration.
 It does not move files or open the map. `cancel_recent_map` takes the exact
 `worker_token` from inspection. Cancellation drains before another request starts.
 Legacy entries retain their declared compatible, idle-build restoration behavior.
+`clear_recent_maps` with the optional `serial` keeps a list that changed since.
 See [Recent maps](recent-maps.md).
 
 ### Content profiles

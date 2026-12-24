@@ -18,12 +18,16 @@ export component LineEditBase inherits Rectangle {
     in property <bool> read-only <=> text-input.read-only;
     in property <InputMethodHints> input-method-hints <=> text-input.input-method-hints;
 
-    private property <bool> for-number: root.input-type == InputType.number || root.input-type == InputType.decimal;
+    /// Set it where the text of a number is typed freely.
+    in property <bool> holds-number: root.input-type == InputType.number || root.input-type == InputType.decimal;
+
+    private property <string> known-text;
 
     changed has-focus => {
         if !self.has-focus {
             self.password-revealed = false;
-        } else if root.for-number {
+        } else if root.holds-number {
+            root.known-text = root.text;
             SliderDrag.number-focused();
         }
     }
@@ -175,10 +179,11 @@ export component LineEditBase inherits Rectangle {
 
             edited => {
                 root.edited(self.text);
+                root.known-text = self.text;
             }
 
             key-pressed(event) => {
-                if root.for-number && !root.read-only && SliderDrag.refuses-text(event.text) {
+                if root.holds-number && !root.read-only && SliderDrag.refuses-text(event.text, root.text != root.known-text) {
                     return accept;
                 }
                 root.key-pressed(event)

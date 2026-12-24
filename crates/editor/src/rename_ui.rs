@@ -45,6 +45,7 @@ pub fn refresh(window: &RenameWindow, session: &mut Session) {
             return;
         }
     };
+    window.set_instances_notice(session.instances_notice().unwrap_or_default().into());
     let review_is_accepted = session.review_is_accepted(&plan);
     window.set_accept_review(review_is_accepted);
     let entity = session.document().entity(draft.entity).unwrap();

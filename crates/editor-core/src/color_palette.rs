@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::color::{Converted, Input, Space};
 use crate::preference_file::{CoordinatedFile, ObservedSource, Publication, SaveError, Source};
+use crate::shared_lists;
 
 pub const FILE_NAME: &str = "color-palette.json";
 pub const MAX_ENTRIES: usize = 16;
@@ -303,10 +304,6 @@ impl Authority {
         self.lock().report()
     }
 
-    pub(crate) fn revision(&self) -> u64 {
-        self.lock().serial
-    }
-
     pub(crate) fn change(
         &self,
         action: &str,
@@ -400,7 +397,7 @@ impl State {
                 self.ready = true;
                 self.error = None;
                 self.unverified_write = None;
-                self.serial += 1;
+                shared_lists::advance(&mut self.serial);
                 Ok(self.report())
             }
             Err(error) => {
@@ -428,7 +425,7 @@ impl State {
         let error = map_core::entity_helpers::bounded_preview(&error, MAX_ERROR_BYTES);
         self.ready = false;
         self.error = Some(error.clone());
-        self.serial += 1;
+        shared_lists::advance(&mut self.serial);
         self.error().expect("Palette failure has an error")
     }
 
@@ -451,7 +448,7 @@ impl State {
                 self.error = None;
                 self.unverified_write = None;
                 self.write_committed = false;
-                self.serial += 1;
+                shared_lists::advance(&mut self.serial);
                 Ok(())
             }
             Err(error) => Err(self.fail(format!("Color palette could not load: {error}"))),

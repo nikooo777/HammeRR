@@ -35,7 +35,9 @@ HammeRR changes, all required because user code cannot use compiler internals:
   a held slider and stops at the first refusal.
 - `common/combobox-base.slint`: Up and Down on a closed list ask like a number box.
 - `common/lineedit-base.slint`: fields for numbers ask `SliderDrag.refuses-text`
-  before each key. The editor ignores it when a tool shows another draft by then.
+  before each key. The editor ignores it when a tool shows another draft by then, or
+  when a window put another number into the field. `holds-number` makes a free text
+  field ask too, for numbers such as `1e-3` that `InputType.decimal` does not take.
 - `common/assistive-press.slint`: disabled and read-only controls ignore assistive
   technology, and the editor can refuse its presses and values like a click.
 - Removed: tab widget, radio group, date and time pickers and

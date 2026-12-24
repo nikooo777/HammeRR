@@ -5,6 +5,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::preference_file::{ObservedSource, Publication, SaveError};
+use crate::shared_lists;
 
 #[derive(Clone, Default)]
 pub struct SavedDefaults {
@@ -186,10 +187,6 @@ impl<S: Store> Authority<S> {
         self.lock().snapshot()
     }
 
-    pub fn revision(&self) -> u64 {
-        self.lock().serial
-    }
-
     pub fn configure(&self, directory: Result<PathBuf, String>) -> Result<(), String> {
         let mut state = self.lock();
         state.store = directory.map(S::new);
@@ -279,7 +276,7 @@ impl<S: Store> State<S> {
     fn fail(&mut self, error: String) -> String {
         self.loaded = false;
         self.error = Some(error.clone());
-        self.serial += 1;
+        shared_lists::advance(&mut self.serial);
         error
     }
 
@@ -313,7 +310,7 @@ impl<S: Store> State<S> {
                 self.saved = saved;
                 self.loaded = true;
                 self.error = None;
-                self.serial += 1;
+                shared_lists::advance(&mut self.serial);
                 Ok(())
             }
             Err(error) => Err(self.fail(error)),
@@ -354,7 +351,7 @@ impl<S: Store> State<S> {
                 self.source = Some(source);
                 self.loaded = true;
                 self.error = None;
-                self.serial += 1;
+                shared_lists::advance(&mut self.serial);
             }
             Err(error) => {
                 self.fail(error);

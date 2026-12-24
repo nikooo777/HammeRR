@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use map_core::ObjectId;
@@ -12,26 +12,11 @@ use serde_json::Value;
 use super::arrangement::ARRANGEMENT;
 use super::document_close::Drafts;
 use super::{Actor, Session};
+use crate::shared_lists;
 
 /// Every open map can paste from the system clipboard.
 static SYSTEM_CLIPBOARD_CHANGES: AtomicU64 = AtomicU64::new(0);
 static SYSTEM_CLIPBOARD_WRITERS: AtomicUsize = AtomicUsize::new(0);
-
-/// What agents do to the lists that every open map shows, such as build recipes.
-static SHARED_LISTS: Mutex<SharedLists> = Mutex::new(SharedLists {
-    changes: 0,
-    began_with: Vec::new(),
-});
-
-struct SharedLists {
-    changes: u64,
-    /// The revision at the start of every call that has not finished.
-    began_with: Vec<u64>,
-}
-
-fn shared_lists() -> MutexGuard<'static, SharedLists> {
-    SHARED_LISTS.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 pub(super) struct ClipboardWrite;
 
@@ -76,7 +61,7 @@ pub(crate) struct OutsideCall {
     camera: u64,
     unlogged: Unlogged,
     drafts: Drafts,
-    shared_lists: u64,
+    lists: shared_lists::AgentCall,
 }
 
 /// Lists and windows whose changes the activity log does not mention.
@@ -99,8 +84,6 @@ pub struct OutsideChanges {
     pub drafts: u64,
     /// Anything else that the views or panels show, such as a preview.
     pub shown: u64,
-    /// A call that did not finish yet changed a list that all maps show.
-    pub shared_list_is_new: bool,
     /// How the next build is made.
     pub settings: u64,
 }
@@ -126,13 +109,24 @@ fn draft_identity(state: &Value) -> &Value {
     state.get("token").or_else(|| state.get(1)).unwrap_or(state)
 }
 
+/// A click or key that has its effect now.
+pub(super) struct HandledInput {
+    thread: ThreadId,
+    clipboard: u64,
+}
+
 impl Session {
     pub fn set_handling_input(&mut self, handling: bool) {
-        self.clipboard_at_input = handling.then(|| self.outside_changes().clipboard);
+        self.handled_input = handling.then(|| HandledInput {
+            thread: std::thread::current().id(),
+            clipboard: self.outside_changes().clipboard,
+        });
     }
 
-    pub(crate) fn handles_input(&self) -> bool {
-        self.clipboard_at_input.is_some()
+    /// Never for what the input itself does.
+    pub(crate) fn must_wait_for_input(&self) -> bool {
+        let input = self.handled_input.as_ref();
+        input.is_some_and(|input| input.thread != std::thread::current().id())
     }
 
     /// Agents also act outside of counted calls, for example when a job ends.
@@ -209,31 +203,13 @@ impl Session {
 
     pub fn outside_changes(&self) -> OutsideChanges {
         let clipboard_is_written = SYSTEM_CLIPBOARD_WRITERS.load(Ordering::SeqCst) > 0;
-        let revision = self.shared_lists_revision();
-        let lists = shared_lists();
         OutsideChanges {
             clipboard: self.outside_changes.clipboard
                 + SYSTEM_CLIPBOARD_CHANGES.load(Ordering::SeqCst),
             clipboard_is_written,
-            shown: self.outside_changes.shown + lists.changes,
-            shared_list_is_new: lists.began_with.iter().any(|began| *began != revision),
+            shown: self.outside_changes.shown + shared_lists::changes_by_agents(),
             ..self.outside_changes
         }
-    }
-
-    fn shared_lists_revision(&self) -> u64 {
-        let revisions = [
-            self.build_recipes_revision(),
-            self.color_palette_revision(),
-            self.content_profiles_revision(),
-            self.recovery_settings_revision(),
-            self.saved_defaults_revision(),
-            self.keyboard_shortcuts_serial(),
-            self.material_favorites_serial(),
-            self.prefab_registry_serial(),
-            self.recent_maps_serial(),
-        ];
-        revisions.into_iter().fold(0, u64::wrapping_add)
     }
 
     pub(super) fn begin_clipboard_write(&self) -> Option<ClipboardWrite> {
@@ -245,7 +221,10 @@ impl Session {
         read: impl FnOnce(&mut Self) -> Result<String, String>,
     ) -> Result<String, String> {
         let before = self.outside_changes();
-        let expected = self.clipboard_at_input.unwrap_or(before.clipboard);
+        let expected = self
+            .handled_input
+            .as_ref()
+            .map_or(before.clipboard, |input| input.clipboard);
         let text = read(self);
         let after = self.outside_changes();
         if before.clipboard_is_written || after.clipboard_is_written || expected != after.clipboard
@@ -258,10 +237,8 @@ impl Session {
     pub(crate) fn begin_outside_call(&mut self) -> OutsideCall {
         self.in_outside_call = true;
         self.acted_in_call = false;
-        let shared_lists_revision = self.shared_lists_revision();
-        shared_lists().began_with.push(shared_lists_revision);
         OutsideCall {
-            shared_lists: shared_lists_revision,
+            lists: shared_lists::AgentCall::begin(),
             target: self.edit_target(),
             components: self.geometry.components.selection.clone(),
             fields: self.selected_entity_fields(),
@@ -338,21 +315,10 @@ impl Session {
                 self.outside_drafts.insert(kind, draft);
             }
         }
-        let changed_shared_list = {
-            let revision = self.shared_lists_revision();
-            let mut lists = shared_lists();
-            let mut began = lists.began_with.iter();
-            if let Some(call) = began.position(|began| *began == call.shared_lists) {
-                lists.began_with.swap_remove(call);
-            }
-            let is_changed = revision != call.shared_lists;
-            lists.changes += u64::from(is_changed);
-            is_changed
-        };
         let acted = self.acted_in_call || call.unlogged != self.unlogged_states();
         let only_looked = call.camera != self.camera_serial;
         let is_counted = edited || selected || copied || shown || configured || drafted;
-        let is_counted = is_counted || changed_shared_list || only_saved || only_looked;
+        let is_counted = is_counted || call.lists.changed_a_list() || only_saved || only_looked;
         let changes = &mut self.outside_changes;
         changes.calls += 1;
         changes.map += u64::from(edited);

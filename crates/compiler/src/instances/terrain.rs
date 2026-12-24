@@ -4,7 +4,7 @@ use source_formats::vmf::DispInfo;
 
 use super::*;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Budget {
     source_vertices: usize,
     pub patches: usize,

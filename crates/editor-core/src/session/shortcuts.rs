@@ -108,11 +108,8 @@ impl Session {
     pub fn keyboard_shortcuts_snapshot(&self) -> Snapshot {
         self.shortcuts.authority().snapshot()
     }
-    pub(super) fn keyboard_shortcuts_serial(&self) -> u64 {
-        self.shortcuts.authority().serial()
-    }
     pub fn shortcuts_stamp(&self) -> String {
-        self.keyboard_shortcuts_serial().to_string()
+        self.shortcuts.authority().serial().to_string()
     }
     pub fn shortcuts_error_message(&self) -> Option<String> {
         self.keyboard_shortcuts_snapshot().error

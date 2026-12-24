@@ -1,7 +1,7 @@
 use super::Session;
 pub(super) use crate::build_recipes::Identity;
 use crate::build_recipes::{
-    self, Authority, Edit, MAX_FILE_BYTES, MAX_NAME_BYTES, MAX_RECIPES, Snapshot, builtins,
+    self, Authority, Edit, Edited, MAX_FILE_BYTES, MAX_NAME_BYTES, MAX_RECIPES, Snapshot, builtins,
 };
 use crate::build_settings::BuildSettings as Settings;
 use crate::session::Actor;
@@ -239,7 +239,9 @@ impl Session {
                 settings: self.compilation.options.into(),
             },
         );
-        let (recipe, snapshot) = self.recipe_result(result)?;
+        let Edited {
+            recipe, snapshot, ..
+        } = self.recipe_result(result)?;
         self.compilation.recipes.set_active(Some(recipe.identity()));
         self.log(actor, format!("Saved build recipe {}", recipe.name));
         Ok(self.build_recipes_with_snapshot(&snapshot))
@@ -258,7 +260,11 @@ impl Session {
             .binding
             .authority()
             .edit(expected, Edit::Rename { id, name });
-        let (recipe, snapshot) = self.recipe_result(result)?;
+        let edited = self.recipe_result(result)?;
+        let (recipe, snapshot) = (edited.recipe, edited.snapshot);
+        if !edited.is_changed {
+            return Ok(self.build_recipes_with_snapshot(&snapshot));
+        }
         if self
             .compilation
             .recipes
@@ -284,7 +290,9 @@ impl Session {
             .binding
             .authority()
             .edit(expected, Edit::Delete { id });
-        let (recipe, snapshot) = self.recipe_result(result)?;
+        let Edited {
+            recipe, snapshot, ..
+        } = self.recipe_result(result)?;
         if self
             .compilation
             .recipes

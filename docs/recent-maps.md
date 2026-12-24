@@ -33,7 +33,7 @@ A destination already listed under another path requires resolving that duplicat
 
 - **Reload the list** reads outside changes and checks availability.
 - **Remove from list** forgets the chosen entry.
-- **Remove every map → Clear list** forgets all entries.
+- **Remove every map → Clear list** forgets all entries. If the list changes in between, select **Remove every map** again.
 - **Close** closes the dialog and cancels its pending work.
 
 These actions do not delete map files. Successful Open/Save moves the path to the front.
@@ -51,7 +51,7 @@ content, definitions, game paths or build settings updates the saved context.
 - A storage conflict requires **Reload the list** before another change.
 - A map can save successfully even when updating its recent-list entry fails.
 
-MCP: `get_recent_maps`, `open_recent_map`, `relocate_recent_map` and `cancel_recent_map`.
+MCP: `get_recent_maps`, `open_recent_map`, `relocate_recent_map`, `clear_recent_maps` and `cancel_recent_map`.
 
 <!-- page-nav -->
 

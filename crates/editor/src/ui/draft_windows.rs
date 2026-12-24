@@ -26,6 +26,7 @@ fn show(ui: &SharedUi, mut session: MutexGuard<'_, Session>) {
     let Ok(mut owner) = ui.try_borrow_mut() else {
         return;
     };
+    follow_links(&mut owner, &mut session);
     let changes = session.outside_changes();
     if owner.seen_changes.windows_show_other_values(changes) {
         if let Some(builds) = &owner.compile_status {
@@ -76,6 +77,55 @@ fn show(ui: &SharedUi, mut session: MutexGuard<'_, Session>) {
     for follower in windows {
         (follower.refresh)();
     }
+}
+
+/// What these windows tell about links also depends on the files of instances,
+/// which change without an edit.
+pub(super) fn follow_links(ui: &mut Ui, session: &mut Session) {
+    fn shown<W: ComponentHandle>(window: Option<&W>) -> Option<&W> {
+        window.filter(|window| window.window().is_visible())
+    }
+    let connections = shown(ui.connection_window.as_ref());
+    let batch = shown(ui.connection_batch_window.as_ref());
+    let rename = shown(ui.rename_window.as_ref());
+    let renames = shown(ui.bulk_rename.as_ref().map(|form| &form.window));
+    let checks = shown(ui.checks_window.as_ref());
+    let shows_links = connections.is_some()
+        || batch.is_some()
+        || rename.is_some()
+        || renames.is_some()
+        || checks.is_some();
+    if !shows_links {
+        return;
+    }
+    let links = (
+        session.connection_serial(),
+        session.scene_serial(),
+        session.definitions_serial(),
+        session.instances_serial(),
+    );
+    let seen = ui.seen_links;
+    if links == seen {
+        return;
+    }
+    if let Some(window) = connections {
+        connection_ui::refresh(window, session);
+    }
+    if let Some(window) = batch {
+        connection_ui::refresh_batch(window, session);
+    }
+    if links.3 != seen.3 {
+        if let Some(window) = rename {
+            rename_ui::refresh(window, session);
+        }
+        if let Some(form) = ui.bulk_rename.as_ref().filter(|_| renames.is_some()) {
+            form.refresh(session);
+        }
+        if let Some(window) = checks {
+            checks_ui::refresh(window, session);
+        }
+    }
+    ui.seen_links = links;
 }
 
 type WeakPanel = Rc<dyn Fn() -> Option<Box<dyn DraftPanel>>>;

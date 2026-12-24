@@ -26,6 +26,8 @@ struct Typing {
     place: Place,
     before: OutsideChanges,
     last: Instant,
+    /// The text to change was replaced since the first key.
+    lost_text: bool,
 }
 
 /// What keeps changing a value until it is let go.
@@ -194,13 +196,22 @@ impl SeenChanges {
             .typing
             .take()
             .filter(|typing| typing.place == place && typing.last.elapsed() < TYPING_AFTER_REFUSAL);
+        let lost_text = ongoing.as_ref().is_some_and(|typing| typing.lost_text);
         let before = ongoing.map_or_else(|| self.values_noticed_in(place), |typing| typing.before);
         self.typing = Some(Typing {
             place,
             before,
             last: Instant::now(),
+            lost_text,
         });
         before
+    }
+
+    fn typing_lost_text(&mut self, was_replaced: bool) -> bool {
+        self.typing.as_mut().is_some_and(|typing| {
+            typing.lost_text |= was_replaced;
+            typing.lost_text
+        })
     }
 
     fn typing_ends(&mut self) {
@@ -228,7 +239,7 @@ fn affects_windows(before: OutsideChanges, now: OutsideChanges) -> bool {
 
 /// A slider can stand for a setting of a preview or of the build.
 fn has_other_values(before: OutsideChanges, now: OutsideChanges) -> bool {
-    before.shown != now.shown || before.settings != now.settings || now.shared_list_is_new
+    before.shown != now.shown || before.settings != now.settings
 }
 
 fn is_within(moment: Option<Instant>, time: Duration) -> bool {
@@ -349,7 +360,7 @@ pub(super) fn bind(app: &AppWindow, ui: &SharedUi) {
                     || has_open_tool(&app) && before.drafts != now.drafts;
                 was_replaced && refuse(&app)
             }
-            Press::DraftText => {
+            Press::NumberText { .. } => {
                 let now = outside_changes(&ui);
                 let was_replaced = has_open_tool(&app) && {
                     let before = ui.borrow_mut().seen_changes.typing_began_with(place);
@@ -435,7 +446,7 @@ fn judge_dialog(app: &AppWindow, ui: &SharedUi, id: WindowId, press: Press) -> V
     };
     let mut changed_while_held = false;
     let pressed = match press {
-        Press::OtherFinger | Press::DraftText => return Verdict::Pass,
+        Press::OtherFinger => return Verdict::Pass,
         Press::FieldFocus => {
             ui.borrow_mut().seen_changes.typing_ends();
             return Verdict::Pass;
@@ -490,6 +501,17 @@ fn judge_dialog(app: &AppWindow, ui: &SharedUi, id: WindowId, press: Press) -> V
             let was_replaced =
                 has_other_values(before, now) || lists_objects && before.drafts != now.drafts;
             return if was_replaced && refuse() {
+                Verdict::Refuse
+            } else {
+                Verdict::Pass
+            };
+        }
+        Press::NumberText { was_replaced } => {
+            let before = ui.borrow_mut().seen_changes.typing_began_with(place);
+            let belongs_to_other = (has_other_values(before, now)
+                || lists_objects && before.drafts != now.drafts)
+                && ui.borrow_mut().seen_changes.typing_lost_text(was_replaced);
+            return if belongs_to_other && refuse() {
                 Verdict::Refuse
             } else {
                 Verdict::Pass

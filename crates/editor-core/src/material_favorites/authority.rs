@@ -1,4 +1,5 @@
 use super::*;
+use crate::shared_lists;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Clone, Default)]
@@ -55,7 +56,7 @@ impl Authority {
                 state.source = Some(source);
                 state.load_failed = false;
                 state.error = None;
-                state.serial += 1;
+                shared_lists::advance(&mut state.serial);
                 Ok(())
             }
             Err(error) => {
@@ -101,7 +102,7 @@ impl Authority {
                 state.source = Some(source);
                 state.load_failed = false;
                 state.error = None;
-                state.serial += 1;
+                shared_lists::advance(&mut state.serial);
                 Ok(state.status())
             }
             Err(error) => {
@@ -128,7 +129,7 @@ impl Authority {
         }
         let name = canonical_name(material).map_err(|error| state.error(error))?;
         if state.materials.contains(&name) == favorite {
-            return Ok(());
+            return state.check_source();
         }
         let mut materials = state.materials.clone();
         if favorite {
@@ -170,16 +171,35 @@ impl Authority {
             state.materials = materials;
         }
         state.error = None;
-        state.serial += 1;
+        shared_lists::advance(&mut state.serial);
         Ok(())
     }
 }
 
 impl State {
+    fn check_source(&mut self) -> Result<(), String> {
+        let Some(store) = &self.store else {
+            return Ok(());
+        };
+        let expected = self
+            .source
+            .as_ref()
+            .ok_or("Reload favorites before changing favorites")?;
+        let error = match store.target().observe_from(expected) {
+            Ok(current) if current.has_same_content(Some(expected)) => return Ok(()),
+            Ok(_) => "Material favorites changed on disk; Reload favorites first".into(),
+            Err(error) => {
+                format!("Reload favorites first; the saved list could not be checked: {error}")
+            }
+        };
+        self.load_failed = true;
+        Err(self.error(error))
+    }
+
     fn error(&mut self, error: String) -> String {
         let error = map_core::entity_helpers::bounded_preview(&error, MAX_ERROR_BYTES);
         self.error = Some(error.clone());
-        self.serial += 1;
+        shared_lists::advance(&mut self.serial);
         error
     }
 

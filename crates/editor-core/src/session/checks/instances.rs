@@ -13,17 +13,23 @@ pub(super) struct Scene<'a> {
     source: &'a Vmf,
     pub expanded: Option<PreparedInstances<'a>>,
     pub required: bool,
+    /// Another copy of the map would need too much memory.
+    pub is_too_large: bool,
     pub counts: &'a BTreeMap<u32, usize>,
+}
+
+fn admit_size(vmf: &Vmf) -> Result<(), String> {
+    let control = compiler::Control::default();
+    map_core::references::admit_snapshot_storage(vmf, MAX_SNAPSHOT_BYTES, &mut || {
+        control.checkpoint()
+    })
+    .map(drop)
 }
 
 fn prepare(session: &Session) -> Result<PreparedInstances<'_>, compiler::Diagnostic> {
     let control = compiler::Control::default();
     let vmf = session.document.vmf();
     let error = |message| compiler::Diagnostic::error(message, None, None);
-    map_core::references::admit_snapshot_storage(vmf, MAX_SNAPSHOT_BYTES, &mut || {
-        control.checkpoint()
-    })
-    .map_err(error)?;
     let source = session
         .path
         .is_some()
@@ -54,11 +60,15 @@ impl<'a> Scene<'a> {
             counts,
             expanded: None,
             required: instances::requires_source(source),
+            is_too_large: false,
         };
-        let prepared = if scene.required {
-            prepare(session).map(Some)
-        } else {
+        let prepared = if !scene.required {
             instances::parameter_declaration(source).map(|_| None)
+        } else if let Err(error) = admit_size(source) {
+            scene.is_too_large = true;
+            Err(compiler::Diagnostic::error(error, None, None))
+        } else {
+            prepare(session).map(Some)
         };
         match prepared {
             Ok(prepared) => scene.expanded = prepared,

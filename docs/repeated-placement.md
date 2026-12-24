@@ -112,7 +112,7 @@ them attached to their target surfaces. One Undo removes the whole placement.
 - Complex targets can exceed the surface work limits and refuse before preview.
 - Ambiguous links, scripted internal links and unsupported numeric references reject.
 - Rotation or scaling rejects unsupported opaque or spatial metadata.
-- The preview is drawn again when the map, the definitions or the selection change. If the file of an instance changed, the button shows a new preview first; check it, then click again.
+- The preview is drawn again when the map, the definitions or the selection change. If links can now find other entities in an instance, the button shows a new preview first; check it, then click again.
 - Apply before saving or compiling. Those operations use committed geometry.
 
 <!-- page-nav -->

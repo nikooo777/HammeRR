@@ -10,7 +10,7 @@ pub(crate) trait AssistiveWindow: ComponentHandle {
     fn on_slider_step(&self, refused: impl Fn(bool) -> bool + 'static);
     fn on_number_change(&self, refused: impl Fn(bool) -> bool + 'static);
     fn on_number_key(&self, refused: impl Fn(bool) -> bool + 'static);
-    fn on_number_text(&self, refused: impl Fn(slint::SharedString) -> bool + 'static);
+    fn on_number_text(&self, refused: impl Fn(slint::SharedString, bool) -> bool + 'static);
     fn on_number_focus(&self, focused: impl Fn() + 'static);
 }
 
@@ -37,7 +37,7 @@ macro_rules! assistive_windows {
                 self.global::<$drag>().on_refuses_number_key(refused);
             }
 
-            fn on_number_text(&self, refused: impl Fn(slint::SharedString) -> bool + 'static) {
+            fn on_number_text(&self, refused: impl Fn(slint::SharedString, bool) -> bool + 'static) {
                 self.global::<$drag>().on_refuses_text(refused);
             }
 

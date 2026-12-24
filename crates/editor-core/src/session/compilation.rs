@@ -2216,6 +2216,9 @@ impl Session {
         if !matches!(job.status(), "queued" | "running") {
             return Err("Compile job is already finished".into());
         }
+        if job.control.progress().cancel_requested {
+            return Ok(());
+        }
         job.control.cancel()?;
         self.count_action(actor);
         self.log(actor, "Cancelling compilation");

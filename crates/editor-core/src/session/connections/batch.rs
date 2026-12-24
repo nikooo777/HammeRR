@@ -414,7 +414,7 @@ impl Session {
         let mut bytes = 0usize;
         for (source, index, fields, separator) in requests {
             let (spec, reached) = if batch.action == ConnectionBatchAction::Remove {
-                (None, Arc::default())
+                (None, Rc::default())
             } else {
                 for field in field_values(&fields) {
                     bytes = bytes
@@ -448,16 +448,15 @@ impl Session {
                     .document
                     .entity(source)
                     .ok_or("Source entity no longer exists")?;
-                let reached = targets
-                    .reached(entity, &spec.target)
-                    .map_err(|error| format!("entity:{source}: {error}"))?;
-                matches += reached.count();
+                let about_source = |error: String| format!("entity:{source}: {error}");
+                matches += targets.count(entity, &spec.target).map_err(about_source)?;
                 if matches > MAX_TARGET_MATCHES {
                     return Err(format!(
                         "entity:{source}: These connections reach more than {MAX_TARGET_MATCHES} entities in all. Edit fewer at once"
                     ));
                 }
-                (Some(spec), reached)
+                let reached = targets.reached(entity, &spec.target);
+                (Some(spec), reached.map_err(about_source)?)
             };
             let warnings = spec.as_ref().map_or_else(Vec::new, |spec| {
                 let reached = Some((&targets, &*reached));
@@ -538,7 +537,7 @@ impl Session {
             "generation":draft.generation,"revision":draft.revision,"definitions":batch.definitions,"sources":batch.sources.iter().copied().map(entity_id).collect::<Vec<_>>(),
             "rows":batch.rows.iter().map(|row|json!({"source":entity_id(row.source),"index":row.index,"identity":row.identity,"output":row.output,"value":row.value})).collect::<Vec<_>>(),"fields":(batch.action == ConnectionBatchAction::Add).then_some(&draft.fields),"patch":batch.patch,
             "common":{"output":common(0),"target":common(1),"input":common(2),"parameter":common(3),"delay":common(4),"times":common(5)},
-            "affected_rows":if batch.action==ConnectionBatchAction::Add{batch.sources.len()}else{batch.rows.len()},"error":error,"warnings":warnings,"can_apply":planned.is_ok(),
+            "affected_rows":if batch.action==ConnectionBatchAction::Add{batch.sources.len()}else{batch.rows.len()},"error":error,"warnings":warnings,"instances_error":self.instances_problem(),"can_apply":planned.is_ok(),
             "planned_rows":planned.ok().map(|rows|rows.into_iter().map(|row|json!({"source":entity_id(row.source),"index":row.index,"fields":row.spec.map(|spec|json!({"output":spec.output,"target":spec.target,"input":spec.input,"parameter":spec.parameter,"delay":spec.delay,"times":spec.times})),"warnings":row.warnings})).collect::<Vec<_>>())})
     }
 

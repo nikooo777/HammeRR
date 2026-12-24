@@ -141,8 +141,13 @@ impl Session {
                     .binding
                     .authority()
                     .checked_value(saved.serial, STALE)?;
+                let shown =
+                    |session: &Self| (session.transform_tool, session.transform_pivot_attached());
+                let before = shown(self);
                 self.apply_pivot_value(actor, value)?;
-                self.log(actor, "applied saved transform pivot defaults");
+                if before != shown(self) {
+                    self.log(actor, "applied saved transform pivot defaults");
+                }
             }
             "save" | "reset" => {
                 let value = if action == "reset" {

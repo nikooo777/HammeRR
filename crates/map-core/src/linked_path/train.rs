@@ -183,8 +183,8 @@ fn also_started<'a>(
     let others = document.vmf().entities.iter();
     let others = others.filter(|entity| entity.id != train);
     let own = others.filter_map(|entity| Some(seen_in_game(entity)?.0));
-    let in_instances = in_instances.iter().map(|child| child.name.as_str());
-    own.chain(in_instances)
+    let in_instances = in_instances.iter().filter(|child| child.is_in_game());
+    own.chain(in_instances.map(|child| child.name.as_str()))
         .find(|name| connections::link_finds(name, target))
 }
 
@@ -306,6 +306,11 @@ fn create_startup(
         .filter(|name| exact_name(name))
         .ok_or_else(|| invalid("Automatic train startup needs a unique exact targetname"))?
         .to_owned();
+    if let Some(other) = also_started(tx.document(), tx.recipients_in_instances(), train, &name) {
+        return Err(invalid(format!(
+            "A helper that starts the train would also start {other}. Give one of them another name first"
+        )));
+    }
     let mut properties = catalog
         .class("logic_auto")
         .map_or_else(BTreeMap::new, |class| class.defaults());

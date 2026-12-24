@@ -330,10 +330,15 @@ export component ConnectionWindow inherits Window {
                     }
                     if root.direction == 1 && root.incoming.length > 0: MutedText { text: "Choosing one edits it on the entity that sends it."; }
                 }
-                if !root.editing: ListFrame {
+                if !root.editing: VerticalLayout {
                     horizontal-stretch: 1;
-                    empty: true;
-                    empty-text: "Choose a connection to edit it, or add one.";
+                    spacing: Theme.space;
+                    ListFrame {
+                        vertical-stretch: 1;
+                        empty: true;
+                        empty-text: "Choose a connection to edit it, or add one.";
+                    }
+                    if root.warnings != "": Text { text: root.warnings; wrap: word-wrap; color: Theme.warning; }
                 }
                 if root.editing: ScrollView {
                     horizontal-stretch: 1;
@@ -485,6 +490,7 @@ export component RenameWindow inherits Window {
     in property <[RenameRow]> other;
     in property <string> summary;
     in property <string> members;
+    in property <string> instances-notice;
     in property <string> message;
     in property <bool> can-apply;
     in property <bool> requires-review;
@@ -558,6 +564,7 @@ export component RenameWindow inherits Window {
                 checked <=> root.accept-review;
                 toggled => { root.fields-changed(); }
             }
+            if root.instances-notice != "": Text { text: root.instances-notice; wrap: word-wrap; color: Theme.warning; }
             if root.message != "": Text { text: root.message; wrap: word-wrap; color: root.can-apply ? Theme.text-muted : Theme.warning; }
             HorizontalLayout {
                 spacing: Theme.space;
@@ -1639,6 +1646,7 @@ export component RecentMapsWindow inherits Window {
     in-out property <string> selected-path;
     in-out property <string> map-guard;
     in-out property <string> list-serial;
+    in-out property <string> shown-serial;
     in-out property <string> worker-token;
     in-out property <string> worker-action;
     in-out property <bool> discard-changes;

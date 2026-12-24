@@ -447,7 +447,7 @@ pub struct Session {
     outside_changes: outside_changes::OutsideChanges,
     in_outside_call: bool,
     acted_in_call: bool,
-    clipboard_at_input: Option<u64>,
+    handled_input: Option<outside_changes::HandledInput>,
     outside_drafts: BTreeMap<&'static str, outside_changes::OutsideDraft>,
     replaced_drafts: BTreeSet<&'static str>,
     document_generation: u64,
@@ -867,7 +867,7 @@ impl Session {
             outside_changes: outside_changes::OutsideChanges::default(),
             in_outside_call: false,
             acted_in_call: false,
-            clipboard_at_input: None,
+            handled_input: None,
             outside_drafts: BTreeMap::new(),
             replaced_drafts: BTreeSet::new(),
             document_generation: 0,
@@ -3276,11 +3276,16 @@ impl Session {
     }
 
     pub fn stop_game(&mut self, actor: Actor) -> Result<(), String> {
+        self.poll_game();
         let run = self
             .game_run
             .as_ref()
             .ok_or("no game has been launched by HammeRR")?;
+        let was_running = run.running();
         run.stop()?;
+        if !was_running {
+            return Ok(());
+        }
         self.game_exit_reported = true;
         self.log(actor, "stopped CS:S");
         Ok(())

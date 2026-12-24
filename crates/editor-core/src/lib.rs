@@ -29,6 +29,7 @@ pub mod runtime;
 pub mod saved_defaults;
 pub mod selection_preferences;
 pub mod session;
+mod shared_lists;
 pub mod shortcuts;
 pub mod sky_assets;
 pub mod spatial;

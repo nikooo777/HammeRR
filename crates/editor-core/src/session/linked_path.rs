@@ -2,11 +2,11 @@ use crate::identity::id_string as object_name;
 use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec3;
-use map_core::references::InstanceRecipient;
 use map_core::{Document, EditError, ObjectId, Transaction, connections, references};
 use serde_json::{Value, json};
 use source_formats::fgd::ClassKind;
 
+use super::link_check::Reach;
 use super::{Actor, NewNames, SelectMode, Session};
 
 pub use map_core::linked_path::{MAX_POINTS, MAX_PREFIX_BYTES, MIN_POINTS};
@@ -60,7 +60,7 @@ pub(super) struct State {
 
 pub(super) struct Preview {
     pub(super) document: Document,
-    in_instances: Option<Vec<InstanceRecipient>>,
+    reach: Option<Reach>,
     token: u64,
     owner: Actor,
     request: Request,
@@ -472,7 +472,7 @@ impl Session {
         self.geometry.linked_path.serial += 1;
         self.geometry.linked_path.preview = Some(Preview {
             document: tried.document,
-            in_instances: tried.in_instances,
+            reach: tried.reach,
             token: self.geometry.linked_path.serial,
             owner: actor,
             request,
@@ -533,10 +533,10 @@ impl Session {
             "create linked path"
         };
         let definitions = self.definitions.clone();
-        let shown = preview.in_instances.clone();
-        let in_instances = self.still_reached(shown.as_deref())?;
+        let shown = preview.reach.clone();
+        let in_instances = self.still_reached(shown.as_ref())?;
         let new_names = NewNames::Unplanned;
-        let objects = self.edit_as_shown(actor, label, new_names, shown.as_deref(), |tx| {
+        let objects = self.edit_as_shown(actor, label, new_names, shown.as_ref(), |tx| {
             let (objects, outcome) = operations::apply(tx, &plan, &definitions, in_instances)?;
             if objects != expected_objects || tx.document().vmf() != &expected {
                 return Err(EditError::Invalid(

@@ -72,6 +72,31 @@ pub struct ConnectionDraft {
     pub revision: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub batch: Option<ConnectionBatchDraft>,
+    #[serde(skip)]
+    seen_instances: SeenInstances,
+}
+
+/// The files of instances when someone last saw the draft.
+#[derive(Debug, Clone)]
+struct SeenInstances {
+    user: Cell<u64>,
+    agent: Cell<u64>,
+}
+
+impl SeenInstances {
+    fn by_everyone(serial: u64) -> Self {
+        Self {
+            user: Cell::new(serial),
+            agent: Cell::new(serial),
+        }
+    }
+
+    fn by(&self, actor: Actor) -> &Cell<u64> {
+        match actor {
+            Actor::User => &self.user,
+            Actor::Agent | Actor::System => &self.agent,
+        }
+    }
 }
 
 pub struct ConnectionRecord {
@@ -263,6 +288,16 @@ impl Session {
         self.connection_draft.as_ref()
     }
 
+    /// What the user or an agent gets to see here is what they can apply.
+    pub fn show_connection_draft<R>(&self, actor: Actor, show: impl FnOnce(&Self) -> R) -> R {
+        let instances = self.instances_serial_now();
+        let shown = show(self);
+        if let Some(draft) = &self.connection_draft {
+            draft.seen_instances.by(actor).set(instances);
+        }
+        shown
+    }
+
     pub fn connection_draft_report(&self) -> serde_json::Value {
         if self
             .connection_draft
@@ -293,6 +328,7 @@ impl Session {
     }
 
     pub fn connection_inputs(&self, source: u32, target: &str) -> Result<Vec<Io>, String> {
+        let target = target.trim();
         let mut inputs = BTreeMap::new();
         let map = self.shown_map();
         let targets = OutputTargets::in_map(&map, &self.document);
@@ -642,6 +678,7 @@ impl Session {
             generation: self.document_generation,
             revision: self.document.revision(),
             batch: None,
+            seen_instances: SeenInstances::by_everyone(self.instances_serial_now()),
         });
         self.connection_serial += 1;
         Ok(())
@@ -762,7 +799,7 @@ impl Session {
             return Err("Use Apply captured connections for this draft".into());
         }
         self.check_connection_snapshot(draft.generation, draft.revision)?;
-        self.keep_shown_instances()?;
+        self.keep_seen_instances(draft.seen_instances.by(actor).get())?;
         let index =
             self.set_entity_connection(actor, draft.source, draft.index, &draft.fields.spec()?)?;
         self.cancel_connection_edit();

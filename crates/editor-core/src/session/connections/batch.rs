@@ -292,6 +292,7 @@ impl Session {
             fields,
             generation: self.document_generation,
             revision: self.document.revision(),
+            seen_instances: SeenInstances::by_everyone(self.instances_serial_now()),
             batch: Some(ConnectionBatchDraft {
                 action,
                 sources,
@@ -544,12 +545,12 @@ impl Session {
     pub fn commit_connection_batch(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
         self.require_seen_draft(actor, "connections")?;
         self.check_connection_draft(token)?;
-        self.keep_shown_instances()?;
-        let planned = self.plan_connection_batch()?;
         let draft = self
             .connection_draft
             .clone()
             .ok_or("Begin a connection batch first")?;
+        self.keep_seen_instances(draft.seen_instances.by(actor).get())?;
+        let planned = self.plan_connection_batch()?;
         let batch = draft
             .batch
             .as_ref()

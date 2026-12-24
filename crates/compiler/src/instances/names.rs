@@ -1,7 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use map_core::Transaction;
 use map_core::instance_order::NestedCounts;
 
 use super::*;
@@ -229,7 +228,8 @@ impl Plan {
         Ok(())
     }
 
-    fn number(&mut self, order: &ordering::ScopePlan, control: &Control) -> Result<(), String> {
+    /// Gives automatic names their numbers. Every instance must be known by now.
+    pub fn number(&mut self, order: &ordering::ScopePlan, control: &Control) -> Result<(), String> {
         // VBSP appends child references to its entity queue. A collapsed slot reserves its old positions.
         let mut queue = VecDeque::new();
         enqueue(&mut queue, &[], order);
@@ -275,76 +275,53 @@ impl Plan {
         self.counts.remove(&root);
     }
 
+    pub fn new(parent: &Vmf, control: &Control) -> Result<Self, String> {
+        Ok(Self {
+            registry: Registry::new(parent, control)?,
+            ..Self::default()
+        })
+    }
+
+    /// The names of the instance that was placed last are used now.
+    pub fn keep_placed(&mut self) {
+        let placed = std::mem::take(&mut self.registry.placed);
+        self.registry.generated.extend(placed);
+    }
+
     /// Others can use the names of an instance that is left out. It still counts
     /// for automatic names.
-    pub fn release(&mut self, root: u32) {
-        self.registry.generated.retain(|_, holder| *holder != root);
+    pub fn drop_placed(&mut self) {
+        self.registry.placed.clear();
     }
 
-    /// Every instance must be known by now.
-    pub fn begin(
-        &mut self,
-        parent: &Vmf,
-        order: &ordering::ScopePlan,
-        work: &mut usize,
-        control: &Control,
-    ) -> Result<(), String> {
-        self.number(order, control)?;
-        self.registry = Registry::new(parent, work, control)?;
-        Ok(())
-    }
-
-    /// Gives entities of an instance the names that they have in the game.
+    /// Gives an entity of an instance the name that it has in the game.
     pub fn apply(
         &mut self,
-        tx: &mut Transaction<'_>,
-        placed: &[(u32, entities::Kind)],
-        provenance: &Provenance,
+        entity: &mut Entity,
+        kind: entities::Kind,
+        occurrence: &OccurrencePath,
         work: &mut usize,
         control: &Control,
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<(), NameError> {
         use entities::Kind;
-        for &(id, kind) in placed {
-            let key = match kind {
-                Kind::LightingOrigin | Kind::SpotlightTarget => "targetname",
-                Kind::Spot => "target",
-                Kind::StaticProp => "lightingorigin",
-                _ => continue,
-            };
-            let source = provenance.get(&format!("entity:{id}"));
-            let Some((entity, source)) = tx.document().entity(id).zip(source) else {
-                continue;
-            };
-            let Some(raw) = entity.properties.get(key).filter(|raw| !raw.is_empty()) else {
-                continue;
-            };
-            let (root, file, original, _) = &source.legacy;
-            let path = source.occurrence.steps().map(|step| step.helper);
-            let resolve = || -> Result<String, NameError> {
-                let name = self.compose(&path.collect::<Vec<_>>(), raw, work, control)?;
-                charge(work, key.len() + name.len() + 1, control)?;
-                match kind {
-                    Kind::LightingOrigin => self.registry.insert(&name, *root, work, control)?,
-                    Kind::SpotlightTarget => {
-                        self.registry.insert_target(&name, *root, work, control)?;
-                    }
-                    _ => {}
-                }
-                Ok(name)
-            };
-            let name = resolve().map_err(|error| {
-                let label = kind.label();
-                let message = format!("Instance {file}: child {label} {original}: {error}");
-                let root = Some(format!("entity:{root}"));
-                let mut diagnostic = Diagnostic::error(message, root, entity.origin());
-                diagnostic.code = error.code();
-                diagnostic
-            })?;
-            let entity = tx.entity_mut(id);
-            let entity =
-                entity.map_err(|error| Diagnostic::error(error.to_string(), None, None))?;
-            entity.properties.set(key, name);
+        let key = match kind {
+            Kind::LightingOrigin | Kind::SpotlightTarget => "targetname",
+            Kind::Spot => "target",
+            Kind::StaticProp => "lightingorigin",
+            _ => return Ok(()),
+        };
+        let Some(raw) = entity.properties.get(key).filter(|raw| !raw.is_empty()) else {
+            return Ok(());
+        };
+        let path = occurrence.steps().map(|step| step.helper);
+        let name = self.compose(&path.collect::<Vec<_>>(), raw, work, control)?;
+        charge(work, key.len() + name.len() + 1, control)?;
+        match kind {
+            Kind::LightingOrigin => self.registry.insert(&name, work, control)?,
+            Kind::SpotlightTarget => self.registry.insert_target(&name, work, control)?,
+            _ => {}
         }
+        entity.properties.set(key, name);
         Ok(())
     }
 
@@ -472,21 +449,21 @@ impl NameError {
 struct Registry {
     lighting_origins: BTreeSet<String>,
     entities: BTreeSet<String>,
-    /// With the root instance that has the name.
-    generated: BTreeMap<String, u32>,
+    generated: BTreeSet<String>,
+    /// Names of the instance that is being placed.
+    placed: BTreeSet<String>,
 }
 
 impl Registry {
-    pub fn new(parent: &Vmf, work: &mut usize, control: &Control) -> Result<Self, String> {
+    pub fn new(parent: &Vmf, control: &Control) -> Result<Self, String> {
         let mut registry = Self::default();
         for entity in parent.entities.iter().filter(|entity| !entity.hidden) {
-            charge(work, 1, control)?;
+            control.checkpoint()?;
             let class = entity.classname();
             let is_origin = class.is_some_and(|class| class.eq_ignore_ascii_case("info_lighting"));
             let properties = entity.properties.iter();
             let names = properties.filter(|(key, _)| key.eq_ignore_ascii_case("targetname"));
             for (_, name) in names {
-                charge(work, name.len(), control)?;
                 let name = name.to_ascii_lowercase();
                 if is_origin {
                     registry.lighting_origins.insert(name.clone());
@@ -500,7 +477,6 @@ impl Registry {
     pub fn insert(
         &mut self,
         name: &str,
-        root: u32,
         work: &mut usize,
         control: &Control,
     ) -> Result<(), NameError> {
@@ -511,25 +487,28 @@ impl Registry {
                 "Scoped lighting origin name collides with a visible root helper: {name}"
             )));
         }
-        if self.generated.contains_key(&folded) {
+        if self.is_generated(&folded) {
             return Err(NameError::Unusable(format!(
                 "Scoped lighting origin name collides with another generated helper: {name}"
             )));
         }
-        self.generated.insert(folded, root);
+        self.placed.insert(folded);
         Ok(())
+    }
+
+    fn is_generated(&self, folded: &str) -> bool {
+        self.placed.contains(folded) || self.generated.contains(folded)
     }
 
     pub fn insert_target(
         &mut self,
         name: &str,
-        root: u32,
         work: &mut usize,
         control: &Control,
     ) -> Result<(), NameError> {
         charge(work, name.len(), control)?;
         let folded = name.to_ascii_lowercase();
-        if self.generated.contains_key(&folded) {
+        if self.is_generated(&folded) {
             return Err(NameError::Unusable(format!(
                 "Scoped spotlight target name collides with another generated helper: {name}"
             )));
@@ -539,6 +518,6 @@ impl Registry {
                 "Scoped spotlight target name collides with a visible root entity: {name}"
             )));
         }
-        self.insert(name, root, work, control)
+        self.insert(name, work, control)
     }
 }

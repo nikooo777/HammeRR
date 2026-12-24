@@ -151,6 +151,10 @@ fn suggestions(values: Vec<(String, String)>, typed: &str) -> ModelRc<Suggestion
 }
 
 pub fn refresh(window: &ConnectionWindow, session: &Session) {
+    session.show_connection_draft(Actor::User, |session| show(window, session));
+}
+
+fn show(window: &ConnectionWindow, session: &Session) {
     window.set_warnings(session.instances_notice().unwrap_or_default().into());
     if session
         .connection_draft()
@@ -223,7 +227,7 @@ pub fn refresh(window: &ConnectionWindow, session: &Session) {
         _ => 2,
     });
     let outputs = session.connection_outputs(source);
-    let inputs = session.connection_inputs(source, fields.target.trim());
+    let inputs = session.connection_inputs(source, &fields.target);
     let inputs = inputs.unwrap_or_default();
     window.set_output_help(
         outputs
@@ -263,7 +267,7 @@ pub fn refresh(window: &ConnectionWindow, session: &Session) {
     window.set_target_help(
         targets
             .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(&fields.target))
+            .find(|(name, _)| name.eq_ignore_ascii_case(fields.target.trim()))
             .map(|(_, description)| description.clone())
             .unwrap_or_default()
             .into(),
@@ -417,6 +421,10 @@ pub fn load_batch_selection(window: &ConnectionBatchWindow, session: &Session) {
 }
 
 pub fn refresh_batch(window: &ConnectionBatchWindow, session: &Session) {
+    session.show_connection_draft(Actor::User, |session| show_batch(window, session));
+}
+
+fn show_batch(window: &ConnectionBatchWindow, session: &Session) {
     let report = session.connection_batch_report();
     window.set_has_plan(!report.is_null());
     window.set_current_capture(window.get_snapshot().as_str() == session.connection_batch_stamp());

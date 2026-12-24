@@ -1,9 +1,9 @@
 use crate::identity::id_string;
 use glam::DVec3;
-use map_core::references::InstanceRecipient;
 use map_core::{Document, EditError, ObjectId, repeat};
 use serde_json::{Value, json};
 
+use super::link_check::Reach;
 pub use super::transform_pivot::PivotSource;
 use super::{Actor, NewNames, SelectMode, Session};
 
@@ -68,7 +68,7 @@ impl Intent {
 pub struct Preview {
     pub document: Document,
     pub result: repeat::Result,
-    in_instances: Option<Vec<InstanceRecipient>>,
+    reach: Option<Reach>,
     token: u64,
     sources: Vec<ObjectId>,
     plan: repeat::Plan,
@@ -324,7 +324,7 @@ impl Session {
         self.geometry.repeat.preview = Some(Preview {
             document: tried.document,
             result: tried.result,
-            in_instances: tried.in_instances,
+            reach: tried.reach,
             token: self.geometry.repeat.serial,
             sources: sources.to_vec(),
             plan,
@@ -351,8 +351,8 @@ impl Session {
         };
         let expected_result = preview.result.clone();
         let definitions = self.definitions.clone();
-        let shown = preview.in_instances.clone();
-        let in_instances = self.still_reached(shown.as_deref())?;
+        let shown = preview.reach.clone();
+        let in_instances = self.still_reached(shown.as_ref())?;
         let result = self.edit_as_shown(
             actor,
             if kind == "array" {
@@ -361,7 +361,7 @@ impl Session {
                 "surface scatter"
             },
             NewNames::Unplanned,
-            shown.as_deref(),
+            shown.as_ref(),
             |tx| {
                 tx.set_recipients_in_instances(in_instances);
                 let result = repeat::create_plan(tx, &sources, &plan, &definitions)?;

@@ -12,7 +12,6 @@ use std::time::Instant;
 use glam::{DVec2, DVec3};
 use map_core::document::ChangeKind;
 use map_core::query::{self, Hit, Ray};
-use map_core::references::InstanceRecipient;
 use map_core::surface::{self, FaceId, SurfaceEdit};
 use map_core::{Document, EditError, ObjectId, Transaction};
 use render::{Camera, MaterialLibrary, Projection, SceneMesh, ViewOptions};
@@ -24,7 +23,7 @@ use source_formats::vmf::{Vmf, parse_vec3};
 use crate::game;
 use crate::inspector;
 use crate::spatial;
-use link_check::{LinkCheck, NewNames};
+use link_check::{LinkCheck, NewNames, Reach};
 use save_all::MapFile;
 
 pub mod arrangement;
@@ -2271,7 +2270,7 @@ impl Session {
         actor: Actor,
         label: &str,
         new_names: NewNames<'_>,
-        shown: Option<&[InstanceRecipient]>,
+        shown: Option<&Reach>,
         f: impl FnOnce(&mut Transaction) -> Result<R, EditError>,
     ) -> Result<R, String> {
         let before = self.document.revision();

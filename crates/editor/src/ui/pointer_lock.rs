@@ -3,6 +3,7 @@ use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::{Mutex, Weak},
+    time::{Duration, Instant},
 };
 
 use editor_core::shortcuts::{canonical_key, canonical_physical_key};
@@ -395,8 +396,19 @@ type FocusedText = (ItemWeak, slint::SharedString);
 /// What an input method composes text for.
 struct Composition {
     began_with: FocusedText,
-    /// Its text can still arrive as the next event.
     is_over: bool,
+    /// When the editor had handled everything that came with its end.
+    handled_since: Option<Instant>,
+}
+
+/// The text can arrive a moment after the composition is over.
+const COMPOSED_TEXT_DELAY: Duration = Duration::from_millis(100);
+
+impl Composition {
+    fn is_settled(&self) -> bool {
+        let handled = self.handled_since;
+        handled.is_some_and(|since| since.elapsed() >= COMPOSED_TEXT_DELAY)
+    }
 }
 
 #[derive(Default)]
@@ -423,6 +435,13 @@ impl Keyboard {
         event: &WindowEvent,
         focused: impl FnOnce() -> Option<FocusedText>,
     ) -> Option<FocusedText> {
+        if self
+            .composition
+            .as_ref()
+            .is_some_and(Composition::is_settled)
+        {
+            self.composition = None;
+        }
         let is_over = self.composition.as_ref().is_none_or(|it| it.is_over);
         match event {
             WindowEvent::Ime(Ime::Preedit(text, _)) if !text.is_empty() => {
@@ -430,6 +449,7 @@ impl Keyboard {
                     self.composition = focused().map(|began_with| Composition {
                         began_with,
                         is_over: false,
+                        handled_since: None,
                     });
                 }
             }
@@ -450,6 +470,14 @@ impl Keyboard {
             _ => {}
         }
         None
+    }
+
+    fn events_are_handled(&mut self) {
+        if let Some(composition) = &mut self.composition
+            && composition.is_over
+        {
+            composition.handled_since.get_or_insert_with(Instant::now);
+        }
     }
 
     fn retire_pending(&mut self) {
@@ -764,6 +792,11 @@ impl CustomApplicationHandler for Handler {
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) -> EventResult {
         finish_input();
+        KEYBOARDS.with_borrow_mut(|keyboards| {
+            keyboards
+                .values_mut()
+                .for_each(Keyboard::events_are_handled);
+        });
         EventResult::Propagate
     }
 

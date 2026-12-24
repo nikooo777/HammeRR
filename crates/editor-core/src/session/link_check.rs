@@ -312,12 +312,19 @@ impl InstancesAtCut {
     }
 }
 
+/// Who links can find in instances before and after an edit that copies them.
+/// Nobody is known in a map that is too large, which an edit can change.
+#[derive(Clone, PartialEq)]
+pub(super) struct Reach {
+    before: Vec<InstanceRecipient>,
+    after: Vec<InstanceRecipient>,
+}
+
 /// An edit in a copy of the map.
 pub(super) struct Tried<R> {
     pub(super) document: Document,
     pub(super) result: R,
-    /// If the edit copies links: who they can find in instances now.
-    pub(super) in_instances: Option<Vec<InstanceRecipient>>,
+    pub(super) reach: Option<Reach>,
 }
 
 fn are_same<'a>(
@@ -435,15 +442,15 @@ impl LinkCheck<'_> {
         new_names: NewNames<'_>,
         edit: impl FnOnce(&mut Transaction) -> Result<R, EditError>,
     ) -> Result<Tried<R>, EditError> {
-        let mut in_instances = None;
+        let mut reach = None;
         let result = document.edit_with_finalizer(label, edit, |tx, _| {
-            in_instances = self.check(tx, new_names, None)?;
+            reach = self.check(tx, new_names, None)?;
             Ok(())
         })?;
         Ok(Tried {
             document,
             result,
-            in_instances,
+            reach,
         })
     }
 
@@ -496,8 +503,8 @@ impl LinkCheck<'_> {
         self,
         tx: &Transaction<'_>,
         new_names: NewNames<'_>,
-        shown: Option<&[InstanceRecipient]>,
-    ) -> Result<Option<Vec<InstanceRecipient>>, EditError> {
+        shown: Option<&Reach>,
+    ) -> Result<Option<Reach>, EditError> {
         let changes = tx.name_changes();
         let planned = tx.planned_recipients();
         let is_restored = matches!(new_names, NewNames::Restored(_));
@@ -513,16 +520,19 @@ impl LinkCheck<'_> {
         }
         let map = after.with(tx.document());
         let changes_instances = !changes.instances.is_empty();
-        let in_reach = planned.map(|_| map.recipients_in_instances());
-        if let Some((planned, in_reach)) = planned.zip(in_reach.as_deref()) {
+        let reach = planned.map(|planned| Reach {
+            before: planned.to_vec(),
+            after: map.recipients_in_instances(),
+        });
+        if let Some(reach) = &reach {
             let is_changed = |id: u32| changes.instances.contains(&id);
-            let others = in_reach.iter();
+            let others = reach.after.iter();
             let others = others.filter(|recipient| !is_in_one_of(recipient, is_changed));
             let is_known = || !after.is_too_large && !before.is_too_large;
-            if !are_same(planned.iter(), others) && is_known() {
+            if !are_same(reach.before.iter(), others) && is_known() {
                 return Err(EditError::Invalid(CHANGED_DURING_CHECK.into()));
             }
-            if shown.is_some_and(|shown| shown != in_reach) {
+            if shown.is_some_and(|shown| shown.after != reach.after) {
                 return Err(EditError::Invalid(INSTANCE_CHANGED.into()));
             }
         }
@@ -566,7 +576,7 @@ impl LinkCheck<'_> {
                 now_in_instances: before.now_in(&after),
             }
         })?;
-        Ok(in_reach)
+        Ok(reach)
     }
 }
 
@@ -607,8 +617,10 @@ impl Session {
                     unusable: built.unusable.into_keys().collect(),
                     files: built.files,
                 };
-                let is_same =
-                    |old: Shown| old.map != now.map || now.leads_to_same(&old, &self.document);
+                let edits = |shown: &Shown| (shown.map.0, shown.map.1);
+                let is_same = |old: Shown| {
+                    edits(&old) != edits(&now) || now.leads_to_same(&old, &self.document)
+                };
                 if !old.is_none_or(is_same) {
                     let serial = &self.shown_instances.serial;
                     serial.set(serial.get() + 1);
@@ -652,15 +664,15 @@ impl Session {
         }
     }
 
-    /// The files can change between two looks, just before something is applied.
-    pub(super) fn keep_shown_instances(&self) -> Result<(), String> {
-        let shown = self.shown_instances.serial();
+    /// Whether the files of instances still are what someone has `seen`. They can
+    /// change between two looks, just before something is applied.
+    pub(super) fn keep_seen_instances(&self, seen: u64) -> Result<(), String> {
         if let Some(shown) = &mut *self.shown_instances.shown.borrow_mut()
             && shown.can_change()
         {
             shown.retry_after = Duration::ZERO;
         }
-        match self.instances_serial_now() == shown {
+        match self.instances_serial_now() == seen {
             true => Ok(()),
             false => Err(CHANGED_JUST_NOW.into()),
         }
@@ -725,16 +737,13 @@ impl Session {
     /// The same for an applied copy, if it still is what the preview showed.
     pub(super) fn still_reached(
         &self,
-        shown: Option<&[InstanceRecipient]>,
+        shown: Option<&Reach>,
     ) -> Result<Option<Vec<InstanceRecipient>>, String> {
         let Some(shown) = shown else {
             return Ok(None);
         };
         let now = self.recipients_in_instances();
-        let is_here = |instance: u32| self.document.entity(instance).is_some();
-        let shown = shown.iter();
-        let shown = shown.filter(|recipient| is_in_one_of(recipient, is_here));
-        if !are_same(shown, now.iter()) {
+        if !are_same(shown.before.iter(), now.iter()) {
             return Err(INSTANCE_CHANGED.into());
         }
         Ok(Some(now))

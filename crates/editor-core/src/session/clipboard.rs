@@ -4,11 +4,10 @@ use std::{
 };
 
 use glam::DVec3;
-use map_core::references::InstanceRecipient;
 use map_core::{Document, EditError, ObjectId, Transaction, edit, transfer};
 use serde_json::{Value, json};
 
-use super::link_check::{InstancesAtCut, Tried};
+use super::link_check::{InstancesAtCut, Reach, Tried};
 use super::{Actor, NewNames, SelectMode, Session};
 
 mod native;
@@ -22,7 +21,7 @@ pub trait Transport: Send {
 pub struct Preview {
     pub document: Document,
     pub result: transfer::Result,
-    in_instances: Option<Vec<InstanceRecipient>>,
+    reach: Option<Reach>,
     token: u64,
     generation: u64,
     revision: u64,
@@ -573,7 +572,7 @@ impl Session {
         self.geometry.clipboard.preview = Some(Preview {
             document: pasted.document,
             result: pasted.result,
-            in_instances: pasted.in_instances,
+            reach: pasted.reach,
             token: self.geometry.clipboard.serial,
             generation: self.document_generation,
             revision: self.document.revision(),
@@ -668,8 +667,8 @@ impl Session {
         let options = preview.options;
         let payload = self.geometry.clipboard.payload.clone().unwrap();
         let catalog = self.definitions.clone();
-        let shown = preview.in_instances.clone();
-        let in_instances = self.still_reached(shown.as_deref())?;
+        let shown = preview.reach.clone();
+        let in_instances = self.still_reached(shown.as_ref())?;
         let paste = |tx: &mut Transaction| {
             tx.set_recipients_in_instances(in_instances);
             let result = transfer::paste(tx, &payload, options, &catalog)?;
@@ -682,7 +681,7 @@ impl Session {
         };
         let at_cut = self.instances_at_cut();
         let new_names = names_of_paste(&options, &at_cut);
-        let shown = shown.as_deref();
+        let shown = shown.as_ref();
         let result = self.edit_as_shown(actor, "paste objects", new_names, shown, paste)?;
         self.select(&result.objects, SelectMode::Replace)?;
         if let Some(note) = narrowed_links_note(narrowed_by_paste(&payload, &options)) {

@@ -67,6 +67,7 @@ pub const MAX_DEPTH: usize = 32;
 pub const MAX_FIELD_BYTES: usize = 512;
 pub const MAX_GEOMETRY_WORK: usize = 64_000_000;
 const MAX_WASTED_WORK: usize = MAX_GEOMETRY_WORK / 4;
+const MAX_SURVEY_WORK: usize = MAX_GEOMETRY_WORK * 4;
 pub const MAX_PARENT_BYTES: u64 = 128 * 1024 * 1024;
 pub const MAX_TERRAIN_SOURCE_VERTICES: usize = 65_536;
 pub const MAX_TERRAIN_EXPANDED_VERTICES: usize = 262_144;
@@ -1557,7 +1558,8 @@ fn prepare_purpose_roots<'a>(
     source
         .verify(control)
         .map_err(|error| failure(first, error.to_string()))?;
-    let mut expansion = expand::Expansion::new(vmf, source, control, report, purpose, order_work);
+    let expansion = expand::Expansion::new(vmf, source, control, report, purpose, order_work);
+    let mut expansion = expansion.map_err(|error| Diagnostic::error(error, None, None))?;
     let skips_unusable = matches!(purpose, PreparationPurpose::Entities(_));
     let mut unusable = names::Unusable::new();
     let mut leave_out = |root: &Entity, problem: Diagnostic| {
@@ -1570,18 +1572,18 @@ fn prepare_purpose_roots<'a>(
     let mut surveyed = Vec::with_capacity(helpers.len());
     for root in helpers {
         match expansion.survey(root) {
-            Ok(()) => surveyed.push(root),
+            Ok(survey) => surveyed.push((root, survey)),
             Err(error) => leave_out(root, refusal(root, error))?,
         }
     }
     expansion
-        .begin_placing(vmf, &order_plan)
+        .begin_placing(&order_plan)
         .map_err(|error| Diagnostic::error(error, None, None))?;
     let mut document =
         Document::try_new(vmf.clone()).map_err(|error| failure(first, error.to_string()))?;
     let mut placed = Vec::with_capacity(surveyed.len());
-    for root in surveyed {
-        match expansion.place(&mut document, root) {
+    for (root, survey) in surveyed {
+        match expansion.place(&mut document, root, survey) {
             Ok(()) => placed.push(root),
             Err(problem) => leave_out(root, problem)?,
         }

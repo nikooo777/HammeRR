@@ -305,7 +305,7 @@ pub(in crate::mcp) fn connection_json(record: ConnectionRecord) -> Value {
 }
 
 pub(in crate::mcp) fn connection_draft_json(session: &Session) -> Value {
-    session.connection_draft_report()
+    session.show_connection_draft(Actor::Agent, Session::connection_draft_report)
 }
 
 pub(in crate::mcp) fn connection_guard(

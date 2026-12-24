@@ -9,7 +9,7 @@ pub(super) struct Budget {
     source_vertices: usize,
     pub patches: usize,
     pub vertices: usize,
-    work: usize,
+    pub work: usize,
 }
 
 struct Grid {

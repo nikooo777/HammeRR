@@ -22,6 +22,12 @@ pub(super) struct State {
     pub(super) worker: Slot,
 }
 
+impl State {
+    pub(super) fn shown_state(&self) -> (u64, Option<&'static str>) {
+        (self.serial, self.form.as_ref().map(|form| form.status))
+    }
+}
+
 struct Form {
     token: u64,
     owner: Actor,

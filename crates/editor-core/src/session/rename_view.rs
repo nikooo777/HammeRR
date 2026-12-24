@@ -1,4 +1,4 @@
-use map_core::references::{Change, Location, Reach};
+use map_core::references::{Change, Location, Lookup, Reach};
 use serde::Serialize;
 
 use super::Session;
@@ -115,15 +115,18 @@ impl Session {
                 )
             }
         };
-        if change.reach != Reach::Same {
+        let is_build_link = reference.lookup != Lookup::Game;
+        if change.reach != Reach::Same || change.review && is_build_link {
             explanation.clone_from(&change.reason);
         } else if change.review {
             explanation = if reference.target.contains('*') && reference.certain {
-                if map_core::connections::name_matches(new_name, &reference.target) {
+                if map_core::connections::link_finds(new_name, &reference.target) {
                     "This pattern will now include the renamed entity. Check whether that is intended.".into()
                 } else {
                     "This pattern will no longer include the renamed entity. Check whether that is intended.".into()
                 }
+            } else if reference.read_as_name && !reference.declared {
+                change.reason.clone()
             } else if !reference.declared {
                 "This text matches the old name. Check whether it should use the new name; it will stay unchanged here.".into()
             } else if !reference.certain {
@@ -149,7 +152,7 @@ impl Session {
                 "This text matches the entity’s name. It may be an intended link.".into()
             } else if !reference.certain {
                 "This field matches the name, but its reference needs verification.".into()
-            } else if reference.target.starts_with('!') {
+            } else if reference.is_resolved_in_game() {
                 "This recipient is chosen when the game runs; renaming does not change it.".into()
             } else if reference.target.contains('*') {
                 "This pattern still includes the renamed entity. No edit is needed.".into()

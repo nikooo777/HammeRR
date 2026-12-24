@@ -1,6 +1,30 @@
 // Copyright © SixtyFPS GmbH <info@slint.dev>
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 
+/// The editor allows each step of a slider at the moment it happens, because
+/// the value can belong to something that was replaced since the slider was grabbed.
+/// Only the slider that was grabbed last may change. One that disappears cannot
+/// let go, so the next one simply takes over.
+export global SliderDrag {
+    in-out property <bool> active;
+    out property <int> last-turn;
+    callback refuses-grab(by-key: bool) -> bool;
+    callback refuses-step(by-key: bool) -> bool;
+    /// Number boxes and lists ask this before each change.
+    callback refuses-number(typed: bool) -> bool;
+    /// Number boxes and lists ask this when an arrow key changes them.
+    callback refuses-number-key(repeat: bool) -> bool;
+    /// Text fields for numbers ask this before each key.
+    callback refuses-text(key: string) -> bool;
+    callback number-focused();
+
+    public function begin() -> int {
+        self.last-turn += 1;
+        self.active = true;
+        return self.last-turn;
+    }
+}
+
 export component SliderBase {
     in property <bool> enabled <=> touch-area.enabled;
     in property <float> minimum: 0;
@@ -22,10 +46,30 @@ export component SliderBase {
 
     callback changed(value: float);
     callback released(value: float);
+    callback drag-started();
+    callback drag-cancelled();
 
+    private property <bool> held-by-key;
+    private property <bool> forward-held;
+    private property <bool> back-held;
+    private property <bool> home-held;
+    private property <bool> end-held;
+    private property <int> turn;
+    private property <bool> may-change: SliderDrag.active && root.turn == SliderDrag.last-turn;
     private property <length> ref-size: !root.vertical ? root.handle-width : root.handle-height;
 
     forward-focus: focus-scope;
+
+    function begin() {
+        root.turn = SliderDrag.begin();
+        root.drag-started();
+    }
+
+    function finish() {
+        if (root.turn == SliderDrag.last-turn) {
+            SliderDrag.active = false;
+        }
+    }
 
     touch-area := TouchArea {
         property <float> pressed-value;
@@ -33,32 +77,55 @@ export component SliderBase {
         width: 100%;
         height: 100%;
 
+        function cancel() {
+            if (root.handle-pressed) {
+                root.handle-pressed = false;
+                root.finish();
+                root.drag-cancelled();
+            }
+        }
+
         pointer-event(event) => {
+            if (event.kind == PointerEventKind.cancel) {
+                self.cancel();
+                return;
+            }
             if (event.button != PointerEventButton.left) {
                 return;
             }
 
             if (event.kind == PointerEventKind.up) {
-                if (root.handle-pressed) {
+                if (root.handle-pressed && root.may-change) {
+                    root.handle-pressed = false;
+                    root.finish();
                     root.released(root.value);
+                } else {
+                    self.cancel();
                 }
-                root.handle-pressed = false;
                 return;
             }
 
-
+            if (SliderDrag.refuses-grab(false)) {
+                return;
+            }
+            focus-scope.let-go();
+            focus-scope.focus();
+            root.begin();
+            root.handle-pressed = true;
             if (!root.handle-has-hover) {
                 root.set-value((!root.vertical ? root.size-to-value(touch-area.mouse-x, root.width) :
                     root.size-to-value(root.height - touch-area.mouse-y, root.height)) + root.minimum);
             }
 
             self.pressed-value = value;
-            focus-scope.focus();
-            root.handle-pressed = true;
         }
 
         moved => {
-            if (!self.enabled) {
+            if (!self.enabled || !root.handle-pressed) {
+                return;
+            }
+            if (!root.may-change || SliderDrag.refuses-step(false)) {
+                self.cancel();
                 return;
             }
 
@@ -75,22 +142,65 @@ export component SliderBase {
         height: 0;
         enabled: root.enabled;
 
+        function let-go() {
+            root.forward-held = false;
+            root.back-held = false;
+            root.home-held = false;
+            root.end-held = false;
+            if (root.held-by-key) {
+                root.held-by-key = false;
+                root.finish();
+                root.drag-cancelled();
+            }
+        }
+
+        function note-key(key: string, held: bool) {
+            if (key == Key.RightArrow || key == Key.UpArrow) {
+                root.forward-held = held;
+            } else if (key == Key.LeftArrow || key == Key.DownArrow) {
+                root.back-held = held;
+            } else if (key == Key.Home) {
+                root.home-held = held;
+            } else if (key == Key.End) {
+                root.end-held = held;
+            }
+        }
+
+        function step-to(value: float, event: KeyEvent) {
+            if (!root.held-by-key) {
+                if (event.repeat || SliderDrag.refuses-grab(true)) {
+                    return;
+                }
+                root.held-by-key = true;
+                root.begin();
+            } else if (!root.may-change || SliderDrag.refuses-step(true)) {
+                self.let-go();
+                return;
+            }
+            self.note-key(event.text, true);
+            root.set-value(value);
+        }
+
+        focus-lost => {
+            self.let-go();
+        }
+
         key-pressed(event) => {
             if (!self.enabled || root.step <= 0) {
                 return reject;
             }
 
             if ((!vertical && event.text == Key.RightArrow) || (vertical && event.text == Key.UpArrow)) {
-                root.increment();
+                self.step-to(root.value + root.step, event);
                 return accept;
             } else if ((!vertical && event.text == Key.LeftArrow) || (vertical && event.text == Key.DownArrow)) {
-                root.decrement();
+                self.step-to(root.value - root.step, event);
                 return accept;
             } else if (event.text == Key.Home) {
-                root.set-value(root.minimum);
+                self.step-to(root.minimum, event);
                 return accept;
             } else if (event.text == Key.End) {
-                root.set-value(root.maximum);
+                self.step-to(root.maximum, event);
                 return accept;
             }
 
@@ -99,12 +209,23 @@ export component SliderBase {
 
         key-released(event) => {
             if (!self.enabled) {
+                self.let-go();
                 return reject;
             }
             if (!vertical && event.text == Key.RightArrow) || (vertical && event.text == Key.DownArrow)
                || (!vertical && event.text == Key.LeftArrow) || (vertical && event.text == Key.UpArrow)
                || event.text == Key.Home || event.text == Key.End {
-                root.released(root.value);
+                self.note-key(event.text, false);
+                if (root.forward-held || root.back-held || root.home-held || root.end-held) {
+                    return accept;
+                }
+                if (root.held-by-key && root.may-change && !SliderDrag.refuses-step(true)) {
+                    root.held-by-key = false;
+                    root.finish();
+                    root.released(root.value);
+                } else {
+                    self.let-go();
+                }
             }
             return accept;
         }
@@ -124,11 +245,13 @@ export component SliderBase {
         root.changed(root.value);
     }
 
-    public function increment() {
-        root.set-value(root.value + root.step);
-    }
-
-    public function decrement() {
-        root.set-value(root.value - root.step);
+    public function move-once(value: float) {
+        if (root.handle-pressed || root.held-by-key || SliderDrag.refuses-grab(true)) {
+            return;
+        }
+        root.begin();
+        root.set-value(value);
+        root.finish();
+        root.released(root.value);
     }
 }

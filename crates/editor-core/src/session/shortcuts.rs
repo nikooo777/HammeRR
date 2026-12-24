@@ -108,8 +108,11 @@ impl Session {
     pub fn keyboard_shortcuts_snapshot(&self) -> Snapshot {
         self.shortcuts.authority().snapshot()
     }
+    pub(super) fn keyboard_shortcuts_serial(&self) -> u64 {
+        self.shortcuts.authority().serial()
+    }
     pub fn shortcuts_stamp(&self) -> String {
-        self.shortcuts.authority().serial().to_string()
+        self.keyboard_shortcuts_serial().to_string()
     }
     pub fn shortcuts_error_message(&self) -> Option<String> {
         self.keyboard_shortcuts_snapshot().error
@@ -208,6 +211,9 @@ impl Session {
             .shortcuts
             .authority()
             .change(snapshot, action, bindings)?;
+        if action == "reload" && self.shortcuts_stamp() == snapshot {
+            return Ok(result);
+        }
         self.log(
             actor,
             match action {
@@ -236,13 +242,19 @@ impl Session {
         ids: &[ObjectId],
         offset: DVec3,
     ) -> Result<Vec<ObjectId>, String> {
+        self.ensure_rename_decided()?;
+        let catalog = self.definitions.clone();
+        let in_instances = self.reached_by_copies(ids);
         let copies = self.edit(
             actor,
             &format!(
                 "duplicate {}",
                 crate::count::count(ids.len(), "object", "objects")
             ),
-            |tx| edit::duplicate(tx, ids, offset),
+            |tx| {
+                tx.set_recipients_in_instances(in_instances);
+                map_core::repeat::duplicate_with_own_path_names(tx, ids, offset, &catalog)
+            },
         )?;
         self.select(&copies, SelectMode::Replace)?;
         Ok(copies)

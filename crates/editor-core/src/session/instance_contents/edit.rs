@@ -199,6 +199,12 @@ impl Proposal {
 }
 
 impl Preview {
+    /// The open map may still link to what has another name now.
+    pub(super) fn keep_links(&self, session: &Session) -> Result<(), String> {
+        let links = session.link_check();
+        links.check_file(session.document(), &self.file, &self.text)
+    }
+
     pub fn report(&self) -> Value {
         json!({"file":self.file,"ids":self.ids.iter().copied().map(id_string).collect::<Vec<_>>(),
             "change":self.change,"description":self.change.description(),"owner":self.actor.label()})
@@ -314,6 +320,7 @@ impl Session {
             .clone()
             .ok_or("Preview a child edit first")?;
         authorize(edit.actor, actor)?;
+        edit.keep_links(self)?;
         let guard = ready.dependencies.clone().ok_or("No child dependencies")?;
         let source = guard.child_source(&edit.file)?;
         let destination = BoundDestination::capture(source.path(), Policy::ReplaceEntry)

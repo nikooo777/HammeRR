@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, Model, VecModel};
 
-use crate::docked_tool::Link;
+use crate::docked_tool::{Link, has_same_selection, selection_stamp};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
 use crate::{AppWindow, MergeRow, MergeTool};
@@ -25,15 +25,6 @@ fn parameters(tool: &MergeTool) -> Result<Vec<u32>, String> {
 fn can_preview(tool: &MergeTool) -> bool {
     parameters(tool)
         .is_ok_and(|sources| (2..=map_core::merge::MAX_BRUSHES).contains(&sources.len()))
-}
-
-fn source(session: &Session) -> String {
-    format!(
-        "{}:{}:{:?}",
-        session.document_generation(),
-        session.document().revision(),
-        session.selected_ids()
-    )
 }
 
 fn row(source: &editor_core::session::carving::Source, selected: bool) -> MergeRow {
@@ -59,7 +50,7 @@ pub fn open(tool: &MergeTool, session: &mut Session) {
 }
 
 fn refresh(tool: &MergeTool, session: &mut Session) {
-    let source = source(session);
+    let source = selection_stamp(session);
     let unchanged = tool.get_source() == source;
     if !unchanged {
         if let Ok(token) = tool.get_token().parse::<u64>() {
@@ -76,7 +67,7 @@ fn refresh(tool: &MergeTool, session: &mut Session) {
                 .map(|id| id.as_u64().unwrap() as u32)
                 .collect::<Vec<_>>()
         })
-    } else if unchanged {
+    } else if has_same_selection(&tool.get_source(), &source) {
         parameters(tool).ok()
     } else {
         None
@@ -126,8 +117,16 @@ fn refresh(tool: &MergeTool, session: &mut Session) {
 }
 
 pub fn refresh_changed(tool: &MergeTool, session: &mut Session) {
-    if tool.get_stamp() != session.merge_stamp() || tool.get_source() != source(session) {
+    if tool.get_stamp() != session.merge_stamp() || tool.get_source() != selection_stamp(session) {
         refresh(tool, session);
+    }
+}
+
+fn show_new_sources(tool: &MergeTool, session: &mut Session) {
+    refresh(tool, session);
+    if tool.get_ready() {
+        tool.set_ready(false);
+        tool.set_preview_due(true);
     }
 }
 
@@ -191,6 +190,10 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         move || {
             link.with(|app, session| {
                 let tool = &app.global::<MergeTool>();
+                if tool.get_source() != selection_stamp(session) {
+                    show_new_sources(tool, session);
+                    return;
+                }
                 let result = preview(tool, session);
                 refresh(tool, session);
                 tool.set_message(result.err().unwrap_or_default().into());

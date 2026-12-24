@@ -485,7 +485,7 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
 
 fn print_lighting_progress(progress: &compiler::lighting::LightingProgress) {
     println!(
-        "Lighting attempted work: preparation {} · LDR {} · HDR {} · shared {} / {} · {} sampling · {:?}/{:?} · {}",
+        "Lighting work: preparation {} · LDR {} · HDR {} · shared {} / {} · {} sampling · {:?}/{:?} · {}",
         progress.preparation_work,
         progress.ldr_work,
         progress.hdr_work,

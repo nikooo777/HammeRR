@@ -27,6 +27,24 @@ Use `--no-mcp` to disable HTTP access.
 The **Agent** panel in the editor shows each agent action with the tool that made it.
 Agent transform previews appear in the viewport as **Agent preview**, with the same Apply and Cancel controls as your own.
 
+You and the agent share one selection. When the agent changes it, a click or key that
+would act on it is ignored for a third of a second, and the status bar says so. So is a
+click that you hold while the agent changes it. The same applies to a new clipboard, to
+a tool panel or Clip whose preview or settings the agent changes, and to an asset you drop
+into a view. A switch or button also waits until it shows what the agent changed, for
+example the exposure of a preview, and one that you hold is let go without a click. Lists
+that all open maps share, such as build recipes, count for every map. After any other edit, a tool panel, **Undo** and **Redo** wait only until the
+new state of the map is shown. Work that finishes in the background, such as collapsing an
+instance, counts in the same way. Check what is shown, then try again.
+A slider or number box that you are changing stops too, with the pointer or with the keys.
+Release the key or button and press it again to go on from the new value.
+A number or text that waits for **Apply** does not replace a value that changed meanwhile:
+the window first says what it is now, and **Apply** works the second time.
+Moving the view always works. So does typing, except in a window that now shows another
+draft, or in a number box that now shows another value, than the one you were typing for:
+stop for a second there, then type again.
+**Save** works too, unless a [rename](entities.md#share-a-name) still waits for your decision.
+
 ## Without a window
 
 This transport requires Linux. On Windows, use the desktop HTTP endpoint above.
@@ -246,6 +264,10 @@ For connections, pass the capture's `snapshot` and `action:"add"`, `"edit"` or
 An explicit empty string clears a field when that field permits it. Inspect
 `get_map_info.connection_draft` before Apply. Source-qualified identities prevent edits
 to unrelated rows at equal indices.
+In `get_entity_connections`, `targets` lists up to 256 entities of this map and
+`target_count` counts them all. `targets_in_instances` counts those in instances,
+which have no ID here. In `get_connection_choices`, `inputs_error` says why the inputs
+of a target could not be read, for example when an instance file is missing.
 
 Rename capture needs current `generation` and `revision`. Update takes every
 captured `{entity,new_name}` pair once. A changed proposal returns a new token;
@@ -256,8 +278,31 @@ from the original graph; Apply commits the complete plan in one Undo step.
 Entities can [share a name](entities.md#share-a-name). `begin_entity_rename` with
 `update_entity_rename` renames one entity, or all with the old name when
 `rename_group` is true. The preview lists `also_named_new` and `keeping_old_name`.
+A changed name or group returns a new `token`.
 If `requires_review` is true, inspect the marked references, then send
-`accept_review:true`.
+`accept_review:true`. This covers only the references in the last result. If others
+appear later, `requires_review` is true again. A new `targetname` in `set_entity_properties` updates the links
+that name the entity in the same **Undo** step. The whole call is refused when a link
+needs review or would lose its only entity; use `begin_entity_rename` then. With a new
+`classname` in the same call, this includes outputs that find the entity by its class.
+While `get_map_info.rename_draft.waits_for_user` is true, the user has typed a name and
+not decided yet. Until then these calls are refused: `begin_entity_rename`,
+`begin_entity_rename_batch`, `save_map`, `compile_map`, `start_compile`, `run_map`,
+`duplicate_objects`, `copy_objects`, `cut_objects`, `apply_repeat_array`, `save_prefab`,
+`replace_prefab`, `portable_map` and a new `targetname` in `set_entity_properties`.
+`cancel_entity_rename` drops the typed name.
+`duplicate_objects` keeps names, except that path nodes and trains get new ones and the
+copied links follow them. It is refused when a copied path node would lead to a node
+outside the copy, or when a link to a path also reaches an object that keeps its name.
+A call that gives an entity a new name or class is refused if that would break a link that
+works: a link with a single recipient, such as a parent, that would use the new entity
+instead, an output that finds its targets by that class, or a light or prop that needs
+exactly one entity with that name.
+Entities in instances count too, as long as the map can be built. A name that the build
+would refuse because of an instance is refused right away. So is a new name, prefix or
+postfix for an instance that cuts off a link to one of its entities. A new instance or
+another `file` is refused if its entities would take over a link.
+In a map with instances, rename one name at a time: `get_entity_rename_batch` refuses there.
 
 ## Saved colors
 
@@ -398,8 +443,11 @@ Both include expanded instances. Use `compile_map` to enforce the
 
 `run_map_checks` also checks visible CS:S objectives. Use `buy_zone_team`,
 `hostage_setup`, `entity_geometry` and `objective_slots` to find setup errors
-and radar limits. A bomb mount with no match gives `missing_reference`.
-Multiple matches give `ambiguous_bomb_mount`. The single and batch rename
+and radar limits. A link with no match gives `missing_reference`, also when the build
+cannot use the class of the entity with that name. `ambiguous_reference` means that the
+build needs exactly one entity there and finds several. `reference_unchecked` means that
+the target could not be checked, for example because an instance could not be read.
+Multiple matches for a bomb mount give `ambiguous_bomb_mount`. The single and batch rename
 tools update exact `func_bomb_target.bomb_mount_target` references.
 
 ## Entity-definition metadata
@@ -920,7 +968,11 @@ Call `save_all_named_maps {}` without a document selector.
 Inspect every document result.
 `complete:false` means at least one map needs attention; successful peer saves remain saved.
 Unnamed dirty maps need `save_map` with a destination.
-Pending previews must be applied or cancelled first.
+Pending previews must be applied or cancelled first. `typed_value` in
+`pending_reviews` means that the user is typing in the Inspector of that map. The map
+gets the value when the user leaves the field or `show_document` shows another map.
+`save_map`, `compile_map` and other tools do not wait for it: they use the map as it is
+without that text.
 
 `find_objects` accepts `classname` and `exact_class` at the top level.
 Class filters in `get_object_report` and `select_object_report` match substrings
@@ -961,7 +1013,8 @@ Cleanup or transport failures remain errors.
 ### Quit all documents
 
 1. Call `get_quit_review {}` without a document selector.
-2. Review every returned map, including hidden maps and drafts.
+2. Review every returned map, including hidden maps and drafts. A `typed_value` draft
+   is text in the Inspector that the map does not have yet.
 3. Pass the combined `review_token` and explicit `discard_changes` to `quit_all`.
 
 Use `discard_changes:true` only to discard the reviewed changes. Changed state
@@ -1944,6 +1997,11 @@ parenting or FGD orientation adjustments. Undo can restore a deleted anchor.
 New/Open clear the attachment, retaining its resolved world point or using
 selection-center mode if it was unavailable.
 
+`set_brush_extent` gives selected brushes an exact `size` or `lowest_corner`, each
+with X, Y and Z; `null` keeps an axis. It works like **Size** and **Lowest corner** in
+the Inspector: sizing keeps the lowest corner and the texture scale. One call is
+one **Undo** step.
+
 `transform_objects` accepts `pivot_source:"selection_center"`,
 `"selection_bottom"` (the lowest point below the center), `"current_transform_pivot"` or `"custom_world_point"`. Current-transform-pivot
 uses the shared resolver, including attachments. Custom source requires `pivot`;
@@ -2032,10 +2090,14 @@ Existing-name collisions receive a checked suffix. Prefix/suffix each fit
 32 UTF-8 bytes; generated names fit 128 bytes and indices stay within
 1–1,000,000. Invalid names and names that acquire existing references refuse.
 `internal:"remap"` links each copy's exact internal references to that copy;
-`"keep_original"` retains their original targets. `external:"keep"` retains
+`"keep_original"` retains their original targets. `internal` has no effect with the
+`same` naming style, because one link reaches every copy. `external:"keep"` retains
 declared named links outside the assembly and `"reject"` refuses them.
 Procedural `!` targets keep their intrinsic behavior. Ambiguous internal links
 and unsupported scripted or numeric references still refuse.
+`preview.narrowed_references` counts copied links whose name also belongs to
+entities outside the sources: the copies reach only each other. `"reject"`
+refuses them.
 
 `get_repeat_array.last_settings` is null until an array is successfully applied.
 It then reports `count`, `translation`, `rotation`, `scale`, `space`,
@@ -2529,8 +2591,8 @@ preview. It uses gravity 1500, zero wind and no collision. After Apply, use
 
 Both pick methods require an armed capture. Pixel dimensions must match the
 captured viewport. Picks use the first visible world or `func_detail` brush,
-terrain or model surface. Physics props, parented models and instance contents
-are refused. The endpoints stay at fixed world positions;
+terrain or model surface. Doors, animated or physics props, parented models and
+instance contents are refused. The endpoints stay at fixed world positions;
 placement does not bind them to moving objects or model attachments. There is
 no direct endpoint-coordinate setter.
 
@@ -2823,7 +2885,9 @@ Results also expose `diagnostic_groups`: a shared cause `title`, `count` and
 Async groups cover the retained first 100 rows; `diagnostic_count` remains the total.
 When framing is available, call `frame_build_diagnostic` with that exact
 `job_token` and `index`; optional `aspect` defaults to 1 and accepts 0.01–100.
-The result gives `recorded_position`, `captured_snapshot` and `framed_bounds`.
+The result gives `recorded_position`, `captured_snapshot`, `framed_bounds` and
+`may_be_hidden`. The last is true when a visible brush blocks the view of the position,
+or when no close, clear position was found for a leak.
 
 Only the latest finished job's first 100 rows can be framed. Coordinates can
 belong to an older map state; this does not resolve a current authored object.
@@ -2831,8 +2895,14 @@ Lighting receiver errors, including material-emission failures, missing-probe
 cell references, leaks, warnings at an entity's origin and point/spot source
 diagnostics with valid world origins are certified.
 
-A leak gives the narrowest opening on the way out. Framing it looks from the
-inside along the leak path and turns the path on.
+Errors come first, then warnings, then information, in this result and in `compile_map`.
+
+A leak gives the narrowest opening on the way out, which is usually the gap. If
+every opening is beyond the coordinate limits, it gives the origin of the entity where
+the path starts. If that opening is intended, follow the leak points outward. `object` names the
+entity where the path starts. Framing looks at the opening from the path inside
+the map, turns the path on and unloads a separately loaded pointfile. If the map
+changed after that build, its path is no longer available and stays off.
 Unclassified, model-local, invalid or absent positions remain unavailable. Active viewport
 gestures block framing. Map edits, selection, history and other drafts stay intact.
 Channel-independent unreachable/unsupported-light warnings appear once in the
@@ -3543,10 +3613,21 @@ static/detail resizing is unsupported. Stale or opaque partition plans and inval
 transformed projections reject and retain the previous preview. Valid skewed
 projections use explicit native axes.
 
+`payload.narrowed_references` counts copied links whose name also belongs to
+entities that were not copied. The pasted links reach only the pasted entities.
+The exported text keeps the count. `preview.narrowed_references` is 0 when a paste
+gives cut objects their old names back.
 Review names and links before `apply_paste`; use `cancel_paste` to discard the
 owned preview. Both take its `token`. External links require
 `keep_external_links: true`; `restore_cut_names: true` requires an unchanged
-same-map Cut.
+same-map Cut. In `payload.external_links`, an entry with `only_with_cut_names: true`
+leads outside only when `restore_cut_names` is true. With false, that link follows the
+pasted entities and needs no permission. The list shows up to 256 links, those that
+always lead outside first, and up to 32
+`destination_matches` for each; `external_link_count` and `destination_match_count` are the
+totals. `destination_matches_in_instances` counts those in instances, found by name or by
+class, which have no ID in this map. `external_link_count_only_with_cut_names` counts the
+entries of that kind.
 
 `export_clipboard` takes the exact `payload.content_revision`. Its default
 `destination: "response"` returns UTF-8 VMF text for `import_clipboard` in another
@@ -3680,7 +3761,7 @@ These groups locate the available operations.
 | [Preview defaults](preview-defaults.md) | `get_preview_defaults`, `set_preview_defaults` |
 | [Workspace layout](workspace-layout.md) | `get_workspace_preferences`, `set_workspace_layout`, `set_workspace_preferences` |
 | [Recovery](map-tools.md) | `create_recovery_snapshot`, `delete_recovery_snapshot`, `get_recovery`, `reload_recovery_settings`, `restore_recovery_snapshot`, `set_recovery_settings` |
-| [Selection](selection.md) | `begin_paint_selection`, `begin_transform_drag`, `cancel_area_selection`, `cancel_paint_selection`, `cancel_transform_preview`, `cancel_volume_selection`, `commit_area_selection`, `commit_paint_selection`, `commit_transform_preview`, `commit_volume_selection`, `delete_objects`, `duplicate_objects`, `frame_selection`, `frame_volume_selection`, `get_area_selection`, `get_object_selection_mode`, `get_paint_selection`, `get_selection`, `get_selection_defaults`, `get_selection_filters`, `get_selection_profiles`, `get_transform_handles`, `get_volume_selection`, `move_objects`, `preview_snap_to_grid`, `select`, `select_area`, `select_solids`, `select_volume`, `set_area_selection_options`, `set_object_selection_mode`, `set_paint_tool`, `set_selection_defaults`, `set_selection_filters`, `set_selection_profile`, `set_selection_mode`, `set_transform_tool`, `transform_objects`, `update_paint_selection`, `update_transform_drag` |
+| [Selection](selection.md) | `begin_paint_selection`, `begin_transform_drag`, `cancel_area_selection`, `cancel_paint_selection`, `cancel_transform_preview`, `cancel_volume_selection`, `commit_area_selection`, `commit_paint_selection`, `commit_transform_preview`, `commit_volume_selection`, `delete_objects`, `duplicate_objects`, `frame_selection`, `frame_volume_selection`, `get_area_selection`, `get_object_selection_mode`, `get_paint_selection`, `get_selection`, `get_selection_defaults`, `get_selection_filters`, `get_selection_profiles`, `get_transform_handles`, `get_volume_selection`, `move_objects`, `preview_snap_to_grid`, `select`, `select_area`, `select_solids`, `select_volume`, `set_area_selection_options`, `set_brush_extent`, `set_object_selection_mode`, `set_paint_tool`, `set_selection_defaults`, `set_selection_filters`, `set_selection_profile`, `set_selection_mode`, `set_transform_tool`, `transform_objects`, `update_paint_selection`, `update_transform_drag` |
 | [Keyboard shortcuts](keyboard-shortcuts.md) | `execute_editor_command`, `find_editor_commands`, `get_keyboard_shortcuts`, `resolve_keyboard_shortcut`, `set_keyboard_shortcuts`, `step_camera_navigation` |
 | [3D sky preview](sky.md) | `get_3d_sky_preview`, `set_3d_sky_preview` |
 | [Color correction](color-correction.md) | `get_color_correction_preview`, `load_color_correction_lut`, `set_color_correction_preview`, `clear_color_correction_lut` |

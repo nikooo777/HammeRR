@@ -378,6 +378,7 @@ fn lower_projection(
     sources: &mut Receivers,
     id: usize,
 ) -> Result<Definition, String> {
+    let projection = projection.front_facing();
     let frame = Frame::new(&projection)?;
     let mut sides = Vec::with_capacity(projection.sides.len());
     for &side in &projection.sides {

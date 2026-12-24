@@ -3,7 +3,7 @@ use std::rc::Rc;
 use map_core::clip::{TerrainBlendMode, TerrainMode};
 use slint::{ComponentHandle, Model, VecModel};
 
-use crate::docked_tool::Link;
+use crate::docked_tool::{Link, has_same_selection, selection_stamp};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
 use crate::{AppWindow, CarveRow, CarveTool};
@@ -136,23 +136,15 @@ fn can_preview(tool: &CarveTool) -> bool {
         })
 }
 
-fn source(session: &Session) -> String {
-    format!(
-        "{}:{}:{:?}",
-        session.document_generation(),
-        session.document().revision(),
-        session.selected_ids()
-    )
-}
-
 pub fn open(tool: &CarveTool, session: &mut Session) {
     tool.set_source("".into());
     refresh(tool, session);
 }
 
 fn refresh(tool: &CarveTool, session: &mut Session) {
-    let source = source(session);
+    let source = selection_stamp(session);
     let unchanged_source = tool.get_source() == source;
+    let same_selection = has_same_selection(&tool.get_source(), &source);
     if !unchanged_source {
         if let Ok(token) = tool.get_token().parse::<u64>() {
             let _ = session.cancel_carve(token);
@@ -167,7 +159,7 @@ fn refresh(tool: &CarveTool, session: &mut Session) {
         Ok(sources) => {
             tool.set_has_terrain(sources.iter().any(|source| source.terrain));
             let incoming = !token.is_empty() && tool.get_token() != token;
-            if !incoming && !unchanged_source {
+            if !incoming && !same_selection {
                 tool.set_terrain_mode(0);
                 tool.set_blend_mode(0);
                 tool.set_partition_neighbors(false);
@@ -206,7 +198,7 @@ fn refresh(tool: &CarveTool, session: &mut Session) {
                     .iter()
                     .map(|id| id.as_u64().unwrap() as u32)
                     .collect::<Vec<_>>()
-            } else if unchanged_source {
+            } else if same_selection {
                 previous
                     .as_ref()
                     .map_or_else(Vec::new, |(cutters, _)| cutters.clone())
@@ -223,7 +215,7 @@ fn refresh(tool: &CarveTool, session: &mut Session) {
                         .map(|id| id.as_u64().unwrap() as u32)
                         .collect::<Vec<_>>()
                 })
-            } else if unchanged_source {
+            } else if same_selection {
                 previous.map(|(_, targets)| targets)
             } else {
                 None
@@ -336,8 +328,16 @@ fn refresh(tool: &CarveTool, session: &mut Session) {
 }
 
 pub fn refresh_changed(tool: &CarveTool, session: &mut Session) {
-    if tool.get_stamp() != session.carve_stamp() || tool.get_source() != source(session) {
+    if tool.get_stamp() != session.carve_stamp() || tool.get_source() != selection_stamp(session) {
         refresh(tool, session);
+    }
+}
+
+fn show_new_sources(tool: &CarveTool, session: &mut Session) {
+    refresh(tool, session);
+    if tool.get_ready() {
+        tool.set_ready(false);
+        tool.set_preview_due(true);
     }
 }
 
@@ -437,6 +437,10 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         move || {
             link.with(|app, session| {
                 let tool = &app.global::<CarveTool>();
+                if tool.get_source() != selection_stamp(session) {
+                    show_new_sources(tool, session);
+                    return;
+                }
                 let result = preview(tool, session);
                 refresh(tool, session);
                 tool.set_message(result.err().unwrap_or_default().into());

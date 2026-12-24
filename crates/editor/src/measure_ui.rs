@@ -66,8 +66,11 @@ fn keep(session: &mut Session, start: DVec3, end: DVec3) -> Result<String, Strin
     let token = report["draft"]["token"]
         .as_u64()
         .ok_or("The ruler could not be saved.")?;
-    session.apply_measurement(Actor::User, token)?;
-    Ok(name)
+    let applied = session.apply_measurement(Actor::User, token);
+    if applied.is_err() {
+        let _ = session.cancel_measurement(Actor::User, token);
+    }
+    applied.map(|_| name)
 }
 
 impl Controller {
@@ -127,7 +130,8 @@ impl Controller {
             return Ok(());
         };
         let tool = app.global::<MeasureTool>();
-        let point = pick_point(session, camera, pointer)?;
+        let plane = session.measuring_plane(camera, pointer)?;
+        let point = pick_point(session, camera, pointer, plane)?;
         let end = tool.get_next_end().clamp(0, 1) as usize;
         self.ends[end].set(Some(point));
         if end == 0 && tool.get_distance().is_empty() {

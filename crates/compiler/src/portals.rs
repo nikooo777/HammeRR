@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use glam::DVec3;
 use source_formats::bsp::contents;
 
-use crate::map::MapEntity;
+use crate::map::{MapEntity, within_compile_bounds};
 use crate::planes::PlaneSet;
 use crate::tree::Tree;
 use crate::winding::{MIN_AREA, Side, Winding};
@@ -170,6 +170,13 @@ fn clip_back(
 }
 
 const TOUCHING: f64 = 1.0;
+const SURFACE_CLASSES: [&str; 3] = ["move_rope", "keyframe_rope", crate::decals::CLASSNAME];
+
+fn hangs_on_surfaces(classname: &str) -> bool {
+    SURFACE_CLASSES
+        .iter()
+        .any(|class| classname.eq_ignore_ascii_case(class))
+}
 
 fn touches_open_space(tree: &Tree, planes: &PlaneSet, origin: DVec3) -> bool {
     [DVec3::X, DVec3::Y, DVec3::Z]
@@ -219,7 +226,7 @@ pub fn flood_controlled<'a>(
         };
         let leaf = tree.leaf_at(origin, planes);
         if tree.nodes[leaf].solid() {
-            if !touches_open_space(tree, planes, origin) {
+            if !(hangs_on_surfaces(&entity.classname) && touches_open_space(tree, planes, origin)) {
                 report.diagnostics.push(
                     Diagnostic::warning(
                         format!("{} is inside a brush", entity.classname),
@@ -250,10 +257,14 @@ pub fn flood_controlled<'a>(
             let mut points = Vec::new();
             let mut cursor = outside;
             let mut gap = None;
+            let mut map_edge = None;
             while let Some((parent, portal)) = previous[cursor] {
                 let winding = &portals[portal].winding;
                 let (area, center) = (winding.area(), winding.center());
-                if gap.is_none_or(|(smallest, _)| area < smallest) {
+                let can_be_shown = within_compile_bounds(center);
+                if can_be_shown && cursor == outside {
+                    map_edge = Some(center);
+                } else if can_be_shown && gap.is_none_or(|(smallest, _)| area < smallest) {
                     gap = Some((area, center));
                 }
                 points.push(center);
@@ -262,11 +273,16 @@ pub fn flood_controlled<'a>(
             let (entity, origin) = seeds[cursor].unwrap();
             points.push(origin);
             points.reverse();
+            let opening = gap.map(|(_, center)| center).or(map_edge);
             report.diagnostics.push(
                 Diagnostic::error(
-                    "The map leaks to the outside. Close the gap with a world brush; terrain, details and brush entities do not seal",
+                    if opening.is_some() {
+                        "The map leaks to the outside. This is the narrowest opening on the way out, usually the gap. If it belongs there, follow the leak path outward. Close the gap with a world brush; terrain, details and brush entities do not seal"
+                    } else {
+                        "The map leaks to the outside. This is the entity where the leak path starts, because every opening on the way out is beyond the map limits. Follow the leak path outward and close the gap with a world brush; terrain, details and brush entities do not seal"
+                    },
                     Some(format!("entity:{entity}")),
-                    Some(gap.map_or(origin, |(_, center)| center)),
+                    Some(opening.unwrap_or(origin)),
                 )
                 .with_code(DiagnosticCode::Leak)
                 .with_world_position(),

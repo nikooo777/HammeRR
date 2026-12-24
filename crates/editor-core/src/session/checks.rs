@@ -1,8 +1,9 @@
 use crate::identity::id_string as object_name;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Instant;
 
 use map_core::checks::{self, Fix, Issue, Location, Report, Severity};
+use map_core::references::{self, BuildProblem, CompiledMap, Reference};
 use map_core::surface::FaceId;
 use map_core::{ObjectId, Plane};
 use serde_json::{Value, json};
@@ -10,6 +11,8 @@ use source_formats::bsp;
 use source_formats::fgd::ClassKind;
 use source_formats::vmf::UvAxis;
 
+use super::connections::OutputTargets;
+use super::link_check::LinkCheck;
 use super::{Actor, SelectMode, Session};
 
 mod assets;
@@ -89,6 +92,15 @@ pub fn issue_json(index: usize, issue: &Issue) -> Value {
         "fix": issue.fix.map(|fix| match fix { Fix::ResetProjection(_) => "reset_projection", Fix::ResetLightmapScale(_) => "reset_lightmap_scale" })})
 }
 
+fn nothing_named(targets: &OutputTargets<'_>, name: &str) -> (&'static str, String) {
+    let missing = targets.missing();
+    let code = match missing.is_certain() {
+        true => "missing_reference",
+        false => "reference_unchecked",
+    };
+    (code, missing.message(name))
+}
+
 impl Session {
     pub fn map_check_serial(&self) -> u64 {
         self.checks.serial
@@ -119,6 +131,58 @@ impl Session {
         })
     }
 
+    fn problem_in_game(
+        &self,
+        targets: &OutputTargets<'_>,
+        reference: &Reference,
+        holds_bomb: bool,
+    ) -> Option<(&'static str, String)> {
+        let target = &reference.target;
+        let count = match targets.findable().count_in_game(reference) {
+            Ok(count) => count,
+            Err(error) => return Some(("reference_unchecked", error)),
+        };
+        match count {
+            0 => Some(nothing_named(targets, target)),
+            count if count > 1 && holds_bomb => Some((
+                "ambiguous_bomb_mount",
+                format!(
+                    "{count} visible entities match {target:?}. CS:S mounts C4 on the first match. Use a unique target name."
+                ),
+            )),
+            _ => None,
+        }
+    }
+
+    /// The build needs exactly one entity that it can use.
+    fn problem_in_build(
+        &self,
+        targets: &OutputTargets<'_>,
+        reference: &Reference,
+    ) -> Option<(&'static str, String)> {
+        let target = &reference.target;
+        let missing = targets.missing();
+        Some(match targets.findable().problem_in_build(reference)? {
+            BuildProblem::Missing if missing.is_certain() && missing.is_used(target) => (
+                "missing_reference",
+                format!(
+                    "The build cannot use {target} here. Choose an entity of a class that fits."
+                ),
+            ),
+            BuildProblem::Missing => nothing_named(targets, target),
+            BuildProblem::WithoutPosition => (
+                "missing_reference",
+                format!("{target} has no valid origin, so the build cannot use it here."),
+            ),
+            BuildProblem::Several => (
+                "ambiguous_reference",
+                format!(
+                    "Several entities named {target} fit here, but the build needs exactly one. Rename the others."
+                ),
+            ),
+        })
+    }
+
     pub fn run_map_checks(&mut self, actor: Actor) -> u64 {
         let start = Instant::now();
         let vmf = self.document.vmf();
@@ -136,6 +200,12 @@ impl Session {
             *face_counts.entry(side.id).or_default() += 1;
         }
         let scene = instances::Scene::new(self, &counts, &mut result);
+        let built_map = match &scene.expanded {
+            Some(prepared) => LinkCheck::map_from(&self.document, prepared),
+            None if scene.complete() => CompiledMap::new(&self.document, None),
+            None => CompiledMap::without_instances(&self.document),
+        };
+        let output_targets = OutputTargets::in_map(&built_map, &self.document);
         let mut asset_checks = self.game_error.is_none();
         let (materials, models) = if asset_checks {
             match self.game.list("materials", ".vmt").and_then(|materials| {
@@ -282,12 +352,13 @@ impl Session {
                     Ok(spec)
                 }) {
                     Ok(spec) => {
-                        for warning in self.connection_problems(entity.id, &spec) {
+                        let problems = self.connection_problems(&output_targets, entity.id, &spec);
+                        for (code, message) in problems {
                             result.add(
                                 Severity::Warning,
-                                "connection",
+                                code,
                                 &connection_location,
-                                warning,
+                                message,
                                 None,
                             );
                         }
@@ -303,44 +374,40 @@ impl Session {
             }
         }
         objectives.finish(&mut result);
-        for reference in map_core::references::scan(&self.document, &self.definitions) {
-            if !reference.declared || reference.target.starts_with('!') {
+        let places = vmf.entities.iter().enumerate().rev();
+        let places = places
+            .map(|(place, entity)| (entity.id, place))
+            .collect::<HashMap<_, _>>();
+        let mut problems = HashMap::new();
+        for reference in built_map.scan(&self.definitions) {
+            if !reference.declared || reference.is_resolved_in_game() {
                 continue;
             }
-            let map_core::references::Location::Property { key, .. } = reference.location else {
+            let references::Location::Property { key, .. } = &reference.location else {
                 continue;
             };
-            let targets =
-                map_core::connections::targets(&self.document, reference.source, &reference.target);
-            if targets.len() == 1 {
-                continue;
-            }
-            let Some(index) = vmf
-                .entities
-                .iter()
-                .position(|entity| entity.id == reference.source)
-            else {
+            let Some(&index) = places.get(&reference.source) else {
                 continue;
             };
-            let (code, message) = if targets.is_empty() {
-                (
-                    "missing_reference",
-                    self.missing_target_message(&reference.target),
-                )
-            } else if map_core::references::is_bomb_mount(vmf.entities[index].classname(), &key) {
-                (
-                    "ambiguous_bomb_mount",
-                    format!(
-                        "{} visible entities match {:?}. CS:S mounts C4 on the first match. Use a unique target name.",
-                        targets.len(),
-                        reference.target
-                    ),
-                )
-            } else {
+            let holds_bomb = references::is_bomb_mount(vmf.entities[index].classname(), key);
+            let question = (
+                reference.lookup,
+                reference.finds_classes,
+                holds_bomb,
+                reference.target.clone(),
+            );
+            let problem = problems.entry(question).or_insert_with(|| {
+                if reference.lookup == references::Lookup::Game {
+                    self.problem_in_game(&output_targets, &reference, holds_bomb)
+                } else {
+                    self.problem_in_build(&output_targets, &reference)
+                }
+            });
+            let Some((code, message)) = problem.clone() else {
                 continue;
             };
             let mut location = entity_location(index);
-            location.property = Some(key);
+            location.property = Some(key.clone());
             result.add(Severity::Warning, code, &location, message, None);
         }
         for solid in vmf.solids() {
@@ -683,6 +750,7 @@ impl Session {
     }
 
     pub fn apply_map_fixes(&mut self, actor: Actor, token: u64) -> Result<usize, String> {
+        self.require_seen_draft(actor, "map_fix")?;
         let draft = self
             .checks
             .draft

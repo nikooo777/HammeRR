@@ -1083,6 +1083,9 @@ impl Session {
         } else {
             result.result.and_then(|ready| {
                 ready.verify(self)?;
+                if let Some(edit) = &ready.edit {
+                    edit.keep_links(self)?;
+                }
                 Ok(ready)
             })
         };

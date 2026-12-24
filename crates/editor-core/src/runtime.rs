@@ -6,6 +6,8 @@ use crate::game;
 use crate::session::compilation::{CompileOrigin, CompileRequest, CompileResult};
 use crate::session::{Actor, LaunchOrigin, LaunchRequest, Session};
 
+mod background;
+pub use background::BackgroundSession;
 mod compile_queue;
 pub(crate) mod native_activity;
 pub use compile_queue::CompileHandle;
@@ -49,7 +51,11 @@ struct LaunchCompletion {
 
 impl LaunchCompletion {
     fn fail(&self, error: String) {
-        lock(&self.session).fail_launch_for_origin(self.actor, &self.origin, error);
+        BackgroundSession::for_job_of(&self.session, self.actor).fail_launch_for_origin(
+            self.actor,
+            &self.origin,
+            error,
+        );
     }
 }
 
@@ -81,7 +87,7 @@ impl LaunchSubmission {
         }
     }
     pub(crate) fn begin(session: &SharedSession, actor: Actor) -> Result<Self, String> {
-        let request = lock(session).begin_launch(actor)?;
+        let request = BackgroundSession::for_command_of(session, actor).begin_launch(actor)?;
         let origin = request.origin();
         Ok(Self {
             request: Some(request),
@@ -116,7 +122,11 @@ impl LaunchSubmission {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(request)))
                 .unwrap_or_else(|_| Err("game launch worker panicked".into()))
         };
-        lock(&self.session).finish_launch(self.actor, &self.origin, result)
+        BackgroundSession::for_job_of(&self.session, self.actor).finish_launch(
+            self.actor,
+            &self.origin,
+            result,
+        )
     }
 }
 
@@ -215,7 +225,7 @@ impl CompileSubmission {
         expected_generation: Option<u64>,
     ) -> Result<Self, String> {
         let (request, status, play) = {
-            let mut state = lock(session);
+            let mut state = BackgroundSession::for_command_of(session, actor);
             if play && (state.game_running() || state.launching()) {
                 return Err(
                     "CS:S is already launching or running; close it before running another map"
@@ -279,7 +289,8 @@ impl CompileSubmission {
 
 impl CompileCompletion {
     pub(crate) fn fail(&self, error: String) -> bool {
-        lock(&self.session).finish_compile_for_origin(self.actor, &self.origin, &Err(error))
+        let mut session = BackgroundSession::for_job_of(&self.session, self.actor);
+        session.finish_compile_for_origin(self.actor, &self.origin, &Err(error))
     }
 
     fn prepare(
@@ -288,7 +299,7 @@ impl CompileCompletion {
         native: &mut Option<native_activity::Permit>,
     ) -> Result<Option<LaunchSubmission>, String> {
         let launch_request = {
-            let mut state = lock(&self.session);
+            let mut state = BackgroundSession::for_job_of(&self.session, self.actor);
             if !state.finish_compile_for_origin(self.actor, &self.origin, result) {
                 return Ok(None);
             }

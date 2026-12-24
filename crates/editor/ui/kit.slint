@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon } from "icons.slint";
-import { Button, CheckBox, LineEdit, ListView, ScrollView, Switch } from "widgets.slint";
+import { AssistivePress, Button, CheckBox, LineEdit, ListView, ScrollView, Switch } from "widgets.slint";
 
 export { Theme, Icon }
 
@@ -25,7 +25,13 @@ export component SelectableRow inherits Rectangle {
     accessible-checkable: true;
     accessible-checked: root.selected;
     accessible-enabled: root.enabled;
-    accessible-action-default => { if root.enabled { root.clicked(); } }
+    accessible-action-default => {
+        if root.enabled && !AssistivePress.refused() {
+            root.with-control = false;
+            root.with-shift = false;
+            root.clicked();
+        }
+    }
     @children
     touch := TouchArea {
         enabled: root.enabled;
@@ -71,7 +77,7 @@ export component IconButton inherits Rectangle {
     accessible-label: root.tooltip;
     accessible-checked: root.checked;
     accessible-enabled: root.enabled;
-    accessible-action-default => { root.clicked(); }
+    accessible-action-default => { if root.enabled && !AssistivePress.refused() { root.clicked(); } }
     Image {
         source: root.icon;
         width: root.icon-size;
@@ -115,7 +121,7 @@ export component Segmented inherits Rectangle {
             accessible-checkable: true;
             accessible-checked: self.active;
             accessible-enabled: root.enabled;
-            accessible-action-default => { if root.enabled { root.activated(index); } }
+            accessible-action-default => { if root.enabled && !AssistivePress.refused() { root.activated(index); } }
             option-text := Text {
                 text: option;
                 color: parent.active ? Theme.text : Theme.text-muted;
@@ -298,7 +304,7 @@ export component OverlayLink inherits Rectangle {
     background: touch.has-hover ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
+    accessible-action-default => { if !AssistivePress.refused() { root.clicked(); } }
     HorizontalLayout {
         padding-left: Theme.space-lg;
         padding-right: Theme.space-lg;
@@ -332,7 +338,7 @@ export component DockTab inherits Rectangle {
     accessible-role: tab;
     accessible-label: root.text;
     accessible-checked: root.active;
-    accessible-action-default => { root.clicked(); }
+    accessible-action-default => { if !AssistivePress.refused() { root.clicked(); } }
     label := Text {
         text: root.text;
         color: root.active ? Theme.text : touch.has-hover ? Theme.text-muted : Theme.text-faint;
@@ -362,7 +368,7 @@ export component ToolTile inherits Rectangle {
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
-    accessible-action-default => { root.clicked(); }
+    accessible-action-default => { if root.enabled && !AssistivePress.refused() { root.clicked(); } }
     VerticalLayout {
         alignment: center;
         spacing: 4px;
@@ -635,15 +641,19 @@ export component ToolPanel inherits VerticalLayout {
     in property <string> apply-text: "Apply";
     in property <bool> ready;
     in-out property <bool> preview-due;
+    in-out property <bool> held;
     callback preview();
     callback apply();
     callback cancel();
+    function apply-shown() {
+        if root.preview-due { root.preview-due = false; root.preview(); }
+        if root.ready && !root.held { root.apply(); }
+    }
     keys := FocusScope {
         vertical-stretch: 1;
         capture-key-pressed(event) => {
             if event.text != Key.Return || event.modifiers.control || event.modifiers.alt { return reject; }
-            if root.preview-due { root.preview-due = false; root.preview(); }
-            if root.ready { root.apply(); }
+            root.apply-shown();
             accept
         }
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
@@ -651,6 +661,11 @@ export component ToolPanel inherits VerticalLayout {
             interval: 150ms;
             running: root.preview-due;
             triggered => { root.preview-due = false; root.preview(); }
+        }
+        Timer {
+            interval: 300ms;
+            running: root.held;
+            triggered => { root.held = false; }
         }
         VerticalLayout {
             ScrollView {
@@ -671,8 +686,8 @@ export component ToolPanel inherits VerticalLayout {
                 message: root.message;
                 cancel-text: root.cancel-text;
                 apply-text: root.apply-text;
-                ready: root.ready;
-                apply => { root.apply(); }
+                ready: (root.ready || root.preview-due) && !root.held;
+                apply => { root.apply-shown(); }
                 cancel => { root.cancel(); }
             }
         }

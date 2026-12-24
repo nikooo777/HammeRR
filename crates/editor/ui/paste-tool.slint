@@ -26,8 +26,15 @@ export global PasteTool {
     in-out property <bool> keep-links: true;
     in-out property <bool> restore-names;
     in property <bool> ready;
+    in-out property <string> token;
+    in-out property <string> stamp;
+    in-out property <string> seen-contents;
+    in-out property <bool> refused;
+    in-out property <bool> import-failed;
+    in-out property <bool> promised-old-names;
     in property <string> message;
     in-out property <bool> preview-due;
+    in-out property <bool> held;
     callback preview();
     callback use-original-place();
     callback show-in-view();
@@ -43,6 +50,7 @@ export component PastePanel inherits ToolPanel {
     apply-text: "Paste";
     ready: PasteTool.ready;
     preview-due <=> PasteTool.preview-due;
+    held <=> PasteTool.held;
     preview => { PasteTool.preview(); }
     apply => { PasteTool.apply(); }
     cancel => { PasteTool.cancel(); }

@@ -573,6 +573,7 @@ impl Session {
     }
 
     pub fn apply_model_choice(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
+        self.require_seen_draft(actor, "model_choice")?;
         let draft = self.checked_model_choice(token)?;
         let entities = draft.entities.clone();
         let (path, skin, body) = draft

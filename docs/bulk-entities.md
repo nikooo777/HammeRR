@@ -70,12 +70,14 @@ warnings; the action does not skip those rows.
 4. Check **What changes**, which lists every connection that follows a new name. Click **Apply renames**, or **Cancel**.
 
 A link follows when every entity with its old name gets the same new name.
-Otherwise it stays with the entities that keep the name. If none would keep it,
-Apply is blocked.
+Otherwise it stays with the entities that have the name now and keep it. If none
+of them would keep it, Apply is blocked.
 
 Swaps and chains use the original entity identities. Names and exact reference
-updates change together. Unsupported dynamic, scripted or instance-scoped name
-bindings block Apply.
+updates change together. Unsupported dynamic or scripted name bindings block Apply.
+
+Maps with [instances](instances.md) cannot rename several entities at once. Rename
+one name at a time there.
 
 ## Move brush entities to world
 

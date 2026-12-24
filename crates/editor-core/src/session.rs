@@ -12,6 +12,7 @@ use std::time::Instant;
 use glam::{DVec2, DVec3};
 use map_core::document::ChangeKind;
 use map_core::query::{self, Hit, Ray};
+use map_core::references::InstanceRecipient;
 use map_core::surface::{self, FaceId, SurfaceEdit};
 use map_core::{Document, EditError, ObjectId, Transaction};
 use render::{Camera, MaterialLibrary, Projection, SceneMesh, ViewOptions};
@@ -23,6 +24,8 @@ use source_formats::vmf::{Vmf, parse_vec3};
 use crate::game;
 use crate::inspector;
 use crate::spatial;
+use link_check::{LinkCheck, NewNames};
+use save_all::MapFile;
 
 pub mod arrangement;
 pub mod atlas_texturing;
@@ -39,6 +42,8 @@ pub mod compiled_visibility;
 pub mod compiled_world_lights;
 mod document_close;
 mod inspection_framing;
+mod link_check;
+pub mod outside_changes;
 mod similar_names;
 
 mod save_all;
@@ -74,7 +79,7 @@ pub mod external_comparison;
 mod favorites;
 pub mod fgd_helpers;
 mod polygon_outline;
-pub use polygon_outline::OverlaySpot;
+pub use polygon_outline::{DrawingPlane, OverlaySpot};
 pub mod portable_maps;
 
 pub mod fog;
@@ -157,7 +162,9 @@ pub mod workplane;
 pub mod workspace_preferences;
 pub use clipping::{ClipPreview, ClipRequest};
 
-pub use management::{ObjectFilter, ObjectReport, PropertyChange, PropertyDraft, PropertyTarget};
+pub use management::{
+    ManagedProperty, ObjectFilter, ObjectReport, PropertyChange, PropertyDraft, PropertyTarget,
+};
 pub(crate) use recovery::RecoveryCompletion;
 pub use recovery::RecoveryRequest;
 pub use surfaces::GroupProjection;
@@ -199,6 +206,12 @@ pub use material_preview::{
 struct Snapshot {
     generation: u64,
     revision: u64,
+}
+
+struct LeakRoute {
+    job: u64,
+    snapshot: Snapshot,
+    leak: compiler::Leak,
 }
 
 struct CompiledMap {
@@ -347,6 +360,7 @@ pub struct Session {
     selection_filters: selection_filters::State,
     selection_preferences: selection_preferences::State,
     face_selection: BTreeSet<FaceId>,
+    single_brushes: BTreeSet<u32>,
     face_mode: bool,
     face_preview_serial: u64,
     terrain_triangle_highlight: Option<terrain_triangles::Highlight>,
@@ -385,6 +399,8 @@ pub struct Session {
     rename_draft: Option<RenameDraft>,
     rename_serial: u64,
     property_draft: Option<PropertyDraft>,
+    typed_value: Option<String>,
+    typed_value_serial: u64,
     bulk_entities: bulk_entities::State,
     management_serial: u64,
     visibility_restore: Option<management::VisibilityRestore>,
@@ -428,6 +444,12 @@ pub struct Session {
     camera_serial: u64,
     log_serial: u64,
     log_tool: Option<String>,
+    outside_changes: outside_changes::OutsideChanges,
+    in_outside_call: bool,
+    acted_in_call: bool,
+    clipboard_at_input: Option<u64>,
+    outside_drafts: BTreeMap<&'static str, outside_changes::OutsideDraft>,
+    replaced_drafts: BTreeSet<&'static str>,
     document_generation: u64,
     buffer_review_scope: String,
     compiling: bool,
@@ -436,6 +458,7 @@ pub struct Session {
     native_activity: Option<crate::runtime::native_activity::Client>,
     native_cleanup_error: Option<String>,
     installed_skies: std::cell::RefCell<installed_skies::InstalledSkies>,
+    shown_instances: link_check::ShownInstances,
     content_epoch: u64,
     pending_launch: Option<LaunchOrigin>,
     launch_serial: u64,
@@ -445,7 +468,7 @@ pub struct Session {
     detail_dictionary: detail_dictionary::State,
     baked_surfaces: baked_surfaces::State,
     compiled_prop_leaf_bounds: baked_prop_vertices::leaf_bounds::State,
-    leak: Option<(Snapshot, compiler::Leak)>,
+    leak: Option<LeakRoute>,
     game_run: Option<game::Run>,
     game_exit_reported: bool,
     closing: bool,
@@ -645,6 +668,13 @@ fn serialize_map(vmf: &Vmf) -> Result<String, String> {
     Ok(text)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct PictureSources {
+    materials: u64,
+    models: u64,
+    content: u64,
+}
+
 impl Session {
     fn advance_content_epoch(&mut self) {
         self.clear_model_animation();
@@ -742,6 +772,7 @@ impl Session {
             selection_filters: selection_filters::State::default(),
             selection_preferences: selection_preferences::State::default(),
             face_selection: BTreeSet::new(),
+            single_brushes: BTreeSet::new(),
             face_mode: false,
             face_preview_serial: 0,
             terrain_triangle_highlight: None,
@@ -790,6 +821,8 @@ impl Session {
             rename_draft: None,
             rename_serial: 0,
             property_draft: None,
+            typed_value: None,
+            typed_value_serial: 0,
             bulk_entities: bulk_entities::State::default(),
             management_serial: 0,
             visibility_restore: None,
@@ -831,6 +864,12 @@ impl Session {
             camera_serial: 1,
             log_serial: 0,
             log_tool: None,
+            outside_changes: outside_changes::OutsideChanges::default(),
+            in_outside_call: false,
+            acted_in_call: false,
+            clipboard_at_input: None,
+            outside_drafts: BTreeMap::new(),
+            replaced_drafts: BTreeSet::new(),
             document_generation: 0,
             buffer_review_scope: crate::recovery::unique_id(),
             compiling: false,
@@ -840,6 +879,7 @@ impl Session {
             native_cleanup_error: None,
             content_epoch: 0,
             installed_skies: Default::default(),
+            shown_instances: Default::default(),
             pending_launch: None,
             launch_serial: 0,
             compiled: None,
@@ -871,6 +911,14 @@ impl Session {
 
     pub fn definitions(&self) -> &Catalog {
         &self.definitions
+    }
+
+    pub fn picture_sources(&self) -> PictureSources {
+        PictureSources {
+            materials: self.materials.generation(),
+            models: self.models.borrow().reload_generation(),
+            content: self.content_epoch,
+        }
     }
 
     pub fn build_content_epoch(&self) -> u64 {
@@ -965,6 +1013,7 @@ impl Session {
             }
             self.selection.clear();
             self.face_selection.clear();
+            self.single_brushes.clear();
             self.changed();
         }
     }
@@ -980,10 +1029,25 @@ impl Session {
     }
 
     fn select_owners_of_faces(&mut self) {
+        let brushes_only =
+            self.object_selection_mode() == selection_filters::ObjectSelectionMode::Solids;
+        let whole_entities = self
+            .face_selection
+            .iter()
+            .filter(|face| !self.single_brushes.contains(&face.solid))
+            .filter_map(|face| self.document.owner_of_solid(face.solid))
+            .collect::<BTreeSet<_>>();
         let owners = self
             .face_selection
             .iter()
-            .filter_map(|face| self.document.owner_of_solid(face.solid))
+            .filter_map(|face| {
+                let owner = self.document.owner_of_solid(face.solid)?;
+                Some(if brushes_only || !whole_entities.contains(&owner) {
+                    ObjectId::Solid(face.solid)
+                } else {
+                    owner
+                })
+            })
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
@@ -1001,11 +1065,14 @@ impl Session {
             .solids
             .iter()
             .filter(|solid| self.selection.contains(&ObjectId::Solid(solid.id)));
-        let owned = vmf
-            .entities
-            .iter()
-            .filter(|entity| self.selection.contains(&ObjectId::Entity(entity.id)))
-            .flat_map(|entity| &entity.solids);
+        let selection = &self.selection;
+        let owned = vmf.entities.iter().flat_map(|entity| {
+            let whole = selection.contains(&ObjectId::Entity(entity.id));
+            entity
+                .solids
+                .iter()
+                .filter(move |solid| whole || selection.contains(&ObjectId::Solid(solid.id)))
+        });
         let faces = world
             .chain(owned)
             .flat_map(|solid| {
@@ -1015,12 +1082,28 @@ impl Session {
                 })
             })
             .collect::<Vec<_>>();
+        let single_brushes = self
+            .selection
+            .iter()
+            .filter_map(|id| match id {
+                ObjectId::Solid(solid) => Some(*solid),
+                ObjectId::Entity(_) => None,
+            })
+            .collect();
         self.set_face_mode(true);
         let _ = self.select_faces(&faces, SelectMode::Replace);
+        self.single_brushes = single_brushes;
     }
 
     pub fn selected_faces(&self) -> Vec<FaceId> {
         self.face_selection.iter().copied().collect()
+    }
+
+    fn keep_single_brushes_of(&mut self, faces: &BTreeSet<FaceId>) {
+        if !self.single_brushes.is_empty() {
+            let brushes = faces.iter().map(|face| face.solid).collect::<BTreeSet<_>>();
+            self.single_brushes.retain(|brush| brushes.contains(brush));
+        }
     }
 
     pub fn select_faces(&mut self, faces: &[FaceId], mode: SelectMode) -> Result<(), String> {
@@ -1041,6 +1124,11 @@ impl Session {
                     next.insert(*face);
                 }
             }),
+        }
+        if mode == SelectMode::Replace {
+            self.single_brushes.clear();
+        } else {
+            self.keep_single_brushes_of(&next);
         }
         if next != self.face_selection || !self.face_mode || !self.selection.is_empty() {
             self.face_mode = true;
@@ -1538,7 +1626,11 @@ impl Session {
         {
             values.retain(|key, _| !key.eq_ignore_ascii_case("angles"));
         }
+        let mut given = BTreeSet::new();
         for (key, value) in properties {
+            if !given.insert(key.to_ascii_lowercase()) {
+                return Err(format!("duplicate {classname} property {key}"));
+            }
             if key.eq_ignore_ascii_case("classname") {
                 if !value.eq_ignore_ascii_case(classname) {
                     return Err("classname property conflicts with the chosen class".into());
@@ -1672,8 +1764,16 @@ impl Session {
         changes: &[(String, Option<String>)],
     ) -> Result<(), String> {
         let changes = self.checked_entity_property_changes(entity, changes)?;
+        let rename = self.plan_name_change(entity, &changes)?;
         let label = self.property_edit_label(entity, &changes);
-        self.edit(actor, &label, |tx| {
+        let Some(plan) = &rename else {
+            return self.edit(actor, &label, |tx| {
+                map_core::edit::set_properties(tx, entity, &changes)
+            });
+        };
+        let new_names = NewNames::Planned(&plan.recipients_in_instances);
+        self.edit_with_names(actor, &label, new_names, |tx| {
+            map_core::references::apply(tx, plan, false)?;
             map_core::edit::set_properties(tx, entity, &changes)
         })
     }
@@ -1797,6 +1897,7 @@ impl Session {
             tool: self.log_tool.clone().filter(|_| actor == Actor::Agent),
         });
         self.log_serial += 1;
+        self.count_action(actor);
     }
 
     pub(crate) fn set_log_tool(&mut self, tool: Option<String>) {
@@ -1902,6 +2003,7 @@ impl Session {
         game: Arc<GameFs>,
     ) {
         self.portable_sources = portable_maps::Sources::default();
+        self.typed_value = None;
         if !Arc::ptr_eq(&self.game, &game) {
             self.game = game;
             self.reset_mounted_content_assets();
@@ -1960,6 +2062,7 @@ impl Session {
         self.reset_recovery_document();
         self.selection.clear();
         self.face_selection.clear();
+        self.single_brushes.clear();
         self.camera_serial += 1;
         self.changed();
         self.reseed_view_layout_cameras();
@@ -2048,6 +2151,7 @@ impl Session {
         self.ensure_entity_placement_resolved()?;
         self.ensure_entity_gallery_resolved()?;
         self.ensure_bulk_entities_resolved()?;
+        self.ensure_rename_decided()?;
         let explicit_destination = path.is_some();
         let path = path
             .map(Path::to_owned)
@@ -2148,6 +2252,28 @@ impl Session {
         label: &str,
         f: impl FnOnce(&mut Transaction) -> Result<R, EditError>,
     ) -> Result<R, String> {
+        self.edit_as_shown(actor, label, NewNames::Unplanned, None, f)
+    }
+
+    fn edit_with_names<R>(
+        &mut self,
+        actor: Actor,
+        label: &str,
+        new_names: NewNames<'_>,
+        f: impl FnOnce(&mut Transaction) -> Result<R, EditError>,
+    ) -> Result<R, String> {
+        self.edit_as_shown(actor, label, new_names, None, f)
+    }
+
+    /// Applies a copy whose preview showed these entities in the instances.
+    fn edit_as_shown<R>(
+        &mut self,
+        actor: Actor,
+        label: &str,
+        new_names: NewNames<'_>,
+        shown: Option<&[InstanceRecipient]>,
+        f: impl FnOnce(&mut Transaction) -> Result<R, EditError>,
+    ) -> Result<R, String> {
         let before = self.document.revision();
         let discarded = self
             .document
@@ -2156,7 +2282,19 @@ impl Session {
             .map(|step| step.id())
             .collect::<Vec<_>>();
         let selected = self.selection.clone();
-        let result = self.document.edit(label, f).map_err(|e| e.to_string())?;
+        let links = LinkCheck {
+            catalog: &self.definitions,
+            file: MapFile {
+                path: self.path.as_deref(),
+                claims: &self.file_claims,
+            },
+        };
+        let result = self
+            .document
+            .edit_with_finalizer(label, f, |tx, _| {
+                links.check(tx, new_names, shown).map(|_| ())
+            })
+            .map_err(|e| e.to_string())?;
         if self.document.revision() != before {
             for id in discarded {
                 self.history_actors.remove(&id);
@@ -2215,8 +2353,10 @@ impl Session {
             ObjectId::Solid(solid) => map_core::subobject::solid(doc, solid).is_ok(),
             ObjectId::Entity(_) => doc.contains(id),
         });
-        self.face_selection
-            .retain(|face| surface::side(doc, *face).is_some());
+        let mut faces = std::mem::take(&mut self.face_selection);
+        faces.retain(|face| surface::side(doc, *face).is_some());
+        self.keep_single_brushes_of(&faces);
+        self.face_selection = faces;
     }
 
     pub fn selection(&self) -> &BTreeSet<ObjectId> {
@@ -2251,6 +2391,40 @@ impl Session {
         self.select_object_units(&units, mode)
     }
 
+    pub fn select_listed(&mut self, ids: &[ObjectId], mode: SelectMode) -> Result<(), String> {
+        if !matches!(mode, SelectMode::Toggle | SelectMode::Remove) {
+            return self.select(ids, mode);
+        }
+        let mut whole = Vec::new();
+        let mut single_brushes = Vec::new();
+        for &id in ids {
+            let selected_brushes = match id {
+                ObjectId::Entity(entity) if !self.selection.contains(&id) => self
+                    .document
+                    .entity(entity)
+                    .into_iter()
+                    .flat_map(|entity| &entity.solids)
+                    .map(|solid| ObjectId::Solid(solid.id))
+                    .filter(|solid| self.selection.contains(solid))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if selected_brushes.is_empty() {
+                whole.push(id);
+            } else {
+                single_brushes.extend(selected_brushes);
+            }
+        }
+        if !single_brushes.is_empty() {
+            self.select_exact(&single_brushes, SelectMode::Remove)?;
+        }
+        if whole.is_empty() {
+            Ok(())
+        } else {
+            self.select(&whole, mode)
+        }
+    }
+
     fn select_exact(&mut self, ids: &[ObjectId], mode: SelectMode) -> Result<(), String> {
         self.select_object_units(&[ids.to_vec()], mode)
     }
@@ -2269,6 +2443,7 @@ impl Session {
         let was_face_mode = self.face_mode;
         self.face_mode = false;
         self.face_selection.clear();
+        self.single_brushes.clear();
         match mode {
             SelectMode::Replace => self.selection = ids.clone(),
             SelectMode::Add => self.selection.extend(&ids),
@@ -2434,6 +2609,7 @@ impl Session {
             && without_instance_contents == previous
         {
             self.view = view;
+            self.view_serial += 1;
             return Ok(());
         }
         let mut without_resource_changes = view;
@@ -2819,8 +2995,15 @@ impl Session {
     pub fn leak(&self) -> Option<&compiler::Leak> {
         self.leak
             .as_ref()
-            .filter(|(snapshot, _)| self.current_snapshot(snapshot))
-            .map(|(_, leak)| leak)
+            .filter(|route| self.current_snapshot(&route.snapshot))
+            .map(|route| &route.leak)
+    }
+
+    fn leak_of_job(&self, job: u64) -> Option<&compiler::Leak> {
+        self.leak
+            .as_ref()
+            .filter(|route| route.job == job)
+            .and_then(|_| self.leak())
     }
 
     pub fn game_running(&self) -> bool {
@@ -3454,7 +3637,7 @@ impl Session {
         }
         let model_guides = self.fgd_model_guides(document, &evaluation, view.entity_model_guides);
         let mut lighting =
-            lighting_preview::prepare(document.vmf(), &evaluation.objects, view, &references);
+            lighting_preview::prepare(self, document.vmf(), &evaluation.objects, view, &references);
         let baked_surfaces = allow_baked_surfaces && self.baked_surfaces_visible();
         let posed_models = particle_preview.as_ref().ok().map(|plan| &plan.models);
         let root_models = (baked_surfaces

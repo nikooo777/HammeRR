@@ -77,7 +77,8 @@ impl EditorServer {
                 .name("instance-collapse".into())
                 .spawn(self.worker(move || {
                     let completed = request.run();
-                    let _ = lock(&shared).finish_instance_collapse(Actor::Agent, completed);
+                    let _ = ToolSession::lock(&shared)
+                        .finish_instance_collapse(Actor::Agent, completed);
                 }));
             if let Err(error) = spawned {
                 let _ = self.session().cancel_instance_collapse(Actor::Agent, token);

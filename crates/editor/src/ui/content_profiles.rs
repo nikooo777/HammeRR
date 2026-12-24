@@ -16,7 +16,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use crate::path_picker::{Picker, Target};
 use crate::{
     AppWindow, ContentProfileRow, ContentProfilesWindow,
-    runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock},
+    runtime::{BackgroundSession, DocumentAccess, DocumentContinuation, SharedSession, lock},
     session::{Actor, Session},
 };
 
@@ -390,7 +390,8 @@ fn spawn_validation(
         .name("content-profile-validation".into())
         .spawn(move || {
             let completed = request.run();
-            let result = lock(&worker_session).finish_content_profile(Actor::User, completed);
+            let result = BackgroundSession::lock(&worker_session)
+                .finish_content_profile(Actor::User, completed);
             *completion.lock().expect("Profile completion lock poisoned") =
                 Some(CompletedAction { action, result });
             let _ = worker_window.upgrade_in_event_loop(|window| window.invoke_worker_finished());

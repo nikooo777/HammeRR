@@ -272,6 +272,17 @@ impl Default for State {
 }
 
 impl State {
+    pub(super) fn is_cancelled(&self) -> bool {
+        self.status == "cancelled"
+            && !self.playing
+            && self.pending.is_none()
+            && self.frame.is_none()
+            && self.machine.is_none()
+            && self.error.is_none()
+            && self.issues.is_empty()
+            && self.omitted == 0
+    }
+
     pub(super) fn cancel(&self) {
         if let Some(pending) = &self.pending {
             cancel_control(&pending.control);

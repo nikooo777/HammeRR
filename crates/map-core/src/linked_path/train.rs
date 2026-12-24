@@ -1,4 +1,5 @@
 use super::*;
+use crate::references::{InstanceRecipient, seen_in_game};
 
 pub const MAX_TRAIN_SPEED: f64 = 4096.0;
 pub const MAX_TRAINS: usize = 64;
@@ -42,7 +43,7 @@ pub fn associated_trains(document: &Document, graph: &Graph) -> Result<Vec<u32>,
         if entity.properties.get_all("target").any(|target| {
             names
                 .iter()
-                .any(|name| connections::name_matches(name, target))
+                .any(|name| connections::link_finds(name, target))
         }) {
             if entity.properties.get_all("target").count() != 1
                 || !entity.properties.get("target").is_some_and(exact_name)
@@ -172,7 +173,28 @@ fn marked(entity: &Entity) -> bool {
         == Some("1")
 }
 
-pub fn startup_helpers(document: &Document, train: u32) -> Result<Vec<u32>, EditError> {
+/// Somebody else that an output with the target of a startup helper reaches.
+fn also_started<'a>(
+    document: &'a Document,
+    in_instances: &'a [InstanceRecipient],
+    train: u32,
+    target: &str,
+) -> Option<&'a str> {
+    let others = document.vmf().entities.iter();
+    let others = others.filter(|entity| entity.id != train);
+    let own = others.filter_map(|entity| Some(seen_in_game(entity)?.0));
+    let in_instances = in_instances.iter().map(|child| child.name.as_str());
+    own.chain(in_instances)
+        .find(|name| connections::link_finds(name, target))
+}
+
+/// The entity that starts a train when the map starts. `in_instances` can
+/// hear its output too.
+pub fn startup_helpers(
+    document: &Document,
+    in_instances: &[InstanceRecipient],
+    train: u32,
+) -> Result<Vec<u32>, EditError> {
     let train = document
         .entity(train)
         .ok_or(EditError::NotFound(ObjectId::Entity(train)))?;
@@ -201,7 +223,7 @@ pub fn startup_helpers(document: &Document, train: u32) -> Result<Vec<u32>, Edit
             connection
                 .fields()
                 .next()
-                .is_some_and(|target| connections::name_matches(name, target))
+                .is_some_and(|target| connections::link_finds(name, target))
         });
         if !targets_train {
             continue;
@@ -214,7 +236,8 @@ pub fn startup_helpers(document: &Document, train: u32) -> Result<Vec<u32>, Edit
         };
         let valid_output = spec.is_some_and(|spec| {
             spec.output.eq_ignore_ascii_case("OnMapSpawn")
-                && spec.target.eq_ignore_ascii_case(name)
+                && exact_name(&spec.target)
+                && connections::link_finds(name, &spec.target)
                 && spec.input.eq_ignore_ascii_case("Start")
                 && spec.parameter.is_empty()
                 && spec.delay == 0.0
@@ -249,6 +272,13 @@ pub fn startup_helpers(document: &Document, train: u32) -> Result<Vec<u32>, Edit
         {
             return Err(invalid(format!(
                 "Managed train startup helper {} changed; edit or remove it explicitly first",
+                entity.id
+            )));
+        }
+        let target = connections[0].fields().next().unwrap_or_default();
+        if let Some(other) = also_started(document, in_instances, train.id, target) {
+            return Err(invalid(format!(
+                "Train startup helper {} also starts {other}. Give one of them another name first",
                 entity.id
             )));
         }
@@ -384,7 +414,7 @@ pub(super) fn apply(
     for (key, value) in &changes {
         validate_property(catalog, classname, key, value.as_deref())?;
     }
-    let mut helpers = startup_helpers(tx.document(), train)?;
+    let mut helpers = startup_helpers(tx.document(), tx.recipients_in_instances(), train)?;
     let mut removed_helpers = Vec::new();
     edit::set_properties(tx, train, &changes)?;
     if corner && named && start_on {

@@ -1,5 +1,6 @@
 use super::{Context, MAX_FIELD_BYTES, charge, source::Source};
 use map_core::connections::event_name_matches as name_matches;
+use map_core::references::seen_in_game;
 
 pub(super) struct Scenario {
     activator: Option<u32>,
@@ -83,8 +84,10 @@ pub(super) fn targets(
     let entities = &source.document().vmf().entities;
     let mut matches = Vec::new();
     super::reserve(&mut matches, entities.len())?;
-    for entity in entities.iter().filter(|entity| !entity.hidden) {
-        let name = entity.properties.get("targetname").unwrap_or_default();
+    for entity in entities {
+        let Some((name, _)) = seen_in_game(entity) else {
+            continue;
+        };
         charge(
             work,
             name.len().saturating_add(target.len()).saturating_add(1),
@@ -101,8 +104,10 @@ pub(super) fn targets(
             resolved: true,
         });
     }
-    for entity in entities.iter().filter(|entity| !entity.hidden) {
-        let class = entity.classname().unwrap_or_default();
+    for entity in entities {
+        let Some((_, class)) = seen_in_game(entity) else {
+            continue;
+        };
         charge(
             work,
             class.len().saturating_add(target.len()).saturating_add(1),

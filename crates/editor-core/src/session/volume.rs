@@ -40,6 +40,11 @@ impl Session {
         }
     }
 
+    pub fn volume_preview_is_outdated(&self) -> bool {
+        self.volume_preview()
+            .is_some_and(|preview| self.checked_volume(preview.token).is_err())
+    }
+
     pub(super) fn checked_volume(&self, token: u64) -> Result<&Preview, String> {
         let preview = self
             .volume_preview()

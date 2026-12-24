@@ -37,16 +37,20 @@ impl Placement {
     }
 
     fn axes(&self, normal: DVec3) -> [DVec3; 2] {
-        let upright = if normal.z.abs() < WALL_LIMIT {
-            DVec3::Z
-        } else {
-            DVec3::Y
-        };
-        let up = (upright - normal * upright.dot(normal)).normalize();
-        let right = up.cross(normal);
+        let [right, up] = upright_axes(normal);
         let (sin, cos) = self.rotation.to_radians().sin_cos();
         [right * cos + up * sin, right * sin - up * cos]
     }
+}
+
+pub(super) fn upright_axes(normal: DVec3) -> [DVec3; 2] {
+    let upright = if normal.z.abs() < WALL_LIMIT {
+        DVec3::Z
+    } else {
+        DVec3::Y
+    };
+    let up = (upright - normal * upright.dot(normal)).normalize();
+    [up.cross(normal), up]
 }
 
 fn faces_same_plane(side: &Side, normal: DVec3, origin: DVec3) -> bool {

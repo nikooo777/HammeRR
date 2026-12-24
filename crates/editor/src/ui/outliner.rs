@@ -210,7 +210,7 @@ pub(super) fn bind(app: &AppWindow, access: &DocumentAccess) {
                 let result = if gesture == Gesture::Plain {
                     super::palette::pick_object(&app, session, &id)
                 } else {
-                    parse_ids(&ids).and_then(|ids| session.select(&ids, mode))
+                    parse_ids(&ids).and_then(|ids| session.select_listed(&ids, mode))
                 };
                 if let Err(error) = result {
                     app.set_message(error.into());

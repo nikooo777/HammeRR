@@ -9,6 +9,7 @@ use map_core::{
 use render::Projection;
 use render::models::FxWarp;
 use session::extent::Extent;
+use session::outside_changes::EditTarget;
 use session::{Pointer, SelectMode, TransformTool};
 use slint::{ComponentHandle, Model as _, ModelRc, SharedString, VecModel, platform::Key};
 use source_formats::fgd::ClassKind;
@@ -22,6 +23,7 @@ use viewport::{Viewport, key_text};
 const ROPE_SETTLE_TIME: Duration = Duration::from_millis(300);
 
 mod arrangement;
+mod assistive_press;
 mod brush_batch;
 mod clipping;
 use clipping::*;
@@ -35,6 +37,7 @@ mod admission;
 mod content_profiles;
 mod content_refresh;
 mod document_window;
+mod draft_windows;
 mod portable_map;
 use document_window::DocumentWindow;
 pub(crate) use document_window::hide_window;
@@ -61,7 +64,10 @@ mod model_animation;
 mod object_picking;
 mod outliner;
 mod palette;
-mod pointer_lock;
+pub(crate) mod pointer_lock;
+pub(crate) use assistive_press::AssistiveWindow;
+pub(crate) use pointer_lock::check_dialog_presses;
+mod press_check;
 mod ropes;
 mod selection_filters;
 mod transform_pivot;
@@ -79,6 +85,9 @@ struct Ui {
     pane_capture: Option<PaneCapture>,
     pane_images: [Option<PaneImage>; session::view_layout::MAX_PANES],
     seen_scene: render::SceneKey,
+    seen_target: Option<EditTarget>,
+    seen_changes: press_check::SeenChanges,
+    draft_windows: Vec<draft_windows::Follower>,
     seen_camera: u64,
     seen_view: u64,
     seen_appearance: Option<(u64, render::Camera, f32)>,
@@ -103,6 +112,7 @@ struct Ui {
     bulk_entities: Option<bulk_entities_ui::Controller>,
     seen_connections: (u64, u64, u64),
     typed_property: Option<TypedProperty>,
+    typed_property_refused: bool,
     properties_window: Option<PropertiesWindow>,
     property_pickers: Option<management_ui::PropertyPickers>,
     report_window: Option<ReportWindow>,
@@ -227,6 +237,9 @@ impl Ui {
             session,
             document_access,
             seen_scene: render::ViewOptions::default().scene_key(0),
+            seen_target: None,
+            seen_changes: press_check::SeenChanges::default(),
+            draft_windows: Vec::new(),
             seen_camera: 0,
             seen_view: 0,
             seen_appearance: None,
@@ -251,6 +264,7 @@ impl Ui {
             bulk_entities: None,
             seen_connections: (0, 0, 0),
             typed_property: None,
+            typed_property_refused: false,
             properties_window: None,
             property_pickers: None,
             report_window: None,
@@ -442,6 +456,7 @@ fn refresh_view_controls(app: &AppWindow, session: &Session) {
     });
     app.set_particle_time(session.view().particle_time.to_string().into());
     app.set_particle_time_seconds(session.view().particle_time);
+    app.set_stored_particle_time(session.view().particle_time);
     app.set_additive_sprite_guides(session.view().additive_sprite_guides);
     app.set_show_tools(session.view().tool_textures);
     app.set_show_leak(session.view().leak_path);
@@ -608,6 +623,13 @@ fn model_browser_ready(app: &AppWindow, ui: &SharedUi) -> bool {
 fn show_assets(app: &AppWindow, ui: &SharedUi, visible: bool) {
     if let Err(error) = lock(&session_of(ui)).show_asset_panel(visible) {
         app.set_message(error.into());
+    }
+}
+
+/// A preview that is already there is not what the user copied.
+fn drop_preview_outside_panel(app: &AppWindow, ui: &SharedUi) {
+    if app.get_docked_tool() != DockedTool::Paste {
+        paste_ui::cancel(&mut lock(&session_of(ui)));
     }
 }
 
@@ -1025,12 +1047,23 @@ fn selection_presentation_text(session: &Session) -> String {
     lines.join("\n")
 }
 
+fn inspector_stamp(session: &Session) -> String {
+    let class = single_selected_entity(session)
+        .and_then(|entity| session.document().entity(entity)?.classname())
+        .unwrap_or_default();
+    format!(
+        "{}:{}:{class}",
+        session.definitions_serial(),
+        session.selection_stamp()
+    )
+}
+
 fn inspector_current(app: &AppWindow, session: &mut Session) -> bool {
-    if app.get_inspector_target() == session.selection_stamp().as_str() {
+    if app.get_inspector_target() == inspector_stamp(session).as_str() {
         return true;
     }
     refresh_panel(app, session);
-    app.set_message("The selection changed. Check the Inspector and try again.".into());
+    app.set_message("The Inspector shows something new. Check it, then try again.".into());
     false
 }
 
@@ -1175,7 +1208,7 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
     app.set_brush_size(axis_texts(size));
     app.set_brush_corner(axis_texts(extent(Extent::Corner)));
     let (title, detail, properties) = selection_summary(session);
-    let target = session.selection_stamp();
+    let target = inspector_stamp(session);
     let selection_changed = app.get_inspector_target() != target.as_str()
         || app.get_selection_title() != title
         || app.get_selection_detail() != detail;
@@ -1205,6 +1238,9 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
     app.set_selection_material(session.shared_material().unwrap_or_default().into());
     app.set_selection_title(title.into());
     app.set_selection_detail(detail.into());
+    if app.get_inspector_target() != target.as_str() {
+        app.set_brush_extent_resets(app.get_brush_extent_resets() + 1);
+    }
     app.set_inspector_target(target.into());
     app.set_entity_selected(properties.is_some());
     let selected_entity = single_selected_entity(session).and_then(|id| doc.entity(id));
@@ -1271,6 +1307,7 @@ fn refresh_panel(app: &AppWindow, session: &mut Session) {
     let shown = if app.get_entity_properties_owner() == owner {
         app.get_entity_properties()
     } else {
+        app.global::<SliderDrag>().set_active(false);
         ModelRc::default()
     };
     app.set_entity_properties(keep_fields(shown, properties.unwrap_or_default()));
@@ -1421,8 +1458,8 @@ fn create_document_window(
         }
     });
     root_callback!(app, ui, on_new_map, |app| new_map(&app.unwrap(), &ui));
-    root_callback!(app, ui, on_save_map, |app| save(&app.unwrap(), &ui));
-    root_callback!(app, ui, on_save_map_as, |app| save_as(&app.unwrap(), &ui));
+    root_callback!(@named app, ui, on_save_map, |app| save(&app.unwrap(), &ui));
+    root_callback!(@named app, ui, on_save_map_as, |app| save_as(&app.unwrap(), &ui));
     root_callback!(app, ui, on_history, |app| {
         let mut ui = ui.borrow_mut();
         if ui.history.is_none() {
@@ -1495,7 +1532,7 @@ fn create_document_window(
             app.set_message(error.to_string().into());
         }
     });
-    root_callback!(app, ui, on_portable_map, |app| {
+    root_callback!(@named app, ui, on_portable_map, |app| {
         let app = app.unwrap();
         let mut ui = ui.borrow_mut();
         if ui.portable_map.is_none() {
@@ -1610,7 +1647,11 @@ fn create_document_window(
         let app = app.unwrap();
         if ui.borrow().arrangement.is_none() {
             match arrangement::Controller::new(&file_access(&ui)) {
-                Ok(controller) => ui.borrow_mut().arrangement = Some(controller),
+                Ok(controller) => {
+                    let mut ui = ui.borrow_mut();
+                    ui.draft_windows.push(controller.follower.clone());
+                    ui.arrangement = Some(controller);
+                }
                 Err(error) => {
                     app.set_message(error.to_string().into());
                     return;
@@ -1699,12 +1740,12 @@ fn create_document_window(
             );
         }
     });
-    root_callback!(app, ui, on_compile_map, |app| compile_map(
+    root_callback!(@named app, ui, on_compile_map, |app| compile_map(
         &app.unwrap(),
         &ui,
         false
     ));
-    root_callback!(app, ui, on_run_map, |app| compile_map(
+    root_callback!(@named app, ui, on_run_map, |app| compile_map(
         &app.unwrap(),
         &ui,
         true
@@ -1718,12 +1759,16 @@ fn create_document_window(
             app.unwrap().set_message(error.into());
         }
     });
-    root_callback!(app, ui, on_undo, |_app| drop(
-        lock(&session_of(&ui)).undo(Actor::User)
-    ));
-    root_callback!(app, ui, on_redo, |_app| drop(
-        lock(&session_of(&ui)).redo(Actor::User)
-    ));
+    root_callback!(app, ui, on_undo, |app| {
+        if !press_check::refuses_history_click(&app.unwrap(), &ui) {
+            drop(lock(&session_of(&ui)).undo(Actor::User));
+        }
+    });
+    root_callback!(app, ui, on_redo, |app| {
+        if !press_check::refuses_history_click(&app.unwrap(), &ui) {
+            drop(lock(&session_of(&ui)).redo(Actor::User));
+        }
+    });
     root_callback!(app, ui, on_create_starter_room, |app| create_starter_room(
         &app.unwrap(),
         &ui
@@ -1732,7 +1777,7 @@ fn create_document_window(
         &app.unwrap(),
         &ui
     ));
-    root_callback!(app, ui, on_projection_changed, |app; index| {
+    root_callback!(@changed app, ui, on_projection_changed, |app; index| {
         change_view_panes(&app.unwrap(), &ui, |session| {
             session.set_view_pane_projection(
                 Actor::User,
@@ -1742,7 +1787,7 @@ fn create_document_window(
             )
         });
     });
-    root_callback!(app, ui, on_spatial_changed, |app| spatial_changed(
+    root_callback!(@changed app, ui, on_spatial_changed, |app| spatial_changed(
         &app.unwrap(),
         &ui
     ));
@@ -1783,7 +1828,7 @@ fn create_document_window(
     root_callback!(app, ui, on_bulk_connections, |app| {
         show_connection_batch_window(&app.unwrap(), &ui)
     });
-    root_callback!(app, ui, on_duplicate_selection, |app| {
+    root_callback!(@named app, ui, on_duplicate_selection, |app| {
         let app = app.unwrap();
         let shared = session_of(&ui);
         let Some(mut session) = inspector_session(&app, &shared) else {
@@ -1810,7 +1855,7 @@ fn create_document_window(
             app.unwrap().set_message(error.into());
         }
     });
-    root_callback!(app, ui, on_selection_mode_changed, |_app; mode| lock(&session_of(&ui)).switch_selection_mode(mode == 1));
+    root_callback!(@changed app, ui, on_selection_mode_changed, |_app; mode| lock(&session_of(&ui)).switch_selection_mode(mode == 1));
     root_callback!(app, ui, on_world_settings, |app| show_properties_window(
         &app.unwrap(),
         &ui,
@@ -2143,11 +2188,11 @@ fn create_document_window(
             controller.open(&mut lock(&session_of(&ui)), OverlayMode::Fit);
         }
     });
-    root_callback!(app, ui, on_toggle_assets, |app| {
+    root_callback!(@changed app, ui, on_toggle_assets, |app| {
         let app = app.unwrap();
         show_assets(&app, &ui, !app.get_workspace_assets_visible());
     });
-    root_callback!(app, ui, on_assets_resized, |app| {
+    root_callback!(@changed app, ui, on_assets_resized, |app| {
         let app = app.unwrap();
         let height = app.get_workspace_assets_height().max(0) as u16;
         if let Err(error) = lock(&session_of(&ui)).resize_asset_panel(height) {
@@ -2265,12 +2310,12 @@ fn create_document_window(
     root_callback!(app, ui, on_cancel_surface_pick, |app| {
         cancel_surface_pick(&app.unwrap(), &ui);
     });
-    root_callback!(app, ui, on_copy_objects, |app| copy_clipboard_selection(
+    root_callback!(@named app, ui, on_copy_objects, |app| copy_clipboard_selection(
         &app.unwrap(),
         &ui,
         false
     ));
-    root_callback!(app, ui, on_cut_objects, |app| copy_clipboard_selection(
+    root_callback!(@named app, ui, on_cut_objects, |app| copy_clipboard_selection(
         &app.unwrap(),
         &ui,
         true
@@ -2278,6 +2323,7 @@ fn create_document_window(
     root_callback!(app, ui, on_paste_objects, |app| {
         let app = app.unwrap();
         let shared = session_of(&ui);
+        drop_preview_outside_panel(&app, &ui);
         if lock(&shared).paste_options().is_some() {
             open_paste_tool(&app, &ui);
             return;
@@ -2292,11 +2338,12 @@ fn create_document_window(
             Err(error) => error.into(),
         });
     });
-    root_callback!(app, ui, on_paste_special, |app| open_paste_tool(
-        &app.unwrap(),
-        &ui
-    ));
-    root_callback!(app, ui, on_repeat_array, |app| {
+    root_callback!(app, ui, on_paste_special, |app| {
+        let app = app.unwrap();
+        drop_preview_outside_panel(&app, &ui);
+        open_paste_tool(&app, &ui);
+    });
+    root_callback!(@named app, ui, on_repeat_array, |app| {
         let app = app.unwrap();
         app.invoke_open_tool(DockedTool::Array);
         ui.borrow()
@@ -2351,7 +2398,7 @@ fn create_document_window(
         }
     });
     working_region_ui::bind_clear_with_access(&app, &file_access(&ui));
-    root_callback!(app, ui, on_compile_region, |app| {
+    root_callback!(@named app, ui, on_compile_region, |app| {
         let shared = session_of(&ui);
         if ui.borrow().compile_region.is_none() {
             let viewport = app.clone();
@@ -2386,7 +2433,7 @@ fn create_document_window(
             app.unwrap().set_message(error.to_string().into());
         }
     });
-    root_callback!(app, ui, on_prefabs, |app| {
+    root_callback!(@named app, ui, on_prefabs, |app| {
         let shared_ui = Rc::downgrade(&ui);
         let mut ui = ui.borrow_mut();
         if ui.prefabs.is_none() {
@@ -2485,7 +2532,7 @@ fn create_document_window(
         );
     });
     root_callback!(
-        app,
+        @changed app,
         ui,
         on_material_changed,
         |app| refresh_material_preview(&app.unwrap(), &mut lock(&session_of(&ui)))
@@ -2501,6 +2548,10 @@ fn create_document_window(
         &ui
     ));
     root_callback!(app, ui, on_property_removed, |app; key| {
+        if key.eq_ignore_ascii_case("targetname") {
+            typed_property::clear_name(&app.unwrap(), &ui);
+            return;
+        }
         edit_inspected_entity(&app.unwrap(), &session_of(&ui), |session, id| {
             session.set_entity_properties(Actor::User, id, &[(key.to_string(), None)])
         });
@@ -2525,7 +2576,7 @@ fn create_document_window(
             session.set_entity_properties(Actor::User, id, &[(key.to_string(), Some(updated.to_string()))])
         });
     });
-    root_callback!(app, ui, on_surface_view_changed, |app| {
+    root_callback!(@changed app, ui, on_surface_view_changed, |app| {
         let app = app.unwrap();
         let mode = render::SurfaceView::from_index(app.get_surface_view()).unwrap_or_default();
         let shared = session_of(&ui);
@@ -2565,22 +2616,22 @@ fn create_document_window(
     root_callback!(app, ui, on_reload_model_guides, |app| {
         reload_model_guides(app.unwrap(), &session_of(&ui));
     });
-    root_callback!(app, ui, on_options_changed, |app| {
+    root_callback!(@changed app, ui, on_options_changed, |app| {
         apply_view_controls(app.unwrap(), &session_of(&ui));
     });
-    root_callback!(app, ui, on_material_animation_time_changed, |app| {
+    root_callback!(@changed app, ui, on_material_animation_time_changed, |app| {
         apply_material_animation_time(app.unwrap(), &session_of(&ui), None);
     });
     app.set_fx_warps(ModelRc::new(VecModel::from(Vec::from(
         FxWarp::ALL.map(|(_, label)| SharedString::from(label)),
     ))));
-    root_callback!(app, ui, on_fx_sample_changed, |app; new_warp| {
+    root_callback!(@changed app, ui, on_fx_sample_changed, |app; new_warp| {
         apply_fx_sample(app.unwrap(), &session_of(&ui), new_warp);
     });
-    root_callback!(app, ui, on_material_playback_changed, |app; play| {
+    root_callback!(@changed app, ui, on_material_playback_changed, |app; play| {
         apply_material_animation_time(app.unwrap(), &session_of(&ui), Some(play));
     });
-    root_callback!(app, ui, on_particle_preview_changed, |app| {
+    root_callback!(@changed app, ui, on_particle_preview_changed, |app| {
         apply_particle_preview(app.unwrap(), &session_of(&ui));
     });
     let instance_contents = instance_contents::bind_with_access(&app, &file_access(&ui));
@@ -3441,11 +3492,18 @@ fn create_document_window(
         move || {
             if weak.upgrade().is_none_or(|app| !app.get_workspace_active()) {
                 last_tick = Instant::now();
-                scope.frame(|app, ui| typed_property::apply(&app, &ui));
+                scope.frame(|app, ui| {
+                    typed_property::apply(&app, &ui);
+                });
                 return;
             }
             scope.frame(|app, ui| {
                 typed_property::apply_when_left(&app, &ui);
+                if !pointer_lock::input_held()
+                    && let Some(controller) = &ui.borrow().terrain
+                {
+                    controller.end_lost_drag();
+                }
                 let now = Instant::now();
                 let dt = (now - last_tick).as_secs_f32().min(0.1);
                 last_tick = now;
@@ -3902,7 +3960,7 @@ fn create_document_window(
                         if let Some(window) = &ui.rename_window
                             && window.window().is_visible()
                         {
-                            rename_ui::refresh(window, &session);
+                            rename_ui::refresh(window, &mut session);
                         }
                         if let Some(controller) = &ui.bulk_rename
                             && controller.window.window().is_visible()
@@ -3931,6 +3989,15 @@ fn create_document_window(
                         }
                     } else if appearance_changed {
                         refresh_entity_helper(&app, &session);
+                    }
+                    let changes = session.outside_changes();
+                    let acted_outside = ui.seen_changes.update(changes);
+                    if acted_outside || ui.seen_scene != previous_scene {
+                        let target = session.edit_target();
+                        if acted_outside || ui.seen_target.as_ref() != Some(&target) {
+                            ui.seen_target = Some(target);
+                            refresh_docked_tool(&app, ui, &mut session);
+                        }
                     }
                 }
 
@@ -4202,6 +4269,16 @@ fn create_document_window(
             })
         }
     });
+    press_check::bind(&app, &ui);
+    ui.borrow_mut().draft_windows.extend(
+        [
+            instance_contents.as_ref().map(|window| window.follower()),
+            instance_reference.as_ref().map(|window| window.follower()),
+            instance_extraction.as_ref().map(|window| window.follower()),
+        ]
+        .into_iter()
+        .flatten(),
+    );
 
     Ok(DocumentWindow::new(
         document_id,

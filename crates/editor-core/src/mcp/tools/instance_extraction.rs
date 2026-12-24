@@ -105,7 +105,8 @@ impl EditorServer {
                     .name("instance-extraction".into())
                     .spawn(self.worker(move || {
                         let completed = request.run();
-                        let _ = lock(&shared).finish_instance_extraction(Actor::Agent, completed);
+                        let _ = ToolSession::lock(&shared)
+                            .finish_instance_extraction(Actor::Agent, completed);
                     }))
                 {
                     let _ = self

@@ -95,7 +95,19 @@ fn patch(tool: &LightingTool) -> Result<SurfaceEdit, String> {
     Ok(patch)
 }
 
+fn renew_lost_preview(tool: &LightingTool, session: &Session, draft: &FaceDraft) {
+    if draft.lost_preview(session) {
+        tool.set_ready(false);
+        tool.set_preview_due(true);
+    }
+}
+
 fn preview(tool: &LightingTool, session: &mut Session, state: &State) {
+    if let Err(error) = state.draft.check(session) {
+        load(tool, session, state);
+        tool.set_message(error.into());
+        return;
+    }
     let faces = session.selected_faces();
     if faces.is_empty() {
         return;
@@ -117,6 +129,7 @@ fn preview(tool: &LightingTool, session: &mut Session, state: &State) {
 }
 
 fn commit(tool: &LightingTool, session: &mut Session, state: &State) {
+    renew_lost_preview(tool, session, &state.draft);
     if tool.get_preview_due() {
         tool.set_preview_due(false);
         preview(tool, session, state);
@@ -124,6 +137,7 @@ fn commit(tool: &LightingTool, session: &mut Session, state: &State) {
     tool.set_ready(false);
     match state.draft.commit(session) {
         Ok(Some(changed)) => {
+            load(tool, session, state);
             tool.set_summary(format!("Changed {}", count(changed, "face", "faces")).into())
         }
         Ok(None) => {}
@@ -235,7 +249,9 @@ impl Controller {
         let tool = app.global::<LightingTool>();
         tool.set_message("".into());
         tool.set_summary("".into());
-        self.keep_changes(session);
+        if self.state.draft.is_open() {
+            self.keep_changes(session);
+        }
         self.state.draft.open(session);
         load(&tool, session, &self.state);
         show_view(&tool, session);
@@ -246,7 +262,9 @@ impl Controller {
             return;
         };
         let tool = app.global::<LightingTool>();
-        if !self.state.draft.is_current(session) {
+        if self.state.draft.has_same_faces(session) {
+            renew_lost_preview(&tool, session, &self.state.draft);
+        } else {
             load(&tool, session, &self.state);
         }
         show_view(&tool, session);

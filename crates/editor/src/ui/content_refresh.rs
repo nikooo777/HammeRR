@@ -6,7 +6,7 @@ use slint::ComponentHandle;
 
 use crate::{
     ContentRefreshWindow,
-    runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock},
+    runtime::{BackgroundSession, DocumentAccess, DocumentContinuation, SharedSession, lock},
     session::{Actor, Session},
 };
 
@@ -109,7 +109,7 @@ fn spawn_reload(
                 let completed =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| request.run()))
                         .map_err(|_| "Content refresh worker panicked".to_owned())?;
-                lock(shared).finish_content_refresh(Actor::User, completed)
+                BackgroundSession::lock(shared).finish_content_refresh(Actor::User, completed)
             });
             if let Err(error) = &result {
                 lock(&worker_session).fail_content_refresh(token, error.clone());

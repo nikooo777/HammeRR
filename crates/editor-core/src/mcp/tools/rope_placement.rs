@@ -61,7 +61,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Pick the armed rope endpoint at the first visible world/func_detail brush, terrain or model surface hit by a finite nonzero ray. Physics props, parented models and instance contents are refused because a rope end keeps its world position. Requires the current captured pick context and owned token; arbitrary endpoint coordinates and runtime attachments are unavailable."
+        description = "Pick the armed rope endpoint at the first visible world/func_detail brush, terrain or model surface hit by a finite nonzero ray. The ray passes through trigger brushes. Doors, animated or physics props, parented models and instance contents are refused because a rope end keeps its world position. Requires the current captured pick context and owned token; arbitrary endpoint coordinates and runtime attachments are unavailable."
     )]
     pub(in crate::mcp) fn pick_rope_placement_ray(
         &self,

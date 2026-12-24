@@ -7,6 +7,7 @@ use serde_json::Value;
 use slint::{ComponentHandle, Model as _, ModelRc, VecModel};
 
 use crate::runtime::{DocumentAccess, DocumentContinuation, DocumentLifecycle};
+use crate::session::outside_changes::changed_while_typing;
 use crate::session::ropes::{Command, Settings};
 use crate::session::{Actor, Session};
 use crate::{RopePreviewRow, RopePreviewWindow};
@@ -396,12 +397,20 @@ fn present(
         });
     }
     window.set_playback_status(playback.into());
+    window.set_stored_time(clock.time_seconds as f32);
     if !window.get_scrub_dirty() {
         window.set_time_value(clock.time_seconds as f32);
     }
     if !window.get_time_dirty() {
         window.set_seek_time(clock.requested_time_seconds.to_string().into());
     }
+    window.set_stored_environment(
+        format!(
+            "gravity {gravity} and wind {} {} {}",
+            wind[0], wind[1], wind[2]
+        )
+        .into(),
+    );
     if !window.get_environment_dirty() {
         window.set_gravity(gravity.to_string().into());
         for (index, setter) in [
@@ -484,6 +493,12 @@ fn run(
     target: &DocumentContinuation,
     action: Action,
 ) -> bool {
+    let stored = window.get_stored_environment();
+    if matches!(action, Action::Environment) && window.get_environment_before_editing() != stored {
+        window.set_message(changed_while_typing("The environment", &stored).into());
+        window.set_environment_before_editing(stored);
+        return false;
+    }
     let result = command(window, action).and_then(|command| {
         target
             .upgrade()?
@@ -662,6 +677,12 @@ impl Controller {
             unavailable(&self.window, &error);
         }
         self.window.show_in_front()
+    }
+
+    /// Shows what others changed without waiting for the next report.
+    pub(super) fn follow(&self, session: &mut Session) {
+        self.form.borrow_mut().refreshed = None;
+        self.refresh(session);
     }
 
     pub(super) fn refresh(&self, session: &mut Session) {

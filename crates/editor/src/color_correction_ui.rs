@@ -1,8 +1,9 @@
 use crate::present::Present;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 
+use serde_json::Value;
 use slint::ComponentHandle;
 
 use crate::ColorCorrectionWindow;
@@ -10,25 +11,52 @@ use crate::path_picker::{Picker, Target};
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use crate::session::Session;
 
-pub struct Controller {
-    pub window: ColorCorrectionWindow,
-    identity: Rc<Cell<Option<u64>>>,
+/// The table that the window shows.
+#[derive(Default)]
+struct Shown {
+    identity: Cell<Option<u64>>,
+    source: RefCell<String>,
 }
 
-fn refresh(window: &ColorCorrectionWindow, identity: &Cell<Option<u64>>, session: &mut Session) {
+pub struct Controller {
+    pub window: ColorCorrectionWindow,
+    shown: Rc<Shown>,
+}
+
+fn refresh(window: &ColorCorrectionWindow, shown: &Shown, session: &mut Session) {
     let report = session.color_correction_state();
-    identity.set(report["identity"].as_u64());
-    window.set_loaded(identity.get().is_some());
-    window.set_source(report["source"].as_str().unwrap_or_default().into());
+    shown.identity.set(report["identity"].as_u64());
+    window.set_loaded(shown.identity.get().is_some());
+    let source = report["source"].as_str().unwrap_or_default();
+    if *shown.source.borrow() != source {
+        if window.get_source() == *shown.source.borrow() {
+            window.set_source(source.into());
+        } else {
+            window.set_message(changed_while_not_loaded(source).into());
+        }
+        shown.source.replace(source.into());
+    }
     window.set_preview_enabled(report["enabled"] == true);
-    window.set_weight(report["weight"].as_f64().unwrap_or(1.0) as f32);
+    window.set_weight(weight_of(&report));
     window.set_issue(report["error"].as_str().unwrap_or_default().into());
+}
+
+fn changed_while_not_loaded(source: &str) -> String {
+    if source.is_empty() {
+        "The color table was removed meanwhile. Load to use the path you typed.".into()
+    } else {
+        format!("{source} was loaded meanwhile. Load to use the path you typed.")
+    }
+}
+
+fn weight_of(report: &Value) -> f32 {
+    report["weight"].as_f64().unwrap_or(1.0) as f32
 }
 
 fn callback(
     window: &slint::Weak<ColorCorrectionWindow>,
     target: &DocumentContinuation,
-    identity: &Cell<Option<u64>>,
+    shown: &Shown,
     body: impl FnOnce(&ColorCorrectionWindow, &mut Session) -> Result<(), String>,
 ) {
     let Some(window) = window.upgrade() else {
@@ -37,7 +65,7 @@ fn callback(
     let result = target.upgrade().and_then(|access| {
         access.with_session(|session| {
             let result = body(&window, session);
-            refresh(&window, identity, session);
+            refresh(&window, shown, session);
             result
         })
     });
@@ -48,14 +76,17 @@ impl Controller {
     pub fn new_with_access(access: &DocumentAccess) -> Result<Self, slint::PlatformError> {
         let target = access.downgrade();
         let window = ColorCorrectionWindow::new()?;
-        let identity = Rc::new(Cell::new(None));
+        let shown = Rc::new(Shown::default());
         window.on_load({
-            let (window, target, identity) = (window.as_weak(), target.clone(), identity.clone());
+            let (window, target, shown) = (window.as_weak(), target.clone(), shown.clone());
             move || {
-                callback(&window, &target, &identity, |window, session| {
-                    session.load_color_correction(Path::new(window.get_source().as_str()))?;
-                    let loaded = session.color_correction_state()["identity"].as_u64();
-                    session.set_color_correction(true, window.get_weight(), loaded)?;
+                callback(&window, &target, &shown, |window, session| {
+                    let source = window.get_source();
+                    session.load_color_correction(Path::new(source.as_str()))?;
+                    shown.source.replace(source.into());
+                    let loaded = session.color_correction_state();
+                    let identity = loaded["identity"].as_u64();
+                    session.set_color_correction(true, weight_of(&loaded), identity)?;
                     Ok(())
                 })
             }
@@ -80,23 +111,32 @@ impl Controller {
                 });
             }
         });
-        window.on_apply({
-            let (window, target, identity) = (window.as_weak(), target.clone(), identity.clone());
+        window.on_show_changed({
+            let (window, target, shown) = (window.as_weak(), target.clone(), shown.clone());
             move || {
-                callback(&window, &target, &identity, |window, session| {
-                    session.set_color_correction(
-                        window.get_preview_enabled(),
-                        window.get_weight(),
-                        identity.get(),
-                    )?;
+                callback(&window, &target, &shown, |window, session| {
+                    let weight = weight_of(&session.color_correction_state());
+                    let is_shown = window.get_preview_enabled();
+                    session.set_color_correction(is_shown, weight, shown.identity.get())?;
+                    Ok(())
+                })
+            }
+        });
+        window.on_weight_changed({
+            let (window, target, shown) = (window.as_weak(), target.clone(), shown.clone());
+            move || {
+                callback(&window, &target, &shown, |window, session| {
+                    let is_shown = session.color_correction_state()["enabled"] == true;
+                    let weight = window.get_weight();
+                    session.set_color_correction(is_shown, weight, shown.identity.get())?;
                     Ok(())
                 })
             }
         });
         window.on_clear({
-            let (window, target, identity) = (window.as_weak(), target.clone(), identity.clone());
+            let (window, target, shown) = (window.as_weak(), target.clone(), shown.clone());
             move || {
-                callback(&window, &target, &identity, |_, session| {
+                callback(&window, &target, &shown, |_, session| {
                     session.clear_color_correction();
                     Ok(())
                 })
@@ -110,12 +150,18 @@ impl Controller {
                 }
             }
         });
-        Ok(Self { window, identity })
+        Ok(Self { window, shown })
     }
 
     pub fn show(&self, session: &mut Session) -> Result<(), slint::PlatformError> {
-        refresh(&self.window, &self.identity, session);
+        refresh(&self.window, &self.shown, session);
         self.window.set_message("".into());
         self.window.show_in_front()
+    }
+
+    pub fn follow(&self, session: &mut Session) {
+        if self.window.window().is_visible() {
+            refresh(&self.window, &self.shown, session);
+        }
     }
 }

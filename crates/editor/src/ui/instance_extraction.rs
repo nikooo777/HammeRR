@@ -1,8 +1,9 @@
+use super::draft_windows::Follower;
 use super::*;
 use crate::InstanceExtractionWindow;
 use crate::path_picker::{Picker, Target};
 use crate::present::Present;
-use crate::runtime::{DocumentAccess, DocumentContinuation};
+use crate::runtime::{BackgroundSession, DocumentAccess, DocumentContinuation};
 use session::instance_extraction::Pivot;
 use source_formats::vmf::{format_number, format_vec3, parse_vec3};
 use std::cell::Cell;
@@ -41,6 +42,16 @@ impl Controller {
                 None
             }
         }
+    }
+
+    pub(super) fn follower(self: &Rc<Self>) -> Follower {
+        let controller = Rc::downgrade(self);
+        let refresh = Rc::new(move || {
+            if let Some(controller) = controller.upgrade() {
+                controller.tick();
+            }
+        });
+        Follower::new(&self.window, &["instance_extraction"], refresh)
     }
 
     fn tick(&self) {
@@ -162,7 +173,7 @@ impl Controller {
                         .name("instance-extraction".into())
                         .spawn(move || {
                             let result = request.run();
-                            let _ = lock(&worker_session)
+                            let _ = BackgroundSession::lock(&worker_session)
                                 .finish_instance_extraction(Actor::User, result);
                         })
                     {

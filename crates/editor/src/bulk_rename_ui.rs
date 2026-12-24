@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use crate::session::{Actor, Session};
 use crate::{BulkRenameNameRow, BulkRenameReferenceRow, BulkRenameWindow};
+use editor_core::session::outside_changes::CHANGED_JUST_NOW;
 
 pub struct Controller {
     pub window: BulkRenameWindow,
@@ -18,7 +19,7 @@ fn token(window: &BulkRenameWindow) -> Result<u64, String> {
 }
 
 fn failed(window: &BulkRenameWindow, error: String) {
-    window.set_can_apply(false);
+    window.set_can_apply(error == CHANGED_JUST_NOW);
     window.set_status(error.into());
 }
 
@@ -145,33 +146,25 @@ fn show_plan(window: &BulkRenameWindow, session: &Session, reset_names: bool) {
     window.set_references(ModelRc::new(VecModel::from(
         plan.references
             .iter()
-            .filter(|change| change.changed || change.reach != Reach::Same)
-            .map(|change| {
-                let after = plan
-                    .names
-                    .iter()
-                    .filter(|_| change.changed)
-                    .find(|name| {
-                        name.old_name
-                            .as_deref()
-                            .is_some_and(|old| old.eq_ignore_ascii_case(&change.reference.target))
-                    })
-                    .map_or("", |name| name.new_name.as_str());
-                BulkRenameReferenceRow {
-                    label: format!(
-                        "{} · {}",
-                        session.rename_entity_label(change.reference.source),
-                        reference_field(session, &change.reference)
-                    )
-                    .into(),
-                    before: change.reference.target.clone().into(),
-                    after: after.into(),
-                    note: if change.reach == Reach::Same {
-                        Default::default()
-                    } else {
-                        change.reason.clone().into()
-                    },
-                }
+            .filter(|change| change.changed || change.review || change.reach != Reach::Same)
+            .map(|change| BulkRenameReferenceRow {
+                label: format!(
+                    "{} · {}",
+                    session.rename_entity_label(change.reference.source),
+                    reference_field(session, &change.reference)
+                )
+                .into(),
+                before: change.reference.target.clone().into(),
+                after: if change.changed {
+                    change.replacement.as_str().into()
+                } else {
+                    Default::default()
+                },
+                note: if change.review || change.reach != Reach::Same {
+                    change.reason.clone().into()
+                } else {
+                    Default::default()
+                },
             })
             .collect::<Vec<_>>(),
     )));

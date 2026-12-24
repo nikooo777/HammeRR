@@ -9,18 +9,41 @@ use crate::session::volume::Spec;
 use crate::session::{Actor, SelectMode, Session};
 use crate::{AppWindow, VolumeTool};
 
-fn corner(value: f64) -> slint::SharedString {
-    format!("{}", (value * 1000.0).round() / 1000.0 + 0.0).into()
+fn show_corners(tool: &VolumeTool, [mins, maxs]: [DVec3; 2]) {
+    let text = |value: f64| slint::SharedString::from((value + 0.0).to_string());
+    tool.set_min_x(text(mins.x));
+    tool.set_min_y(text(mins.y));
+    tool.set_min_z(text(mins.z));
+    tool.set_max_x(text(maxs.x));
+    tool.set_max_y(text(maxs.y));
+    tool.set_max_z(text(maxs.z));
 }
 
-fn load_bounds(tool: &VolumeTool, session: &Session) {
-    let [mins, maxs] = session.volume_selection_bounds();
-    tool.set_min_x(corner(mins.x));
-    tool.set_min_y(corner(mins.y));
-    tool.set_min_z(corner(mins.z));
-    tool.set_max_x(corner(maxs.x));
-    tool.set_max_y(corner(maxs.y));
-    tool.set_max_z(corner(maxs.z));
+fn suggest_corners(tool: &VolumeTool, corners: [DVec3; 2]) {
+    show_corners(
+        tool,
+        corners.map(|corner| (corner * 1000.0).round() / 1000.0),
+    );
+}
+
+fn load(tool: &VolumeTool, spec: &Spec) {
+    show_corners(tool, [spec.mins, spec.maxs]);
+    tool.set_target(i32::from(spec.faces));
+    tool.set_rule(i32::from(spec.rule == Match::Contained));
+    tool.set_mode(match spec.mode {
+        SelectMode::Replace => 0,
+        SelectMode::Add => 1,
+        SelectMode::Remove => 2,
+        SelectMode::Toggle => 3,
+    });
+}
+
+fn token(session: &Session) -> slint::SharedString {
+    session
+        .volume_preview()
+        .map(|preview| preview.token.to_string())
+        .unwrap_or_default()
+        .into()
 }
 
 fn spec(tool: &VolumeTool) -> Result<Spec, String> {
@@ -56,16 +79,63 @@ fn spec(tool: &VolumeTool) -> Result<Spec, String> {
     })
 }
 
-fn preview(tool: &VolumeTool, session: &mut Session) {
+fn count_again(tool: &VolumeTool, session: &mut Session) {
     let result = spec(tool).and_then(|spec| session.preview_volume_selection(spec));
     if result.is_err() {
         session.clear_volume_selection();
     }
-    refresh(tool, session);
+    present(tool, session);
     tool.set_message(result.err().unwrap_or_default().into());
 }
 
-pub fn refresh(tool: &VolumeTool, session: &Session) {
+fn ask_again(tool: &VolumeTool, session: &Session) {
+    if session.volume_preview().is_some() {
+        tool.set_held(true);
+        tool.set_message(
+            format!(
+                "The map changed: {} now. Click Select again.",
+                tool.get_summary()
+            )
+            .into(),
+        );
+    }
+}
+
+fn preview(tool: &VolumeTool, session: &mut Session) {
+    let outdated = tool.get_token() != token(session) || session.volume_preview_is_outdated();
+    count_again(tool, session);
+    if outdated {
+        ask_again(tool, session);
+    }
+}
+
+pub fn refresh(tool: &VolumeTool, session: &mut Session) {
+    if tool.get_preview_due() {
+        return;
+    }
+    if tool.get_token() != token(session) {
+        let message = match session.volume_preview() {
+            Some(preview) => {
+                load(tool, &preview.spec);
+                ""
+            }
+            None => "Another action removed the preview. Change a value to see it again.",
+        };
+        tool.set_held(true);
+        tool.set_message(message.into());
+    } else if session.volume_preview_is_outdated() {
+        let summary = tool.get_summary();
+        count_again(tool, session);
+        if tool.get_summary() != summary {
+            ask_again(tool, session);
+        }
+        return;
+    }
+    present(tool, session);
+}
+
+fn present(tool: &VolumeTool, session: &Session) {
+    tool.set_token(token(session));
     tool.set_bounds_label(
         if session.selection_bounds().is_some() {
             "Around the selection"
@@ -92,16 +162,19 @@ pub fn refresh(tool: &VolumeTool, session: &Session) {
 
 pub fn open(app: &AppWindow, session: &mut Session) {
     let tool = app.global::<VolumeTool>();
-    if session.volume_preview().is_none() {
-        load_bounds(&tool, session);
-        tool.set_target(i32::from(session.face_mode()));
-        tool.set_rule(0);
-        tool.set_mode(0);
-        preview(&tool, session);
+    tool.set_preview_due(false);
+    tool.set_held(false);
+    if let Some(shown) = session.volume_preview() {
+        load(&tool, &shown.spec);
+        tool.set_message("".into());
+        present(&tool, session);
         return;
     }
-    tool.set_message("".into());
-    refresh(&tool, session);
+    suggest_corners(&tool, session.volume_selection_bounds());
+    tool.set_target(i32::from(session.face_mode()));
+    tool.set_rule(0);
+    tool.set_mode(0);
+    count_again(&tool, session);
 }
 
 pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
@@ -118,7 +191,7 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         move || {
             link.with(|app, session| {
                 let tool = app.global::<VolumeTool>();
-                load_bounds(&tool, session);
+                suggest_corners(&tool, session.volume_selection_bounds());
                 preview(&tool, session);
             });
         }
@@ -143,20 +216,26 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         move || {
             let applied = link.with(|app, session| {
                 let tool = app.global::<VolumeTool>();
-                if tool.get_preview_due() {
-                    tool.set_preview_due(false);
-                    preview(&tool, session);
+                if tool.get_token() != token(session) {
+                    refresh(&tool, session);
+                    tool.set_message(
+                        "The preview changed. Check the values, then click Select again.".into(),
+                    );
+                    return false;
                 }
-                let Some(token) = session.volume_preview().map(|preview| preview.token) else {
+                let Some(token) = session
+                    .volume_preview()
+                    .filter(|_| !tool.get_held())
+                    .map(|preview| preview.token)
+                else {
                     return false;
                 };
-                match session.commit_volume_selection(Actor::User, token) {
-                    Ok(_) => true,
-                    Err(error) => {
-                        tool.set_message(error.into());
-                        false
-                    }
+                if session.commit_volume_selection(Actor::User, token).is_ok() {
+                    return true;
                 }
+                count_again(&tool, session);
+                ask_again(&tool, session);
+                false
             });
             if applied == Some(true) {
                 link.finish();

@@ -157,7 +157,8 @@ impl EditorServer {
                 .name("external-map-comparison".into())
                 .spawn(self.worker(move || {
                     let completed = request.run();
-                    let _ = lock(&shared).finish_external_comparison(Actor::Agent, completed);
+                    let _ = ToolSession::lock(&shared)
+                        .finish_external_comparison(Actor::Agent, completed);
                 }));
             if let Err(error) = spawned {
                 let _ = self

@@ -58,9 +58,15 @@ fn parse(text: &str) -> Result<Vec<DVec3>, String> {
 
 impl Session {
     pub(super) fn reset_pointfile(&mut self) {
-        self.pointfile.loaded = None;
+        if self.pointfile.loaded.take().is_some() {
+            self.scene_serial += 1;
+        }
         self.pointfile.index = 0;
         self.pointfile.serial += 1;
+    }
+
+    pub(super) fn pointfile_is_loaded(&self) -> bool {
+        self.pointfile.loaded.is_some()
     }
 
     pub fn pointfile_stamp(&self) -> String {

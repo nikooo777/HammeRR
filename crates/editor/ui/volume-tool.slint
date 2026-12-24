@@ -16,7 +16,9 @@ export global VolumeTool {
     in property <string> summary;
     in property <string> message;
     in property <bool> ready;
+    in-out property <string> token;
     in-out property <bool> preview-due;
+    in-out property <bool> held;
     callback use-bounds();
     callback preview();
     callback show-in-view();
@@ -32,6 +34,7 @@ export component VolumePanel inherits ToolPanel {
     apply-text: "Select";
     ready: VolumeTool.ready;
     preview-due <=> VolumeTool.preview-due;
+    held <=> VolumeTool.held;
     preview => { VolumeTool.preview(); }
     apply => { VolumeTool.apply(); }
     cancel => { VolumeTool.cancel(); }

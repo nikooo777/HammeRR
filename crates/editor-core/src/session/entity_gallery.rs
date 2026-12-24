@@ -8,7 +8,7 @@ use map_core::{Document, EditError, ObjectId, edit, query};
 use serde_json::{Value, json};
 use source_formats::fgd::ClassKind;
 
-use super::{Actor, SelectMode, Session, previews};
+use super::{Actor, NewNames, SelectMode, Session, previews};
 
 pub const MAX_EXAMPLES: usize = 32;
 pub const PAGE_SIZE: usize = 32;
@@ -256,7 +256,6 @@ impl Session {
         checked_bounds((request.origin, request.origin))?;
         let mut classes = BTreeSet::new();
         let mut planned = Vec::new();
-        let mut document = self.document.preview_snapshot();
         for example in &request.examples {
             let class = self
                 .definitions
@@ -280,25 +279,27 @@ impl Session {
             }
             let (classname, properties) =
                 self.entity_properties(&class.name, ClassKind::Point, example.properties.clone())?;
-            let id = document
-                .edit("preview entity gallery example", |tx| {
-                    edit::create_entity(
-                        tx,
-                        &classname,
-                        Some(request.origin),
-                        &properties,
-                        Vec::new(),
-                    )
-                })
-                .map_err(|error| error.to_string())?;
             planned.push(Planned {
-                id,
+                id: ObjectId::Entity(0),
                 classname,
                 properties,
                 origin: DVec3::ZERO,
                 bounds: (DVec3::ZERO, DVec3::ZERO),
             });
         }
+        let (mut document, ()) =
+            self.try_edit("preview entity gallery", NewNames::Unplanned, |tx| {
+                for example in &mut planned {
+                    example.id = edit::create_entity(
+                        tx,
+                        &example.classname,
+                        Some(request.origin),
+                        &example.properties,
+                        Vec::new(),
+                    )?;
+                }
+                Ok(())
+            })?;
         let evaluation = self.working_evaluation(&document);
         let guides = self.fgd_model_guides(&document, &evaluation, true);
         let images = self.fgd_icon_instances(

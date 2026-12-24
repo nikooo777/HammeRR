@@ -34,6 +34,8 @@ For surface marks, see [Place a decal](overlays.md#place-a-decal).
 A typed value applies when you leave its field, press **Enter**, select
 something else or use a command such as **Save** or **Duplicate**. It always goes to the entity
 you typed it for. Press **Esc** to bring back the old value.
+If the text cannot be used, the old value comes back, the status bar gives the
+reason and the command does not run. Repeat it when the value is right.
 
 If a key occurs more than once, check its stored spelling and values.
 Resolve duplicates before editing that key. If the value changes while
@@ -176,6 +178,8 @@ An `origin` material brush can define a supported runtime pivot; see [compilatio
 5. Under **How often**, choose **Every time**, **Only once** or **Limited number of times**.
 6. Click **Apply connection**.
 
+Names that only exist in an [instance](instances.md) are offered too and marked
+**in an instance**. Hidden entities do not count as targets, because the build leaves them out.
 Switch to **Incoming** to see what triggers this entity.
 **Close** discards an unfinished connection.
 FGD suggestions describe available names and parameters; they do not prove runtime support.
@@ -250,18 +254,48 @@ says how many entities have the name.
 | To do this | Do this |
 | --- | --- |
 | Add an entity to a group | Type the group's name in **Name** |
-| Add a copy to a group | Press <kbd>Ctrl</kbd>+<kbd>D</kbd>. The copy keeps the name |
+| Add a copy to a group | Press <kbd>Ctrl</kbd>+<kbd>D</kbd>. The copy keeps the name; only path nodes and trains get a new one |
 | Take one entity out | Type a new name in **Name**, or clear it. Links stay with the others |
 | Rename the whole group | Open **References and rename…** and tick **Rename all … entities** |
 | Name several at once | Use [Rename selected entities…](bulk-entities.md#rename-several-entities) |
 
 If something already points at the entity you add, **References and rename…**
-opens first, because those links would then reach the whole group. It also opens
-if a field such as **Parent** points at the only entity with that name.
+opens first, because those links would then reach the whole group. A field such as
+**Parent** uses only the first entity with that name. The window also opens if the
+name has only one entity so far, or if the first one would change.
+While it is open, other renames and commands such as **Save**, **Duplicate** and
+**Compile** wait until you apply or cancel it.
+
+Entities in [instances](instances.md#names-and-parameters) count too. The editor refuses a
+name that the build needs for a light target in an instance.
+
+Path nodes and trains need a name of their own. No other entity can take it, and an
+entity that shares its name cannot become a path node or a train. The game mixes up some
+digits and letters in names, such as `rail_1` and `rail_Q`, so the editor refuses those
+pairs too.
 
 A build supports 32 named light groups, and one surface can take light from three
 of them besides unnamed lights. Share a name between lights that switch together.
 They must also share **Light pattern** and **Initially dark**.
+
+A spotlight or a prop's lighting origin aims at one entity. The build uses the
+entity whose name is spelled exactly the same, even if another name differs only in
+upper and lower case. If several entities have that name, the build stops and says so.
+A brush entity counts when it has an origin: a typed one or an origin brush. Only the
+build knows which materials make an origin brush, so the editor asks you to check such
+a link when it cannot be sure.
+Static props, overlays, cubemaps and other entities that the build puts into the map
+itself do not count as targets of a light.
+Static props, cubemaps, detail brushes, instances, **info_lighting** and **info_null**
+are gone in the game, so outputs and parents cannot reach them either. If one of them
+shares a name with such a target, links follow the target when you rename it. The build
+also leaves out hidden entities, and areaportals and occluders without a visible brush.
+Lights and decals stay only if they have a name, because an output could switch them.
+An overlay also stays only with a name. It then belongs to the class
+`info_overlay_accessor`, so an output to that class reaches it too.
+An output finds entities by their class as long as nothing in the game has that name. The
+last entity that such an output finds cannot get another class until you change the output.
+
 See [Switchable lights](switchable-lights.md) for a complete light switch.
 [Linked paths](path-authoring.md), ropes and parents need a name that only one entity has.
 
@@ -269,6 +303,8 @@ See [Switchable lights](switchable-lights.md) for a complete light switch.
 
 Open **World settings…** to edit map-wide properties such as sky, water current and damping.
 Click **Apply properties** to keep the draft, or **Cancel** to discard it.
+A value that you have not finished, such as a single `-`, stays in its field, and
+**Apply properties** waits until you correct it.
 
 ## Limits
 

@@ -1,10 +1,11 @@
 use crate::identity::id_string;
 use glam::DVec3;
+use map_core::references::InstanceRecipient;
 use map_core::{Document, EditError, ObjectId, repeat};
 use serde_json::{Value, json};
 
 pub use super::transform_pivot::PivotSource;
-use super::{Actor, SelectMode, Session};
+use super::{Actor, NewNames, SelectMode, Session};
 
 mod policies;
 mod scatter;
@@ -67,6 +68,7 @@ impl Intent {
 pub struct Preview {
     pub document: Document,
     pub result: repeat::Result,
+    in_instances: Option<Vec<InstanceRecipient>>,
     token: u64,
     sources: Vec<ObjectId>,
     plan: repeat::Plan,
@@ -133,6 +135,7 @@ impl Session {
                     Some(json!({"id":id_string(ObjectId::Entity(*id)),"origin":entity.origin().map(|origin| origin.to_array()),"properties":entity.properties.0,"connections":entity.connections.iter().flatten().map(|connection|json!({"output":connection.output,"value":connection.value})).collect::<Vec<_>>()}))
                 }).collect::<Vec<_>>(),
                 "object_count": objects.len(),
+                "narrowed_references": preview.result.narrowed_references,
                 "valid":stale.is_none(),"stale_error":stale,
             });
             match &preview.intent {
@@ -160,7 +163,7 @@ impl Session {
             "last_settings":self.last_repeat_array_settings().as_ref().map(Request::report),
             "limits": {"sources":repeat::MAX_SOURCES,"copies":repeat::MAX_COPIES,"objects_including_owned_brushes":repeat::MAX_OBJECTS,"sides":repeat::MAX_SIDES,"name_bytes":repeat::MAX_NAME_BYTES,"name_affix_bytes":repeat::MAX_AFFIX_BYTES,"name_index":repeat::MAX_NAME_INDEX,"scatter":scatter::limits()},
             "transform_policy":"Array copy n uses the original objects, scales each XYZ axis by its per-copy factor raised to n, then rotates by n × XYZ degrees, then translates by n × the move step. Scale and rotation share one fixed world pivot and captured source-local frame when requested. Scatter places the resolved source pivot at an area-weighted sample plus its normal offset. Count excludes originals. Every copy reports its actual pose.",
-            "reference_policy":"Naming uses the requested bounded source suffix or indexed prefix, with collision suffixes. Internal declared exact FGD/I/O/parent references can follow the copy or keep their originals. External declared references can be preserved or rejected; procedural ! references retain their intrinsic behavior. Shared names, ambiguous internal matches, wildcard captures of new names, overlay face-ID references and node IDs reject. Named source sets with scripts or dynamic I/O also reject.",
+            "reference_policy":"Naming uses the requested bounded source suffix or indexed prefix, with collision suffixes, or gives every copy the name of its original. Entities that share a name share the new one too. The same name leaves names and links as they are; it rejects for path nodes, trains and names that a link can use for one entity only. Path nodes and trains that already share a name reject. Internal declared exact FGD/I/O/parent references can follow the copy or keep their originals. External declared references can be preserved or rejected; procedural ! references retain their intrinsic behavior. Ambiguous internal matches, wildcard captures of new names, overlay face-ID references and node IDs reject. Named source sets with scripts or dynamic I/O also reject.",
             "metadata_policy":"Supported object and owned-brush context notes copy with their existing authorship/observations and full map budgets. Saved boundary/free-cut plans copy with fresh identities and locked projections within their shared storage budgets. Rotated or scaled placement rejects unsupported opaque/spatial metadata through the shared prefab rules. Pure translation preserves prior opaque custom metadata and embedded text; their semantics are not inferred or remapped.",
             "reuse_policy":"Last settings retain the most recently applied array's steps, space, texture policy, pivot intent and naming/reference policies. Preview last array resolves current sources, pivot and local frame afresh. Custom world points remain literal coordinates. Scatter, failed previews and Cancel do not replace array settings.",
         })
@@ -299,12 +302,11 @@ impl Session {
         plan: repeat::Plan,
         intent: Intent,
     ) -> Result<Value, String> {
-        let mut document = self.document.preview_snapshot();
-        let result = document
-            .edit("preview repeated placement", |tx| {
-                repeat::create_plan(tx, sources, &plan, &self.definitions)
-            })
-            .map_err(|error| error.to_string())?;
+        let in_instances = self.reached_by_copies(sources);
+        let tried = self.try_copy("preview repeated placement", NewNames::Unplanned, |tx| {
+            tx.set_recipients_in_instances(in_instances);
+            repeat::create_plan(tx, sources, &plan, &self.definitions)
+        })?;
         let keeps_target_faces = matches!(intent, Intent::SurfaceScatter(_)) && self.face_mode;
         if !keeps_target_faces {
             self.select(sources, SelectMode::Replace)?;
@@ -320,8 +322,9 @@ impl Session {
         self.scene_serial += 1;
         self.view_serial += 1;
         self.geometry.repeat.preview = Some(Preview {
-            document,
-            result,
+            document: tried.document,
+            result: tried.result,
+            in_instances: tried.in_instances,
             token: self.geometry.repeat.serial,
             sources: sources.to_vec(),
             plan,
@@ -336,6 +339,7 @@ impl Session {
     }
 
     pub fn apply_repeat_array(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
+        self.ensure_rename_decided()?;
         let preview = self.checked_repeat(token)?;
         let expected = preview.document.vmf().clone();
         let sources = preview.sources.clone();
@@ -347,14 +351,19 @@ impl Session {
         };
         let expected_result = preview.result.clone();
         let definitions = self.definitions.clone();
-        let result = self.edit(
+        let shown = preview.in_instances.clone();
+        let in_instances = self.still_reached(shown.as_deref())?;
+        let result = self.edit_as_shown(
             actor,
             if kind == "array" {
                 "repeat array"
             } else {
                 "surface scatter"
             },
+            NewNames::Unplanned,
+            shown.as_deref(),
             |tx| {
+                tx.set_recipients_in_instances(in_instances);
                 let result = repeat::create_plan(tx, &sources, &plan, &definitions)?;
                 if result != expected_result || tx.document().vmf() != &expected {
                     return Err(EditError::Invalid(

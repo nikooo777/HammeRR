@@ -1,4 +1,5 @@
 use crate::present::Present;
+use editor_core::session::outside_changes::CHANGED_JUST_NOW;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -204,7 +205,7 @@ impl Controller {
                             refresh(window, &state, session);
                         }
                         Err(error) => {
-                            window.set_can_apply(false);
+                            window.set_can_apply(error == CHANGED_JUST_NOW);
                             window.set_message(error.into());
                         }
                     }
@@ -239,7 +240,7 @@ impl Controller {
                             }
                         }
                         Err(error) => {
-                            window.set_can_apply(false);
+                            window.set_can_apply(error == CHANGED_JUST_NOW);
                             window.set_message(error.into());
                         }
                     }

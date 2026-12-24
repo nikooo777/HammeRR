@@ -403,9 +403,21 @@ impl Session {
                             json!(entry.organization.as_ref().ok());
                         result["selected"]["organization_error"] =
                             json!(entry.organization.as_ref().err());
-                        match payload.external(&self.definitions,&self.document) {
-                            Ok(links) => result["selected"]["external_links"] = json!(links.iter().map(|link|json!({"source":link.source,"target":link.target,"destination_matches":link.matches})).collect::<Vec<_>>()),
-                            Err(error) => result["selected"]["external_links_error"] = json!(error.to_string()),
+                        match payload.external(
+                            &self.definitions,
+                            &self.document,
+                            &self.recipients_in_instances(),
+                            false,
+                        ) {
+                            Ok(links) => {
+                                result["selected"]["external_link_count"] = links.len().into();
+                                result["selected"]["external_links"] =
+                                    super::clipboard::external_links_json(&links);
+                            }
+                            Err(error) => {
+                                result["selected"]["external_links_error"] =
+                                    json!(error.to_string())
+                            }
                         }
                     }
                     Err(error) => result["selection_error"] = json!(error),
@@ -440,8 +452,9 @@ impl Session {
 
     fn capture_prefab_payload(&self, ids: &[ObjectId]) -> Result<transfer::Payload, String> {
         self.ensure_not_closing()?;
+        self.ensure_rename_decided()?;
         self.require_root_objects(ids)?;
-        transfer::Payload::capture(&self.document, ids, &self.definitions)
+        transfer::Payload::capture_for_reuse(&self.document, ids, &self.definitions)
             .map_err(|error| error.to_string())
     }
 

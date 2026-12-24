@@ -15,7 +15,7 @@ use source_formats::{
 };
 
 use super::{
-    Actor, SelectMode, Session,
+    Actor, NewNames, SelectMode, Session,
     placement::{self, Method, Options},
 };
 
@@ -113,6 +113,11 @@ impl Session {
             ClassKind::Point,
             request.properties.clone(),
         )?;
+        let name = properties
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("targetname"))
+            .map_or("", |(_, name)| name);
+        map_core::references::check_new_name(&self.document, &classname, name)?;
         if !request.offset.is_finite() || request.offset.abs() > crate::spatial::MAX_EXTENT {
             return Err("Surface offset must be finite and within ±65536 units".into());
         }
@@ -301,7 +306,7 @@ impl Session {
             .max_by(|a, b| normal[*a].abs().total_cmp(&normal[*b].abs()))
             .unwrap();
         point[axis] += normal.dot(surface.hit.point - point) / normal[axis];
-        let checked = self.placement_surface(
+        let checked = self.surface_behind_triggers(
             &[],
             Ray {
                 origin: point + normal * SNAP_PROBE_DISTANCE,
@@ -337,7 +342,7 @@ impl Session {
             ClassKind::Point,
             request.properties.clone(),
         )?;
-        let mut surface = self.placement_surface(&[], ray, false)?;
+        let mut surface = self.surface_behind_triggers(&[], ray, false)?;
         let picked = surface.hit.point;
         if request.snap {
             surface = self.snapped_entity_surface(surface)?;
@@ -348,12 +353,10 @@ impl Session {
         } else {
             DVec3::ZERO
         };
-        let mut document = self.document.preview_snapshot();
-        let id = document
-            .edit("preview point entity", |tx| {
+        let (mut document, id) =
+            self.try_edit("preview point entity", NewNames::Unplanned, |tx| {
                 edit::create_entity(tx, &classname, Some(origin), &properties, Vec::new())
-            })
-            .map_err(|error| error.to_string())?;
+            })?;
         let (transform, bounds_source, model_error, support_points, contact) = if decal {
             (None, "decal_origin", None, 1, 0.0)
         } else {

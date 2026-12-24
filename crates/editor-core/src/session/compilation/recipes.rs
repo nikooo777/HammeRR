@@ -120,6 +120,9 @@ impl Session {
             Err(error) => self.log(Actor::System, error),
         }
     }
+    pub(in crate::session) fn build_recipes_revision(&self) -> u64 {
+        self.compilation.recipes.binding.authority().revision()
+    }
     pub(super) fn active_build_recipe(&self) -> Option<Identity> {
         let snapshot = self.compilation.recipes.binding.authority().snapshot();
         snapshot.identity(
@@ -190,6 +193,7 @@ impl Session {
         expected_revision: Option<u64>,
     ) -> Result<Value, String> {
         let expected = self.check_build_recipe_edit(expected_revision)?;
+        let known = self.build_recipes_revision();
         let result = self
             .compilation
             .recipes
@@ -203,10 +207,12 @@ impl Session {
                     self.compilation.options,
                 );
                 self.compilation.recipes.set_active(active);
-                self.log(
-                    actor,
-                    "Reloaded build recipes; current build settings are unchanged",
-                );
+                if snapshot.revision != known {
+                    self.log(
+                        actor,
+                        "Reloaded build recipes; current build settings are unchanged",
+                    );
+                }
                 Ok(self.build_recipes_with_snapshot(&snapshot))
             }
             Err(error) => {
@@ -304,6 +310,11 @@ impl Session {
             .binding
             .authority()
             .find(id, expected)?;
+        if self.active_build_recipe() == Some(recipe.identity())
+            && Settings::from(self.compilation.options) == recipe.settings
+        {
+            return Ok(self.build_recipes_with_snapshot(&snapshot));
+        }
         self.update_build_settings(actor, recipe.settings.update())?;
         self.compilation.recipes.set_active(Some(recipe.identity()));
         self.log(actor, format!("Applied build recipe {}", recipe.name));

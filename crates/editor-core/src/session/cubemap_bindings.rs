@@ -604,6 +604,7 @@ impl Session {
     }
 
     pub fn apply_cubemap_bindings(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
+        self.require_seen_draft(actor, "cubemap_bindings")?;
         let draft = self.checked_cubemap_binding(token)?;
         if draft.owner != actor {
             return Err("Review the current cubemap binding draft before applying it".into());

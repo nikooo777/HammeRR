@@ -162,6 +162,10 @@ impl Channels {
         Ok(result)
     }
 
+    pub(super) fn color_count(&self) -> usize {
+        self.channels.len() * (self.count * self.maps + 1)
+    }
+
     pub(super) fn sources(&self) -> impl Iterator<Item = (u8, Option<u32>)> + '_ {
         self.channels
             .iter()

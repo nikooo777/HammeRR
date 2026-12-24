@@ -118,7 +118,7 @@ impl Session {
             .copied()
             .chain(preview.removed.iter().map(|&id| ObjectId::Entity(id)))
             .collect::<Vec<_>>();
-        let surface = self.placement_surface(&excluded, ray, true)?;
+        let surface = self.surface_behind_triggers(&excluded, ray, true)?;
         let (request, plan) = self.linked_path_point_plan(token, row, surface.hit.point)?;
         self.install_linked_path(actor, request, plan)?;
         self.geometry

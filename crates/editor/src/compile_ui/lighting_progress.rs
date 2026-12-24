@@ -59,9 +59,6 @@ fn render(progress: &Value) -> Option<String> {
         progress["ldr_work"].as_u64()?,
         progress["hdr_work"].as_u64()?,
     );
-    if !complete {
-        text.push_str("\nCharged work includes a rejected budget request before that work runs.");
-    }
     for entry in progress["phases"].as_array()? {
         let work = entry["work"].as_u64()?;
         if work > 0 {

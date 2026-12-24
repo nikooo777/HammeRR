@@ -148,18 +148,28 @@ fn enters_text(key: &ViewportKey<'_>) -> bool {
     !key.control && !key.alt && !key.meta && !key.text.chars().any(special)
 }
 
+fn undoes_text(key: &ViewportKey<'_>) -> bool {
+    key.control
+        && !key.alt
+        && !key.meta
+        && ["z", "y"]
+            .iter()
+            .any(|letter| key.text.eq_ignore_ascii_case(letter))
+}
+
 pub fn command_while_typing(
     session: &Session,
     key: &ViewportKey<'_>,
     native: Option<&NativeKey>,
 ) -> Option<Command> {
     let ignored = native.is_some_and(|native| native.repeat || native.synthetic || native.dead);
-    if !key.down || key.repeat || ignored || enters_text(key) {
+    if !key.down || key.repeat || ignored || enters_text(key) || undoes_text(key) {
         return None;
     }
     match session.resolve_editor_shortcut_sequence(&[key_input(key, native)]) {
         Ok(Resolution::Command(command)) => {
-            (!command.is_camera() && !command.edits_text()).then_some(command)
+            let undoes_map = matches!(command, Command::Undo | Command::Redo);
+            (!command.is_camera() && (undoes_map || !command.edits_text())).then_some(command)
         }
         _ => None,
     }

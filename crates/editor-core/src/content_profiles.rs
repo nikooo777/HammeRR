@@ -290,6 +290,10 @@ impl Authority {
         }
     }
 
+    pub(crate) fn revision(&self) -> u64 {
+        self.lock().revision
+    }
+
     pub(crate) fn snapshot(&self) -> Snapshot {
         self.lock().snapshot()
     }
@@ -324,13 +328,21 @@ impl Authority {
             .as_deref()
             .ok_or_else(|| "Content profile storage is unavailable".to_owned())
             .and_then(load);
-        state.revision += 1;
+        let was_fine = !state.blocked && state.error.is_none();
         match loaded {
+            Ok((_, disk)) if was_fine && disk.has_same_content(state.disk.as_ref()) => {
+                state.disk = Some(disk);
+                Ok(state.snapshot())
+            }
             Ok((file, disk)) => {
+                state.revision += 1;
                 state.accept(file, disk);
                 Ok(state.snapshot())
             }
-            Err(error) => Err(state.block(format!("Content profiles could not reload: {error}"))),
+            Err(error) => {
+                state.revision += 1;
+                Err(state.block(format!("Content profiles could not reload: {error}")))
+            }
         }
     }
 

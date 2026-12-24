@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { AssetGroup, AssetGroupList, DockTab, EmptyListMessage, Icon, IconButton, MutedText } from "kit.slint";
-import { Button, LineEdit, ListView } from "widgets.slint";
+import { AssistivePress, Button, LineEdit, ListView } from "widgets.slint";
 
 export enum AssetKind { materials, models, sounds, particles, prefabs }
 export struct AssetTile { id: string, name: string, short-name: string, detail: string, picture: image, pictured: bool, status: string }
@@ -85,7 +85,14 @@ component AssetGrid inherits ListView {
     callback left();
     private property <bool> pictured: AssetShelf.pictured();
     private property <length> room: max(1px, self.width - Theme.space-xl);
-    private property <int> columns: max(1, floor(self.room / (self.pictured ? 112px : 240px)));
+    private property <int> fitting-columns: max(1, floor(self.room / (self.pictured ? 112px : 240px)));
+    private property <int> needed-rows: ceil(AssetShelf.tiles.length / self.columns);
+    // A repeated element is made again whenever its count is calculated again, and a dragged tile must stay.
+    private property <int> columns: 1;
+    private property <int> rows;
+    init => { self.columns = self.fitting-columns; self.rows = self.needed-rows; }
+    changed fitting-columns => { self.columns = self.fitting-columns; }
+    changed needed-rows => { self.rows = self.needed-rows; }
     private property <length> tile-width: self.room / self.columns;
     private property <length> tile-height: self.pictured ? 98px : 28px;
     private property <int> first: max(0, floor(-self.content-y / self.tile-height));
@@ -100,10 +107,12 @@ component AssetGrid inherits ListView {
     public function draw-pictures() {
         AssetShelf.draw-pictures(self.first * self.columns, self.rows-shown * self.columns);
     }
-    for row in ceil(AssetShelf.tiles.length / root.columns): Rectangle {
+    for row in root.rows: Rectangle {
         height: root.tile-height;
-        for column in min(root.columns, AssetShelf.tiles.length - row * root.columns): Rectangle {
-            property <AssetTile> tile: AssetShelf.tiles[row * root.columns + column];
+        for column in root.columns: Rectangle {
+            property <int> place: row * root.columns + column;
+            property <AssetTile> tile: AssetShelf.tiles[self.place];
+            visible: self.place < AssetShelf.tiles.length;
             property <bool> chosen: AssetShelf.chosen == self.tile.id;
             x: column * root.tile-width;
             width: root.tile-width - Theme.space-xs;
@@ -112,7 +121,7 @@ component AssetGrid inherits ListView {
             accessible-label: self.tile.detail == "" ? self.tile.name : self.tile.name + ", " + self.tile.detail;
             accessible-checkable: true;
             accessible-checked: self.chosen;
-            accessible-action-default => { AssetShelf.choose(self.tile.id); }
+            accessible-action-default => { if !AssistivePress.refused() { AssetShelf.choose(self.tile.id); } }
             if root.pictured: PictureTile { tile: parent.tile; chosen: parent.chosen; hovered: touch.has-hover; }
             if !root.pictured: LineTile {
                 tile: parent.tile;
@@ -277,7 +286,7 @@ export component AssetPanel inherits Rectangle {
         mouse-cursor: ns-resize;
         pointer-event(event) => {
             if event.kind == PointerEventKind.down { self.start = root.preferred; }
-            if event.kind == PointerEventKind.up { root.resize-finished(); }
+            if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel { root.resize-finished(); }
         }
         moved => { if self.pressed { root.resized(self.start + self.pressed-y - self.mouse-y); } }
         Rectangle { height: 2px; y: 0; background: parent.has-hover || parent.pressed ? Theme.accent : transparent; }

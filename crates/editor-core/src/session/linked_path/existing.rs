@@ -156,7 +156,7 @@ impl Session {
             for reference in &scan {
                 let internal_target = members.contains(&reference.source)
                     && matches!(&reference.location, references::Location::Property { key, .. } if key.eq_ignore_ascii_case("target"));
-                if !internal_target && connections::name_matches(name, &reference.target) {
+                if !internal_target && reference.reaches(name) {
                     return Err(format!(
                         "Cannot remove {name} (entity:{id}): entity:{} references it; edit that reference explicitly first",
                         reference.source

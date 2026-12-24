@@ -1,6 +1,10 @@
 // Copyright © SixtyFPS GmbH <info@slint.dev>
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 
+export global MenuPress {
+    in-out property <bool> cancelled;
+}
+
 export component MenuBarItemBase {
     in property <MenuEntry> entry;
     in property <brush> default-foreground;
@@ -107,6 +111,7 @@ export component MenuItemBase {
     // activation from the mouse-up that opened the menu.
     property <duration> open-time;
     property <bool> had-press;
+    property <bool> cancelled;
     init => { open-time = animation-tick(); }
     in property <MenuEntry> entry;
     in property <image> sub-menu-icon;
@@ -181,7 +186,11 @@ export component MenuItemBase {
                 } else if event.kind == PointerEventKind.down {
                     // A deliberate press always enables activation
                     root.had-press = true;
+                    root.cancelled = false;
+                } else if event.kind == PointerEventKind.cancel {
+                    root.cancelled = true;
                 } else if event.kind == PointerEventKind.up
+                        && !root.cancelled && !MenuPress.cancelled
                         && (root.had-press || animation-tick() - root.open-time > 300ms)
                         && self.mouse-y > 0 && self.mouse-y < self.height
                         && self.mouse-x > 0 && self.mouse-x < self.width

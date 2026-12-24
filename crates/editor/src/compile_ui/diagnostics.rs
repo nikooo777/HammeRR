@@ -36,6 +36,9 @@ pub(super) fn bind(window: &CompileWindow, access: &DocumentAccess) {
             });
         let failed = result.is_err();
         let message = match result {
+            Ok(shown) if shown["may_be_hidden"] == true => {
+                "The view points at it, but a surface or fog may hide it.".to_owned()
+            }
             Ok(_) => "The view shows it now.".to_owned(),
             Err(error) => format!("Cannot show it: {error}"),
         };
@@ -56,7 +59,9 @@ pub(super) fn bind(window: &CompileWindow, access: &DocumentAccess) {
 
 const TECHNICAL_NOTES: &str = "Technical notes";
 
-fn level_counts<'a>(diagnostics: impl Iterator<Item = &'a Value>) -> String {
+const NO_PROBLEMS: &str = "No problems found.";
+
+fn level_counts<'a>(diagnostics: impl Iterator<Item = &'a Value>, succeeded: bool) -> String {
     let (mut errors, mut warnings, mut notes) = (0, 0, 0);
     for diagnostic in diagnostics {
         match diagnostic["level"].as_str() {
@@ -65,8 +70,8 @@ fn level_counts<'a>(diagnostics: impl Iterator<Item = &'a Value>) -> String {
             _ => notes += 1,
         }
     }
-    if errors + warnings == 0 {
-        return "No problems found.".to_owned();
+    if succeeded && errors + warnings == 0 {
+        return NO_PROBLEMS.to_owned();
     }
     [
         (errors, "error", "errors"),
@@ -156,10 +161,8 @@ pub(super) fn refresh(window: &CompileWindow, job: &Value) {
         "Problems appear here when the build finishes.".to_owned()
     } else if count > rows.len() as u64 {
         format!("Showing the first {} of {count} messages.", rows.len())
-    } else if count == 0 {
-        "No problems found.".to_owned()
     } else {
-        level_counts(diagnostics.into_iter().flatten())
+        level_counts(diagnostics.into_iter().flatten(), result["success"] == true)
     };
     if count > rows.len() as u64 || messages.is_empty() {
         messages.push(summary.clone());

@@ -316,9 +316,14 @@ impl EditorServer {
             let session = self.session();
             let source = single_entity(&session, args.id.as_deref())?;
             let io_json = |io: source_formats::fgd::Io| json!({"name":io.name,"type":io.kind,"description":io.description});
+            let target = args.target.as_deref().unwrap_or_default();
+            let (inputs, inputs_error) = match session.connection_inputs(source, target) {
+                Ok(inputs) => (inputs, None),
+                Err(error) => (Vec::new(), Some(error)),
+            };
             Ok(
                 json!({"outputs":session.connection_outputs(source).into_iter().map(io_json).collect::<Vec<_>>(),
-                "inputs":session.connection_inputs(source, args.target.as_deref().unwrap_or_default()).into_iter().map(io_json).collect::<Vec<_>>(),
+                "inputs":inputs.into_iter().map(io_json).collect::<Vec<_>>(), "inputs_error":inputs_error,
                 "targets":session.connection_targets(args.query.as_deref().unwrap_or_default()).into_iter().map(|(name,description)| json!({"name":name,"description":description})).collect::<Vec<_>>() }),
             )
         })
@@ -386,13 +391,7 @@ impl EditorServer {
                 .ok_or("Begin a connection edit first")?
                 .source;
             let index = session.commit_connection_edit(Actor::Agent)?;
-            let mut report = connection_json(
-                session
-                    .connection_records(source)?
-                    .into_iter()
-                    .nth(index)
-                    .ok_or("Connection no longer exists")?,
-            );
+            let mut report = connection_json(session.connection_record_at(source, index)?);
             report["handle"] = Value::Null;
             Ok(report)
         })
@@ -444,18 +443,19 @@ impl EditorServer {
         Parameters(args): Parameters<EntityArgs>,
     ) -> ToolResult {
         run(|| {
-            let session = self.session();
+            let mut session = self.session();
             let entity = single_entity(&session, args.id.as_deref())?;
             let references = session.entity_references(entity)?;
+            let draft = rename_draft_json(&mut session);
             Ok(json!({"entity":id_string(ObjectId::Entity(entity)),
                 "generation":session.document_generation(), "revision":session.document().revision(),
                 "references":references.iter().map(reference_json).collect::<Vec<_>>(),
-                "draft":rename_draft_json(&session)}))
+                "draft":draft}))
         })
     }
 
     #[tool(
-        description = "Begin a shared entity rename preview without editing the map. Exact references, including bomb mounts, can be propagated atomically. Entities can share a name. Joining a name asks for review only if existing links would then reach more entities; leaving a shared name keeps its links with the others unless rename_group is set. Wildcards and untyped text remain unchanged for review."
+        description = "Begin a shared entity rename preview without editing the map. Exact references, including bomb mounts, can be propagated atomically. Entities can share a name. Joining a name asks for review only if existing links would then reach more entities; leaving a shared name keeps its links with the others unless rename_group is set. Wildcards and untyped text remain unchanged for review. Refused while waits_for_user is true in the current draft: the user typed that name and has not decided yet."
     )]
     pub(in crate::mcp) fn begin_entity_rename(
         &self,
@@ -479,12 +479,12 @@ impl EditorServer {
             }
             let entity = single_entity(&session, args.id.as_deref())?;
             session.begin_entity_rename(entity)?;
-            Ok(rename_draft_json(&session))
+            Ok(rename_draft_json(&mut session))
         })
     }
 
     #[tool(
-        description = "Change the proposed name or group option and inspect all affected references. No map edit. also_named_new lists the entities that already have the new name; keeping_old_name lists those that keep the old one. accept_review acknowledges the references marked review; changing name/group resets it, so review the preview before acknowledging in a subsequent call."
+        description = "Change the proposed name or group option and inspect all affected references. No map edit. also_named_new lists the entities that already have the new name; keeping_old_name lists those that keep the old one. accept_review acknowledges the references marked review in the last draft you received; changing name/group resets it and returns a new token, so review the preview before acknowledging in a subsequent call. If an instance changes what they reach, accept_review becomes false again."
     )]
     pub(in crate::mcp) fn update_entity_rename(
         &self,
@@ -498,16 +498,15 @@ impl EditorServer {
             let draft = session
                 .rename_draft()
                 .ok_or("Begin an entity rename first")?;
-            let (name, group, review) = (
+            let (name, group) = (
                 args.new_name.unwrap_or_else(|| draft.new_name.clone()),
                 args.rename_group.unwrap_or(draft.rename_group),
-                args.accept_review.unwrap_or(draft.accept_review),
             );
-            session.update_entity_rename(name, group, review)?;
+            session.update_entity_rename(Actor::Agent, name, group, args.accept_review)?;
             if let Some(show_details) = args.show_details {
                 session.set_rename_details(show_details)?;
             }
-            Ok(rename_draft_json(&session))
+            Ok(rename_draft_json(&mut session))
         })
     }
 
@@ -568,7 +567,7 @@ impl EditorServer {
         let session = self.session.clone();
         match tokio::task::spawn_blocking(self.worker(move || {
             let completed = request.run();
-            let mut session = lock(&session);
+            let mut session = ToolSession::lock(&session);
             session.finish_definitions_load(Actor::Agent, completed)?;
             Ok::<_, String>(definitions_json(&session))
         }))
@@ -586,7 +585,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Set and/or remove entity properties (including classname, origin, angles, targetname and light brightness). Validates declared FGD types, choices and read-only fields atomically. Unknown keys are preserved and editable. Key matching ignores ASCII case and preserves whitespace. Multiple stored matches reject the whole edit. Whole-value $identifier tokens are supported only in the class-specific fields reported by get_compile_settings.light_value_bindings, using canonical replace01–replace10 values on containing func_instance helpers. The shared catalog gives fields, ranges, precedence and binding rules. Ordinary effective validation still checks known values without defaulting unknowns. Templates remain editable and savable. Standalone compilation rejects unresolved templates in every mode. Authored illumination excludes them. Unresolved gains also exclude authored LDR preview and fail standalone Fullbright compilation."
+        description = "Set and/or remove entity properties (including classname, origin, angles, targetname and light brightness). Validates declared FGD types, choices and read-only fields atomically. Unknown keys are preserved and editable. Key matching ignores ASCII case and preserves whitespace. Multiple stored matches reject the whole edit. A new targetname updates the links that name the entity; the edit is rejected when a link needs review or would lose its only entity (use begin_entity_rename then). Whole-value $identifier tokens are supported only in the class-specific fields reported by get_compile_settings.light_value_bindings, using canonical replace01–replace10 values on containing func_instance helpers. The shared catalog gives fields, ranges, precedence and binding rules. Ordinary effective validation still checks known values without defaulting unknowns. Templates remain editable and savable. Standalone compilation rejects unresolved templates in every mode. Authored illumination excludes them. Unresolved gains also exclude authored LDR preview and fail standalone Fullbright compilation."
     )]
     pub(in crate::mcp) fn set_entity_properties(
         &self,

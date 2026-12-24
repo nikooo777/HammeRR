@@ -378,7 +378,7 @@ impl<'a> Bindings<'a> {
         template: bool,
         work: &mut usize,
         control: &Control,
-    ) -> Result<(), String> {
+    ) -> Result<(), NameError> {
         if self.len == 0 && !template {
             return Ok(());
         }
@@ -416,18 +416,23 @@ impl<'a> Bindings<'a> {
                 self.unsupported(key)?;
                 if let Some((name, kind)) = entity_parameter(class, key, value) {
                     let (index, binding) = self.get(name).ok_or_else(|| {
-                        format!(
+                        let missing = format!(
                             "Child entity {} field {key} is missing immediate binding ${name}",
                             entity.id
-                        )
+                        );
+                        if nested {
+                            NameError::Unusable(missing)
+                        } else {
+                            NameError::Other(missing)
+                        }
                     })?;
                     if nested && key == "targetname" {
                         charge(work, binding.value.len(), control)?;
                         validate_fixup_name(binding.value).map_err(|error| {
-                            format!(
+                            NameError::Unusable(format!(
                                 "Child instance {} has an invalid ${name}. {error}",
                                 entity.id
-                            )
+                            ))
                         })?;
                     }
                     if kind == "material" {
@@ -472,7 +477,8 @@ impl<'a> Bindings<'a> {
                 return Err(format!(
                     "Instance binding ${} is unused by direct visible child materials, entity fields or forwarding helpers",
                     binding.unwrap().name
-                ));
+                )
+                .into());
             }
         }
         Ok(())
@@ -557,13 +563,13 @@ impl<'a> Bindings<'a> {
         Ok(Some((token, binding.value)))
     }
 
-    pub fn resolve<'e>(
+    pub fn resolve<'e, E: From<String>>(
         &self,
         original: &'e Entity,
-        admit: impl FnOnce(&Entity) -> Result<(), String>,
+        admit: impl FnOnce(&Entity) -> Result<(), E>,
         work: &mut usize,
         control: &Control,
-    ) -> Result<Cow<'e, Entity>, String> {
+    ) -> Result<Cow<'e, Entity>, E> {
         let Some(properties) = self.resolve_properties(original, work, control)? else {
             return Ok(Cow::Borrowed(original));
         };

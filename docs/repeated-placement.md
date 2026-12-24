@@ -50,19 +50,24 @@ policies, with no old object IDs or captured source frame.
 3. Choose **Inside links** and **Other links**.
 4. Check the new names below the settings, then click **Create array**.
 
+A name that is already in use, or that is also an entity class, gets another number at the end.
+
 | Control | Result |
 | --- | --- |
 | **Name, then number** | Prefix + original name + suffix + number. |
 | **Number, then name** | Prefix + number + `_` + original name + suffix. |
 | **Same name** | Copies keep the original name, so one link reaches them all. Use it for lights that switch together. |
-| **Inside links → Point to the copy** | Links between the copied objects target the same copy. |
+| **Inside links → Point to the copy** | Links between the copied objects target the same copy. Not shown for **Same name**, because one link reaches every copy. |
 | **Inside links → Keep pointing to the original** | These links keep targeting the originals. |
 | **Other links → Keep** | Links to other objects keep their targets. |
-| **Other links → Do not allow** | Refuses objects with links to other objects. |
+| **Other links → Do not allow** | Refuses objects with links to other objects, also when a copied object has the same name. |
 
 The default names use the original name, `_copy` and an index starting at 1.
-Entities that share a name share the new name in each copy.
-**Same name** is refused for path nodes and other objects whose links can use
+Entities that share a name share the new name in each copy. If their names differ in
+upper and lower case, the copies keep that difference.
+A link to a name that objects outside the selection or in instances also have reaches only the
+copy; the line above the buttons says so. **Same name** keeps such links complete.
+**Same name** is refused for path nodes, trains and other objects whose links can use
 only one entity. Other name collisions receive a checked suffix. Ambiguous links and names that would
 acquire existing references refuse. Procedural `!` targets keep their intrinsic
 behavior.
@@ -107,7 +112,7 @@ them attached to their target surfaces. One Undo removes the whole placement.
 - Complex targets can exceed the surface work limits and refuse before preview.
 - Ambiguous links, scripted internal links and unsupported numeric references reject.
 - Rotation or scaling rejects unsupported opaque or spatial metadata.
-- The preview is drawn again when the map, the definitions or the selection change.
+- The preview is drawn again when the map, the definitions or the selection change. If the file of an instance changed, the button shows a new preview first; check it, then click again.
 - Apply before saving or compiling. Those operations use committed geometry.
 
 <!-- page-nav -->

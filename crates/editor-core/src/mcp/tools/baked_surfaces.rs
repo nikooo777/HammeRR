@@ -158,7 +158,8 @@ impl EditorServer {
                     .name("baked-surfaces".into())
                     .spawn(self.worker(move || {
                         let prepared = request.run();
-                        let _ = lock(&shared).finish_baked_surfaces(Actor::Agent, prepared);
+                        let _ = ToolSession::lock(&shared)
+                            .finish_baked_surfaces(Actor::Agent, prepared);
                     }));
                 if let Err(error) = spawned {
                     return self.session().fail_baked_surfaces(

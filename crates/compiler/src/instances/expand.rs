@@ -57,6 +57,8 @@ pub(super) struct Expansion<'a> {
     terrain_materials: Option<crate::map::terrain::MaterialPolicy>,
     checked_cutouts: std::collections::BTreeSet<usize>,
     origin_custody: Vec<map_core::instance_order::OriginCustody>,
+    /// Edits only pass text on, so the kind of an error is kept here.
+    pub refused_name: Option<NameError>,
 }
 
 impl<'a> Expansion<'a> {
@@ -92,7 +94,20 @@ impl<'a> Expansion<'a> {
             terrain_materials: None,
             checked_cutouts: std::collections::BTreeSet::new(),
             origin_custody: Vec::new(),
+            refused_name: None,
         }
+    }
+
+    fn accept<T>(&mut self, result: Result<T, NameError>) -> Result<T, EditError> {
+        result.map_err(|error| self.refuse(error))
+    }
+
+    fn refuse(&mut self, error: NameError) -> EditError {
+        let message = error.to_string();
+        if matches!(error, NameError::Unusable(_)) {
+            self.refused_name = Some(error);
+        }
+        EditError::Invalid(message)
     }
 
     fn record_origin(&mut self, key: String, legacy: LegacyOrigin) -> Result<(), EditError> {
@@ -130,8 +145,8 @@ impl<'a> Expansion<'a> {
         let path = resolve_path(self.source, relative)
             .map_err(|error| format!("Instance {relative}: {error}"))?;
         let limit = MAX_FILE_BYTES.min(MAX_TOTAL_BYTES.saturating_sub(self.bytes));
-        let (identity, input) = match self.purpose {
-            PreparationPurpose::Preview(_, Some((file, text))) if file == relative => {
+        let (identity, input) = match self.purpose.changed_file() {
+            Some((file, text)) if file == relative => {
                 if text.len() > limit {
                     return Err(format!(
                         "Edited child {relative} exceeds the remaining {limit} source bytes"
@@ -302,22 +317,24 @@ impl<'a> Expansion<'a> {
                 "Instance expansion exceeds {MAX_INSTANCES} total helper occurrences"
             )));
         }
-        helper_admission(helper).map_err(EditError::Invalid)?;
+        let admitted = admit_helper(helper, false);
+        self.accept(admitted)?;
         let relative =
             filename(helper.properties.get("file").unwrap()).map_err(EditError::Invalid)?;
         let child = self
             .child(&relative, owner, ancestors)
             .map_err(EditError::Invalid)?;
-        let bindings = bindings::Bindings::new(helper).map_err(EditError::Invalid)?;
-        bindings
-            .check_child(
-                &child.vmf,
-                child.bytes,
-                child.binding_parameters,
-                &mut self.work,
-                self.control,
-            )
-            .map_err(|error| EditError::Invalid(format!("Instance {relative}: {error}")))?;
+        let bindings = bindings::Bindings::new(helper);
+        let bindings = self.accept(bindings.map_err(NameError::from))?;
+        let checked = bindings.check_child(
+            &child.vmf,
+            child.bytes,
+            child.binding_parameters,
+            &mut self.work,
+            self.control,
+        );
+        let checked = checked.map_err(|error| error.within(&format!("Instance {relative}")));
+        self.accept(checked)?;
         let angles = vector(helper, "angles").map_err(EditError::Invalid)?;
         transforms.push(edit::Transform {
             translation: vector(helper, "origin").map_err(EditError::Invalid)?,
@@ -418,9 +435,14 @@ impl<'a> Expansion<'a> {
                     .is_some_and(|class| class.eq_ignore_ascii_case("func_instance"))
                 {
                     let effective = bindings
-                        .resolve(entity, helper_admission, &mut self.work, self.control)
+                        .resolve(
+                            entity,
+                            |entity| admit_helper(entity, false),
+                            &mut self.work,
+                            self.control,
+                        )
                         .map_err(|error| {
-                            EditError::Invalid(format!("Child instance {}: {error}", entity.id))
+                            self.refuse(error.within(&format!("Child instance {}", entity.id)))
                         })?;
                     self.helper(tx, &effective, owner, transforms, ancestors)?;
                 } else if brush_models::is_model(entity) {
@@ -1493,6 +1515,9 @@ impl<'a> Expansion<'a> {
                 displacement_sides.insert(original_side, side.id);
             }
         }
+        if matches!(self.purpose, PreparationPurpose::Entities(_)) {
+            return Ok(ObjectId::Solid(solid.id));
+        }
         let id = tx.add_solid(solid)?;
         for transform in transforms.iter().rev() {
             self.control.checkpoint().map_err(EditError::Invalid)?;
@@ -1541,8 +1566,8 @@ impl<'a> Expansion<'a> {
             .map(|(path, child)| DependencyInfo {
                 path: path.clone(),
                 bytes: child.bytes,
-                sha256: match self.purpose {
-                    PreparationPurpose::Preview(_, Some((file, text))) if file == path => {
+                sha256: match self.purpose.changed_file() {
+                    Some((file, text)) if file == path => {
                         use sha2::{Digest, Sha256};
                         format!("{:x}", Sha256::digest(text.as_bytes()))
                     }

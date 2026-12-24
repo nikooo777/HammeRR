@@ -126,7 +126,12 @@ impl State {
             .as_ref()
             .map_err(Clone::clone)
             .and_then(Store::read_source);
+        let was_fine = self.loaded && self.error.is_none();
         let result = match read {
+            Ok(source) if was_fine && source.has_same_content(self.source.as_ref()) => {
+                self.source = Some(source);
+                return Ok(());
+            }
             Ok(source) => {
                 let result = self.store.as_ref().unwrap().parse(&source);
                 self.source = Some(source);

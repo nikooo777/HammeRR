@@ -27,7 +27,7 @@ struct State {
     retired: bool,
 }
 pub struct Form {
-    window: EntityGraphWindow,
+    pub window: EntityGraphWindow,
     state: Rc<RefCell<State>>,
 }
 

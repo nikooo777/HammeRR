@@ -247,6 +247,7 @@ impl Session {
     }
 
     pub fn apply_compile_region(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
+        self.require_seen_draft(actor, "compile_region")?;
         let draft = self
             .compile_region
             .draft

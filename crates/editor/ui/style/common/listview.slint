@@ -1,6 +1,7 @@
 // Copyright © SixtyFPS GmbH <info@slint.dev>
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 
+import { AssistivePress } from "assistive-press.slint";
 import { ListItem, ScrollView } from "../fluent/std-widgets-impl.slint";
 
 export component ListView inherits ScrollView {
@@ -141,7 +142,7 @@ component StandardListViewBase inherits ListView {
         pressed: i-touch-area.pressed;
         pressed-x: i-touch-area.pressed-x;
         pressed-y: i-touch-area.pressed-y;
-        accessible-action-default => { i-touch-area.clicked(); }
+        accessible-action-default => { if (i-touch-area.enabled && !AssistivePress.refused()) { i-touch-area.clicked(); } }
 
         i-touch-area := TouchArea {
             clicked => {

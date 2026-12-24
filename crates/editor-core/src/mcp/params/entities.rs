@@ -204,9 +204,11 @@ pub struct RenameArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RenameFieldsArgs {
-    /// Identity guard from begin_entity_rename.
+    /// Identity guard from begin_entity_rename or the last update_entity_rename. A changed
+    /// name or group returns a new token.
     pub token: Option<u64>,
-    /// Empty removes the name when no link needs it.
+    /// Empty removes the name when no link needs it. A wildcard link that would reach nothing
+    /// is marked review instead.
     pub new_name: Option<String>,
     /// Rename all entities sharing the old name, including hidden ones. Default: only this entity;
     /// links to the old name stay with the others.
@@ -243,28 +245,31 @@ pub(in crate::mcp) fn rename_plan_json(
         "entities":plan.entities.iter().map(|id| id_string(ObjectId::Entity(*id))).collect::<Vec<_>>(),
         "also_named_new":plan.joined.iter().map(|id| id_string(ObjectId::Entity(*id))).collect::<Vec<_>>(),
         "keeping_old_name":plan.left.iter().map(|id| id_string(ObjectId::Entity(*id))).collect::<Vec<_>>(),
+        "also_named_new_in_instances":plan.joined_in_instances, "keeping_old_name_in_instances":plan.left_in_instances,
         "references":plan.references.iter().map(|change| json!({"reference":reference_json(&change.reference),
             "after":change.after, "changed":change.changed,
             "review":change.review, "reason":change.reason,
             "display":session.rename_reference_view(change, &plan.new_name)})).collect::<Vec<_>>(), "error":plan.error})
 }
 
-pub(in crate::mcp) fn rename_draft_json(session: &Session) -> Value {
+pub(in crate::mcp) fn rename_draft_json(session: &mut Session) -> Value {
+    let shown = session.show_rename_preview(Actor::Agent);
     let Some(draft) = session.rename_draft() else {
         return Value::Null;
     };
-    let (preview, error, review, can_apply) = match session.rename_preview() {
+    let (preview, error, review, accepted, can_apply) = match shown {
         Ok(plan) => (
             rename_plan_json(session, &plan),
             plan.error.clone(),
             plan.references.iter().any(|change| change.review),
+            session.review_is_accepted(&plan),
             session.rename_can_apply(&plan),
         ),
-        Err(error) => (Value::Null, Some(error), false, false),
+        Err(error) => (Value::Null, Some(error), false, false, false),
     };
     json!({"entity":id_string(ObjectId::Entity(draft.entity)), "token":draft.token,
-        "new_name":draft.new_name, "rename_group":draft.rename_group, "accept_review":draft.accept_review,
-        "show_details":draft.show_details,
+        "new_name":draft.new_name, "rename_group":draft.rename_group, "accept_review":accepted,
+        "show_details":draft.show_details, "waits_for_user":draft.waits_for_user,
         "generation":draft.generation, "revision":draft.revision,
         "preview":preview, "error":error, "requires_review":review,
         "can_apply":can_apply})
@@ -287,7 +292,7 @@ pub struct ConnectionFieldsArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ConnectionDraftArgs {
-    /// Optional identity guard from the shared connection or rename draft.
+    /// Optional identity guard from the latest state of the shared connection or rename draft.
     pub token: Option<u64>,
 }
 
@@ -295,7 +300,8 @@ pub(in crate::mcp) fn connection_json(record: ConnectionRecord) -> Value {
     json!({"source": id_string(ObjectId::Entity(record.source)), "index": record.index,"identity":record.identity,
         "output": record.raw.output, "raw": record.raw.value,
         "fields": record.spec.map(|spec| json!({"output":spec.output,"target":spec.target,"input":spec.input,"parameter":spec.parameter,"delay":spec.delay,"times":spec.times})),
-        "targets": record.targets.into_iter().map(|id| id_string(ObjectId::Entity(id))).collect::<Vec<_>>(), "warnings":record.warnings})
+        "targets": record.targets.iter().map(|id| id_string(ObjectId::Entity(*id))).collect::<Vec<_>>(),
+        "target_count": record.target_count, "targets_in_instances": record.targets_in_instances, "warnings":record.warnings})
 }
 
 pub(in crate::mcp) fn connection_draft_json(session: &Session) -> Value {

@@ -236,7 +236,7 @@ impl Session {
         expected: Option<&str>,
     ) -> Result<Value, String> {
         self.check_workplane_snapshot(expected)?;
-        let surface = self.placement_surface(&[], ray, true)?;
+        let surface = self.visible_surface(ray)?;
         let frame = Frame::new(surface.hit.point, surface.normal, None)?;
         self.workplane_from_frame(actor, frame, json!({"kind":"surface_snapshot","object":crate::identity::id_string(surface.hit.object),"solid":surface.hit.solid,"side":surface.hit.side}))
     }

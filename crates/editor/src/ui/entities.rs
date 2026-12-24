@@ -1,7 +1,7 @@
 use super::*;
 use crate::entity_tool_ui::ranked_classes;
 use crate::present::Present;
-use crate::runtime::{DocumentAccess, DocumentContinuation};
+use crate::runtime::{BackgroundSession, DocumentAccess, DocumentContinuation};
 
 pub(super) fn inspected_entity(app: &AppWindow, session: &mut Session) -> Option<u32> {
     if !inspector_current(app, session) {
@@ -28,6 +28,19 @@ pub(super) fn edit_inspected_entity(
         refresh_panel(app, &mut session);
         app.set_message(message.into());
     }
+}
+
+/// What the Inspector has in its fields while it shows one entity.
+pub(super) fn inspected_values(session: &Session) -> Option<Vec<(SharedString, SharedString)>> {
+    if session.face_mode() {
+        return None;
+    }
+    let [ObjectId::Entity(entity)] = session.selected_ids()[..] else {
+        return None;
+    };
+    let entity = session.document().entity(entity)?;
+    let fields = inspected_fields(session, entity).map(property_row);
+    Some(fields.map(|row| (row.key, row.value)).collect())
 }
 
 pub(super) fn selection_summary(session: &Session) -> (String, String, Option<Vec<KeyValue>>) {
@@ -179,16 +192,21 @@ pub(crate) fn object_icon(classname: &str, brush: bool) -> &'static str {
     }
 }
 
+fn inspected_fields(
+    session: &Session,
+    entity: &source_formats::vmf::Entity,
+) -> impl Iterator<Item = inspector::Field> {
+    let class = entity
+        .classname()
+        .and_then(|name| session.definitions().class(name));
+    inspector::inspect(entity, class).properties.into_iter()
+}
+
 pub(super) fn entity_property_rows(
     session: &Session,
     entity: &source_formats::vmf::Entity,
 ) -> Vec<KeyValue> {
-    let class = entity
-        .classname()
-        .and_then(|name| session.definitions().class(name));
-    inspector::inspect(entity, class)
-        .properties
-        .into_iter()
+    inspected_fields(session, entity)
         .map(|field| KeyValue {
             note: name_note(session, &field).into(),
             ..property_row(field)
@@ -307,7 +325,7 @@ fn keep_model<T: Clone + PartialEq + 'static>(shown: &ModelRc<T>, next: ModelRc<
 }
 
 fn same_control(shown: &KeyValue, next: &KeyValue) -> bool {
-    shown.key == next.key && shown.control == next.control
+    shown.key == next.key && shown.control == next.control && shown.type_name == next.type_name
 }
 
 fn keep_field(shown: &KeyValue, next: KeyValue) -> KeyValue {
@@ -516,7 +534,8 @@ fn spawn_fgd_load(
         .name("fgd-load".into())
         .spawn(move || {
             let completed = request.run();
-            let result = lock(&worker_session).finish_definitions_load(Actor::User, completed);
+            let result = BackgroundSession::lock(&worker_session)
+                .finish_definitions_load(Actor::User, completed);
             let message = match result {
                 Ok(_) => "Entity definitions loaded".to_owned(),
                 Err(error) => error,
@@ -841,17 +860,14 @@ pub(super) fn show_report_window(app: &AppWindow, ui: &SharedUi) {
 
 pub(super) fn show_rename_window(app: &AppWindow, ui: &SharedUi) {
     let entity = inspected_entity(app, &mut lock(&session_of(ui)));
-    if let Some(entity) = entity {
-        show_entity_rename_window(app, ui, entity, None);
+    if let Some(entity) = entity
+        && super::typed_property::rename_decided(app, ui)
+    {
+        show_entity_rename_window(app, ui, entity);
     }
 }
 
-pub(super) fn show_entity_rename_window(
-    app: &AppWindow,
-    ui: &SharedUi,
-    entity: u32,
-    name: Option<String>,
-) {
+pub(super) fn show_entity_rename_window(app: &AppWindow, ui: &SharedUi, entity: u32) {
     let shared = session_of(ui);
     let mut session = lock(&shared);
     if ui.borrow().rename_window.is_none() {
@@ -865,31 +881,24 @@ pub(super) fn show_entity_rename_window(
         rename_ui::bind_with_access(&window, &file_access(ui));
         ui.borrow_mut().rename_window = Some(window);
     }
-    let begin = if name.is_none()
-        && session
-            .rename_draft()
-            .is_some_and(|draft| draft.batch.is_none() && draft.entity == entity)
-    {
+    let already_open = session
+        .rename_draft()
+        .is_some_and(|draft| draft.batch.is_none() && draft.entity == entity);
+    let result = if already_open {
         Ok(())
     } else {
         session.begin_entity_rename(entity)
     };
-    let result = begin.and_then(|()| {
-        if let Some(name) = name {
-            session.update_entity_rename(name, false, false)
-        } else {
-            Ok(())
-        }
-    });
     if let Err(error) = result {
         app.set_message(error.into());
         return;
     }
     let window = ui.borrow().rename_window.as_ref().unwrap().clone_strong();
-    rename_ui::refresh(&window, &session);
+    rename_ui::refresh(&window, &mut session);
     if let Err(error) = window.show_in_front() {
         app.set_message(error.to_string().into());
     }
+    pointer_lock::check_presses_of(&window, &shared);
 }
 
 fn with_color<R>(
@@ -1093,6 +1102,9 @@ pub(super) fn show_connection_batch_window(app: &AppWindow, ui: &SharedUi) {
 }
 
 pub(super) fn show_bulk_rename_window(app: &AppWindow, ui: &SharedUi) {
+    if !super::typed_property::rename_decided(app, ui) {
+        return;
+    }
     if ui.borrow().bulk_rename.is_none() {
         match bulk_rename_ui::Controller::new_with_access(&file_access(ui)) {
             Ok(controller) => ui.borrow_mut().bulk_rename = Some(controller),

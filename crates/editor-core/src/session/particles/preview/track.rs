@@ -284,8 +284,8 @@ fn corner_startup(
     {
         return Err("Corner train needs Passable only and no parent".into());
     }
-    let startup =
-        linked_path::startup_helpers(document, entity.id).map_err(|error| error.to_string())?;
+    let startup = linked_path::startup_helpers(document, &[], entity.id)
+        .map_err(|error| error.to_string())?;
     let [helper] = startup.as_slice() else {
         return Err("Set up the corner train with Start moving in Linked paths".into());
     };

@@ -6,6 +6,14 @@ const MENU_DELAY: std::time::Duration = std::time::Duration::from_millis(50);
 pub(super) struct PaneCapture {
     pane: usize,
     buttons: u8,
+    is_loose: bool,
+}
+
+impl PaneCapture {
+    /// Slint stops sending the pointer to the view with the first released button.
+    pub(super) fn is_loose(self) -> bool {
+        self.is_loose
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -132,15 +140,55 @@ fn pane_button_down(app: &AppWindow, ui: &SharedUi, pane: i32, button: i32) -> b
         return false;
     };
     let mut ui = ui.borrow_mut();
-    let capture = ui
-        .pane_capture
-        .get_or_insert(PaneCapture { pane, buttons: 0 });
+    let capture = ui.pane_capture.get_or_insert(PaneCapture {
+        pane,
+        buttons: 0,
+        is_loose: false,
+    });
     if capture.pane != pane {
         return false;
     }
     capture.buttons |= bit;
+    capture.is_loose = false;
     app.set_viewport_capture_pane(pane as i32);
     true
+}
+
+fn may_grab_handle(app: &AppWindow, ui: &SharedUi, (x, y): (f32, f32)) -> bool {
+    let unseen_selection = press_check::selection_is_new(ui);
+    if !unseen_selection && ui.borrow().typed_property.is_none() {
+        return true;
+    }
+    let pointer = Pointer {
+        position: DVec2::new(f64::from(x), f64::from(y)),
+        size: (
+            app.get_viewport_width().round().max(1.0) as u32,
+            app.get_viewport_height().round().max(1.0) as u32,
+        ),
+    };
+    let handle = || {
+        let ui = ui.borrow();
+        let session = lock(&ui.session);
+        session
+            .pick_clip_handle(pointer)
+            .or_else(|| session.pick_component_handle(pointer))
+            .or_else(|| session.pick_transform_handle(pointer))
+    };
+    let grabbed = handle();
+    if grabbed.is_none() {
+        return true;
+    }
+    if unseen_selection {
+        return !press_check::refuses_action(app, ui);
+    }
+    if !super::typed_property::settle(app, ui) {
+        return false;
+    }
+    let stayed = handle() == grabbed;
+    if !stayed {
+        app.set_message("Your typed value moved the handle. Drag it from its new place.".into());
+    }
+    stayed
 }
 
 fn pane_image_current(app: &AppWindow, ui: &SharedUi, pane: usize) -> bool {
@@ -199,6 +247,7 @@ fn pane_button_up(app: &AppWindow, ui: &SharedUi, pane: i32, button: i32) -> boo
         return false;
     }
     capture.buttons &= !bit;
+    capture.is_loose = true;
     if capture.buttons == 0 {
         ui.pane_capture = None;
         app.set_viewport_capture_pane(-1);
@@ -369,7 +418,9 @@ pub(super) fn bind_view_panes(app: &AppWindow, ui: &SharedUi) {
                 } else {
                     pane_button_up(&app, &ui, pane, button)
                 };
-                if accepted {
+                if accepted && down && button == 0 && !may_grab_handle(&app, &ui, (x, y)) {
+                    pane_button_up(&app, &ui, pane, button);
+                } else if accepted {
                     app.invoke_mouse_button(button, down, x, y, control, alt);
                 } else if !down {
                     let misplaced = ui
@@ -432,8 +483,16 @@ pub(super) fn bind_view_panes(app: &AppWindow, ui: &SharedUi) {
 }
 
 fn drop_asset(app: &AppWindow, ui: &SharedUi, pane: i32, position: (f32, f32)) {
-    if let Err(error) = activate_view_pane(app, ui, pane) {
-        app.set_message(error.into());
+    let pane = match activate_view_pane(app, ui, pane) {
+        Ok(pane) => pane,
+        Err(error) => {
+            app.set_message(error.into());
+            return;
+        }
+    };
+    if press_check::map_is_new(ui) || !pane_image_current(app, ui, pane) {
+        let message = "This view changed just now. Check it, then drop it again.";
+        app.global::<AssetShelf>().set_message(message.into());
         return;
     }
     let camera = ui.borrow().viewport.camera;
@@ -444,7 +503,7 @@ fn drop_asset(app: &AppWindow, ui: &SharedUi, pane: i32, position: (f32, f32)) {
     match dropped {
         Ok(false) => app.global::<AssetShelf>().set_message("".into()),
         Ok(true) => {
-            app.invoke_paste_special();
+            open_paste_tool(app, ui);
             asset_panel_ui::drop_prefab(app, &mut lock(&shared), camera, pointer);
         }
         Err(error) => app.global::<AssetShelf>().set_message(error.into()),
@@ -606,14 +665,7 @@ pub(super) fn copy_clipboard_selection(app: &AppWindow, ui: &SharedUi, cut: bool
     let ids = session.selected_ids();
     let snapshot = session.clipboard_stamp();
     match session.capture_clipboard(Actor::User, &ids, &snapshot, cut, true) {
-        Ok(_) => app.set_message(
-            format!(
-                "{} {}.",
-                if cut { "Cut" } else { "Copied" },
-                crate::count::count(ids.len(), "object", "objects")
-            )
-            .into(),
-        ),
+        Ok(_) => {}
         Err(error) => app.set_message(error.into()),
     }
 }
@@ -643,12 +695,23 @@ fn frontend_shortcut(
     Ok(())
 }
 
-fn run_shortcut(app: &AppWindow, shared: &SharedSession, command: editor_core::shortcuts::Command) {
+fn run_shortcut(app: &AppWindow, ui: &SharedUi, command: editor_core::shortcuts::Command) {
+    if press_check::refuses_command(app, ui, command) {
+        return;
+    }
+    let ready = if command == editor_core::shortcuts::Command::DuplicateSelection {
+        super::typed_property::settle_names(app, ui)
+    } else {
+        super::typed_property::settle(app, ui)
+    };
+    if !ready {
+        return;
+    }
     let result = if command.is_frontend() {
         frontend_shortcut(app, command)
     } else {
         let aspect = app.get_viewport_width() / app.get_viewport_height().max(1.0);
-        lock(shared)
+        lock(&session_of(ui))
             .execute_editor_command(Actor::User, command, aspect)
             .map(drop)
     };
@@ -693,14 +756,16 @@ pub(super) fn route_shortcut_key(
     if synchronize_shortcut_input(app, &mut ui.borrow_mut().viewport).is_none() {
         let command = shortcut_input::command_while_typing(&lock(&shared), &key, native.as_ref());
         if let Some(command) = command.filter(|_| !app.get_palette_open()) {
-            super::typed_property::apply(app, ui);
-            run_shortcut(app, &shared, command);
+            run_shortcut(app, ui, command);
             return true;
         }
         return false;
     }
     if !key.down {
         return false;
+    }
+    if key.text != key_text(Key::Escape) && press_check::follows_refused_click(ui, &key) {
+        return true;
     }
     let session = lock(&shared);
     let routed = {
@@ -726,12 +791,16 @@ pub(super) fn route_shortcut_key(
         }
         Ok(shortcut_input::Routed::Command(command)) => {
             drop(session);
-            run_shortcut(app, &shared, command);
+            run_shortcut(app, ui, command);
             true
         }
         Ok(shortcut_input::Routed::Unhandled) => {
             drop(session);
-            !key.control && !key.alt && !key.meta && command_key(app, ui, key.text, key.shift)
+            !key.control
+                && !key.alt
+                && !key.meta
+                && (!super::typed_property::settle(app, ui)
+                    || command_key(app, ui, key.text, key.shift))
         }
     }
 }
@@ -754,15 +823,19 @@ pub(super) fn command_key(app: &AppWindow, ui: &SharedUi, text: &str, shift: boo
         let session = lock(&shared);
         session.component_picking().is_some() || !session.component_selection().is_empty()
     };
+    let steps_back = key == key_text(Key::Backspace);
+    if (object_shortcut || steps_back) && press_check::refuses_action(app, ui) {
+        return true;
+    }
     if object_shortcut && components_active {
         app.set_message("Use Reshape brushes or its move handles. Finish component editing before editing whole objects.".into());
         return true;
     }
-    if key == key_text(Key::Backspace) && app.get_docked_tool() == DockedTool::Polygon {
+    if steps_back && app.get_docked_tool() == DockedTool::Polygon {
         app.global::<crate::PolygonTool>().invoke_undo_corner();
         return true;
     }
-    if key == key_text(Key::Backspace) && app.get_docked_tool() == DockedTool::Path {
+    if steps_back && app.get_docked_tool() == DockedTool::Path {
         app.global::<crate::PathTool>().invoke_undo_point();
         return true;
     }

@@ -441,6 +441,28 @@ pub(super) fn cancel(control: &compiler::Control) {
 }
 
 impl State {
+    pub(super) fn is_at_start(&self) -> bool {
+        self.time == 0.0
+            && !self.playing
+            && self.timelines.is_empty()
+            && self.events.is_empty()
+            && self.passes.events().is_empty()
+            && self.trigger_expansion.is_none()
+            && self.player.is_none()
+    }
+
+    pub(super) fn is_clear(&self) -> bool {
+        self.is_at_start()
+            && !self.invalidated
+            && self.settings == Settings::default()
+            && self.key.is_none()
+            && self.catalog.is_none()
+            && self.pending.is_none()
+            && self.environment.is_none()
+            && self.verified.is_none()
+            && self.error.is_none()
+    }
+
     pub(super) fn stop_clock(&self) {
         if let Some(control) = &self.clock_control {
             cancel(control);

@@ -35,7 +35,7 @@ Only the unchanged, empty startup map can be replaced. Other open maps stay inta
 2. Click **Save all**.
 3. Inspect every document result.
 
-Clean maps have their sources checked without a write. A dirty unnamed map needs **Save as…**.
+A value that you just typed in any open map is applied first. Clean maps have their sources checked without a write. A dirty unnamed map needs **Save as…**.
 Pending drafts need Apply or Cancel. A failed save does not undo successful peer saves.
 
 ## Quit all maps
@@ -44,7 +44,7 @@ Pending drafts need Apply or Cancel. A failed save does not undo successful peer
 2. Review every map, including hidden maps and pending drafts.
 3. Click **Quit all**, or **Discard changes and quit** if there are unsaved changes.
 
-**Cancel** keeps all maps open. Closing the workspace window opens this review. Closing one tab keeps its peers accessible.
+**Cancel** keeps all maps open. Closing the workspace window opens this review. A value that you just typed is applied first. Closing one tab keeps its peers accessible.
 Changed or busy maps require a fresh review. A Close refusal lists active requests or workers under **Active**.
 Closing the final document exits the editor.
 

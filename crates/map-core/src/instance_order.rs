@@ -5,7 +5,7 @@ use source_formats::keyvalues::{self, LineEnding, Node, WriteOptions};
 use source_formats::vmf::{Entity, Properties, VisGroup, Vmf};
 
 use crate::metadata::InputBudget;
-use crate::{EditError, ObjectId, Transaction, retained_metadata};
+use crate::{Document, EditError, ObjectId, Transaction, retained_metadata};
 
 pub const MAX_SLOTS: usize = 256;
 pub const MAX_EXPANSION_DEPTH: usize = 4;
@@ -113,7 +113,7 @@ fn misplaced(vmf: &Vmf) -> bool {
         })
 }
 
-fn is_reference(entity: &Entity) -> bool {
+pub(crate) fn is_reference(entity: &Entity) -> bool {
     entity
         .classname()
         .is_some_and(|class| class.eq_ignore_ascii_case("func_instance"))
@@ -470,6 +470,46 @@ impl Ordering {
         Ok(())
     }
 
+    pub(crate) fn renumbered(&self, new_ids: &HashMap<ObjectId, ObjectId>) -> Self {
+        let entity = |id: &u32| match new_ids.get(&ObjectId::Entity(*id)) {
+            Some(ObjectId::Entity(new)) => *new,
+            _ => *id,
+        };
+        let solid = |id: &u32| match new_ids.get(&ObjectId::Solid(*id)) {
+            Some(ObjectId::Solid(new)) => *new,
+            _ => *id,
+        };
+        Self {
+            slots: self
+                .slots
+                .iter()
+                .map(|slot| match &slot.content {
+                    Content::LiveReference => Slot {
+                        original_root: entity(&slot.original_root),
+                        ..slot.clone()
+                    },
+                    Content::Materialized { world, entities } => Slot {
+                        content: Content::Materialized {
+                            world: world.iter().map(solid).collect(),
+                            entities: entities.iter().map(entity).collect(),
+                        },
+                        ..slot.clone()
+                    },
+                })
+                .collect(),
+            nested_entities: self.nested_entities.iter().map(entity).collect(),
+            origin_custody: self
+                .origin_custody
+                .iter()
+                .map(|custody| OriginCustody {
+                    entity: entity(&custody.entity),
+                    volumes: custody.volumes.iter().map(solid).collect(),
+                    fingerprint: custody.fingerprint.clone(),
+                })
+                .collect(),
+        }
+    }
+
     pub(crate) fn reconcile(
         &mut self,
         vmf: &Vmf,
@@ -752,6 +792,30 @@ pub fn store(vmf: &mut Vmf, ordering: &Ordering) -> Result<(), String> {
         )?
     };
     retained_metadata::store(vmf, PREFIX, "Instance ordering", carrier)
+}
+
+/// Entities as the compiled map lists them: those of collapsed instances come last.
+pub(crate) fn compiled_entities(document: &Document) -> Result<Vec<&Entity>, EditError> {
+    let mut entities = document.vmf().entities.iter().collect::<Vec<_>>();
+    let Some(ordering) = document.instance_order()? else {
+        return Ok(entities);
+    };
+    let root_places = ordering
+        .nested_entities
+        .iter()
+        .enumerate()
+        .map(|(place, &id)| (id, place))
+        .collect::<HashMap<_, _>>();
+    let mut collapsed = HashMap::new();
+    for slot in &ordering.slots {
+        if let Content::Materialized { entities, .. } = &slot.content {
+            let root = root_places.get(&slot.original_root).copied();
+            let places = entities.iter().enumerate();
+            collapsed.extend(places.map(|(place, &id)| (id, (root, place))));
+        }
+    }
+    entities.sort_by_key(|entity| collapsed.get(&entity.id).copied());
+    Ok(entities)
 }
 
 pub fn install(tx: &mut Transaction, ordering: &Ordering) -> Result<(), EditError> {

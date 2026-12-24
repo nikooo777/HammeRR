@@ -1,7 +1,9 @@
 use glam::DVec3;
 use source_formats::bsp::LightingKind;
-use source_formats::vmf::{Entity, parse_vec3, unique_property};
-use std::collections::BTreeMap;
+use source_formats::vmf::{Entity, Solid, parse_vec3, unique_property};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::brush::BrushGeometry;
 
 const MAX_PARAMETER_NAME_BYTES: usize = 64;
 
@@ -111,23 +113,200 @@ pub fn color_parameter<'a>(classname: &str, key: &str, value: &'a str) -> Option
 
 pub type Targets<'a> = BTreeMap<&'a str, Vec<DVec3>>;
 
-pub fn scene_targets<'a>(entities: impl Iterator<Item = &'a Entity>) -> Targets<'a> {
+const NOT_COMPILED_AS_ENTITIES: &[&str] = &[
+    "detail_prop",
+    "info_lighting",
+    "info_overlay",
+    "info_overlay_transition",
+    "prop_detail",
+    "prop_detail_sprite",
+    "prop_static",
+];
+const REMOVED_BY_THE_BUILD: &[&str] = &[
+    "env_cubemap",
+    "func_detail",
+    "func_instance",
+    "func_instance_parms",
+    "func_viscluster",
+];
+const REMOVED_BY_THE_GAME: &[&str] = &[
+    "info_null",
+    "point_devshot_camera",
+    "trigger_autosave",
+    "trigger_togglesave",
+];
+const REMOVED_WITHOUT_A_NAME: &[&str] = &[
+    "info_projecteddecal",
+    "infodecal",
+    "light",
+    "light_environment",
+    "light_glspot",
+    "light_spot",
+];
+const COMPILED_INTO_THE_WORLD: &[&str] = &[
+    "env_cubemap",
+    "func_areaportal",
+    "func_areaportalwindow",
+    "func_detail",
+    "func_instance",
+    "func_instance_parms",
+    "func_occluder",
+    "func_viscluster",
+];
+
+const NEED_A_VISIBLE_BRUSH: &[&str] =
+    &["func_areaportal", "func_areaportalwindow", "func_occluder"];
+
+pub fn is_not_compiled_as_entity(classname: &str) -> bool {
+    NOT_COMPILED_AS_ENTITIES
+        .iter()
+        .any(|known| classname.eq_ignore_ascii_case(known))
+}
+
+/// The class that the game sees. The build or the start of the map removes some
+/// entities, some only without a name, and a named overlay becomes an accessor.
+pub(crate) const OVERLAY_IN_GAME: &str = "info_overlay_accessor";
+
+pub(crate) fn class_in_game<'a>(classname: &'a str, name: &str) -> Option<&'a str> {
+    if classname.eq_ignore_ascii_case("info_overlay") {
+        return (!name.trim().is_empty()).then_some(OVERLAY_IN_GAME);
+    }
+    let is_one_of = |known: &[&str]| {
+        known
+            .iter()
+            .any(|known| classname.eq_ignore_ascii_case(known))
+    };
+    let removed = is_not_compiled_as_entity(classname)
+        || is_one_of(REMOVED_BY_THE_BUILD)
+        || is_one_of(REMOVED_BY_THE_GAME)
+        || name.is_empty() && is_one_of(REMOVED_WITHOUT_A_NAME);
+    (!removed).then_some(classname)
+}
+
+pub(crate) fn own_class_in_game(entity: &Entity) -> Option<&str> {
+    class_in_game(
+        entity.classname().unwrap_or_default(),
+        entity.properties.get("targetname").unwrap_or_default(),
+    )
+}
+
+/// Hidden entities are not part of the build, and some classes also need a visible brush.
+pub(crate) fn is_left_out(entity: &Entity) -> bool {
+    is_left_out_as(entity, entity.classname().unwrap_or_default())
+}
+
+pub(crate) fn is_left_out_as(entity: &Entity, classname: &str) -> bool {
+    let needs_brush = || {
+        NEED_A_VISIBLE_BRUSH
+            .iter()
+            .any(|known| classname.eq_ignore_ascii_case(known))
+    };
+    entity.hidden || needs_brush() && entity.solids.iter().all(|solid| solid.hidden)
+}
+
+pub(crate) fn exists_in_game(entity: &Entity) -> bool {
+    own_class_in_game(entity).is_some()
+}
+
+fn stays_an_entity(classname: &str) -> bool {
+    !is_not_compiled_as_entity(classname)
+        && !COMPILED_INTO_THE_WORLD
+            .iter()
+            .any(|known| classname.eq_ignore_ascii_case(known))
+}
+
+/// Whether the build can use the position of an entity for a link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub(crate) enum Usable {
+    #[default]
+    No,
+    /// It takes the name for itself, but its position is missing or invalid.
+    WithoutPosition,
+    BuildDecides,
+    Yes,
+}
+
+pub(crate) fn has_position(entity: &Entity) -> bool {
+    entity
+        .properties
+        .unique("origin")
+        .ok()
+        .flatten()
+        .and_then(parse_vec3)
+        .is_some_and(is_inside_the_map)
+}
+
+fn is_inside_the_map(position: DVec3) -> bool {
+    position.is_finite() && position.abs().max_element() <= crate::checks::SOURCE_COORDINATE_LIMIT
+}
+
+fn visible_solids(entity: &Entity) -> impl Iterator<Item = &Solid> {
+    entity.solids.iter().filter(|solid| !solid.hidden)
+}
+
+/// The build refuses an entity whose only brush is an origin brush, so a single
+/// brush never gives a position.
+pub(crate) fn usable_as_aim(entity: &Entity) -> Usable {
+    if !entity.classname().is_none_or(stays_an_entity) {
+        Usable::No
+    } else if entity.properties.get("origin").is_some() {
+        if entity.origin().is_some_and(is_inside_the_map) {
+            Usable::Yes
+        } else {
+            Usable::No
+        }
+    } else if visible_solids(entity).nth(1).is_some() {
+        Usable::BuildDecides
+    } else {
+        Usable::No
+    }
+}
+
+pub(crate) fn usable_as_lighting_origin(entity: &Entity) -> Usable {
+    let class = entity.classname();
+    if !class.is_some_and(|class| class.eq_ignore_ascii_case("info_lighting")) {
+        Usable::No
+    } else if has_position(entity) {
+        Usable::Yes
+    } else {
+        Usable::WithoutPosition
+    }
+}
+
+fn aim_position(
+    entity: &Entity,
+    is_origin_material: &mut impl FnMut(&str) -> bool,
+) -> Option<DVec3> {
+    let mut solids = visible_solids(entity);
+    solids
+        .find(|solid| {
+            let mut sides = solid.sides.iter();
+            sides.any(|side| is_origin_material(side.material.trim()))
+        })
+        .and_then(|solid| BrushGeometry::from_solid(solid).ok())
+        .map(|geometry| geometry.center())
+        .or_else(|| entity.origin())
+}
+
+pub fn scene_targets<'a>(
+    entities: &[&'a Entity],
+    mut is_origin_material: impl FnMut(&str) -> bool,
+) -> Targets<'a> {
+    let aimed_at = entities
+        .iter()
+        .filter(|entity| directional(entity) || entity.classname().is_some_and(is_dynamic))
+        .filter_map(|light| light.properties.get("target"))
+        .filter(|name| !name.is_empty())
+        .collect::<BTreeSet<_>>();
     let mut targets = Targets::new();
     for entity in entities {
-        if entity.classname().is_some_and(|class| {
-            class.eq_ignore_ascii_case("info_lighting")
-                || class.eq_ignore_ascii_case("func_instance")
-        }) {
-            continue;
-        }
-        if let (Some(name), Some(origin)) = (
-            entity
-                .properties
-                .get("targetname")
-                .filter(|name| !name.is_empty()),
-            entity.origin(),
-        ) {
-            targets.entry(name).or_default().push(origin);
+        let name = entity.properties.get("targetname").filter(|name| {
+            aimed_at.contains(name) && entity.classname().is_none_or(stays_an_entity)
+        });
+        if let Some(name) = name
+            && let Some(position) = aim_position(entity, &mut is_origin_material)
+        {
+            targets.entry(name).or_default().push(position);
         }
     }
     targets

@@ -11,10 +11,10 @@ use render::{Camera, SceneMesh, ropes};
 use serde_json::{Value, json};
 use source_formats::{fgd::ClassKind, gamefs::GameFs, vmf::Entity};
 
-use super::{Actor, Pointer, SelectMode, Session, viewport_pick};
+use super::{Actor, NewNames, Pointer, SelectMode, Session, viewport_pick};
 
 const SOURCE_METADATA_BYTES: usize = 8 * 1024 * 1024;
-const LIMITS: &str = "Two static world-space anchors on visible world, func_detail or terrain surfaces, or on models that stay in place. Physics props, parented models, instance contents and runtime attachments are refused. The pending span uses the existing five-second settled rope preview with gravity 1500, zero wind and no collision; the rope tube may cross surfaces. Slack is the native signed integer: nominal length is truncated float32 endpoint distance + Slack - 100, with integer segment rounding.";
+const LIMITS: &str = "Two static world-space anchors on visible world, func_detail or terrain surfaces, or on models that stay in place. Doors, animated or physics props, parented models, instance contents and runtime attachments are refused. The pending span uses the existing five-second settled rope preview with gravity 1500, zero wind and no collision; the rope tube may cross surfaces. Slack is the native signed integer: nominal length is truncated float32 endpoint distance + Slack - 100, with integer segment rounding.";
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
@@ -280,10 +280,10 @@ impl Session {
             self.rope_node("move_rope", request, &names[0], &names[1], start.hit.point)?,
             self.rope_node("keyframe_rope", request, &names[1], "", end.hit.point)?,
         ];
-        let mut document = self.document.preview_snapshot();
-        let objects = document
-            .edit("preview rope placement", |tx| apply_nodes(tx, &nodes))
-            .map_err(|error| error.to_string())?;
+        let (document, objects) =
+            self.try_edit("preview rope placement", NewNames::Unplanned, |tx| {
+                apply_nodes(tx, &nodes)
+            })?;
         let preview = ropes::prepare(document.vmf(), |id| objects.contains(&id));
         if !preview.complete
             || preview.links.len() != 1
@@ -464,7 +464,7 @@ impl Session {
     ) -> Result<Value, String> {
         let endpoint = self.checked_rope_pick(actor, token)?.endpoint;
         let request = self.owned_rope_placement(actor, token)?.request.clone();
-        let surface = self.placement_surface(&[], ray, true)?;
+        let surface = self.surface_behind_triggers(&[], ray, true)?;
         self.ensure_rope_can_hang(&surface)?;
         let mut endpoints = self.owned_rope_placement(actor, token)?.endpoints;
         endpoints[endpoint.index()] = Some(surface);
@@ -499,13 +499,23 @@ impl Session {
             .properties
             .get("parentname")
             .is_some_and(|parent| !parent.trim().is_empty());
-        if class.starts_with("prop_physics") || class == "prop_ragdoll" || parented {
-            return Err("That model can move and would leave the rope behind. Click a model or surface that stays in place.".into());
-        }
         if class == "func_instance" {
             return Err(
                 "That model is inside an instance. Click a model or surface of this map.".into(),
             );
+        }
+        let animated = entity
+            .properties
+            .get("DefaultAnim")
+            .is_some_and(|sequence| !sequence.trim().is_empty())
+            || entity
+                .properties
+                .get("RandomAnimation")
+                .is_some_and(|random| !matches!(random.trim(), "" | "0"));
+        let stays_put = matches!(class.as_str(), "prop_static" | "prop_detail")
+            || class.starts_with("prop_dynamic") && !animated;
+        if parented || !stays_put {
+            return Err("That object can move or is not visible in the game, so the rope would hang in the air. Click a surface or a model that stays in place.".into());
         }
         Ok(())
     }

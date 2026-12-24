@@ -73,6 +73,10 @@ A value applies with <kbd>Enter</kbd>, <kbd>Tab</kbd> or a click elsewhere;
 <kbd>Escape</kbd> restores the old one. Each value is one **Undo** step.
 Textures keep their scale. Several brushes are treated as one box.
 
+The fields show up to three decimals. If a stored value has more, leaving a
+field with the number it showed keeps the stored value. <kbd>Enter</kbd> after
+typing applies the number exactly.
+
 ## Exact transforms
 
 1. Select the objects and expand **Transform** in the Inspector.

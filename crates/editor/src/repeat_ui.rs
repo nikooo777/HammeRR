@@ -11,10 +11,11 @@ use slint::ComponentHandle;
 use crate::{
     AppWindow, RepeatTool,
     count::count,
-    docked_tool::{HiddenTint, Link},
+    docked_tool::{HiddenTint, Link, check_same_map},
     runtime::DocumentAccess,
     session::{
         Actor, Session,
+        clipboard::narrowed_links_note,
         repeat::{PivotSource, Policies, Request, ScatterRequest},
     },
 };
@@ -371,19 +372,25 @@ fn present(tool: &RepeatTool, report: &Value) {
     let preview = &report["preview"];
     tool.set_ready(preview["valid"] == true);
     tool.set_message(preview["stale_error"].as_str().unwrap_or_default().into());
-    let copies = preview["count"].as_u64().unwrap_or_default() as usize;
-    let objects = preview["object_count"].as_u64().unwrap_or_default() as usize;
+    let number = |key: &str| preview[key].as_u64().unwrap_or_default() as usize;
+    let (copies, objects) = (number("count"), number("object_count"));
+    let made = if copies == objects {
+        count(copies, "new object", "new objects")
+    } else {
+        format!(
+            "{} · {}",
+            count(copies, "copy", "copies"),
+            count(objects, "new object", "new objects")
+        )
+    };
+    let narrowed = narrowed_links_note(number("narrowed_references"));
     tool.set_summary(
-        if copies == objects {
-            count(copies, "new object", "new objects")
-        } else {
-            format!(
-                "{} · {}",
-                count(copies, "copy", "copies"),
-                count(objects, "new object", "new objects")
-            )
-        }
-        .into(),
+        [Some(made), narrowed]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
+            .into(),
     );
     let names = name_changes(preview);
     let hidden = names.len().saturating_sub(LISTED_NAMES);
@@ -399,6 +406,7 @@ fn preview(tool: &RepeatTool, session: &mut Session, state: &State) -> Result<()
     let Some(context) = context.as_ref() else {
         return Ok(());
     };
+    check_same_map(session, context.generation)?;
     let used = &context.used;
     if used.ids.is_empty() || (tool.get_scatter_mode() && used.faces.is_empty()) {
         return Ok(());
@@ -413,6 +421,13 @@ fn preview(tool: &RepeatTool, session: &mut Session, state: &State) -> Result<()
     state.token.set(report["preview"]["token"].as_u64());
     present(tool, &report);
     Ok(())
+}
+
+fn preview_or_explain(tool: &RepeatTool, session: &mut Session, state: &State) {
+    if let Err(error) = preview(tool, session, state) {
+        drop_draft(tool, session, state);
+        tool.set_message(error.into());
+    }
 }
 
 fn edited(tool: &RepeatTool) {
@@ -573,11 +588,7 @@ fn bind(app: &AppWindow, access: &DocumentAccess, state: &Rc<State>) {
         let (link, state) = (link.clone(), state.clone());
         move || {
             link.with(|app, session| {
-                let tool = app.global::<RepeatTool>();
-                if let Err(error) = preview(&tool, session, &state) {
-                    drop_draft(&tool, session, &state);
-                    tool.set_message(error.into());
-                }
+                preview_or_explain(&app.global::<RepeatTool>(), session, &state);
             });
         }
     });
@@ -608,7 +619,10 @@ fn bind(app: &AppWindow, access: &DocumentAccess, state: &Rc<State>) {
                         true
                     }
                     Err(error) => {
-                        tool.set_message(error.into());
+                        preview_or_explain(&tool, session, &state);
+                        if tool.get_ready() {
+                            tool.set_message(error.into());
+                        }
                         false
                     }
                 }

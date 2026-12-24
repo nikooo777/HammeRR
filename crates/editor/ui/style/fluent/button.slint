@@ -3,6 +3,7 @@
 
 import { FluentFontSettings, FluentPalette } from "styling.slint";
 import { FocusBorder } from "components.slint";
+import { AssistivePress } from "../common/assistive-press.slint";
 
 export component Button {
     in property <string> text;
@@ -31,7 +32,7 @@ export component Button {
     accessible-checkable: root.checkable;
     accessible-checked: root.checked;
     accessible-label: root.text;
-    accessible-action-default => { i-touch-area.clicked(); }
+    accessible-action-default => { if (root.enabled && !AssistivePress.refused()) { i-touch-area.clicked(); } }
 
     states [
         disabled when !root.enabled : {

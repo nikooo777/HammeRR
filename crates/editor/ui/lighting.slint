@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { FieldRow, MutedText, SectionHeader, Segmented, ToolPanel } from "kit.slint";
-import { Button, LineEdit, SpinBox } from "widgets.slint";
+import { AssistivePress, Button, LineEdit, SpinBox } from "widgets.slint";
 
 export struct LightingGroup {
     number: int,
@@ -41,7 +41,8 @@ component GroupToggle inherits Rectangle {
     accessible-role: checkbox;
     accessible-label: "Smoothing group " + root.group.number;
     accessible-checked: root.group.state > 0;
-    accessible-action-default => { root.toggled(); }
+    accessible-enabled: touch.enabled;
+    accessible-action-default => { if touch.enabled && !AssistivePress.refused() { root.toggled(); } }
     Text { text: root.group.number; color: root.group.state != 0 ? Theme.accent : Theme.text-muted; }
     touch := TouchArea { enabled: LightingTool.faces > 0; clicked => { root.toggled(); } }
 }

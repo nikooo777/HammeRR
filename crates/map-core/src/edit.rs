@@ -1,10 +1,13 @@
 //! Editing operations. Each runs inside a [`Transaction`], so callers group
 //! them into undoable steps with [`crate::Document::edit`].
 
+use std::collections::HashMap;
+
 use glam::DVec3;
 use source_formats::vmf::{Entity, Plane, Side, Solid, UvAxis, format_vec3, parse_vec3};
 
-use crate::document::{EditError, Object, ObjectId, Transaction};
+use crate::document::{Document, EditError, Object, ObjectId, Transaction};
+use crate::instance_order;
 
 pub use crate::transform::{Transform, transform, transform_each};
 
@@ -194,6 +197,8 @@ pub fn create_entity(
     if let Some(origin) = origin {
         entity.properties.set("origin", format_vec3(origin));
     }
+    let name = entity.properties.get("targetname").unwrap_or_default();
+    crate::references::check_new_name(tx.document(), classname, name).map_err(invalid)?;
     entity.solids = solids;
     entity.editor = Some(default_editor(Some("220 30 220")));
     tx.add_entity(entity)
@@ -215,6 +220,13 @@ pub fn set_properties(
         }
     }
     let entity = tx.entity_mut(entity)?;
+    change_properties(entity, changes)
+}
+
+pub fn change_properties(
+    entity: &mut Entity,
+    changes: &[(String, Option<String>)],
+) -> Result<(), EditError> {
     for (key, value) in changes {
         match value {
             Some(value) => entity.properties.set(key.clone(), value.clone()),
@@ -364,8 +376,32 @@ fn renumber_solid(
     Ok(())
 }
 
-/// Copies objects with fresh ids, offset by `offset`. Returns the copies in
-/// the same order.
+/// Some links use only the first entity with a name in the compiled map.
+fn in_compiled_order(document: &Document, ids: &[ObjectId]) -> Result<Vec<usize>, EditError> {
+    let mut order = (0..ids.len()).collect::<Vec<_>>();
+    let slots = order
+        .iter()
+        .copied()
+        .filter(|&index| matches!(ids[index], ObjectId::Entity(_)))
+        .collect::<Vec<_>>();
+    if slots.len() < 2 {
+        return Ok(order);
+    }
+    let places = instance_order::compiled_entities(document)?
+        .into_iter()
+        .enumerate()
+        .map(|(place, entity)| (ObjectId::Entity(entity.id), place))
+        .collect::<HashMap<_, _>>();
+    let mut sorted = slots.clone();
+    sorted.sort_by_key(|&index| places.get(&ids[index]));
+    for (slot, index) in slots.into_iter().zip(sorted) {
+        order[slot] = index;
+    }
+    Ok(order)
+}
+
+/// Copies objects with fresh ids, offset by `offset`. The copies keep the
+/// order of the compiled map among themselves and are returned in the order of `ids`.
 pub fn duplicate(
     tx: &mut Transaction,
     ids: &[ObjectId],
@@ -387,9 +423,10 @@ pub fn duplicate(
         crate::free_partition_metadata::transfer::capture(tx.document(), &solids)?;
     let source = (!partitions.entries.is_empty() || !free_partitions.entries.is_empty())
         .then(|| tx.document().preview_snapshot());
-    let mut copies = Vec::with_capacity(ids.len());
+    let mut copies = ids.to_vec();
     let mut mapping = Vec::new();
-    for &id in ids {
+    for index in in_compiled_order(tx.document(), ids)? {
+        let id = ids[index];
         let first_mapping = mapping.len();
         let mut sides = Vec::new();
         let copy = match id {
@@ -454,7 +491,7 @@ pub fn duplicate(
             )?;
             crate::free_partition_metadata::transfer::merge(tx, &free_partitions)?;
         }
-        copies.push(copy);
+        copies[index] = copy;
     }
     crate::context::copy_notes(tx, &mapping)?;
     Ok(copies)

@@ -242,7 +242,7 @@ export component ReshapePanel inherits ToolPanel {
                 spacing: Theme.space-lg;
                 FieldRow {
                         label: "Raise"; inset: false;
-                        Slider { minimum: 0.125; maximum: max(128, ReshapeTool.split-rise-value); property <float> source: ReshapeTool.split-rise-value; changed source => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-rise(max(0.125, round(value))); } }
+                        Slider { minimum: 0.125; maximum: max(128, ReshapeTool.split-rise-value); property <float> source: ReshapeTool.split-rise-value; changed source => { self.value = self.source; } drag-cancelled => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-rise(max(0.125, round(value))); } }
                         LineEdit { preferred-width: 72px; horizontal-stretch: 0; text <=> ReshapeTool.split-rise; input-type: decimal; accessible-label: "Split rise"; edited => { ReshapeTool.edited(); } }
                     }
                 MutedText { text: "A face rises along its normal. An edge rises between its two face normals. Existing corners stay in place."; }
@@ -260,7 +260,7 @@ export component ReshapePanel inherits ToolPanel {
                 }
                 FieldRow {
                         label: "Height"; inset: false;
-                        Slider { minimum: 0.125; maximum: max(128, ReshapeTool.split-rise-value); property <float> source: ReshapeTool.split-rise-value; changed source => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-rise(max(0.125, round(value))); } }
+                        Slider { minimum: 0.125; maximum: max(128, ReshapeTool.split-rise-value); property <float> source: ReshapeTool.split-rise-value; changed source => { self.value = self.source; } drag-cancelled => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-rise(max(0.125, round(value))); } }
                         LineEdit { preferred-width: 72px; horizontal-stretch: 0; text <=> ReshapeTool.split-rise; input-type: decimal; accessible-label: "Ridge height"; edited => { ReshapeTool.edited(); } }
                     }
                 CheckBox { text: "Keep roof texture at corners"; checked <=> ReshapeTool.roof-texture-lock; toggled => { ReshapeTool.edited(); } }
@@ -370,7 +370,7 @@ export component ReshapePanel inherits ToolPanel {
                         }
                         Text { text: "Rotation (°)"; color: Theme.text-muted; }
                         LineEdit { text <=> ReshapeTool.texture-rotation; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Top texture rotation"; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; edited => { ReshapeTool.edited(); } }
-                        if !ReshapeTool.texture-explicit-axes: Slider { minimum: -180; maximum: 180; property <float> source: ReshapeTool.texture-rotation-value; changed source => { self.value = self.source; } value: self.source; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; released(value) => { ReshapeTool.choose-texture-rotation(round(value)); } }
+                        if !ReshapeTool.texture-explicit-axes: Slider { minimum: -180; maximum: 180; property <float> source: ReshapeTool.texture-rotation-value; changed source => { self.value = self.source; } drag-cancelled => { self.value = self.source; } value: self.source; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; released(value) => { ReshapeTool.choose-texture-rotation(round(value)); } }
                         CheckBox { text: "Set the texture axes directly"; checked <=> ReshapeTool.texture-explicit-axes; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview && ReshapeTool.has-material-targets; toggled => { ReshapeTool.edited(); } }
                         if ReshapeTool.texture-explicit-axes: VerticalLayout {
                             spacing: Theme.space-sm;
@@ -408,13 +408,13 @@ export component ReshapePanel inherits ToolPanel {
                                 spacing: Theme.space-xs;
                                 Text { text: "First edge"; color: Theme.text-muted; }
                                 LineEdit { min-width: 0px; preferred-width: 140px; horizontal-stretch: 1; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview; text <=> ReshapeTool.cut-first; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Partition edge A position"; edited => { ReshapeTool.edited(); } }
-                                Slider { enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview; minimum: 1; maximum: 99; property <float> source: ReshapeTool.cut-first-value; changed source => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-cut-position(0, round(value)); } }
+                                Slider { enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview; minimum: 1; maximum: 99; property <float> source: ReshapeTool.cut-first-value; changed source => { self.value = self.source; } drag-cancelled => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-cut-position(0, round(value)); } }
                             }
                             VerticalLayout {
                                 spacing: Theme.space-xs;
                                 Text { text: "Second edge"; color: Theme.text-muted; }
                                 LineEdit { min-width: 0px; preferred-width: 140px; horizontal-stretch: 1; enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview; text <=> ReshapeTool.cut-second; placeholder-text: "Mixed"; input-type: decimal; accessible-label: "Partition edge B position"; edited => { ReshapeTool.edited(); } }
-                                Slider { enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview; minimum: 1; maximum: 99; property <float> source: ReshapeTool.cut-second-value; changed source => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-cut-position(1, round(value)); } }
+                                Slider { enabled: ReshapeTool.partition-flat && !ReshapeTool.has-extrusion-preview; minimum: 1; maximum: 99; property <float> source: ReshapeTool.cut-second-value; changed source => { self.value = self.source; } drag-cancelled => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-cut-position(1, round(value)); } }
                             }
                         }
                         if ReshapeTool.cut-first == "" || ReshapeTool.cut-second == "": MutedText { text: "These brushes have different positions. Enter both values to change them together."; }
@@ -428,7 +428,7 @@ export component ReshapePanel inherits ToolPanel {
                         if !ReshapeTool.cut-is-midpoint: Text { text: ReshapeTool.cut-first == "" || ReshapeTool.cut-second == "" ? "The brushes have different cut positions" : "Cut at " + ReshapeTool.cut-first + "% and " + ReshapeTool.cut-second + "%"; wrap: word-wrap; color: Theme.text-muted; font-size: Theme.font; }
                         FieldRow {
                         label: "Height"; inset: false;
-                        Slider { minimum: 0; maximum: max(128, ReshapeTool.split-rise-value); property <float> source: ReshapeTool.split-rise-value; changed source => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-rise(round(value)); } }
+                        Slider { minimum: 0; maximum: max(128, ReshapeTool.split-rise-value); property <float> source: ReshapeTool.split-rise-value; changed source => { self.value = self.source; } drag-cancelled => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-rise(round(value)); } }
                         LineEdit { preferred-width: 72px; horizontal-stretch: 0; text <=> ReshapeTool.split-rise; input-type: decimal; accessible-label: "Partition ridge height"; edited => { ReshapeTool.edited(); } }
                     }
                         CheckBox { text: "Keep roof texture at corners"; checked <=> ReshapeTool.roof-texture-lock; toggled => { ReshapeTool.edited(); } }
@@ -441,7 +441,7 @@ export component ReshapePanel inherits ToolPanel {
                         ComboBox { model: ["Outward · add brushes", "Inward · cut source"]; current-index <=> ReshapeTool.extrusion-direction; accessible-label: "Extrusion direction"; selected => { ReshapeTool.edited(); } }
                         FieldRow {
                         label: "Depth"; inset: false;
-                        Slider { minimum: 0.125; maximum: max(128, ReshapeTool.extrusion-height-value); property <float> source: ReshapeTool.extrusion-height-value; changed source => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-extrusion-height(max(0.125, round(value))); } }
+                        Slider { minimum: 0.125; maximum: max(128, ReshapeTool.extrusion-height-value); property <float> source: ReshapeTool.extrusion-height-value; changed source => { self.value = self.source; } drag-cancelled => { self.value = self.source; } value: self.source; released(value) => { ReshapeTool.choose-extrusion-height(max(0.125, round(value))); } }
                         LineEdit { preferred-width: 72px; horizontal-stretch: 0; text <=> ReshapeTool.extrusion-height; input-type: decimal; accessible-label: "Extrusion depth"; edited => { ReshapeTool.edited(); } }
                     }
                         if ReshapeTool.extrusion-direction == 1: MutedText { text: "Pushes the shape into the brush. Apply replaces the brush with several convex pieces."; }

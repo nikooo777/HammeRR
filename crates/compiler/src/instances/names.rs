@@ -4,6 +4,7 @@ use std::sync::Arc;
 use map_core::instance_order::NestedCounts;
 
 use super::*;
+use crate::DiagnosticCode;
 
 pub(super) fn component(name: &str) -> Result<(), String> {
     let local = name.strip_prefix('@').unwrap_or(name);
@@ -296,7 +297,7 @@ impl Plan {
             let Some(source) = provenance.get(&format!("entity:{}", entity.id)) else {
                 continue;
             };
-            let mut resolve = || -> Result<String, String> {
+            let mut resolve = || -> Result<String, NameError> {
                 let path = source
                     .occurrence
                     .steps()
@@ -318,7 +319,7 @@ impl Plan {
                 Ok(name)
             };
             let name = resolve().map_err(|error| {
-                Diagnostic::error(
+                let mut diagnostic = Diagnostic::error(
                     format!(
                         "Instance {}: child {} {}: {error}",
                         source.legacy.1,
@@ -327,7 +328,9 @@ impl Plan {
                     ),
                     Some(format!("entity:{}", source.legacy.0)),
                     entity.origin(),
-                )
+                );
+                diagnostic.code = error.code();
+                diagnostic
             })?;
             entity.properties.set(key, name);
         }
@@ -340,17 +343,21 @@ impl Plan {
         local: &str,
         work: &mut usize,
         control: &Control,
-    ) -> Result<String, String> {
+    ) -> Result<String, NameError> {
         if path.is_empty() || local.starts_with('@') {
             charge(work, local.len(), control)?;
             return Ok(local.to_owned());
         }
-        let scope = self.scopes.get(path).ok_or("Missing instance name scope")?;
+        let scope = self
+            .scopes
+            .get(path)
+            .ok_or_else(|| "Missing instance name scope".to_owned())?;
         if scope.style == Fixup::None {
             charge(work, local.len(), control)?;
             return Ok(local.to_owned());
         }
-        let raw = scope.name.as_deref().map_err(|&error| error.to_owned())?;
+        let unusable = |error: &&str| NameError::Unusable((*error).to_owned());
+        let raw = scope.name.as_deref().map_err(unusable)?;
         let name = if scope.inherit {
             self.compose(&path[..path.len() - 1], raw, work, control)?
         } else {
@@ -358,9 +365,9 @@ impl Plan {
         };
         let length = local.len() + 1 + name.len();
         if length > MAX_LIGHTING_ORIGIN_NAME_BYTES {
-            return Err(format!(
+            return Err(NameError::Unusable(format!(
                 "Scoped instance name exceeds {MAX_LIGHTING_ORIGIN_NAME_BYTES} bytes"
-            ));
+            )));
         }
         charge(work, length, control)?;
         Ok(if scope.style == Fixup::Postfix {
@@ -408,6 +415,45 @@ impl LocalIndex {
     }
 }
 
+/// Tells a name that the build refuses from other problems of an instance.
+#[derive(Debug)]
+pub(super) enum NameError {
+    Unusable(String),
+    Other(String),
+}
+
+impl From<String> for NameError {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<&str> for NameError {
+    fn from(error: &str) -> Self {
+        Self::Other(error.to_owned())
+    }
+}
+
+impl std::fmt::Display for NameError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::Unusable(message) | Self::Other(message)) = self;
+        formatter.write_str(message)
+    }
+}
+
+impl NameError {
+    pub fn code(&self) -> Option<DiagnosticCode> {
+        matches!(self, Self::Unusable(_)).then_some(DiagnosticCode::InstanceName)
+    }
+
+    pub fn within(self, place: &str) -> Self {
+        match self {
+            Self::Unusable(message) => Self::Unusable(format!("{place}: {message}")),
+            Self::Other(message) => Self::Other(format!("{place}: {message}")),
+        }
+    }
+}
+
 struct Registry {
     roots: BTreeSet<String>,
     target_roots: Option<BTreeSet<String>>,
@@ -443,18 +489,18 @@ impl Registry {
         name: &str,
         work: &mut usize,
         control: &Control,
-    ) -> Result<(), String> {
+    ) -> Result<(), NameError> {
         charge(work, name.len(), control)?;
         let folded = name.to_ascii_lowercase();
         if self.roots.contains(&folded) {
-            return Err(format!(
+            return Err(NameError::Unusable(format!(
                 "Scoped lighting origin name collides with a visible root helper: {name}"
-            ));
+            )));
         }
         if !self.generated.insert(folded) {
-            return Err(format!(
+            return Err(NameError::Unusable(format!(
                 "Scoped lighting origin name collides with another generated helper: {name}"
-            ));
+            )));
         }
         Ok(())
     }
@@ -465,12 +511,12 @@ impl Registry {
         vmf: &Vmf,
         work: &mut usize,
         control: &Control,
-    ) -> Result<(), String> {
+    ) -> Result<(), NameError> {
         charge(work, name.len(), control)?;
         if self.generated.contains(&name.to_ascii_lowercase()) {
-            return Err(format!(
+            return Err(NameError::Unusable(format!(
                 "Scoped spotlight target name collides with another generated helper: {name}"
-            ));
+            )));
         }
         if self.target_roots.is_none() {
             let mut roots = BTreeSet::new();
@@ -493,9 +539,9 @@ impl Registry {
             .unwrap()
             .contains(&name.to_ascii_lowercase())
         {
-            return Err(format!(
+            return Err(NameError::Unusable(format!(
                 "Scoped spotlight target name collides with a visible root entity: {name}"
-            ));
+            )));
         }
         self.insert(name, work, control)
     }

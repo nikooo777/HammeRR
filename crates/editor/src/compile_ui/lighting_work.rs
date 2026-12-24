@@ -13,8 +13,11 @@ pub(super) fn millions(units: u64) -> String {
 
 pub(super) fn parse_millions(value: &str) -> Result<u64, String> {
     let invalid = || {
-        "Enter 0.000001–10000 million lighting work units with at most six decimal places"
-            .to_string()
+        format!(
+            "Enter {}–{} million lighting work units with at most six decimal places",
+            millions(compiler::MIN_LIGHTING_WORK_LIMIT),
+            millions(compiler::MAX_LIGHTING_WORK_LIMIT),
+        )
     };
     let (whole, fraction) = value.trim().split_once('.').unwrap_or((value.trim(), ""));
     if whole.is_empty()
@@ -37,5 +40,5 @@ pub(super) fn parse_millions(value: &str) -> Result<u64, String> {
         .checked_mul(UNITS_PER_MILLION)
         .and_then(|whole| whole.checked_add(fraction_units))
         .ok_or_else(invalid)?;
-    compiler::validate_lighting_work_limit(units)
+    compiler::validate_lighting_work_limit(units).map_err(|_| invalid())
 }

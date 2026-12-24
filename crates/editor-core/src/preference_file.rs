@@ -106,6 +106,12 @@ pub(crate) struct ObservedSource {
     following: Option<BoundDestination>,
 }
 
+impl ObservedSource {
+    pub fn has_same_content(&self, other: Option<&Self>) -> bool {
+        other.is_some_and(|other| other.source == self.source)
+    }
+}
+
 pub(crate) use source_formats::file_publication::DirectoryBinding;
 
 #[derive(Debug)]

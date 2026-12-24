@@ -138,6 +138,12 @@ fn corner_translation(source: DVec3, position: DVec3, grid: f64) -> DVec3 {
     delta
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Triggers {
+    Hit,
+    Pass,
+}
+
 fn is_trigger(solid: &Solid) -> bool {
     solid
         .sides
@@ -596,36 +602,43 @@ impl Session {
         Ok(points)
     }
 
-    pub(super) fn placement_surface(
+    pub(super) fn surface_behind_triggers(
         &mut self,
         ids: &[ObjectId],
         ray: Ray,
         reject_ambiguous: bool,
     ) -> Result<SurfaceHit, String> {
-        self.picked_placement_surface(ids, ray, reject_ambiguous)
+        self.picked_surface(ids, ray, reject_ambiguous, Triggers::Pass)
+            .map(|picked| picked.surface)
+    }
+
+    pub(super) fn visible_surface(&mut self, ray: Ray) -> Result<SurfaceHit, String> {
+        self.picked_surface(&[], ray, true, Triggers::Hit)
             .map(|picked| picked.surface)
     }
 
     pub fn pick_surface_vertex(&mut self, ray: Ray) -> Result<(Reference, DVec3), String> {
-        let picked = self.picked_placement_surface(&[], ray, true)?;
+        let picked = self.picked_surface(&[], ray, true, Triggers::Hit)?;
         self.capture_surface_vertex(picked)
     }
 
-    fn picked_placement_surface(
+    fn picked_surface(
         &mut self,
         ids: &[ObjectId],
         ray: Ray,
         reject_ambiguous: bool,
+        triggers: Triggers,
     ) -> Result<PickedSurface, String> {
-        self.placement_surface_candidate(ids, ray, reject_ambiguous)?
+        self.surface_candidate(ids, ray, reject_ambiguous, triggers)?
             .ok_or("There is no visible brush, terrain or model here".into())
     }
 
-    fn placement_surface_candidate(
+    fn surface_candidate(
         &mut self,
         ids: &[ObjectId],
         ray: Ray,
         reject_ambiguous: bool,
+        triggers: Triggers,
     ) -> Result<Option<PickedSurface>, String> {
         let direction = ray
             .direction
@@ -653,13 +666,14 @@ impl Session {
             }
         }
         let hidden = self.hidden_brushes_for(false);
-        let ordinary = query::pick_surface(&self.document, &ray, |solid| {
-            !solids.contains(&solid.id) && !hidden.contains(&solid.id) && !is_trigger(solid)
-        });
+        let can_hit = |solid: &Solid| {
+            !solids.contains(&solid.id)
+                && !hidden.contains(&solid.id)
+                && (triggers == Triggers::Hit || !is_trigger(solid))
+        };
+        let ordinary = query::pick_surface(&self.document, &ray, can_hit);
         let invalid = if reject_ambiguous && ordinary.is_none() {
-            query::pick_face(&self.document, &ray, |solid| {
-                !solids.contains(&solid.id) && !hidden.contains(&solid.id) && !is_trigger(solid)
-            })
+            query::pick_face(&self.document, &ray, can_hit)
         } else {
             None
         };
@@ -730,7 +744,7 @@ impl Session {
         if method == Method::BrushCorner {
             let source = self.placement_source_corner(ids, options)?.unwrap();
             let ray = ray.ok_or("Supply a ray or pick a target corner in the viewport")?;
-            let picked = self.picked_placement_surface(ids, ray, true)?;
+            let picked = self.picked_surface(ids, ray, true, Triggers::Hit)?;
             let surface = picked.surface;
             let (target, position) = self.capture_surface_vertex(picked)?;
             let delta = corner_translation(source, position, self.spatial.grid_size);
@@ -779,7 +793,12 @@ impl Session {
             },
             Method::BrushCorner => unreachable!(),
         };
-        let surface = self.placement_surface(ids, ray, false)?;
+        let triggers = if method == Method::Ray {
+            Triggers::Hit
+        } else {
+            Triggers::Pass
+        };
+        let surface = self.picked_surface(ids, ray, false, triggers)?.surface;
         contact_plan(
             points,
             self.transform_basis(ids, true)?.z_axis,

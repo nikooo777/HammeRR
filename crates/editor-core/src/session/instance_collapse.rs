@@ -875,7 +875,7 @@ impl Session {
                 }
                 Ok(())
             },
-            |_| ready.verify_metadata().map_err(EditError::Invalid),
+            |_, _| ready.verify_metadata().map_err(EditError::Invalid),
         );
         if let Err(error) = applied {
             let error = error.to_string();
@@ -892,6 +892,7 @@ impl Session {
             self.history_actors.insert(self.document.revision(), actor);
             self.selection = ready.plan.added.iter().copied().collect();
             self.face_selection.clear();
+            self.single_brushes.clear();
             self.changed();
             self.log(
                 actor,

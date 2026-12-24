@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 
 import { FluentFontSettings, FluentPalette } from "styling.slint";
+import { AssistivePress } from "../common/assistive-press.slint";
 import { LineEditBase, LineEditClearIcon, LineEditPasswordIcon } from "../common/lineedit-base.slint";
 
 export component LineEdit {
@@ -36,7 +37,7 @@ export component LineEdit {
     accessible-value <=> text;
     accessible-placeholder-text: placeholder-text;
     accessible-read-only: root.read-only;
-    accessible-action-set-value(v) => { text = v; edited(v); }
+    accessible-action-set-value(v) => { if root.enabled && !root.read-only && !AssistivePress.refused() { text = v; edited(v); } }
     accessible-action-set-selection-offsets(anchor, focus) => { base.set-selection-offsets(anchor, focus); }
 
     vertical-stretch: 0;

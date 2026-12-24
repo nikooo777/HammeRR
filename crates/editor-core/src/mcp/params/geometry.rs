@@ -138,6 +138,19 @@ pub struct MoveArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct BrushExtentArgs {
+    /// World-brush or brush-entity IDs; omitted uses the shared selection, including selected entity child brushes. Several brushes count as one box.
+    pub ids: Option<Vec<String>>,
+    /// Exact size [x, y, z] in units; null keeps that axis. The lowest corner stays in place.
+    pub size: Option<[Option<f64>; 3]>,
+    /// Exact world position [x, y, z] of the lowest corner; null keeps that axis.
+    pub lowest_corner: Option<[Option<f64>; 3]>,
+    /// Textures follow a move (default true). Sizing always keeps the texture scale.
+    pub texture_lock: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct GridSnapArgs {
     /// Whole object IDs; omitted uses the shared selection. Repeated IDs snap once.
     pub ids: Option<Vec<String>>,

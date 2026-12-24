@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use super::compile_queue::{CompileInput, QueueClient};
-use super::{CompileHandle, SharedSession, lock};
+use super::{BackgroundSession, CompileHandle, SharedSession, lock};
 use crate::recovery;
 use crate::session::Actor;
 use serde_json::Value;
@@ -799,7 +799,8 @@ impl DocumentAccess {
             .as_ref()
             .map(|document| document.admit_named("3D sky preview"))
             .transpose()?;
-        let request = lock(&self.session).begin_sky3d_preview(actor)?;
+        let request =
+            BackgroundSession::for_command_of(&self.session, actor).begin_sky3d_preview(actor)?;
         let token = request.token();
         let worker = (request, self.session.clone(), operation);
         let spawned = std::thread::Builder::new()
@@ -810,16 +811,17 @@ impl DocumentAccess {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| request.run()));
                 match result {
                     Ok(completed) => {
-                        let _ = lock(&session).finish_sky3d_preview(actor, completed);
+                        let _ = BackgroundSession::for_job_of(&session, actor)
+                            .finish_sky3d_preview(actor, completed);
                     }
                     Err(_) => {
-                        let _ = lock(&session)
+                        let _ = BackgroundSession::for_job_of(&session, actor)
                             .fail_sky3d_preview(token, "3D sky preparation worker panicked".into());
                     }
                 }
             });
         if let Err(error) = spawned {
-            return lock(&self.session).fail_sky3d_preview(
+            return BackgroundSession::for_command_of(&self.session, actor).fail_sky3d_preview(
                 token,
                 format!("Could not start 3D sky preparation: {error}"),
             );
@@ -891,7 +893,7 @@ impl DocumentAccess {
             .map(DocumentHandle::admit)
             .transpose()?;
         let origin = {
-            let mut session = lock(&self.session);
+            let mut session = BackgroundSession::for_command_of(&self.session, actor);
             session.cancel_compile(actor, token)?;
             session.compile_origin(token)?
         };

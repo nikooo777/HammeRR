@@ -23,7 +23,7 @@ pub fn inspect(document: &Document, seed: u32) -> Result<Graph, EditError> {
 
 fn inspect_inner(document: &Document, seed: u32) -> Result<Graph, String> {
     let mut work = 0;
-    let mut names = BTreeMap::<String, Vec<u32>>::new();
+    let mut names = BTreeMap::<Vec<u8>, Vec<u32>>::new();
     let mut identities = BTreeMap::<u32, usize>::new();
     let mut links = BTreeMap::new();
     for entity in &document.vmf().entities {
@@ -32,7 +32,7 @@ fn inspect_inner(document: &Document, seed: u32) -> Result<Graph, String> {
         for name in entity.properties.get_all("targetname") {
             if !name.is_empty() {
                 names
-                    .entry(name.to_ascii_lowercase())
+                    .entry(connections::native_name_key(name))
                     .or_default()
                     .push(entity.id);
             }
@@ -97,7 +97,7 @@ fn inspect_inner(document: &Document, seed: u32) -> Result<Graph, String> {
         }
         if !exact_name(&link.name)
             || names
-                .get(&link.name.to_ascii_lowercase())
+                .get(&connections::native_name_key(&link.name))
                 .is_none_or(|ids| ids.len() != 1)
         {
             return Err("Every path node needs a unique exact targetname; duplicate names, wildcards and special names are unsupported".into());
@@ -112,15 +112,16 @@ fn inspect_inner(document: &Document, seed: u32) -> Result<Graph, String> {
                 return Err("Path targets must use exact names; wildcards and special targets are unsupported".into());
             }
             let targets = names
-                .get(&link.target.to_ascii_lowercase())
+                .get(&connections::native_name_key(&link.target))
                 .filter(|ids| ids.len() == 1)
                 .ok_or("Path target is missing or ambiguous")?;
             let target = targets[0];
-            if !links
+            let node = links
                 .get(&target)
-                .is_some_and(|target| target.classname == classname)
-            {
-                return Err("Path target leaves this simple path class".into());
+                .filter(|node| node.classname == classname)
+                .ok_or("Path target leaves this simple path class")?;
+            if !connections::link_finds(&node.name, &link.target) {
+                return Err("Path target is missing or ambiguous".into());
             }
             pending.push(target);
             Some(target)
@@ -131,7 +132,7 @@ fn inspect_inner(document: &Document, seed: u32) -> Result<Graph, String> {
             if source
                 .alternates
                 .iter()
-                .any(|alternate| connections::name_matches(&link.name, alternate))
+                .any(|alternate| connections::link_finds(&link.name, alternate))
             {
                 return Err(
                     "An alternate path branch targets this chain; edit this graph manually".into(),
@@ -140,7 +141,7 @@ fn inspect_inner(document: &Document, seed: u32) -> Result<Graph, String> {
             if source
                 .targets
                 .iter()
-                .any(|target| connections::name_matches(&link.name, target))
+                .any(|target| connections::link_finds(&link.name, target))
             {
                 if !exact_name(&source.target) {
                     return Err(

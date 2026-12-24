@@ -459,6 +459,10 @@ impl Session {
         report
     }
 
+    pub(super) fn content_profiles_revision(&self) -> u64 {
+        self.content_profiles.authority.revision()
+    }
+
     pub fn content_profiles_snapshot(&self) -> Value {
         self.content_profiles_with_snapshot(&self.content_profiles.authority.snapshot())
     }
@@ -756,8 +760,11 @@ impl Session {
         expected_revision: Option<u64>,
     ) -> Result<Value, String> {
         self.ensure_not_closing()?;
+        let known = self.content_profiles_revision();
         let snapshot = self.content_profiles.authority.reload(expected_revision)?;
-        self.log(actor, "Reloaded content profiles");
+        if snapshot.revision != known {
+            self.log(actor, "Reloaded content profiles");
+        }
         Ok(self.content_profiles_with_snapshot(&snapshot))
     }
 }

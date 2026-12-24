@@ -1,7 +1,8 @@
+use super::draft_windows::Follower;
 use super::*;
 use crate::count::count;
 use crate::present::Present;
-use crate::runtime::{DocumentAccess, DocumentContinuation};
+use crate::runtime::{BackgroundSession, DocumentAccess, DocumentContinuation};
 use crate::session::arrangement::Change;
 use serde_json::Value;
 use source_formats::vmf::{format_vec3, parse_vec3};
@@ -158,6 +159,7 @@ impl Form {
 
 pub(super) struct Controller {
     pub window: ArrangementWindow,
+    pub(super) follower: Follower,
     form: Rc<RefCell<Form>>,
     _timer: slint::Timer,
 }
@@ -275,8 +277,7 @@ impl Controller {
                 slint::CloseRequestResponse::KeepWindowShown
             }
         });
-        let timer = slint::Timer::default();
-        timer.start(slint::TimerMode::Repeated, Duration::from_millis(300), {
+        let follower: Rc<dyn Fn()> = Rc::new({
             let (weak, form) = (window.as_weak(), form.clone());
             move || {
                 if let Some(window) = weak.upgrade().filter(|window| window.window().is_visible()) {
@@ -284,7 +285,13 @@ impl Controller {
                 }
             }
         });
+        let timer = slint::Timer::default();
+        timer.start(slint::TimerMode::Repeated, Duration::from_millis(300), {
+            let follower = follower.clone();
+            move || follower()
+        });
         Ok(Self {
+            follower: Follower::new(&window, &["arrangement"], follower),
             window,
             form,
             _timer: timer,
@@ -323,7 +330,7 @@ fn run(
         .name("arrange-physics".into())
         .spawn(move || {
             let done = request.run();
-            let result = lock(&worker).finish_arrangement(done);
+            let result = BackgroundSession::lock(&worker).finish_arrangement(done);
             if let Err(error) = result {
                 let _ = weak.upgrade_in_event_loop(move |window| window.set_message(error.into()));
             }

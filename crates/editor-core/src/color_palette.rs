@@ -303,6 +303,10 @@ impl Authority {
         self.lock().report()
     }
 
+    pub(crate) fn revision(&self) -> u64 {
+        self.lock().serial
+    }
+
     pub(crate) fn change(
         &self,
         action: &str,
@@ -437,8 +441,12 @@ impl State {
             .and_then(Store::load);
         match result {
             Ok((entries, source)) => {
-                self.entries = entries;
+                let is_known = self.ready && source.has_same_content(self.source.as_ref());
                 self.source = Some(source);
+                if is_known {
+                    return Ok(());
+                }
+                self.entries = entries;
                 self.ready = true;
                 self.error = None;
                 self.unverified_write = None;

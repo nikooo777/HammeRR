@@ -1,6 +1,7 @@
+use super::draft_windows::Follower;
 use super::*;
 use crate::present::Present;
-use crate::runtime::{DocumentAccess, DocumentContinuation};
+use crate::runtime::{BackgroundSession, DocumentAccess, DocumentContinuation};
 use std::cell::Cell;
 
 use crate::InstanceReferenceWindow;
@@ -119,6 +120,20 @@ impl Controller {
                 None
             }
         }
+    }
+
+    pub(super) fn follower(self: &Rc<Self>) -> Follower {
+        let controller = Rc::downgrade(self);
+        let refresh = Rc::new(move || {
+            if let Some(controller) = controller.upgrade() {
+                controller.tick();
+            }
+        });
+        Follower::new(
+            &self.window,
+            &["instance_reference", "instance_collapse"],
+            refresh,
+        )
     }
 
     fn tick(&self) {
@@ -468,7 +483,7 @@ impl Controller {
                         .name("instance-contents".into())
                         .spawn(move || {
                             let result = request.run();
-                            let _ = lock(&worker_session)
+                            let _ = BackgroundSession::lock(&worker_session)
                                 .finish_instance_contents_refresh(Actor::User, result);
                         });
                     if let Err(error) = spawned {
@@ -530,7 +545,7 @@ impl Controller {
                         .name("instance-collapse".into())
                         .spawn(move || {
                             let completed = request.run();
-                            let _ = lock(&worker_session)
+                            let _ = BackgroundSession::lock(&worker_session)
                                 .finish_instance_collapse(Actor::User, completed);
                         });
                     if let Err(error) = spawned {

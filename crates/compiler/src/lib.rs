@@ -458,7 +458,7 @@ impl PhysicsMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Info,
     Warning,
@@ -476,6 +476,7 @@ pub enum DiagnosticCode {
     Leak,
     OriginInSolid,
     ReflectionsDisabled,
+    InstanceName,
 }
 
 impl DiagnosticCode {
@@ -484,6 +485,7 @@ impl DiagnosticCode {
             Self::Leak => "leak",
             Self::OriginInSolid => "origin_in_solid",
             Self::ReflectionsDisabled => "reflections_disabled",
+            Self::InstanceName => "instance_name",
         }
     }
 
@@ -492,6 +494,7 @@ impl DiagnosticCode {
             Self::Leak => "The map leaks",
             Self::OriginInSolid => "Entities inside brushes",
             Self::ReflectionsDisabled => "Map reflections are not generated",
+            Self::InstanceName => "Names of entities in instances",
         }
     }
 }

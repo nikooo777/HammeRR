@@ -783,7 +783,7 @@ impl Session {
         let kind = self.checked_transform_pivot_pick(actor, token)?.kind;
         match kind {
             PickKind::WorldPoint => {
-                let SurfaceHit { hit, normal, .. } = self.placement_surface(&[], ray, true)?;
+                let SurfaceHit { hit, normal, .. } = self.visible_surface(ray)?;
                 self.set_transform_tool_with_pivot(
                     actor,
                     TransformTool {

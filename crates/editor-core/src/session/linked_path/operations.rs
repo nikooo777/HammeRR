@@ -1,5 +1,6 @@
 use super::*;
 use map_core::linked_path::{self, Outcome, Request as Operation};
+use map_core::references::InstanceRecipient;
 use source_formats::fgd::Catalog;
 
 #[derive(Clone, Debug)]
@@ -62,10 +63,12 @@ pub(super) fn apply(
     tx: &mut Transaction<'_>,
     plan: &Plan,
     catalog: &Catalog,
+    in_instances: Option<Vec<InstanceRecipient>>,
 ) -> Result<(Vec<ObjectId>, Option<Outcome>), EditError> {
     let Some(draft) = &plan.core else {
         return apply_nodes(tx, plan).map(|objects| (objects, None));
     };
+    tx.set_recipients_in_instances(in_instances);
     let outcome = linked_path::apply(tx, &draft.request, catalog)?;
     if let Some(points) = &draft.points {
         linked_path::set_positions(tx, &outcome.graph, points, catalog)?;
@@ -83,7 +86,8 @@ pub(super) fn apply(
 impl Session {
     pub(super) fn linked_path_train_report(&self, document: &Document, id: u32) -> Value {
         let entity = document.entity(id);
-        let helpers = linked_path::startup_helpers(document, id);
+        let in_instances = self.shown_map().recipients_in_instances();
+        let helpers = linked_path::startup_helpers(document, &in_instances, id);
         let helper_error = helpers.as_ref().err().map(ToString::to_string);
         let helpers = helpers.ok().map(|helpers| {
             helpers
@@ -105,6 +109,7 @@ impl Session {
         let mut document = self.document.preview_snapshot();
         let outcome = document
             .edit("plan linked path", |tx| {
+                tx.set_recipients_in_instances(Some(self.recipients_in_instances()));
                 let outcome = linked_path::apply(tx, &draft.request, &self.definitions)?;
                 if let Some(points) = &draft.points {
                     linked_path::set_positions(tx, &outcome.graph, points, &self.definitions)?;

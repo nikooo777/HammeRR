@@ -52,10 +52,12 @@ pub(super) fn describe(before: Options, after: Options) -> String {
 }
 
 fn work_label(units: u64) -> String {
-    let billions = units / (1_000 * WORK_MILLION);
-    if billions > 0 && units.is_multiple_of(1_000 * WORK_MILLION) {
-        format!("{billions} billion")
-    } else {
-        format!("{} million", units / WORK_MILLION)
+    let billion = 1_000 * WORK_MILLION;
+    if units >= billion && units.is_multiple_of(billion) {
+        return format!("{} billion", units / billion);
     }
+    let fraction = format!("{:06}", units % WORK_MILLION);
+    let fraction = fraction.trim_end_matches('0');
+    let point = if fraction.is_empty() { "" } else { "." };
+    format!("{}{point}{fraction} million", units / WORK_MILLION)
 }

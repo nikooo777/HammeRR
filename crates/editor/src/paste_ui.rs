@@ -7,6 +7,7 @@ use source_formats::vmf::format_number;
 use crate::count::count;
 use crate::docked_tool::{Link, resting_point};
 use crate::runtime::DocumentAccess;
+use crate::session::clipboard::narrowed_links_note;
 use crate::session::{Actor, Pointer, Session};
 use crate::{AppWindow, PasteTool};
 
@@ -54,7 +55,17 @@ fn set_vector(tool: &PasteTool, setters: [Setter; 3], value: DVec3) {
     }
 }
 
-fn options(tool: &PasteTool) -> Result<Options, String> {
+const NEW_NAMES: &str = "The map changed after the cut, so the objects get new names. Check the preview, then click Paste.";
+
+fn restores_names(tool: &PasteTool, session: &Session) -> bool {
+    session.can_restore_cut_names() && tool.get_restore_names()
+}
+
+fn loses_old_names(tool: &PasteTool, session: &Session) -> bool {
+    tool.get_promised_old_names() && !restores_names(tool, session)
+}
+
+fn options(tool: &PasteTool, session: &Session) -> Result<Options, String> {
     let scale = vector([tool.get_scale_x(), tool.get_scale_y(), tool.get_scale_z()])?;
     if scale.min_element() <= 0.0 {
         return Err("The scale must be greater than zero.".into());
@@ -73,7 +84,7 @@ fn options(tool: &PasteTool) -> Result<Options, String> {
             .transpose()?,
         texture_lock: tool.get_texture_lock(),
         keep_external: tool.get_keep_links(),
-        restore_names: tool.get_can_restore() && tool.get_restore_names(),
+        restore_names: restores_names(tool, session),
     })
 }
 
@@ -94,6 +105,19 @@ fn load(tool: &PasteTool, options: &Options) {
     tool.set_texture_lock(options.texture_lock);
     tool.set_keep_links(options.keep_external);
     tool.set_restore_names(options.restore_names);
+    tool.set_refused(false);
+}
+
+fn token(session: &Session) -> SharedString {
+    session
+        .paste_token()
+        .map(|token| token.to_string())
+        .unwrap_or_default()
+        .into()
+}
+
+fn contents(session: &Session) -> SharedString {
+    session.clipboard_contents().to_string().into()
 }
 
 fn present(tool: &PasteTool, session: &Session) {
@@ -109,40 +133,72 @@ fn present(tool: &PasteTool, session: &Session) {
             .into(),
     );
     tool.set_can_restore(report["can_restore_cut_names"] == true);
-    tool.set_ready(preview["valid"] == true);
+    tool.set_token(token(session));
+    tool.set_stamp(session.clipboard_stamp().into());
+    if !preview.is_null() {
+        tool.set_seen_contents(contents(session));
+    }
+    tool.set_ready(preview["valid"] == true && !tool.get_refused());
     let objects = payload["objects"].as_array().map_or(0, Vec::len);
     let faces = payload["sides"].as_u64().unwrap_or_default() as usize;
-    tool.set_contents(match (objects, faces) {
-        (0, _) => SharedString::default(),
-        (_, 0) => count(objects, "object", "objects").into(),
-        _ => format!(
-            "{} · {}",
-            count(objects, "object", "objects"),
-            count(faces, "face", "faces")
-        )
-        .into(),
+    let narrowed = preview["narrowed_references"].as_u64().unwrap_or_default() as usize;
+    tool.set_contents(if objects == 0 {
+        SharedString::default()
+    } else {
+        [
+            Some(count(objects, "object", "objects")),
+            (faces > 0).then(|| count(faces, "face", "faces")),
+            narrowed_links_note(narrowed),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+        .into()
     });
-    let links = payload["external_links"].as_array();
-    tool.set_outside_links(links.map_or(0, Vec::len) as i32);
-    tool.set_links(
-        links
-            .into_iter()
-            .flatten()
-            .map(|link| {
-                let matches = link["destination_matches"].as_array().map_or(0, Vec::len);
-                format!(
-                    "{} → {}",
-                    link["target"].as_str().unwrap_or_default(),
-                    match matches {
-                        0 => "not in this map".to_owned(),
-                        matches => format!("{} in this map", count(matches, "object", "objects")),
-                    }
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-            .into(),
-    );
+    let restores = restores_names(tool, session);
+    if !tool.get_restore_names() {
+        tool.set_promised_old_names(false);
+    } else if restores && preview["valid"] == true {
+        tool.set_promised_old_names(true);
+    }
+    let link_count = |key: &str| payload[key].as_u64().unwrap_or_default();
+    let outside_links = link_count("external_link_count")
+        - if restores {
+            0
+        } else {
+            link_count("external_link_count_only_with_cut_names")
+        };
+    tool.set_outside_links(outside_links as i32);
+    let mut listed = 0;
+    let mut lines = Vec::new();
+    for link in payload["external_links"].as_array().into_iter().flatten() {
+        if link["only_with_cut_names"] == true && !restores {
+            continue;
+        }
+        listed += 1;
+        let line = format!(
+            "{} → {}",
+            link["target"].as_str().unwrap_or_default(),
+            match link["destination_match_count"].as_u64().unwrap_or_default() {
+                0 => "not in this map".to_owned(),
+                matches => format!(
+                    "{} in this map",
+                    count(matches as usize, "object", "objects")
+                ),
+            }
+        );
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    if outside_links > listed {
+        lines.push(format!(
+            "and {}",
+            count((outside_links - listed) as usize, "more link", "more links")
+        ));
+    }
+    tool.set_links(lines.join("\n").into());
     let name = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     tool.set_renames(
         preview["result"]["names"]
@@ -159,22 +215,39 @@ fn present(tool: &PasteTool, session: &Session) {
 }
 
 fn preview(tool: &PasteTool, session: &mut Session) {
-    let result = options(tool).and_then(|options| {
-        let snapshot = session.clipboard_stamp();
-        session.preview_paste(options, &snapshot)
-    });
+    let imported = if tool.get_import_failed() {
+        session.update_clipboard(Actor::User)
+    } else {
+        Ok(())
+    };
+    tool.set_import_failed(imported.is_err());
+    let result = imported
+        .and_then(|()| options(tool, session))
+        .and_then(|options| {
+            let snapshot = session.clipboard_stamp();
+            session.preview_paste(options, &snapshot)
+        });
+    let changed = if result.is_err() {
+        None
+    } else if tool.get_seen_contents() != contents(session) {
+        Some("The clipboard changed. Check the preview, then click Paste.")
+    } else if tool.get_restore_names() && loses_old_names(tool, session) {
+        tool.set_promised_old_names(false);
+        Some(NEW_NAMES)
+    } else {
+        None
+    };
+    tool.set_refused(result.is_err());
+    tool.set_message(result.err().unwrap_or_default().into());
     present(tool, session);
-    match result {
-        Ok(_) => tool.set_message("".into()),
-        Err(error) => {
-            tool.set_ready(false);
-            tool.set_message(error.into());
-        }
+    if let Some(changed) = changed {
+        tool.set_held(true);
+        tool.set_message(changed.into());
     }
 }
 
-fn cancel(session: &mut Session) {
-    if let Some(token) = session.clipboard_report()["preview"]["token"].as_u64() {
+pub fn cancel(session: &mut Session) {
+    if let Some(token) = session.paste_token() {
         let _ = session.cancel_paste(token);
     }
 }
@@ -182,6 +255,10 @@ fn cancel(session: &mut Session) {
 pub fn open(app: &AppWindow, session: &mut Session) {
     let tool = app.global::<PasteTool>();
     tool.set_message("".into());
+    tool.set_preview_due(false);
+    tool.set_held(false);
+    tool.set_promised_old_names(false);
+    tool.set_import_failed(false);
     if let Some(options) = session.paste_options() {
         load(&tool, &options);
         present(&tool, session);
@@ -189,10 +266,13 @@ pub fn open(app: &AppWindow, session: &mut Session) {
     }
     match session.paste_at_source_options(Actor::User) {
         Ok(options) => {
+            tool.set_seen_contents(contents(session));
             load(&tool, &options);
             preview(&tool, session);
         }
         Err(error) => {
+            tool.set_seen_contents("".into());
+            tool.set_import_failed(true);
             present(&tool, session);
             tool.set_message(error.into());
         }
@@ -213,6 +293,25 @@ pub fn settle(app: &AppWindow, session: &mut Session) {
 }
 
 pub fn refresh(tool: &PasteTool, session: &Session) {
+    if tool.get_preview_due() {
+        return;
+    }
+    if tool.get_stamp() == session.clipboard_stamp() {
+        tool.set_ready(session.paste_options().is_some() && !tool.get_refused());
+        return;
+    }
+    if tool.get_token() != token(session) {
+        let message = match session.paste_options() {
+            Some(options) => {
+                tool.set_import_failed(false);
+                load(tool, &options);
+                ""
+            }
+            None => "Another action removed the preview. Change a setting to see it again.",
+        };
+        tool.set_held(true);
+        tool.set_message(message.into());
+    }
     present(tool, session);
 }
 
@@ -222,6 +321,10 @@ pub fn place(
     camera: render::Camera,
     pointer: Pointer,
 ) -> Result<(), String> {
+    if tool.get_import_failed() {
+        preview(tool, session);
+        return Ok(());
+    }
     let (mins, maxs) = session
         .paste_preview_bounds()
         .ok_or("Fix the settings in the panel first.")?;
@@ -278,17 +381,26 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                 if tool.get_preview_due() {
                     tool.set_preview_due(false);
                     preview(&tool, session);
+                } else if tool.get_token() != token(session) {
+                    refresh(&tool, session);
+                    tool.set_message(
+                        "The preview changed. Check the settings, then click Paste again.".into(),
+                    );
+                    return false;
                 }
-                let token = session.clipboard_report()["preview"]["token"]
-                    .as_u64()
-                    .filter(|_| tool.get_ready());
-                let Some(token) = token else {
+                let Some(token) = session
+                    .paste_token()
+                    .filter(|_| tool.get_ready() && !tool.get_held())
+                else {
                     return false;
                 };
                 match session.apply_paste(Actor::User, token) {
                     Ok(_) => true,
                     Err(error) => {
-                        tool.set_message(error.into());
+                        preview(&tool, session);
+                        if !tool.get_refused() {
+                            tool.set_message(error.into());
+                        }
                         false
                     }
                 }

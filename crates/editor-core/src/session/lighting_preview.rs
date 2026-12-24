@@ -116,6 +116,7 @@ fn pack_sun(parameters: SunParameters) -> Light {
 }
 
 pub(super) fn prepare(
+    session: &Session,
     vmf: &Vmf,
     visible: &HashSet<ObjectId>,
     view: ViewOptions,
@@ -166,7 +167,12 @@ pub(super) fn prepare(
                 .is_some_and(|class| class.eq_ignore_ascii_case("light_environment"))
         })
         .count();
-    let targets = map_core::light::scene_targets(entities.clone().map(|(entity, _)| entity));
+    let visible_entities = entities
+        .clone()
+        .map(|(entity, _)| entity)
+        .collect::<Vec<_>>();
+    let targets =
+        map_core::light::scene_targets(&visible_entities, |name| session.is_origin_material(name));
     let mut valid = 0;
     let mut headroom = 0.0;
     let kind = match view.lighting_channel {

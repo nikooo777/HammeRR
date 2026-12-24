@@ -192,6 +192,7 @@ impl Session {
         self.ensure_entity_placement_resolved()?;
         self.ensure_entity_gallery_resolved()?;
         self.ensure_bulk_entities_resolved()?;
+        self.ensure_rename_decided()?;
         if self.compiling() || self.content_profile_worker_busy() {
             return Err(
                 "Wait for active compilation or content changes before portable sharing".into(),

@@ -407,12 +407,14 @@ impl Session {
                 Ok((row.source,Some(row.index),batch.patch.apply(&row.fields()),connections::separator(raw)))
             }).collect::<Result<Vec<_>,_>>()?
         };
+        let map = self.shown_map();
+        let targets = OutputTargets::in_map(&map, &self.document);
         let mut planned = Vec::new();
         let mut matches = 0usize;
         let mut bytes = 0usize;
         for (source, index, fields, separator) in requests {
-            let (spec, targets) = if batch.action == ConnectionBatchAction::Remove {
-                (None, Vec::new())
+            let (spec, reached) = if batch.action == ConnectionBatchAction::Remove {
+                (None, Arc::default())
             } else {
                 for field in field_values(&fields) {
                     bytes = bytes
@@ -442,18 +444,24 @@ impl Session {
                 }
                 spec.validate(separator)
                     .map_err(|error| format!("entity:{source}: {error}"))?;
-                let targets = connections::targets_bounded(
-                    &self.document,
-                    source,
-                    &spec.target,
-                    MAX_TARGET_MATCHES - matches,
-                )
-                .map_err(|error| format!("entity:{source}: {error}"))?;
-                matches += targets.len();
-                (Some(spec), targets)
+                let entity = self
+                    .document
+                    .entity(source)
+                    .ok_or("Source entity no longer exists")?;
+                let reached = targets
+                    .reached(entity, &spec.target)
+                    .map_err(|error| format!("entity:{source}: {error}"))?;
+                matches += reached.count();
+                if matches > MAX_TARGET_MATCHES {
+                    return Err(format!(
+                        "entity:{source}: These connections reach more than {MAX_TARGET_MATCHES} entities in all. Edit fewer at once"
+                    ));
+                }
+                (Some(spec), reached)
             };
             let warnings = spec.as_ref().map_or_else(Vec::new, |spec| {
-                self.connection_feedback_with_targets(source, spec, true, &targets)
+                let reached = Some((&targets, &*reached));
+                self.connection_feedback_with_targets(source, spec, true, reached)
             });
             for warning in &warnings {
                 bytes = bytes
@@ -535,6 +543,7 @@ impl Session {
     }
 
     pub fn commit_connection_batch(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
+        self.require_seen_draft(actor, "connections")?;
         self.check_connection_draft(token)?;
         let planned = self.plan_connection_batch()?;
         let draft = self

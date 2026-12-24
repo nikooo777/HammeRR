@@ -438,6 +438,10 @@ impl Session {
 
     pub fn set_content_watch(&mut self, actor: Actor, enabled: bool) -> Result<Value, String> {
         self.ensure_not_closing()?;
+        let watch = &self.content_refresh.watch;
+        if watch.enabled == enabled && watch.error.is_none() {
+            return Ok(self.content_refresh_report());
+        }
         self.content_refresh.watch.enabled = enabled;
         self.rebind_content_watch(None);
         self.view_serial += 1;

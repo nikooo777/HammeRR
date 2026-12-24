@@ -17,7 +17,8 @@ export component ColorCorrectionWindow inherits Window {
     in property <bool> loaded;
     callback load();
     callback browse();
-    callback apply();
+    callback show-changed();
+    callback weight-changed();
     callback clear();
     callback dismiss();
     forward-focus: dialog-focus;
@@ -37,10 +38,10 @@ export component ColorCorrectionWindow inherits Window {
                 Button { text: "Browse…"; clicked => { root.browse(); } }
                 Button { text: "Load"; clicked => { root.load(); } }
             }
-            Switch { text: "Show color correction"; enabled: root.loaded; checked <=> root.preview-enabled; toggled => { root.apply(); } }
+            Switch { text: "Show color correction"; enabled: root.loaded; checked <=> root.preview-enabled; toggled => { root.show-changed(); } }
             FieldRow {
                 label: "Weight"; label-width: 96px; inset: false;
-                Slider { horizontal-stretch: 1; enabled: root.loaded; minimum: 0; maximum: 1; value <=> root.weight; accessible-label: "Color correction weight"; changed => { root.apply(); } }
+                Slider { horizontal-stretch: 1; enabled: root.loaded; minimum: 0; maximum: 1; value <=> root.weight; accessible-label: "Color correction weight"; changed => { root.weight-changed(); } }
                 Text { width: 44px; text: round(root.weight * 100) + "%"; color: Theme.text-muted; vertical-alignment: center; horizontal-alignment: right; }
             }
             if root.message != "": Text { text: root.message; color: Theme.warning; wrap: word-wrap; }

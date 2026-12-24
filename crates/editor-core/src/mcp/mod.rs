@@ -8,7 +8,7 @@ use std::io::Cursor;
 
 use std::path::{Path, PathBuf};
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 mod close;
 mod http;
@@ -66,7 +66,8 @@ use crate::game;
 use crate::identity::{id_string, parse_id};
 
 use crate::runtime::{
-    CompileSubmission, DocumentHandle, DocumentOperation, LaunchSubmission, SharedSession, lock,
+    BackgroundSession, CompileSubmission, DocumentHandle, DocumentOperation, LaunchSubmission,
+    SharedSession,
 };
 
 use crate::session::{
@@ -454,27 +455,31 @@ pub struct EditorServer {
     tool: Option<String>,
 }
 
-struct ToolSession<'a> {
-    guard: MutexGuard<'a, Session>,
+struct ToolSession<'a>(BackgroundSession<'a>);
+
+impl<'a> ToolSession<'a> {
+    fn lock(session: &'a SharedSession) -> Self {
+        Self(BackgroundSession::lock(session))
+    }
 }
 
 impl std::ops::Deref for ToolSession<'_> {
     type Target = Session;
 
     fn deref(&self) -> &Session {
-        &self.guard
+        &self.0
     }
 }
 
 impl std::ops::DerefMut for ToolSession<'_> {
     fn deref_mut(&mut self) -> &mut Session {
-        &mut self.guard
+        &mut self.0
     }
 }
 
 impl Drop for ToolSession<'_> {
     fn drop(&mut self) {
-        self.guard.set_log_tool(None);
+        self.0.uncounted().set_log_tool(None);
     }
 }
 
@@ -524,10 +529,11 @@ impl EditorServer {
     }
 
     fn session(&self) -> ToolSession<'_> {
-        let mut guard = lock(&self.session);
-        guard.advance_material_time();
-        guard.set_log_tool(self.tool.clone());
-        ToolSession { guard }
+        let mut session = ToolSession::lock(&self.session);
+        let uncounted = session.0.uncounted();
+        uncounted.advance_material_time();
+        uncounted.set_log_tool(self.tool.clone());
+        session
     }
 
     fn admitted(&self, tool: &str) -> Result<Self, String> {
@@ -633,15 +639,7 @@ impl EditorServer {
         };
         let job_token = result.job_token().to_string();
         let output = result.output;
-        let diagnostics: Vec<Value> = output
-            .report
-            .diagnostics
-            .iter()
-            .enumerate()
-            .map(|(index, diagnostic)| {
-                crate::session::compilation::diagnostic_json(index, diagnostic)
-            })
-            .collect();
+        let diagnostics = crate::session::compilation::diagnostics_json(&output.report, usize::MAX);
         let value = json!({
             "job_token":job_token,
             "success": output.bsp.is_some(),

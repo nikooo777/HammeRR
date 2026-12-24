@@ -303,6 +303,9 @@ impl Authority {
     pub(crate) fn snapshot(&self) -> Snapshot {
         self.lock().snapshot()
     }
+    pub(crate) fn revision(&self) -> u64 {
+        self.lock().revision
+    }
     pub(crate) fn find(
         &self,
         id: &str,
@@ -322,9 +325,14 @@ impl Authority {
             .as_deref()
             .ok_or("Build recipe storage is unavailable; session-only recipes remain editable")?;
         let loaded = load(path);
-        state.revision += 1;
+        let was_fine = !state.load_failed && state.error.is_none();
         match loaded {
+            Ok((_, disk)) if was_fine && disk.has_same_content(state.disk.as_ref()) => {
+                state.disk = Some(disk);
+                Ok(state.snapshot())
+            }
             Ok((file, disk)) => {
+                state.revision += 1;
                 state.file = file;
                 state.disk = Some(disk);
                 state.load_failed = false;
@@ -332,6 +340,7 @@ impl Authority {
                 Ok(state.snapshot())
             }
             Err(error) => {
+                state.revision += 1;
                 state.load_failed = true;
                 let error = map_core::entity_helpers::bounded_preview(
                     &format!("Build recipes could not reload: {error}"),

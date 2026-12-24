@@ -4,10 +4,12 @@ use std::{
 };
 
 use glam::DVec3;
-use map_core::{Document, EditError, ObjectId, edit, transfer};
+use map_core::references::InstanceRecipient;
+use map_core::{Document, EditError, ObjectId, Transaction, edit, transfer};
 use serde_json::{Value, json};
 
-use super::{Actor, SelectMode, Session};
+use super::link_check::{InstancesAtCut, Tried};
+use super::{Actor, NewNames, SelectMode, Session};
 
 mod native;
 use native::Native;
@@ -20,6 +22,7 @@ pub trait Transport: Send {
 pub struct Preview {
     pub document: Document,
     pub result: transfer::Result,
+    in_instances: Option<Vec<InstanceRecipient>>,
     token: u64,
     generation: u64,
     revision: u64,
@@ -31,8 +34,7 @@ pub struct Preview {
 }
 
 pub(super) struct PreparedPaste {
-    document: Document,
-    result: transfer::Result,
+    pasted: Tried<transfer::Result>,
     options: transfer::Options,
     prefab_source: Option<crate::prefabs::Entry>,
 }
@@ -42,11 +44,12 @@ struct Receipt {
     revision: u64,
     definitions: u64,
     content: u64,
+    in_instances: Arc<InstancesAtCut>,
 }
 
 pub struct State {
     payload: Option<Arc<transfer::Payload>>,
-    content: u64,
+    pub(super) content: u64,
     serial: u64,
     receipt: Option<Receipt>,
     transport: Box<dyn Transport>,
@@ -66,6 +69,8 @@ impl Default for State {
     }
 }
 
+const MAX_LISTED_LINKS: usize = 256;
+const MAX_LISTED_MATCHES: usize = 32;
 const MAX_FREE_PLACE_STEPS: u32 = 64;
 const FOOTPRINT_STEPS_PER_UNIT: f64 = 8.0;
 
@@ -96,6 +101,27 @@ fn ids(ids: &[ObjectId]) -> Vec<String> {
         .collect()
 }
 
+pub(super) fn external_links_json(links: &[transfer::External]) -> Value {
+    let (only_with_cut_names, always_outside): (Vec<_>, Vec<_>) =
+        links.iter().partition(|link| link.with_cut_name);
+    always_outside
+        .into_iter()
+        .chain(only_with_cut_names)
+        .take(MAX_LISTED_LINKS)
+        .map(|link| {
+            json!({
+                "source":link.source,
+                "target":link.target,
+                "location":link.location,
+                "destination_match_count":link.matches.len()+link.matches_in_instances,
+                "destination_matches_in_instances":link.matches_in_instances,
+                "destination_matches":&link.matches[..link.matches.len().min(MAX_LISTED_MATCHES)],
+                "only_with_cut_names":link.with_cut_name,
+            })
+        })
+        .collect()
+}
+
 fn result_json(result: &transfer::Result) -> Value {
     json!({
         "objects":ids(&result.objects),
@@ -105,7 +131,8 @@ fn result_json(result: &transfer::Result) -> Value {
         "group_ids":result.groups,
         "names":result.names.iter().map(|name|json!({"source":name.source,"copy":name.copy,"before":name.before,"after":name.after})).collect::<Vec<_>>(),
         "remapped_references":result.remapped_references,
-        "external_links":result.external.iter().map(|link|json!({"source":link.source,"target":link.target,"location":link.location,"destination_matches":link.matches})).collect::<Vec<_>>()
+        "external_link_count":result.external.len(),
+        "external_links":external_links_json(&result.external)
     })
 }
 
@@ -117,6 +144,31 @@ fn cut_objects(
     map_core::partition_metadata::transfer::remove_for_solids(tx, solids)?;
     map_core::free_partition_metadata::transfer::remove_for_solids(tx, solids)?;
     edit::delete(tx, sources)
+}
+
+fn names_of_paste<'a>(options: &transfer::Options, at_cut: &'a InstancesAtCut) -> NewNames<'a> {
+    if options.restore_names {
+        NewNames::Restored(at_cut)
+    } else {
+        NewNames::Unplanned
+    }
+}
+
+fn narrowed_by_paste(payload: &transfer::Payload, options: &transfer::Options) -> usize {
+    if options.restore_names {
+        0
+    } else {
+        payload.narrowed_references()
+    }
+}
+
+pub fn narrowed_links_note(links: usize) -> Option<String> {
+    (links > 0).then(|| {
+        format!(
+            "{} will reach only the copies, not the other objects with that name",
+            crate::count::count(links, "link", "links")
+        )
+    })
 }
 
 impl Session {
@@ -131,6 +183,18 @@ impl Session {
             self.geometry.clipboard.content,
             self.geometry.clipboard.serial
         )
+    }
+
+    pub fn clipboard_contents(&self) -> u64 {
+        self.geometry.clipboard.content
+    }
+
+    pub fn paste_token(&self) -> Option<u64> {
+        self.geometry
+            .clipboard
+            .preview
+            .as_ref()
+            .map(|preview| preview.token)
     }
 
     pub fn can_restore_cut_names(&self) -> bool {
@@ -148,7 +212,7 @@ impl Session {
 
     pub fn clipboard_report(&self) -> Value {
         let payload = self.geometry.clipboard.payload.as_ref().map(|payload| {
-            let links=payload.external(&self.definitions,&self.document);
+            let links=payload.external(&self.definitions,&self.document,&self.recipients_in_instances(),self.can_restore_cut_names());
             json!({
             "content_revision":self.geometry.clipboard.content,
             "bytes":payload.text().len(),
@@ -157,8 +221,11 @@ impl Session {
             "layers":map_core::layers::Graph::read(payload.document()).map(|graph|graph.records.len()).ok(),
             "sides":payload.document().vmf().side_ids().count(),
             "bounds":map_core::query::bounds_of(payload.document(),payload.ids()).map(|(mins,maxs)|[mins.to_array(),maxs.to_array()]),
-            "external_links":links.as_ref().ok().map(|links|links.iter().map(|link|json!({"source":link.source,"target":link.target,"location":link.location,"destination_matches":link.matches})).collect::<Vec<_>>()),
+            "external_link_count":links.as_ref().ok().map(Vec::len),
+            "external_link_count_only_with_cut_names":links.as_ref().ok().map(|links|links.iter().filter(|link|link.with_cut_name).count()),
+            "external_links":links.as_ref().ok().map(|links|external_links_json(links)),
             "reference_error":links.err().map(|error|error.to_string()),
+            "narrowed_references":payload.narrowed_references(),
         }) });
         let preview = self.geometry.clipboard.preview.as_ref().map(|preview| {
             let stale_reason = self.checked_paste(preview.token).err();
@@ -176,6 +243,7 @@ impl Session {
             "texture_lock":preview.options.texture_lock,
             "keep_external_links":preview.options.keep_external,
             "restore_cut_names":preview.options.restore_names,
+            "narrowed_references":self.geometry.clipboard.payload.as_ref().map(|payload|narrowed_by_paste(payload,&preview.options)),
             "bounds":map_core::query::bounds_of(&preview.document,&preview.result.objects).map(|(mins,maxs)|[mins.to_array(),maxs.to_array()]),
             "result":result_json(&preview.result),
         })});
@@ -202,6 +270,11 @@ impl Session {
         self.view_serial += 1;
     }
 
+    fn publish(&mut self, text: &str) -> Result<(), String> {
+        let _write = self.begin_clipboard_write();
+        self.geometry.clipboard.transport.write(text)
+    }
+
     pub fn capture_clipboard(
         &mut self,
         actor: Actor,
@@ -211,24 +284,40 @@ impl Session {
         system: bool,
     ) -> Result<Value, String> {
         self.check_clipboard_stamp(snapshot)?;
+        self.ensure_rename_decided()?;
         self.require_root_objects(sources)?;
         self.ensure_partitions_resolved()?;
-        let payload = transfer::Payload::capture(&self.document, sources, &self.definitions)
-            .map_err(|error| error.to_string())?;
+        let in_instances = self.reached_by_copies(sources).unwrap_or_default();
+        let payload =
+            transfer::Payload::capture(&self.document, sources, &self.definitions, &in_instances)
+                .map_err(|error| error.to_string())?;
         let solids = payload
             .document()
             .vmf()
             .solids()
             .map(|solid| solid.id)
             .collect::<BTreeSet<_>>();
+        let mut at_cut = InstancesAtCut::default();
         if cut {
+            let entities = self.whole_entities(sources).map(|entity| entity.id);
+            let entities = entities.collect::<HashSet<_>>();
+            at_cut = self.link_check().around_cut(&self.document, &entities);
             let mut draft = self.document.preview_snapshot();
             draft
                 .edit("prepare cut", |tx| cut_objects(tx, sources, &solids))
                 .map_err(|error| error.to_string())?;
+            let paste_back = transfer::Options {
+                keep_external: true,
+                restore_names: true,
+                ..Default::default()
+            };
+            self.paste_into(draft, &payload, paste_back, &at_cut)
+                .map_err(|error| {
+                    format!("Not cut, because these objects could not be pasted back: {error}")
+                })?;
         }
         if system {
-            self.geometry.clipboard.transport.write(payload.text())?;
+            self.publish(payload.text())?;
         }
         if cut {
             self.edit(actor, "cut objects", |tx| cut_objects(tx, sources, &solids))?;
@@ -238,13 +327,16 @@ impl Session {
                 revision: self.document.revision(),
                 definitions: self.definitions_serial,
                 content: self.geometry.clipboard.content,
+                in_instances: Arc::new(at_cut),
             });
         } else {
+            let note = narrowed_links_note(payload.narrowed_references())
+                .map_or_else(String::new, |note| format!(". {note}"));
             self.install_clipboard(payload);
             self.log(
                 actor,
                 format!(
-                    "copied {} to clipboard",
+                    "copied {} to clipboard{note}",
                     crate::count::count(sources.len(), "object", "objects")
                 ),
             );
@@ -263,9 +355,18 @@ impl Session {
         let text = if let Some(text) = text {
             text
         } else {
-            native = self.geometry.clipboard.transport.read()?;
+            native = self.read_system_clipboard()?;
             &native
         };
+        self.install_clipboard_text(actor, text)?;
+        Ok(self.clipboard_report())
+    }
+
+    fn read_system_clipboard(&mut self) -> Result<String, String> {
+        self.read_steady_clipboard(|session| session.geometry.clipboard.transport.read())
+    }
+
+    fn install_clipboard_text(&mut self, actor: Actor, text: &str) -> Result<(), String> {
         if self
             .geometry
             .clipboard
@@ -273,13 +374,21 @@ impl Session {
             .as_ref()
             .is_some_and(|payload| payload.text() == text)
         {
-            return Ok(self.clipboard_report());
+            return Ok(());
         }
         let payload = transfer::Payload::decode(text, &self.definitions)
             .map_err(|error| error.to_string())?;
         self.install_clipboard(payload);
         self.log(actor, "imported VMF clipboard payload");
-        Ok(self.clipboard_report())
+        Ok(())
+    }
+
+    /// A user pastes what the system clipboard holds, never an older copy in this map.
+    pub fn update_clipboard(&mut self, actor: Actor) -> Result<(), String> {
+        let text = self.read_system_clipboard()?;
+        self.install_clipboard_text(actor, &text).map_err(|error| {
+            format!("The clipboard has no map objects that can be pasted. {error}")
+        })
     }
 
     pub fn export_clipboard(&mut self, content: u64, system: bool) -> Result<Value, String> {
@@ -290,10 +399,10 @@ impl Session {
             .geometry
             .clipboard
             .payload
-            .as_ref()
+            .clone()
             .ok_or("Clipboard is empty")?;
         if system {
-            self.geometry.clipboard.transport.write(payload.text())?;
+            self.publish(payload.text())?;
             Ok(json!({"published":true,"content_revision":content,"bytes":payload.text().len()}))
         } else {
             Ok(json!({"content_revision":content,"format":"vmf","text":payload.text()}))
@@ -381,6 +490,29 @@ impl Session {
         }
     }
 
+    fn instances_at_cut(&self) -> Arc<InstancesAtCut> {
+        let receipt = self.geometry.clipboard.receipt.as_ref();
+        receipt.map_or_else(Arc::default, |receipt| receipt.in_instances.clone())
+    }
+
+    fn paste_into(
+        &self,
+        document: Document,
+        payload: &transfer::Payload,
+        options: transfer::Options,
+        at_cut: &InstancesAtCut,
+    ) -> Result<Tried<transfer::Result>, String> {
+        let links = self.link_check();
+        let has_links = !payload.document().vmf().entities.is_empty();
+        let in_instances = has_links.then(|| links.map(&document).recipients_in_instances());
+        let new_names = names_of_paste(&options, at_cut);
+        let pasted = links.try_edit(document, "preview paste", new_names, |tx| {
+            tx.set_recipients_in_instances(in_instances);
+            transfer::paste(tx, payload, options, &self.definitions)
+        });
+        pasted.map_err(|error| error.to_string())
+    }
+
     pub(super) fn prepare_paste(
         &self,
         payload: &transfer::Payload,
@@ -393,18 +525,14 @@ impl Session {
                 "Give cut objects their old names back requires an unchanged same-map Cut; use unique names".into(),
             );
         }
-        let mut document = self.document.preview_snapshot();
-        let result = document
-            .edit("preview paste", |tx| {
-                transfer::paste(tx, payload, options, &self.definitions)
-            })
-            .map_err(|error| error.to_string())?;
+        let document = self.document.preview_snapshot();
+        let at_cut = self.instances_at_cut();
+        let pasted = self.paste_into(document, payload, options, &at_cut)?;
         if let Some(source) = &prefab_source {
             self.check_prefab_preview_source(source)?;
         }
         Ok(PreparedPaste {
-            document,
-            result,
+            pasted,
             options,
             prefab_source,
         })
@@ -432,8 +560,7 @@ impl Session {
 
     fn install_prepared_paste(&mut self, prepared: PreparedPaste) {
         let PreparedPaste {
-            document,
-            result,
+            pasted,
             options,
             prefab_source,
         } = prepared;
@@ -444,8 +571,9 @@ impl Session {
         self.spatial.draw_block = false;
         self.geometry.clipboard.serial += 1;
         self.geometry.clipboard.preview = Some(Preview {
-            document,
-            result,
+            document: pasted.document,
+            result: pasted.result,
+            in_instances: pasted.in_instances,
             token: self.geometry.clipboard.serial,
             generation: self.document_generation,
             revision: self.document.revision(),
@@ -503,20 +631,18 @@ impl Session {
     }
 
     pub fn paste_at_source_options(&mut self, actor: Actor) -> Result<transfer::Options, String> {
-        let snapshot = self.clipboard_stamp();
-        let imported = self.import_clipboard(actor, None, &snapshot);
-        let Some(payload) = self.geometry.clipboard.payload.clone() else {
-            return Err(match imported {
-                Err(error) if !error.is_empty() => {
-                    format!("There are no map objects to paste. {error}")
-                }
-                _ => "There are no map objects to paste.".into(),
-            });
-        };
+        self.update_clipboard(actor)?;
+        let payload = self.geometry.clipboard.payload.clone();
+        let payload = payload.ok_or("Copy objects first")?;
+        let puts_back = self.can_restore_cut_names();
         Ok(transfer::Options {
-            offset: self.free_paste_offset(&payload),
+            offset: if puts_back {
+                DVec3::ZERO
+            } else {
+                self.free_paste_offset(&payload)
+            },
             keep_external: true,
-            restore_names: self.can_restore_cut_names(),
+            restore_names: puts_back,
             ..Default::default()
         })
     }
@@ -542,7 +668,10 @@ impl Session {
         let options = preview.options;
         let payload = self.geometry.clipboard.payload.clone().unwrap();
         let catalog = self.definitions.clone();
-        let result = self.edit(actor, "paste objects", |tx| {
+        let shown = preview.in_instances.clone();
+        let in_instances = self.still_reached(shown.as_deref())?;
+        let paste = |tx: &mut Transaction| {
+            tx.set_recipients_in_instances(in_instances);
             let result = transfer::paste(tx, &payload, options, &catalog)?;
             if tx.document().vmf() != &expected || result != expected_result {
                 return Err(EditError::Invalid(
@@ -550,8 +679,15 @@ impl Session {
                 ));
             }
             Ok(result)
-        })?;
+        };
+        let at_cut = self.instances_at_cut();
+        let new_names = names_of_paste(&options, &at_cut);
+        let shown = shown.as_deref();
+        let result = self.edit_as_shown(actor, "paste objects", new_names, shown, paste)?;
         self.select(&result.objects, SelectMode::Replace)?;
+        if let Some(note) = narrowed_links_note(narrowed_by_paste(&payload, &options)) {
+            self.log(actor, format!("pasted objects. {note}"));
+        }
         self.geometry.clipboard.receipt = None;
         Ok(result_json(&result))
     }

@@ -477,10 +477,13 @@ impl Session {
         actor: Actor,
         expected_revision: Option<u64>,
     ) -> Result<Value, String> {
+        let known = self.recovery_settings_revision();
         let loaded = self.recovery.settings.authority().reload(expected_revision);
         match loaded {
             Ok(settings) => {
-                self.log(actor, "Reloaded saved recovery settings");
+                if settings.revision != known {
+                    self.log(actor, "Reloaded saved recovery settings");
+                }
                 Ok(self.recovery_status_with_settings(&settings))
             }
             Err(crate::recovery::ReloadError::Storage(error)) => {

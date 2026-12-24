@@ -11,6 +11,7 @@ use crate::{
     runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock},
     session::{Actor, Session},
 };
+use editor_core::session::outside_changes::CHANGED_JUST_NOW;
 
 type Choice = (u64, String, usize, u64);
 
@@ -511,7 +512,7 @@ impl Controller {
                         Ok(true) => (),
                         Ok(false) => window.set_message("Sound choice changed. Review it before Use sound.".into()),
                         Err(error) => {
-                            window.set_can_apply(false);
+                            window.set_can_apply(error == CHANGED_JUST_NOW);
                             window.set_message(error.into());
                         }
                     }

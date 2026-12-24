@@ -435,7 +435,7 @@ impl Session {
         let endpoint = picking.endpoint;
         let (point, surface) = match picking.mode {
             PickMode::Surface => {
-                let surface = self.placement_surface(&[], ray, true)?;
+                let surface = self.visible_surface(ray)?;
                 (surface.hit.point, Some(surface))
             }
             PickMode::Plane => (
@@ -598,6 +598,7 @@ impl Session {
     }
 
     pub fn apply_measurement(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
+        self.require_seen_draft(actor, "measurement")?;
         let draft = self.checked_measurement(token)?;
         if draft.owner != actor {
             return Err(

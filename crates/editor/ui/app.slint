@@ -48,6 +48,7 @@ import { VolumePanel, VolumeTool } from "volume-tool.slint";
 import { PathPanel, PathTool } from "path-tool.slint";
 import { AssetKind, AssetPanel, AssetShelf, DraggedAsset } from "assets.slint";
 export { AssetKind, AssetShelf, AssetTile } from "assets.slint";
+export { AssistivePress, MenuPress, SliderDrag } from "widgets.slint";
 import { OverlayMode, OverlayPanel, OverlayTool } from "overlay-tool.slint";
 import { TextureAction, TexturePaint, TexturePanel, TextureTool } from "texture-tool.slint";
 export { TextureAction, TexturePaint, TextureTool } from "texture-tool.slint";
@@ -87,7 +88,7 @@ export { RepeatTool } from "repeat.slint";
 export {PrefabsWindow,PrefabRow,PrefabGalleryRow} from "prefabs.slint";
 export {LayersWindow,LayerRow} from "layers.slint";
 export {ObjectGroupsWindow, ObjectGroupRow, ObjectGroupMemberRow} from "groups.slint";
-import { Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, Slider, SpinBox, TextEdit } from "widgets.slint";
+import { AssistivePress, Button, CheckBox, ComboBox, LineEdit, ListView, ScrollView, Slider, SpinBox, TextEdit } from "widgets.slint";
 
 export struct EntityClassRow {
     classname: string,
@@ -219,7 +220,7 @@ component SuggestionList inherits Rectangle {
             accessible-label: choice.name;
             accessible-item-index: index;
             accessible-item-selected: index == root.marked;
-            accessible-action-default => { root.chosen(choice.name); }
+            accessible-action-default => { if !AssistivePress.refused() { root.chosen(choice.name); } }
             row-touch := TouchArea { clicked => { root.chosen(choice.name); } }
             HorizontalLayout {
                 padding-left: Theme.space;
@@ -247,6 +248,7 @@ export component ConnectionWindow inherits Window {
     in property <string> draft-token;
     in property <[ConnectionRow]> outgoing;
     in property <[ConnectionRow]> incoming;
+    in property <string> incoming-problem;
     in property <bool> editing;
     in property <bool> can-apply;
     in property <string> message;
@@ -302,7 +304,7 @@ export component ConnectionWindow inherits Window {
                     ListFrame {
                         vertical-stretch: 1;
                         empty: root.direction == 0 ? root.outgoing.length == 0 : root.incoming.length == 0;
-                        empty-text: root.direction == 0 ? "This entity triggers nothing yet." : "Nothing in the map triggers this entity.";
+                        empty-text: root.direction == 0 ? "This entity triggers nothing yet." : root.incoming-problem != "" ? root.incoming-problem : "Nothing in the map triggers this entity.";
                         ListView {
                             for row in (root.direction == 0 ? root.outgoing : root.incoming): HorizontalLayout {
                                 padding-right: Theme.space-xs;
@@ -1083,7 +1085,7 @@ export component MaterialWindow inherits Window {
                                 accessible-label: tile.name + (tile.preview-error == "" ? "" : ": " + tile.preview-error);
                                 accessible-checkable: true;
                                 accessible-checked: self.chosen;
-                                accessible-action-default => { if !root.search-pending { root.material = tile.name; root.preview-material(); } }
+                                accessible-action-default => { if !root.search-pending && !AssistivePress.refused() { root.material = tile.name; root.preview-material(); } }
                                 VerticalLayout {
                                     padding: Theme.space;
                                     spacing: Theme.space-xs;
@@ -1222,6 +1224,7 @@ component PropertyField inherits VerticalLayout {
             value: root.field.number-value;
             property <float> stored: root.field.number-value;
             changed stored => { self.value = self.stored; }
+            drag-cancelled => { self.value = self.stored; }
             minimum: root.field.minimum;
             maximum: root.field.maximum;
             enabled: !root.field.read-only;
@@ -1339,6 +1342,7 @@ component PropertyField inherits VerticalLayout {
             value: root.field.intensity-value;
             property <float> stored: root.field.intensity-value;
             changed stored => { self.value = self.stored; }
+            drag-cancelled => { self.value = self.stored; }
             enabled: !root.field.read-only;
             accessible-label: root.field.label + " brightness";
             released(value) => { root.component-edited(3, "\{round(value)}"); }
@@ -1366,6 +1370,15 @@ export struct ManagedFieldRow {
     can-remove: bool,
 }
 
+export struct TypedValue {
+    key: string,
+    component: int,
+    label: string,
+    text: string,
+    draft-text: string,
+    unfinished: bool,
+}
+
 export component PropertiesWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
@@ -1373,8 +1386,8 @@ export component PropertiesWindow inherits Window {
     preferred-width: 740px;
     preferred-height: 780px;
     in-out property <string> draft-token;
-    in-out property <string> typed-stamp;
-    in-out property <[string]> invalid-fields;
+    in-out property <string> shown-stamp;
+    in-out property <[TypedValue]> typed-values;
     in property <string> heading;
     in property <string> summary;
     in property <string> message;
@@ -2235,7 +2248,7 @@ component StatusAction inherits Rectangle {
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
-    accessible-action-default => { root.clicked(); }
+    accessible-action-default => { if root.enabled && !AssistivePress.refused() { root.clicked(); } }
     HorizontalLayout {
         padding-left: Theme.space-sm;
         padding-right: Theme.space-sm;
@@ -2543,6 +2556,7 @@ export component AppWindow inherits Window {
     in-out property <int> particle-preview-scope: 0;
     in-out property <string> particle-time: "0";
     in-out property <float> particle-time-seconds: 0;
+    in property <float> stored-particle-time;
     in property <bool> legacy-exposure-enabled: true;
     in property <string> scene-exposure-context;
     in property <string> lighting-status: "Authored lighting preview is off";
@@ -2703,6 +2717,7 @@ export component AppWindow inherits Window {
     callback start-clip();
     callback clip-points-action(int);
     callback preview-clip-plane();
+    in-out property <bool> clip-preview-due;
     callback clip-settings-changed();
     callback clip-terrain-mode-changed();
     callback clip-blend-mode-changed();
@@ -2836,6 +2851,7 @@ export component AppWindow inherits Window {
     // Returns whether the key was handled.
     callback key(text: string, down: bool, repeat: bool, control: bool, shift: bool, alt: bool, meta: bool) -> bool;
     callback shortcut-input-reset();
+    out property <bool> pointer-over-viewport: pane0.has-hover || pane1.has-hover || pane2.has-hover || pane3.has-hover;
     out property <bool> shortcut-input-blocked: TextInputInterface.text-input-focused || root.palette-open;
     changed shortcut-input-blocked => {
         if root.shortcut-input-blocked { root.shortcut-input-reset(); }
@@ -2946,12 +2962,33 @@ export component AppWindow inherits Window {
         else if root.docked-tool == DockedTool.terrain { TerrainTool.cancel(); }
         else if root.docked-tool == DockedTool.reshape { ReshapeTool.cancel(); }
     }
+    function show-due-preview() {
+        if root.docked-tool == DockedTool.hollow && HollowTool.preview-due { HollowTool.preview-due = false; HollowTool.preview-edit(); }
+        else if root.docked-tool == DockedTool.carve && CarveTool.preview-due { CarveTool.preview-due = false; CarveTool.preview-edit(); }
+        else if root.docked-tool == DockedTool.merge && MergeTool.preview-due { MergeTool.preview-due = false; MergeTool.preview-edit(); }
+        else if (root.docked-tool == DockedTool.array || root.docked-tool == DockedTool.scatter) && RepeatTool.preview-due { RepeatTool.preview-due = false; RepeatTool.preview(); }
+        else if root.docked-tool == DockedTool.placement && PlacementTool.preview-due { PlacementTool.preview-due = false; PlacementTool.preview(); }
+        else if root.docked-tool == DockedTool.shape && ShapeTool.preview-due { ShapeTool.preview-due = false; ShapeTool.preview-shape(); }
+        else if root.docked-tool == DockedTool.polygon && PolygonTool.preview-due { PolygonTool.preview-due = false; PolygonTool.preview(); }
+        else if root.docked-tool == DockedTool.rope && RopeTool.preview-due { RopeTool.preview-due = false; RopeTool.preview(); }
+        else if root.docked-tool == DockedTool.paste && PasteTool.preview-due { PasteTool.preview-due = false; PasteTool.preview(); }
+        else if root.docked-tool == DockedTool.volume && VolumeTool.preview-due { VolumeTool.preview-due = false; VolumeTool.preview(); }
+        else if root.docked-tool == DockedTool.reshape && ReshapeTool.preview-due { ReshapeTool.preview-due = false; ReshapeTool.preview-edit(); }
+        else if root.docked-tool == DockedTool.texture && TextureTool.preview-due { TextureTool.preview-due = false; TextureTool.preview(); }
+        else if root.docked-tool == DockedTool.group-texture && GroupTextureTool.preview-due { GroupTextureTool.preview-due = false; GroupTextureTool.preview(); }
+        else if root.docked-tool == DockedTool.lighting && LightingTool.preview-due { LightingTool.preview-due = false; LightingTool.preview(); }
+        else if root.docked-tool == DockedTool.terrain && TerrainTool.preview-due { TerrainTool.preview-due = false; TerrainTool.preview(); }
+        else if root.docked-tool == DockedTool.overlay && OverlayTool.preview-due { OverlayTool.preview-due = false; OverlayTool.preview(); }
+        else if root.docked-tool == DockedTool.path && PathTool.preview-due { PathTool.preview-due = false; PathTool.preview(); }
+    }
     public function apply-tool() -> bool {
         if root.clipping {
+            if root.clip-preview-due { root.clip-preview-due = false; root.preview-clip-plane(); }
             if !root.has-clip-preview || root.clip-positioning { return false; }
             root.apply-clip();
             return true;
         }
+        root.show-due-preview();
         if root.docked-tool == DockedTool.hollow && HollowTool.ready { HollowTool.apply(); return true; }
         if root.docked-tool == DockedTool.carve && CarveTool.ready { CarveTool.apply(); return true; }
         if root.docked-tool == DockedTool.merge && MergeTool.ready { MergeTool.apply(); return true; }
@@ -2960,8 +2997,8 @@ export component AppWindow inherits Window {
         if root.docked-tool == DockedTool.shape && ShapeTool.ready { ShapeTool.apply(); return true; }
         if root.docked-tool == DockedTool.polygon && PolygonTool.ready { PolygonTool.apply(); return true; }
         if root.docked-tool == DockedTool.rope && RopeTool.ready { RopeTool.apply(); return true; }
-        if root.docked-tool == DockedTool.paste && PasteTool.ready { PasteTool.apply(); return true; }
-        if root.docked-tool == DockedTool.volume && VolumeTool.ready { VolumeTool.apply(); return true; }
+        if root.docked-tool == DockedTool.paste && PasteTool.ready && !PasteTool.held { PasteTool.apply(); return true; }
+        if root.docked-tool == DockedTool.volume && VolumeTool.ready && !VolumeTool.held { VolumeTool.apply(); return true; }
         if root.docked-tool == DockedTool.reshape && ReshapeTool.can-apply && !ReshapeTool.cutting { ReshapeTool.apply(); return true; }
         if root.docked-tool == DockedTool.texture && TextureTool.ready { TextureTool.apply(); return true; }
         if root.docked-tool == DockedTool.group-texture && GroupTextureTool.ready { GroupTextureTool.apply(); return true; }
@@ -3702,7 +3739,7 @@ export component AppWindow inherits Window {
                         background: search-touch.has-hover ? Theme.hover : Theme.panel;
                         accessible-role: button;
                         accessible-label: "Search commands and objects";
-                        accessible-action-default => { root.open-palette(); }
+                        accessible-action-default => { if !AssistivePress.refused() { root.open-palette(); } }
                         HorizontalLayout {
                             padding-left: Theme.space;
                             padding-right: 6px;
@@ -4233,6 +4270,10 @@ export component AppWindow inherits Window {
                                                         released(value) => {
                                                             root.particle-time = value.to-fixed(2);
                                                             root.particle-preview-changed();
+                                                        }
+                                                        drag-cancelled => {
+                                                            root.particle-time-seconds = root.stored-particle-time;
+                                                            root.particle-time = "\{root.stored-particle-time}";
                                                         }
                                                     }
                                                     LineEdit {
@@ -4897,16 +4938,19 @@ export component AppWindow inherits Window {
                                     outliner-touch := TouchArea {
                                         property <bool> with-control;
                                         property <bool> with-shift;
+                                        property <string> pressed-key;
                                         pointer-event(event) => {
                                             if event.kind == PointerEventKind.down {
+                                                self.pressed-key = row.key;
                                                 self.with-control = event.modifiers.control;
                                                 self.with-shift = event.modifiers.shift;
                                             }
-                                            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up && self.has-hover && row.object && root.viewport-menu-ready {
+                                            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up && self.has-hover && self.pressed-key == row.key && row.object && root.viewport-menu-ready {
                                                 root.outliner-menu(row.selected ? "" : row.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                                             }
                                         }
                                         clicked => {
+                                            if self.pressed-key != row.key { return; }
                                             if row.expandable {
                                                 root.outliner-toggle(row.key);
                                             } else if row.object {
@@ -4930,6 +4974,7 @@ export component AppWindow inherits Window {
                             message: root.clip-issue ? root.clip-summary : "";
                             apply-text: "Cut";
                             ready: root.has-clip-preview && !root.clip-positioning && !self.preview-due;
+                            preview-due <=> root.clip-preview-due;
                             preview => { root.preview-clip-plane(); }
                             apply => { root.apply-clip(); }
                             cancel => { root.cancel-clip(); }

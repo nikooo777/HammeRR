@@ -66,6 +66,7 @@ impl Key {
 }
 
 struct Pending {
+    actor: Actor,
     token: u64,
     identity: Arc<()>,
     control: compiler::Control,
@@ -492,6 +493,7 @@ impl Session {
         let control = compiler::Control::default();
         let key = Key::capture(self, camera);
         self.sky3d_preview.pending = Some(Pending {
+            actor,
             token,
             identity: identity.clone(),
             control: control.clone(),
@@ -523,6 +525,7 @@ impl Session {
             return Err("3D sky preview result belongs to an expired request".into());
         }
         self.sky3d_preview.pending = None;
+        self.count_action(actor);
         if self.closing || !completed.key.current(self) {
             self.retire_sky3d_preview(
                 "stale",
@@ -577,7 +580,8 @@ impl Session {
             .as_ref()
             .filter(|pending| pending.token == token)
             .ok_or("3D sky preview request token is expired")?;
-        let current = pending.key.current(self);
+        let (actor, current) = (pending.actor, pending.key.current(self));
+        self.count_action(actor);
         self.retire_sky3d_preview(
             if current { "failed" } else { "stale" },
             Some(bounded(&error)),
@@ -585,8 +589,18 @@ impl Session {
         Ok(self.sky3d_preview_state())
     }
 
-    pub fn cancel_sky3d_preview(&mut self) -> Result<Value, String> {
+    /// `shown` is the preparation that a window offers to cancel.
+    pub fn cancel_sky3d_preview(&mut self, shown: Option<u64>) -> Result<Value, String> {
         self.ensure_not_closing()?;
+        let preview = &self.sky3d_preview;
+        if shown.is_some_and(|shown| shown != preview.serial) {
+            return Err("The preparation changed meanwhile. Check it, then cancel again".into());
+        }
+        let is_cancelled =
+            preview.pending.is_none() && preview.ready.is_none() && preview.status == "cancelled";
+        if is_cancelled {
+            return Ok(self.sky3d_preview_state());
+        }
         if let Some(pending) = &self.sky3d_preview.pending {
             pending.control.cancel()?;
         }

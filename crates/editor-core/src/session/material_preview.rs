@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use source_formats::vmt::Material;
 use source_formats::vtf::RgbaImage;
 
 use super::Session;
@@ -77,6 +78,16 @@ impl Session {
         channel: Channel,
     ) -> Result<MaterialPreview, String> {
         self.material_preview_layer_channel(name, Layer::Primary, channel)
+    }
+
+    pub(super) fn is_origin_material(&self, name: &str) -> bool {
+        self.materials.find(name).map_or_else(
+            || {
+                Material::load(&self.game, name)
+                    .is_ok_and(|material| material.is_some_and(|material| material.is_origin()))
+            },
+            |material| material.origin,
+        )
     }
 
     pub fn material_blends(&self, name: &str) -> bool {

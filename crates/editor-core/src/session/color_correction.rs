@@ -40,6 +40,13 @@ impl Default for State {
     }
 }
 
+impl State {
+    fn is_clear(&self) -> bool {
+        let is_unset = self.loaded.is_none() && self.path.is_none() && self.error.is_none();
+        is_unset && !self.enabled && self.weight == Self::default().weight
+    }
+}
+
 fn load(path: &Path) -> Result<(String, Loaded), String> {
     let absolute = std::path::absolute(path).map_err(|error| error.to_string())?;
     let label = absolute.to_str().ok_or("The path must be valid UTF-8")?;
@@ -138,8 +145,10 @@ impl Session {
     }
 
     pub fn clear_color_correction(&mut self) -> Value {
-        self.color_correction = State::default();
-        self.view_serial += 1;
+        if !self.color_correction.is_clear() {
+            self.color_correction = State::default();
+            self.view_serial += 1;
+        }
         self.color_correction_report()
     }
 

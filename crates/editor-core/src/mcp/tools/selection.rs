@@ -216,6 +216,38 @@ impl EditorServer {
     }
 
     #[tool(
+        description = "Give brushes an exact size or lowest corner in one undoable edit, like Size and Lowest corner in the Inspector. Give size, lowest_corner or both; null keeps an axis. Several brushes count as one box."
+    )]
+    pub(in crate::mcp) fn set_brush_extent(
+        &self,
+        Parameters(args): Parameters<BrushExtentArgs>,
+    ) -> ToolResult {
+        run(|| {
+            let (size, lowest_corner) = (
+                args.size.unwrap_or_default(),
+                args.lowest_corner.unwrap_or_default(),
+            );
+            if size.iter().chain(&lowest_corner).all(Option::is_none) {
+                return Err("Give a size or a lowest_corner with at least one number".into());
+            }
+            let mut session = self.session();
+            let ids = ids_or_selection(&session, args.ids.as_deref())?;
+            session.set_brush_box(
+                Actor::Agent,
+                &ids,
+                size,
+                lowest_corner,
+                args.texture_lock.unwrap_or(true),
+            )?;
+            let document = session.document();
+            Ok(json!({
+                "bounds": bounds_json(session.object_bounds_in(document, &ids)),
+                "objects": ids.iter().map(|&id| summary(document, id)).collect::<Vec<_>>(),
+            }))
+        })
+    }
+
+    #[tool(
         description = "Move, rotate, scale, mirror and shear objects in one atomic undoable edit, or create a shared draft with preview=true. Choose world (default) or local space. Scale about the pivot, rotate X/Y/Z in that frame, then translate in that frame. IDs default to selection. pivot_source accepts selection_center, current_transform_pivot or custom_world_point through the shared resolver. Omitting source and pivot retains the selection-bounds-center default; a legacy explicit pivot means a custom world point. Explicit custom source requires pivot, while other explicit sources reject coordinates. Current transform pivot uses attached point-entity anchors and rejects unavailable anchors without fallback. texture_lock follows movement/rotation; texture_scale_lock stretches about the pivot independently. Omitted scale lock inherits texture_lock, retaining the prior complete-lock/world-fixed behavior. Both false preserve original projections exactly. Positive scale moves point placements while leaving point orientation frames, light directions and intrinsic sizes unchanged. reflection chooses axes in that same frame, preserving outward winding and source IDs. shear shifts its axis by factor times its distinct reference coordinate about the pivot in the same frame, after scale/reflection and before rotation; factors must be finite within -64..64. Reflection/shear support admitted world brushes, brush entities, power 2–4 terrain and a finite point-placement catalog within ±65536. Reflection/shear move the origins of info_null/info_lighting/env_cubemap/light; explicit rotation retains its existing Source-angle behavior. Untargeted light_spot/light_environment transform their physical light direction while cone angles, radii and other intrinsic sizes remain unchanged. Admitted complete point/model/instance orientation frames require zero shear and even reflection parity; odd reflection or nonzero shear rejects atomically. Terrain keeps its physical samples without resampling, reindexing vertex/triangle metadata for odd reflections; malformed or unsupported indexed payloads reject. Reflection/shear refuse unsupported classes, parents or spatial metadata atomically. Omit ids after select_solids to transform selected entity child brushes. texture_scale_lock also controls reflection/shear attachment. Inspect get_transform_handles for the shared draft; commit_transform_preview or cancel_transform_preview completes it."
     )]
     pub(in crate::mcp) fn transform_objects(
@@ -286,7 +318,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Copy objects with an offset and select the copies (defaults to the selection)."
+        description = "Copy objects with an offset and select the copies (defaults to the selection). Copies keep their names, except that path nodes and trains get new ones. Refused when a copied path node would lead to a node outside the copy, or when a link to a path also reaches an object that keeps its name."
     )]
     pub(in crate::mcp) fn duplicate_objects(
         &self,

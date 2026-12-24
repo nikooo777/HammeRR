@@ -9,7 +9,9 @@ use editor_core::{build_settings::BuildSettings, content_profiles::Config};
 use serde_json::Value;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock};
+use crate::runtime::{
+    BackgroundSession, DocumentAccess, DocumentContinuation, SharedSession, lock,
+};
 use crate::session::{Actor, Session, recent::Request};
 use crate::{RecentMapItem, RecentMapRow, RecentMapsWindow};
 
@@ -272,7 +274,8 @@ fn spawn(
         .name("recent-map-context".into())
         .spawn(move || {
             let completed = request.run();
-            let result = lock(&worker_session).finish_recent_map(Actor::User, completed);
+            let result =
+                BackgroundSession::lock(&worker_session).finish_recent_map(Actor::User, completed);
             *completion
                 .lock()
                 .expect("Recent map completion lock poisoned") = Some(WorkResult { result });

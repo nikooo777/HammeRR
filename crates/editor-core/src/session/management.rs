@@ -199,7 +199,7 @@ pub enum PropertyChange {
 }
 
 impl PropertyChange {
-    fn key(&self) -> &str {
+    pub fn key(&self) -> &str {
         match self {
             Self::Set { key, .. }
             | Self::Remove { key }
@@ -344,7 +344,7 @@ impl Session {
         if frame && (ids.is_empty() || !aspect.is_finite() || aspect <= 0.0) {
             return Err("Framing needs matching objects and a positive viewport aspect".into());
         }
-        self.select(&ids, mode)?;
+        self.select_listed(&ids, mode)?;
         if frame {
             self.frame_selection(actor, aspect)?;
         }
@@ -582,6 +582,24 @@ impl Session {
             changes.pop();
         }
         changes.push(change);
+        self.update_property_edit(token, changes)
+    }
+
+    pub fn drop_unfinished_value(
+        &mut self,
+        token: u64,
+        key: &str,
+        component: Option<usize>,
+    ) -> Result<(), String> {
+        self.check_property_draft(token)?;
+        let mut changes = self.property_draft.as_ref().unwrap().changes.clone();
+        changes.retain(|change| match change {
+            PropertyChange::Set { key: set, .. } => component.is_some() || set != key,
+            PropertyChange::Component {
+                key: set, index, ..
+            } => component != Some(*index) || set != key,
+            _ => true,
+        });
         self.update_property_edit(token, changes)
     }
 
@@ -981,6 +999,7 @@ impl Session {
     }
 
     pub fn commit_property_edit(&mut self, actor: Actor, token: u64) -> Result<(), String> {
+        self.require_seen_draft(actor, "properties")?;
         self.check_property_draft(token)?;
         let draft = self.property_draft.as_ref().unwrap().clone();
         let mut entities = self.property_entities(&draft.target)?;

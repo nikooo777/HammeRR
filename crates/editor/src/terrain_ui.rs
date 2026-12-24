@@ -20,9 +20,11 @@ use map_core::displacement::{
 use map_core::{query::Ray, surface::FaceId};
 use render::BrushGuide;
 use slint::{ComponentHandle, SharedString};
+use source_formats::vmf::Side;
 
 use crate::count::count;
-use crate::docked_tool::{HiddenTint, Link};
+use crate::docked_tool::{HiddenTint, Link, check_same_map};
+use crate::face_edit_ui::stored_sides;
 use crate::path_picker::{self, Picker};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Pointer, Session};
@@ -60,6 +62,7 @@ impl Target {
 struct State {
     target: RefCell<Option<Target>>,
     sizes: RefCell<Vec<usize>>,
+    sides: RefCell<Vec<Side>>,
     points: RefCell<Points>,
     triangles: RefCell<Points>,
     heights: RefCell<Option<Vec<VertexSetFace>>>,
@@ -73,7 +76,6 @@ struct State {
     pressed_at: Cell<Option<DVec2>>,
     dragging: Cell<bool>,
     tint: HiddenTint,
-    radius_chosen: Cell<bool>,
 }
 
 impl State {
@@ -389,9 +391,26 @@ fn preview_triangles(
     })
 }
 
+fn follow_other_map(tool: &TerrainTool, session: &mut Session, state: &State) -> bool {
+    let generation = state
+        .target
+        .borrow()
+        .as_ref()
+        .map(|target| target.generation);
+    let Some(Err(error)) = generation.map(|generation| check_same_map(session, generation)) else {
+        return false;
+    };
+    load(tool, session, state);
+    tool.set_message(error.into());
+    true
+}
+
 fn preview(tool: &TerrainTool, session: &mut Session, state: &State) {
     let faces = state.faces();
     if faces.is_empty() {
+        return;
+    }
+    if follow_other_map(tool, session, state) {
         return;
     }
     state.release(session);
@@ -553,26 +572,27 @@ fn show_surfaces(tool: &TerrainTool, session: &Session, grids: &[TerrainGrid]) {
     }));
 }
 
-fn place_brush(tool: &TerrainTool, state: &State, grids: &[TerrainGrid]) {
+fn place_brush(tool: &TerrainTool, grids: &[TerrainGrid]) {
     let positions = || grids.iter().flat_map(|grid| &grid.mesh.positions);
     let total = positions().count().max(1) as f64;
     let center = (positions().sum::<DVec3>() / total).round();
     tool.set_center_x(format!("{}", center.x).into());
     tool.set_center_y(format!("{}", center.y).into());
     tool.set_center_z(format!("{}", center.z).into());
-    if !state.radius_chosen.get() {
-        let shortest = grids
-            .iter()
-            .map(|grid| {
-                let base = &grid.mesh.base_positions;
-                let last = grid.mesh.size - 1;
-                base[0]
-                    .distance(base[last])
-                    .min(base[0].distance(base[last * grid.mesh.size]))
-            })
-            .fold(f64::INFINITY, f64::min);
-        let radius = (shortest / 32.0).round() * 8.0;
-        tool.set_radius(format!("{}", radius.clamp(16.0, 256.0)).into());
+    let shortest = grids
+        .iter()
+        .map(|grid| {
+            let base = &grid.mesh.base_positions;
+            let last = grid.mesh.size - 1;
+            base[0]
+                .distance(base[last])
+                .min(base[0].distance(base[last * grid.mesh.size]))
+        })
+        .fold(f64::INFINITY, f64::min);
+    let radius = (shortest / 32.0).round() * 8.0;
+    tool.set_default_radius(format!("{}", radius.clamp(16.0, 256.0)).into());
+    if !tool.get_radius_chosen() {
+        tool.set_radius(tool.get_default_radius());
     }
 }
 
@@ -672,11 +692,28 @@ fn show_components(tool: &TerrainTool, session: &mut Session, state: &State) {
     }));
 }
 
+fn cancel_drag(tool: &TerrainTool) {
+    if tool.invoke_cancel_drag() {
+        tool.set_preview_due(
+            tool.get_mode() == TerrainMode::Surface && repeatable(tool.get_change()),
+        );
+    }
+}
+
 fn load(tool: &TerrainTool, session: &mut Session, state: &State) {
     state.release(session);
     tool.set_preview_due(false);
     let faces = Target::current(session).faces;
-    let other_faces = state.faces() != faces;
+    if faces.is_empty() {
+        cancel_drag(tool);
+        tool.set_preview_due(false);
+    }
+    let other_map = state
+        .target
+        .borrow()
+        .as_ref()
+        .is_some_and(|target| target.generation != session.document_generation());
+    let other_faces = other_map || state.faces() != faces;
     let grids = if faces.is_empty() {
         Vec::new()
     } else {
@@ -689,11 +726,12 @@ fn load(tool: &TerrainTool, session: &mut Session, state: &State) {
         }
     };
     let sizes = grids.iter().map(|grid| grid.mesh.size).collect::<Vec<_>>();
-    if !other_faces && *state.sizes.borrow() != sizes {
+    if other_map || !other_faces && *state.sizes.borrow() != sizes {
         state.points.borrow_mut().clear();
         state.triangles.borrow_mut().clear();
     }
     state.sizes.replace(sizes);
+    state.sides.replace(stored_sides(session, &faces));
     state.heights.take();
     tool.set_height_file("".into());
     tool.set_exact_height("".into());
@@ -713,9 +751,10 @@ fn load(tool: &TerrainTool, session: &mut Session, state: &State) {
         }));
         show_components(tool, session, state);
         if other_faces {
+            tool.set_target_number(tool.get_target_number().wrapping_add(1));
             tool.set_message("".into());
             tool.set_summary("".into());
-            place_brush(tool, state, &grids);
+            place_brush(tool, &grids);
             tool.set_preview_due(
                 tool.get_mode() == TerrainMode::Surface && repeatable(tool.get_change()),
             );
@@ -757,8 +796,32 @@ fn arm_handles(tool: &TerrainTool, session: &mut Session, state: &State) {
     }
 }
 
+fn follow_unrelated_edit(tool: &TerrainTool, session: &mut Session, state: &State) -> bool {
+    let now = Target::current(session);
+    let unrelated = !now.faces.is_empty()
+        && state.target.borrow().as_ref().is_some_and(|before| {
+            before.revision != now.revision
+                && Target {
+                    revision: now.revision,
+                    ..before.clone()
+                } == now
+        })
+        && *state.sides.borrow() == stored_sides(session, &now.faces);
+    if unrelated {
+        let previewed = state.preview.get().is_some() || state.removal.get().is_some();
+        state.release(session);
+        show_components(tool, session, state);
+        if previewed {
+            tool.set_preview_due(true);
+        }
+    }
+    unrelated
+}
+
 fn refresh(tool: &TerrainTool, session: &mut Session, state: &State) {
-    if state.target.borrow().as_ref() != Some(&Target::current(session)) {
+    if state.target.borrow().as_ref() != Some(&Target::current(session))
+        && !follow_unrelated_edit(tool, session, state)
+    {
         load(tool, session, state);
         return;
     }
@@ -1032,10 +1095,6 @@ impl Controller {
                 });
             }
         });
-        tool.on_radius_chosen({
-            let state = state.clone();
-            move || state.radius_chosen.set(true)
-        });
         tool.on_select_all({
             let (link, state) = (link.clone(), state.clone());
             move || {
@@ -1178,6 +1237,13 @@ impl Controller {
         self.state.dragging.get()
     }
 
+    /// A slider that disappeared while it was held cannot end its drag itself.
+    pub fn end_lost_drag(&self) {
+        if let Some(app) = self.app.upgrade() {
+            cancel_drag(&app.global::<TerrainTool>());
+        }
+    }
+
     pub fn press(&self, session: &mut Session, ray: &Ray, pointer: Pointer, add: bool) -> bool {
         let Some(app) = self.app.upgrade() else {
             return false;
@@ -1185,6 +1251,10 @@ impl Controller {
         let tool = app.global::<TerrainTool>();
         if tool.get_surfaces() == 0 {
             return false;
+        }
+        if follow_other_map(&tool, session, &self.state) {
+            self.state.pressed.set(true);
+            return true;
         }
         let result = match tool.get_mode() {
             TerrainMode::Brush if !add => press_brush(&tool, session, &self.state, ray),

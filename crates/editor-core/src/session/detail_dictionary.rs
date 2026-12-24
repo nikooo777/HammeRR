@@ -22,6 +22,10 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn draft_token(&self) -> Option<u64> {
+        self.draft.as_ref().map(|draft| draft.token)
+    }
+
     pub(super) fn clear(&mut self) {
         self.draft = None;
     }

@@ -378,6 +378,11 @@ at a time. A nested automatic name starts a new scope.
 Collapse reserves the old positions. If a nested name depends on an
 unselected branch, set **Fix Up Name** or collapse all visible references.
 Adding, removing or reordering references can change automatic names.
+If a new fix-up name or style would cut off a link to an entity in the instance, the
+editor refuses it. Point the link somewhere else first. It also refuses a new instance,
+or another child file, whose entities would take over a link that works. A name, style or
+`replace01` to `replace10` value that the build could no longer use is refused with the reason.
+You can still choose another child file first and then give it the values it needs.
 
 Nested explicit names inherit the outer scope. For example, an outer **Postfix**
 `west` and inner **Prefix** `hall` give `hall-west-lamp`.

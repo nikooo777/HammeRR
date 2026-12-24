@@ -1,6 +1,11 @@
+use super::arrangement::ARRANGEMENT;
 use super::*;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+const TYPED_VALUE: &str = "typed_value";
+
+pub(super) type Drafts = BTreeMap<&'static str, Value>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentCloseReview {
@@ -15,12 +20,12 @@ pub struct DocumentCloseReview {
     interaction: u64,
     definitions: u64,
     closing: bool,
-    drafts: BTreeMap<&'static str, Value>,
+    drafts: Drafts,
     work: Value,
 }
 
 impl DocumentCloseReview {
-    pub(super) fn into_replacement_drafts(self) -> BTreeMap<&'static str, Value> {
+    pub(super) fn into_replacement_drafts(self) -> Drafts {
         self.drafts
     }
 
@@ -32,7 +37,7 @@ impl DocumentCloseReview {
         self.drafts
             .keys()
             .copied()
-            .find(|draft| !allowed.contains(draft))
+            .find(|draft| *draft != TYPED_VALUE && !allowed.contains(draft))
     }
 
     pub fn requires_discard(&self) -> bool {
@@ -80,16 +85,29 @@ impl DocumentCloseReview {
 }
 
 impl Session {
-    pub fn document_close_review(&self) -> DocumentCloseReview {
+    /// The Inspector keeps what the user types until the field is left. The same
+    /// text in another field is another draft.
+    pub fn set_typed_value(&mut self, typed: Option<String>) {
+        self.typed_value_serial += u64::from(typed.is_some());
+        self.typed_value = typed;
+    }
+
+    pub(super) fn drafts(&self) -> Drafts {
         let mut drafts = BTreeMap::new();
         for (kind, state) in [
+            (
+                TYPED_VALUE,
+                self.typed_value
+                    .as_ref()
+                    .map(|typed| json!([self.typed_value_serial, typed])),
+            ),
             ("bulk_entities", self.bulk_entities.close_draft()),
             ("entity_gallery", self.geometry.entity_gallery.close_draft()),
             (
                 "entity_placement",
                 self.geometry.entity_placement.close_draft(),
             ),
-            ("arrangement", self.geometry.arrangement.close_draft()),
+            (ARRANGEMENT, self.geometry.arrangement.close_draft()),
             ("model_animation", self.model_animation.close_draft()),
             ("rope_placement", self.geometry.rope_placement.close_draft()),
             ("primitive", self.geometry.primitives.close_draft()),
@@ -149,7 +167,7 @@ impl Session {
                 "rename",
                 self.rename_draft
                     .as_ref()
-                    .map(|draft| json!([self.rename_serial, draft.token])),
+                    .map(|draft| json!([self.rename_serial, draft.begun])),
             ),
             (
                 "transform",
@@ -196,6 +214,10 @@ impl Session {
                 drafts.insert(kind, state);
             }
         }
+        drafts
+    }
+
+    pub fn document_close_review(&self) -> DocumentCloseReview {
         DocumentCloseReview {
             scope: self.buffer_review_scope.clone(),
             generation: self.document_generation,
@@ -208,7 +230,7 @@ impl Session {
             interaction: self.interaction_epoch,
             definitions: self.definitions_serial,
             closing: self.closing,
-            drafts,
+            drafts: self.drafts(),
             work: json!({
                 "compile": self.compilation.close_work(),
                 "launch": {"sequence": self.launch_serial, "pending": self.pending_launch.as_ref().map(|origin| json!({"active": origin.active(), "cancelled": origin.cancelled()}))},

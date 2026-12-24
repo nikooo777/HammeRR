@@ -13,7 +13,8 @@ use crate::asset_pictures::{ModelPictures, draw_tiles, shorten_names};
 use crate::docked_tool::Link;
 use crate::runtime::DocumentAccess;
 use crate::session::prefabs::{Placement, ThumbnailStyle};
-use crate::session::{Actor, Pointer, Session};
+use crate::session::{Actor, PictureSources, Pointer, Session};
+use crate::ui::pointer_lock::pointer_held;
 use crate::ui::{pixels_image, preview_image};
 use crate::{
     AppWindow, AssetGroup, AssetKind, AssetShelf, AssetTile, DockedTool, EntityTool, OverlayTool,
@@ -38,7 +39,7 @@ struct Request {
 struct Shown {
     request: Request,
     document: u64,
-    materials: u64,
+    pictures: PictureSources,
     prefabs: u64,
     favorites: u64,
 }
@@ -88,7 +89,7 @@ fn shown(session: &Session, request: Request) -> Shown {
     Shown {
         request,
         document: session.document_generation(),
-        materials: session.materials().generation(),
+        pictures: session.picture_sources(),
         prefabs: session.prefab_registry_serial(),
         favorites: session.material_favorites_serial(),
     }
@@ -607,7 +608,8 @@ impl Controller {
                     link.with(|_, session| preview_prefab(session, &id))
                         .map(|result| {
                             result.map(|()| {
-                                app.invoke_paste_special();
+                                app.invoke_open_tool(DockedTool::Paste);
+                                link.with(paste_ui::open);
                                 link.with(paste_ui::settle);
                             })
                         })
@@ -647,6 +649,10 @@ impl Controller {
             return;
         };
         let shelf = app.global::<AssetShelf>();
+        // A tile that is gone or a cancelled touch cannot end the drag itself.
+        if shelf.get_dragging() && !pointer_held() {
+            shelf.set_dragging(false);
+        }
         if !app.get_workspace_assets_visible() {
             if self.state.playing.get().is_some() {
                 stop_sound(&shelf, session, &self.state);
@@ -663,11 +669,11 @@ impl Controller {
         let current = shown(session, request(&shelf));
         let stale = self.state.shown.borrow().as_ref().is_none_or(|shown| {
             shown.document != current.document
-                || shown.materials != current.materials
+                || shown.pictures != current.pictures
                 || shown.prefabs != current.prefabs
                 || shown.favorites != current.favorites
         });
-        if stale && !shelf.get_search_due() {
+        if stale && !shelf.get_dragging() && !shelf.get_search_due() {
             load(&shelf, session, &self.state, 0);
         }
     }

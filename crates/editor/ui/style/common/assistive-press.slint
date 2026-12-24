@@ -1,0 +1,5 @@
+/// Assistive technology activates a control without a click or key, so the
+/// editor cannot check the press before it arrives here.
+export global AssistivePress {
+    callback refused() -> bool;
+}

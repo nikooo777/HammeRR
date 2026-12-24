@@ -210,6 +210,10 @@ impl Material {
         })
     }
 
+    pub fn is_origin(&self) -> bool {
+        self.compile_semantics().contents & crate::bsp::contents::ORIGIN != 0
+    }
+
     pub fn compile_semantics(&self) -> CompileSemantics {
         CompileSemantics::from_material(self)
     }

@@ -11,6 +11,9 @@ Align a selection with a floor, ceiling or picked surface.
 4. Turn on **Turn to match the surface** to follow a slope.
 5. Check the preview and click **Place**.
 
+The floor and ceiling skip trigger volumes. A click takes the first visible surface,
+so hide a trigger to reach the wall behind it.
+
 A positive distance leaves a gap. A negative distance sinks the objects into the surface.
 **Cancel** or Escape discards the preview.
 

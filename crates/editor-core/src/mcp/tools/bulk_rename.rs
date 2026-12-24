@@ -3,7 +3,7 @@ use super::super::*;
 #[tool_router(router = bulk_rename_tools, vis = "pub(in crate::mcp)")]
 impl EditorServer {
     #[tool(
-        description = "Capture 1–256 complete entities for a simultaneous rename; several may share one new name. Requires current generation/revision and uses explicit IDs or the complete entity selection. Captured membership remains fixed when selection changes. Replaces the shared single/group/batch rename draft without editing the map. Returns every original/proposed name and affected reference. Swaps and chains resolve from the original graph. Links follow when all holders of a name get the same new one; otherwise they stay with the entities that keep it. Links that would reach nothing, unsafe wildcard/class changes and unresolved dynamic/scoped bindings block Apply with evidence."
+        description = "Capture 1–256 complete entities for a simultaneous rename; several may share one new name. Requires current generation/revision and uses explicit IDs or the complete entity selection. Captured membership remains fixed when selection changes. Replaces the shared single/group/batch rename draft without editing the map, except a draft with waits_for_user=true, which the user must decide first. Returns every original/proposed name and affected reference. Swaps and chains resolve from the original graph. Links follow when all holders of a name get the same new one; otherwise they stay with the entities that keep it. Links that would reach nothing, unsafe wildcard/class changes and unresolved dynamic/scoped bindings block Apply with evidence."
     )]
     pub(in crate::mcp) fn begin_entity_rename_batch(
         &self,

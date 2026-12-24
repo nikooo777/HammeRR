@@ -9,7 +9,7 @@ use slint::ComponentHandle;
 
 use crate::{
     AppWindow, PlacementTool,
-    docked_tool::Link,
+    docked_tool::{Link, check_same_map},
     runtime::DocumentAccess,
     session::{
         Actor, Session,
@@ -94,13 +94,14 @@ fn options(tool: &PlacementTool, state: &State) -> Result<Options, String> {
     })
 }
 
-fn selected(state: &State) -> Vec<ObjectId> {
-    state
-        .context
-        .borrow()
-        .as_ref()
-        .map(|context| context.ids.clone())
-        .unwrap_or_default()
+fn selected(session: &Session, state: &State) -> Result<Vec<ObjectId>, String> {
+    match state.context.borrow().as_ref() {
+        Some(context) => {
+            check_same_map(session, context.generation)?;
+            Ok(context.ids.clone())
+        }
+        None => Ok(Vec::new()),
+    }
 }
 
 fn drop_draft(tool: &PlacementTool, session: &mut Session, state: &State) {
@@ -143,7 +144,7 @@ fn present(tool: &PlacementTool, report: &Value) {
 }
 
 fn preview(tool: &PlacementTool, session: &mut Session, state: &State) -> Result<(), String> {
-    let ids = selected(state);
+    let ids = selected(session, state)?;
     let method = match tool.get_method() {
         0 => Method::Floor,
         1 => Method::Ceiling,
@@ -168,8 +169,10 @@ fn preview(tool: &PlacementTool, session: &mut Session, state: &State) -> Result
 
 fn pick(tool: &PlacementTool, session: &mut Session, state: &State) {
     drop_draft(tool, session, state);
-    let result = options(tool, state)
-        .and_then(|options| session.begin_surface_placement_pick(&selected(state), options));
+    let result = selected(session, state).and_then(|ids| {
+        let options = options(tool, state)?;
+        session.begin_surface_placement_pick(&ids, options)
+    });
     match result {
         Ok(report) => adopt(tool, state, &report),
         Err(error) => tool.set_message(error.into()),
@@ -182,7 +185,7 @@ fn choose_method(tool: &PlacementTool, session: &mut Session, state: &State) {
         tool.set_align(false);
         tool.set_offset("0".into());
     }
-    if selected(state).is_empty() {
+    if selected(session, state).is_ok_and(|ids| ids.is_empty()) {
         return;
     }
     if tool.get_method() < PICK_SURFACE {

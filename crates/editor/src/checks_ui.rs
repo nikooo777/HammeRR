@@ -40,6 +40,8 @@ fn title(code: &str) -> &str {
         "invalid_connection" => "Invalid connection",
         "connection" => "Check entity connection",
         "missing_reference" => "Referenced entity not found",
+        "reference_unchecked" => "Reference unchecked",
+        "ambiguous_reference" => "Several entities match",
         "ambiguous_bomb_mount" => "Multiple bomb mounts",
         "objective_slots" => "Radar position limit",
         "hostage_setup" => "Incomplete hostage rescue",

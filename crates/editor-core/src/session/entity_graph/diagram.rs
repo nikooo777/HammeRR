@@ -95,6 +95,12 @@ pub(crate) struct State {
     view: View,
 }
 
+impl State {
+    pub(in crate::session) fn serial(&self) -> u64 {
+        self.serial
+    }
+}
+
 fn coordinates(position: [f64; 2]) -> Result<(), String> {
     if position
         .iter()

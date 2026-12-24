@@ -297,8 +297,10 @@ impl Authority {
         state
             .check_revision(expected_revision)
             .map_err(ReloadError::Stale)?;
+        let was_fine = state.error().is_none() && !state.reload_required;
         let loaded = state.read_settings();
         match loaded {
+            Ok(settings) if was_fine && settings == state.settings => Ok(state.snapshot()),
             Ok(settings) => {
                 state.settings = settings;
                 state.error = None;

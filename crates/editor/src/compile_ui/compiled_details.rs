@@ -10,6 +10,7 @@ use serde_json::Value;
 use slint::ComponentHandle;
 
 use super::{CompileWindow, DocumentAccess, Session, SharedSession, lock};
+use crate::runtime::BackgroundSession;
 use crate::{CompiledDetailsWindow, session::Actor};
 
 pub(super) struct Form {
@@ -570,7 +571,8 @@ fn perform(
             .name("compiled-details".into())
             .spawn(move || {
                 let prepared = request.run();
-                let _ = lock(&worker_session).finish_compiled_details(Actor::User, prepared);
+                let _ = BackgroundSession::lock(&worker_session)
+                    .finish_compiled_details(Actor::User, prepared);
             });
         if let Err(error) = spawned {
             let _ = lock(shared).fail_compiled_details(

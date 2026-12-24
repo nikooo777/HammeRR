@@ -3,7 +3,8 @@ use serde_json::Value;
 
 use super::preview_clock::{INTERVAL, wait_for_restart};
 use super::{
-    DocumentAccess, DocumentContinuation, DocumentHandle, DocumentOperation, SharedSession, lock,
+    BackgroundSession, DocumentAccess, DocumentContinuation, DocumentHandle, DocumentOperation,
+    SharedSession, lock,
 };
 use crate::session::Actor;
 use crate::session::fog::{ClockLease, Command, Overrides, Request, Update};
@@ -16,14 +17,17 @@ impl FogRenderGuard {
     }
 }
 
-fn run_request(session: &SharedSession, request: Request) -> Result<(), String> {
+fn run_request<'a>(
+    request: Request,
+    lock_session: impl Fn() -> BackgroundSession<'a>,
+) -> Result<(), String> {
     let token = request.token().to_owned();
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let completed = request.run();
-        lock(session).finish_fog_preview(completed)
+        lock_session().finish_fog_preview(completed)
     })) {
         Ok(result) => result,
-        Err(_) => lock(session).fail_fog_preview(&token, "Fog environment task panicked".into()),
+        Err(_) => lock_session().fail_fog_preview(&token, "Fog environment task panicked".into()),
     }
 }
 
@@ -139,12 +143,13 @@ pub(super) fn execute(
     if needs_clock {
         ensure_clock(session, continuation)?;
     }
-    let update = lock(session).fog_preview_command(actor, expected, command)?;
+    let command_session = || BackgroundSession::for_command_of(session, actor);
+    let update = command_session().fog_preview_command(actor, expected, command)?;
     match update {
         Update::State(report) => Ok(report),
         Update::Work(request) => {
             if !background {
-                run_request(session, *request)?;
+                run_request(*request, command_session)?;
                 return Ok(lock(session).fog_preview_state());
             }
             let token = request.token().to_owned();
@@ -153,11 +158,12 @@ pub(super) fn execute(
                 .name("fog-environment".into())
                 .spawn(move || {
                     let (request, session, _operation) = worker;
-                    let _ = run_request(&session, *request);
+                    let _ =
+                        run_request(*request, || BackgroundSession::for_job_of(&session, actor));
                 })
             {
                 let error = format!("Could not start fog environment preparation: {error}");
-                lock(session).fail_fog_preview(&token, error.clone())?;
+                command_session().fail_fog_preview(&token, error.clone())?;
                 return Err(error);
             }
             Ok(lock(session).fog_preview_state())

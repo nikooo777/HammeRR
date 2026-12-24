@@ -74,7 +74,9 @@ pub(super) fn request_terminal_close(app: &AppWindow, owner: &WeakUi, host: &Wea
     let Some(ui) = owner.upgrade() else {
         return;
     };
-    typed_property::apply(app, &ui);
+    if !typed_property::settle_names(app, &ui) {
+        return;
+    }
     let access = file_access(&ui);
     drop(ui);
     let review = match access.document_close_review() {

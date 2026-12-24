@@ -138,6 +138,22 @@ impl DocumentWindow {
         Ok(())
     }
 
+    pub(super) fn settle_typed_value(&self, may_open_windows: bool) -> Result<(), String> {
+        let (Some(app), Some(ui)) = (&self.app, &self.ui) else {
+            return Ok(());
+        };
+        let settled = if may_open_windows {
+            typed_property::settle(app, ui)
+        } else {
+            typed_property::settle_silently(app, ui)
+        };
+        if settled {
+            return Ok(());
+        }
+        let title = lock(&session_of(ui)).title();
+        Err(typed_property::unsettled(title.trim_end_matches(" *")))
+    }
+
     pub(super) fn set_active(&self, active: bool) -> Result<(), String> {
         let app = self.app.as_ref().ok_or("The document view has retired")?;
         if app.get_workspace_active() == active {
@@ -195,6 +211,12 @@ impl DocumentWindow {
 
     pub(super) fn app(&self) -> &AppWindow {
         self.app.as_ref().expect("DocumentWindow is retired")
+    }
+
+    pub(super) fn follow_drafts(&self) {
+        if let Some(ui) = &self.ui {
+            draft_windows::follow(ui);
+        }
     }
 
     pub(super) fn weak_ui(&self) -> WeakUi {

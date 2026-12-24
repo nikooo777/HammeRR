@@ -1,9 +1,12 @@
 use std::cell::{Cell, RefCell};
 
 use map_core::surface::{self, FaceId};
+use source_formats::vmf::Side;
 
 use crate::docked_tool::HiddenTint;
 use crate::session::{Actor, Session};
+
+const FACES_CHANGED: &str = "The selection or the map changed. Check the values, then try again.";
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct Context {
@@ -34,8 +37,17 @@ impl Context {
 #[derive(Default)]
 pub(crate) struct FaceDraft {
     source: RefCell<Option<Context>>,
+    sides: RefCell<Vec<Side>>,
     token: Cell<Option<u64>>,
     tint: HiddenTint,
+}
+
+pub(crate) fn stored_sides(session: &Session, faces: &[FaceId]) -> Vec<Side> {
+    faces
+        .iter()
+        .filter_map(|face| surface::side(session.document(), *face))
+        .cloned()
+        .collect()
 }
 
 impl FaceDraft {
@@ -45,13 +57,48 @@ impl FaceDraft {
         self.tint.hide(session);
     }
 
-    pub(crate) fn is_current(&self, session: &Session) -> bool {
-        self.source.borrow().as_ref() == Some(&Context::capture(session, session.selected_faces()))
+    pub(crate) fn has_same_faces(&self, session: &Session) -> bool {
+        let now = Context::capture(session, session.selected_faces());
+        let mut source = self.source.borrow_mut();
+        let Some(before) = source.as_mut() else {
+            return false;
+        };
+        if *before == now {
+            return true;
+        }
+        let unrelated_edit = before.generation == now.generation
+            && before.faces == now.faces
+            && *self.sides.borrow() == stored_sides(session, &now.faces);
+        if unrelated_edit {
+            *before = now;
+        }
+        unrelated_edit
+    }
+
+    pub(crate) fn lost_preview(&self, session: &Session) -> bool {
+        let lost = self.token.get().is_some() && session.face_preview_token().is_none();
+        if lost {
+            self.token.set(None);
+        }
+        lost
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.source.borrow().is_some()
+    }
+
+    pub(crate) fn check(&self, session: &Session) -> Result<(), String> {
+        if self.has_same_faces(session) {
+            Ok(())
+        } else {
+            Err(FACES_CHANGED.into())
+        }
     }
 
     pub(crate) fn follow(&self, session: &Session) -> Vec<FaceId> {
         let faces = session.selected_faces();
         self.token.set(None);
+        self.sides.replace(stored_sides(session, &faces));
         self.source
             .replace(Some(Context::capture(session, faces.clone())));
         faces

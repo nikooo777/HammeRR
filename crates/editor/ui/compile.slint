@@ -132,6 +132,8 @@ export component CompileWindow inherits Window {
     callback change-bounces(int);
     in-out property <string> lighting-work-limit-millions;
     in-out property <bool> lighting-work-limit-editing;
+    in property <string> stored-work-limit;
+    in-out property <string> work-limit-before-editing;
     callback change-lighting-work-limit(string);
     in property <[string]> sky-qualities;
     in-out property <string> selected-sky-quality;
@@ -409,7 +411,10 @@ export component CompileWindow inherits Window {
                                 text <=> root.lighting-work-limit-millions;
                                 enabled: root.lighting-enabled;
                                 horizontal-stretch: 1;
-                                edited => { root.lighting-work-limit-editing = true; }
+                                edited => {
+                                    if !root.lighting-work-limit-editing { root.work-limit-before-editing = root.stored-work-limit; }
+                                    root.lighting-work-limit-editing = true;
+                                }
                                 accepted => { root.change-lighting-work-limit(self.text); }
                             }
                             Button { text: "Apply work limit"; enabled: root.lighting-enabled; clicked => { root.change-lighting-work-limit(root.lighting-work-limit-millions); } }

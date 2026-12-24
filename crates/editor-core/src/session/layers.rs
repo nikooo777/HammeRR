@@ -232,6 +232,7 @@ impl Session {
         token: u64,
         version: u64,
     ) -> Result<Value, String> {
+        self.require_seen_draft(actor, "layers")?;
         let draft = self.layer_draft_checked(token, version)?;
         if let Some(error) = &draft.error {
             return Err(error.clone());

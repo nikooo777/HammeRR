@@ -308,6 +308,13 @@ impl Controller {
         })
     }
 
+    pub fn follow(&self, session: &Session) {
+        if self.window.window().is_visible() {
+            let state = session.model_animation();
+            self.form.borrow_mut().update(&self.window, state);
+        }
+    }
+
     pub fn show(&self, session: &Session) -> Result<(), slint::PlatformError> {
         self.window.set_message("".into());
         self.form

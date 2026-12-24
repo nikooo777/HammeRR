@@ -7,6 +7,7 @@ use slint::ComponentHandle;
 use crate::CompileWindow;
 use crate::runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock};
 use crate::session::compilation::BuildSettingsUpdate;
+use crate::session::outside_changes::changed_while_typing;
 use crate::session::{Actor, Session};
 
 mod baked_lightmaps;
@@ -47,6 +48,8 @@ struct RecipeForm {
     revision: u64,
     registry_revision: u64,
     selected: Option<String>,
+    /// What the name field was given.
+    shown_name: String,
     rows: Vec<String>,
 }
 
@@ -423,10 +426,10 @@ fn refresh_current_settings(window: &CompileWindow, session: &Session) {
                 .is_ok_and(compiler::LightingMode::performs_lighting),
     );
     window.set_smoothing_angle(settings["smoothing_angle"].as_u64().unwrap_or_default() as i32);
+    let work_limit = lighting_work::millions(session.compile_options().lighting_work_limit);
+    window.set_stored_work_limit(work_limit.as_str().into());
     if !window.get_lighting_work_limit_editing() {
-        window.set_lighting_work_limit_millions(
-            lighting_work::millions(session.compile_options().lighting_work_limit).into(),
-        );
+        window.set_lighting_work_limit_millions(work_limit.into());
     }
     let bounce_choice = settings["bounce_choices"]
         .as_array()
@@ -456,6 +459,15 @@ fn refresh_current_settings(window: &CompileWindow, session: &Session) {
             .unwrap_or_default()
             .into(),
     );
+}
+
+/// Built-in recipes cannot be renamed, so their name is not in the field.
+fn show_recipe_name(window: &CompileWindow, form: &mut RecipeForm, recipe: &serde_json::Value) {
+    let name = recipe["name"]
+        .as_str()
+        .filter(|_| recipe["builtin"] != true);
+    form.shown_name = name.unwrap_or_default().to_owned();
+    window.set_recipe_name(form.shown_name.as_str().into());
 }
 
 fn refresh_recipes(window: &CompileWindow, session: &Session, form: &RefCell<RecipeForm>) {
@@ -491,14 +503,15 @@ fn refresh_recipes(window: &CompileWindow, session: &Session, form: &RefCell<Rec
             })
             .or_else(|| entries.first());
         if let Some(selected) = selected {
-            form.selected = selected["id"].as_str().map(str::to_owned);
+            let id = selected["id"].as_str().map(str::to_owned);
             let name = selected["name"].as_str().unwrap_or_default();
+            let typed_another = window.get_recipe_name() != form.shown_name;
+            let keeps_typed_name = form.selected == id && typed_another;
+            form.selected = id;
             window.set_selected_recipe(name.into());
-            window.set_recipe_name(if selected["builtin"] == true {
-                "".into()
-            } else {
-                name.into()
-            });
+            if !keeps_typed_name {
+                show_recipe_name(window, &mut form, selected);
+            }
             window.set_custom_recipe_selected(selected["builtin"] == false);
             window.set_recipe_description(
                 selected["description"].as_str().unwrap_or_default().into(),
@@ -554,11 +567,7 @@ fn choose_recipe(
     form.revision = state["revision"].as_u64().unwrap_or_default();
     let name = entry["name"].as_str().unwrap_or_default();
     window.set_selected_recipe(name.into());
-    window.set_recipe_name(if entry["builtin"] == true {
-        "".into()
-    } else {
-        name.into()
-    });
+    show_recipe_name(window, &mut form, entry);
     window.set_custom_recipe_selected(entry["builtin"] == false);
     window.set_recipe_description(entry["description"].as_str().unwrap_or_default().into());
     window.set_message("Choose Apply recipe to use its settings, or save the current settings as a new named recipe.".into());
@@ -895,6 +904,16 @@ impl Controller {
             move |millions| {
                 admitted(&window, &target, |window, shared| {
                     let mut session = lock(shared);
+                    if window.get_lighting_work_limit_editing() {
+                        let limit = session.compile_options().lighting_work_limit;
+                        let stored = lighting_work::millions(limit);
+                        if window.get_work_limit_before_editing() != stored {
+                            let message = changed_while_typing("The limit", &stored);
+                            window.set_work_limit_before_editing(stored.into());
+                            window.set_message(message.into());
+                            return;
+                        }
+                    }
                     let result = lighting_work::parse_millions(&millions).and_then(|limit| {
                         session.update_build_settings(
                             Actor::User,

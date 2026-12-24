@@ -67,6 +67,38 @@ impl Definition {
             .map(|point| (origin + u * point[0] + v * point[1]).to_array())
     }
 
+    /// Source culls overlays whose corners run counterclockwise as seen from the front.
+    pub fn front_facing(self) -> Self {
+        if self.runs_clockwise() {
+            self
+        } else {
+            self.with_reversed_corners()
+        }
+    }
+
+    fn upright(self) -> Self {
+        if self.runs_clockwise() {
+            self.with_reversed_corners()
+        } else {
+            self
+        }
+    }
+
+    fn runs_clockwise(&self) -> bool {
+        let [a, b, c, _] = self.corners().map(DVec3::from_array);
+        (b - a)
+            .cross(c - a)
+            .dot(DVec3::from_array(self.basis_normal))
+            <= 0.0
+    }
+
+    fn with_reversed_corners(mut self) -> Self {
+        self.uv_points.swap(0, 1);
+        self.uv_points.swap(2, 3);
+        self.options.v.swap(0, 1);
+        self
+    }
+
     pub fn covers(&self, side: u32, point: DVec3) -> bool {
         let offset = point - DVec3::from_array(self.basis_origin);
         let spot = DVec2::new(
@@ -451,16 +483,31 @@ fn fit_source(
     vertices: &[DVec3],
     mut options: Options,
 ) -> Result<Definition, String> {
-    let [a, b, c, d] = vertices else {
-        return Err("Overlay fitting requires one convex planar quad face".into());
+    let quad: [DVec3; 4] = vertices
+        .try_into()
+        .map_err(|_| "Overlay fitting requires one convex planar quad face")?;
+    let [right, _] = placement::upright_axes(normal);
+    let bottom_edge = |first: usize| {
+        (quad[(first + 3) % 4] - quad[first])
+            .normalize_or_zero()
+            .dot(right)
     };
-    let origin = (*a + *b + *c + *d) * 0.25;
-    let u = (*d - *a)
+    let first = (1..4).fold(0, |best, next| {
+        if bottom_edge(next) > bottom_edge(best) + BASIS_TOLERANCE {
+            next
+        } else {
+            best
+        }
+    });
+    let [bottom_left, top_left, top_right, bottom_right] =
+        std::array::from_fn(|offset| quad[(first + offset) % 4]);
+    let origin = quad.into_iter().sum::<DVec3>() * 0.25;
+    let u = (bottom_right - bottom_left)
         .try_normalize()
         .ok_or("Overlay fitting requires nondegenerate quad edges")?;
     let v = normal.cross(u);
-    let points = [a, b, c, d].map(|point| {
-        let local = *point - origin;
+    let points = [top_left, bottom_left, bottom_right, top_right].map(|point| {
+        let local = point - origin;
         [local.dot(u), local.dot(v), 0.0]
     });
     options.material = material(&options.material)?;
@@ -494,10 +541,10 @@ pub fn fit_faces(vmf: &Vmf, faces: &[FaceId], options: Options) -> Result<Defini
         definition.sides = faces.iter().map(|face| face.side).collect();
         definition.sides.sort_unstable();
         definition.uv_points = [
-            [mins[0], mins[1], 0.0],
             [mins[0], maxs[1], 0.0],
-            [maxs[0], maxs[1], 0.0],
+            [mins[0], mins[1], 0.0],
             [maxs[0], mins[1], 0.0],
+            [maxs[0], maxs[1], 0.0],
         ];
         definition.validate()?;
         validate_editable_projection(&definition, &definition)?;
@@ -724,7 +771,7 @@ pub fn fit_existing(vmf: &Vmf, id: u32) -> Result<(FaceId, Definition), String> 
         solid: solid.id,
         side: *side,
     };
-    let definition = fit(vmf, face, existing.options)?;
+    let definition = fit(vmf, face, existing.upright().options)?;
     Ok((face, definition))
 }
 
@@ -750,7 +797,7 @@ pub fn fit_existing_refit(
         .ok_or("Overlay reference must belong to the existing source bindings")?;
     faces.remove(index);
     faces.insert(0, reference);
-    let definition = fit_faces(vmf, &faces, existing.options)?;
+    let definition = fit_faces(vmf, &faces, existing.upright().options)?;
     Ok((faces, definition))
 }
 
@@ -878,8 +925,9 @@ pub fn edit_corners(
 ) -> Result<ObjectId, EditError> {
     let (_, definition) =
         with_corners(tx.document().vmf(), id, corners).map_err(EditError::Invalid)?;
+    let stored_v = definition.options.v;
+    let fields = changed_corner_fields(&definition.front_facing(), stored_v);
     let entity = tx.entity_mut(id)?;
-    let fields = corner_fields(&definition);
     if water::is_transition(entity) {
         water::update(entity, fields).map_err(EditError::Invalid)?;
     } else {
@@ -918,7 +966,7 @@ pub fn fit_rebind_faces(
     if previous.len() == 1 && sources.len() == 1 {
         return Ok((previous, fit_rebind(vmf, id, sources[0])?));
     }
-    let definition = fit_faces(vmf, sources, existing.options)?;
+    let definition = fit_faces(vmf, sources, existing.upright().options)?;
     if previous.iter().copied().collect::<BTreeSet<_>>()
         == sources.iter().copied().collect::<BTreeSet<_>>()
     {
@@ -966,6 +1014,11 @@ fn write_projection(
     definition: &Definition,
     update_bindings: bool,
 ) -> Result<ObjectId, EditError> {
+    let stored_v = existing_definition(tx.document().vmf(), id)
+        .map_err(EditError::Invalid)?
+        .options
+        .v;
+    let definition = &definition.clone().front_facing();
     let entity = tx.entity_mut(id)?;
     let mut fields = [
         ("BasisOrigin", definition.basis_origin),
@@ -987,7 +1040,7 @@ fn write_projection(
                 .join(" "),
         ));
     }
-    fields.extend(corner_fields(definition));
+    fields.extend(changed_corner_fields(definition, stored_v));
     entity.properties.set(
         "origin",
         format_vec3(DVec3::from_array(definition.basis_origin)),
@@ -1008,6 +1061,24 @@ fn corner_fields(definition: &Definition) -> impl Iterator<Item = (String, Strin
         .iter()
         .enumerate()
         .map(|(index, point)| (format!("uv{index}"), format_vec3(DVec3::from_array(*point))))
+}
+
+fn changed_corner_fields(definition: &Definition, stored_v: [f32; 2]) -> Vec<(String, String)> {
+    if definition.options.v == stored_v {
+        corner_fields(definition).collect()
+    } else {
+        texture_corner_fields(definition)
+    }
+}
+
+fn texture_corner_fields(definition: &Definition) -> Vec<(String, String)> {
+    let [start, end] = definition
+        .options
+        .v
+        .map(|value| format_number(f64::from(value)));
+    corner_fields(definition)
+        .chain([("StartV".into(), start), ("EndV".into(), end)])
+        .collect()
 }
 
 pub fn create(
@@ -1050,6 +1121,7 @@ fn create_definition(
     definition: &Definition,
     water_transition: bool,
 ) -> Result<ObjectId, EditError> {
+    let definition = &definition.clone().front_facing();
     let options = &definition.options;
     let mut properties = vec![
         ("material".into(), options.material.clone()),

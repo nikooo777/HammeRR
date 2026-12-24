@@ -4,7 +4,7 @@ use source_formats::fgd::{Catalog, Class, Io, Property};
 use source_formats::keyvalues::Node;
 use source_formats::vmf::{Entity, Properties, Solid, VisGroup, Vmf};
 
-use super::{ScanWork, incoming_match, properties_work, scan_visit};
+use super::{Destination, Findable, Others, ScanWork, Work, properties_work, scan_visit};
 use crate::Document;
 use crate::metadata::{InputBudget, MAX_DEPTH, MAX_NODES};
 
@@ -26,9 +26,11 @@ pub(super) fn scan_checked(
     let mut references = Vec::new();
     scan_visit(
         document,
+        &Others::default(),
         &|name| catalog.class(name),
         (captured.name_bytes, captured.classes.len()),
         &mut work,
+        &|_| true,
         &mut |reference, _| {
             references.push(reference.to_owned());
             Ok(false)
@@ -300,15 +302,22 @@ fn has_incoming_with_work(
         remaining: limit,
         checkpoint: Some(checkpoint),
     };
-    let mut names = Vec::with_capacity(targets.len());
+    let mut destinations = Vec::with_capacity(targets.len());
     for &id in targets {
         work.charge(document.vmf().entities.len())?;
         let entity = document.entity(id).ok_or("Entity no longer exists")?;
         work.charge(properties_work(entity, "targetname"))?;
-        names.push((id, entity.properties.get("targetname").unwrap_or_default()));
+        destinations.push(Destination::of(entity));
     }
+    for entity in &document.vmf().entities {
+        work.charge(properties_work(entity, "targetname"))?;
+        work.charge(properties_work(entity, "classname"))?;
+    }
+    let findable = Findable::in_map(document);
+    let mut lookups = Work::new();
     scan_visit(
         document,
+        &Others::default(),
         &|name| {
             catalog
                 .classes
@@ -317,20 +326,17 @@ fn has_incoming_with_work(
         },
         (catalog.name_bytes, catalog.classes.len()),
         &mut work,
+        &|_| true,
         &mut |reference, work| {
-            for &(id, name) in &names {
+            for destination in &destinations {
                 work.charge(
-                    name.len()
+                    destination
+                        .name
+                        .len()
                         .saturating_add(reference.target.len())
                         .saturating_add(1),
                 )?;
-                if incoming_match(
-                    reference.source,
-                    reference.target,
-                    reference.declared,
-                    id,
-                    name,
-                ) {
+                if reference.may_lead_to(destination, &findable, &mut lookups)? {
                     return Ok(true);
                 }
             }

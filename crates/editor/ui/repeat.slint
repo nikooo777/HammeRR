@@ -146,7 +146,7 @@ export component RepeatPanel inherits ToolPanel {
             label: "First number"; inset: false;
             SpinBox { horizontal-stretch: 1; minimum: 1; maximum: 1000000; value <=> RepeatTool.name-start; edited => { RepeatTool.invalidate(); } }
         }
-        FieldRow {
+        if RepeatTool.name-style != 2: FieldRow {
             label: "Inside links"; inset: false;
             ComboBox { horizontal-stretch: 1; model: ["Point to the copy", "Keep pointing to the original"]; current-index <=> RepeatTool.internal-links; accessible-label: "Links between the copied objects"; selected => { RepeatTool.invalidate(); } }
         }

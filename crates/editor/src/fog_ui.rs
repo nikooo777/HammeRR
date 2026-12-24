@@ -12,6 +12,7 @@ use crate::session::fog::{
     Channel, Command, InitialRadialContext, RenderPassKind, SelectionMode, Settings,
     TriggerTouchKind, WaterRadialContext,
 };
+use crate::session::outside_changes::changed_while_typing;
 use crate::session::{Actor, Session};
 
 const REPORT_INTERVAL: Duration = Duration::from_millis(125);
@@ -686,7 +687,19 @@ fn playback_status(report: &Value) -> String {
     status
 }
 
+fn stored_scene_display(session: &Session) -> String {
+    let report = session.scene_display_state();
+    if report["requested_mode"] != "hdr" {
+        return "Legacy".into();
+    }
+    format!(
+        "HDR at {} EV",
+        scalar_text(&report["requested_exposure_ev"])
+    )
+}
+
 fn present_scene_display(window: &FogWindow, session: &Session) {
+    window.set_stored_scene_display(stored_scene_display(session).into());
     let report = session.scene_display_state();
     let requested_hdr = report["requested_mode"] == "hdr";
     if !window.get_scene_display_dirty() {
@@ -751,6 +764,14 @@ fn present_scene_display(window: &FogWindow, session: &Session) {
 fn apply_scene_display(window: &FogWindow, target: &DocumentContinuation) {
     let result = target.upgrade().and_then(|access| {
         access.with_session(|session| {
+            let stored = stored_scene_display(session);
+            if window.get_scene_display_dirty()
+                && window.get_scene_display_before_editing() != stored
+            {
+                let message = changed_while_typing("The scene display", &stored);
+                window.set_scene_display_before_editing(stored.into());
+                return Err(message);
+            }
             match window.get_scene_display_mode_index() {
                 0 => session.set_scene_display(Some("legacy"), None)?,
                 1 => {
@@ -1013,6 +1034,7 @@ fn present(window: &FogWindow, form: &RefCell<Form>, session: &Session) -> Resul
         0 => "".into(),
         events => crate::count::count(events as usize, "event", "events").into(),
     });
+    window.set_stored_time(clock.time_seconds as f32);
     if !window.get_scrub_dirty() {
         window.set_time_value(clock.time_seconds as f32);
     }
@@ -1427,6 +1449,12 @@ impl Controller {
             unavailable(&self.window, &error);
         }
         self.window.show_in_front()
+    }
+
+    /// Shows what others changed without waiting for the next report.
+    pub fn follow(&self, session: &Session) {
+        self.form.borrow_mut().refreshed = None;
+        self.refresh(session);
     }
 
     pub fn refresh(&self, session: &Session) {

@@ -59,9 +59,10 @@ impl EditorServer {
                     access.start_sky3d_preview(Actor::Agent)
                 } else {
                     access.with_shared(|shared| {
-                        let request = lock(shared).begin_sky3d_preview(Actor::Agent)?;
+                        let request =
+                            ToolSession::lock(shared).begin_sky3d_preview(Actor::Agent)?;
                         let completed = request.run();
-                        lock(shared).finish_sky3d_preview(Actor::Agent, completed)
+                        ToolSession::lock(shared).finish_sky3d_preview(Actor::Agent, completed)
                     })
                 }
             }
@@ -69,7 +70,7 @@ impl EditorServer {
                 if args.enabled.is_some() || args.camera.is_some() || args.background.is_some() {
                     return Err("Cancel accepts only action".into());
                 }
-                self.session().cancel_sky3d_preview()
+                self.session().cancel_sky3d_preview(None)
             }
         })
     }

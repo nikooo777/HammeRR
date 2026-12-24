@@ -19,8 +19,8 @@ impl State {
         self.draft.as_ref().map(|draft| {
             serde_json::json!([
                 self.serial,
-                self.assets,
                 draft.token,
+                self.assets,
                 draft.entities,
                 draft
                     .choice
@@ -467,6 +467,7 @@ impl Session {
     }
 
     pub fn apply_particle_choice(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
+        self.require_seen_draft(actor, "particle_choice")?;
         self.ensure_not_closing()?;
         let draft = self.checked_particle_choice(token)?;
         let entities = draft.entities.clone();

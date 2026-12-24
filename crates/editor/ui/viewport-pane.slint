@@ -28,6 +28,7 @@ export component ViewportPaneView inherits Rectangle {
     in property <bool> crosshair;
     in property <int> capture-pane: -1;
     in property <float> scale-factor: 1;
+    out property <bool> has-hover: touch.has-hover;
     out property <length> content-width: touch.width;
     out property <length> content-height: touch.height;
     out property <int> pixel-width: round(touch.width / 1px * root.scale-factor);

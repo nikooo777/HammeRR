@@ -1,6 +1,8 @@
 // Copyright © SixtyFPS GmbH <info@slint.dev>
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 
+import { SliderDrag } from "slider-base.slint";
+
 export component SpinBoxBase {
     in property <int> minimum;
     in property <int> maximum: 100;
@@ -18,6 +20,9 @@ export component SpinBoxBase {
 
     callback edited(value: int);
 
+    /// A held key stops at the first refusal. The value may belong to something else by then.
+    private property <string> repeating-key;
+
     public function update-value(value: int) {
         if root.value == value || (value >= root.minimum && value <= root.maximum) {
             root.value = value;
@@ -30,20 +35,34 @@ export component SpinBoxBase {
     }
 
     public function increment() {
-        if !root.read-only {
-           root.update-value(root.value + root.step-size);
-           root.update-text-and-cursor();
-        }
+        root.step(root.step-size);
     }
 
     public function decrement() {
-        if !root.read-only {
-           root.update-value(root.value - root.step-size);
-           root.update-text-and-cursor();
+        root.step(-root.step-size);
+    }
+
+    function step(amount: int) {
+        if !root.read-only && !SliderDrag.refuses-number(false) {
+            root.add(amount);
         }
     }
 
-    private property <length> scroll-delta: 2px;
+    function step-by-key(amount: int, event: KeyEvent) {
+        if event.repeat && root.repeating-key != event.text {
+            return;
+        }
+        root.repeating-key = "";
+        if !SliderDrag.refuses-number-key(event.repeat) {
+            root.add(amount);
+            root.repeating-key = event.text;
+        }
+    }
+
+    function add(amount: int) {
+        root.update-value(root.value + amount);
+        root.update-text-and-cursor();
+    }
 
     forward-focus: text-input;
 
@@ -52,7 +71,10 @@ export component SpinBoxBase {
     }
 
     changed has-focus => {
-        if !root.has-focus {
+        root.repeating-key = "";
+        if root.has-focus {
+            SliderDrag.number-focused();
+        } else {
             root.set-text-to-value();
         }
     }
@@ -64,24 +86,6 @@ export component SpinBoxBase {
     function update-text-and-cursor() {
         root.set-text-to-value();
         text-input.set-selection-offsets(text-input.text.character-count, text-input.text.character-count);
-    }
-
-    TouchArea {
-        enabled: root.enabled && !root.read-only;
-
-        scroll-event(event) => {
-            if event.delta-y > 0 {
-                root.increment();
-                return accept;
-            }
-
-            if event.delta-y < 0 {
-                root.decrement();
-                return accept;
-            }
-
-            reject
-        }
     }
 
     text-input := TextInput {
@@ -98,12 +102,12 @@ export component SpinBoxBase {
 
         key-pressed(event) => {
             if !root.read-only && event.text == Key.UpArrow {
-                root.increment();
+                root.step-by-key(root.step-size, event);
                 return accept;
             }
 
             if !root.read-only && event.text == Key.DownArrow {
-                root.decrement();
+                root.step-by-key(-root.step-size, event);
                 return accept;
             }
 
@@ -118,7 +122,11 @@ export component SpinBoxBase {
 
         edited => {
             if self.text.is-float() && self.text.to-float() != root.value {
-                root.update-value(self.text.to-float());
+                if SliderDrag.refuses-number(true) {
+                    root.set-text-to-value();
+                } else {
+                    root.update-value(self.text.to-float());
+                }
             } else if !self.text.is-float() && self.text != "" {
                 root.set-text-to-value();
             }

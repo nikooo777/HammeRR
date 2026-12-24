@@ -13,6 +13,7 @@ use super::{Actor, Session};
 mod scene;
 use scene::Scene;
 
+pub(super) const ARRANGEMENT: &str = "arrangement";
 const MAX_PROPS: usize = 32;
 const MAX_SNAPSHOT: usize = 64 * 1024 * 1024;
 
@@ -152,6 +153,18 @@ impl State {
         self.draft
             .as_ref()
             .map(|draft| json!({"token":self.serial,"owner":draft.actor.label()}))
+    }
+
+    pub(super) fn prepared_or_pending(&self) -> Option<Value> {
+        let actor = match (&self.pending, &self.draft) {
+            (Some(request), _) => request.actor,
+            (None, draft) => draft.as_ref()?.actor,
+        };
+        Some(json!({
+            "token": self.serial,
+            "owner": actor.label(),
+            "pending": self.pending.is_some(),
+        }))
     }
 
     pub(super) fn close_work(&self) -> Value {
@@ -364,6 +377,7 @@ impl Session {
         token: u64,
         ids: BTreeSet<u32>,
     ) -> Result<Value, String> {
+        self.require_seen_draft(actor, ARRANGEMENT)?;
         if self.compiling() || self.launching() {
             return Err("Wait for the build or launch before baking physics".into());
         }
@@ -390,6 +404,7 @@ impl Session {
     }
 
     pub fn cancel_arrangement(&mut self, actor: Actor, token: u64) -> Result<(), String> {
+        self.require_seen_draft(actor, ARRANGEMENT)?;
         self.geometry.arrangement.check_owner(actor, token)?;
         self.clear_arrangement();
         Ok(())

@@ -216,12 +216,9 @@ impl Session {
         if !matches {
             return Err("Rope preview result belongs to an expired request".into());
         }
-        let preserve_cancelled_frame = self
-            .rope_preview
-            .pending
-            .as_ref()
-            .unwrap()
-            .preserve_cancelled_frame;
+        let pending = self.rope_preview.pending.as_ref().unwrap();
+        let preserve_cancelled_frame = pending.preserve_cancelled_frame;
+        self.count_action(pending.actor);
         if !completed.key.current(self) {
             self.unavailable_rope_preview(
                 "stale",
@@ -349,6 +346,9 @@ impl Session {
             .is_none_or(|pending| pending.token != token)
         {
             return Err("Rope preview request is expired".into());
+        }
+        if let Some(pending) = &self.rope_preview.pending {
+            self.count_action(pending.actor);
         }
         self.unavailable_rope_preview("failed", Some(error));
         Ok(())
@@ -618,6 +618,12 @@ impl Session {
         self.check_rope_snapshot(expected)?;
         self.preflight_rope_preview();
         match command {
+            Command::Pause if !self.rope_preview.playing && !self.rope_preview.worker.busy() => {
+                Ok(Update::State(self.rope_preview_state()))
+            }
+            Command::Cancel if self.rope_preview.is_cancelled() => {
+                Ok(Update::State(self.rope_preview_state()))
+            }
             Command::Pause | Command::Cancel => {
                 let clear = matches!(command, Command::Cancel);
                 self.rope_preview.playing = false;

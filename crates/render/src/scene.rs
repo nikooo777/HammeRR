@@ -2651,6 +2651,20 @@ impl SceneMesh {
                     &mut issues,
                 )
             });
+        let visible_entities = vmf
+            .entities
+            .iter()
+            .filter(|entity| !entity.hidden && include(ObjectId::Entity(entity.id)))
+            .chain(
+                reference_surfaces
+                    .into_iter()
+                    .flat_map(|layer| layer.points.iter().map(|point| point.entity)),
+            )
+            .collect::<Vec<_>>();
+        let light_targets = light::scene_targets(&visible_entities, |name| {
+            let material = library.load(fs, name);
+            library.get(material).origin
+        });
         let mut builder = Builder {
             authored_surfaces,
             water: None,
@@ -2698,16 +2712,7 @@ impl SceneMesh {
             displacements: terrain.meshes,
             terrain_geometry: terrain.geometries,
             unshaded_terrain: terrain.unshaded,
-            light_targets: light::scene_targets(
-                vmf.entities
-                    .iter()
-                    .filter(|entity| !entity.hidden && include(ObjectId::Entity(entity.id)))
-                    .chain(
-                        reference_surfaces
-                            .into_iter()
-                            .flat_map(|layer| layer.points.iter().map(|point| point.entity)),
-                    ),
-            ),
+            light_targets,
         };
         for solid in &vmf.world.solids {
             let id = ObjectId::Solid(solid.id);

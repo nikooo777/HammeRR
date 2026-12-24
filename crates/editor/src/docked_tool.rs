@@ -7,7 +7,9 @@ use slint::ComponentHandle;
 
 use crate::AppWindow;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
-use crate::session::{Pointer, Session};
+use crate::session::{DrawingPlane, Pointer, Session};
+
+const OTHER_MAP: &str = "Another map was opened. Check the tool, then try again.";
 
 const DRAWN_TOOL_TEXTURES: [&str; 3] =
     ["tools/toolsnodraw", "tools/toolsskybox", "tools/toolsskip"];
@@ -18,6 +20,32 @@ pub fn drawing_material(selected: &str) -> &str {
     } else {
         selected
     }
+}
+
+pub fn check_same_map(session: &Session, generation: u64) -> Result<(), String> {
+    if session.document_generation() == generation {
+        Ok(())
+    } else {
+        Err(OTHER_MAP.into())
+    }
+}
+
+pub fn selection_stamp(session: &Session) -> String {
+    format!(
+        "{}:{}:{:?}",
+        session.document_generation(),
+        session.document().revision(),
+        session.selected_ids()
+    )
+}
+
+pub fn has_same_selection(before: &str, now: &str) -> bool {
+    let without_revision = |stamp: &str| {
+        let (generation, rest) = stamp.split_once(':')?;
+        let (_, selected) = rest.split_once(':')?;
+        Some((generation.to_owned(), selected.to_owned()))
+    };
+    without_revision(before) == without_revision(now)
 }
 
 pub struct RestingPoint {
@@ -128,8 +156,8 @@ pub fn pick_point(
     session: &mut Session,
     camera: Camera,
     pointer: Pointer,
+    plane: DrawingPlane,
 ) -> Result<DVec3, String> {
-    let plane = session.polygon_drawing_plane(camera, pointer)?;
     let corner = session.polygon_corner_at(camera, pointer, plane.axis, plane.position)?;
     let [u, v, w] = plane.axis.indices();
     let mut point = DVec3::ZERO;

@@ -50,7 +50,7 @@ fn rows(
         records
             .into_iter()
             .map(|record| {
-                let reached = record.targets.len();
+                let reached = record.target_count + record.targets_in_instances;
                 let (label, detail) = record
                     .spec
                     .map(|spec| {
@@ -106,7 +106,9 @@ pub fn timing(delay: f32, times: i32) -> String {
 
 fn group_summary(entities: String) -> String {
     let members = entities.split("; ").collect::<Vec<_>>();
-    if members.len() < 2 || !members.iter().all(|member| member.contains(" · entity:")) {
+    let is_member =
+        |member: &&str| member.contains(" · entity:") || member.ends_with(" · in an instance");
+    if members.len() < 2 || !members.iter().all(is_member) {
         return entities;
     }
     let classes = members
@@ -194,16 +196,11 @@ pub fn refresh(window: &ConnectionWindow, session: &Session) {
     let edited = session
         .connection_draft()
         .and_then(|draft| Some((draft.source, draft.index?)));
-    window.set_outgoing(rows(
-        session.connection_records(source).unwrap_or_default(),
-        None,
-        edited,
-    ));
-    window.set_incoming(rows(
-        session.incoming_connections(source).unwrap_or_default(),
-        Some(session),
-        edited,
-    ));
+    let outgoing = session.connection_records(source).unwrap_or_default();
+    window.set_outgoing(rows(outgoing, None, edited));
+    let incoming = session.incoming_connections(source);
+    window.set_incoming_problem(incoming.as_ref().err().cloned().unwrap_or_default().into());
+    window.set_incoming(rows(incoming.unwrap_or_default(), Some(session), edited));
     let Some(draft) = session.connection_draft() else {
         window.set_editing(false);
         window.set_can_apply(false);
@@ -227,6 +224,7 @@ pub fn refresh(window: &ConnectionWindow, session: &Session) {
     });
     let outputs = session.connection_outputs(source);
     let inputs = session.connection_inputs(source, &fields.target);
+    let inputs = inputs.unwrap_or_default();
     window.set_output_help(
         outputs
             .iter()

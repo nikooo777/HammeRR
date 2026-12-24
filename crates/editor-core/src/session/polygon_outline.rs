@@ -1,5 +1,9 @@
 use glam::{DVec2, DVec3};
-use map_core::{primitive::Axis, query, surface::FaceId};
+use map_core::{
+    primitive::Axis,
+    query::{self, Ray, SurfaceHit},
+    surface::FaceId,
+};
 use render::Camera;
 
 use super::{Pointer, Session};
@@ -58,6 +62,25 @@ impl Session {
         camera: Camera,
         pointer: Pointer,
     ) -> Result<DrawingPlane, String> {
+        self.plane_under(camera, pointer, |session, ray| {
+            session.surface_behind_triggers(&[], ray, true)
+        })
+    }
+
+    pub fn measuring_plane(
+        &mut self,
+        camera: Camera,
+        pointer: Pointer,
+    ) -> Result<DrawingPlane, String> {
+        self.plane_under(camera, pointer, Self::visible_surface)
+    }
+
+    fn plane_under(
+        &mut self,
+        camera: Camera,
+        pointer: Pointer,
+        surface: impl FnOnce(&mut Self, Ray) -> Result<SurfaceHit, String>,
+    ) -> Result<DrawingPlane, String> {
         let elevation = self.spatial.elevation;
         if let Some((_, _, normal)) = camera.projection.axes() {
             return Ok(DrawingPlane {
@@ -67,7 +90,7 @@ impl Session {
             });
         }
         let ray = self.pointer_ray(camera, pointer)?;
-        let Ok(surface) = self.placement_surface(&[], ray, true) else {
+        let Ok(surface) = surface(self, ray) else {
             return Ok(DrawingPlane {
                 axis: Axis::Z,
                 position: elevation,
@@ -108,7 +131,7 @@ impl Session {
     ) -> Result<OverlaySpot, String> {
         let ray = self.pointer_ray(camera, pointer)?;
         let surface = self
-            .placement_surface(&[], ray, true)
+            .surface_behind_triggers(&[], ray, true)
             .map_err(|_| "Click a brush or terrain surface.")?;
         let (Some(solid), Some(side)) = (surface.hit.solid, surface.hit.side) else {
             return Err("Overlays go on brushes and terrain, not on models.".into());

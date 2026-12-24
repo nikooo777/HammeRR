@@ -1,13 +1,16 @@
 use glam::DVec3;
-use source_formats::bsp::{Bsp, Face, Lighting, LightingKind, RgbExp32, TexInfo};
+use source_formats::bsp::{
+    Bsp, Face, Lighting, LightingKind, MAX_LIGHTING_BYTES, RgbExp32, TexInfo,
+};
 
 use super::Occluder;
 use super::bake::{Budget, OriginContext, Plan, Share};
 use super::shadows::ShadowIndex;
+use super::work_pool::Limit;
 use crate::SkyQuality;
 use crate::map::Map;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const LIGHTMAP_SCALE: f64 = 255.0;
 const GOLDEN_ANGLE: f64 = 2.399_963_229_728_653;
@@ -164,9 +167,8 @@ pub(super) fn bake(
             .map_err(|error| error.to_string())?
             .ok_or("Bounce source lighting is missing")?,
     };
-    let _emitted_allocation = budget.reserve_bytes(source_formats::bsp::MAX_LIGHTING_BYTES)?;
-    let mut emitted =
-        Vec::with_capacity(source_formats::bsp::MAX_LIGHTING_BYTES / size_of::<RgbExp32>());
+    let _emitted_allocation = budget.reserve_bytes(MAX_LIGHTING_BYTES)?;
+    let mut emitted = Vec::with_capacity(MAX_LIGHTING_BYTES / size_of::<RgbExp32>());
     let _face_allocation = budget.reserve::<Face>(ctx.faces.len())?;
     let current_faces;
     let direct_faces = match direct {
@@ -178,7 +180,7 @@ pub(super) fn bake(
             &current_faces
         }
     };
-    let _baked_allocation = budget.reserve_bytes(source_formats::bsp::MAX_LIGHTING_BYTES)?;
+    let _baked_allocation = budget.reserve_bytes(MAX_LIGHTING_BYTES)?;
     let receivers = Receivers {
         instances: ctx.instances,
         map: ctx.map,
@@ -208,11 +210,6 @@ pub(super) fn bake(
         .zip(receivers.bake_all(budget, ctx.report)?)
     {
         let start = std::mem::size_of_val(emitted.as_slice());
-        if start + std::mem::size_of_val(baked.colors.as_slice())
-            > source_formats::bsp::MAX_LIGHTING_BYTES
-        {
-            return Err("Bounced lighting exceeds Source's 16 MiB limit".into());
-        }
         emitted.extend_from_slice(&baked.colors);
         ctx.faces[plan.face].styles = baked.styles;
         ctx.faces[plan.face].light_offset = start as i32 + baked.offset;
@@ -262,7 +259,7 @@ struct Failure {
 #[derive(Default)]
 struct Queue {
     next: AtomicUsize,
-    spent: AtomicU64,
+    retained_bytes: AtomicUsize,
     stopped: AtomicBool,
     failure: Mutex<Option<Failure>>,
 }
@@ -284,11 +281,12 @@ struct Finished {
     baked: Vec<(usize, Baked)>,
     work: usize,
     samples: u64,
+    outcome: Result<(), String>,
 }
 
 fn worker_count(plans: usize) -> usize {
     std::thread::available_parallelism()
-        .map_or(1, |count| count.get().saturating_sub(1))
+        .map_or(1, |count| count.get().saturating_sub(1).max(2))
         .min(plans)
         .max(1)
 }
@@ -302,53 +300,84 @@ impl Receivers<'_> {
         let queue = Queue::default();
         let share = budget.share();
         let finished = std::thread::scope(|scope| {
-            (0..worker_count(self.plans.len()))
-                .map(|_| scope.spawn(|| self.work(&queue, &share)))
-                .collect::<Vec<_>>()
-                .into_iter()
-                .map(|worker| {
-                    worker
-                        .join()
-                        .unwrap_or_else(|_| Err("A lighting worker stopped unexpectedly".into()))
+            let started = (0..worker_count(self.plans.len()))
+                .map_while(|_| {
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, || self.work(&queue, &share))
+                        .ok()
                 })
-                .collect::<Result<Vec<_>, String>>()
-        })?;
+                .collect::<Vec<_>>();
+            if started.is_empty() {
+                return vec![Ok(self.work(&queue, &share))];
+            }
+            started
+                .into_iter()
+                .map(std::thread::ScopedJoinHandle::join)
+                .collect::<Vec<_>>()
+        });
         let mut baked = self.plans.iter().map(|_| None).collect::<Vec<_>>();
-        let mut charged = Ok(());
-        for group in finished {
-            charged = charged.and(budget.absorb(group.work, group.samples));
+        let mut workers = Ok(());
+        for worker in finished {
+            let Ok(group) = worker else {
+                workers = Err("A lighting worker stopped unexpectedly".to_owned());
+                continue;
+            };
+            let recorded = budget.absorb(group.work, group.samples);
+            workers = workers.and(recorded).and(group.outcome);
             for (index, face) in group.baked {
                 baked[index] = Some(face);
             }
+        }
+        if let Some(message) = share.exhausted() {
+            return Err(message);
         }
         if let Some(failure) = queue.failure.into_inner().unwrap() {
             report.diagnostics.extend(failure.report.diagnostics);
             return Err(failure.message);
         }
-        charged?;
+        workers?;
         baked
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| "A lighting worker skipped a surface".into())
     }
 
-    fn work(&self, queue: &Queue, share: &Share<'_>) -> Result<Finished, String> {
+    fn work(&self, queue: &Queue, share: &Share<'_>) -> Finished {
         let mut budget = share.budget();
-        let mut workspace =
-            super::surface_samples::Workspace::new(self.workspace_vertices, &mut budget)?;
         let mut baked = Vec::new();
+        let outcome = self.bake_queued(queue, &mut budget, &mut baked);
+        if outcome.is_err() {
+            queue.stopped.store(true, Ordering::Relaxed);
+        }
+        Finished {
+            baked,
+            work: budget.work(),
+            samples: budget.finished_samples(),
+            outcome,
+        }
+    }
+
+    fn bake_queued(
+        &self,
+        queue: &Queue,
+        budget: &mut Budget<'_>,
+        baked: &mut Vec<(usize, Baked)>,
+    ) -> Result<(), String> {
+        let mut workspace =
+            super::surface_samples::Workspace::new(self.workspace_vertices, budget)?;
         while !queue.stopped.load(Ordering::Relaxed) {
             let index = queue.next.fetch_add(1, Ordering::Relaxed);
             let Some(plan) = self.plans.get(index) else {
                 break;
             };
             let mut report = crate::Report::default();
-            let before = budget.work();
-            budget.set_spent(share.work + queue.spent.load(Ordering::Relaxed));
-            let result = self.bake(plan, &mut workspace, &mut budget, &mut report);
-            queue
-                .spent
-                .fetch_add((budget.work() - before) as u64, Ordering::Relaxed);
+            let result = self.bake(
+                plan,
+                &mut workspace,
+                &queue.retained_bytes,
+                budget,
+                &mut report,
+            );
             match result {
                 Ok(face) => baked.push((index, face)),
                 Err(message) => queue.fail(Failure {
@@ -358,17 +387,14 @@ impl Receivers<'_> {
                 }),
             }
         }
-        Ok(Finished {
-            baked,
-            work: budget.work(),
-            samples: budget.finished_samples(),
-        })
+        Ok(())
     }
 
     fn bake(
         &self,
         plan: &Plan,
         workspace: &mut super::surface_samples::Workspace,
+        retained_bytes: &AtomicUsize,
         budget: &mut Budget<'_>,
         report: &mut crate::Report,
     ) -> Result<Baked, String> {
@@ -490,7 +516,15 @@ impl Receivers<'_> {
                 samples += usize::from(positive);
             }
         }
-        let mut colors = Vec::new();
+        let color_count = channels.color_count();
+        let bytes = color_count * size_of::<RgbExp32>();
+        if retained_bytes.fetch_add(bytes, Ordering::Relaxed) + bytes > MAX_LIGHTING_BYTES {
+            return Err(budget.exhausted(
+                Limit::StoredLight,
+                "Bounced lighting exceeds Source's 16 MiB limit".into(),
+            ));
+        }
+        let mut colors = Vec::with_capacity(color_count);
         let (styles, offset, _) = channels.emit(&mut colors)?;
         Ok(Baked {
             colors,

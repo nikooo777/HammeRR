@@ -22,6 +22,7 @@ KeyFrame**. One Undo removes both. The [rope preview](#preview-a-rope) turns on 
 that the new rope stays visible.
 
 The ends stay at fixed world positions. They do not follow the objects you clicked.
+Clicks go through trigger volumes, because nothing can hang on one.
 Add or cancel the rope before saving, compiling or playing.
 
 The panel starts with `cable/rope`, Slack 150 and Width 2. Use `cable/cable` or
@@ -123,8 +124,8 @@ ordinary endpoint-helper bounds.
 ## Limits
 
 - A rope end accepts visible world and `func_detail` brushes, terrain and
-  models that stay in place. It keeps its place in the map, so physics props,
-  parented models, brush entities and instance contents are refused. **Add rope** checks the map, surfaces and
+  models that stay in place. It keeps its place in the map, so doors, animated or
+  physics props, parented models, brush entities and instance contents are refused. **Add rope** checks the map, surfaces and
   material again and refuses stale placement. Click the start
   again when the map changed in between.
 - The placement span uses five seconds of settling with gravity 1500 units/s²,

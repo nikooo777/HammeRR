@@ -13,6 +13,7 @@ Put a sign, poster, stain or road marking on a wall, floor or terrain. Use a [de
 5. Press **Enter** or click **Add overlay**. Click another surface to place the next one.
 
 An overlay that reaches past the edge continues on connected faces in the same plane.
+CS:S shows an overlay only when its corners run clockwise. The editor saves them that way and stores the **Down** range from 1 to 0, which keeps the picture upright. The compiler corrects older overlays.
 **Texture size** restores the size of the picture. Press **Esc** to discard the overlay and close the tool.
 
 ![Ivy placed on the chapel tower from the Place overlay panel](images/tool-overlay.png)
@@ -22,7 +23,7 @@ An overlay that reaches past the edge continues on connected faces in the same p
 1. Open **Brush → Materials → Fit overlays to faces…**, or choose **Fit to faces** in the **Overlays** panel.
 2. Choose a material.
 3. Click a face. Hold **Ctrl** and click to add up to 64 world or `func_detail` faces. Include a quad to set the projection axes.
-4. The overlay appears at once. Set a **Name**, or open **Texture and fading** for the texture range, the order and the fade distances.
+4. The overlay appears upright at once. Set a **Name**, or open **Texture and fading** for the texture range, the order and the fade distances.
 5. Press **Enter** or click **Apply**. Press **Esc** to discard it and close the tool.
 
 Select coplanar faces that face the same direction. Joined or sculpted terrain can share an overlay when the base quads have a common plane. On sculpted terrain, the fit uses the base plane and the projection follows the displaced surface.
@@ -51,7 +52,7 @@ Crossed or collapsed corners are refused.
 | **Refit to its faces** | Stretches the overlay over its faces again. With several faces, choose the one that sets the direction under **Refit to**. |
 | **Move to other faces…** | Click the new faces, then apply. |
 
-Both keep the name, settings and connections of the overlay. Use **Undo** to go back.
+Both turn the picture upright and keep the name, settings and connections of the overlay. A mirrored picture stays mirrored. Use **Undo** to go back.
 
 **Clip**, **Carve** and removing terrain triangles keep the overlay on what remains of its faces. New cut faces do not get the overlay. An edit that removes all of its area fails. Refit the overlay after moving its faces.
 

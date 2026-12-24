@@ -353,7 +353,9 @@ impl Owner {
                     .iter()
                     .find(|(_, host)| host.borrow().document_id() == active)
             {
-                host.borrow().window.set_active(false)?;
+                let host = host.borrow();
+                host.window.settle_typed_value(focus)?;
+                host.window.set_active(false)?;
             }
             if let Err(error) = editor_ui::activate_document_view(app) {
                 let restored = self.restore_presentation();
@@ -576,10 +578,17 @@ fn dispatch(owner: &SharedOwner) {
         };
         let _ = command.reply.send(result);
     }
+    follow_drafts(owner);
     if owner.borrow().presentation_dirty || owner.borrow().refreshed.elapsed() >= REFRESH_INTERVAL {
         owner.borrow_mut().refreshed = Instant::now();
         tabs::refresh(owner);
         controls::refresh(owner);
+    }
+}
+
+fn follow_drafts(owner: &SharedOwner) {
+    for (_, host) in &owner.borrow().hosts {
+        host.borrow().window.follow_drafts();
     }
 }
 

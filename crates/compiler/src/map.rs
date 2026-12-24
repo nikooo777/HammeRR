@@ -616,17 +616,7 @@ impl<'a> Map<'a> {
                 }
                 continue;
             }
-            if classname.eq_ignore_ascii_case("info_overlay")
-                || classname.eq_ignore_ascii_case("info_overlay_transition")
-            {
-                continue;
-            }
-            if classname.eq_ignore_ascii_case("prop_static")
-                || classname.eq_ignore_ascii_case("info_lighting")
-                || classname.eq_ignore_ascii_case("prop_detail")
-                || classname.eq_ignore_ascii_case("detail_prop")
-                || classname.eq_ignore_ascii_case("prop_detail_sprite")
-            {
+            if map_core::light::is_not_compiled_as_entity(&classname) {
                 continue;
             }
             if map_core::brush::is_detail(entity) {

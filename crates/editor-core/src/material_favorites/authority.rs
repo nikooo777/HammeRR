@@ -90,7 +90,12 @@ impl Authority {
     pub(crate) fn reload(&self) -> Result<Status, String> {
         let mut state = self.lock();
         let store = state.store.as_ref().ok_or(RELOAD_UNAVAILABLE)?;
+        let was_fine = !state.load_failed && state.error.is_none();
         match store.load_snapshot() {
+            Ok((_, source)) if was_fine && source.has_same_content(state.source.as_ref()) => {
+                state.source = Some(source);
+                Ok(state.status())
+            }
             Ok((materials, source)) => {
                 state.materials = materials;
                 state.source = Some(source);

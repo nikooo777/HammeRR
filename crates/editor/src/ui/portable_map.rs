@@ -5,7 +5,7 @@ use slint::ComponentHandle;
 
 use crate::{
     PortableMapWindow,
-    runtime::DocumentAccess,
+    runtime::{BackgroundSession, DocumentAccess},
     session::{
         Actor, Session,
         portable_maps::{Action, Options},
@@ -194,7 +194,8 @@ impl Controller {
                     .name("portable-map".into())
                     .spawn(move || {
                         let result = target.upgrade().and_then(|access| {
-                            access.with_session(|session| {
+                            access.with_shared(|shared| {
+                                let mut session = BackgroundSession::lock(shared);
                                 let report = session.portable_map(Actor::User, options)?;
                                 Ok((report, session.portable_map_state()))
                             })

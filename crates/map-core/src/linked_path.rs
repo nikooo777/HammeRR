@@ -6,7 +6,9 @@ use source_formats::{
     vmf::Entity,
 };
 
-use crate::{Document, EditError, ObjectId, Transaction, connections, edit, references, repeat};
+use crate::{
+    Document, EditError, ObjectId, Transaction, connections, edit, light, references, repeat,
+};
 
 pub const MIN_POINTS: usize = 2;
 pub const MAX_POINTS: usize = 64;
@@ -229,10 +231,7 @@ fn incoming_sources(
     Ok(scan
         .iter()
         .filter(|reference| {
-            !sources.contains(&reference.source)
-                && names
-                    .iter()
-                    .any(|name| connections::name_matches(name, &reference.target))
+            !sources.contains(&reference.source) && names.iter().any(|name| reference.reaches(name))
         })
         .map(|reference| reference.source)
         .collect::<BTreeSet<_>>()
@@ -270,7 +269,7 @@ fn duplicate(
             ));
         }
         ids.push(ObjectId::Entity(id));
-        helpers = startup_helpers(tx.document(), id)?;
+        helpers = startup_helpers(tx.document(), tx.recipients_in_instances(), id)?;
         ids.extend(helpers.iter().copied().map(ObjectId::Entity));
     }
     let unselected_incoming = incoming_sources(tx.document(), &ids, catalog)?;

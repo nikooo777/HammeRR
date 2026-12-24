@@ -761,7 +761,7 @@ impl Session {
                 let id = install_parent(tx, &plan, &path)?;
                 Ok((id, BTreeSet::from([id])))
             },
-            |_| {
+            |_, _| {
                 destination
                     .verify_metadata()
                     .map_err(|error| EditError::Invalid(error.to_string()))?;
@@ -795,6 +795,7 @@ impl Session {
             self.history_actors.insert(self.document.revision(), actor);
             self.selection = selection;
             self.face_selection.clear();
+            self.single_brushes.clear();
             self.changed();
             self.log(actor, "extract selection to instance");
         }

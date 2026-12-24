@@ -446,6 +446,7 @@ impl Session {
     }
 
     pub fn apply_group_edit(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
+        self.require_seen_draft(actor, "groups")?;
         let draft = self.check_group_draft(token, false)?.clone();
         let id = self.edit(
             actor,

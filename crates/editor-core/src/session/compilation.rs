@@ -1,4 +1,5 @@
 use super::*;
+use map_core::picking::Picker;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -621,6 +622,25 @@ pub(crate) fn stats_json(stats: &compiler::Stats) -> Value {
 
 const MAX_RETAINED_DIAGNOSTICS: usize = 100;
 const LEAK_HALF_EXTENT: f32 = 96.0;
+const LEAK_VIEW_DISTANCE: f64 = 192.0;
+const LEAK_SHARE_OF_VISIBLE_DEPTH: f64 = 0.8;
+const LEAK_MIN_DISTANCE: f64 = 2.0 * render::Camera::NEAR as f64;
+const LEAK_SURFACE_MARGIN: f64 = 2.0;
+const SURFACE_TOLERANCE: f64 = 1.0;
+
+fn directions_around(approach: DVec3) -> Vec<DVec3> {
+    let steps = [-1.0, 0.0, 1.0];
+    let mut directions = steps
+        .into_iter()
+        .flat_map(|x| steps.into_iter().map(move |y| (x, y)))
+        .flat_map(|(x, y)| steps.into_iter().map(move |z| DVec3::new(x, y, z)))
+        .filter(|direction| direction.dot(approach) > 0.0)
+        .map(DVec3::normalize)
+        .chain(std::iter::once(approach))
+        .collect::<Vec<_>>();
+    directions.sort_by(|a, b| b.dot(approach).total_cmp(&a.dot(approach)));
+    directions
+}
 
 fn diagnostic_world_position(diagnostic: &Value) -> Result<DVec3, String> {
     if diagnostic["position_space"].as_str() != Some("world") {
@@ -648,7 +668,7 @@ fn diagnostic_world_position(diagnostic: &Value) -> Result<DVec3, String> {
     Ok(point)
 }
 
-pub(crate) fn diagnostic_json(index: usize, diagnostic: &compiler::Diagnostic) -> Value {
+fn diagnostic_json(index: usize, diagnostic: &compiler::Diagnostic) -> Value {
     let position_space = match diagnostic.position_space {
         compiler::DiagnosticPositionSpace::Unspecified => None,
         compiler::DiagnosticPositionSpace::World => Some("world"),
@@ -697,16 +717,20 @@ pub(crate) fn diagnostic_groups(diagnostics: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn result_json(result: &CompileResult) -> Value {
-    let output = &result.output;
-    let diagnostics = output
-        .report
-        .diagnostics
-        .iter()
-        .take(MAX_RETAINED_DIAGNOSTICS)
+pub(crate) fn diagnostics_json(report: &compiler::Report, limit: usize) -> Vec<Value> {
+    let mut diagnostics = report.diagnostics.iter().collect::<Vec<_>>();
+    diagnostics.sort_by_key(|diagnostic| std::cmp::Reverse(diagnostic.level));
+    diagnostics
+        .into_iter()
+        .take(limit)
         .enumerate()
         .map(|(index, diagnostic)| diagnostic_json(index, diagnostic))
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn result_json(result: &CompileResult) -> Value {
+    let output = &result.output;
+    let diagnostics = diagnostics_json(&output.report, MAX_RETAINED_DIAGNOSTICS);
     let groups = diagnostic_groups(&diagnostics);
     json!({
         "success":result.published(),
@@ -745,7 +769,109 @@ pub struct BuildSettingsUpdate<'a> {
     pub refine_ambient_probes: Option<bool>,
 }
 
+struct Sightlines<'a> {
+    document: &'a Document,
+    picker: Picker,
+    unseen: HashSet<u32>,
+}
+
+impl Sightlines<'_> {
+    fn inside_a_brush(&self, point: DVec3) -> bool {
+        let vmf = self.document.vmf();
+        let owned = vmf
+            .entities
+            .iter()
+            .filter(|entity| !entity.hidden)
+            .flat_map(|entity| &entity.solids);
+        vmf.world
+            .solids
+            .iter()
+            .chain(owned)
+            .filter(|solid| !solid.hidden && !self.unseen.contains(&solid.id))
+            .filter(|solid| solid.sides.iter().all(|side| side.displacement.is_none()))
+            .any(|solid| map_core::query::encloses(solid, point))
+    }
+
+    fn shows(&self, point: DVec3, eye: DVec3) -> bool {
+        let distance = eye.distance(point);
+        let Some(direction) = (point - eye).try_normalize() else {
+            return false;
+        };
+        let ray = map_core::query::Ray {
+            origin: eye,
+            direction,
+        };
+        !self.inside_a_brush(point)
+            && self
+                .picker
+                .pick(&ray)
+                .is_none_or(|hit| hit.distance >= distance - SURFACE_TOLERANCE)
+    }
+
+    fn leak_viewpoint(
+        &self,
+        route: &[[f64; 3]],
+        gap: DVec3,
+        visible_depth: Option<f32>,
+    ) -> Option<DVec3> {
+        if self.inside_a_brush(gap) {
+            return None;
+        }
+        let farthest = visible_depth.map_or(LEAK_VIEW_DISTANCE, |depth| {
+            LEAK_VIEW_DISTANCE.min(f64::from(depth) * LEAK_SHARE_OF_VISIBLE_DEPTH)
+        });
+        let clear_distance = |direction: DVec3, distance: f64| {
+            let ray = map_core::query::Ray {
+                origin: gap,
+                direction,
+            };
+            self.picker.pick(&ray).map_or(distance, |hit| {
+                (hit.distance - LEAK_SURFACE_MARGIN).min(distance)
+            })
+        };
+        let before_gap = route
+            .iter()
+            .copied()
+            .map(DVec3::from_array)
+            .take_while(|point| point.distance(gap) > f64::EPSILON)
+            .collect::<Vec<_>>();
+        let mut chosen = None;
+        for offset in before_gap.iter().rev().map(|point| *point - gap) {
+            let wanted = offset.length().min(farthest);
+            if wanted < LEAK_MIN_DISTANCE {
+                continue;
+            }
+            let direction = offset.normalize();
+            let clear = clear_distance(direction, wanted);
+            if clear < wanted {
+                if chosen.is_none() && clear >= LEAK_MIN_DISTANCE {
+                    chosen = Some(gap + direction * clear);
+                }
+                break;
+            }
+            chosen = Some(gap + direction * wanted);
+            if wanted >= farthest {
+                break;
+            }
+        }
+        let approach = before_gap
+            .last()
+            .map_or(DVec3::NEG_Y, |point| (*point - gap).normalize());
+        chosen.or_else(|| {
+            directions_around(approach)
+                .into_iter()
+                .map(|direction| (direction, clear_distance(direction, farthest)))
+                .find(|(_, distance)| *distance >= LEAK_MIN_DISTANCE)
+                .map(|(direction, distance)| gap + direction * distance)
+        })
+    }
+}
+
 impl Session {
+    pub(super) fn build_options(&self) -> compiler::Options {
+        self.compilation.options
+    }
+
     pub(super) fn adopt_profile_build_settings(&mut self, options: compiler::Options) {
         self.invalidate_content_builds();
         if options.brush_texture_shadows != self.compilation.options.brush_texture_shadows {
@@ -1335,6 +1461,7 @@ impl Session {
         self.ensure_entity_placement_resolved()?;
         self.ensure_entity_gallery_resolved()?;
         self.ensure_bulk_entities_resolved()?;
+        self.ensure_rename_decided()?;
         if self.closing {
             return Err("the editor is closing".into());
         }
@@ -1534,6 +1661,7 @@ impl Session {
             ticket: Some(Ticket::new(origin)),
         };
         self.compiling = true;
+        self.count_action(actor);
         self.log(actor, "compiling map");
         Ok(request)
     }
@@ -1713,6 +1841,7 @@ impl Session {
             prop_lighting_guard = result.prop_lighting_guard();
             let _ = self.commit_guarded_output(result);
         }
+        self.count_action(actor);
         self.compiling = false;
         if let Some(job) = &mut self.compilation.job {
             if let Ok(result) = result {
@@ -1742,11 +1871,11 @@ impl Session {
             };
             if self.current_snapshot(&snapshot) && result.publication_error().is_none() {
                 self.reset_pointfile();
-                self.leak = result
-                    .output
-                    .leak
-                    .clone()
-                    .map(|leak| (snapshot.clone(), leak));
+                self.leak = result.output.leak.clone().map(|leak| super::LeakRoute {
+                    job: result.token,
+                    snapshot: snapshot.clone(),
+                    leak,
+                });
                 self.refresh_scene();
             }
             if result.published() {
@@ -1894,6 +2023,23 @@ impl Session {
             })
     }
 
+    fn brushes_not_shown_near(&mut self, eye: DVec3) -> HashSet<u32> {
+        let camera = self.camera;
+        self.camera.position = eye.as_vec3();
+        let unseen = self.hidden_tool_brushes();
+        self.camera = camera;
+        unseen
+    }
+
+    fn sightlines(&self, unseen: HashSet<u32>) -> Sightlines<'_> {
+        let document = self.render_document();
+        Sightlines {
+            document,
+            picker: Picker::new(document, |solid| !unseen.contains(&solid.id), false),
+            unseen,
+        }
+    }
+
     pub fn frame_build_diagnostic(
         &mut self,
         actor: Actor,
@@ -1904,7 +2050,7 @@ impl Session {
         self.ensure_not_closing()?;
         super::inspection_framing::validate_aspect(aspect)?;
         self.inspection_viewport_ready("framing a recorded build position")?;
-        let (position, leak_start, snapshot) = {
+        let (position, leak_route, snapshot, job) = {
             let job = self
                 .compilation
                 .job
@@ -1923,42 +2069,72 @@ impl Session {
                 .ok_or("The diagnostic index is outside the retained build report")?;
             let is_leak =
                 diagnostic["code"].as_str() == Some(compiler::DiagnosticCode::Leak.name());
-            let leak_start = result
-                .filter(|_| is_leak)
-                .and_then(|result| {
-                    serde_json::from_value::<[f64; 3]>(result["leak"]["points"][0].clone()).ok()
-                })
-                .map(DVec3::from_array);
+            let leak_route = result.filter(|_| is_leak).and_then(|result| {
+                serde_json::from_value::<Vec<[f64; 3]>>(result["leak"]["points"].clone()).ok()
+            });
             (
                 diagnostic_world_position(diagnostic)?,
-                leak_start,
+                leak_route,
                 job.snapshot.clone(),
+                job.token,
             )
         };
         let center = position.as_vec3();
         let mut view = self.camera;
-        let half = if let Some(start) = leak_start {
-            super::inspection_framing::look_along(&mut view, position - start);
+        let viewpoint = leak_route.as_deref().and_then(|route| {
+            let unseen = self.brushes_not_shown_near(position);
+            let near_gap = render::Camera {
+                position: position.as_vec3(),
+                ..view
+            };
+            let visible_depth = self.view_far_z(&near_gap).unwrap_or_default();
+            self.sightlines(unseen)
+                .leak_viewpoint(route, position, visible_depth)
+        });
+        let half = if leak_route.is_some() {
             LEAK_HALF_EXTENT
         } else {
             super::inspection_framing::ORIGIN_HALF_EXTENT
         };
+        if let Some(viewpoint) = viewpoint {
+            super::inspection_framing::look_along(&mut view, position - viewpoint);
+        }
         let half = glam::Vec3::splat(half);
         let (mins, maxs) = (center - half, center + half);
-        let camera = super::inspection_framing::frame_from(
+        let mut camera = super::inspection_framing::frame_from(
             view,
             mins,
             maxs,
             aspect,
             "Recorded build diagnostic",
         )?;
+        if let Some(viewpoint) = viewpoint
+            && camera.projection == render::Projection::Perspective
+        {
+            camera.position = viewpoint.as_vec3();
+        }
         self.try_set_camera(camera)?;
-        if leak_start.is_some() {
+        if leak_route.is_some() {
+            let current = self.leak_of_job(job).is_some();
+            let shows_other_route = self.pointfile_is_loaded() || !current && self.leak().is_some();
+            if current && self.pointfile_is_loaded() {
+                self.reset_pointfile();
+            }
             self.set_view(super::ViewOptions {
-                leak_path: true,
+                leak_path: current || self.view.leak_path && !shows_other_route,
                 ..self.view
             })?;
         }
+        let may_be_hidden = camera.projection == render::Projection::Perspective
+            && (leak_route.is_some() && viewpoint.is_none()
+                || !camera
+                    .within_far_plane(position, self.view_far_z(&camera).unwrap_or_default())
+                || {
+                    let unseen = self.hidden_tool_brushes();
+                    !self
+                        .sightlines(unseen)
+                        .shows(position, camera.position.as_dvec3())
+                });
         self.log(actor, format!("showed message {} of the build", index + 1));
         Ok(json!({
             "job_token":job_token,
@@ -1967,6 +2143,7 @@ impl Session {
             "recorded_position":position.to_array(),
             "captured_snapshot":{"generation":snapshot.generation,"revision":snapshot.revision},
             "framed_bounds":[mins.to_array(),maxs.to_array()],
+            "may_be_hidden":may_be_hidden,
         }))
     }
 
@@ -2040,6 +2217,7 @@ impl Session {
             return Err("Compile job is already finished".into());
         }
         job.control.cancel()?;
+        self.count_action(actor);
         self.log(actor, "Cancelling compilation");
         Ok(())
     }

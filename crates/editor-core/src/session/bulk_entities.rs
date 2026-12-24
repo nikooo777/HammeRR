@@ -183,6 +183,9 @@ impl Session {
         for (key, value) in changes {
             inspector::unique_property(current, key)?;
             self.validate_property(classname, key, value.as_deref())?;
+            if key.eq_ignore_ascii_case("targetname") {
+                map_core::references::check_name_text(value.as_deref().unwrap_or_default())?;
+            }
         }
         if map_core::ragdoll::is_ragdoll(current)
             && let Some((_, new)) = changes
@@ -343,6 +346,11 @@ impl Session {
         if !changed {
             return Err("Every selected entity already has this class".into());
         }
+        let classes = entities
+            .iter()
+            .map(|&id| (id, classname.as_str()))
+            .collect();
+        map_core::references::check_new_classes(&self.document, &BTreeMap::new(), &classes)?;
         Ok((Plan::Class { classname, changes }, rows))
     }
 
@@ -518,10 +526,7 @@ impl Session {
         rows: Vec<Value>,
         has_incoming: bool,
     ) -> Result<Value, String> {
-        let mut candidate = Document::new(self.document.vmf().clone());
-        candidate
-            .edit(plan.label(), |tx| plan.apply(tx))
-            .map_err(|error| error.to_string())?;
+        self.try_edit(plan.label(), NewNames::Unplanned, |tx| plan.apply(tx))?;
         let token = self
             .bulk_entities
             .serial
@@ -572,7 +577,7 @@ impl Session {
             "targets":draft.rows,"has_incoming_references":draft.has_incoming,
             "warnings":if matches!(draft.plan,Plan::World{..}) {
                 let mut warnings=vec!["The entities lose their behavior and connections. The brushes stay where they are in the editor and keep their textures."];
-                if draft.has_incoming {warnings.push("Other entities still refer to these by name. Those references stop working");} warnings
+                if draft.has_incoming {warnings.push("Other entities still link to these. Those links stop working");} warnings
             } else {vec!["All properties and connections are kept, even ones the new class does not use. No default values are added."]},
             "can_apply":current,"error":(!current).then_some("Map, entity definitions or geometry preview changed; preview again")})
     }
@@ -613,6 +618,7 @@ impl Session {
     }
 
     pub fn apply_bulk_entities(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
+        self.require_seen_draft(actor, "bulk_entities")?;
         self.ensure_not_closing()?;
         let draft = self.checked_bulk_entities(token)?.clone();
         let ids = self.edit(actor, draft.plan.label(), |tx| draft.plan.apply(tx))?;

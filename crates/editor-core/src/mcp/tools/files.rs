@@ -63,6 +63,7 @@ impl EditorServer {
                     .inspection()
             },
         );
+        let rename_draft = rename_draft_json(&mut session);
         let doc = session.document();
         let vmf = doc.vmf();
         let point_entities = vmf.entities.iter().filter(|e| e.solids.is_empty()).count();
@@ -114,7 +115,7 @@ impl EditorServer {
             "volume_selection": {"preview":session.volume_preview().map(|preview|preview.token.to_string())},
             "paint_selection": session.paint_selection_json(0, 100),
             "connection_draft": connection_draft_json(&session),
-            "rename_draft": rename_draft_json(&session),
+            "rename_draft": rename_draft,
             "property_draft": session.property_draft(),
             "visibility": session.visibility_state(),
         });
@@ -334,7 +335,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Save the map as .vmf. Omit path to use the retained current source binding; supply path for an explicit Save as choice that captures its current destination, even for the same filename. Changed implicit bindings and owned source/output conflicts reject before publication."
+        description = "Save the map as .vmf, without text that the user is still typing in the Inspector (typed_value in get_quit_review). Omit path to use the retained current source binding; supply path for an explicit Save as choice that captures its current destination, even for the same filename. Changed implicit bindings and owned source/output conflicts reject before publication."
     )]
     pub(in crate::mcp) fn save_map(&self, Parameters(args): Parameters<SaveMapArgs>) -> ToolResult {
         run(|| {

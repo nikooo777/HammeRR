@@ -130,7 +130,12 @@ impl Authority {
             .as_ref()
             .ok_or_else(|| "Recent maps storage is unavailable".to_owned())
             .and_then(Store::load_snapshot);
+        let was_fine = !state.load_failed && state.error.is_none();
         match loaded {
+            Ok((_, source)) if was_fine && source.has_same_content(state.source.as_ref()) => {
+                state.source = Some(source);
+                Ok(state.snapshot())
+            }
             Ok((entries, source)) => {
                 state.entries = entries;
                 state.source = Some(source);

@@ -207,7 +207,7 @@ impl Session {
         let source = self.translation_source_corner(ids, &source, true)?;
         let proposed = source + transform.translation;
         self.object_translation_bounds(ids, transform.translation)?;
-        let candidate = self.placement_surface_candidate(ids, ray, true)?;
+        let candidate = self.surface_candidate(ids, ray, true, Triggers::Hit)?;
         let mut final_transform = transform;
         let (reason, target, identity, distance) = if let Some(picked) = candidate {
             let (target, position) = self.capture_surface_vertex(picked)?;

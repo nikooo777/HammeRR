@@ -82,7 +82,7 @@ pub struct LightingInstanceSource {
 pub struct LightingProgress {
     pub limit: u64,
     pub sky_quality: &'static str,
-    /// Charged requests include the request that exceeded the limit, before its work ran.
+    /// Work that fit within the limit. A request that would exceed it is not included.
     pub work: u64,
     pub preparation_work: u64,
     pub ldr_work: u64,

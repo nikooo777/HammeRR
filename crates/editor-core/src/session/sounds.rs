@@ -568,6 +568,7 @@ impl Session {
     }
 
     pub fn apply_sound_choice(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
+        self.require_seen_draft(actor, "sound_choice")?;
         let draft = self.checked_sound_choice(token)?;
         let (entities, key, choice) = (
             draft.entities.clone(),
@@ -602,8 +603,10 @@ impl Session {
         if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
             return Err("Preview volume must be between 0 and 1".into());
         }
-        self.sounds.volume = volume;
-        self.view_serial += 1;
+        if self.sounds.volume != volume {
+            self.sounds.volume = volume;
+            self.view_serial += 1;
+        }
         Ok(())
     }
 

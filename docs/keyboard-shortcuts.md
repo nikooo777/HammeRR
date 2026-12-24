@@ -61,7 +61,9 @@ uses the physical position **KeyF** by default.
 **Undo** uses logical <kbd>Ctrl</kbd>+<kbd>Z</kbd> by default. To use the same key
 position across layouts, choose **Position**, **KeyZ** and **Ctrl** under **Details** for
 **Undo**. Click the viewport before undoing a map edit. In a text field,
-<kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes the last text edit.
+<kbd>Ctrl</kbd>+<kbd>Z</kbd> and <kbd>Ctrl</kbd>+<kbd>Y</kbd> always belong to the text,
+with or without <kbd>Shift</kbd> and whatever you assign them to. Other keys that you
+set for **Undo** and **Redo** act on the map there too.
 
 ## Limits
 
@@ -73,6 +75,8 @@ position across layouts, choose **Position**, **KeyZ** and **Ctrl** under **Deta
 - The shortcuts for **New map**, **Open map**, **Save map** and **Save map as**
   also work while a text field of the main window has focus. Saving includes
   the text you just typed.
+- A shortcut with two combinations in a row does not work in a text field.
+  Press <kbd>Escape</kbd> first.
 - Exact <kbd>Ctrl</kbd>+<kbd>K</kbd> opens command search, also while a
   text field has focus; modified
   alternatives such as <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> can be assigned.

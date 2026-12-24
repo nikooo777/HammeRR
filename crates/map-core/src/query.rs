@@ -175,6 +175,12 @@ pub fn pick_displacement_triangle(
     nearest
 }
 
+pub fn encloses(solid: &Solid, point: DVec3) -> bool {
+    solid.sides.iter().all(|side| {
+        Plane::from_points(side.plane.0).is_some_and(|plane| plane.distance_to(point) < -1e-6)
+    })
+}
+
 /// Entry distance and side index of a ray into a convex brush, ignoring
 /// brushes that contain the ray origin.
 fn ray_solid(ray: &Ray, solid: &Solid) -> Option<(f64, usize)> {

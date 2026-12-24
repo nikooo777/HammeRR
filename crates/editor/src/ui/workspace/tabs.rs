@@ -37,6 +37,9 @@ fn select(owner: &WeakOwner, selector: String) {
     let Some(workspace) = retained.borrow().workspace.clone() else {
         return;
     };
+    if controls::settle_active_document(&retained).is_err() {
+        return;
+    }
     let owner = owner.clone();
     slint::spawn_local(async move {
         let result = workspace.show_document(&selector).await;
@@ -87,7 +90,10 @@ fn close_workspace(owner: &WeakOwner) {
     let Some(retained) = owner.upgrade() else {
         return;
     };
-    controls::apply_typed_properties(&retained);
+    if let Err(error) = controls::settle_all_documents(&retained) {
+        report(&retained, &error);
+        return;
+    }
     open_documents(owner);
     let controller = retained.borrow().dialog.clone();
     if let Some(controller) = controller {

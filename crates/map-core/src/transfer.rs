@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    sync::Arc,
+};
 
 use glam::DVec3;
 use source_formats::{
@@ -7,15 +10,17 @@ use source_formats::{
     vmf::{Entity, Properties, Solid, Vmf},
 };
 
+use crate::references::{InstanceRecipient, NameIndex, Others, Recipient, Work};
 use crate::{
     Document, EditError, ObjectId, Transaction,
     context::{Metadata, Scope},
     edit,
     free_partition_metadata::transfer as free_partition_transfer,
-    groups,
+    groups, instance_order, light,
     metadata::InputBudget,
     partition_metadata::transfer as partition_transfer,
-    references, repeat,
+    references,
+    repeat::{self, InnerLink},
 };
 
 pub const MAX_BYTES: usize = crate::metadata::MAX_BYTES;
@@ -23,6 +28,9 @@ pub const MAX_DEPTH: usize = crate::metadata::MAX_DEPTH;
 pub const MAX_NODES: usize = crate::metadata::MAX_NODES;
 pub const MAX_GROUPS: usize = 256;
 const KEY: &str = "hammerr_transfer";
+const MAX_REACHED: usize = 1 << 20;
+const LINKS_KEY: &str = "hammerr_transfer_links";
+const NARROWED: &str = "narrowed_references";
 
 mod placement;
 pub(crate) use placement::{placement_entity_scale, placement_solid};
@@ -32,6 +40,12 @@ pub struct Payload {
     document: Document,
     ids: Vec<ObjectId>,
     text: String,
+    narrowed_references: usize,
+    /// These links also led to something that was not copied. Unknown for text
+    /// from another program.
+    led_outside: Option<HashSet<(u32, references::Location)>>,
+    entity_places: BTreeMap<u32, usize>,
+    instance_order: Option<Arc<instance_order::Ordering>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,6 +57,103 @@ pub struct Options {
     pub texture_lock: bool,
     pub keep_external: bool,
     pub restore_names: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Reachable {
+    id: u32,
+    hidden: bool,
+    in_instance: bool,
+    recipient: Recipient,
+    place: repeat::Place,
+}
+
+/// Everything in a map that links of pasted objects can find.
+struct Outside<'a> {
+    names: NameIndex<'a, Reachable>,
+    classes: NameIndex<'a, Reachable>,
+    work: Work,
+}
+
+impl<'a> Outside<'a> {
+    fn new(
+        destination: &'a Document,
+        in_instances: &'a [InstanceRecipient],
+    ) -> std::result::Result<Self, EditError> {
+        let places = repeat::Places::new(destination)?;
+        let own = destination.vmf().entities.iter().map(|entity| {
+            let hidden = light::is_left_out(entity);
+            let found = Reachable {
+                id: entity.id,
+                hidden,
+                in_instance: false,
+                recipient: Recipient::of(entity),
+                place: places.own(entity),
+            };
+            let class = light::own_class_in_game(entity).filter(|_| !hidden);
+            (entity.properties.get("targetname"), class, found)
+        });
+        let children = in_instances.iter().enumerate().map(|(order, child)| {
+            let found = Reachable {
+                id: child.entity,
+                hidden: false,
+                in_instance: true,
+                recipient: child.recipient,
+                place: places.in_instance(order, child),
+            };
+            (
+                Some(child.name.as_str()),
+                child.class_in_game.as_deref(),
+                found,
+            )
+        });
+        let all = own.chain(children).collect::<Vec<_>>();
+        let names = all
+            .iter()
+            .filter_map(|(name, _, found)| Some(((*name)?, *found)));
+        let classes = all
+            .iter()
+            .filter_map(|(_, class, found)| Some(((*class)?, *found)));
+        Ok(Self {
+            names: names.collect(),
+            classes: classes.collect(),
+            work: Work::new(),
+        })
+    }
+
+    /// Hidden entities count only if the link would find nothing else.
+    fn reached(
+        &mut self,
+        reference: &references::Reference,
+        with_classes: bool,
+    ) -> std::result::Result<Vec<Reachable>, String> {
+        let mut reached = reached_in(&self.names, reference, &mut self.work)?;
+        if with_classes && reached.iter().all(|entity| entity.hidden) {
+            let by_class = reached_in(&self.classes, reference, &mut self.work)?;
+            if !by_class.is_empty() {
+                reached = by_class;
+            }
+        }
+        if reached.iter().all(|entity| entity.hidden) {
+            return Ok(reached);
+        }
+        reached.retain(|entity| !entity.hidden);
+        if reference.picks_one() && reference.lookup == references::Lookup::Game {
+            let first = reached.iter().map(|entity| entity.place).min();
+            reached.retain(|entity| Some(entity.place) == first);
+        }
+        Ok(reached)
+    }
+}
+
+fn reached_in(
+    index: &NameIndex<'_, Reachable>,
+    reference: &references::Reference,
+    work: &mut Work,
+) -> std::result::Result<Vec<Reachable>, String> {
+    let holders = reference.holders_in(index, work)?.into_iter();
+    let usable = holders.filter(|entity| reference.accepts(entity.recipient));
+    Ok(usable.copied().collect())
 }
 
 impl Default for Options {
@@ -59,15 +170,17 @@ impl Default for Options {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct External {
     pub source: u32,
     pub target: String,
     pub location: String,
-    pub matches: Vec<u32>,
+    pub matches: Arc<[u32]>,
+    pub matches_in_instances: usize,
+    pub with_cut_name: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Result {
     pub visgroups: Vec<(u32, u32)>,
     pub objects: Vec<ObjectId>,
@@ -77,6 +190,53 @@ pub struct Result {
     pub names: Vec<repeat::Name>,
     pub remapped_references: usize,
     pub external: Vec<External>,
+}
+
+impl PartialEq for Result {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            visgroups,
+            objects,
+            mapping,
+            sides,
+            groups,
+            names,
+            remapped_references,
+            external,
+        } = self;
+        *visgroups == other.visgroups
+            && *objects == other.objects
+            && *mapping == other.mapping
+            && *sides == other.sides
+            && *groups == other.groups
+            && *names == other.names
+            && *remapped_references == other.remapped_references
+            && same_links(external, &other.external)
+    }
+}
+
+fn same_links(left: &[External], right: &[External]) -> bool {
+    let mut equal_lists = BTreeSet::new();
+    left.len() == right.len()
+        && left.iter().zip(right).all(|(left, right)| {
+            let External {
+                source,
+                target,
+                location,
+                matches,
+                matches_in_instances,
+                with_cut_name,
+            } = left;
+            let lists = (matches.as_ptr(), right.matches.as_ptr());
+            *source == right.source
+                && *target == right.target
+                && *location == right.location
+                && *with_cut_name == right.with_cut_name
+                && *matches_in_instances == right.matches_in_instances
+                && matches.len() == right.matches.len()
+                && (equal_lists.contains(&lists)
+                    || *matches == right.matches && equal_lists.insert(lists))
+        })
 }
 
 fn invalid(message: impl Into<String>) -> EditError {
@@ -130,11 +290,47 @@ fn add_ancestors(
     Ok(())
 }
 
+fn stored_narrowed_references(nodes: &[Node]) -> Option<usize> {
+    let mut notes = nodes.iter().filter(|node| node.key == LINKS_KEY);
+    let Some(note) = notes.next() else {
+        return Some(0);
+    };
+    if notes.next().is_some() {
+        return None;
+    }
+    let [count] = note.children()? else {
+        return None;
+    };
+    (count.key == NARROWED)
+        .then(|| count.as_str()?.parse::<u32>().ok())
+        .flatten()
+        .map(|count| count as usize)
+}
+
 impl Payload {
     pub fn capture(
         source: &Document,
         ids: &[ObjectId],
         catalog: &Catalog,
+        in_instances: &[InstanceRecipient],
+    ) -> std::result::Result<Self, EditError> {
+        Self::capture_with(source, ids, catalog, None, in_instances)
+    }
+
+    pub fn capture_for_reuse(
+        source: &Document,
+        ids: &[ObjectId],
+        catalog: &Catalog,
+    ) -> std::result::Result<Self, EditError> {
+        Self::capture_with(source, ids, catalog, Some(0), &[])
+    }
+
+    fn capture_with(
+        source: &Document,
+        ids: &[ObjectId],
+        catalog: &Catalog,
+        known_narrowed: Option<usize>,
+        in_instances: &[InstanceRecipient],
     ) -> std::result::Result<Self, EditError> {
         repeat::validate(
             source,
@@ -210,16 +406,27 @@ impl Payload {
             })
             .collect();
         repeat::validate_opaque_links(source, &entities, &names)?;
-        for reference in references::scan(source, catalog)
-            .into_iter()
+        let others = Others::in_instances(in_instances);
+        let scan = references::scan_beside(source, &others, catalog);
+        let mut links = repeat::InnerLinks::new(source, source, catalog, &names, in_instances)?;
+        let led_outside = if known_narrowed.is_none() {
+            let narrowed = repeat::narrowed_references(&entities, &mut links, &scan)?.into_iter();
+            Some(
+                narrowed
+                    .map(|reference| (reference.source, reference.location.clone()))
+                    .collect::<HashSet<_>>(),
+            )
+        } else {
+            None
+        };
+        let narrowed_references = known_narrowed
+            .or(led_outside.as_ref().map(HashSet::len))
+            .unwrap_or_default();
+        for reference in scan
+            .iter()
             .filter(|reference| entities.contains(&reference.source))
         {
-            if names
-                .keys()
-                .any(|name| crate::connections::name_matches(name, &reference.target))
-                && (!reference.certain
-                    || !names.contains_key(&reference.target.to_ascii_lowercase()))
-            {
+            if links.find(reference)? == InnerLink::Unclear {
                 return Err(invalid(format!(
                     "Entity {} has an uncertain internal reference to {}",
                     reference.source, reference.target
@@ -257,10 +464,8 @@ impl Payload {
             .filter(|solid| objects.contains(&ObjectId::Solid(solid.id)))
             .cloned()
             .collect();
-        vmf.entities = source
-            .vmf()
-            .entities
-            .iter()
+        vmf.entities = instance_order::compiled_entities(source)?
+            .into_iter()
             .filter(|entity| entities.contains(&entity.id))
             .cloned()
             .collect();
@@ -290,6 +495,12 @@ impl Payload {
         }
         vmf.extra
             .push(Node::block(KEY, vec![Node::string("version", "1")]));
+        if narrowed_references > 0 {
+            vmf.extra.push(Node::block(
+                LINKS_KEY,
+                vec![Node::string(NARROWED, narrowed_references.to_string())],
+            ));
+        }
         let mut document = Document::try_new(vmf)?;
         document.edit("capture partition intents", |tx| {
             partitions.write(tx)?;
@@ -309,6 +520,17 @@ impl Payload {
             document,
             ids,
             text,
+            narrowed_references,
+            led_outside,
+            entity_places: source
+                .vmf()
+                .entities
+                .iter()
+                .enumerate()
+                .filter(|(_, entity)| entities.contains(&entity.id))
+                .map(|(place, entity)| (entity.id, place))
+                .collect(),
+            instance_order: source.instance_order()?.cloned().map(Arc::new),
         };
         let mut probe = Document::empty();
         probe.edit("validate clipboard", |tx| {
@@ -335,14 +557,14 @@ impl Payload {
             .iter()
             .filter(|node| node.key == KEY)
             .collect::<Vec<_>>();
-        if !markers.is_empty()
-            && (markers.len() != 1
-                || markers[0].children() != Some(&[Node::string("version", "1")][..]))
-        {
-            return Err(invalid(
-                "Unsupported or malformed clipboard payload version",
-            ));
-        }
+        let supported = match markers.as_slice() {
+            [] => true,
+            [marker] => marker.children() == Some(&[Node::string("version", "1")][..]),
+            _ => false,
+        };
+        let narrowed_references = stored_narrowed_references(&nodes)
+            .filter(|_| supported)
+            .ok_or_else(|| invalid("Unsupported or malformed clipboard payload version"))?;
         let vmf = Vmf::from_nodes(&nodes).map_err(|error| invalid(error.to_string()))?;
         let source = Document::try_new(vmf)?;
         let ids = source
@@ -359,7 +581,7 @@ impl Payload {
                     .map(|entity| ObjectId::Entity(entity.id)),
             )
             .collect::<Vec<_>>();
-        Self::capture(&source, &ids, catalog)
+        Self::capture_with(&source, &ids, catalog, Some(narrowed_references), &[])
     }
 
     pub fn text(&self) -> &str {
@@ -371,62 +593,105 @@ impl Payload {
     pub fn ids(&self) -> &[ObjectId] {
         &self.ids
     }
+    pub fn narrowed_references(&self) -> usize {
+        self.narrowed_references
+    }
 
     fn references(
         &self,
         catalog: &Catalog,
-        destination: Option<&Document>,
+        destination: &Document,
+        in_instances: &[InstanceRecipient],
+        restore_names: bool,
     ) -> std::result::Result<(Vec<references::Reference>, Vec<External>), EditError> {
         let names = repeat::source_names(&self.document, &self.ids)?;
+        let mut links = repeat::InnerLinks::new(&self.document, destination, catalog, &names, &[])?;
+        let mut outside = Outside::new(destination, in_instances)?;
+        let mut known = BTreeMap::new();
+        let mut total = 0;
         let mut internal = Vec::new();
         let mut external = Vec::new();
-        for reference in references::scan(&self.document, catalog) {
-            if names
-                .keys()
-                .any(|name| crate::connections::name_matches(name, &reference.target))
-            {
-                if !reference.certain || !names.contains_key(&reference.target.to_ascii_lowercase())
-                {
-                    return Err(invalid(format!(
-                        "Entity {} has an uncertain or wildcard internal reference to {}",
-                        reference.source, reference.target
-                    )));
+        let others = Others::at_destination(destination, in_instances, restore_names);
+        for reference in references::scan_beside(&self.document, &others, catalog) {
+            let link = links.find(&reference)?;
+            if link == InnerLink::Unclear {
+                return Err(invalid(format!(
+                    "Entity {} has an uncertain or wildcard internal reference to {}",
+                    reference.source, reference.target
+                )));
+            }
+            let mut reached_outside = |with_classes: bool| {
+                let key = (
+                    reference.target.clone(),
+                    reference.read_as_name,
+                    reference.lookup,
+                    reference.picks_one(),
+                    with_classes,
+                );
+                if let Some((found, found_in_instances)) = known.get(&key) {
+                    return Ok((Arc::clone(found), *found_in_instances));
+                }
+                let found = outside.reached(&reference, with_classes);
+                let (in_instances, own) = found
+                    .map_err(repeat::too_many_links)?
+                    .into_iter()
+                    .partition::<Vec<_>, _>(|entity| entity.in_instance);
+                total += own.len() + in_instances.len();
+                if total > MAX_REACHED {
+                    return Err(invalid(
+                        "The links of these objects reach too many objects in this map. Copy fewer objects at once",
+                    ));
+                }
+                let mut own = own.into_iter().map(|entity| entity.id).collect::<Vec<_>>();
+                own.sort_unstable();
+                let own = Arc::<[u32]>::from(own);
+                known.insert(key, (Arc::clone(&own), in_instances.len()));
+                Ok((own, in_instances.len()))
+            };
+            let leads_outside = |(matches, matches_in_instances), with_cut_name| External {
+                source: reference.source,
+                target: reference.target.clone(),
+                location: format!("{:?}", reference.location),
+                matches,
+                matches_in_instances,
+                with_cut_name,
+            };
+            if link == InnerLink::Exact {
+                if restore_names && self.may_have_led_outside(&reference) {
+                    let reached = reached_outside(false)?;
+                    if !reached.0.is_empty() || reached.1 > 0 {
+                        external.push(leads_outside(reached, true));
+                    }
                 }
                 internal.push(reference);
-            } else if reference.declared && !reference.target.starts_with('!') {
-                if !reference.certain {
+            } else if reference.read_as_name && !reference.is_resolved_in_game() {
+                if reference.declared && !reference.certain {
                     return Err(invalid(format!(
                         "Entity {} has an uncertain declared reference to {}",
                         reference.source, reference.target
                     )));
                 }
-                let matches = destination
-                    .into_iter()
-                    .flat_map(|document| &document.vmf().entities)
-                    .filter(|entity| {
-                        entity.properties.get("targetname").is_some_and(|name| {
-                            crate::connections::name_matches(name, &reference.target)
-                        })
-                    })
-                    .map(|entity| entity.id)
-                    .collect();
-                external.push(External {
-                    source: reference.source,
-                    target: reference.target,
-                    location: format!("{:?}", reference.location),
-                    matches,
-                });
+                let reached = reached_outside(reference.finds_classes)?;
+                external.push(leads_outside(reached, false));
             }
         }
         Ok((internal, external))
+    }
+
+    fn may_have_led_outside(&self, reference: &references::Reference) -> bool {
+        let link = || (reference.source, reference.location.clone());
+        let known = self.led_outside.as_ref();
+        known.is_none_or(|links| links.contains(&link()))
     }
 
     pub fn external(
         &self,
         catalog: &Catalog,
         destination: &Document,
+        in_instances: &[InstanceRecipient],
+        restore_names: bool,
     ) -> std::result::Result<Vec<External>, EditError> {
-        self.references(catalog, Some(destination))
+        self.references(catalog, destination, in_instances, restore_names)
             .map(|(_, external)| external)
     }
 }
@@ -546,23 +811,20 @@ pub fn paste(
         .map_err(|error| invalid(error.to_string()))?;
     groups::Graph::read(tx.document())?;
     crate::layers::Graph::read(tx.document())?;
-    let (internal, external) = payload.references(catalog, Some(tx.document()))?;
-    for reference in &internal {
-        if tx.document().vmf().entities.iter().any(|entity| {
-            entity
-                .classname()
-                .is_some_and(|class| class.eq_ignore_ascii_case(&reference.target))
-        }) {
-            return Err(invalid(format!(
-                "Internal target {} also matches a destination classname; resolve the ambiguity before pasting",
-                reference.target
-            )));
-        }
-    }
+    let (internal, external) = payload.references(
+        catalog,
+        tx.document(),
+        tx.recipients_in_instances(),
+        options.restore_names,
+    )?;
     if !options.keep_external && !external.is_empty() {
         return Err(invalid(format!(
-            "{} links lead outside the copy. Turn on Keep links to objects outside the copy",
-            external.len()
+            "{} outside the copy. Turn on Keep links to objects outside the copy",
+            if external.len() == 1 {
+                "1 link leads".to_owned()
+            } else {
+                format!("{} links lead", external.len())
+            }
         )));
     }
     let source = payload.document();
@@ -579,12 +841,15 @@ pub fn paste(
         })
         .collect();
     repeat::validate_opaque_links(source, &entity_ids, &names)?;
-    let mut scan = references::scan(tx.document(), catalog);
-    scan.extend(references::scan(source, catalog));
+    let in_instances = tx.recipients_in_instances();
+    let others = Others::in_instances(in_instances);
+    let mut scan = references::scan_beside(tx.document(), &others, catalog);
+    let others = Others::at_destination(tx.document(), in_instances, options.restore_names);
+    scan.extend(references::scan_beside(source, &others, catalog));
     let renamed = if options.restore_names {
         None
     } else {
-        repeat::planned_names(tx.document(), &names, &scan, 1)?.pop()
+        Some(repeat::planned_names(source, tx, catalog, &names, &scan)?)
     };
     let excluded_objects = source.vmf().object_ids().collect::<BTreeSet<_>>();
     let excluded_sides = source.vmf().side_ids().collect::<BTreeSet<_>>();
@@ -664,10 +929,10 @@ pub fn paste(
                     .filter(|name| !name.is_empty())
                     .map(str::to_owned)
                 {
-                    let after = renamed
-                        .as_ref()
-                        .map_or(&before, |names| &names[&before.to_ascii_lowercase()])
-                        .clone();
+                    let after = renamed.as_ref().map_or_else(
+                        || before.clone(),
+                        |names| names[&before.to_ascii_lowercase()].spelled_like(&before),
+                    );
                     entity.properties.set("targetname", &after);
                     result.names.push(repeat::Name {
                         source: id,
@@ -688,7 +953,8 @@ pub fn paste(
                     if let Some(names) = &renamed {
                         value.replace_range(
                             reference.span.clone(),
-                            &names[&reference.target.to_ascii_lowercase()],
+                            &names[&reference.target.to_ascii_lowercase()]
+                                .spelled_like(&reference.target),
                         );
                     }
                 }
@@ -705,6 +971,23 @@ pub fn paste(
             return Err(invalid("Pasted geometry exceeds ±65536"));
         }
         result.objects.push(copy);
+    }
+    if options.restore_names {
+        let places = result
+            .mapping
+            .iter()
+            .filter_map(|(old, new)| match (old, new) {
+                (ObjectId::Entity(old), ObjectId::Entity(new)) => {
+                    payload.entity_places.get(old).map(|&place| (place, *new))
+                }
+                _ => None,
+            })
+            .collect();
+        tx.place_entities(&places)?;
+        if let Some(order) = &payload.instance_order {
+            let new_ids = result.mapping.iter().copied().collect();
+            tx.set_instance_order(&order.renumbered(&new_ids))?;
+        }
     }
     let solids = result
         .mapping
@@ -743,6 +1026,7 @@ pub fn paste(
         }
     }
     tx.set_context(metadata)?;
+    tx.reconcile_instance_order()?;
     groups::Graph::read(tx.document())?;
     crate::layers::Graph::read(tx.document())?;
     tx.document()

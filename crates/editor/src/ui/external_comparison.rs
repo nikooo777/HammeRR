@@ -5,7 +5,7 @@ use std::cell::Cell;
 use editor_core::session::external_comparison::{Action, Filter, Query};
 use map_core::comparison::Status;
 
-use crate::runtime::{DocumentAccess, DocumentContinuation};
+use crate::runtime::{BackgroundSession, DocumentAccess, DocumentContinuation};
 use crate::{ComparisonRow, ExternalComparisonWindow};
 
 pub(super) struct Controller {
@@ -66,6 +66,11 @@ impl Controller {
     }
     fn refresh(&self) {
         self.access(|shared| self.present(&mut lock(shared)));
+    }
+    pub(super) fn follow(&self, session: &mut Session) {
+        if self.window.window().is_visible() {
+            self.present(session);
+        }
     }
     fn present(&self, session: &mut Session) {
         let state = session.external_comparison_state();
@@ -237,7 +242,7 @@ impl Controller {
                         .name("external-map-comparison".into())
                         .spawn(move || {
                             let completed = request.run();
-                            let _ = lock(&worker_session)
+                            let _ = BackgroundSession::lock(&worker_session)
                                 .finish_external_comparison(Actor::User, completed);
                         })
                     {

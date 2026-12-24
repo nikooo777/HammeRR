@@ -9,6 +9,7 @@ use source_formats::gamefs::GameFs;
 use source_formats::vmf::{Entity, Solid, Vmf, parse_vec3};
 
 use crate::{Control, Diagnostic, FileIdentity, FileStamp, Report};
+use names::NameError;
 
 mod bindings;
 pub(crate) mod brush_models;
@@ -584,14 +585,14 @@ fn walk_reference_path(
 }
 
 pub fn helper_admission(entity: &Entity) -> Result<(), String> {
-    admit_helper(entity, false)
+    admit_helper(entity, false).map_err(|error| error.to_string())
 }
 
 pub fn helper_template_admission(entity: &Entity) -> Result<(), String> {
-    admit_helper(entity, true)
+    admit_helper(entity, true).map_err(|error| error.to_string())
 }
 
-fn admit_helper(entity: &Entity, template: bool) -> Result<(), String> {
+fn admit_helper(entity: &Entity, template: bool) -> Result<(), NameError> {
     if !is_instance(entity) {
         return Err("Choose a func_instance reference to expand".into());
     }
@@ -608,31 +609,37 @@ fn admit_helper(entity: &Entity, template: bool) -> Result<(), String> {
     let mut bound_style = false;
     for (key, value) in entity.properties.iter() {
         field(key)?;
-        field(value)?;
         let lower = key.to_ascii_lowercase();
+        field(value).map_err(|error| {
+            if matches!(lower.as_str(), "targetname" | "fixup_style") {
+                NameError::Unusable(error)
+            } else {
+                NameError::Other(error)
+            }
+        })?;
         if !keys.insert(lower.clone()) {
-            return Err(format!("Instance repeats property {key}"));
+            return Err(format!("Instance repeats property {key}").into());
         }
         if lower.starts_with("replace") {
             bindings::replacement(key, value, template)
                 .map_err(|error| format!("Instance {key}: {error}"))?;
         } else if matches!(lower.as_str(), "targetname" | "fixup_style") && value.contains('$') {
             if entity_parameter(entity.classname().unwrap_or_default(), key, value).is_none() {
-                return Err(format!(
+                return Err(NameError::Unusable(format!(
                     "Instance {key} requires one whole $name and a canonical field name"
-                ));
+                )));
             }
             if !template {
-                return Err(format!(
+                return Err(NameError::Unusable(format!(
                     "Instance {key} needs an immediate parent binding for {value}"
-                ));
+                )));
             }
             bound_style |= key == "fixup_style";
         } else if !matches!(
             lower.as_str(),
             "classname" | "origin" | "angles" | "file" | "fixup_style" | "targetname" | "name"
         ) {
-            return Err(format!("Unsupported instance property {key}"));
+            return Err(format!("Unsupported instance property {key}").into());
         }
     }
     if template {
@@ -652,7 +659,7 @@ fn admit_helper(entity: &Entity, template: bool) -> Result<(), String> {
     }
     vector(entity, "angles")?;
     if !bound_style {
-        names::fixup(entity)?;
+        names::fixup(entity).map_err(NameError::Unusable)?;
     }
     Ok(())
 }
@@ -899,6 +906,8 @@ pub struct PreviewMaterials<'a> {
 #[derive(Clone, Copy)]
 enum PreparationPurpose<'a> {
     Reference,
+    /// Perhaps with another text for one file.
+    Entities(Option<(&'a str, &'a str)>),
     Preview(PreviewMaterials<'a>, Option<(&'a str, &'a str)>),
     Collapse(Option<(&'a GameFs, bool)>),
     Compile(&'a GameFs, bool),
@@ -914,7 +923,14 @@ impl<'a> PreparationPurpose<'a> {
             Self::Compile(fs, shadows) => Some((fs, shadows)),
             Self::Collapse(materials) => materials,
             Self::Preview(materials, _) => Some((materials.game, materials.brush_texture_shadows)),
-            Self::Reference => None,
+            Self::Reference | Self::Entities(_) => None,
+        }
+    }
+
+    fn changed_file(self) -> Option<(&'a str, &'a str)> {
+        match self {
+            Self::Preview(_, changed) | Self::Entities(changed) => changed,
+            Self::Reference | Self::Collapse(_) | Self::Compile(..) => None,
         }
     }
 
@@ -1154,6 +1170,19 @@ impl PreparedInstances<'_> {
             }
         }
     }
+}
+
+/// Like [`resolve`], but without world and detail brushes of the instances.
+/// Inserting those takes most of the time.
+pub fn resolve_entities<'a>(
+    vmf: &'a Vmf,
+    source: Option<&SourceContext>,
+    changed_file: Option<(&str, &str)>,
+    control: &Control,
+    report: &mut Report,
+) -> Result<PreparedInstances<'a>, Diagnostic> {
+    let purpose = PreparationPurpose::Entities(changed_file);
+    resolve_purpose(vmf, source, control, report, purpose)
 }
 
 /// Resolve material-free reference data. Brush-model pivot/local checks remain deferred.
@@ -1494,13 +1523,16 @@ fn prepare_purpose_roots<'a>(
         .filter(|entity| !entity.hidden && roots.is_none_or(|roots| roots.contains(&entity.id)))
         .take(MAX_INSTANCES + 1)
         .collect::<Vec<_>>();
-    let failure = |entity: &Entity, message: String| {
-        Diagnostic::error(
-            map_core::entity_helpers::bounded_preview(&message, MAX_FIELD_BYTES),
+    let refusal = |entity: &Entity, error: NameError| {
+        let mut diagnostic = Diagnostic::error(
+            map_core::entity_helpers::bounded_preview(&error.to_string(), MAX_FIELD_BYTES),
             Some(format!("entity:{}", entity.id)),
             entity.origin().filter(|point| point.is_finite()),
-        )
+        );
+        diagnostic.code = error.code();
+        diagnostic
     };
+    let failure = |entity: &Entity, message: String| refusal(entity, message.into());
     let first = helpers[0];
     let check = |result: Result<(), String>| result.map_err(|error| failure(first, error));
     check(vmf.validate_ids().map_err(|error| error.to_string()))?;
@@ -1516,14 +1548,14 @@ fn prepare_purpose_roots<'a>(
     source
         .verify(control)
         .map_err(|error| failure(first, error.to_string()))?;
+    let mut expansion = expand::Expansion::new(vmf, source, control, report, purpose, order_work);
     for helper in &helpers {
-        helper_admission(helper).map_err(|error| failure(helper, error))?;
+        admit_helper(helper, false).map_err(|error| refusal(helper, error))?;
     }
     let mut document =
         Document::try_new(vmf.clone()).map_err(|error| failure(first, error.to_string()))?;
-    let mut expansion = expand::Expansion::new(vmf, source, control, report, purpose, order_work);
     for helper in &helpers {
-        document
+        let expanded = document
             .edit("expand brush instance", |tx| {
                 expansion.helper(
                     tx,
@@ -1533,7 +1565,11 @@ fn prepare_purpose_roots<'a>(
                     &mut vec![source.root.clone()],
                 )
             })
-            .map_err(|error| failure(helper, error.to_string()))?;
+            .map_err(|error| error.to_string());
+        expanded.map_err(|message| {
+            let refused = expansion.refused_name.take();
+            refusal(helper, refused.unwrap_or_else(|| message.into()))
+        })?;
     }
     let mut expanded =
         consume_helpers(document, &helpers, declaration).map_err(|error| failure(first, error))?;

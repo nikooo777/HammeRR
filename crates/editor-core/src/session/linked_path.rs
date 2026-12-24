@@ -2,11 +2,12 @@ use crate::identity::id_string as object_name;
 use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec3;
+use map_core::references::InstanceRecipient;
 use map_core::{Document, EditError, ObjectId, Transaction, connections, references};
 use serde_json::{Value, json};
 use source_formats::fgd::ClassKind;
 
-use super::{Actor, SelectMode, Session};
+use super::{Actor, NewNames, SelectMode, Session};
 
 pub use map_core::linked_path::{MAX_POINTS, MAX_PREFIX_BYTES, MIN_POINTS};
 const MAX_NAME_ATTEMPTS: usize = 4096;
@@ -59,6 +60,7 @@ pub(super) struct State {
 
 pub(super) struct Preview {
     pub(super) document: Document,
+    in_instances: Option<Vec<InstanceRecipient>>,
     token: u64,
     owner: Actor,
     request: Request,
@@ -261,8 +263,14 @@ impl Session {
             .iter()
             .flat_map(|entity| &entity.properties.0)
             .filter(|(key, _)| key.eq_ignore_ascii_case("targetname"))
-            .map(|(_, name)| name.to_ascii_lowercase())
+            .map(|(_, name)| connections::native_name_key(name))
             .collect::<BTreeSet<_>>();
+        let in_instances = self.recipients_in_instances();
+        occupied.extend(
+            in_instances
+                .iter()
+                .map(|child| connections::native_name_key(&child.name)),
+        );
         let mut names = Vec::with_capacity(count);
         for index in 1..=count {
             let stem = format!("{prefix}_{index:03}");
@@ -274,17 +282,14 @@ impl Session {
                         format!("{stem}_{attempt}")
                     }
                 })
-                .find(|candidate| !occupied.contains(&candidate.to_ascii_lowercase()))
+                .find(|candidate| !occupied.contains(&connections::native_name_key(candidate)))
                 .ok_or("Too many existing names use this path prefix; choose another prefix")?;
-            if scan
-                .iter()
-                .any(|reference| connections::name_matches(&name, &reference.target))
-            {
+            if scan.iter().any(|reference| reference.reaches(&name)) {
                 return Err(format!(
                     "Generated name {name} would acquire an existing reference; choose another prefix"
                 ));
             }
-            occupied.insert(name.to_ascii_lowercase());
+            occupied.insert(connections::native_name_key(&name));
             names.push(name);
         }
         Ok(names)
@@ -452,12 +457,11 @@ impl Session {
         request: Request,
         plan: Plan,
     ) -> Result<Value, String> {
-        let mut document = self.document.preview_snapshot();
-        let (objects, outcome) = document
-            .edit("preview linked path", |tx| {
-                operations::apply(tx, &plan, &self.definitions)
-            })
-            .map_err(|error| error.to_string())?;
+        let in_instances = self.recipients_in_instances();
+        let tried = self.try_copy("preview linked path", NewNames::Unplanned, |tx| {
+            operations::apply(tx, &plan, &self.definitions, Some(in_instances))
+        })?;
+        let (objects, outcome) = tried.result;
         self.clear_geometry_previews_except(&[]);
         self.cancel_block_preview();
         self.cancel_area_selection();
@@ -467,7 +471,8 @@ impl Session {
         self.spatial.draw_block = false;
         self.geometry.linked_path.serial += 1;
         self.geometry.linked_path.preview = Some(Preview {
-            document,
+            document: tried.document,
+            in_instances: tried.in_instances,
             token: self.geometry.linked_path.serial,
             owner: actor,
             request,
@@ -501,6 +506,7 @@ impl Session {
     }
 
     pub fn apply_linked_path(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
+        self.require_seen_draft(actor, "linked_path")?;
         let preview = self.checked_linked_path(token)?;
         if preview.picking.is_some() || preview.handles.is_some() {
             return Err("Finish or cancel viewport positioning before applying the path".into());
@@ -527,8 +533,11 @@ impl Session {
             "create linked path"
         };
         let definitions = self.definitions.clone();
-        let objects = self.edit(actor, label, |tx| {
-            let (objects, outcome) = operations::apply(tx, &plan, &definitions)?;
+        let shown = preview.in_instances.clone();
+        let in_instances = self.still_reached(shown.as_deref())?;
+        let new_names = NewNames::Unplanned;
+        let objects = self.edit_as_shown(actor, label, new_names, shown.as_deref(), |tx| {
+            let (objects, outcome) = operations::apply(tx, &plan, &definitions, in_instances)?;
             if objects != expected_objects || tx.document().vmf() != &expected {
                 return Err(EditError::Invalid(
                     "Linked path differs from its preview; preview it again".into(),

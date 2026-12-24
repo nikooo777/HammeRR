@@ -12,6 +12,7 @@ use crate::session::{Actor, Session};
 #[derive(Default)]
 struct Form {
     cameras: Vec<Value>,
+    preparation: Option<u64>,
 }
 
 pub struct Controller {
@@ -66,6 +67,7 @@ fn selected_detail(form: &Form, index: i32) -> String {
 fn present(window: &Sky3dWindow, form: &RefCell<Form>, report: Value) {
     let mut form = form.borrow_mut();
     form.cameras = report["cameras"].as_array().cloned().unwrap_or_default();
+    form.preparation = report["token"].as_u64();
     if report["selected_camera"].is_object()
         && !form
             .cameras
@@ -220,8 +222,10 @@ impl Controller {
             move || {
                 callback(&window, &target, |window, access| {
                     access.with_session(|session| {
-                        session.cancel_sky3d_preview()?;
+                        let shown = form.borrow().preparation;
+                        let cancelled = session.cancel_sky3d_preview(shown);
                         present(window, &form, session.sky3d_preview_state());
+                        cancelled?;
                         window.set_message("".into());
                         Ok(())
                     })

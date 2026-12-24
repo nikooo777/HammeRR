@@ -181,6 +181,15 @@ pub(super) fn submit(
     let Some(workspace) = retained_owner.borrow().workspace.clone() else {
         return;
     };
+    let settled = if matches!(operation, Operation::SaveAll) {
+        settle_all_documents(&retained_owner)
+    } else {
+        settle_active_document(&retained_owner)
+    };
+    if let Err(error) = settled {
+        retained_controller.window.set_message(error.into());
+        return;
+    }
     retained_controller.window.set_busy(true);
     retained_controller.window.set_message("Working…".into());
     let (owner, controller) = (owner.clone(), controller.clone());
@@ -344,6 +353,11 @@ pub(super) fn open(owner: &SharedOwner, origin: runtime::DocumentId) {
             let Some(workspace) = owner.borrow().workspace.clone() else {
                 return;
             };
+            if let Err(error) = settle_all_documents(&owner) {
+                controller.window.set_quit_review(false);
+                controller.window.set_message(error.into());
+                return;
+            }
             let result = workspace.quit_all_native(&review, review.requires_discard());
             controller.window.set_quit_review(false);
             match result {
@@ -472,6 +486,10 @@ pub(super) fn review_quit(owner: &SharedOwner, controller: &Rc<Controller>) {
     let Some(workspace) = owner.borrow().workspace.clone() else {
         return;
     };
+    if let Err(error) = settle_all_documents(owner) {
+        controller.window.set_message(error.into());
+        return;
+    }
     match workspace.quit_review() {
         Ok(review) => {
             controller
@@ -490,20 +508,48 @@ pub(super) fn review_quit(owner: &SharedOwner, controller: &Rc<Controller>) {
     }
 }
 
-pub(super) fn apply_typed_properties(owner: &SharedOwner) {
-    let documents = owner
+fn document_views(owner: &SharedOwner) -> Vec<(runtime::DocumentId, AppWindow, SharedUi)> {
+    owner
         .borrow()
         .hosts
         .iter()
         .filter_map(|(_, host)| {
             let host = host.borrow();
             let app = host.window.app.as_ref()?.clone_strong();
-            Some((app, host.window.weak_ui().upgrade()?))
+            Some((host.document_id(), app, host.window.weak_ui().upgrade()?))
         })
-        .collect::<Vec<_>>();
-    for (app, ui) in documents {
-        typed_property::apply(&app, &ui);
+        .collect()
+}
+
+fn settle(
+    views: impl IntoIterator<Item = (runtime::DocumentId, AppWindow, SharedUi)>,
+    settled: impl Fn(&AppWindow, &SharedUi) -> bool,
+) -> Result<(), String> {
+    let mut unsettled = Vec::new();
+    for (_, app, ui) in views {
+        if !settled(&app, &ui) {
+            let title = lock(&session_of(&ui)).title();
+            unsettled.push(title.trim_end_matches(" *").to_owned());
+        }
     }
+    if unsettled.is_empty() {
+        Ok(())
+    } else {
+        Err(typed_property::unsettled(&unsettled.join(", ")))
+    }
+}
+
+pub(super) fn settle_all_documents(owner: &SharedOwner) -> Result<(), String> {
+    settle(document_views(owner), typed_property::settle_names)
+}
+
+pub(super) fn settle_active_document(owner: &SharedOwner) -> Result<(), String> {
+    let active = owner.borrow().active;
+    let views = document_views(owner).into_iter();
+    settle(
+        views.filter(|(id, ..)| active == Some(*id)),
+        typed_property::settle,
+    )
 }
 
 pub(super) fn request_close(owner: &SharedOwner, selector: &str) {

@@ -1,18 +1,20 @@
 use crate::present::Present;
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use slint::{ComponentHandle, Model as _, ModelRc, VecModel};
+use slint::{ComponentHandle, Model as _, ModelRc, SharedString, VecModel};
 
 use crate::identity::parse_id;
 use crate::kept_rows::keep_rows;
 use crate::list_picks::{Gesture, ListPicks, parse_ids};
 use crate::runtime::{DocumentAccess, DocumentContinuation};
-use crate::session::{Actor, ObjectFilter, PropertyChange, PropertyTarget, SelectMode, Session};
+use crate::session::{
+    Actor, ManagedProperty, ObjectFilter, PropertyChange, PropertyTarget, SelectMode, Session,
+};
 use crate::{
     ColorWindow, DetailDictionaryWindow, ManagedFieldRow, MaterialWindow, ObjectReportRow,
-    PropertiesWindow, ReportWindow,
+    PropertiesWindow, ReportWindow, TypedValue,
 };
 
 fn token(window: &PropertiesWindow) -> Result<u64, String> {
@@ -45,27 +47,119 @@ fn show_pending(window: &PropertiesWindow, pending: usize) {
 }
 
 pub fn follow_properties(window: &PropertiesWindow, session: &Session) {
-    if window.get_typed_stamp() != draft_stamp(session) {
+    if window.get_shown_stamp() != draft_stamp(session) {
         refresh_properties(window, session);
     }
 }
 
+const WHOLE_VALUE: i32 = -1;
+
+fn typed_values(window: &PropertiesWindow) -> Vec<TypedValue> {
+    window.get_typed_values().iter().collect()
+}
+
+fn set_typed_values(window: &PropertiesWindow, values: Vec<TypedValue>) {
+    window.set_typed_values(ModelRc::new(VecModel::from(values)));
+}
+
+fn row_text(row: &ManagedFieldRow, component: i32) -> Option<SharedString> {
+    match usize::try_from(component) {
+        Ok(_) if row.field.control == "color" => Some(row.field.intensity.clone()),
+        Ok(index) => row.field.components.row_data(index),
+        Err(_) => Some(row.field.value.clone()),
+    }
+}
+
+fn set_row_text(row: &mut ManagedFieldRow, component: i32, text: &SharedString) {
+    let number = text.trim().parse::<f32>().ok();
+    match usize::try_from(component) {
+        Ok(_) if row.field.control == "color" => {
+            row.field.intensity = text.clone();
+            row.field.intensity_value = number.unwrap_or(row.field.intensity_value);
+        }
+        Ok(index) => row.field.components.set_row_data(index, text.clone()),
+        Err(_) => {
+            row.field.value = text.clone();
+            row.field.number_value = number.unwrap_or(row.field.number_value);
+        }
+    }
+}
+
+/// Rows out of sight are built again from the model, so it has the typed text.
+/// A value that changed elsewhere since then replaces that text.
+fn keep_typed_values(window: &PropertiesWindow, rows: &mut [ManagedFieldRow]) -> bool {
+    let mut lost_unfinished = false;
+    let mut values = typed_values(window);
+    values.retain(|value| {
+        let row = rows.iter_mut().find(|row| row.field.key == value.key);
+        let kept = row.is_some_and(|row| {
+            let is_same = row_text(row, value.component).as_ref() == Some(&value.draft_text);
+            if is_same {
+                set_row_text(row, value.component, &value.text);
+            }
+            is_same
+        });
+        lost_unfinished |= !kept && value.unfinished;
+        kept
+    });
+    set_typed_values(window, values);
+    lost_unfinished
+}
+
+fn forget_typed_values(window: &PropertiesWindow, change: &PropertyChange) {
+    let component = match change {
+        PropertyChange::Component { index, .. } => i32::try_from(*index).ok(),
+        _ => None,
+    };
+    let mut values = typed_values(window);
+    values.retain(|value| {
+        value.key != change.key()
+            || component.is_some_and(|component| {
+                value.component != component && value.component != WHOLE_VALUE
+            })
+    });
+    set_typed_values(window, values);
+}
+
+/// Rows stay where they are while the window is open; new ones follow the row
+/// that they belong after.
+fn keep_row_order(
+    window: &PropertiesWindow,
+    properties: &mut [ManagedProperty],
+    group: impl Fn(&ManagedProperty) -> u8,
+) {
+    let shown = window
+        .get_fields()
+        .iter()
+        .enumerate()
+        .map(|(place, row)| (row.field.key.to_string(), place))
+        .collect::<HashMap<_, _>>();
+    let mut last = None;
+    let mut places = HashMap::new();
+    for (order, property) in properties.iter().enumerate() {
+        let key = &property.field.key;
+        let place = shown.get(key.as_str()).copied();
+        last = place.or(last);
+        places.insert(key.clone(), (last, place.is_none(), order));
+    }
+    properties.sort_by_key(|property| (group(property), places[&property.field.key]));
+}
+
 pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
+    window.set_shown_stamp(draft_stamp(session));
     window.set_can_apply(false);
     window.set_world_settings(false);
     let Some(draft) = session.property_draft() else {
         window.set_fields(ModelRc::default());
+        window.set_typed_values(ModelRc::default());
         window.set_message("Property edit closed. Reopen properties to start again.".into());
         return;
     };
     let same_draft = window.get_draft_token() == draft.token.to_string();
-    let all_valid = window.get_invalid_fields().row_count() == 0;
-    let shown = if same_draft && all_valid {
-        window.get_fields()
-    } else {
-        ModelRc::default()
-    };
-    window.set_invalid_fields(ModelRc::default());
+    if !same_draft {
+        window.set_fields(ModelRc::default());
+        window.set_typed_values(ModelRc::default());
+    }
     window.set_draft_token(draft.token.to_string().into());
     window.set_world_settings(draft.target == PropertyTarget::World);
     let preview = match session.preview_property_edit() {
@@ -96,15 +190,15 @@ pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
             (world_group(key), !key.eq_ignore_ascii_case("skyname"))
         });
     }
-    let mut group = "";
-    let rows = properties
+    keep_row_order(window, &mut properties, |property| {
+        if world {
+            world_group(&property.field.key).0
+        } else {
+            0
+        }
+    });
+    let mut rows = properties
         .into_iter()
-        .filter(|property| !stored_only || property.stored_count > 0)
-        .filter(|property| {
-            format!("{} {}", property.field.label, property.field.key)
-                .to_lowercase()
-                .contains(&filter)
-        })
         .map(|mut property| {
             let defaults = property
                 .values
@@ -132,13 +226,6 @@ pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
             if property.mixed {
                 status += &format!(" · Values: {values}");
             }
-            let heading = if world {
-                world_group(&property.field.key).1
-            } else {
-                ""
-            };
-            let starts_group = heading != group;
-            group = heading;
             for flag in &mut property.field.flags {
                 if property.mixed_flags.contains(&flag.value) {
                     flag.label.push_str(" (mixed)");
@@ -146,7 +233,7 @@ pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
             }
             ManagedFieldRow {
                 field: crate::ui::property_row(property.field),
-                group: if starts_group { heading } else { "" }.into(),
+                group: "".into(),
                 status: status.into(),
                 reset_label: if defaults.is_empty() {
                     "Use default".into()
@@ -159,7 +246,43 @@ pub fn refresh_properties(window: &PropertiesWindow, session: &Session) {
             }
         })
         .collect::<Vec<_>>();
-    window.set_fields(crate::ui::keep_managed_fields(shown, rows));
+    let lost_unfinished = keep_typed_values(window, &mut rows);
+    rows.retain(|row| {
+        (!stored_only || row.can_remove)
+            && format!("{} {}", row.field.label, row.field.key)
+                .to_lowercase()
+                .contains(&filter)
+    });
+    if world {
+        name_groups(&mut rows);
+    }
+    window.set_fields(crate::ui::keep_managed_fields(window.get_fields(), rows));
+    if lost_unfinished {
+        window.set_message("The value you did not finish is back to what the map has.".into());
+    }
+    hold_apply(window);
+}
+
+fn hold_apply(window: &PropertiesWindow) {
+    if let Some(value) = window
+        .get_typed_values()
+        .iter()
+        .find(|value| value.unfinished)
+    {
+        window.set_can_apply(false);
+        window.set_message(format!("Correct “{}” first.", value.label).into());
+    }
+}
+
+fn name_groups(rows: &mut [ManagedFieldRow]) {
+    let mut group = "";
+    for row in rows {
+        let heading = world_group(&row.field.key).1;
+        if heading != group {
+            row.group = heading.into();
+        }
+        group = heading;
+    }
 }
 
 fn world_group(key: &str) -> (u8, &'static str) {
@@ -182,8 +305,11 @@ fn world_group(key: &str) -> (u8, &'static str) {
 }
 
 fn stage(window: &PropertiesWindow, session: &mut Session, change: PropertyChange) {
-    let result = token(window).and_then(|token| session.append_property_change(token, change));
-    if result.is_err() {
+    let result =
+        token(window).and_then(|token| session.append_property_change(token, change.clone()));
+    if result.is_ok() {
+        forget_typed_values(window, &change);
+    } else {
         window.set_fields(ModelRc::default());
     }
     refresh_properties(window, session);
@@ -192,44 +318,78 @@ fn stage(window: &PropertiesWindow, session: &mut Session, change: PropertyChang
     }
 }
 
-fn mark_typed_field(window: &PropertiesWindow, field: &str, valid: bool) {
-    let mut invalid = window
-        .get_invalid_fields()
-        .iter()
-        .filter(|name| name != field)
-        .collect::<Vec<_>>();
-    if !valid {
-        invalid.push(field.into());
+fn show_typed_value(window: &PropertiesWindow, value: TypedValue) {
+    let fields = window.get_fields();
+    let place = fields.iter().position(|row| row.field.key == value.key);
+    if let Some((place, mut row)) = place.and_then(|n| Some((n, fields.row_data(n)?))) {
+        set_row_text(&mut row, value.component, &value.text);
+        fields.set_row_data(place, row);
     }
-    window.set_invalid_fields(ModelRc::new(VecModel::from(invalid)));
+    let mut values = typed_values(window);
+    values.retain(|other| other.key != value.key || other.component != value.component);
+    values.push(value);
+    set_typed_values(window, values);
 }
 
 fn stage_typed(
     window: &PropertiesWindow,
     session: &mut Session,
-    field: &str,
+    (key, component): (&str, i32),
+    text: SharedString,
     change: Result<PropertyChange, String>,
 ) {
     let staged = change.and_then(|change| {
         session.append_property_change(token(window)?, change)?;
         session.preview_property_edit()
     });
-    mark_typed_field(window, field, staged.is_ok());
-    match staged {
-        Ok(preview) => {
-            show_pending(window, preview.pending);
-            window.set_message("".into());
-            if window.get_invalid_fields().row_count() > 0 {
-                window.set_can_apply(false);
-                window.set_message("Correct the other field you changed first.".into());
-            }
-        }
-        Err(error) => {
-            window.set_can_apply(false);
-            window.set_message(error.into());
+    let refusal = staged.as_ref().err().cloned();
+    let preview = staged.or_else(|_| {
+        let component = usize::try_from(component).ok();
+        session.drop_unfinished_value(token(window)?, key, component)?;
+        session.preview_property_edit()
+    });
+    let mut values = typed_values(window).into_iter();
+    let known = values
+        .find(|value| value.key == key && value.component == component)
+        .or_else(|| {
+            let row = window
+                .get_fields()
+                .iter()
+                .find(|row| row.field.key == key)?;
+            Some(TypedValue {
+                label: row.field.label.clone(),
+                draft_text: row_text(&row, component).unwrap_or_default(),
+                ..Default::default()
+            })
+        });
+    let mut value = TypedValue {
+        key: key.into(),
+        component,
+        text,
+        unfinished: refusal.is_some(),
+        ..known.unwrap_or_default()
+    };
+    if let Ok(preview) = preview {
+        show_pending(window, preview.pending);
+        let mut properties = preview.properties.into_iter();
+        if let Some(property) = properties.find(|property| property.field.key == key) {
+            let row = ManagedFieldRow {
+                field: crate::ui::property_row(property.field),
+                ..Default::default()
+            };
+            value.label = row.field.label.clone();
+            value.draft_text = row_text(&row, component).unwrap_or_default();
         }
     }
-    window.set_typed_stamp(draft_stamp(session));
+    show_typed_value(window, value);
+    if let Some(error) = refusal {
+        window.set_can_apply(false);
+        window.set_message(error.into());
+    } else {
+        window.set_message("".into());
+        hold_apply(window);
+    }
+    window.set_shown_stamp(draft_stamp(session));
 }
 
 fn component_change(
@@ -413,9 +573,9 @@ pub(crate) fn bind_properties_with_access(
             with_properties(&window, &access, |window, session| {
                 let change = PropertyChange::Set {
                     key: key.to_string(),
-                    value: value.into(),
+                    value: value.to_string(),
                 };
-                stage_typed(window, session, &key, Ok(change));
+                stage_typed(window, session, (&key, WHOLE_VALUE), value, Ok(change));
             });
         }
     });
@@ -423,9 +583,8 @@ pub(crate) fn bind_properties_with_access(
         let (window, access) = (window.as_weak(), access.downgrade());
         move |key, index, value| {
             with_properties(&window, &access, |window, session| {
-                let field = format!("{key}:{index}");
-                let change = component_change(window, key, index, &value);
-                stage_typed(window, session, &field, change);
+                let change = component_change(window, key.clone(), index, &value);
+                stage_typed(window, session, (&key, index), value, change);
             });
         }
     });
@@ -433,6 +592,9 @@ pub(crate) fn bind_properties_with_access(
         let (window, access) = (window.as_weak(), access.downgrade());
         move || {
             with_properties(&window, &access, |window, session| {
+                if !window.get_can_apply() {
+                    return;
+                }
                 match token(window)
                     .and_then(|token| session.commit_property_edit(Actor::User, token))
                 {
@@ -999,7 +1161,7 @@ pub fn bind_report_with_access(window: &ReportWindow, access: &DocumentAccess) {
                 );
                 let result = ensure_results_current(window, session)
                     .and_then(|()| parse_ids(&ids))
-                    .and_then(|ids| session.select(&ids, mode));
+                    .and_then(|ids| session.select_listed(&ids, mode));
                 window.set_message(result.err().unwrap_or_default().into());
             });
         }

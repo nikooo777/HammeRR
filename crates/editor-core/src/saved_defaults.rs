@@ -186,6 +186,10 @@ impl<S: Store> Authority<S> {
         self.lock().snapshot()
     }
 
+    pub fn revision(&self) -> u64 {
+        self.lock().serial
+    }
+
     pub fn configure(&self, directory: Result<PathBuf, String>) -> Result<(), String> {
         let mut state = self.lock();
         state.store = directory.map(S::new);
@@ -288,12 +292,22 @@ impl<S: Store> State<S> {
     }
 
     fn reload(&mut self) -> Result<(), String> {
-        let result = self.store.as_ref().map_err(Clone::clone).and_then(|store| {
-            let source = store.observe()?;
-            let result = store.parse(&source);
-            self.source = Some(source);
-            result
-        });
+        let store = self.store.as_ref().map_err(Clone::clone);
+        let read = store.and_then(Store::observe);
+        let was_fine = self.loaded && self.error.is_none();
+        let result = match (read, &self.store) {
+            (Ok(source), _) if was_fine && source.has_same_content(self.source.as_ref()) => {
+                self.source = Some(source);
+                return Ok(());
+            }
+            (Ok(source), Ok(store)) => {
+                let result = store.parse(&source);
+                self.source = Some(source);
+                result
+            }
+            (Err(error), _) => Err(error),
+            (_, Err(error)) => Err(error.clone()),
+        };
         match result {
             Ok(saved) => {
                 self.saved = saved;

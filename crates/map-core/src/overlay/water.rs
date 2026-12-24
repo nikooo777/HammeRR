@@ -277,5 +277,10 @@ pub(crate) fn update_at(
             nodes.push(Node::string(key, value));
         }
     }
+    if nodes.len() > MAX_FIELDS {
+        return Err(format!(
+            "This water overlay already stores {MAX_FIELDS} settings, so the change does not fit. Remove a setting that you do not need first"
+        ));
+    }
     Ok(())
 }

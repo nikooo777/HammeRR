@@ -2,7 +2,8 @@ use serde_json::Value;
 
 use super::preview_clock::{INTERVAL, wait_for_restart};
 use super::{
-    DocumentAccess, DocumentContinuation, DocumentHandle, DocumentOperation, SharedSession, lock,
+    BackgroundSession, DocumentAccess, DocumentContinuation, DocumentHandle, DocumentOperation,
+    SharedSession, lock,
 };
 use crate::session::Actor;
 use crate::session::ropes::{ClockLease, Command, Request, Update};
@@ -15,14 +16,17 @@ impl RopeRenderGuard {
     }
 }
 
-fn run_request(session: &SharedSession, request: Request) -> Result<(), String> {
+fn run_request<'a>(
+    request: Request,
+    lock_session: impl Fn() -> BackgroundSession<'a>,
+) -> Result<(), String> {
     let token = request.token().to_owned();
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let completed = request.run();
-        lock(session).finish_rope_preview(completed)
+        lock_session().finish_rope_preview(completed)
     })) {
         Ok(result) => result,
-        Err(_) => lock(session).fail_rope_preview(&token, "Rope preview task panicked".into()),
+        Err(_) => lock_session().fail_rope_preview(&token, "Rope preview task panicked".into()),
     }
 }
 
@@ -87,12 +91,13 @@ pub(super) fn execute(
         inspect(session, None)?;
         ensure_clock(session, continuation)?;
     }
-    let update = lock(session).rope_preview_command(actor, expected, command)?;
+    let command_session = || BackgroundSession::for_command_of(session, actor);
+    let update = command_session().rope_preview_command(actor, expected, command)?;
     match update {
         Update::State(report) => Ok(report),
         Update::Work(request) => {
             if !background {
-                run_request(session, *request)?;
+                run_request(*request, command_session)?;
                 return Ok(lock(session).rope_preview_state());
             }
             let token = request.token().to_owned();
@@ -102,11 +107,12 @@ pub(super) fn execute(
                 .name("rope-preview".into())
                 .spawn(move || {
                     let (request, session, _operation) = worker;
-                    let _ = run_request(&session, *request);
+                    let _ =
+                        run_request(*request, || BackgroundSession::for_job_of(&session, actor));
                 });
             if let Err(error) = spawned {
                 let error = format!("Could not start rope preview preparation: {error}");
-                lock(session).fail_rope_preview(&token, error.clone())?;
+                command_session().fail_rope_preview(&token, error.clone())?;
                 return Err(error);
             }
             Ok(lock(session).rope_preview_state())
@@ -120,7 +126,9 @@ pub(super) fn inspect(
 ) -> Result<Value, String> {
     let request = lock(session).begin_rope_verification(false)?;
     if let Some(request) = request {
-        run_request(session, request)?;
+        run_request(request, || {
+            BackgroundSession::for_command_of(session, Actor::System)
+        })?;
     }
     Ok(lock(session).rope_preview_state())
 }
@@ -163,7 +171,9 @@ pub(super) fn tick(
         session.begin_rope_tick(render::ropes::STEP_SECONDS)?
     };
     if let Some(request) = request {
-        run_request(session, request)?;
+        run_request(request, || {
+            BackgroundSession::for_command_of(session, Actor::System)
+        })?;
         return Ok(true);
     }
     Ok(false)

@@ -58,7 +58,19 @@ fn tiles(value: &str) -> Result<f64, String> {
         .map_err(|_| "Enter how many tiles fit across and down.".to_owned())
 }
 
+fn renew_lost_preview(tool: &GroupTextureTool, session: &Session, draft: &FaceDraft) {
+    if draft.lost_preview(session) {
+        tool.set_ready(false);
+        tool.set_preview_due(true);
+    }
+}
+
 fn preview(tool: &GroupTextureTool, session: &mut Session, draft: &FaceDraft) {
+    if let Err(error) = draft.check(session) {
+        load(tool, session, draft);
+        tool.set_message(error.into());
+        return;
+    }
     let faces = session.selected_faces();
     if faces.is_empty() {
         return;
@@ -163,10 +175,14 @@ impl Controller {
     }
 
     pub fn refresh(&self, session: &Session) {
-        if let Some(app) = self.app.upgrade()
-            && !self.draft.is_current(session)
-        {
-            load(&app.global::<GroupTextureTool>(), session, &self.draft);
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let tool = app.global::<GroupTextureTool>();
+        if self.draft.has_same_faces(session) {
+            renew_lost_preview(&tool, session, &self.draft);
+        } else {
+            load(&tool, session, &self.draft);
         }
     }
 

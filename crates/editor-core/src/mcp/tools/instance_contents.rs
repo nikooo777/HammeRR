@@ -51,7 +51,8 @@ impl EditorServer {
                 .name("instance-contents".into())
                 .spawn(self.worker(move || {
                     let result = request.run();
-                    let _ = lock(&shared).finish_instance_contents_refresh(Actor::Agent, result);
+                    let _ = ToolSession::lock(&shared)
+                        .finish_instance_contents_refresh(Actor::Agent, result);
                 }));
             if let Err(error) = spawned {
                 return self.session().fail_instance_contents_refresh(

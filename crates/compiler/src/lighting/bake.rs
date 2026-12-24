@@ -14,6 +14,7 @@ use super::sky::SkyLight;
 use super::terrain::TerrainPlan;
 use super::terrain_shadows::TerrainTriangle;
 use super::transport::Scene;
+use super::work_pool::{Limit, WorkPool, WorkReservation};
 use super::{
     LightingChannel, LightingContributor, LightingPhase, LightingProgress, LuxelFrame,
     MAX_LIGHTING_CONTRIBUTORS, Occluder, PROPERTY_BATCH, PointLight,
@@ -288,6 +289,14 @@ fn checked_model_point(point: DVec3) -> Result<(), String> {
 
 const WORK_MILLION: u64 = 1_000_000;
 
+fn work_label(units: u64) -> String {
+    if units < WORK_MILLION {
+        format!("{units} work units")
+    } else {
+        format!("{} million", units as f64 / WORK_MILLION as f64)
+    }
+}
+
 pub(super) struct Budget<'a> {
     work: usize,
     progress: LightingProgress,
@@ -297,10 +306,12 @@ pub(super) struct Budget<'a> {
     source: Option<(u32, &'static str)>,
     control: &'a Control,
     live_bytes: Arc<AtomicUsize>,
+    reservation: Option<WorkReservation>,
 }
 
 pub(super) struct Share<'a> {
-    pub(super) work: u64,
+    pool: Arc<WorkPool>,
+    spent: u64,
     limit: u64,
     channel: LightingChannel,
     phase: LightingPhase,
@@ -311,10 +322,15 @@ pub(super) struct Share<'a> {
 }
 
 impl<'a> Share<'a> {
+    pub(super) fn exhausted(&self) -> Option<String> {
+        self.pool.exhausted()
+    }
+
     pub(super) fn budget(&self) -> Budget<'a> {
         let mut progress = LightingProgress::new(self.limit, self.quality);
         progress.current_channel = self.channel;
         progress.current_phase = self.phase;
+        progress.work = self.spent;
         Budget {
             work: 0,
             progress,
@@ -324,6 +340,7 @@ impl<'a> Share<'a> {
             source: None,
             control: self.control,
             live_bytes: self.live_bytes.clone(),
+            reservation: Some(self.pool.reservation()),
         }
     }
 }
@@ -331,7 +348,8 @@ impl<'a> Share<'a> {
 impl<'a> Budget<'a> {
     pub(super) fn share(&self) -> Share<'a> {
         Share {
-            work: self.progress.work,
+            pool: Arc::new(WorkPool::new(self.progress.limit, self.progress.work)),
+            spent: self.progress.work,
             limit: self.progress.limit,
             channel: self.progress.current_channel,
             phase: self.progress.current_phase,
@@ -342,10 +360,6 @@ impl<'a> Budget<'a> {
         }
     }
 
-    pub(super) fn set_spent(&mut self, work: u64) {
-        self.progress.work = work;
-    }
-
     pub(super) fn finished_samples(&self) -> u64 {
         self.progress.phases[self.progress.phase_index()].samples_completed
     }
@@ -353,7 +367,15 @@ impl<'a> Budget<'a> {
     pub(super) fn absorb(&mut self, work: usize, samples: u64) -> Result<(), String> {
         let index = self.progress.phase_index();
         self.progress.phases[index].samples_completed += samples;
-        self.consume(work)
+        self.record(work)
+    }
+
+    fn record(&mut self, work: usize) -> Result<(), String> {
+        self.work = self
+            .work
+            .checked_add(work)
+            .ok_or("Direct lighting work count overflow")?;
+        self.progress.record(work as u64, self.contributor)
     }
 }
 
@@ -391,6 +413,7 @@ impl Budget<'_> {
             source: None,
             control,
             live_bytes: Default::default(),
+            reservation: None,
         }
     }
 
@@ -536,7 +559,12 @@ impl Budget<'_> {
                 live.checked_add(bytes)
                     .filter(|&live| live <= MAX_LIGHTING_LIVE_BYTES)
             })
-            .map_err(|_| "Lighting exceeds its shared 512 MiB live channel-allocation budget")?;
+            .map_err(|_| {
+                self.exhausted(
+                    Limit::LiveMemory,
+                    "Lighting exceeds its shared 512 MiB live channel-allocation budget".into(),
+                )
+            })?;
         Ok(Allocation {
             bytes,
             live_bytes: self.live_bytes.clone(),
@@ -547,14 +575,24 @@ impl Budget<'_> {
         self.work
     }
 
+    pub(super) fn exhausted(&self, limit: Limit, message: String) -> String {
+        if let Some(reservation) = &self.reservation {
+            reservation.report_exhausted(limit, &message);
+        }
+        message
+    }
+
     pub(super) fn consume(&mut self, amount: usize) -> Result<(), String> {
         self.control.checkpoint()?;
-        self.work = self
-            .work
-            .checked_add(amount)
-            .ok_or("Direct lighting work count overflow")?;
-        self.progress.record(amount as u64, self.contributor)?;
-        if self.progress.work > self.progress.limit {
+        let within_limit = match &mut self.reservation {
+            Some(reservation) => reservation.spend(amount as u64),
+            None => self
+                .progress
+                .work
+                .checked_add(amount as u64)
+                .is_some_and(|work| work <= self.progress.limit),
+        };
+        if !within_limit {
             let sampling = if self.quality == crate::SkyQuality::Fast {
                 ""
             } else {
@@ -568,17 +606,17 @@ impl Budget<'_> {
             } else {
                 String::new()
             };
-            return Err(format!(
-                "Lighting needs more work than the limit of {} million ({:?}/{:?}, {:?} sampling); {}{}use fewer bounces, point-light distance limits, larger lightmap scales or Fullbright",
-                self.progress.limit / WORK_MILLION,
+            return Err(self.exhausted(Limit::Work, format!(
+                "Lighting needs more work than the limit of {} ({:?}/{:?}, {:?} sampling); {}{}use fewer bounces, point-light distance limits, larger lightmap scales or Fullbright",
+                work_label(self.progress.limit),
                 self.progress.current_channel,
                 self.progress.current_phase,
                 self.quality,
                 allowance,
                 sampling,
-            ));
+            )));
         }
-        Ok(())
+        self.record(amount)
     }
 }
 

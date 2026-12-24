@@ -111,6 +111,8 @@ pub struct MaterialInfo {
     pub alpha_test: bool,
     pub translucent: bool,
     pub tool: bool,
+    /// The build uses a brush with this material only as the origin of its entity.
+    pub origin: bool,
     pub sky: bool,
     pub sky3d_eligible: bool,
     /// No usable display texture is available.
@@ -175,6 +177,7 @@ impl MaterialInfo {
                     error.clone(),
                     resolved.is_some_and(emission::requested),
                 );
+                failed.origin = resolved.is_some_and(Material::is_origin);
                 if resolved.is_some_and(|material| material.get("$basetexturetransform").is_some())
                 {
                     failed.base_transform = Err(format!("Base texture transform: {error}"));
@@ -406,6 +409,7 @@ impl MaterialInfo {
             missing: base.is_none(),
             alpha_test: material.is_some_and(Material::alpha_test),
             translucent: material.is_some_and(Material::translucent),
+            origin: material.is_some_and(Material::is_origin),
             tool: sky
                 || material.is_some_and(|material| {
                     material.is_tool() || material_path(name) == "materials/tools/toolsoccluder.vmt"
@@ -453,6 +457,7 @@ impl MaterialInfo {
             alpha_test: false,
             translucent: false,
             tool: false,
+            origin: false,
             sky: false,
             sky3d_eligible: false,
             missing: false,

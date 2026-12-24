@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 
 use crate::context::{self, Metadata, Scope};
 use crate::instance_order::{self, Ordering};
+use crate::references::{InstanceRecipient, Reference};
 use source_formats::keyvalues::Node;
 
 use source_formats::vmf::{Entity, Group, Properties, Solid, VisGroup, Vmf, World};
@@ -43,13 +44,18 @@ pub enum Object {
 pub enum EditError {
     NotFound(ObjectId),
     Invalid(String),
+    /// A link would lead somewhere else than before.
+    Link {
+        message: String,
+        link: Box<Reference>,
+    },
 }
 
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotFound(id) => write!(f, "{id} does not exist"),
-            Self::Invalid(message) => f.write_str(message),
+            Self::Invalid(message) | Self::Link { message, .. } => f.write_str(message),
         }
     }
 }
@@ -265,6 +271,43 @@ impl Document {
         }
     }
 
+    /// Only for looking at links: other parts of the map are left out.
+    pub(crate) fn with_entities_in_build_order(&self, entities: Vec<Entity>) -> Self {
+        let world = World {
+            id: self.vmf.world.id,
+            properties: self.vmf.world.properties.clone(),
+            solids: Vec::new(),
+            groups: Vec::new(),
+            extra: Vec::new(),
+        };
+        let vmf = Vmf {
+            assets: None,
+            version_info: None,
+            visgroups: None,
+            visgroups_extra: Vec::new(),
+            view_settings: None,
+            world,
+            entities,
+            cameras: None,
+            cordon: None,
+            extra: Vec::new(),
+        };
+        Self {
+            vmf,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            revision: self.revision,
+            content: self.content,
+            saved_content: self.saved_content,
+            next_object_id: self.next_object_id,
+            next_side_id: self.next_side_id,
+            next_visgroup_id: self.next_visgroup_id,
+            context_cache: OnceLock::new(),
+            context_fingerprint: OnceLock::new(),
+            instance_order_cache: OnceLock::from(Ok(None)),
+        }
+    }
+
     pub fn context(&self) -> Result<&Metadata, EditError> {
         self.context_cache
             .get_or_init(|| Metadata::parse(&self.vmf))
@@ -391,7 +434,7 @@ impl Document {
         label: impl Into<String>,
         f: impl FnOnce(&mut Transaction) -> Result<R, EditError>,
     ) -> Result<R, EditError> {
-        self.edit_with_finalizer(label, f, |_| Ok(()))
+        self.edit_with_finalizer(label, f, |_, _| Ok(()))
     }
 
     /// Runs `finalize` after successful edits and context cleanup, before history
@@ -403,7 +446,7 @@ impl Document {
         &mut self,
         label: impl Into<String>,
         f: impl FnOnce(&mut Transaction) -> Result<R, EditError>,
-        finalize: impl FnOnce(&R) -> Result<(), EditError>,
+        finalize: impl FnOnce(&Transaction<'_>, &R) -> Result<(), EditError>,
     ) -> Result<R, EditError> {
         let label = label.into();
         let instance_order = self.instance_order()?.cloned();
@@ -426,12 +469,13 @@ impl Document {
             cordon: None,
             groups: None,
             visgroups: None,
+            recipients_in_instances: None,
         };
         let result = f(&mut tx).and_then(|value| {
             tx.reconcile_precise()?;
             tx.remove_deleted_context()?;
             tx.reconcile_instance_order()?;
-            finalize(&value)?;
+            finalize(&tx, &value)?;
             Ok(value)
         });
         match result {
@@ -575,6 +619,65 @@ impl Document {
     }
 }
 
+/// An entity that links find in another way than before an edit.
+#[derive(Debug, Clone, Copy)]
+pub struct Newcomer<'a> {
+    pub entity: u32,
+    pub before: Option<&'a Entity>,
+}
+
+fn name_of(entity: &Entity) -> &str {
+    entity.properties.get("targetname").unwrap_or_default()
+}
+
+impl<'a> Newcomer<'a> {
+    pub fn compare(entity: &Entity, before: Option<&'a Entity>) -> Option<Self> {
+        let is_named = !name_of(entity).is_empty();
+        let is_newcomer = before.map_or(is_named, |before| {
+            before.classname() != entity.classname()
+                || is_named && name_of(before) != name_of(entity)
+        });
+        is_newcomer.then_some(Self {
+            entity: entity.id,
+            before,
+        })
+    }
+}
+
+/// What an edit changes about the names in the built map.
+#[derive(Debug, Default)]
+pub struct NameChanges<'a> {
+    pub newcomers: Vec<Newcomer<'a>>,
+    pub shows_a_name_again: bool,
+    /// New instances, and instances that can give their entities other names.
+    pub instances: HashSet<u32>,
+    /// Entities that the edit made.
+    pub made: HashSet<u32>,
+}
+
+impl NameChanges<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.newcomers.is_empty() && !self.shows_a_name_again && self.instances.is_empty()
+    }
+}
+
+/// Whether an instance gives its entities the same names as before.
+fn names_alike(before: &Entity, after: &Entity) -> bool {
+    let naming = |entity: &Entity| {
+        let properties = entity.properties.0.iter();
+        let places = |key: &str| {
+            ["origin", "angles"]
+                .iter()
+                .any(|k| key.eq_ignore_ascii_case(k))
+        };
+        properties
+            .filter(|(key, _)| !places(key))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    before.hidden == after.hidden && naming(before) == naming(after)
+}
+
 /// Mutable access to a document during [`Document::edit`].
 pub struct Transaction<'a> {
     start_ids: (u64, u64, u64),
@@ -591,6 +694,7 @@ pub struct Transaction<'a> {
     cordon: Option<Option<Node>>,
     groups: Option<Vec<Group>>,
     visgroups: Option<VisGroups>,
+    recipients_in_instances: Option<Vec<InstanceRecipient>>,
 }
 
 impl Transaction<'_> {
@@ -737,6 +841,67 @@ impl Transaction<'_> {
         }
     }
 
+    /// Entities in instances. Copies get other names, but their links can lead there.
+    pub fn set_recipients_in_instances(&mut self, recipients: Option<Vec<InstanceRecipient>>) {
+        self.recipients_in_instances = recipients;
+    }
+
+    /// Who links could find in instances when this edit copied them.
+    pub fn planned_recipients(&self) -> Option<&[InstanceRecipient]> {
+        self.recipients_in_instances.as_deref()
+    }
+
+    pub(crate) fn recipients_in_instances(&self) -> &[InstanceRecipient] {
+        self.planned_recipients().unwrap_or_default()
+    }
+
+    pub fn name_changes(&self) -> NameChanges<'_> {
+        let mut entities_before = std::collections::HashMap::new();
+        for (id, before) in &self.touched {
+            if let ObjectId::Entity(id) = id {
+                let before = before.as_ref().and_then(|(_, object)| match object {
+                    Object::Entity(entity) => Some(entity),
+                    Object::Solid(_) => None,
+                });
+                entities_before.insert(*id, before);
+            }
+        }
+        let mut changes = NameChanges::default();
+        if entities_before.is_empty() {
+            return changes;
+        }
+        for entity in &self.doc.vmf.entities {
+            let Some(&before) = entities_before.get(&entity.id) else {
+                continue;
+            };
+            if before.is_none() {
+                changes.made.insert(entity.id);
+            }
+            changes.newcomers.extend(Newcomer::compare(entity, before));
+            let is_shown_again = !entity.hidden && before.is_some_and(|before| before.hidden);
+            changes.shows_a_name_again |= is_shown_again && !name_of(entity).is_empty();
+            if crate::instance_order::is_reference(entity)
+                && before.is_none_or(|before| !names_alike(before, entity))
+            {
+                changes.instances.insert(entity.id);
+            }
+        }
+        changes
+    }
+
+    /// The entities as they were before this edit.
+    pub fn document_before(&self) -> Document {
+        let mut before = self.doc.preview_snapshot_uncached();
+        if let Some(world) = &self.world {
+            before.vmf.world.properties.clone_from(world);
+        }
+        if let Some(extra) = &self.extra {
+            before.vmf.extra.clone_from(extra);
+        }
+        before.restore_objects(self.touched.iter().cloned());
+        before
+    }
+
     fn touch(&mut self, id: ObjectId) {
         self.doc.context_fingerprint.take();
         self.doc.instance_order_cache.take();
@@ -814,6 +979,22 @@ impl Transaction<'_> {
         self.touch(id);
         self.doc.vmf.entities.push(entity);
         Ok(id)
+    }
+
+    /// Moves added entities to these places in the entity list. The game takes
+    /// the first of several entities with one name.
+    pub(crate) fn place_entities(
+        &mut self,
+        places: &std::collections::BTreeMap<usize, u32>,
+    ) -> Result<(), EditError> {
+        for (&place, &id) in places {
+            let id = ObjectId::Entity(id);
+            let added = self.doc.position(id).ok_or(EditError::NotFound(id))?;
+            let entity = self.doc.vmf.entities.remove(added);
+            let place = place.min(self.doc.vmf.entities.len());
+            self.doc.vmf.entities.insert(place, entity);
+        }
+        Ok(())
     }
 
     fn reserve_inserted_ids(
@@ -901,7 +1082,7 @@ impl Transaction<'_> {
         Ok(())
     }
 
-    fn reconcile_instance_order(&mut self) -> Result<(), EditError> {
+    pub(crate) fn reconcile_instance_order(&mut self) -> Result<(), EditError> {
         let stored = instance_order::read_structure(&self.doc.vmf).map_err(EditError::Invalid)?;
         if stored != self.instance_order {
             return Err(EditError::Invalid(

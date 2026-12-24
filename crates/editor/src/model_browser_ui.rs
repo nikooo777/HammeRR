@@ -7,11 +7,12 @@ use crate::{
     AssetTile, ModelBodygroupRow, ModelBrowserWindow,
     asset_catalog::{self, ALL, PAGE_SIZE},
     asset_panel_ui::path_tile,
-    asset_pictures::{ModelPictures, draw_tiles, shorten_names},
+    asset_pictures::{ModelPictures, draw_tiles, forget_outdated, shorten_names},
     model_preview::PreviewRenderer,
     runtime::{DocumentAccess, DocumentContinuation},
     session::{Actor, Session},
 };
+use editor_core::session::outside_changes::CHANGED_JUST_NOW;
 
 type PickModel = Box<dyn Fn(&str, i32, i32)>;
 
@@ -21,6 +22,7 @@ pub struct Controller {
     sources: Rc<RefCell<Vec<String>>>,
     preview: Rc<RefCell<Preview>>,
     picked: Rc<RefCell<Option<PickModel>>>,
+    pictures: Rc<RefCell<ModelPictures>>,
 }
 
 fn mesh_count(count: u64) -> String {
@@ -372,12 +374,15 @@ impl Controller {
         let sources = Rc::new(RefCell::new(Vec::new()));
         let renderer = Rc::new(RefCell::new(Preview::default()));
         let picked = Rc::new(RefCell::new(None::<PickModel>));
-        let pictures = RefCell::new(ModelPictures::default());
+        let pictures = Rc::new(RefCell::new(ModelPictures::default()));
         window.on_draw_pictures({
             let (window, continuation) = (window.as_weak(), continuation.clone());
+            let pictures = pictures.clone();
             move |first, count| {
                 callback(&window, &continuation, |window, session| {
-                    let finished = draw_tiles(&window.get_rows(), first, count, |path| {
+                    let rows = window.get_rows();
+                    forget_outdated(&pictures.borrow(), session, &rows);
+                    let finished = draw_tiles(&rows, first, count, |path| {
                         pictures.borrow_mut().picture(session, path).map(Some)
                     });
                     window.set_pictures_due(!finished);
@@ -562,7 +567,7 @@ impl Controller {
                         ),
                         Ok(None) => (),
                         Err(error) => {
-                            window.set_can_apply(false);
+                            window.set_can_apply(error == CHANGED_JUST_NOW);
                             window.set_message(error.into());
                         }
                     }
@@ -584,6 +589,7 @@ impl Controller {
             sources,
             preview: renderer,
             picked,
+            pictures,
         })
     }
 
@@ -671,6 +677,9 @@ impl Controller {
     }
 
     pub fn refresh(&self, session: &Session) {
+        if forget_outdated(&self.pictures.borrow(), session, &self.window.get_rows()) {
+            self.window.set_pictures_due(true);
+        }
         if let Some(token) = self.token.get() {
             match session.model_choice(token) {
                 Ok(report) => {

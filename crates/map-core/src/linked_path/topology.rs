@@ -127,8 +127,7 @@ fn check_conversion(
             else {
                 continue;
             };
-            if !connections::name_matches(name, &reference.target)
-                && !(reference.target == "!self" && reference.source == id)
+            if !reference.reaches(name) && !(reference.target == "!self" && reference.source == id)
             {
                 continue;
             }
@@ -176,13 +175,31 @@ fn check_conversion(
             }
         }
     }
-    if scan.iter().any(|reference| {
-        connections::name_matches(classname, &reference.target)
-            || connections::name_matches(&graph.classname, &reference.target)
-    }) {
-        return Err(invalid(
-            "A reference addresses a path classname; convert that reference explicitly first",
-        ));
+    let visible = document.vmf().entities.iter();
+    let visible =
+        visible.filter(|entity| !light::is_left_out(entity) && light::exists_in_game(entity));
+    let visible_names = visible
+        .filter_map(|entity| Some((entity.properties.get("targetname")?, ())))
+        .collect::<references::NameIndex<_>>();
+    let mut work = references::Work::new();
+    let classes = [classname, &graph.classname];
+    for reference in &scan {
+        let addresses_class = if reference.read_as_name {
+            classes.iter().any(|class| reference.reaches(class))
+                && reference.finds_classes
+                && visible_names
+                    .find(&reference.target, &mut work)
+                    .map_err(repeat::too_many_links)?
+                    .is_empty()
+        } else {
+            let mut classes = classes.iter();
+            classes.any(|class| class.eq_ignore_ascii_case(&reference.target))
+        };
+        if addresses_class {
+            return Err(invalid(
+                "A reference addresses a path classname; convert that reference explicitly first",
+            ));
+        }
     }
     Ok(())
 }

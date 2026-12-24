@@ -1,6 +1,8 @@
 // Copyright © SixtyFPS GmbH <info@slint.dev>
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 
+import { SliderDrag } from "slider-base.slint";
+
 export component ComboBoxBase {
     in property <[string]> model;
     in property <bool> enabled <=> i-focus-scope.enabled;
@@ -32,12 +34,18 @@ export component ComboBoxBase {
         root.selected(root.current-value);
     }
 
-    public function move-selection-up() {
-        root.select(Math.max(root.current-index - 1, 0));
-    }
+    /// A held key stops at the first refusal, like in a number box.
+    private property <string> repeating-key;
 
-    public function move-selection-down() {
-        root.select(Math.min(root.current-index + 1, root.model.length - 1));
+    function move-selection(amount: int, event: KeyEvent) {
+        if event.repeat && root.repeating-key != event.text {
+            return;
+        }
+        root.repeating-key = "";
+        if !SliderDrag.refuses-number-key(event.repeat) {
+            root.select((root.current-index + amount).clamp(0, max(0, root.model.length - 1)));
+            root.repeating-key = event.text;
+        }
     }
 
     public function open-list() {
@@ -147,12 +155,12 @@ export component ComboBoxBase {
     }
 
     /// Minimum scroll delta so that the scroll wheel changes the value.
-    in property <length> scroll-delta: 2px;
 
     forward-focus: i-focus-scope;
 
     i-focus-scope := FocusScope {
         changed has-focus => {
+            root.repeating-key = "";
             if self.has-focus {
                 // this means the popup was closed and we get back the focus
                 root.popup-has-focus = false;
@@ -163,10 +171,10 @@ export component ComboBoxBase {
                 return reject;
             }
             if (event.text == Key.UpArrow) {
-                root.move-selection-up();
+                root.move-selection(-1, event);
                 return accept;
             } else if (event.text == Key.DownArrow) {
-                root.move-selection-down();
+                root.move-selection(1, event);
                 return accept;
             } else if (event.text == Key.Return) {
                 root.open-list();
@@ -180,21 +188,6 @@ export component ComboBoxBase {
             clicked => {
                 root.focus();
                 root.open-list();
-            }
-
-            scroll-event(event) => {
-                if (!root.has-focus) {
-                    return reject;
-                }
-                if (event.delta-y < -root.scroll-delta) {
-                    root.move-selection-down();
-                    return accept;
-                }
-                if (event.delta-y > root.scroll-delta) {
-                    root.move-selection-up();
-                    return accept;
-                }
-                reject
             }
         }
     }

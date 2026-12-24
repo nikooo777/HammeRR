@@ -1,22 +1,33 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::{Mutex, Weak},
 };
 
 use editor_core::shortcuts::{canonical_key, canonical_physical_key};
+use i_slint_core::items::TextInput;
 use i_slint_core::window::WindowInner;
 use slint::ComponentHandle;
+use slint::winit_030::winit::dpi::PhysicalPosition;
 use slint::winit_030::winit::event::{
-    DeviceEvent, DeviceId, ElementState, Ime, MouseButton, TouchPhase, WindowEvent,
+    DeviceEvent, DeviceId, ElementState, Ime, MouseButton, Touch, TouchPhase, WindowEvent,
 };
 use slint::winit_030::winit::event_loop::ActiveEventLoop;
-use slint::winit_030::winit::keyboard::{Key, PhysicalKey};
+use slint::winit_030::winit::keyboard::{Key, NamedKey, PhysicalKey};
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 use slint::winit_030::winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use slint::winit_030::winit::window::{CursorGrabMode, WindowId};
 use slint::winit_030::{CustomApplicationHandler, EventResult, WinitWindowAccessor};
 
-use crate::{AppWindow, shortcut_input::NativeKey};
+use super::{AssistiveWindow, lock};
+use crate::runtime::SharedSession;
+use crate::session::Session;
+use crate::{AppWindow, MenuPress, shortcut_input::NativeKey};
+
+type Finger = (DeviceId, u64);
+
+const FAR_OUTSIDE: f32 = -1.0e6;
 
 #[derive(Default)]
 struct State {
@@ -28,6 +39,335 @@ struct State {
 thread_local! {
     static STATE: RefCell<State> = RefCell::default();
     static KEYBOARDS: RefCell<HashMap<WindowId, Keyboard>> = RefCell::default();
+    static PRESS_CHECKS: RefCell<Vec<Rc<PressCheck>>> = RefCell::default();
+    static DIALOGS: RefCell<Vec<Dialog>> = RefCell::default();
+    static HANDLED_INPUT: RefCell<Option<Rc<PressCheck>>> = RefCell::default();
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Press {
+    PointerDown,
+    PointerUp,
+    PointerLost,
+    MiddleDown,
+    /// Pastes the selected text into a field.
+    MiddleUp,
+    /// The pointer or a key takes hold of a slider.
+    SliderGrab {
+        by_key: bool,
+    },
+    /// A slider is about to change or keep its value.
+    SliderStep {
+        by_key: bool,
+    },
+    /// A box gets another number, step by step or typed.
+    NumberChange {
+        typed: bool,
+    },
+    /// An arrow key changes a box or a list, or is still held.
+    NumberKey {
+        repeat: bool,
+    },
+    /// A key writes into a text field for a number.
+    DraftText,
+    /// Another field for a number got the keyboard.
+    FieldFocus,
+    OtherFinger,
+    Enter {
+        repeat: bool,
+    },
+    Space {
+        repeat: bool,
+    },
+    Escape {
+        repeat: bool,
+    },
+    CloseWindow,
+    /// Assistive technology activates a control.
+    Assistive,
+    Typing,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Verdict {
+    Pass,
+    Refuse,
+    CancelClick,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Place {
+    Main,
+    Dialog(WindowId),
+}
+
+struct PressCheck {
+    app: slint::Weak<AppWindow>,
+    session: Weak<Mutex<Session>>,
+    judge: Box<dyn Fn(Place, Press) -> Verdict>,
+}
+
+struct Dialog {
+    has_id: Box<dyn Fn(WindowId) -> Option<bool>>,
+    check: std::rc::Weak<PressCheck>,
+}
+
+impl PressCheck {
+    fn is_active(&self) -> bool {
+        self.app
+            .upgrade()
+            .is_some_and(|app| app.get_workspace_active())
+    }
+
+    fn covers(&self, id: WindowId) -> bool {
+        self.is_active()
+            && self
+                .app
+                .upgrade()
+                .is_some_and(|app| window_id(app.window()) == Some(id))
+    }
+}
+
+pub(super) fn window_id(window: &slint::Window) -> Option<WindowId> {
+    window.with_winit_window(|window| window.id())
+}
+
+fn find_check(accepts: impl Fn(&PressCheck) -> bool) -> Option<Rc<PressCheck>> {
+    PRESS_CHECKS.with_borrow(|checks| checks.iter().find(|check| accepts(check)).cloned())
+}
+
+/// Controls ask here at the moment they act. Slint can deliver an input later
+/// than the window system, after agents were allowed to go on.
+fn answer(
+    window: &(impl AssistiveWindow + 'static),
+    check: &Rc<PressCheck>,
+    place: fn(WindowId) -> Place,
+) -> impl Fn(Press) -> bool + Clone + 'static {
+    let (check, pressed) = (Rc::downgrade(check), window.as_weak());
+    let refuses = move |press| {
+        let place = place(window_id(pressed.upgrade()?.window())?);
+        let check = check.upgrade()?;
+        if matches!(press, Press::Assistive) || !is_handling_input(&check) {
+            finish_input();
+            hold_agents(&check)?;
+        }
+        Some((check.judge)(place, press) != Verdict::Pass)
+    };
+    move |press| refuses(press).unwrap_or_default()
+}
+
+/// Slint reports keys without a character of their own as private ones.
+fn writes(key: &str) -> bool {
+    key.chars().next().is_some_and(|key| {
+        matches!(key, '\u{8}' | '\u{7f}')
+            || !key.is_control() && !('\u{e000}'..='\u{f8ff}').contains(&key)
+    })
+}
+
+fn check_controls(
+    window: &(impl AssistiveWindow + 'static),
+    check: &Rc<PressCheck>,
+    place: fn(WindowId) -> Place,
+) {
+    let refuses = answer(window, check, place);
+    let (grab, step, change) = (refuses.clone(), refuses.clone(), refuses.clone());
+    let (key, write, focus) = (refuses.clone(), refuses.clone(), refuses.clone());
+    window.on_assistive_press(move || refuses(Press::Assistive));
+    window.on_slider_grab(move |by_key| grab(Press::SliderGrab { by_key }));
+    window.on_slider_step(move |by_key| step(Press::SliderStep { by_key }));
+    window.on_number_change(move |typed| change(Press::NumberChange { typed }));
+    window.on_number_key(move |repeat| key(Press::NumberKey { repeat }));
+    window.on_number_text(move |key| writes(&key) && write(Press::DraftText));
+    window.on_number_focus(move || {
+        focus(Press::FieldFocus);
+    });
+}
+
+fn assign(dialog: &(impl AssistiveWindow + 'static), check: &Rc<PressCheck>) {
+    check_controls(dialog, check, Place::Dialog);
+    let window = dialog.as_weak();
+    let id = window_id(dialog.window());
+    DIALOGS.with_borrow_mut(|dialogs| {
+        dialogs.retain(|known| match id {
+            Some(id) => (known.has_id)(id) == Some(false),
+            None => true,
+        });
+        dialogs.push(Dialog {
+            has_id: Box::new(move |id| Some(window_id(window.upgrade()?.window()) == Some(id))),
+            check: Rc::downgrade(check),
+        });
+    });
+}
+
+/// A window belongs to the map whose window opened it. Without input, such as
+/// after a file was read, it stays with its map.
+pub(crate) fn check_dialog_presses(dialog: &(impl AssistiveWindow + 'static)) {
+    let check = HANDLED_INPUT
+        .with_borrow(Clone::clone)
+        .or_else(|| dialog_check(window_id(dialog.window())?))
+        .or_else(|| find_check(PressCheck::is_active));
+    if let Some(check) = check {
+        assign(dialog, &check);
+    }
+}
+
+pub(super) fn check_presses_of(dialog: &(impl AssistiveWindow + 'static), session: &SharedSession) {
+    let is_owner = |check: &PressCheck| check.session.as_ptr() == std::sync::Arc::as_ptr(session);
+    if let Some(check) = find_check(is_owner) {
+        assign(dialog, &check);
+    }
+}
+
+fn dialog_check(id: WindowId) -> Option<Rc<PressCheck>> {
+    DIALOGS.with_borrow(|dialogs| {
+        let mut newest_first = dialogs.iter().rev();
+        newest_first
+            .find(|dialog| (dialog.has_id)(id) == Some(true))?
+            .check
+            .upgrade()
+    })
+}
+
+fn responsible_check(id: WindowId) -> Option<(Rc<PressCheck>, Place)> {
+    if let Some(check) = find_check(|check| check.covers(id)) {
+        return Some((check, Place::Main));
+    }
+    dialog_check(id)
+        .or_else(|| find_check(PressCheck::is_active))
+        .map(|check| (check, Place::Dialog(id)))
+}
+
+pub(super) fn check_presses(
+    app: &AppWindow,
+    session: &SharedSession,
+    judge: impl Fn(Place, Press) -> Verdict + 'static,
+) {
+    let check = Rc::new(PressCheck {
+        app: app.as_weak(),
+        session: std::sync::Arc::downgrade(session),
+        judge: Box::new(judge),
+    });
+    check_controls(app, &check, |_| Place::Main);
+    PRESS_CHECKS.with_borrow_mut(|checks| {
+        checks.retain(|check| check.app.upgrade().is_some());
+        checks.push(check);
+    });
+}
+
+pub(super) fn active_app() -> Option<AppWindow> {
+    find_check(PressCheck::is_active)?.app.upgrade()
+}
+
+fn finish_input() {
+    let Some(check) = HANDLED_INPUT.take() else {
+        return;
+    };
+    if let Some(app) = check.app.upgrade() {
+        app.global::<MenuPress>().set_cancelled(false);
+    }
+    if let Some(session) = check.session.upgrade() {
+        lock(&session).set_handling_input(false);
+    }
+}
+
+fn is_handling_input(check: &Rc<PressCheck>) -> bool {
+    HANDLED_INPUT.with_borrow(|handled| {
+        handled
+            .as_ref()
+            .is_some_and(|handled| Rc::ptr_eq(handled, check))
+    })
+}
+
+/// Agents wait until the input has had its effect.
+fn hold_agents(check: &Rc<PressCheck>) -> Option<()> {
+    let session = check.session.upgrade()?;
+    lock(&session).set_handling_input(true);
+    HANDLED_INPUT.set(Some(check.clone()));
+    Some(())
+}
+
+fn begin_input(id: WindowId, event: &WindowEvent) -> Option<(Rc<PressCheck>, Place)> {
+    let acts = matches!(
+        event,
+        WindowEvent::KeyboardInput { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::Touch(_)
+            | WindowEvent::Ime(Ime::Commit(_))
+            | WindowEvent::CloseRequested
+    );
+    if !acts {
+        return None;
+    }
+    let (check, place) = responsible_check(id)?;
+    if matches!(event, WindowEvent::CloseRequested) && place == Place::Main {
+        return None;
+    }
+    hold_agents(&check)?;
+    Some((check, place))
+}
+
+fn press(event: &WindowEvent) -> Option<Press> {
+    match event {
+        WindowEvent::MouseInput {
+            state,
+            button: MouseButton::Left,
+            ..
+        } => Some(match state {
+            ElementState::Pressed => Press::PointerDown,
+            ElementState::Released => Press::PointerUp,
+        }),
+        WindowEvent::MouseInput {
+            state,
+            button: MouseButton::Middle,
+            ..
+        } => Some(match state {
+            ElementState::Pressed => Press::MiddleDown,
+            ElementState::Released => Press::MiddleUp,
+        }),
+        WindowEvent::KeyboardInput {
+            event,
+            is_synthetic: false,
+            ..
+        } if event.state == ElementState::Pressed => match event.logical_key {
+            Key::Named(NamedKey::Enter) => Some(Press::Enter {
+                repeat: event.repeat,
+            }),
+            Key::Named(NamedKey::Space) => Some(Press::Space {
+                repeat: event.repeat,
+            }),
+            Key::Named(NamedKey::Escape) => Some(Press::Escape {
+                repeat: event.repeat,
+            }),
+            _ => Some(Press::Typing),
+        },
+        WindowEvent::CloseRequested => Some(Press::CloseWindow),
+        WindowEvent::Ime(Ime::Commit(_)) => Some(Press::Typing),
+        _ => None,
+    }
+}
+
+/// Only the first finger acts, like the left mouse button. With a second one
+/// Slint would release and press again for the first.
+fn touch_press(first: &mut Option<Finger>, touch: &Touch) -> Option<Press> {
+    let finger = (touch.device_id, touch.id);
+    if touch.phase == TouchPhase::Started && first.is_none() {
+        *first = Some(finger);
+        return Some(Press::PointerDown);
+    }
+    if *first != Some(finger) {
+        return Some(Press::OtherFinger);
+    }
+    match touch.phase {
+        TouchPhase::Started | TouchPhase::Moved => None,
+        TouchPhase::Ended => {
+            *first = None;
+            Some(Press::PointerUp)
+        }
+        TouchPhase::Cancelled => {
+            *first = None;
+            Some(Press::PointerLost)
+        }
+    }
 }
 
 #[derive(Default)]
@@ -42,6 +382,8 @@ struct Keyboard {
     cancel_prefix: bool,
     mouse_buttons: HashSet<MouseButton>,
     touches: HashSet<u64>,
+    first_finger: Option<Finger>,
+    pointer: Option<PhysicalPosition<f64>>,
 }
 
 impl Keyboard {
@@ -67,6 +409,70 @@ pub(super) struct KeyboardFrame {
 }
 
 pub(super) struct Handler;
+
+fn forget_finger(window: WindowId) {
+    KEYBOARDS.with_borrow_mut(|keyboards| {
+        if let Some(keyboard) = keyboards.get_mut(&window) {
+            keyboard.first_finger = None;
+        }
+    });
+}
+
+/// Slint delays mouse moves and does not hover for a finger, so the item under
+/// a press can differ from the one that it knows.
+fn update_hover(window: &slint::Window, event: &WindowEvent) {
+    let position = match event {
+        WindowEvent::Touch(touch) => Some(touch.location),
+        _ => window
+            .with_winit_window(|window| window.id())
+            .and_then(|id| KEYBOARDS.with_borrow(|keyboards| keyboards.get(&id)?.pointer)),
+    };
+    if let Some(position) = position {
+        let position = position.to_logical::<f32>(f64::from(window.scale_factor()));
+        window.dispatch_event(slint::platform::WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(position.x, position.y),
+        });
+    }
+}
+
+fn writes_text(window: &slint::Window, press: Press) -> bool {
+    let focus = WindowInner::from_pub(window).focus_item.borrow().upgrade();
+    let Some(input) = focus.and_then(|item| item.downcast::<TextInput>()) else {
+        return false;
+    };
+    match press {
+        Press::Space { .. } => true,
+        Press::Enter { .. } => !input.as_pin_ref().single_line(),
+        _ => false,
+    }
+}
+
+fn drop_press(window: &slint::Window, event: &WindowEvent) {
+    window.dispatch_event(slint::platform::WindowEvent::PointerExited);
+    if matches!(event, WindowEvent::Touch(_)) {
+        forget_delayed_press(window);
+    }
+}
+
+/// A scrollable area holds a new touch back and would hand it on with the next
+/// release. Setting the content again is the only way to make Slint forget it,
+/// but that also closes menus, so an open one gets a release far from its rows.
+fn forget_delayed_press(window: &slint::Window) {
+    let inner = WindowInner::from_pub(window);
+    let Some(content) = inner
+        .try_component()
+        .filter(|_| inner.active_popups().is_empty())
+    else {
+        window.dispatch_event(slint::platform::WindowEvent::PointerReleased {
+            position: slint::LogicalPosition::new(FAR_OUTSIDE, FAR_OUTSIDE),
+            button: slint::platform::PointerEventButton::Left,
+        });
+        return;
+    };
+    let focus = inner.focus_item.borrow().clone();
+    inner.set_component(&content);
+    inner.focus_item.replace(focus);
+}
 
 fn restore_lost_focus(window: &slint::Window) {
     let window = WindowInner::from_pub(window);
@@ -101,10 +507,12 @@ impl CustomApplicationHandler for Handler {
         {
             restore_lost_focus(slint_window);
         }
-        KEYBOARDS.with_borrow_mut(|keyboards| {
+        finish_input();
+        let check = begin_input(window_id, event);
+        let press = KEYBOARDS.with_borrow_mut(|keyboards| {
             if matches!(event, WindowEvent::Destroyed) {
                 keyboards.remove(&window_id);
-                return;
+                return None;
             }
             let keyboard = keyboards.entry(window_id).or_insert_with(|| Keyboard {
                 focused: window.is_some_and(slint::winit_030::winit::window::Window::has_focus),
@@ -161,6 +569,9 @@ impl CustomApplicationHandler for Handler {
                 WindowEvent::ModifiersChanged(modifiers) => {
                     keyboard.shift = modifiers.state().shift_key();
                 }
+                WindowEvent::CursorMoved { position, .. } => {
+                    keyboard.pointer = Some(*position);
+                }
                 WindowEvent::MouseInput { state, button, .. } => {
                     if *state == ElementState::Pressed {
                         keyboard.mouse_buttons.insert(*button);
@@ -206,7 +617,52 @@ impl CustomApplicationHandler for Handler {
                 }
                 _ => {}
             }
+            if let WindowEvent::Touch(touch) = event {
+                touch_press(&mut keyboard.first_finger, touch)
+            } else {
+                press(event)
+            }
         });
+        if matches!(press, Some(Press::OtherFinger)) {
+            return EventResult::PreventDefault;
+        }
+        if matches!(press, Some(Press::PointerDown | Press::MiddleUp))
+            && check.is_some()
+            && let Some(window) = slint_window
+        {
+            update_hover(window, event);
+        }
+        let press = press.map(|press| {
+            let in_dialog = matches!(check, Some((_, Place::Dialog(_))));
+            let types = in_dialog && slint_window.is_some_and(|window| writes_text(window, press));
+            if types { Press::Typing } else { press }
+        });
+        let verdict = check
+            .zip(press)
+            .map_or(Verdict::Pass, |((check, place), press)| {
+                (check.judge)(place, press)
+            });
+        let ends_touch =
+            matches!(event, WindowEvent::Touch(touch) if touch.phase != TouchPhase::Started);
+        let refused = verdict == Verdict::Refuse && !ends_touch;
+        let drops_press = !refused || matches!(press, Some(Press::MiddleUp));
+        if verdict != Verdict::Pass
+            && drops_press
+            && let Some(window) = slint_window
+        {
+            drop_press(window, event);
+        }
+        if !refused {
+            return EventResult::Propagate;
+        }
+        if matches!(event, WindowEvent::Touch(_)) {
+            forget_finger(window_id);
+        }
+        EventResult::PreventDefault
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) -> EventResult {
+        finish_input();
         EventResult::Propagate
     }
 
@@ -262,6 +718,31 @@ pub(super) fn keyboard_frame(app: &AppWindow) -> KeyboardFrame {
             })
         })
         .unwrap_or_default()
+}
+
+pub(super) fn input_held() -> bool {
+    let key_held = |keyboard: &Keyboard| !keyboard.pressed.is_empty();
+    pointer_held() || KEYBOARDS.with_borrow(|keyboards| keyboards.values().any(key_held))
+}
+
+pub(crate) fn pointer_held() -> bool {
+    KEYBOARDS.with_borrow(|keyboards| {
+        keyboards
+            .values()
+            .any(|keyboard| !keyboard.mouse_buttons.is_empty() || !keyboard.touches.is_empty())
+    })
+}
+
+pub(super) fn window_focused(window: &slint::Window) -> bool {
+    window
+        .with_winit_window(|window| {
+            KEYBOARDS.with_borrow(|keyboards| {
+                keyboards
+                    .get(&window.id())
+                    .is_some_and(|keyboard| keyboard.focused)
+            })
+        })
+        .unwrap_or(false)
 }
 
 pub(super) fn reset_keyboard(app: &AppWindow) {

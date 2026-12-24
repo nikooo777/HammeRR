@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { FieldRow, ListFrame, MutedText, Pager } from "kit.slint";
-import {Button,ComboBox,LineEdit,ScrollView,TextEdit} from "widgets.slint";
+import {AssistivePress,Button,ComboBox,LineEdit,ScrollView,TextEdit} from "widgets.slint";
 export struct PrefabRow {name:string,detail:string,thumbnail:image,has-image:bool,status:string}
 export struct PrefabGalleryRow {first:PrefabRow,second:PrefabRow,has-second:bool}
 component PrefabCard inherits Rectangle {
@@ -12,7 +12,7 @@ component PrefabCard inherits Rectangle {
     accessible-role:button;
     accessible-label:root.entry.name;
     accessible-enabled:root.enabled;
-    accessible-action-default=>{if root.enabled {root.choose();}}
+    accessible-action-default=>{if root.enabled && !AssistivePress.refused() {root.choose();}}
     height:166px;horizontal-stretch:1;border-radius:8px;
     background:root.selected?Theme.selection:touch.has-hover?Theme.control-strong:Theme.hover;
     border-width:1px;border-color:root.selected||card-focus.has-focus?Theme.accent:Theme.border-strong;

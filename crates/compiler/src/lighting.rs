@@ -39,6 +39,7 @@ mod surface_samples;
 mod terrain;
 mod terrain_shadows;
 mod transport;
+mod work_pool;
 pub(crate) use bake::{Settings, bake};
 
 const PROJECTION_EPSILON: f64 = 1e-10;

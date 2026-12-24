@@ -8,6 +8,7 @@ use serde_json::Value;
 use slint::ComponentHandle;
 
 use super::{CompileWindow, DocumentAccess, Session, SharedSession, lock};
+use crate::runtime::BackgroundSession;
 use crate::{BakedSurfacesWindow, session::Actor};
 
 pub(super) struct Form {
@@ -430,7 +431,8 @@ fn perform(
                 .name("baked-surfaces".into())
                 .spawn(move || {
                     let prepared = request.run();
-                    let _ = lock(&worker_session).finish_baked_surfaces(Actor::User, prepared);
+                    let _ = BackgroundSession::lock(&worker_session)
+                        .finish_baked_surfaces(Actor::User, prepared);
                 });
             if let Err(error) = spawned {
                 let _ = lock(shared).fail_baked_surfaces(

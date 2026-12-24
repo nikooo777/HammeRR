@@ -426,6 +426,11 @@ impl Controller {
         self.window.show_in_front()
     }
 
+    pub fn follow(&self, session: &Session) {
+        let aspect = self.state.borrow().aspect;
+        self.refresh(session, aspect);
+    }
+
     pub fn refresh(&self, session: &Session, aspect: f32) {
         if !self.window.window().is_visible() {
             return;

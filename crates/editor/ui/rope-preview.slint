@@ -36,11 +36,20 @@ export component RopePreviewWindow inherits Window {
     in-out property <string> seek-time;
     in-out property <bool> time-dirty;
     in-out property <bool> scrub-dirty;
+    in property <float> stored-time;
     in-out property <string> gravity: "1500";
     in-out property <string> wind-x: "0";
     in-out property <string> wind-y: "0";
     in-out property <string> wind-z: "0";
     in-out property <bool> environment-dirty;
+    in property <string> stored-environment;
+    in-out property <string> environment-before-editing;
+
+    function edit-environment() {
+        if !root.environment-dirty { root.environment-before-editing = root.stored-environment; }
+        root.environment-dirty = true;
+    }
+
     in-out property <bool> environment-expanded;
     in property <string> environment-status;
     in property <[RopePreviewRow]> rows;
@@ -111,6 +120,7 @@ export component RopePreviewWindow inherits Window {
                     accessible-label: "Rope preview time in seconds";
                     changed => { root.scrub-dirty = true; }
                     released(value) => { root.scrub(value); }
+                    drag-cancelled => { root.scrub-dirty = false; root.time-value = root.stored-time; }
                 }
                 LineEdit {
                     width: 86px;
@@ -132,17 +142,17 @@ export component RopePreviewWindow inherits Window {
                 spacing: Theme.space;
                 FieldRow {
                     inset: false; label: "Gravity"; label-width: 72px;
-                    LineEdit { width: 86px; text <=> root.gravity; enabled: root.can-control && !root.busy; accessible-label: "Rope preview gravity"; edited => { root.environment-dirty = true; } }
+                    LineEdit { width: 86px; text <=> root.gravity; enabled: root.can-control && !root.busy; accessible-label: "Rope preview gravity"; edited => { root.edit-environment(); } }
                     Text { text: "units/s²"; color: Theme.text-faint; vertical-alignment: center; horizontal-stretch: 1; }
                 }
                 FieldRow {
                     inset: false; label: "Wind"; label-width: 72px;
                     Text { text: "X"; color: Theme.text-faint; vertical-alignment: center; }
-                    LineEdit { text <=> root.wind-x; placeholder-text: "X"; enabled: root.can-control && !root.busy; accessible-label: "Rope preview wind X"; edited => { root.environment-dirty = true; } }
+                    LineEdit { text <=> root.wind-x; placeholder-text: "X"; enabled: root.can-control && !root.busy; accessible-label: "Rope preview wind X"; edited => { root.edit-environment(); } }
                     Text { text: "Y"; color: Theme.text-faint; vertical-alignment: center; }
-                    LineEdit { text <=> root.wind-y; placeholder-text: "Y"; enabled: root.can-control && !root.busy; accessible-label: "Rope preview wind Y"; edited => { root.environment-dirty = true; } }
+                    LineEdit { text <=> root.wind-y; placeholder-text: "Y"; enabled: root.can-control && !root.busy; accessible-label: "Rope preview wind Y"; edited => { root.edit-environment(); } }
                     Text { text: "Z"; color: Theme.text-faint; vertical-alignment: center; }
-                    LineEdit { text <=> root.wind-z; placeholder-text: "Z"; enabled: root.can-control && !root.busy; accessible-label: "Rope preview wind Z"; edited => { root.environment-dirty = true; } }
+                    LineEdit { text <=> root.wind-z; placeholder-text: "Z"; enabled: root.can-control && !root.busy; accessible-label: "Rope preview wind Z"; edited => { root.edit-environment(); } }
                     Text { text: "units/s²"; color: Theme.text-faint; vertical-alignment: center; }
                 }
                 HorizontalLayout {

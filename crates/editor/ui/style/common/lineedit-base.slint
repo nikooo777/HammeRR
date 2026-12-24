@@ -1,6 +1,8 @@
 // Copyright © SixtyFPS GmbH <info@slint.dev>
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 
+import { SliderDrag } from "slider-base.slint";
+
 export component LineEditBase inherits Rectangle {
     in property <length> font-size <=> text-input.font-size;
     in property <string> font-family <=> text-input.font-family;
@@ -16,9 +18,13 @@ export component LineEditBase inherits Rectangle {
     in property <bool> read-only <=> text-input.read-only;
     in property <InputMethodHints> input-method-hints <=> text-input.input-method-hints;
 
+    private property <bool> for-number: root.input-type == InputType.number || root.input-type == InputType.decimal;
+
     changed has-focus => {
         if !self.has-focus {
             self.password-revealed = false;
+        } else if root.for-number {
+            SliderDrag.number-focused();
         }
     }
 
@@ -172,6 +178,9 @@ export component LineEditBase inherits Rectangle {
             }
 
             key-pressed(event) => {
+                if root.for-number && !root.read-only && SliderDrag.refuses-text(event.text) {
+                    return accept;
+                }
                 root.key-pressed(event)
             }
 

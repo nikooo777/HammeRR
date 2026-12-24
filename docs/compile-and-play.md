@@ -486,9 +486,11 @@ greater than 0.0001 square units after BSP clipping.
 Terrain, detail brushes and brush entities do not seal a map. Put a world brush
 behind them; a `tools/toolsnodraw` floor under terrain is enough.
 
-1. Open **Build results…**. The error gives the position of the gap.
-2. Click **Show in viewport**. The view turns to the gap and shows the leak path.
-3. Close the gap and compile again. Hide the line with **Leak path** in the **View** menu.
+1. Open **Build results…**. The error gives the narrowest opening on the way out. This is usually the gap.
+   If every opening is beyond the [coordinate limits](#coordinate-limits), it gives the entity where the path starts.
+2. Click **Show in viewport**. The view turns to that opening and shows the leak path. If the space around it is too tight, or fog ends the view before it, the message says that a surface or fog may hide it.
+3. If the opening belongs there, follow the path outward to the gap.
+4. Close the gap and compile again. Hide the line with **Leak path** in the **View** menu.
 
 For an external pointfile, open **Pointfile…**, click **Load**, then **Show whole path**.
 Use **Previous**, **Next** and **Go to point** to inspect points. **Unload path** removes the guide.

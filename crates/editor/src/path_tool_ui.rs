@@ -194,7 +194,8 @@ impl Controller {
             return Err(format!("A path has at most {MAX_POINTS} points."));
         }
         drop_preview(&tool, session, &self.state);
-        let point = pick_point(session, camera, pointer)? + DVec3::Z * height;
+        let plane = session.polygon_drawing_plane(camera, pointer)?;
+        let point = pick_point(session, camera, pointer, plane)? + DVec3::Z * height;
         self.state.points.borrow_mut().push(point);
         changed(&tool, session, &self.state);
         Ok(())

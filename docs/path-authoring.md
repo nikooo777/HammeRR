@@ -55,6 +55,11 @@ A named `func_train` uses an explicit `logic_auto` helper for automatic startup.
 4. Under **Other links**, choose whether to stop or keep links to other entities.
 5. Click **Preview**, inspect new names and links, then **Apply** or **Cancel**.
 
+If the file of an instance changed since the preview, **Apply** stops. Click **Preview** again.
+
+**Duplicate** (<kbd>Ctrl</kbd>+<kbd>D</kbd>) also copies a path when all of its nodes are
+selected. It refuses a part that leads to a node you did not select.
+
 Internal links point to the copies. External incoming controls keep their original targets and appear in the preview report.
 
 ## Limits

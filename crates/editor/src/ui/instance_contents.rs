@@ -1,6 +1,7 @@
+use super::draft_windows::Follower;
 use super::*;
 use crate::present::Present;
-use crate::runtime::{DocumentAccess, DocumentContinuation};
+use crate::runtime::{BackgroundSession, DocumentAccess, DocumentContinuation};
 use std::cell::Cell;
 
 use crate::InstanceContentsWindow;
@@ -173,6 +174,16 @@ impl Controller {
 
     fn refresh(&self) {
         self.with_shared(true, |shared| self.refresh_admitted(shared));
+    }
+
+    pub(super) fn follower(self: &Rc<Self>) -> Follower {
+        let controller = Rc::downgrade(self);
+        let refresh = Rc::new(move || {
+            if let Some(controller) = controller.upgrade() {
+                controller.tick();
+            }
+        });
+        Follower::new(&self.window, &["instance_source"], refresh)
     }
 
     fn tick(&self) {
@@ -541,8 +552,8 @@ impl Controller {
                 .name("instance-contents".into())
                 .spawn(move || {
                     let result = request.run();
-                    let _ =
-                        lock(&worker_session).finish_instance_contents_refresh(Actor::User, result);
+                    let _ = BackgroundSession::lock(&worker_session)
+                        .finish_instance_contents_refresh(Actor::User, result);
                 });
             if let Err(error) = spawned {
                 let _ = lock(shared).fail_instance_contents_refresh(

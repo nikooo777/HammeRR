@@ -248,6 +248,13 @@ impl Payload {
             free_partitions.write(tx)?;
             Ok(())
         })?;
-        Self::capture(&document, &self.ids, catalog).map(Some)
+        let known_narrowed = Some(self.narrowed_references);
+        let prepared = Self::capture_with(&document, &self.ids, catalog, known_narrowed, &[])?;
+        Ok(Some(Self {
+            led_outside: self.led_outside.clone(),
+            entity_places: self.entity_places.clone(),
+            instance_order: self.instance_order.clone(),
+            ..prepared
+        }))
     }
 }

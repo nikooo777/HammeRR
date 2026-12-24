@@ -1,12 +1,15 @@
 import { Theme } from "theme.slint";
 import { FieldRow, MutedText, SectionHeader, Segmented, ToolPanel, VectorRow } from "kit.slint";
-import { Button, CheckBox, ComboBox, LineEdit, Slider } from "widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, Slider, SliderDrag } from "widgets.slint";
 
 export enum TerrainMode { brush, points, triangles, surface }
 export enum TerrainBrush { raise, flatten, smooth, noise, paint }
 export enum TerrainChange { fill, invert, resolution, round, sew, borders, collision }
+enum TerrainAmount { none, radius, height, bump, seed, strength, blend, angle }
 
 export global TerrainTool {
+    in-out property <int> target-number;
+    in property <string> default-radius;
     in property <int> surfaces;
     in property <string> grid;
     in property <bool> blends: true;
@@ -55,7 +58,69 @@ export global TerrainTool {
     in property <string> message;
     in-out property <bool> preview-due;
     callback chosen();
-    callback radius-chosen();
+    in-out property <bool> radius-chosen;
+    property <TerrainAmount> dragged;
+    property <string> dragged-value;
+    property <string> value-before;
+    property <bool> radius-chosen-before;
+    property <int> target-before;
+
+    public pure function amount(kind: TerrainAmount) -> string {
+        kind == TerrainAmount.radius ? root.radius
+            : kind == TerrainAmount.height ? root.height
+            : kind == TerrainAmount.bump ? root.noise
+            : kind == TerrainAmount.seed ? root.seed
+            : kind == TerrainAmount.strength ? root.strength
+            : kind == TerrainAmount.blend ? root.blend
+            : kind == TerrainAmount.angle ? root.border-angle : ""
+    }
+
+    public function set-amount(kind: TerrainAmount, value: string) {
+        if kind == TerrainAmount.radius { root.radius = value; }
+        else if kind == TerrainAmount.height { root.height = value; }
+        else if kind == TerrainAmount.bump { root.noise = value; }
+        else if kind == TerrainAmount.seed { root.seed = value; }
+        else if kind == TerrainAmount.strength { root.strength = value; }
+        else if kind == TerrainAmount.blend { root.blend = value; }
+        else if kind == TerrainAmount.angle { root.border-angle = value; }
+    }
+
+    public function type-amount(kind: TerrainAmount, value: string) {
+        root.set-amount(kind, value);
+        root.radius-chosen = root.radius-chosen || kind == TerrainAmount.radius;
+    }
+
+    public function begin-drag(kind: TerrainAmount) {
+        root.dragged = kind;
+        root.value-before = root.amount(kind);
+        root.dragged-value = root.value-before;
+        root.radius-chosen-before = root.radius-chosen;
+        root.target-before = root.target-number;
+    }
+
+    public function drag-amount(kind: TerrainAmount, value: string) {
+        if root.dragged != kind || root.amount(kind) != root.dragged-value || root.target-number != root.target-before {
+            root.begin-drag(kind);
+        }
+        root.type-amount(kind, value);
+        root.dragged-value = value;
+    }
+
+    public function keep-drag() { root.dragged = TerrainAmount.none; }
+
+    /// The slider can disappear while it is held, so the value before it is kept here.
+    public function cancel-drag() -> bool {
+        if root.dragged == TerrainAmount.none { return false; }
+        SliderDrag.active = false;
+        if root.amount(root.dragged) != root.dragged-value || (root.dragged == TerrainAmount.angle && root.target-number != root.target-before) {
+            root.dragged = TerrainAmount.none;
+            return false;
+        }
+        root.set-amount(root.dragged, root.dragged == TerrainAmount.radius && !root.radius-chosen-before && root.default-radius != "" ? root.default-radius : root.value-before);
+        root.radius-chosen = root.radius-chosen-before;
+        root.dragged = TerrainAmount.none;
+        return true;
+    }
     callback select-all();
     callback clear-selected();
     callback frame-selected();
@@ -66,10 +131,11 @@ export global TerrainTool {
 }
 
 component AmountRow inherits FieldRow {
+    in property <TerrainAmount> amount;
     in property <float> minimum;
     in property <float> maximum;
     in property <string> unit;
-    in-out property <string> value;
+    property <string> value: TerrainTool.amount(root.amount);
     callback edited();
     inset: false;
     Slider {
@@ -81,11 +147,22 @@ component AmountRow inherits FieldRow {
         changed source => { self.value = self.source; }
         value: self.source;
         changed(value) => {
-            root.value = round(value);
+            TerrainTool.drag-amount(root.amount, round(value));
             root.edited();
         }
+        drag-started => { TerrainTool.begin-drag(root.amount); }
+        released => { TerrainTool.keep-drag(); }
+        drag-cancelled => { if TerrainTool.cancel-drag() { root.edited(); } }
     }
-    LineEdit { width: 60px; text <=> root.value; input-type: decimal; accessible-label: root.label; edited => { root.edited(); } }
+    LineEdit {
+        width: 60px;
+        text: root.value;
+        property <string> stored: root.value;
+        changed stored => { self.text = self.stored; }
+        input-type: decimal;
+        accessible-label: root.label;
+        edited(text) => { TerrainTool.type-amount(root.amount, text); root.edited(); }
+    }
     if root.unit != "": Text { width: 20px; text: root.unit; color: Theme.text-muted; vertical-alignment: center; }
 }
 
@@ -133,18 +210,18 @@ component BrushOptions inherits VerticalLayout {
             : TerrainTool.blends ? "Paints between the two textures of the material."
             : "This material has one texture, so painting will not show. Give the terrain a blend material first.";
     }
-    AmountRow { label: "Radius"; minimum: 8; maximum: 512; value <=> TerrainTool.radius; edited => { TerrainTool.radius-chosen(); } }
+    AmountRow { label: "Radius"; minimum: 8; maximum: 512; amount: TerrainAmount.radius; }
     if root.brush == TerrainBrush.raise: FieldRow {
         label: "Push"; inset: false;
         Segmented { label: "push"; options: ["Up", "Down"]; current: TerrainTool.lower ? 1 : 0; activated(index) => { TerrainTool.lower = index == 1; TerrainTool.chosen(); } }
         Rectangle { horizontal-stretch: 1; }
     }
-    if root.brush == TerrainBrush.raise: AmountRow { label: "Height"; minimum: 1; maximum: 64; value <=> TerrainTool.height; edited => { TerrainTool.chosen(); } }
-    if root.brush == TerrainBrush.noise: AmountRow { label: "Bump height"; minimum: 1; maximum: 64; value <=> TerrainTool.noise; edited => { TerrainTool.chosen(); } }
-    if root.brush == TerrainBrush.noise: AmountRow { label: "Seed"; minimum: 0; maximum: 100; value <=> TerrainTool.seed; edited => { TerrainTool.chosen(); } }
-    if root.brush == TerrainBrush.paint: AmountRow { label: "Blend"; minimum: 0; maximum: 255; value <=> TerrainTool.blend; edited => { TerrainTool.chosen(); } }
+    if root.brush == TerrainBrush.raise: AmountRow { label: "Height"; minimum: 1; maximum: 64; amount: TerrainAmount.height; edited => { TerrainTool.chosen(); } }
+    if root.brush == TerrainBrush.noise: AmountRow { label: "Bump height"; minimum: 1; maximum: 64; amount: TerrainAmount.bump; edited => { TerrainTool.chosen(); } }
+    if root.brush == TerrainBrush.noise: AmountRow { label: "Seed"; minimum: 0; maximum: 100; amount: TerrainAmount.seed; edited => { TerrainTool.chosen(); } }
+    if root.brush == TerrainBrush.paint: AmountRow { label: "Blend"; minimum: 0; maximum: 255; amount: TerrainAmount.blend; edited => { TerrainTool.chosen(); } }
     if root.brush == TerrainBrush.paint: MutedText { text: "0 is the first texture, 255 the second."; }
-    if root.brush != TerrainBrush.raise && root.brush != TerrainBrush.noise: AmountRow { label: "Strength"; unit: "%"; minimum: 1; maximum: 100; value <=> TerrainTool.strength; edited => { TerrainTool.chosen(); } }
+    if root.brush != TerrainBrush.raise && root.brush != TerrainBrush.noise: AmountRow { label: "Strength"; unit: "%"; minimum: 1; maximum: 100; amount: TerrainAmount.strength; edited => { TerrainTool.chosen(); } }
     if root.brush != TerrainBrush.paint: FieldRow {
         label: "Direction"; inset: false;
         Segmented { label: "direction"; options: ["Vertical", "Out of the face"]; current: TerrainTool.along-face ? 1 : 0; activated(index) => { TerrainTool.along-face = index == 1; TerrainTool.chosen(); } }
@@ -233,7 +310,7 @@ component SurfaceOptions inherits VerticalLayout {
             : root.change == TerrainChange.borders ? "How light is shaded across borders. Both neighbors must allow it. The shape stays the same."
             : "What the surface stops.";
     }
-    if root.change == TerrainChange.fill: AmountRow { label: "Blend"; minimum: 0; maximum: 255; value <=> TerrainTool.blend; edited => { TerrainTool.preview-due = true; } }
+    if root.change == TerrainChange.fill: AmountRow { label: "Blend"; minimum: 0; maximum: 255; amount: TerrainAmount.blend; edited => { TerrainTool.preview-due = true; } }
     if (root.change == TerrainChange.fill || root.change == TerrainChange.invert) && TerrainTool.points > 0: CheckBox { text: "Only the selected points"; checked <=> TerrainTool.only-points; toggled => { TerrainTool.preview-due = true; } }
     if root.change == TerrainChange.resolution: FieldRow {
         label: "Grid"; inset: false;
@@ -245,7 +322,7 @@ component SurfaceOptions inherits VerticalLayout {
         label: "Shading"; inset: false;
         ComboBox { horizontal-stretch: 1; min-width: 0px; model: ["Automatic", "Hard borders", "Smooth up to an angle"]; current-index <=> TerrainTool.borders; accessible-label: "Border shading"; selected => { TerrainTool.preview-due = true; } }
     }
-    if root.change == TerrainChange.borders && TerrainTool.borders == 2: AmountRow { label: "Angle"; unit: "°"; minimum: 1; maximum: 180; value <=> TerrainTool.border-angle; edited => { TerrainTool.preview-due = true; } }
+    if root.change == TerrainChange.borders && TerrainTool.borders == 2: AmountRow { label: "Angle"; unit: "°"; minimum: 1; maximum: 180; amount: TerrainAmount.angle; edited => { TerrainTool.preview-due = true; } }
     if root.change == TerrainChange.borders && TerrainTool.borders-now != "": MutedText { text: TerrainTool.borders-now; }
     if root.change == TerrainChange.collision: CollisionRow { label: "Physics props"; now: TerrainTool.physics-now; choice <=> TerrainTool.physics; }
     if root.change == TerrainChange.collision: CollisionRow { label: "Players"; now: TerrainTool.players-now; choice <=> TerrainTool.players; }

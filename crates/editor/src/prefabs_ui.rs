@@ -426,9 +426,9 @@ fn refresh(window: &PrefabsWindow, session: &Session, state: &RefCell<Form>, for
             |organization| format!("{status}\n{organization}").into(),
         )
     } else {
-        let links = match selected["external_links"].as_array() {
+        let links = match selected["external_link_count"].as_u64() {
             Some(links) => crate::count::count(
-                links.len(),
+                links as usize,
                 "link to objects outside the prefab",
                 "links to objects outside the prefab",
             ),

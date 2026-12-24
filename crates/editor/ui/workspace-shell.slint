@@ -1,4 +1,5 @@
 import { Theme, IconButton, Icon } from "kit.slint";
+import { AssistivePress } from "widgets.slint";
 
 export struct WorkspaceDocumentTab {
     selector: string,
@@ -25,7 +26,7 @@ component DocumentTab inherits Rectangle {
     accessible-label: root.document.title + (root.document.hidden ? ", hidden" : "");
     accessible-checked: root.document.selected;
     accessible-enabled: root.document.enabled;
-    accessible-action-default => { if root.document.enabled { root.select(); } }
+    accessible-action-default => { if root.document.enabled && !AssistivePress.refused() { root.select(); } }
     if root.document.selected: Rectangle {
         border-top-left-radius: Theme.radius;
         border-top-right-radius: Theme.radius;
@@ -105,7 +106,7 @@ export component DocumentTabs inherits Rectangle {
             background: open-touch.has-hover ? Theme.base : transparent;
             accessible-role: button;
             accessible-label: "Open documents…";
-            accessible-action-default => { root.open-documents(); }
+            accessible-action-default => { if !AssistivePress.refused() { root.open-documents(); } }
             HorizontalLayout {
                 padding-left: Theme.space;
                 padding-right: Theme.space;

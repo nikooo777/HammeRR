@@ -4,7 +4,7 @@ use std::rc::Rc;
 use map_core::surface::FaceId;
 use slint::{ComponentHandle, Model, VecModel};
 
-use crate::docked_tool::Link;
+use crate::docked_tool::{Link, has_same_selection, selection_stamp};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
 use crate::{AppWindow, HollowTool, OpeningRow};
@@ -59,15 +59,6 @@ fn direction(normal: glam::DVec3) -> &'static str {
     }
 }
 
-fn source(session: &Session) -> String {
-    format!(
-        "{}:{}:{:?}",
-        session.document_generation(),
-        session.document().revision(),
-        session.selected_ids()
-    )
-}
-
 fn face_label(face: &editor_core::session::hollowing::OpeningFace, multiple: bool) -> String {
     let direction = direction(face.normal);
     if multiple {
@@ -85,7 +76,7 @@ pub fn open(tool: &HollowTool, session: &mut Session) {
 }
 
 fn refresh(tool: &HollowTool, session: &mut Session) {
-    let source = source(session);
+    let source = selection_stamp(session);
     let unchanged = tool.get_source() == source;
     if !unchanged {
         if let Ok(token) = tool.get_token().parse::<u64>() {
@@ -97,7 +88,7 @@ fn refresh(tool: &HollowTool, session: &mut Session) {
     tool.set_stamp(session.hollow_stamp().into());
     let preview = &report["preview"];
     let token = preview["token"].as_str().unwrap_or_default();
-    let mut chosen = if unchanged {
+    let mut chosen = if has_same_selection(&tool.get_source(), &source) {
         openings(tool).unwrap_or_default()
     } else {
         BTreeSet::new()
@@ -168,8 +159,16 @@ fn refresh(tool: &HollowTool, session: &mut Session) {
 }
 
 pub fn refresh_changed(tool: &HollowTool, session: &mut Session) {
-    if tool.get_stamp() != session.hollow_stamp() || tool.get_source() != source(session) {
+    if tool.get_stamp() != session.hollow_stamp() || tool.get_source() != selection_stamp(session) {
         refresh(tool, session);
+    }
+}
+
+fn show_new_sources(tool: &HollowTool, session: &mut Session) {
+    refresh(tool, session);
+    if tool.get_ready() {
+        tool.set_ready(false);
+        tool.set_preview_due(true);
     }
 }
 
@@ -266,6 +265,10 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         move || {
             link.with(|app, session| {
                 let tool = &app.global::<HollowTool>();
+                if tool.get_source() != selection_stamp(session) {
+                    show_new_sources(tool, session);
+                    return;
+                }
                 let result = preview(tool, session);
                 refresh(tool, session);
                 tool.set_message(result.err().unwrap_or_default().into());

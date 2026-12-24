@@ -93,6 +93,9 @@ pub(super) fn refresh_clip(app: &AppWindow, session: &Session) {
     app.set_can_clip(session.can_clip_selection());
     app.set_clip_has_terrain(session.clip_tool() && session.clip_selection_has_terrain());
     app.set_clipping(session.clip_tool());
+    if !session.clip_tool() {
+        app.set_clip_preview_due(false);
+    }
     app.set_clip_positioning(session.clip_drag().is_some());
     app.set_clip_terrain_mode_index(match session.clip_terrain_mode() {
         map_core::clip::TerrainMode::Grid => 0,

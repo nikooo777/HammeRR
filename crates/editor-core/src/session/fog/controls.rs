@@ -135,6 +135,29 @@ impl Session {
         Ok(())
     }
 
+    fn fog_already_follows(&self, command: &Command) -> bool {
+        let preview = &self.fog_preview;
+        let is_current = preview.key.as_ref().is_some_and(|key| key.current(self));
+        let is_fine = is_current && preview.error.is_none();
+        match command {
+            Command::Pause => !preview.playing,
+            Command::Cancel => !preview.playing && preview.pending.is_none(),
+            Command::Settings(settings) => {
+                is_fine
+                    && *settings == preview.settings
+                    && (!settings.enabled || preview.catalog.is_some())
+            }
+            Command::Play => is_current && preview.playing,
+            Command::Seek { time_seconds } => {
+                is_fine && !preview.playing && *time_seconds == preview.time
+            }
+            Command::Advance { seconds } => is_fine && *seconds == 0.0,
+            Command::Reset => is_fine && preview.is_at_start(),
+            Command::Clear => preview.is_clear(),
+            _ => false,
+        }
+    }
+
     pub(crate) fn fog_preview_command(
         &mut self,
         actor: Actor,
@@ -148,6 +171,9 @@ impl Session {
             );
         }
         self.preflight_fog_preview();
+        if self.fog_already_follows(&command) {
+            return Ok(Update::State(self.fog_preview_state()));
+        }
         if self.fog_preview.worker.busy()
             && !matches!(command, Command::Pause | Command::Cancel | Command::Clear)
         {
@@ -446,7 +472,9 @@ impl Session {
             return Err("Fog environment result belongs to an expired request".into());
         }
         let cancelled = completed.control.cancelled();
-        self.fog_preview.pending = None;
+        if let Some(pending) = self.fog_preview.pending.take() {
+            self.count_action(pending.actor);
+        }
         if !completed.key.current(self) {
             self.preflight_fog_preview();
         } else if cancelled {
@@ -484,7 +512,9 @@ impl Session {
         {
             return Err("Fog task belongs to an expired request".into());
         }
-        self.fog_preview.pending = None;
+        if let Some(pending) = self.fog_preview.pending.take() {
+            self.count_action(pending.actor);
+        }
         self.fog_preview.environment = None;
         self.fog_preview.error = Some(error);
         self.fog_preview.playing = false;

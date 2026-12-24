@@ -24,6 +24,8 @@ export component FogWindow inherits Window {
     in-out property <int> scene-display-mode-index;
     in-out property <string> scene-exposure-ev: "0";
     in-out property <bool> scene-display-dirty;
+    in property <string> stored-scene-display;
+    in-out property <string> scene-display-before-editing;
     in property <string> scene-display-requested;
     in property <string> scene-display-effective;
     in property <string> scene-display-owner;
@@ -69,6 +71,7 @@ export component FogWindow inherits Window {
     in-out property <string> seek-time;
     in-out property <bool> time-dirty;
     in-out property <bool> scrub-dirty;
+    in property <float> stored-time;
     in-out property <int> input-index;
     in property <[string]> inputs;
     in-out property <int> input-controller-index;
@@ -196,7 +199,12 @@ export component FogWindow inherits Window {
                                 current-index <=> root.scene-display-mode-index;
                                 enabled: root.scene-display-available;
                                 accessible-label: "Scene display mode";
-                                selected => { root.scene-display-dirty = true; root.scene-display-changed(); root.apply-scene-display(); }
+                                selected => {
+                                    root.scene-display-before-editing = root.stored-scene-display;
+                                    root.scene-display-dirty = true;
+                                    root.scene-display-changed();
+                                    root.apply-scene-display();
+                                }
                             }
                         }
                         FieldRow {
@@ -207,7 +215,11 @@ export component FogWindow inherits Window {
                                 placeholder-text: "−8 to 8";
                                 enabled: root.scene-display-available && root.scene-display-mode-index == 1;
                                 accessible-label: "Scene exposure EV";
-                                edited => { root.scene-display-dirty = true; root.scene-display-changed(); }
+                                edited => {
+                                    if !root.scene-display-dirty { root.scene-display-before-editing = root.stored-scene-display; }
+                                    root.scene-display-dirty = true;
+                                    root.scene-display-changed();
+                                }
                                 accepted => { root.apply-scene-display(); }
                             }
                         }
@@ -241,6 +253,7 @@ export component FogWindow inherits Window {
                             accessible-label: "Fog preview time in seconds";
                             changed => { root.scrub-dirty = true; root.time-edited(); }
                             released(value) => { root.scrub(value); }
+                            drag-cancelled => { root.scrub-dirty = false; root.time-value = root.stored-time; }
                         }
                         LineEdit {
                             width: 80px; text <=> root.seek-time;

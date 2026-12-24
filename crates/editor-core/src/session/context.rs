@@ -495,6 +495,7 @@ impl Session {
     }
 
     pub fn apply_context_edit(&mut self, actor: Actor, token: u64) -> Result<Scope, String> {
+        self.require_seen_draft(actor, "context")?;
         let draft = self.check_context_draft(token)?.clone();
         self.context_draft_feedback()?;
         let region = matches!(draft.scope, Scope::Region(_))

@@ -194,11 +194,12 @@ impl Built {
         if let Some(failure) = &self.failure {
             return Some(failure.message.clone());
         }
-        let first = self.unusable.values().next()?;
+        let first = &self.unusable.values().next()?.message;
+        let sentence = first.trim_end_matches('.');
         Some(match self.unusable.len() - 1 {
-            0 => first.message.clone(),
-            1 => format!("{} Another instance has a problem too.", first.message),
-            more => format!("{} {more} more instances have problems too.", first.message),
+            0 => first.clone(),
+            1 => format!("{sentence}. Another instance has a problem too."),
+            more => format!("{sentence}. {more} more instances have problems too."),
         })
     }
 
@@ -358,7 +359,6 @@ impl InstancesAtCut {
 pub(super) struct Reach {
     before: Vec<InstanceRecipient>,
     after: Vec<InstanceRecipient>,
-    files: Option<DependencyGuard>,
     pub(super) problem: Option<String>,
     read: InstancesRead,
     watch: RefCell<Watch>,
@@ -375,8 +375,23 @@ pub struct InstancesRead {
 #[derive(Clone)]
 struct Watch {
     noticed: InstancesRead,
+    files: Option<DependencyGuard>,
     looked: Instant,
     pause: Duration,
+}
+
+impl Watch {
+    fn after(built: &Built, duration: Duration) -> Self {
+        Self {
+            noticed: built.read(),
+            files: built.files.clone(),
+            looked: Instant::now(),
+            pause: match built.is_too_large {
+                true => Duration::MAX,
+                false => RETRY_TIME.max(duration * RETRY_PAUSE),
+            },
+        }
+    }
 }
 
 impl Reach {
@@ -388,22 +403,21 @@ impl Reach {
     }
 
     /// Whether the instances changed since the last question. What could not be
-    /// read leaves no file to watch, so it is read again.
-    fn changed_again(&self, read_again: impl FnOnce() -> InstancesRead) -> bool {
+    /// read may have no file to watch, so it is read again.
+    fn changed_again(&self, build_again: impl FnOnce() -> Built) -> bool {
         let mut watch = self.watch.borrow_mut();
         if watch.looked.elapsed() < watch.pause {
             return false;
         }
+        if watch.noticed.problems.is_empty() && are_unchanged(watch.files.as_ref()) {
+            watch.looked = Instant::now();
+            return false;
+        }
         let start = Instant::now();
-        let is_known = watch.noticed == self.read && self.read.problems.is_empty();
-        let now = match is_known && are_unchanged(self.files.as_ref()) {
-            true => self.read.clone(),
-            false => read_again(),
-        };
-        watch.looked = Instant::now();
-        watch.pause = RETRY_TIME.max(start.elapsed() * RETRY_PAUSE);
-        let before = std::mem::replace(&mut watch.noticed, now);
-        before != watch.noticed
+        let built = build_again();
+        let now = Watch::after(&built, start.elapsed());
+        let before = std::mem::replace(&mut *watch, now);
+        before.noticed != watch.noticed
     }
 }
 
@@ -617,13 +631,8 @@ impl LinkCheck<'_> {
         let reach = planned.map(|planned| Reach {
             before: planned.to_vec(),
             after: map.recipients_in_instances(),
-            files: after.files.clone(),
             problem: after.problem(),
-            watch: RefCell::new(Watch {
-                noticed: after.read(),
-                looked: Instant::now(),
-                pause: RETRY_TIME,
-            }),
+            watch: RefCell::new(Watch::after(&after, Duration::ZERO)),
             read: after.read(),
         });
         if let Some(reach) = &reach {
@@ -786,8 +795,8 @@ impl Session {
     /// Whether the instances that a preview was made with changed. Tells each
     /// change once and looks about once a second.
     pub(super) fn has_other_instances(&self, map: &Document, reach: Option<&Reach>) -> bool {
-        let read_again = || self.link_check().build(map.vmf()).read();
-        reach.is_some_and(|reach| reach.changed_again(read_again))
+        let build_again = || self.link_check().build(map.vmf());
+        reach.is_some_and(|reach| reach.changed_again(build_again))
     }
 
     /// The built map for what depends on it now. An instance that could not be

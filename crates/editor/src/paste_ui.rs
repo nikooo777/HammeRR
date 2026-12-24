@@ -5,7 +5,7 @@ use slint::{ComponentHandle, SharedString};
 use source_formats::vmf::format_number;
 
 use crate::count::count;
-use crate::docked_tool::{Link, resting_point};
+use crate::docked_tool::{Link, PREVIEW_REMOVED, resting_point};
 use crate::runtime::DocumentAccess;
 use crate::session::clipboard::narrowed_links_note;
 use crate::session::{Actor, Pointer, Session};
@@ -179,9 +179,9 @@ fn present(tool: &PasteTool, session: &Session) {
             link_count("external_link_count_only_with_cut_names")
         };
     tool.set_outside_links(outside_links as i32);
-    let in_map = payload["instances_error"].as_str();
     let in_preview = preview["instances_error"].as_str();
-    let problem = in_map.or(in_preview.filter(|_| preview["valid"] == true));
+    let in_preview = in_preview.filter(|_| preview["valid"] == true);
+    let problem = in_preview.or(payload["instances_error"].as_str());
     let notice = problem.map(Session::notice_of);
     let not_found = match notice {
         Some(_) => "not found",
@@ -253,6 +253,7 @@ fn preview(tool: &PasteTool, session: &mut Session) {
         None
     };
     tool.set_refused(result.is_err());
+    session.set_paste_refused(result.is_err());
     let is_previewed = result.is_ok();
     tool.set_message(result.err().unwrap_or_default().into());
     let seen_instances = tool.get_seen_instances();
@@ -324,12 +325,7 @@ pub fn refresh(tool: &PasteTool, session: &mut Session) {
     }
     session.look_at_instances();
     let is_replaced = tool.get_token() != token(session);
-    let is_behind = if tool.get_refused() && tool.get_token().is_empty() {
-        tool.get_seen_instances() != instances(session)
-    } else {
-        session.paste_is_behind()
-    };
-    if !is_replaced && is_behind {
+    if !is_replaced && session.paste_is_behind() {
         preview(tool, session);
         return;
     }
@@ -341,6 +337,7 @@ pub fn refresh(tool: &PasteTool, session: &mut Session) {
     }
     if is_replaced {
         tool.set_refused(false);
+        session.set_paste_refused(false);
         let message = match session.paste_options() {
             Some(options) => {
                 tool.set_import_failed(false);
@@ -348,7 +345,7 @@ pub fn refresh(tool: &PasteTool, session: &mut Session) {
                 session.show_paste_preview();
                 ""
             }
-            None => "Another action removed the preview. Change a setting to see it again.",
+            None => PREVIEW_REMOVED,
         };
         tool.set_held(true);
         tool.set_message(message.into());
@@ -437,6 +434,10 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                 };
                 match session.apply_paste(Actor::User, token) {
                     Ok(_) => true,
+                    Err(_) if session.paste_token() != Some(token) => {
+                        refresh(&tool, session);
+                        false
+                    }
                     Err(error) => {
                         preview(&tool, session);
                         if !tool.get_refused() {

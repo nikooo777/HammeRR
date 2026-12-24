@@ -65,10 +65,10 @@ pub(super) fn apply(
     catalog: &Catalog,
     in_instances: Option<Vec<InstanceRecipient>>,
 ) -> Result<(Vec<ObjectId>, Option<Outcome>), EditError> {
+    tx.set_recipients_in_instances(in_instances);
     let Some(draft) = &plan.core else {
         return apply_nodes(tx, plan).map(|objects| (objects, None));
     };
-    tx.set_recipients_in_instances(in_instances);
     let outcome = linked_path::apply(tx, &draft.request, catalog)?;
     if let Some(points) = &draft.points {
         linked_path::set_positions(tx, &outcome.graph, points, catalog)?;

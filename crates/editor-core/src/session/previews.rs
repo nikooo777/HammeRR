@@ -130,7 +130,50 @@ pub(super) enum Kind {
     Paint,
 }
 
+/// Another value when another tool or preview took over.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stage {
+    scene: u64,
+    animation: u64,
+    clips: bool,
+    paints: bool,
+    draws: bool,
+}
+
+/// The moment when a preview was refused that the user still wants.
+#[derive(Clone, Copy)]
+pub(super) struct Refusal {
+    instances: u64,
+    stage: Stage,
+}
+
 impl Session {
+    fn stage(&self) -> Stage {
+        Stage {
+            scene: self.scene_serial,
+            animation: self.model_animation.serial,
+            clips: self.clip_tool,
+            paints: self.geometry.paint.enabled,
+            draws: self.spatial.draw_block,
+        }
+    }
+
+    pub(super) fn refusal(&self) -> Refusal {
+        Refusal {
+            instances: self.outside_changes().instances,
+            stage: self.stage(),
+        }
+    }
+
+    /// Whether an instance changed since then, and no other tool took over.
+    pub(super) fn can_try_again(&self, refusal: Option<&Refusal>) -> bool {
+        refusal.is_some_and(|refusal| {
+            self.look_at_instances();
+            let now = self.refusal();
+            now.stage == refusal.stage && now.instances != refusal.instances
+        })
+    }
+
     pub(crate) fn edit_handle(kind: &str, token: Option<u64>) -> serde_json::Value {
         token.map_or(
             serde_json::Value::Null,

@@ -4,6 +4,7 @@ use map_core::{Document, EditError, ObjectId, repeat};
 use serde_json::{Value, json};
 
 use super::link_check::{DIFFERS_FROM_PREVIEW, InstancesRead, Previewed, Reach};
+use super::previews::Refusal;
 pub use super::transform_pivot::PivotSource;
 use super::{Actor, NewNames, SelectMode, Session};
 
@@ -87,6 +88,7 @@ pub struct State {
     last_settings: Option<Request>,
     /// The instances of the last preview that the user saw in the open panel.
     seen: Option<InstancesRead>,
+    refused: Option<Refusal>,
 }
 
 fn pose_report(placement: &repeat::Placement) -> Value {
@@ -119,15 +121,29 @@ impl Session {
 
     pub fn forget_shown_repeat(&mut self) {
         self.geometry.repeat.seen = None;
+        self.set_repeat_refused(false);
+    }
+
+    /// The user waits for a preview that was not possible.
+    pub fn set_repeat_refused(&mut self, refused: bool) {
+        self.geometry.repeat.refused = refused.then(|| self.refusal());
+    }
+
+    pub fn repeat_token(&self) -> Option<u64> {
+        let preview = self.geometry.repeat.preview.as_ref();
+        preview.map(|preview| preview.token)
     }
 
     /// Whether the user should see another preview, because an instance changed.
     pub fn repeat_is_behind(&self) -> bool {
-        let preview = self.geometry.repeat.preview.as_ref();
-        let preview = preview.and_then(|preview| self.checked_repeat(preview.token).ok());
-        preview.is_some_and(|preview| {
-            self.has_other_instances(&preview.document, preview.reach.as_ref())
-        })
+        let State {
+            preview, refused, ..
+        } = &self.geometry.repeat;
+        let Some(preview) = preview else {
+            return self.can_try_again(refused.as_ref());
+        };
+        self.checked_repeat(preview.token).is_ok()
+            && self.has_other_instances(&preview.document, preview.reach.as_ref())
     }
 
     pub fn repeat_array(&self) -> Value {

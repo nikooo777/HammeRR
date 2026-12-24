@@ -77,6 +77,29 @@ pub(super) struct Preview {
     handles: Option<handles::Handles>,
 }
 
+impl Preview {
+    fn without_positioning(&self) -> Self {
+        Self {
+            document: self.document.preview_snapshot(),
+            reach: self.reach.clone(),
+            token: self.token,
+            owner: self.owner,
+            request: self.request.clone(),
+            existing: self.existing.clone(),
+            removed: self.removed.clone(),
+            objects: self.objects.clone(),
+            generation: self.generation,
+            revision: self.revision,
+            definitions: self.definitions,
+            picking: None,
+            last_pick: self.last_pick,
+            core: self.core.clone(),
+            outcome: self.outcome.clone(),
+            handles: None,
+        }
+    }
+}
+
 struct Plan {
     core: Option<operations::Draft>,
     classname: String,
@@ -160,6 +183,11 @@ impl Session {
             self.definitions_serial,
             self.geometry.linked_path.serial,
         )
+    }
+
+    pub fn linked_path_token(&self) -> Option<u64> {
+        let preview = self.geometry.linked_path.preview.as_ref();
+        preview.map(|preview| preview.token)
     }
 
     pub fn linked_path(&self) -> Value {

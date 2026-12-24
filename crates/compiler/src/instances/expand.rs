@@ -49,6 +49,8 @@ pub(super) struct ExpandedSources {
     pub static_prop_poses: StaticPropPoses,
     pub static_prop_bindings: StaticPropBindings,
     pub files: Vec<(String, FileIdentity)>,
+    /// Files with contents that cannot be used.
+    pub refused_files: Vec<(String, FileIdentity)>,
     pub material_sources: Option<crate::asset_sources::BuildMaterialSources>,
     pub ordering: BTreeMap<String, Arc<ordering::ScopePlan>>,
     pub work: usize,
@@ -64,6 +66,7 @@ pub(super) struct Expansion<'a> {
     report: &'a mut Report,
     /// Every file that was read, or why it cannot be used anywhere.
     files: BTreeMap<String, Result<Arc<Child>, String>>,
+    refused_files: BTreeMap<String, FileIdentity>,
     bytes: usize,
     nodes: usize,
     /// For all files, whether or not they can be used.
@@ -117,6 +120,7 @@ impl<'a> Expansion<'a> {
             control,
             report,
             files: BTreeMap::new(),
+            refused_files: BTreeMap::new(),
             bytes: 0,
             nodes: 0,
             file_work: work,
@@ -178,10 +182,13 @@ impl<'a> Expansion<'a> {
             }
             None => {
                 let terrain = self.terrain.clone();
-                let child = self
-                    .read_file(relative)
-                    .and_then(|(identity, input)| self.load(relative, owner, identity, &input))
-                    .map(Arc::new);
+                let child = self.read_file(relative).and_then(|(identity, input)| {
+                    let child = self.load(relative, owner, identity.clone(), &input);
+                    if child.is_err() {
+                        self.refused_files.insert(relative.to_owned(), identity);
+                    }
+                    child.map(Arc::new)
+                });
                 if child.is_err() {
                     self.terrain.drop_source(&terrain);
                 }
@@ -1810,6 +1817,7 @@ impl<'a> Expansion<'a> {
                 .into_iter()
                 .map(|(path, child)| (path, child.identity.clone()))
                 .collect(),
+            refused_files: self.refused_files.into_iter().collect(),
         }
     }
 }

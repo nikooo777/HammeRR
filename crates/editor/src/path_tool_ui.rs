@@ -7,7 +7,7 @@ use glam::DVec3;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::count::count;
-use crate::docked_tool::{Link, pick_point, point_label};
+use crate::docked_tool::{Link, PREVIEW_REMOVED, pick_point, point_label};
 use crate::runtime::DocumentAccess;
 use crate::session::{
     Actor, Pointer, Session,
@@ -139,6 +139,13 @@ impl Controller {
                             state.token.set(None);
                             session.set_marked_points(Vec::new());
                             true
+                        }
+                        Err(_) if session.linked_path_token() != Some(token) => {
+                            state.token.set(None);
+                            tool.set_ready(false);
+                            tool.set_summary("".into());
+                            tool.set_message(PREVIEW_REMOVED.into());
+                            false
                         }
                         Err(error) => {
                             preview(&tool, session, &state);

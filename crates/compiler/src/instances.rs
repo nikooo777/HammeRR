@@ -347,6 +347,8 @@ impl SourceContext {
 pub struct DependencyGuard {
     source: SourceContext,
     files: Vec<(String, FileIdentity)>,
+    /// They are watched too, because they can become usable.
+    refused_files: Vec<(String, FileIdentity)>,
     materials: Option<std::sync::Arc<crate::asset_sources::AssetSourceGuard>>,
 }
 
@@ -354,13 +356,16 @@ impl DependencyGuard {
     /// Tells whether two guards read the same. The same relative paths can lead
     /// to other files after the map was moved.
     pub fn contents(&self) -> String {
-        let files = self.files.iter();
-        files
+        self.read_files()
             .map(|(_, file)| {
                 let contents = file.sha256().unwrap_or("unreadable");
                 format!("{contents} {}\n", file.path().display())
             })
             .collect()
+    }
+
+    fn read_files(&self) -> impl Iterator<Item = &(String, FileIdentity)> {
+        self.files.iter().chain(&self.refused_files)
     }
 
     pub fn tracks_materials(&self) -> bool {
@@ -420,7 +425,7 @@ impl DependencyGuard {
 
     pub fn verify_metadata(&self) -> io::Result<()> {
         self.source.verify_metadata()?;
-        for (relative, identity) in &self.files {
+        for (relative, identity) in self.read_files() {
             if resolve_path(&self.source, relative)? != identity.path() {
                 return Err(io::Error::other("Instance dependency resolution changed"));
             }
@@ -435,7 +440,7 @@ impl DependencyGuard {
     /// Not every system tells by the metadata that a file has other content.
     pub fn verify_contents(&self, control: &Control) -> io::Result<()> {
         self.verify_metadata()?;
-        for (_, identity) in &self.files {
+        for (_, identity) in self.read_files() {
             identity.verify(control)?;
         }
         Ok(())
@@ -1662,6 +1667,7 @@ fn prepare_purpose_roots<'a>(
     prepared.dependencies = Some(DependencyGuard {
         source: source.clone(),
         files: expanded_sources.files,
+        refused_files: expanded_sources.refused_files,
         materials,
     });
     prepared.stats = Some(stats);

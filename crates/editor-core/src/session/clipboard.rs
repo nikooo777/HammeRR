@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::link_check::{
     DIFFERS_FROM_PREVIEW, InstancesAtCut, InstancesRead, Previewed, Reach, Tried,
 };
+use super::previews::Refusal;
 use super::{Actor, NewNames, SelectMode, Session};
 
 mod native;
@@ -58,6 +59,7 @@ pub struct State {
     pub preview: Option<Preview>,
     /// The instances of the last preview that the user saw in the open panel.
     seen: Option<InstancesRead>,
+    refused: Option<Refusal>,
 }
 
 impl Default for State {
@@ -70,6 +72,7 @@ impl Default for State {
             transport: Box::<Native>::default(),
             preview: None,
             seen: None,
+            refused: None,
         }
     }
 }
@@ -211,15 +214,24 @@ impl Session {
 
     pub fn forget_shown_paste(&mut self) {
         self.geometry.clipboard.seen = None;
+        self.set_paste_refused(false);
+    }
+
+    /// The user waits for a preview that was not possible.
+    pub fn set_paste_refused(&mut self, refused: bool) {
+        self.geometry.clipboard.refused = refused.then(|| self.refusal());
     }
 
     /// Whether the user should see another paste preview, because an instance changed.
     pub fn paste_is_behind(&self) -> bool {
-        let token = self.paste_token();
-        let preview = token.and_then(|token| self.checked_paste(token).ok());
-        preview.is_some_and(|preview| {
-            self.has_other_instances(&preview.document, preview.reach.as_ref())
-        })
+        let State {
+            preview, refused, ..
+        } = &self.geometry.clipboard;
+        let Some(preview) = preview else {
+            return self.can_try_again(refused.as_ref());
+        };
+        self.checked_paste(preview.token).is_ok()
+            && self.has_other_instances(&preview.document, preview.reach.as_ref())
     }
 
     pub fn can_restore_cut_names(&self) -> bool {

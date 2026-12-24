@@ -27,11 +27,7 @@ struct Drag {
     origin: DVec3,
     initial: DVec2,
     pointer: bool,
-    document: Document,
-    request: Request,
-    existing: Option<ChangeRequest>,
-    core: Option<operations::Draft>,
-    last_pick: Option<(usize, map_core::query::SurfaceHit)>,
+    before: Box<Preview>,
 }
 
 fn parameter(
@@ -261,11 +257,7 @@ impl Session {
             origin,
             initial,
             pointer: pointer.is_some(),
-            document: preview.document.preview_snapshot(),
-            request: preview.request.clone(),
-            existing: preview.existing.clone(),
-            core: preview.core.clone(),
-            last_pick: preview.last_pick,
+            before: Box::new(preview.without_positioning()),
         };
         self.geometry
             .linked_path
@@ -381,12 +373,13 @@ impl Session {
             return Err("No path handle drag is active".into());
         }
         let preview = self.geometry.linked_path.preview.as_mut().unwrap();
-        let drag = preview.handles.as_mut().unwrap().drag.take().unwrap();
-        preview.document = drag.document;
-        preview.request = drag.request;
-        preview.existing = drag.existing;
-        preview.core = drag.core;
-        preview.last_pick = drag.last_pick;
+        let mut handles = preview.handles.take().unwrap();
+        let drag = handles.drag.take().unwrap();
+        *preview = Preview {
+            token,
+            handles: Some(handles),
+            ..*drag.before
+        };
         self.scene_serial += 1;
         Ok(self.advance_linked_path_handles())
     }

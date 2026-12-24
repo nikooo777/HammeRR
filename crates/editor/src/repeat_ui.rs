@@ -11,7 +11,7 @@ use slint::ComponentHandle;
 use crate::{
     AppWindow, RepeatTool,
     count::count,
-    docked_tool::{HiddenTint, Link, check_same_map},
+    docked_tool::{HiddenTint, Link, PREVIEW_REMOVED, check_same_map},
     runtime::DocumentAccess,
     session::{
         Actor, Session,
@@ -58,8 +58,6 @@ impl Context {
 struct State {
     context: RefCell<Option<Context>>,
     token: Cell<Option<u64>>,
-    /// The look at the instances after which no preview was possible.
-    refused_after: Cell<Option<u64>>,
     tint: HiddenTint,
 }
 
@@ -345,7 +343,7 @@ fn load_scatter_settings(tool: &RepeatTool, request: &ScatterRequest) {
 }
 
 fn drop_draft(tool: &RepeatTool, session: &mut Session, state: &State) {
-    state.refused_after.set(None);
+    session.set_repeat_refused(false);
     if let Some(token) = state.token.take() {
         let _ = session.cancel_repeat_array(token);
     }
@@ -426,7 +424,6 @@ fn preview(tool: &RepeatTool, session: &mut Session, state: &State) -> Result<()
         session.preview_repeat_array_request(&used.ids, options(tool)?, &snapshot)?
     };
     state.token.set(report["preview"]["token"].as_u64());
-    state.refused_after.set(None);
     present(tool, &report);
     if session.show_repeat_preview() == Some(true) {
         tool.set_held(true);
@@ -441,19 +438,20 @@ fn preview(tool: &RepeatTool, session: &mut Session, state: &State) -> Result<()
 fn preview_or_explain(tool: &RepeatTool, session: &mut Session, state: &State) {
     if let Err(error) = preview(tool, session, state) {
         drop_draft(tool, session, state);
-        let instances = session.outside_changes().instances;
-        state.refused_after.set(Some(instances));
+        session.set_repeat_refused(true);
         tool.set_message(error.into());
     }
 }
 
-/// Whether another preview could show something else, because an instance changed.
-fn is_behind(session: &Session, state: &State) -> bool {
-    let Some(instances) = state.refused_after.get() else {
-        return session.repeat_is_behind();
-    };
-    session.look_at_instances();
-    session.outside_changes().instances != instances
+/// Another action closed the preview, or put another one in its place.
+fn lose_preview(tool: &RepeatTool, state: &State) {
+    if state.token.take().is_some() {
+        tool.set_ready(false);
+        tool.set_summary("".into());
+        tool.set_detail("".into());
+        tool.set_instances_notice("".into());
+        tool.set_message(PREVIEW_REMOVED.into());
+    }
 }
 
 fn edited(tool: &RepeatTool) {
@@ -585,7 +583,6 @@ fn adopt_shared(tool: &RepeatTool, session: &mut Session, state: &State) -> Resu
         definitions: session.definitions_serial(),
     });
     state.token.set(preview["token"].as_u64());
-    state.refused_after.set(None);
     session.show_repeat_preview();
     tool.set_preview_due(false);
     present(tool, &report);
@@ -647,6 +644,10 @@ fn bind(app: &AppWindow, access: &DocumentAccess, state: &Rc<State>) {
                         state.tint.restore(session);
                         true
                     }
+                    Err(_) if session.repeat_token() != Some(token) => {
+                        lose_preview(&tool, &state);
+                        false
+                    }
                     Err(error) => {
                         preview_or_explain(&tool, session, &state);
                         if tool.get_ready() {
@@ -702,7 +703,7 @@ impl Controller {
             Ok(false) => {}
             Err(error) => app.set_message(error.into()),
         }
-        if let Some(token) = session.repeat_array()["preview"]["token"].as_u64() {
+        if let Some(token) = session.repeat_token() {
             self.state.token.set(Some(token));
         }
         if scatter {
@@ -719,17 +720,17 @@ impl Controller {
             return;
         };
         let tool = app.global::<RepeatTool>();
-        let token = session.repeat_array()["preview"]["token"].as_u64();
+        let token = session.repeat_token();
         if token.is_some() && token != self.state.token.get() {
-            if let Err(error) = adopt_shared(&tool, session, &self.state) {
-                tool.set_message(error.into());
+            match adopt_shared(&tool, session, &self.state) {
+                Ok(true) => {}
+                Ok(false) => lose_preview(&tool, &self.state),
+                Err(error) => tool.set_message(error.into()),
             }
             return;
         }
-        if token.is_none() && self.state.token.take().is_some() {
-            tool.set_ready(false);
-            tool.set_summary("".into());
-            tool.set_instances_notice("".into());
+        if token.is_none() {
+            lose_preview(&tool, &self.state);
         }
         let current = self
             .state
@@ -739,7 +740,7 @@ impl Controller {
             .is_some_and(|context| context.current(session));
         if !current {
             follow_selection(&tool, session, &self.state);
-        } else if !tool.get_preview_due() && is_behind(session, &self.state) {
+        } else if !tool.get_preview_due() && session.repeat_is_behind() {
             preview_or_explain(&tool, session, &self.state);
         }
     }

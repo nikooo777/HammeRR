@@ -9,6 +9,8 @@ use crate::AppWindow;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use crate::session::{DrawingPlane, Pointer, Session};
 
+pub const PREVIEW_REMOVED: &str =
+    "Another action removed the preview. Change a setting to see it again.";
 const OTHER_MAP: &str = "Another map was opened. Check the tool, then try again.";
 
 const DRAWN_TOOL_TEXTURES: [&str; 3] =

@@ -42,6 +42,14 @@ export component LineEditBase inherits Rectangle {
     in property <InputType> input-type;
     in property <string> placeholder-text;
 
+    /// Most shortcuts leave the text alone.
+    pure function changes-text(event: KeyEvent) -> bool {
+        return !event.modifiers.control || event.modifiers.alt
+            || event.text == "v" || event.text == "V" || event.text == "x" || event.text == "X"
+            || event.text == "z" || event.text == "Z" || event.text == "y" || event.text == "Y"
+            || event.text == Key.Backspace || event.text == Key.Delete;
+    }
+
     callback accepted(text: string);
     callback edited(text: string);
     callback key-pressed(event: KeyEvent) -> EventResult;
@@ -183,7 +191,7 @@ export component LineEditBase inherits Rectangle {
             }
 
             key-pressed(event) => {
-                if root.holds-number && !root.read-only && SliderDrag.refuses-text(event.text, root.text != root.known-text) {
+                if root.holds-number && !root.read-only && root.changes-text(event) && SliderDrag.refuses-text(event.text, root.text != root.known-text) {
                     return accept;
                 }
                 root.key-pressed(event)

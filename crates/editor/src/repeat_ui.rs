@@ -14,7 +14,7 @@ use crate::{
     docked_tool::{HiddenTint, Link, PREVIEW_REMOVED, check_same_map},
     runtime::DocumentAccess,
     session::{
-        Actor, Session,
+        Actor, REPEAT, Session,
         clipboard::narrowed_links_note,
         repeat::{PivotSource, Policies, Request, ScatterRequest},
     },
@@ -649,7 +649,9 @@ fn bind(app: &AppWindow, access: &DocumentAccess, state: &Rc<State>) {
                         false
                     }
                     Err(error) => {
-                        preview_or_explain(&tool, session, &state);
+                        if !session.has_other_draft(REPEAT) {
+                            preview_or_explain(&tool, session, &state);
+                        }
                         if tool.get_ready() {
                             tool.set_message(error.into());
                         }

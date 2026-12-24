@@ -48,7 +48,7 @@ pub enum Action {
 
 #[derive(Default)]
 pub(super) struct State {
-    pub(super) serial: u64,
+    serial: u64,
     frame: u64,
     draft: Option<Draft>,
     clock: Slot,

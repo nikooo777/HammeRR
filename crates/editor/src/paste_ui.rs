@@ -8,7 +8,7 @@ use crate::count::count;
 use crate::docked_tool::{Link, PREVIEW_REMOVED, resting_point};
 use crate::runtime::DocumentAccess;
 use crate::session::clipboard::narrowed_links_note;
-use crate::session::{Actor, Pointer, Session};
+use crate::session::{Actor, PASTE, Pointer, Session};
 use crate::{AppWindow, PasteTool};
 
 const STEPS_PER_UNIT: f64 = 1000.0;
@@ -421,9 +421,12 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                     preview(&tool, session);
                 } else if tool.get_token() != token(session) {
                     refresh(&tool, session);
-                    tool.set_message(
-                        "The preview changed. Check the settings, then click Paste again.".into(),
-                    );
+                    if session.paste_token().is_some() {
+                        tool.set_message(
+                            "The preview changed. Check the settings, then click Paste again."
+                                .into(),
+                        );
+                    }
                     return false;
                 }
                 let Some(token) = session
@@ -439,7 +442,9 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                         false
                     }
                     Err(error) => {
-                        preview(&tool, session);
+                        if !session.has_other_draft(PASTE) {
+                            preview(&tool, session);
+                        }
                         if !tool.get_refused() {
                             tool.set_message(error.into());
                         }

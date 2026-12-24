@@ -32,7 +32,7 @@ impl State {
     }
 }
 
-struct Draft {
+pub(super) struct Draft {
     token: u64,
     generation: u64,
     revision: u64,
@@ -310,7 +310,7 @@ impl Session {
         Ok((*id, sources, definition))
     }
 
-    fn checked_overlay(&self, token: u64) -> Result<&Draft, String> {
+    pub(super) fn checked_overlay(&self, token: u64) -> Result<&Draft, String> {
         let draft = self
             .overlay
             .draft

@@ -68,6 +68,8 @@ const RETRY_TIME: Duration = Duration::from_secs(1);
 /// How much longer than a try to read the instances the pause after it is.
 const RETRY_PAUSE: u32 = 20;
 
+const LISTED_PROBLEMS: usize = 3;
+
 /// The entities that the build makes from a map and its instances.
 #[derive(Default)]
 struct Built {
@@ -80,6 +82,8 @@ struct Built {
     failure: Option<Diagnostic>,
     /// Another copy of the map would need too much memory.
     is_too_large: bool,
+    /// The failure has nothing to do with the files.
+    fails_until_edited: bool,
 }
 
 /// What the views show of the live instances until the map or a file changes.
@@ -115,6 +119,8 @@ struct Shown {
     /// The last look that found it current.
     look: Option<u64>,
     files: Option<DependencyGuard>,
+    /// Another try can read more although no file changed.
+    is_uncertain: bool,
     unusable: Vec<u32>,
     expansion: Option<Expansion>,
     problem: Option<String>,
@@ -132,7 +138,7 @@ impl ShownInstances {
 
 impl Shown {
     fn is_current(&self) -> bool {
-        let is_fresh = self.problem.is_none() || self.looked.elapsed() < self.retry_after;
+        let is_fresh = !self.is_uncertain || self.looked.elapsed() < self.retry_after;
         is_fresh && are_unchanged(self.files.as_ref())
     }
 
@@ -140,10 +146,10 @@ impl Shown {
         let files = self.files.as_ref();
         let has_same_contents =
             || files.is_none_or(|files| files.verify_contents(&Control::default()).is_ok());
-        self.problem.is_none() && has_same_contents()
+        !self.is_uncertain && has_same_contents()
     }
 
-    /// A map that is too large stays that way until it is edited.
+    /// Some maps are refused until they are edited.
     fn can_change(&self) -> bool {
         self.retry_after != Duration::MAX
     }
@@ -186,6 +192,7 @@ impl Built {
             unusable: unusable.clone(),
             failure: None,
             is_too_large: false,
+            fails_until_edited: false,
             entities,
         }
     }
@@ -195,12 +202,33 @@ impl Built {
             return Some(failure.message.clone());
         }
         let first = &self.unusable.values().next()?.message;
-        let sentence = first.trim_end_matches('.');
-        Some(match self.unusable.len() - 1 {
-            0 => first.clone(),
-            1 => format!("{sentence}. Another instance has a problem too."),
-            more => format!("{sentence}. {more} more instances have problems too."),
+        let mut problems = Vec::new();
+        for problem in self.unusable.values() {
+            let problem = problem.message.trim_end_matches('.');
+            if !problems.contains(&problem) {
+                problems.push(problem);
+            }
+        }
+        problems.truncate(LISTED_PROBLEMS);
+        let listed = problems.join(". ");
+        Some(match self.unusable.len() - problems.len() {
+            0 if problems.len() == 1 => first.clone(),
+            0 => format!("{listed}."),
+            1 => format!("{listed}. Another instance has a problem too."),
+            more => format!("{listed}. {more} more instances have problems too."),
         })
+    }
+
+    fn is_uncertain(&self) -> bool {
+        let files = self.files.as_ref();
+        self.failure.is_some() || files.is_some_and(|files| !files.is_complete())
+    }
+
+    fn pause_after(&self, duration: Duration) -> Duration {
+        match self.fails_until_edited {
+            true => Duration::MAX,
+            false => RETRY_TIME.max(duration * RETRY_PAUSE),
+        }
     }
 
     fn read(&self) -> InstancesRead {
@@ -376,6 +404,7 @@ pub struct InstancesRead {
 struct Watch {
     noticed: InstancesRead,
     files: Option<DependencyGuard>,
+    is_uncertain: bool,
     looked: Instant,
     pause: Duration,
 }
@@ -385,11 +414,9 @@ impl Watch {
         Self {
             noticed: built.read(),
             files: built.files.clone(),
+            is_uncertain: built.is_uncertain(),
             looked: Instant::now(),
-            pause: match built.is_too_large {
-                true => Duration::MAX,
-                false => RETRY_TIME.max(duration * RETRY_PAUSE),
-            },
+            pause: built.pause_after(duration),
         }
     }
 }
@@ -402,14 +429,13 @@ impl Reach {
         Some(before != self.read)
     }
 
-    /// Whether the instances changed since the last question. What could not be
-    /// read may have no file to watch, so it is read again.
+    /// Whether the instances changed since the last question.
     fn changed_again(&self, build_again: impl FnOnce() -> Built) -> bool {
         let mut watch = self.watch.borrow_mut();
         if watch.looked.elapsed() < watch.pause {
             return false;
         }
-        if watch.noticed.problems.is_empty() && are_unchanged(watch.files.as_ref()) {
+        if !watch.is_uncertain && are_unchanged(watch.files.as_ref()) {
             watch.looked = Instant::now();
             return false;
         }
@@ -461,6 +487,7 @@ impl LinkCheck<'_> {
         let built = self.try_build(vmf, changed_file);
         built.unwrap_or_else(|failure| Built {
             failure: Some(failure),
+            fails_until_edited: instances::exceeds_limits(vmf),
             ..Built::default()
         })
     }
@@ -474,6 +501,7 @@ impl LinkCheck<'_> {
             return Ok(Built {
                 failure: Some(failed(TOO_LARGE.into())),
                 is_too_large: true,
+                fails_until_edited: true,
                 ..Built::default()
             });
         }
@@ -730,14 +758,12 @@ impl Session {
                 let now = Shown {
                     map,
                     looked: Instant::now(),
-                    retry_after: match built.is_too_large {
-                        true => Duration::MAX,
-                        false => RETRY_TIME.max(start.elapsed() * RETRY_PAUSE),
-                    },
+                    retry_after: built.pause_after(start.elapsed()),
                     is_outdated: false,
                     look,
                     expansion: built.expansion(&self.document),
                     problem: built.problem(),
+                    is_uncertain: built.is_uncertain(),
                     unusable: built.unusable.into_keys().collect(),
                     files: built.files,
                 };

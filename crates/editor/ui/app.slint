@@ -7,7 +7,8 @@ export { WorkspaceWindow } from "workspace-shell.slint";
 export { WorkspaceDocumentTab }
 import { ViewportPaneView, ViewportPane, ViewportPaneSize } from "viewport-pane.slint";
 export { ViewportPane, ViewportPaneSize }
-import { AssetGroup, AssetGroupList, Badge, CheckRow, DockTab, FieldRow, Icon, IconButton, ListFrame, MaterialField, MutedText, OverlayLink, OverlayNote, OverlaySwitch, Pager, SectionHeader, Segmented, SelectableRow, Separator, ToolTile, VectorRow, ToolPanel } from "kit.slint";
+import { AssetGroup, AssetGroupList, Badge, CheckRow, DockTab, FieldRow, Icon, IconButton, ListFrame, MaterialField, MutedText, OverlayLink, OverlayNote, OverlaySwitch, Pager, SectionHeader, Segmented, SelectableRow, Separator, ToolTile, VectorRow, ToolPanel, DuePreview } from "kit.slint";
+export { DuePreview }
 export { ExternalComparisonWindow, ComparisonRow } from "external-comparison.slint";
 export { EntityGalleryWindow, EntityGalleryClassRow, EntityGalleryPreviewRow } from "entity-gallery.slint";
 export { EntityGraphWindow, EntityGraphRow, EntityGraphNode, EntityGraphEdge } from "entity-graph.slint";
@@ -2994,6 +2995,7 @@ export component AppWindow inherits Window {
         else if root.docked-tool == DockedTool.path && PathTool.preview-due { PathTool.preview-due = false; PathTool.preview(); }
     }
     public function apply-tool() -> bool {
+        if DuePreview.gives-way() { return false; }
         if root.clipping {
             if root.clip-preview-due { root.clip-preview-due = false; root.preview-clip-plane(); }
             if !root.has-clip-preview || root.clip-positioning { return false; }

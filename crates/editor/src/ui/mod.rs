@@ -55,6 +55,7 @@ mod materials;
 use materials::*;
 mod navigation;
 use navigation::*;
+mod due_preview;
 mod editor_visibility;
 mod external_comparison;
 mod instance_contents;
@@ -87,6 +88,7 @@ struct Ui {
     seen_scene: render::SceneKey,
     seen_target: Option<EditTarget>,
     seen_changes: press_check::SeenChanges,
+    seen_drafts: RefCell<session::SeenDrafts>,
     draft_windows: Vec<draft_windows::Follower>,
     seen_camera: u64,
     seen_view: u64,
@@ -239,6 +241,7 @@ impl Ui {
             seen_scene: render::ViewOptions::default().scene_key(0),
             seen_target: None,
             seen_changes: press_check::SeenChanges::default(),
+            seen_drafts: RefCell::default(),
             draft_windows: Vec::new(),
             seen_camera: 0,
             seen_view: 0,
@@ -726,6 +729,11 @@ fn pointer_ray(camera: &render::Camera, pointer: Pointer) -> Ray {
 }
 
 fn refresh_docked_tool(app: &AppWindow, ui: &Ui, session: &mut Session) {
+    refresh_docked_panel(app, ui, session);
+    due_preview::remember_drafts(app, ui, session);
+}
+
+fn refresh_docked_panel(app: &AppWindow, ui: &Ui, session: &mut Session) {
     match app.get_docked_tool() {
         DockedTool::Hollow => hollow_ui::refresh_changed(&app.global::<HollowTool>(), session),
         DockedTool::Carve => carve_ui::refresh_changed(&app.global::<CarveTool>(), session),
@@ -781,7 +789,12 @@ fn refresh_docked_tool(app: &AppWindow, ui: &Ui, session: &mut Session) {
                 controller.refresh(session);
             }
         }
-        DockedTool::Entity | DockedTool::Path | DockedTool::Measure | DockedTool::None => {}
+        DockedTool::Path => {
+            if let Some(controller) = &ui.path_tool {
+                controller.refresh(session);
+            }
+        }
+        DockedTool::Entity | DockedTool::Measure | DockedTool::None => {}
     }
 }
 
@@ -4253,6 +4266,7 @@ fn create_document_window(
         }
     });
     press_check::bind(&app, &ui);
+    due_preview::bind(&app, &ui);
     ui.borrow_mut().draft_windows.extend(
         [
             instance_contents.as_ref().map(|window| window.follower()),

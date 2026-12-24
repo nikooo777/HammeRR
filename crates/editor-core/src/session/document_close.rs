@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const TYPED_VALUE: &str = "typed_value";
+pub const REPEAT: &str = "repeat";
+pub const LINKED_PATH: &str = "linked_path";
+pub const PASTE: &str = "paste";
 
 pub(super) type Drafts = BTreeMap<&'static str, Value>;
 
@@ -111,9 +114,9 @@ impl Session {
             ("model_animation", self.model_animation.close_draft()),
             ("rope_placement", self.geometry.rope_placement.close_draft()),
             ("primitive", self.geometry.primitives.close_draft()),
-            ("repeat", self.geometry.repeat.close_draft()),
-            ("linked_path", self.geometry.linked_path.close_draft()),
-            ("paste", self.geometry.clipboard.close_draft()),
+            (REPEAT, self.geometry.repeat.close_draft()),
+            (LINKED_PATH, self.geometry.linked_path.close_draft()),
+            (PASTE, self.geometry.clipboard.close_draft()),
             ("components", self.geometry.components.close_draft()),
             ("merge", self.geometry.merging.close_draft()),
             ("carve", self.geometry.carving.close_draft()),

@@ -349,6 +349,9 @@ pub struct DependencyGuard {
     files: Vec<(String, FileIdentity)>,
     /// They are watched too, because they can become usable.
     refused_files: Vec<(String, FileIdentity)>,
+    /// The paths that lead to no file, and why.
+    missing_files: Vec<(String, String)>,
+    has_unread_files: bool,
     materials: Option<std::sync::Arc<crate::asset_sources::AssetSourceGuard>>,
 }
 
@@ -366,6 +369,12 @@ impl DependencyGuard {
 
     fn read_files(&self) -> impl Iterator<Item = &(String, FileIdentity)> {
         self.files.iter().chain(&self.refused_files)
+    }
+
+    /// Whether nothing can be read in another way without a change that
+    /// `verify_metadata` notices. A file can be locked for a moment.
+    pub fn is_complete(&self) -> bool {
+        !self.has_unread_files
     }
 
     pub fn tracks_materials(&self) -> bool {
@@ -430,6 +439,12 @@ impl DependencyGuard {
                 return Err(io::Error::other("Instance dependency resolution changed"));
             }
             identity.verify_metadata()?;
+        }
+        for (relative, reason) in &self.missing_files {
+            let found = resolve_path(&self.source, relative);
+            if found.err().is_none_or(|error| error.to_string() != *reason) {
+                return Err(io::Error::other("Instance dependency resolution changed"));
+            }
         }
         if let Some(materials) = &self.materials {
             materials.verify_metadata()?;
@@ -512,6 +527,20 @@ fn is_instance(entity: &Entity) -> bool {
     entity
         .classname()
         .is_some_and(|class| class.eq_ignore_ascii_case("func_instance"))
+}
+
+/// Whether the map has too much in it, whatever its instances contain.
+pub fn exceeds_limits(vmf: &Vmf) -> bool {
+    let helpers = vmf
+        .entities
+        .iter()
+        .filter(|entity| !entity.hidden && is_instance(entity));
+    helpers.take(MAX_INSTANCES + 1).count() > MAX_INSTANCES || has_too_many_ids(vmf)
+}
+
+fn has_too_many_ids(vmf: &Vmf) -> bool {
+    vmf.object_ids().take(MAX_OBJECTS + 1).count() > MAX_OBJECTS
+        || vmf.side_ids().take(MAX_SIDES + 1).count() > MAX_SIDES
 }
 
 pub fn requires_source(vmf: &Vmf) -> bool {
@@ -1569,10 +1598,7 @@ fn prepare_purpose_roots<'a>(
     let first = helpers[0];
     let check = |result: Result<(), String>| result.map_err(|error| failure(first, error));
     check(vmf.validate_ids().map_err(|error| error.to_string()))?;
-    if helpers.len() > MAX_INSTANCES
-        || vmf.object_ids().take(MAX_OBJECTS + 1).count() > MAX_OBJECTS
-        || vmf.side_ids().take(MAX_SIDES + 1).count() > MAX_SIDES
-    {
+    if helpers.len() > MAX_INSTANCES || has_too_many_ids(vmf) {
         return Err(failure(
             first,
             "Instance expansion exceeds object, side or occurrence limits".into(),
@@ -1668,6 +1694,8 @@ fn prepare_purpose_roots<'a>(
         source: source.clone(),
         files: expanded_sources.files,
         refused_files: expanded_sources.refused_files,
+        missing_files: expanded_sources.missing_files,
+        has_unread_files: expanded_sources.has_unread_files,
         materials,
     });
     prepared.stats = Some(stats);

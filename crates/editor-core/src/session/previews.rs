@@ -1,3 +1,5 @@
+use super::arrangement::ARRANGEMENT;
+use super::document_close::{Drafts, LINKED_PATH, PASTE, REPEAT};
 use super::*;
 
 #[derive(Default)]
@@ -130,47 +132,125 @@ pub(super) enum Kind {
     Paint,
 }
 
-/// Another value when another tool or preview took over.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Stage {
-    scene: u64,
-    animation: u64,
-    clips: bool,
-    paints: bool,
-    draws: bool,
-}
+/// What ends when another preview begins, by its name in `Session::drafts`.
+const ENDED_BY_PREVIEWS: [&str; 25] = [
+    ARRANGEMENT,
+    PASTE,
+    REPEAT,
+    LINKED_PATH,
+    "area_selection",
+    "block",
+    "carve",
+    "clip",
+    "clip_drag",
+    "clip_points",
+    "components",
+    "entity_gallery",
+    "entity_placement",
+    "faces",
+    "hollow",
+    "instance_collapse",
+    "merge",
+    "model_animation",
+    "paint",
+    "primitive",
+    "rope_placement",
+    "terrain_triangle_removal",
+    "transform",
+    "transform_drag",
+    "volume",
+];
 
 /// The moment when a preview was refused that the user still wants.
 #[derive(Clone, Copy)]
 pub(super) struct Refusal {
     instances: u64,
-    stage: Stage,
+    modes: [bool; 4],
 }
 
+/// The drafts that a preview would end, when the user last saw them.
+#[derive(Default)]
+pub struct SeenDrafts(Drafts);
+
 impl Session {
-    fn stage(&self) -> Stage {
-        Stage {
-            scene: self.scene_serial,
-            animation: self.model_animation.serial,
-            clips: self.clip_tool,
-            paints: self.geometry.paint.enabled,
-            draws: self.spatial.draw_block,
+    /// Whether a draft can be applied now. It stays when a preview begins, but
+    /// has to be made again.
+    fn is_refused_after_previews(&self, kind: &str, state: &serde_json::Value) -> bool {
+        let Some(token) = state.get(1).and_then(serde_json::Value::as_u64) else {
+            return false;
+        };
+        match kind {
+            "cubemap_bindings" => self.checked_cubemap_binding(token).is_ok(),
+            "model_attachment" => self.model_attachment_guide()["valid"] == true,
+            "model_choice" => self.checked_model_choice(token).is_ok(),
+            "overlay" => self.checked_overlay(token).is_ok(),
+            "particle_choice" => self.checked_particle_choice(token).is_ok(),
+            "sound_choice" => self.checked_sound_choice(token).is_ok(),
+            "surface_placement" => self.checked_placement(token).is_ok(),
+            _ => false,
         }
+    }
+
+    fn drafts_lost_to_previews(&self) -> Drafts {
+        let mut drafts = self.visible_drafts();
+        drafts.retain(|kind, state| {
+            ENDED_BY_PREVIEWS.contains(kind) || self.is_refused_after_previews(kind, state)
+        });
+        drafts
+    }
+
+    /// Whether another preview of this `kind` would take something else away.
+    pub fn has_other_draft(&self, kind: &str) -> bool {
+        let drafts = self.drafts_lost_to_previews();
+        let goes_on = drafts.contains_key(kind);
+        drafts
+            .keys()
+            .any(|other| *other != kind && (!goes_on || ENDED_BY_PREVIEWS.contains(other)))
+    }
+
+    pub fn seen_drafts(&self) -> SeenDrafts {
+        SeenDrafts(self.drafts_lost_to_previews())
+    }
+
+    /// Whether a preview would take something of an agent away that the user has not
+    /// `seen` yet.
+    pub fn has_unseen_draft_of_agent(&self, seen: &SeenDrafts) -> bool {
+        let drafts = self.drafts_lost_to_previews();
+        drafts
+            .iter()
+            .any(|(kind, state)| self.is_by_agent(kind, state) && seen.0.get(kind) != Some(state))
+    }
+
+    /// What else ends with a preview, but is no draft.
+    fn modes(&self) -> [bool; 4] {
+        [
+            !self.geometry.components.selection.is_empty(),
+            self.clip_tool,
+            self.geometry.paint.enabled,
+            self.spatial.draw_block,
+        ]
     }
 
     pub(super) fn refusal(&self) -> Refusal {
         Refusal {
             instances: self.outside_changes().instances,
-            stage: self.stage(),
+            modes: self.modes(),
         }
     }
 
-    /// Whether an instance changed since then, and no other tool took over.
-    pub(super) fn can_try_again(&self, refusal: Option<&Refusal>) -> bool {
+    /// Whether an instance changed since then, and another preview of this
+    /// `kind` would take nothing else away.
+    pub(super) fn can_try_again(&self, kind: &str, refusal: Option<&Refusal>) -> bool {
         refusal.is_some_and(|refusal| {
             self.look_at_instances();
-            let now = self.refusal();
-            now.stage == refusal.stage && now.instances != refusal.instances
+            let began_mode = self
+                .modes()
+                .iter()
+                .zip(refusal.modes)
+                .any(|(now, before)| *now && !before);
+            self.outside_changes().instances != refusal.instances
+                && !began_mode
+                && !self.has_other_draft(kind)
         })
     }
 

@@ -633,6 +633,12 @@ export component ToolFooter inherits VerticalLayout {
     }
 }
 
+/// Settings take effect a moment after a change. An agent can begin something
+/// until then, which the preview would end.
+export global DuePreview {
+    callback gives-way() -> bool;
+}
+
 export component ToolPanel inherits VerticalLayout {
     in property <string> title;
     in property <string> hint;
@@ -646,8 +652,14 @@ export component ToolPanel inherits VerticalLayout {
     callback preview();
     callback apply();
     callback cancel();
+    function show-due() -> bool {
+        if DuePreview.gives-way() { return false; }
+        root.preview-due = false;
+        root.preview();
+        return true;
+    }
     function apply-shown() {
-        if root.preview-due { root.preview-due = false; root.preview(); }
+        if root.preview-due && !root.show-due() { return; }
         if root.ready && !root.held { root.apply(); }
     }
     keys := FocusScope {
@@ -661,7 +673,7 @@ export component ToolPanel inherits VerticalLayout {
         Timer {
             interval: 150ms;
             running: root.preview-due;
-            triggered => { root.preview-due = false; root.preview(); }
+            triggered => { root.show-due(); }
         }
         Timer {
             interval: 300ms;

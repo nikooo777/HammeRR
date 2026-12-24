@@ -50,7 +50,7 @@ struct CatalogScope {
     map_manifest: Option<String>,
 }
 
-struct Draft {
+pub(super) struct Draft {
     token: u64,
     entities: Vec<u32>,
     generation: u64,
@@ -251,7 +251,7 @@ impl Session {
             .map(|entry| Self::particle_report(&entry))
     }
 
-    fn checked_particle_choice(&self, token: u64) -> Result<&Draft, String> {
+    pub(super) fn checked_particle_choice(&self, token: u64) -> Result<&Draft, String> {
         let draft = self
             .particles
             .draft

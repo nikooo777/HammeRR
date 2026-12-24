@@ -82,7 +82,7 @@ pub(super) struct State {
     magnetic: magnetic::State,
 }
 
-struct Draft {
+pub(super) struct Draft {
     token: u64,
     generation: u64,
     revision: u64,
@@ -896,7 +896,7 @@ impl Session {
         Ok(self.surface_placement())
     }
 
-    fn checked_placement(&self, token: u64) -> Result<&Draft, String> {
+    pub(super) fn checked_placement(&self, token: u64) -> Result<&Draft, String> {
         let draft = self
             .placement
             .draft

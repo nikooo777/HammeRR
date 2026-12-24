@@ -3,6 +3,7 @@ use glam::DVec3;
 use map_core::{Document, EditError, ObjectId, repeat};
 use serde_json::{Value, json};
 
+use super::document_close::REPEAT;
 use super::link_check::{DIFFERS_FROM_PREVIEW, InstancesRead, Previewed, Reach};
 use super::previews::Refusal;
 pub use super::transform_pivot::PivotSource;
@@ -140,9 +141,10 @@ impl Session {
             preview, refused, ..
         } = &self.geometry.repeat;
         let Some(preview) = preview else {
-            return self.can_try_again(refused.as_ref());
+            return self.can_try_again(REPEAT, refused.as_ref());
         };
         self.checked_repeat(preview.token).is_ok()
+            && !self.has_other_draft(REPEAT)
             && self.has_other_instances(&preview.document, preview.reach.as_ref())
     }
 
@@ -360,6 +362,7 @@ impl Session {
         self.geometry.repeat.serial += 1;
         self.scene_serial += 1;
         self.view_serial += 1;
+        self.geometry.repeat.refused = None;
         self.geometry.repeat.preview = Some(Preview {
             document: tried.document,
             result: tried.result,

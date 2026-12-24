@@ -186,12 +186,17 @@ impl Session {
     }
 
     /// Windows also show an arrangement that is still being prepared.
-    fn visible_drafts(&self) -> Drafts {
+    pub(super) fn visible_drafts(&self) -> Drafts {
         let mut drafts = self.drafts();
         if let Some(state) = self.geometry.arrangement.prepared_or_pending() {
             drafts.insert(ARRANGEMENT, state);
         }
         drafts
+    }
+
+    pub(super) fn is_by_agent(&self, kind: &str, state: &Value) -> bool {
+        let draft = self.outside_drafts.get(kind);
+        draft.is_some_and(|draft| draft_identity(&draft.state) == draft_identity(state))
     }
 
     pub fn edit_target(&self) -> EditTarget {

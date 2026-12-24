@@ -10,7 +10,7 @@ use crate::count::count;
 use crate::docked_tool::{Link, PREVIEW_REMOVED, pick_point, point_label};
 use crate::runtime::DocumentAccess;
 use crate::session::{
-    Actor, Pointer, Session,
+    Actor, LINKED_PATH, Pointer, Session,
     linked_path::{MAX_POINTS, MIN_POINTS, Request},
 };
 use crate::{AppWindow, PathTool};
@@ -72,6 +72,14 @@ fn preview(tool: &PathTool, session: &mut Session, state: &State) {
         }
         Err(error) => tool.set_message(error.into()),
     }
+}
+
+/// Another action closed the preview, or put another one in its place.
+fn lose_preview(tool: &PathTool, state: &State) {
+    state.token.set(None);
+    tool.set_ready(false);
+    tool.set_summary("".into());
+    tool.set_message(PREVIEW_REMOVED.into());
 }
 
 fn changed(tool: &PathTool, session: &mut Session, state: &State) {
@@ -141,14 +149,13 @@ impl Controller {
                             true
                         }
                         Err(_) if session.linked_path_token() != Some(token) => {
-                            state.token.set(None);
-                            tool.set_ready(false);
-                            tool.set_summary("".into());
-                            tool.set_message(PREVIEW_REMOVED.into());
+                            lose_preview(&tool, &state);
                             false
                         }
                         Err(error) => {
-                            preview(&tool, session, &state);
+                            if !session.has_other_draft(LINKED_PATH) {
+                                preview(&tool, session, &state);
+                            }
                             if tool.get_ready() {
                                 tool.set_message(error.into());
                             }
@@ -174,6 +181,16 @@ impl Controller {
         Self {
             app: app.as_weak(),
             state,
+        }
+    }
+
+    pub fn refresh(&self, session: &Session) {
+        let token = self.state.token.get();
+        if let Some(app) = self.app.upgrade()
+            && token.is_some()
+            && token != session.linked_path_token()
+        {
+            lose_preview(&app.global::<PathTool>(), &self.state);
         }
     }
 

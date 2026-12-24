@@ -8,6 +8,7 @@ use map_core::references::InstanceRecipient;
 use map_core::{Document, EditError, ObjectId, Transaction, edit, transfer};
 use serde_json::{Value, json};
 
+use super::document_close::PASTE;
 use super::link_check::{
     DIFFERS_FROM_PREVIEW, InstancesAtCut, InstancesRead, Previewed, Reach, Tried,
 };
@@ -228,9 +229,10 @@ impl Session {
             preview, refused, ..
         } = &self.geometry.clipboard;
         let Some(preview) = preview else {
-            return self.can_try_again(refused.as_ref());
+            return self.can_try_again(PASTE, refused.as_ref());
         };
         self.checked_paste(preview.token).is_ok()
+            && !self.has_other_draft(PASTE)
             && self.has_other_instances(&preview.document, preview.reach.as_ref())
     }
 
@@ -615,6 +617,7 @@ impl Session {
         self.geometry.paint.enabled = false;
         self.spatial.draw_block = false;
         self.geometry.clipboard.serial += 1;
+        self.geometry.clipboard.refused = None;
         self.geometry.clipboard.preview = Some(Preview {
             document: pasted.document,
             result: pasted.result,

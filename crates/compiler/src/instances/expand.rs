@@ -51,6 +51,8 @@ pub(super) struct ExpandedSources {
     pub files: Vec<(String, FileIdentity)>,
     /// Files with contents that cannot be used.
     pub refused_files: Vec<(String, FileIdentity)>,
+    pub missing_files: Vec<(String, String)>,
+    pub has_unread_files: bool,
     pub material_sources: Option<crate::asset_sources::BuildMaterialSources>,
     pub ordering: BTreeMap<String, Arc<ordering::ScopePlan>>,
     pub work: usize,
@@ -67,6 +69,9 @@ pub(super) struct Expansion<'a> {
     /// Every file that was read, or why it cannot be used anywhere.
     files: BTreeMap<String, Result<Arc<Child>, String>>,
     refused_files: BTreeMap<String, FileIdentity>,
+    /// The paths that lead to no file, and why.
+    missing_files: BTreeMap<String, String>,
+    has_unread_files: bool,
     bytes: usize,
     nodes: usize,
     /// For all files, whether or not they can be used.
@@ -121,6 +126,8 @@ impl<'a> Expansion<'a> {
             report,
             files: BTreeMap::new(),
             refused_files: BTreeMap::new(),
+            missing_files: BTreeMap::new(),
+            has_unread_files: false,
             bytes: 0,
             nodes: 0,
             file_work: work,
@@ -203,8 +210,23 @@ impl<'a> Expansion<'a> {
         usable.map_err(|reason| NameError::from(reason).within(instance(relative)))
     }
 
-    fn read_file(&self, relative: &str) -> Result<(FileIdentity, Cow<'a, [u8]>), String> {
-        let path = resolve_path(self.source, relative).map_err(|error| error.to_string())?;
+    fn read_file(&mut self, relative: &str) -> Result<(FileIdentity, Cow<'a, [u8]>), String> {
+        let path = resolve_path(self.source, relative).map_err(|error| {
+            let reason = error.to_string();
+            self.missing_files
+                .insert(relative.to_owned(), reason.clone());
+            reason
+        })?;
+        let file = self.read_existing(relative, &path);
+        self.has_unread_files |= file.is_err();
+        file
+    }
+
+    fn read_existing(
+        &self,
+        relative: &str,
+        path: &Path,
+    ) -> Result<(FileIdentity, Cow<'a, [u8]>), String> {
         let limit = MAX_FILE_BYTES.min(MAX_TOTAL_BYTES.saturating_sub(self.bytes));
         let (identity, input) = match self.purpose.changed_file() {
             Some((file, text)) if file == relative => {
@@ -214,13 +236,13 @@ impl<'a> Expansion<'a> {
                     ));
                 }
                 let identity =
-                    FileIdentity::capture_bounded(&path, MAX_FILE_BYTES as u64, self.control)
+                    FileIdentity::capture_bounded(path, MAX_FILE_BYTES as u64, self.control)
                         .map_err(|error| error.to_string())?;
                 (identity, Cow::Borrowed(text.as_bytes()))
             }
             _ => {
                 let (identity, input) =
-                    FileIdentity::read_bounded(&path, limit as u64, self.control)
+                    FileIdentity::read_bounded(path, limit as u64, self.control)
                         .map_err(|error| error.to_string())?;
                 (identity, Cow::Owned(input))
             }
@@ -1818,6 +1840,8 @@ impl<'a> Expansion<'a> {
                 .map(|(path, child)| (path, child.identity.clone()))
                 .collect(),
             refused_files: self.refused_files.into_iter().collect(),
+            missing_files: self.missing_files.into_iter().collect(),
+            has_unread_files: self.has_unread_files,
         }
     }
 }

@@ -8,7 +8,9 @@ use map_core::references::InstanceRecipient;
 use map_core::{Document, EditError, ObjectId, Transaction, edit, transfer};
 use serde_json::{Value, json};
 
-use super::link_check::{DIFFERS_FROM_PREVIEW, InstancesAtCut, Previewed, Reach, Tried};
+use super::link_check::{
+    DIFFERS_FROM_PREVIEW, InstancesAtCut, InstancesRead, Previewed, Reach, Tried,
+};
 use super::{Actor, NewNames, SelectMode, Session};
 
 mod native;
@@ -54,6 +56,8 @@ pub struct State {
     receipt: Option<Receipt>,
     transport: Box<dyn Transport>,
     pub preview: Option<Preview>,
+    /// The instances of the last preview that the user saw in the open panel.
+    seen: Option<InstancesRead>,
 }
 
 impl Default for State {
@@ -65,6 +69,7 @@ impl Default for State {
             receipt: None,
             transport: Box::<Native>::default(),
             preview: None,
+            seen: None,
         }
     }
 }
@@ -197,13 +202,24 @@ impl Session {
             .map(|preview| preview.token)
     }
 
-    /// The files of instances that the preview read for its links and names.
-    pub fn instances_in_paste(&self) -> Option<&str> {
-        self.reached_by_paste().map(|reach| &*reach.contents)
+    /// The user sees the paste preview now. Tells whether they saw one that was
+    /// made from other instances before, if they saw any.
+    pub fn show_paste_preview(&mut self) -> Option<bool> {
+        let State { preview, seen, .. } = &mut self.geometry.clipboard;
+        preview.as_ref()?.reach.as_ref()?.is_new_to(seen)
     }
 
-    pub(super) fn reached_by_paste(&self) -> Option<&Reach> {
-        self.geometry.clipboard.preview.as_ref()?.reach.as_ref()
+    pub fn forget_shown_paste(&mut self) {
+        self.geometry.clipboard.seen = None;
+    }
+
+    /// Whether the user should see another paste preview, because an instance changed.
+    pub fn paste_is_behind(&self) -> bool {
+        let token = self.paste_token();
+        let preview = token.and_then(|token| self.checked_paste(token).ok());
+        preview.is_some_and(|preview| {
+            self.has_other_instances(&preview.document, preview.reach.as_ref())
+        })
     }
 
     pub fn can_restore_cut_names(&self) -> bool {
@@ -256,6 +272,7 @@ impl Session {
             "keep_external_links":preview.options.keep_external,
             "restore_cut_names":preview.options.restore_names,
             "narrowed_references":self.geometry.clipboard.payload.as_ref().map(|payload|narrowed_by_paste(payload,&preview.options)),
+            "instances_error":preview.reach.as_ref().and_then(|reach|reach.problem.as_ref()),
             "bounds":map_core::query::bounds_of(&preview.document,&preview.result.objects).map(|(mins,maxs)|[mins.to_array(),maxs.to_array()]),
             "result":result_json(&preview.result),
         })});

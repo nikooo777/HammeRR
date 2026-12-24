@@ -3635,7 +3635,8 @@ always lead outside first, and up to 32
 `destination_matches` for each; `external_link_count` and `destination_match_count` are the
 totals. `destination_matches_in_instances` counts those in instances, found by name or by
 class, which have no ID in this map. `external_link_count_only_with_cut_names` counts the
-entries of that kind. `payload.instances_error` says why an instance could not be read. The
+entries of that kind. `payload.instances_error` says why an instance could not be read, and
+`preview.instances_error` tells this also about instances that are pasted along. The
 links may then find other entities than those counted: more of them, or a name in an
 instance instead of entities of this map that were found by class.
 

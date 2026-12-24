@@ -141,7 +141,10 @@ impl Controller {
                             true
                         }
                         Err(error) => {
-                            tool.set_message(error.into());
+                            preview(&tool, session, &state);
+                            if tool.get_ready() {
+                                tool.set_message(error.into());
+                            }
                             false
                         }
                     }

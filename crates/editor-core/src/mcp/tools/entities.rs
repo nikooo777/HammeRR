@@ -458,8 +458,8 @@ impl EditorServer {
             let mut session = self.session();
             let _look = session.one_look();
             let entity = single_entity(&session, args.id.as_deref())?;
-            let draft = rename_draft_json(&mut session);
             let references = session.entity_references(entity)?;
+            let draft = rename_draft_json(&mut session);
             Ok(json!({"entity":id_string(ObjectId::Entity(entity)),
                 "generation":session.document_generation(), "revision":session.document().revision(),
                 "references":references.iter().map(reference_json).collect::<Vec<_>>(),

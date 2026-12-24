@@ -1,5 +1,5 @@
 use std::cell::{Cell, LazyCell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -88,8 +88,6 @@ pub(super) struct ShownInstances {
     shown: RefCell<Option<Shown>>,
     /// Counts what changed without an edit of the map.
     serial: Cell<u64>,
-    /// The same for instances that are only in the paste preview.
-    in_paste: Cell<u64>,
     watched: Cell<Option<Instant>>,
     /// How many views keep to one look at the moment, and which look it is.
     views: Arc<AtomicUsize>,
@@ -123,8 +121,8 @@ struct Shown {
 }
 
 impl ShownInstances {
-    pub(super) fn changes(&self) -> u64 {
-        self.serial.get() + self.in_paste.get()
+    pub(super) fn serial(&self) -> u64 {
+        self.serial.get()
     }
 
     fn kept_look(&self) -> Option<u64> {
@@ -204,13 +202,12 @@ impl Built {
         })
     }
 
-    /// Tells whether another look read the same.
-    fn contents(&self) -> String {
-        let failure = self.failure.as_ref();
-        self.files.as_ref().map_or_else(
-            || failure.map_or_else(String::new, |failure| failure.message.clone()),
-            DependencyGuard::contents,
-        )
+    fn read(&self) -> InstancesRead {
+        let problems = self.failure.iter().chain(self.unusable.values());
+        InstancesRead {
+            files: self.files.as_ref().map(DependencyGuard::contents),
+            problems: problems.map(|problem| problem.message.clone()).collect(),
+        }
     }
 
     fn expansion(&self, document: &Document) -> Option<Expansion> {
@@ -361,16 +358,52 @@ impl InstancesAtCut {
 pub(super) struct Reach {
     before: Vec<InstanceRecipient>,
     after: Vec<InstanceRecipient>,
-    /// The files that were read for it, also those of copied instances.
     files: Option<DependencyGuard>,
-    pub(super) contents: String,
     pub(super) problem: Option<String>,
-    is_outdated: Cell<bool>,
+    read: InstancesRead,
+    watch: RefCell<Watch>,
+}
+
+/// What the instances of a map with an edit were made from, also those that the
+/// edit copies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstancesRead {
+    files: Option<String>,
+    problems: BTreeSet<String>,
+}
+
+#[derive(Clone)]
+struct Watch {
+    noticed: InstancesRead,
+    looked: Instant,
+    pause: Duration,
 }
 
 impl Reach {
-    fn becomes_outdated(&self) -> bool {
-        !are_unchanged(self.files.as_ref()) && !self.is_outdated.replace(true)
+    /// Whether the user, who sees this now, has `seen` something that was made
+    /// from other instances. Nobody knows when they see the first one.
+    pub(super) fn is_new_to(&self, seen: &mut Option<InstancesRead>) -> Option<bool> {
+        let before = seen.replace(self.read.clone())?;
+        Some(before != self.read)
+    }
+
+    /// Whether the instances changed since the last question. What could not be
+    /// read leaves no file to watch, so it is read again.
+    fn changed_again(&self, read_again: impl FnOnce() -> InstancesRead) -> bool {
+        let mut watch = self.watch.borrow_mut();
+        if watch.looked.elapsed() < watch.pause {
+            return false;
+        }
+        let start = Instant::now();
+        let is_known = watch.noticed == self.read && self.read.problems.is_empty();
+        let now = match is_known && are_unchanged(self.files.as_ref()) {
+            true => self.read.clone(),
+            false => read_again(),
+        };
+        watch.looked = Instant::now();
+        watch.pause = RETRY_TIME.max(start.elapsed() * RETRY_PAUSE);
+        let before = std::mem::replace(&mut watch.noticed, now);
+        before != watch.noticed
     }
 }
 
@@ -585,9 +618,13 @@ impl LinkCheck<'_> {
             before: planned.to_vec(),
             after: map.recipients_in_instances(),
             files: after.files.clone(),
-            contents: after.contents(),
             problem: after.problem(),
-            is_outdated: Cell::new(!are_unchanged(after.files.as_ref())),
+            watch: RefCell::new(Watch {
+                noticed: after.read(),
+                looked: Instant::now(),
+                pause: RETRY_TIME,
+            }),
+            read: after.read(),
         });
         if let Some(reach) = &reach {
             let is_changed = |id: u32| changes.instances.contains(&id);
@@ -602,7 +639,9 @@ impl LinkCheck<'_> {
             if !is_as_planned {
                 return Err(EditError::Invalid(CHANGED_DURING_CHECK.into()));
             }
-            if shown.is_some_and(|shown| shown.after != reach.after) {
+            let is_as_shown =
+                |shown: &Reach| shown.read == reach.read && shown.after == reach.after;
+            if !shown.is_none_or(is_as_shown) {
                 return Err(EditError::Invalid(INSTANCE_CHANGED.into()));
             }
         }
@@ -740,13 +779,15 @@ impl Session {
             .is_none_or(|looked| looked.elapsed() >= RETRY_TIME);
         if is_due {
             self.shown_map();
-            let pasted = self.reached_by_paste();
-            if pasted.is_some_and(Reach::becomes_outdated) {
-                let changes = &self.shown_instances.in_paste;
-                changes.set(changes.get() + 1);
-            }
             looked.set(Some(Instant::now()));
         }
+    }
+
+    /// Whether the instances that a preview was made with changed. Tells each
+    /// change once and looks about once a second.
+    pub(super) fn has_other_instances(&self, map: &Document, reach: Option<&Reach>) -> bool {
+        let read_again = || self.link_check().build(map.vmf()).read();
+        reach.is_some_and(|reach| reach.changed_again(read_again))
     }
 
     /// The built map for what depends on it now. An instance that could not be
@@ -777,7 +818,7 @@ impl Session {
     /// change between two looks, just before something is applied.
     pub(super) fn keep_seen_instances(&self, seen: u64) -> Result<(), String> {
         self.map_now();
-        match self.shown_instances.serial.get() == seen {
+        match self.shown_instances.serial() == seen {
             true => Ok(()),
             false => Err(CHANGED_JUST_NOW.into()),
         }

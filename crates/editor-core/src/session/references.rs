@@ -299,8 +299,13 @@ impl Session {
         self.rename_draft.as_ref()
     }
 
+    /// Beside a rename preview they come from the same instances as its links.
     pub fn entity_references(&self, entity: u32) -> Result<Vec<Reference>, String> {
-        references::incoming(&self.shown_map(), &self.definitions, entity)
+        let map = match self.rename_draft {
+            Some(_) => self.map_now(),
+            None => self.shown_map(),
+        };
+        references::incoming(&map, &self.definitions, entity)
     }
 
     pub fn begin_entity_rename(&mut self, entity: u32) -> Result<(), String> {

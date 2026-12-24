@@ -3,7 +3,7 @@ use glam::DVec3;
 use map_core::{Document, EditError, ObjectId, repeat};
 use serde_json::{Value, json};
 
-use super::link_check::{DIFFERS_FROM_PREVIEW, Previewed, Reach};
+use super::link_check::{DIFFERS_FROM_PREVIEW, InstancesRead, Previewed, Reach};
 pub use super::transform_pivot::PivotSource;
 use super::{Actor, NewNames, SelectMode, Session};
 
@@ -85,6 +85,8 @@ pub struct State {
     serial: u64,
     pub preview: Option<Preview>,
     last_settings: Option<Request>,
+    /// The instances of the last preview that the user saw in the open panel.
+    seen: Option<InstancesRead>,
 }
 
 fn pose_report(placement: &repeat::Placement) -> Value {
@@ -108,10 +110,24 @@ impl Session {
         )
     }
 
-    /// The files of instances that the preview read for its links and names.
-    pub fn instances_in_repeat(&self) -> Option<&str> {
-        let preview = self.geometry.repeat.preview.as_ref()?;
-        preview.reach.as_ref().map(|reach| &*reach.contents)
+    /// The user sees the preview now. Tells whether they saw one that was made
+    /// from other instances before, if they saw any.
+    pub fn show_repeat_preview(&mut self) -> Option<bool> {
+        let State { preview, seen, .. } = &mut self.geometry.repeat;
+        preview.as_ref()?.reach.as_ref()?.is_new_to(seen)
+    }
+
+    pub fn forget_shown_repeat(&mut self) {
+        self.geometry.repeat.seen = None;
+    }
+
+    /// Whether the user should see another preview, because an instance changed.
+    pub fn repeat_is_behind(&self) -> bool {
+        let preview = self.geometry.repeat.preview.as_ref();
+        let preview = preview.and_then(|preview| self.checked_repeat(preview.token).ok());
+        preview.is_some_and(|preview| {
+            self.has_other_instances(&preview.document, preview.reach.as_ref())
+        })
     }
 
     pub fn repeat_array(&self) -> Value {

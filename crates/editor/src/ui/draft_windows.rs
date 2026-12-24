@@ -91,6 +91,7 @@ pub(super) fn follow_links(ui: &mut Ui, session: &mut Session) {
     let shows_links = connections.is_some()
         || batch.is_some()
         || checks.is_some_and(|_| session.map_checks_follow_instances())
+        || shown(ui.prefabs.as_ref().map(|form| &form.window)).is_some()
         || shown(ui.rename_window.as_ref()).is_some()
         || shown(ui.bulk_rename.as_ref().map(|form| &form.window)).is_some();
     if shows_links {
@@ -405,6 +406,7 @@ fn refresh(ui: &Ui, session: &mut Session) {
         measurements,
         model_browser,
         particles,
+        prefabs,
         sounds
     );
 }

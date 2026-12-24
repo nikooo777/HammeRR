@@ -146,8 +146,6 @@ fn present(tool: &PasteTool, session: &Session) {
     tool.set_seen_instances(instances(session));
     if !preview.is_null() {
         tool.set_seen_contents(contents(session));
-        let previewed = session.instances_in_paste().unwrap_or_default();
-        tool.set_previewed_instances(previewed.into());
     }
     tool.set_ready(preview["valid"] == true && !tool.get_refused());
     let objects = payload["objects"].as_array().map_or(0, Vec::len);
@@ -181,8 +179,10 @@ fn present(tool: &PasteTool, session: &Session) {
             link_count("external_link_count_only_with_cut_names")
         };
     tool.set_outside_links(outside_links as i32);
-    let notice = session.instances_notice();
-    let notice = notice.filter(|_| payload["instances_error"].is_string());
+    let in_map = payload["instances_error"].as_str();
+    let in_preview = preview["instances_error"].as_str();
+    let problem = in_map.or(in_preview.filter(|_| preview["valid"] == true));
+    let notice = problem.map(Session::notice_of);
     let not_found = match notice {
         Some(_) => "not found",
         None => "not in this map",
@@ -225,7 +225,6 @@ fn present(tool: &PasteTool, session: &Session) {
         .filter(|(before, after)| before != after)
         .map(|(before, after)| format!("{before} → {after}"))
         .collect::<Vec<_>>();
-    let notice = notice.filter(|_| outside_links > 0 || restores || !renames.is_empty());
     tool.set_instances_notice(notice.unwrap_or_default().into());
     tool.set_renames(renames.join("\n").into());
 }
@@ -256,15 +255,14 @@ fn preview(tool: &PasteTool, session: &mut Session) {
     tool.set_refused(result.is_err());
     let is_previewed = result.is_ok();
     tool.set_message(result.err().unwrap_or_default().into());
-    let previewed = tool.get_previewed_instances();
     let seen_instances = tool.get_seen_instances();
     present(tool, session);
-    let is_new = if previewed.is_empty() {
-        !seen_instances.is_empty() && seen_instances != tool.get_seen_instances()
-    } else {
-        previewed != tool.get_previewed_instances()
-    };
-    let is_new = is_new && is_previewed && session.instances_in_paste().is_some();
+    let is_new = is_previewed
+        && session.show_paste_preview().unwrap_or_else(|| {
+            tool.get_outside_links() > 0
+                && !seen_instances.is_empty()
+                && seen_instances != tool.get_seen_instances()
+        });
     if let Some(changed) = changed.or(is_new.then_some(INSTANCE_CHANGED)) {
         tool.set_held(true);
         tool.set_message(changed.into());
@@ -285,10 +283,11 @@ pub fn open(app: &AppWindow, session: &mut Session) {
     tool.set_promised_old_names(false);
     tool.set_import_failed(false);
     tool.set_seen_instances("".into());
-    tool.set_previewed_instances("".into());
+    session.forget_shown_paste();
     if let Some(options) = session.paste_options() {
         load(&tool, &options);
         present(&tool, session);
+        session.show_paste_preview();
         return;
     }
     match session.paste_at_source_options(Actor::User) {
@@ -319,22 +318,34 @@ pub fn settle(app: &AppWindow, session: &mut Session) {
     let _ = place(&app.global::<PasteTool>(), session, camera, pointer);
 }
 
-pub fn refresh(tool: &PasteTool, session: &Session) {
+pub fn refresh(tool: &PasteTool, session: &mut Session) {
     if tool.get_preview_due() {
         return;
     }
     session.look_at_instances();
-    let is_behind = tool.get_seen_instances() != instances(session);
-    if tool.get_stamp() == session.clipboard_stamp() && !is_behind {
+    let is_replaced = tool.get_token() != token(session);
+    let is_behind = if tool.get_refused() && tool.get_token().is_empty() {
+        tool.get_seen_instances() != instances(session)
+    } else {
+        session.paste_is_behind()
+    };
+    if !is_replaced && is_behind {
+        preview(tool, session);
+        return;
+    }
+    if tool.get_stamp() == session.clipboard_stamp()
+        && tool.get_seen_instances() == instances(session)
+    {
         tool.set_ready(session.paste_options().is_some() && !tool.get_refused());
         return;
     }
-    let is_replaced = tool.get_token() != token(session);
     if is_replaced {
+        tool.set_refused(false);
         let message = match session.paste_options() {
             Some(options) => {
                 tool.set_import_failed(false);
                 load(tool, &options);
+                session.show_paste_preview();
                 ""
             }
             None => "Another action removed the preview. Change a setting to see it again.",
@@ -343,8 +354,6 @@ pub fn refresh(tool: &PasteTool, session: &Session) {
         tool.set_message(message.into());
     }
     present(tool, session);
-    let has_preview = !tool.get_token().is_empty() || tool.get_refused();
-    tool.set_preview_due(is_behind && !is_replaced && has_preview);
 }
 
 pub fn place(

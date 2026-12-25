@@ -1,9 +1,10 @@
 use super::previews;
 use glam::DVec3;
-use map_core::primitive::{self, PolygonSpec, Spec};
+use map_core::primitive::{self, PolygonSpec, Shape, Spec};
 use map_core::{Document, ObjectId, query};
 use serde_json::{Value, json};
 
+use super::document_close::{POLYGON, PRIMITIVE};
 use super::{Actor, SelectMode, Session};
 
 pub struct Preview {
@@ -81,6 +82,11 @@ impl Session {
             return Err("Map changed; preview the primitive again".into());
         }
         Ok(preview)
+    }
+
+    pub fn primitive_preview_is_outdated(&self) -> bool {
+        self.primitive_preview()
+            .is_some_and(|preview| self.checked_primitive(preview.token).is_err())
     }
 
     pub fn create_primitive(
@@ -189,6 +195,13 @@ impl Session {
 }
 
 impl State {
+    pub(super) fn draft_kind(&self) -> &'static str {
+        match &self.preview {
+            Some(preview) if preview.spec.shape == Shape::Polygon => POLYGON,
+            _ => PRIMITIVE,
+        }
+    }
+
     pub(super) fn close_draft(&self) -> Option<serde_json::Value> {
         self.preview
             .as_ref()

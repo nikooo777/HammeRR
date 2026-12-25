@@ -110,7 +110,7 @@ pub fn changed_while_typing(setting: &str, stored: &str) -> String {
 const CLIPBOARD_CHANGED: &str = "The clipboard just changed. Check it, then try again.";
 
 /// What a draft is about. Its values can change without a new one.
-fn draft_identity(state: &Value) -> &Value {
+pub(super) fn draft_identity(state: &Value) -> &Value {
     state.get("token").or_else(|| state.get(1)).unwrap_or(state)
 }
 
@@ -200,6 +200,13 @@ impl Session {
     pub(super) fn is_by_agent(&self, kind: &str, state: &Value) -> bool {
         let draft = self.outside_drafts.get(kind);
         draft.is_some_and(|draft| draft_identity(&draft.state) == draft_identity(state))
+    }
+
+    /// Whether an agent began, changed or ended a draft of this `kind` after so
+    /// many calls.
+    pub fn is_touched(&self, kind: &str, calls: u64) -> bool {
+        let last = self.touched_drafts.get(kind);
+        last.is_some_and(|last| *last > calls)
     }
 
     pub fn edit_target(&self) -> EditTarget {
@@ -328,12 +335,14 @@ impl Session {
             }
         }
         let modes = self.modes();
-        let components = &self.geometry.components.selection;
-        let changed_mode = modes
-            .iter()
-            .any(|(mode, set)| call.modes.get(mode) != Some(set))
-            || !components.is_empty() && call.components != *components;
+        let changed_mode =
+            call.modes != modes || call.components != self.geometry.components.selection;
         let took_over = drafted || changed_mode;
+        let touched = call.drafts.keys().chain(drafts.keys());
+        let touched = touched.filter(|kind| call.drafts.get(*kind) != drafts.get(*kind));
+        let this_call = self.outside_changes.calls + 1;
+        self.touched_drafts
+            .extend(touched.map(|kind| (*kind, this_call)));
         let acted = self.acted_in_call || call.unlogged != self.unlogged_states();
         let only_looked = call.camera != self.camera_serial;
         let is_counted = edited || selected || copied || shown || configured || drafted;

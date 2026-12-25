@@ -165,6 +165,7 @@ fn refresh(tool: &CarveTool, session: &mut Session) {
                 tool.set_partition_neighbors(false);
             }
             if incoming {
+                tool.set_message("".into());
                 let policy = &preview["result"]["cut_material"];
                 tool.set_cut_material_policy(match policy["policy"].as_str() {
                     Some("target") => 1,

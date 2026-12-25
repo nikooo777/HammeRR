@@ -310,7 +310,9 @@ impl Controller {
         tool.set_depth(format_number(preview.spec.maxs[normal] - preview.spec.mins[normal]).into());
         tool.set_material(preview.spec.material.clone().into());
         tool.set_summary(count(preview.ids.len(), "brush", "brushes").into());
+        tool.set_message("".into());
         tool.set_ready(true);
+        tool.set_preview_due(false);
         true
     }
 
@@ -332,7 +334,10 @@ impl Controller {
         let source = source(session);
         if *self.state.source.borrow() != source {
             *self.state.source.borrow_mut() = source;
-            changed(&tool, session, &self.state);
+            let is_shown = current.is_some() && current == self.state.token.get();
+            if !is_shown || session.primitive_preview_is_outdated() {
+                changed(&tool, session, &self.state);
+            }
         }
     }
 

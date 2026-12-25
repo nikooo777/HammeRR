@@ -862,6 +862,7 @@ pub fn refresh(window: &ReshapeTool, session: &Session) {
     };
     if !preview.is_null() && window.get_token() != token {
         window.set_operation(operation);
+        window.set_message("".into());
         if partition {
             window.set_partition_mode(i32::from(extrusion));
             window.set_partition_cut_kind(i32::from(free_cut));

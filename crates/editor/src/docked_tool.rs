@@ -5,9 +5,9 @@ use map_core::primitive::Axis;
 use render::Camera;
 use slint::ComponentHandle;
 
+use crate::AppWindow;
 use crate::runtime::{DocumentAccess, DocumentContinuation};
 use crate::session::{DrawingPlane, Pointer, Session};
-use crate::{AppWindow, DuePreview};
 
 pub const PREVIEW_REMOVED: &str =
     "Another action removed the preview. Change a setting to see it again.";
@@ -22,14 +22,6 @@ pub fn drawing_material(selected: &str) -> &str {
     } else {
         selected
     }
-}
-
-/// The preview comes back when nothing else is open any more, or with another
-/// setting.
-pub fn pause(app: &AppWindow, reason: &str) {
-    let shown = app.global::<DuePreview>();
-    shown.set_reason(reason.into());
-    shown.set_paused(true);
 }
 
 pub fn check_same_map(session: &Session, generation: u64) -> Result<(), String> {

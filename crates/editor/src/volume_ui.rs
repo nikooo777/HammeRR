@@ -109,7 +109,7 @@ fn preview(tool: &VolumeTool, session: &mut Session) {
     }
 }
 
-pub fn refresh(tool: &VolumeTool, session: &mut Session) {
+pub fn refresh(tool: &VolumeTool, session: &mut Session, may_renew: bool) {
     if tool.get_preview_due() {
         return;
     }
@@ -124,6 +124,9 @@ pub fn refresh(tool: &VolumeTool, session: &mut Session) {
         tool.set_held(true);
         tool.set_message(message.into());
     } else if session.volume_preview_is_outdated() {
+        if !may_renew {
+            return;
+        }
         let summary = tool.get_summary();
         count_again(tool, session);
         if tool.get_summary() != summary {
@@ -217,7 +220,7 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
             let applied = link.with(|app, session| {
                 let tool = app.global::<VolumeTool>();
                 if tool.get_token() != token(session) {
-                    refresh(&tool, session);
+                    refresh(&tool, session, true);
                     tool.set_message(
                         "The preview changed. Check the values, then click Select again.".into(),
                     );

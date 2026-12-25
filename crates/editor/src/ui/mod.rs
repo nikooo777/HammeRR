@@ -55,7 +55,7 @@ mod materials;
 use materials::*;
 mod navigation;
 use navigation::*;
-mod due_preview;
+pub(crate) mod due_preview;
 mod editor_visibility;
 mod external_comparison;
 mod instance_contents;
@@ -760,7 +760,10 @@ fn refresh_docked_panel(app: &AppWindow, ui: &Ui, session: &mut Session) {
             let may_renew = due_preview::may_follow(app, ui);
             paste_ui::refresh(&app.global::<PasteTool>(), session, may_renew);
         }
-        DockedTool::Volume => volume_ui::refresh(&app.global::<VolumeTool>(), session),
+        DockedTool::Volume => {
+            let may_renew = due_preview::may_follow(app, ui);
+            volume_ui::refresh(&app.global::<VolumeTool>(), session, may_renew);
+        }
         DockedTool::Reshape => {
             let tool = app.global::<ReshapeTool>();
             tool.set_aspect(
@@ -3599,7 +3602,7 @@ fn create_document_window(
                             controller.refresh_material(&session);
                         }
                         if app.get_docked_tool() == DockedTool::Shape {
-                            primitive_ui::refresh(&app.global::<ShapeTool>(), &mut session);
+                            primitive_ui::show_material(&app.global::<ShapeTool>(), &session);
                         }
                         if app.get_docked_tool() == DockedTool::Reshape {
                             components_ui::refresh_material_previews(
@@ -3892,13 +3895,11 @@ fn create_document_window(
                         {
                             controller.refresh_material(&session);
                         }
-                        if app.get_docked_tool() == DockedTool::Shape {
-                            primitive_ui::refresh(&app.global::<ShapeTool>(), &mut session);
-                        }
-                        if app.get_docked_tool() == DockedTool::Polygon
-                            && let Some(controller) = &ui.polygon
-                        {
-                            controller.refresh(&mut session);
+                        if matches!(
+                            app.get_docked_tool(),
+                            DockedTool::Shape | DockedTool::Polygon
+                        ) {
+                            refresh_docked_tool(&app, ui, &mut session);
                         }
                     }
                     let context = (session.context_serial(), session.scene_serial());

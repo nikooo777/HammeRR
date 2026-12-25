@@ -116,7 +116,7 @@ fn source(session: &Session) -> String {
     )
 }
 
-fn show_material(tool: &ShapeTool, session: &mut Session) {
+pub fn show_material(tool: &ShapeTool, session: &Session) {
     tool.set_material_image(
         session
             .material_preview(&tool.get_material())
@@ -126,8 +126,7 @@ fn show_material(tool: &ShapeTool, session: &mut Session) {
     );
 }
 
-pub fn refresh(tool: &ShapeTool, session: &mut Session) {
-    show_material(tool, session);
+fn refresh(tool: &ShapeTool, session: &Session) {
     let Some(preview) = session.primitive_preview() else {
         tool.set_token("".into());
         tool.set_ready(false);
@@ -145,6 +144,8 @@ pub fn refresh(tool: &ShapeTool, session: &mut Session) {
         load(tool, &preview.spec);
         tool.set_token(token.into());
         tool.set_message("".into());
+        tool.set_preview_due(false);
+        show_material(tool, session);
     }
     tool.set_ready(!tool.get_preview_due());
     let faces = preview
@@ -170,10 +171,13 @@ pub fn refresh(tool: &ShapeTool, session: &mut Session) {
 }
 
 pub fn refresh_changed(tool: &ShapeTool, session: &Session) {
+    refresh(tool, session);
     let source = source(session);
     if tool.get_source() != source {
         tool.set_source(source.into());
-        tool.set_preview_due(true);
+        if tool.get_token().is_empty() || session.primitive_preview_is_outdated() {
+            tool.set_preview_due(true);
+        }
     }
 }
 
@@ -201,6 +205,7 @@ pub fn open(tool: &ShapeTool, session: &mut Session, material: &str) {
     }
     tool.set_message("".into());
     tool.set_source(source(session).into());
+    show_material(tool, session);
     refresh(tool, session);
 }
 
@@ -279,6 +284,7 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                 if result.is_err() {
                     drop_draft(&tool, session);
                 }
+                show_material(&tool, session);
                 refresh(&tool, session);
                 tool.set_message(result.err().unwrap_or_default().into());
             });

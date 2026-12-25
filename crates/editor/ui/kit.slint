@@ -639,6 +639,9 @@ export component ToolFooter inherits VerticalLayout {
 export global DuePreview {
     in-out property <bool> paused;
     in-out property <string> reason;
+    /// The previews that were there when it was paused.
+    in-out property <string> beside;
+    callback opened();
     callback gives-way() -> bool;
     callback finished();
 }

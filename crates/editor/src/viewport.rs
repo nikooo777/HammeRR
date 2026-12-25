@@ -245,6 +245,10 @@ impl Viewport {
         self.looking
     }
 
+    pub fn is_camera_held(&self) -> bool {
+        self.looking || !self.held.is_empty()
+    }
+
     pub fn hold_camera(&mut self, identity: String, command: Command) {
         self.held.insert(identity, command);
     }

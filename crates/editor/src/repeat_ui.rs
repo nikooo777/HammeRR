@@ -11,13 +11,14 @@ use slint::ComponentHandle;
 use crate::{
     AppWindow, RepeatTool,
     count::count,
-    docked_tool::{HiddenTint, Link, PREVIEW_REMOVED, check_same_map, pause},
+    docked_tool::{HiddenTint, Link, PREVIEW_REMOVED, check_same_map},
     runtime::DocumentAccess,
     session::{
-        Actor, REPEAT, Session,
+        Actor, REPEAT, SCATTER, Session,
         clipboard::narrowed_links_note,
         repeat::{PivotSource, Policies, Request, ScatterRequest},
     },
+    ui::due_preview::pause,
 };
 
 const LISTED_NAMES: usize = 12;
@@ -649,8 +650,8 @@ fn bind(app: &AppWindow, access: &DocumentAccess, state: &Rc<State>) {
                         false
                     }
                     Err(error) => {
-                        if !session.may_renew(&[REPEAT]) {
-                            pause(app, &error);
+                        if !session.may_renew(&[REPEAT, SCATTER]) {
+                            pause(app, session, &error);
                             return false;
                         }
                         preview_or_explain(&tool, session, &state);

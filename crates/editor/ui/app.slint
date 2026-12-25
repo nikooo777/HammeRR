@@ -2885,7 +2885,7 @@ export component AppWindow inherits Window {
 
     property <int> dock-tab: 0;
     out property <DockedTool> docked-tool: DockedTool.none;
-    changed docked-tool => { DuePreview.paused = false; }
+    changed docked-tool => { DuePreview.paused = false; DuePreview.opened(); }
     property <string> docked-tool-title: root.docked-tool == DockedTool.hollow ? "Hollow"
         : root.docked-tool == DockedTool.carve ? "Carve"
         : root.docked-tool == DockedTool.merge ? "Merge"

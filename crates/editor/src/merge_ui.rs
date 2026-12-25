@@ -62,6 +62,7 @@ fn refresh(tool: &MergeTool, session: &mut Session) {
     let preview = &report["preview"];
     let token = preview["token"].as_str().unwrap_or_default();
     let chosen = if !token.is_empty() && tool.get_token() != token {
+        tool.set_message("".into());
         preview["result"]["sources"].as_array().map(|ids| {
             ids.iter()
                 .map(|id| id.as_u64().unwrap() as u32)

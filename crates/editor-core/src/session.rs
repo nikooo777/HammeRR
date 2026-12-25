@@ -48,7 +48,9 @@ mod similar_names;
 mod save_all;
 mod workspace_snapshot;
 pub use buffer_replacement::BufferReplacementReview;
-pub use document_close::{DocumentCloseReview, LINKED_PATH, PASTE, REPEAT};
+pub use document_close::{
+    DocumentCloseReview, LINKED_PATH, PASTE, POLYGON, PRIMITIVE, REPEAT, SCATTER, TERRAIN_HANDLES,
+};
 pub(crate) use workspace_snapshot::WorkspaceSourceGuard;
 pub mod carving;
 pub mod checks;
@@ -449,6 +451,8 @@ pub struct Session {
     handled_input: Option<outside_changes::HandledInput>,
     outside_drafts: BTreeMap<&'static str, outside_changes::OutsideDraft>,
     replaced_drafts: BTreeSet<&'static str>,
+    /// The last call of an agent that began, changed or ended each kind of draft.
+    touched_drafts: BTreeMap<&'static str, u64>,
     document_generation: u64,
     buffer_review_scope: String,
     compiling: bool,
@@ -869,6 +873,7 @@ impl Session {
             handled_input: None,
             outside_drafts: BTreeMap::new(),
             replaced_drafts: BTreeSet::new(),
+            touched_drafts: BTreeMap::new(),
             document_generation: 0,
             buffer_review_scope: crate::recovery::unique_id(),
             compiling: false,

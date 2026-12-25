@@ -5,10 +5,11 @@ use slint::{ComponentHandle, SharedString};
 use source_formats::vmf::format_number;
 
 use crate::count::count;
-use crate::docked_tool::{Link, PREVIEW_REMOVED, pause, resting_point};
+use crate::docked_tool::{Link, PREVIEW_REMOVED, resting_point};
 use crate::runtime::DocumentAccess;
 use crate::session::clipboard::narrowed_links_note;
 use crate::session::{Actor, PASTE, Pointer, Session};
+use crate::ui::due_preview::pause;
 use crate::{AppWindow, PasteTool};
 
 const STEPS_PER_UNIT: f64 = 1000.0;
@@ -443,7 +444,7 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                     }
                     Err(error) => {
                         if !session.may_renew(&[PASTE]) {
-                            pause(app, &error);
+                            pause(app, session, &error);
                             return false;
                         }
                         preview(&tool, session);

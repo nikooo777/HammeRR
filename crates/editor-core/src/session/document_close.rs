@@ -5,6 +5,10 @@ use sha2::{Digest, Sha256};
 
 const TYPED_VALUE: &str = "typed_value";
 pub const REPEAT: &str = "repeat";
+pub const SCATTER: &str = "scatter";
+pub const PRIMITIVE: &str = "primitive";
+pub const POLYGON: &str = "polygon";
+pub const TERRAIN_HANDLES: &str = "terrain_handles";
 pub const LINKED_PATH: &str = "linked_path";
 pub const PASTE: &str = "paste";
 
@@ -113,8 +117,14 @@ impl Session {
             (ARRANGEMENT, self.geometry.arrangement.close_draft()),
             ("model_animation", self.model_animation.close_draft()),
             ("rope_placement", self.geometry.rope_placement.close_draft()),
-            ("primitive", self.geometry.primitives.close_draft()),
-            (REPEAT, self.geometry.repeat.close_draft()),
+            (
+                self.geometry.primitives.draft_kind(),
+                self.geometry.primitives.close_draft(),
+            ),
+            (
+                self.geometry.repeat.draft_kind(),
+                self.geometry.repeat.close_draft(),
+            ),
             (LINKED_PATH, self.geometry.linked_path.close_draft()),
             (PASTE, self.geometry.clipboard.close_draft()),
             ("components", self.geometry.components.close_draft()),
@@ -151,7 +161,7 @@ impl Session {
             ("volume", self.volume.close_draft()),
             ("model_attachment", self.model_attachments.close_draft()),
             ("terrain_stroke", self.terrain_strokes.close_draft()),
-            ("terrain_handles", self.terrain_handles.close_draft()),
+            (TERRAIN_HANDLES, self.terrain_handles.close_draft()),
             ("transform_pivot_pick", self.transform_pivot.close_draft()),
             ("clip_points", self.clip_points_report()),
             (

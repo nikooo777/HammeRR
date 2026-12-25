@@ -131,8 +131,12 @@ pub(super) enum Kind {
 }
 
 impl Session {
+    /// What tells a draft of this `kind` from the ones before and after it.
     pub fn draft_of(&self, kind: &str) -> Option<serde_json::Value> {
-        self.visible_drafts().remove(kind)
+        let drafts = self.visible_drafts();
+        drafts
+            .get(kind)
+            .map(|state| outside_changes::draft_identity(state).clone())
     }
 
     pub fn is_draft_of_agent(&self, kind: &str) -> bool {

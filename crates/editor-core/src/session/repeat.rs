@@ -3,7 +3,7 @@ use glam::DVec3;
 use map_core::{Document, EditError, ObjectId, repeat};
 use serde_json::{Value, json};
 
-use super::document_close::REPEAT;
+use super::document_close::{REPEAT, SCATTER};
 use super::link_check::{DIFFERS_FROM_PREVIEW, InstancesRead, Previewed, Reach};
 pub use super::transform_pivot::PivotSource;
 use super::{Actor, NewNames, SelectMode, Session};
@@ -143,7 +143,7 @@ impl Session {
             return self.can_try_again(REPEAT, *refused);
         };
         self.repeats_this_map(preview)
-            && self.may_renew(&[REPEAT])
+            && self.may_renew(&[REPEAT, SCATTER])
             && self.has_other_instances(&preview.document, preview.reach.as_ref())
     }
 
@@ -442,6 +442,13 @@ impl Session {
 }
 
 impl State {
+    pub(super) fn draft_kind(&self) -> &'static str {
+        match &self.preview {
+            Some(preview) if matches!(preview.intent, Intent::SurfaceScatter(_)) => SCATTER,
+            _ => REPEAT,
+        }
+    }
+
     pub(super) fn close_draft(&self) -> Option<Value> {
         self.preview
             .as_ref()

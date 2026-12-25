@@ -94,6 +94,7 @@ fn refresh(tool: &HollowTool, session: &mut Session) {
         BTreeSet::new()
     };
     if !token.is_empty() && tool.get_token() != token {
+        tool.set_message("".into());
         tool.set_thickness(preview["thickness"].as_f64().unwrap().to_string().into());
         tool.set_direction(i32::from(preview["outward"].as_bool().unwrap()));
         chosen = preview_openings(preview);

@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Button, CheckBox, ComboBox, LineEdit, ListView, Slider } from "widgets.slint";
-import { FieldRow, ListFrame, MutedText, Pager, SectionHeader, Segmented, SelectableRow, ToolPanel, VectorRow } from "kit.slint";
+import { FieldRow, ListFrame, MutedText, Pager, SectionHeader, Segmented, SelectableRow, ToolPanel, DuePreview, VectorRow } from "kit.slint";
 
 export struct ComponentRow {
     key: string,
@@ -457,7 +457,7 @@ export component ReshapePanel inherits ToolPanel {
                     }
                     if !ReshapeTool.free-cut-preview: Button { text: "Return to flat"; enabled: !ReshapeTool.partition-flat || ReshapeTool.has-extrusion-preview; clicked => { ReshapeTool.flatten-partitions(); } }
                 }
-                if ReshapeTool.free-cut-preview: HorizontalLayout { Button { text: "Keep flat pieces"; enabled: ReshapeTool.ready; clicked => { ReshapeTool.apply(); } } Rectangle { horizontal-stretch: 1; } }
+                if ReshapeTool.free-cut-preview: HorizontalLayout { Button { text: "Keep flat pieces"; enabled: ReshapeTool.ready && !DuePreview.paused; clicked => { ReshapeTool.apply(); } } Rectangle { horizontal-stretch: 1; } }
                 if ReshapeTool.free-cut-preview: MutedText { text: "Solid lines are your cuts and dashed lines are added diagonals. Applying turns the pieces into faces."; }
                 if !ReshapeTool.free-cut-preview && !ReshapeTool.can-raise-partition: MutedText { text: "Ridges need two quad pieces. Keep these flat or extrude them."; }
                 if ReshapeTool.partition-cut-kind == 0 && ReshapeTool.partition-mode == 0 && ReshapeTool.can-raise-partition: MutedText { text: "Raising moves the shared ridge of both pieces."; }

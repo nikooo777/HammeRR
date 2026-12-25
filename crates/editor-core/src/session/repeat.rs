@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 
 use super::document_close::REPEAT;
 use super::link_check::{DIFFERS_FROM_PREVIEW, InstancesRead, Previewed, Reach};
-use super::previews::Refusal;
 pub use super::transform_pivot::PivotSource;
 use super::{Actor, NewNames, SelectMode, Session};
 
@@ -89,7 +88,7 @@ pub struct State {
     last_settings: Option<Request>,
     /// The instances of the last preview that the user saw in the open panel.
     seen: Option<InstancesRead>,
-    refused: Option<Refusal>,
+    refused: Option<u64>,
 }
 
 fn pose_report(placement: &repeat::Placement) -> Value {
@@ -127,7 +126,7 @@ impl Session {
 
     /// The user waits for a preview that was not possible.
     pub fn set_repeat_refused(&mut self, refused: bool) {
-        self.geometry.repeat.refused = refused.then(|| self.refusal());
+        self.geometry.repeat.refused = refused.then(|| self.outside_changes().instances);
     }
 
     pub fn repeat_token(&self) -> Option<u64> {
@@ -141,10 +140,10 @@ impl Session {
             preview, refused, ..
         } = &self.geometry.repeat;
         let Some(preview) = preview else {
-            return self.can_try_again(REPEAT, refused.as_ref());
+            return self.can_try_again(REPEAT, *refused);
         };
         self.repeats_this_map(preview)
-            && self.may_renew(REPEAT)
+            && self.may_renew(&[REPEAT])
             && self.has_other_instances(&preview.document, preview.reach.as_ref())
     }
 

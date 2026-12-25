@@ -5,7 +5,7 @@ use slint::{ComponentHandle, SharedString};
 use source_formats::vmf::format_number;
 
 use crate::count::count;
-use crate::docked_tool::{Link, PREVIEW_OUTDATED, PREVIEW_REMOVED, resting_point};
+use crate::docked_tool::{Link, PREVIEW_REMOVED, pause, resting_point};
 use crate::runtime::DocumentAccess;
 use crate::session::clipboard::narrowed_links_note;
 use crate::session::{Actor, PASTE, Pointer, Session};
@@ -442,10 +442,8 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                         false
                     }
                     Err(error) => {
-                        if !session.may_renew(PASTE) {
-                            tool.set_refused(true);
-                            tool.set_ready(false);
-                            tool.set_message(PREVIEW_OUTDATED.into());
+                        if !session.may_renew(&[PASTE]) {
+                            pause(app, &error);
                             return false;
                         }
                         preview(&tool, session);

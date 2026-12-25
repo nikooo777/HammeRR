@@ -112,7 +112,7 @@ impl Drop for OneLook {
 
 struct Shown {
     map: (u64, u64, Option<PathBuf>),
-    looked: Instant,
+    looked: Cell<Instant>,
     /// How long to wait before another try to read what could not be read.
     retry_after: Duration,
     is_outdated: bool,
@@ -138,8 +138,13 @@ impl ShownInstances {
 
 impl Shown {
     fn is_current(&self) -> bool {
-        let is_fresh = !self.is_uncertain || self.looked.elapsed() < self.retry_after;
-        is_fresh && are_unchanged(self.files.as_ref())
+        if self.looked.get().elapsed() >= self.retry_after {
+            if self.is_uncertain || !are_still_refused(self.files.as_ref()) {
+                return false;
+            }
+            self.looked.set(Instant::now());
+        }
+        are_unchanged(self.files.as_ref())
     }
 
     fn is_certain(&self) -> bool {
@@ -344,6 +349,10 @@ fn are_unchanged(files: Option<&DependencyGuard>) -> bool {
     files.is_none_or(|files| files.verify_metadata().is_ok())
 }
 
+fn are_still_refused(files: Option<&DependencyGuard>) -> bool {
+    files.is_none_or(|files| files.verify_refused_contents(&Control::default()).is_ok())
+}
+
 fn is_about_names(error: &Diagnostic) -> bool {
     error.code == Some(DiagnosticCode::InstanceName)
 }
@@ -437,7 +446,8 @@ impl Reach {
         if watch.looked.elapsed() < watch.pause {
             return false;
         }
-        if !watch.is_uncertain && are_unchanged(watch.files.as_ref()) {
+        let files = watch.files.as_ref();
+        if !watch.is_uncertain && are_unchanged(files) && are_still_refused(files) {
             watch.looked = Instant::now();
             return false;
         }
@@ -759,7 +769,7 @@ impl Session {
                 let built = self.link_check().build(self.document.vmf());
                 let now = Shown {
                     map,
-                    looked: Instant::now(),
+                    looked: Cell::new(Instant::now()),
                     retry_after: built.pause_after(start.elapsed()),
                     is_outdated: false,
                     look,

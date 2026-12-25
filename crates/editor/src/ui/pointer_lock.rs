@@ -300,25 +300,28 @@ fn hold_agents(check: &Rc<PressCheck>) -> Option<()> {
 }
 
 /// Agents wait while this exists, as they do during a click or key.
-pub(super) struct HeldAgents(());
+pub(super) struct HeldAgents(std::sync::Weak<std::sync::Mutex<Session>>);
 
 impl Drop for HeldAgents {
     fn drop(&mut self) {
-        finish_input();
+        if let Some(session) = self.0.upgrade() {
+            lock(&session).set_handling_input(false);
+        }
     }
 }
 
-pub(super) fn hold_agents_for(app: &AppWindow) -> Option<HeldAgents> {
-    if HANDLED_INPUT.with_borrow(Option::is_some) {
+/// Nothing to do during a click or key for the same map.
+pub(super) fn hold_agents_of(session: &SharedSession) -> Option<HeldAgents> {
+    let owner = std::sync::Arc::as_ptr(session);
+    let is_held = HANDLED_INPUT.with_borrow(|handled| {
+        let check = handled.as_ref();
+        check.is_some_and(|check| check.session.as_ptr() == owner)
+    });
+    if is_held {
         return None;
     }
-    let window = app.window() as *const slint::Window;
-    let is_of_app = |check: &PressCheck| {
-        let owner = check.app.upgrade();
-        owner.is_some_and(|owner| std::ptr::eq(owner.window(), window))
-    };
-    hold_agents(&find_check(is_of_app)?)?;
-    Some(HeldAgents(()))
+    lock(session).set_handling_input(true);
+    Some(HeldAgents(std::sync::Arc::downgrade(session)))
 }
 
 fn begin_input(id: WindowId, event: &WindowEvent) -> Option<(Rc<PressCheck>, Place)> {

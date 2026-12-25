@@ -634,8 +634,11 @@ export component ToolFooter inherits VerticalLayout {
 }
 
 /// Settings take effect a moment after a change. An agent can begin something
-/// until then, which the preview would end.
+/// until then, which the preview would end. The tool is paused then, because the
+/// preview that is still there was made with other settings.
 export global DuePreview {
+    in-out property <bool> paused;
+    in-out property <string> reason;
     callback gives-way() -> bool;
     callback finished();
 }
@@ -662,7 +665,7 @@ export component ToolPanel inherits VerticalLayout {
     }
     function apply-shown() {
         if root.preview-due && !root.show-due() { return; }
-        if root.ready && !root.held { root.apply(); }
+        if root.ready && !root.held && !DuePreview.paused { root.apply(); }
     }
     keys := FocusScope {
         vertical-stretch: 1;
@@ -698,11 +701,11 @@ export component ToolPanel inherits VerticalLayout {
             }
             ToolFooter {
                 summary: root.summary;
-                message: root.message;
-                shows-summary: root.message == "" || root.ready;
+                message: DuePreview.paused ? DuePreview.reason : root.message;
+                shows-summary: (root.message == "" || root.ready) && !DuePreview.paused;
                 cancel-text: root.cancel-text;
                 apply-text: root.apply-text;
-                ready: (root.ready || root.preview-due) && !root.held;
+                ready: (root.ready || root.preview-due) && !root.held && !DuePreview.paused;
                 apply => { root.apply-shown(); }
                 cancel => { root.cancel(); }
             }

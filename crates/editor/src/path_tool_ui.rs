@@ -7,7 +7,7 @@ use glam::DVec3;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::count::count;
-use crate::docked_tool::{Link, PREVIEW_OUTDATED, PREVIEW_REMOVED, pick_point, point_label};
+use crate::docked_tool::{Link, PREVIEW_REMOVED, pause, pick_point, point_label};
 use crate::runtime::DocumentAccess;
 use crate::session::{
     Actor, LINKED_PATH, Pointer, Session,
@@ -153,9 +153,8 @@ impl Controller {
                             false
                         }
                         Err(error) => {
-                            if !session.may_renew(LINKED_PATH) {
-                                tool.set_ready(false);
-                                tool.set_message(PREVIEW_OUTDATED.into());
+                            if !session.may_renew(&[LINKED_PATH]) {
+                                pause(app, &error);
                                 return false;
                             }
                             preview(&tool, session, &state);

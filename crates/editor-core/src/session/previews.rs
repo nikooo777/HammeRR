@@ -130,59 +130,63 @@ pub(super) enum Kind {
     Paint,
 }
 
-/// The moment when a preview was refused that the user still wants.
-#[derive(Clone, Copy)]
-pub(super) struct Refusal {
-    instances: u64,
-    modes: [bool; 4],
-}
-
 impl Session {
     pub fn draft_of(&self, kind: &str) -> Option<serde_json::Value> {
         self.visible_drafts().remove(kind)
     }
 
-    /// A new preview ends some drafts and makes others unusable.
-    fn has_other_draft(&self, kind: &str) -> bool {
-        self.visible_drafts().keys().any(|other| *other != kind)
+    pub fn is_draft_of_agent(&self, kind: &str) -> bool {
+        let state = self.draft_of(kind);
+        state.is_some_and(|state| self.is_by_agent(kind, &state))
     }
 
-    /// What a new preview turns off.
-    pub(super) fn modes(&self) -> [bool; 4] {
+    /// What is on that a new preview turns off, and how it is set.
+    pub(super) fn modes(&self) -> BTreeMap<&'static str, String> {
+        let paint = &self.geometry.paint;
+        let clip = (
+            self.clip_handles,
+            self.clip_terrain_mode(),
+            self.clip_blend_mode(),
+            self.clip_partition_neighbors(),
+        );
         [
-            !self.geometry.components.selection.is_empty(),
-            self.clip_tool,
-            self.geometry.paint.enabled,
-            self.spatial.draw_block,
+            (
+                "components",
+                !self.geometry.components.selection.is_empty(),
+                String::new(),
+            ),
+            ("clip", self.clip_tool, format!("{clip:?}")),
+            (
+                "paint",
+                paint.enabled,
+                format!("{:?}", (paint.radius, paint.operation)),
+            ),
+            (
+                "block",
+                self.spatial.draw_block,
+                format!("{:?}", self.spatial),
+            ),
         ]
+        .into_iter()
+        .filter_map(|(mode, is_on, settings)| is_on.then_some((mode, settings)))
+        .collect()
     }
 
-    /// Whether nothing began since the preview of this `kind` that a new one
-    /// would take away.
-    pub fn may_renew(&self, kind: &str) -> bool {
-        !self.modes().contains(&true) && !self.has_other_draft(kind)
+    /// Whether a preview may appear that nobody asked for at this moment. It
+    /// ends some drafts and all modes, and makes other drafts unusable.
+    pub fn may_renew(&self, own: &[&str]) -> bool {
+        let (modes, drafts) = (self.modes(), self.visible_drafts());
+        modes
+            .keys()
+            .chain(drafts.keys())
+            .all(|other| own.contains(other))
     }
 
-    pub(super) fn refusal(&self) -> Refusal {
-        Refusal {
-            instances: self.outside_changes().instances,
-            modes: self.modes(),
-        }
-    }
-
-    /// Whether an instance changed since then, and another preview of this
-    /// `kind` would take nothing else away.
-    pub(super) fn can_try_again(&self, kind: &str, refusal: Option<&Refusal>) -> bool {
-        refusal.is_some_and(|refusal| {
+    /// Whether an instance changed since a preview of this `kind` was refused.
+    pub(super) fn can_try_again(&self, kind: &str, instances: Option<u64>) -> bool {
+        instances.is_some_and(|instances| {
             self.look_at_instances();
-            let began_mode = self
-                .modes()
-                .iter()
-                .zip(refusal.modes)
-                .any(|(now, before)| *now && !before);
-            self.outside_changes().instances != refusal.instances
-                && !began_mode
-                && !self.has_other_draft(kind)
+            self.outside_changes().instances != instances && self.may_renew(&[kind])
         })
     }
 

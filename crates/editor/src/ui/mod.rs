@@ -729,7 +729,7 @@ fn pointer_ray(camera: &render::Camera, pointer: Pointer) -> Ray {
 }
 
 fn refresh_docked_tool(app: &AppWindow, ui: &Ui, session: &mut Session) {
-    let was_due = due_preview::prepare(app, ui);
+    let was_due = due_preview::is_due(app);
     refresh_docked_panel(app, ui, session);
     due_preview::follow(app, ui, session, was_due);
 }
@@ -741,7 +741,7 @@ fn refresh_docked_panel(app: &AppWindow, ui: &Ui, session: &mut Session) {
         DockedTool::Merge => merge_ui::refresh_changed(&app.global::<MergeTool>(), session),
         DockedTool::Array | DockedTool::Scatter => {
             if let Some(controller) = &ui.repeat {
-                controller.refresh(session, !due_preview::is_viewport_in_use(ui));
+                controller.refresh(session, due_preview::may_follow(app, ui));
             }
         }
         DockedTool::Placement => {
@@ -757,7 +757,7 @@ fn refresh_docked_panel(app: &AppWindow, ui: &Ui, session: &mut Session) {
         }
         DockedTool::Rope => rope_tool_ui::refresh(&app.global::<RopeTool>(), session),
         DockedTool::Paste => {
-            let may_renew = !due_preview::is_viewport_in_use(ui);
+            let may_renew = due_preview::may_follow(app, ui);
             paste_ui::refresh(&app.global::<PasteTool>(), session, may_renew);
         }
         DockedTool::Volume => volume_ui::refresh(&app.global::<VolumeTool>(), session),

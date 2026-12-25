@@ -374,10 +374,20 @@ impl DependencyGuard {
     }
 
     /// Whether nothing can be read in another way without a change that
-    /// `verify_metadata` notices. A file can be locked for a moment, and Windows
-    /// does not tell when a file was repaired without another size or time.
+    /// `verify_metadata` notices. A file can be locked for a moment.
     pub fn is_complete(&self) -> bool {
-        !self.has_unread_files && (cfg!(unix) || self.refused_files.is_empty())
+        !self.has_unread_files
+    }
+
+    /// Windows does not tell when a file was repaired without another size or
+    /// time.
+    pub fn verify_refused_contents(&self, control: &Control) -> io::Result<()> {
+        if cfg!(unix) {
+            return Ok(());
+        }
+        self.refused_files
+            .iter()
+            .try_for_each(|(_, identity)| identity.verify(control))
     }
 
     pub fn tracks_materials(&self) -> bool {

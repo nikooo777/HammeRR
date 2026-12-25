@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
@@ -61,7 +61,7 @@ pub(crate) struct OutsideCall {
     camera: u64,
     unlogged: Unlogged,
     drafts: Drafts,
-    modes: [bool; 4],
+    modes: BTreeMap<&'static str, String>,
     lists: shared_lists::AgentCall,
 }
 
@@ -83,7 +83,7 @@ pub struct OutsideChanges {
     pub clipboard_is_written: bool,
     /// What a tool or window holds until it is applied, such as a new name.
     pub drafts: u64,
-    /// What agents began or ended that a late preview of the user would undo.
+    /// Agent calls that began, changed or ended a draft or a mode.
     pub takeovers: u64,
     /// The files of instances, as far as anything looked at them.
     pub instances: u64,
@@ -327,18 +327,13 @@ impl Session {
                 self.outside_drafts.insert(kind, draft);
             }
         }
-        let is_open = |(kind, state): (&&str, &Value)| self.is_by_agent(kind, state);
-        let began_mode = self
-            .modes()
-            .iter()
-            .zip(call.modes)
-            .any(|(now, before)| *now && !before);
+        let modes = self.modes();
         let components = &self.geometry.components.selection;
-        let began_mode = began_mode || !components.is_empty() && call.components != *components;
-        let took_over = match edited || selected {
-            true => began_mode || drafts.iter().any(is_open),
-            false => began_mode || drafted,
-        };
+        let changed_mode = modes
+            .iter()
+            .any(|(mode, set)| call.modes.get(mode) != Some(set))
+            || !components.is_empty() && call.components != *components;
+        let took_over = drafted || changed_mode;
         let acted = self.acted_in_call || call.unlogged != self.unlogged_states();
         let only_looked = call.camera != self.camera_serial;
         let is_counted = edited || selected || copied || shown || configured || drafted;

@@ -11,7 +11,7 @@ use slint::ComponentHandle;
 use crate::{
     AppWindow, RepeatTool,
     count::count,
-    docked_tool::{HiddenTint, Link, PREVIEW_OUTDATED, PREVIEW_REMOVED, check_same_map},
+    docked_tool::{HiddenTint, Link, PREVIEW_REMOVED, check_same_map, pause},
     runtime::DocumentAccess,
     session::{
         Actor, REPEAT, Session,
@@ -649,9 +649,8 @@ fn bind(app: &AppWindow, access: &DocumentAccess, state: &Rc<State>) {
                         false
                     }
                     Err(error) => {
-                        if !session.may_renew(REPEAT) {
-                            tool.set_ready(false);
-                            tool.set_message(PREVIEW_OUTDATED.into());
+                        if !session.may_renew(&[REPEAT]) {
+                            pause(app, &error);
                             return false;
                         }
                         preview_or_explain(&tool, session, &state);

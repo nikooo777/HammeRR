@@ -1,15 +1,17 @@
 use std::rc::Rc;
 
-use map_core::surface::{Alignment, FaceId, Justify, PaintMode, SurfaceEdit};
+use map_core::surface::{Alignment, Justify, PaintMode, SurfaceEdit};
 use slint::{ComponentHandle, SharedString};
 use source_formats::vmf::Side;
 
 use crate::count::count;
 use crate::docked_tool::{Link, PREVIEW_REMOVED, WAITS_TO_START};
-use crate::face_edit_ui::{FaceDraft, Lost, lightmap_scale, number, shared_material};
+use crate::face_edit_ui::{
+    FaceDraft, Lost, lightmap_scale, number, shared_material, shared_number,
+};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
-use crate::ui::{common_face_number, preview_image};
+use crate::ui::preview_image;
 use crate::{AppWindow, TextureAction, TexturePaint, TextureTool};
 
 pub struct Controller {
@@ -45,9 +47,9 @@ fn show_sample(tool: &TextureTool, session: &Session) {
 
 fn load(tool: &TextureTool, session: &Session, draft: &FaceDraft) {
     let faces = draft.follow(session);
-    let shared = |value: fn(&Side) -> f64| common_face_number(session.document(), &faces, value);
+    let shared = |value: fn(&Side) -> f64| shared_number(&draft.sides(), value);
     tool.set_faces(faces.len() as i32);
-    tool.set_material(shared_material(session, &faces).into());
+    tool.set_material(shared_material(&draft.sides()).into());
     tool.set_shift_u(shared(|side| side.u_axis.offset));
     tool.set_shift_v(shared(|side| side.v_axis.offset));
     tool.set_scale_u(shared(|side| side.u_axis.scale));
@@ -69,9 +71,9 @@ fn load(tool: &TextureTool, session: &Session, draft: &FaceDraft) {
 }
 
 /// The form shows rounded values. Only those that were changed count.
-fn patch(tool: &TextureTool, session: &Session, faces: &[FaceId]) -> Result<SurfaceEdit, String> {
+fn patch(tool: &TextureTool, sides: &[Side]) -> Result<SurfaceEdit, String> {
     let entered = |text: SharedString, value: fn(&Side) -> f64| {
-        (text != common_face_number(session.document(), faces, value)).then_some(text)
+        (text != shared_number(sides, value)).then_some(text)
     };
     let changed = |text: SharedString, value: fn(&Side) -> f64, name: &str| {
         entered(text, value).map_or(Ok(None), |text| number(&text, name))
@@ -82,8 +84,11 @@ fn patch(tool: &TextureTool, session: &Session, faces: &[FaceId]) -> Result<Surf
         Ok::<_, String>((axis != [None; 3]).then_some(axis))
     };
     let material = tool.get_material();
-    let is_new_material = material != shared_material(session, faces);
-    let rotation = changed(tool.get_rotation(), |side| side.rotation, "rotation")?;
+    let is_new_material = material != shared_material(sides);
+    let rotation = match tool.get_axes_edited() {
+        true => None,
+        false => changed(tool.get_rotation(), |side| side.rotation, "rotation")?,
+    };
     Ok(SurfaceEdit {
         material: (is_new_material && !material.trim().is_empty())
             .then(|| material.trim().to_owned()),
@@ -91,7 +96,7 @@ fn patch(tool: &TextureTool, session: &Session, faces: &[FaceId]) -> Result<Surf
         shift_v: changed(tool.get_shift_v(), |side| side.v_axis.offset, "offset")?,
         scale_u: changed(tool.get_scale_u(), |side| side.u_axis.scale, "scale")?,
         scale_v: changed(tool.get_scale_v(), |side| side.v_axis.scale, "scale")?,
-        rotation: rotation.filter(|_| !tool.get_axes_edited()),
+        rotation,
         u_axis: axis([
             entered(tool.get_u_x(), |side| side.u_axis.axis.x),
             entered(tool.get_u_y(), |side| side.u_axis.axis.y),
@@ -149,7 +154,8 @@ fn preview(tool: &TextureTool, session: &mut Session, draft: &FaceDraft) {
     if faces.is_empty() {
         return;
     }
-    let result = patch(tool, session, &faces).and_then(|patch| {
+    let patch = patch(tool, &draft.sides());
+    let result = patch.and_then(|patch| {
         if tool.get_varying() {
             let limits = variation_limits(tool)?;
             session.preview_varied_faces(&faces, tool.get_shuffle() as u32, limits, &patch)

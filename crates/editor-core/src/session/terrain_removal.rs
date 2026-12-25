@@ -49,7 +49,7 @@ pub(super) struct Preview {
     partition_neighbors: bool,
     face_mapping: BTreeMap<u32, Vec<u32>>,
     cubemap_bindings: ridge_bindings::Plan,
-    terrain_context: Option<Arc<context::Context>>,
+    pub(super) terrain_context: Option<Arc<context::Context>>,
     terrain_materials: Option<Arc<materials::Prepared>>,
 }
 

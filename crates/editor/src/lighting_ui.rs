@@ -7,7 +7,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::count::count;
 use crate::docked_tool::{Link, PREVIEW_REMOVED, WAITS_TO_START};
-use crate::face_edit_ui::{FaceDraft, Lost, lightmap_scale};
+use crate::face_edit_ui::{FaceDraft, Lost, lightmap_scale, shared_number};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
 use crate::{AppWindow, LightingGroup, LightingTool};
@@ -59,11 +59,9 @@ fn groups(session: &Session, faces: &[FaceId]) -> ModelRc<LightingGroup> {
 fn load(tool: &LightingTool, session: &Session, state: &State) {
     let faces = state.draft.follow(session);
     tool.set_faces(faces.len() as i32);
-    tool.set_lightmap_scale(crate::ui::common_face_number(
-        session.document(),
-        &faces,
-        |side| f64::from(side.lightmap_scale),
-    ));
+    tool.set_lightmap_scale(shared_number(&state.draft.sides(), |side| {
+        f64::from(side.lightmap_scale)
+    }));
     tool.set_groups(groups(session, &faces));
     tool.set_ready(false);
     tool.set_preview_due(false);

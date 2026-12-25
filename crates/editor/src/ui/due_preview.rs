@@ -62,7 +62,14 @@ pub(super) struct State {
     /// What was edited when an agent ended the preview. The panel shows no other
     /// one until the user changes that or a setting.
     quiet: Option<EditTarget>,
+    /// What the shown preview belongs to.
+    shown: Option<Shown>,
     held_agents: Option<HeldAgents>,
+}
+
+struct Shown {
+    target: EditTarget,
+    scene_refreshes: u64,
 }
 
 /// How things were before the panel was refreshed.
@@ -214,6 +221,18 @@ pub(super) fn follow(app: &AppWindow, ui: &Ui, session: &mut Session, before: Be
         }
     } else if was_quiet.is_some() {
         forget_removed(app);
+    }
+    let scene_refreshes = session.scene_refreshes();
+    let shown = has_preview.then(|| Shown {
+        target: session.edit_target(),
+        scene_refreshes,
+    });
+    let before = std::mem::replace(&mut state.shown, shown);
+    let ended_with_scene = before.is_some_and(|before| {
+        before.scene_refreshes != scene_refreshes && before.target == session.edit_target()
+    });
+    if ended_with_scene && !has_preview && state.quiet.is_none() {
+        shared.set_follows(true);
     }
     if is_due(app) {
         shared.set_paused(false);

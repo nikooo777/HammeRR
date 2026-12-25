@@ -556,6 +556,10 @@ impl Session {
 }
 
 impl State {
+    pub(super) fn scene(&mut self) -> Option<&mut u64> {
+        self.draft.as_mut().map(|draft| &mut draft.scene)
+    }
+
     pub(super) fn has_draft(&self) -> bool {
         self.draft.is_some()
     }

@@ -372,6 +372,7 @@ pub struct TransformDrag {
 }
 
 pub struct AreaPreview {
+    token: u64,
     filters: Option<u64>,
     far_z: Option<f32>,
     pub camera: Camera,
@@ -1153,7 +1154,12 @@ impl Session {
         self.cancel_block_preview();
         self.spatial.draw_block = false;
         let matches = self.select_region(&region, rule, self.face_mode);
+        let begun = (camera, start, rule, mode, self.face_mode);
+        let moved = self.area_preview.take();
+        let moved = moved.filter(|area| area.begun() == begun);
+        self.area_serial += u64::from(moved.is_none());
         self.area_preview = Some(AreaPreview {
+            token: moved.map_or(self.area_serial, |area| area.token),
             filters: (!self.face_mode).then(|| self.selection_filter_revision()),
             far_z,
             camera,
@@ -1252,7 +1258,10 @@ pub fn is_box(start: DVec2, end: DVec2) -> bool {
 
 impl AreaPreview {
     pub(super) fn close_draft(&self) -> serde_json::Value {
-        let begun = (self.camera, self.start, self.rule, self.mode, self.faces);
-        serde_json::json!({"token": format!("{begun:?}"), "end": self.end.to_array()})
+        serde_json::json!({"token": self.token, "end": self.end.to_array()})
+    }
+
+    fn begun(&self) -> (Camera, Pointer, Match, SelectMode, bool) {
+        (self.camera, self.start, self.rule, self.mode, self.faces)
     }
 }

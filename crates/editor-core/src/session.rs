@@ -395,6 +395,7 @@ pub struct Session {
     surface_vertices: surface_vertex::State,
     transform_drag: Option<TransformDrag>,
     area_preview: Option<AreaPreview>,
+    area_serial: u64,
     pointfile: pointfiles::State,
     volume: volume::State,
     connection_draft: Option<ConnectionDraft>,
@@ -450,8 +451,8 @@ pub struct Session {
     outside_changes: outside_changes::OutsideChanges,
     in_outside_call: bool,
     acted_in_call: bool,
-    /// Saving and reloading end all previews too, without meaning to.
-    refreshed_in_call: bool,
+    /// How often previews ended because the scene was built again.
+    scene_refreshes: u64,
     handled_input: Option<outside_changes::HandledInput>,
     outside_drafts: BTreeMap<&'static str, outside_changes::OutsideDraft>,
     replaced_drafts: BTreeSet<&'static str>,
@@ -826,6 +827,7 @@ impl Session {
             surface_vertices: surface_vertex::State::default(),
             transform_drag: None,
             area_preview: None,
+            area_serial: 0,
             pointfile: pointfiles::State::default(),
             volume: volume::State::default(),
             connection_draft: None,
@@ -879,7 +881,7 @@ impl Session {
             outside_changes: outside_changes::OutsideChanges::default(),
             in_outside_call: false,
             acted_in_call: false,
-            refreshed_in_call: false,
+            scene_refreshes: 0,
             handled_input: None,
             outside_drafts: BTreeMap::new(),
             replaced_drafts: BTreeSet::new(),
@@ -1938,7 +1940,7 @@ impl Session {
     }
 
     fn refresh_scene(&mut self) {
-        self.refreshed_in_call = true;
+        self.scene_refreshes += 1;
         self.clear_geometry_previews_except(&[previews::Kind::Paint]);
 
         self.cancel_block_preview();
@@ -2179,6 +2181,7 @@ impl Session {
             .map(Path::to_owned)
             .or_else(|| self.path.clone())
             .ok_or("the map has no file name yet; give a path")?;
+        let source = self.preview_source();
         let mut vmf = self.document.snapshot_for_save();
         let package = self.refresh_portable_map(&mut vmf, &path)?;
         let game = self.prepare_map_asset_game(&self.game, vmf.assets.as_deref())?;
@@ -2210,7 +2213,11 @@ impl Session {
         self.path = Some(path.clone());
         self.update_recovery_path(recovery_path);
         self.remember_saved_map();
-        self.changed();
+        if self.preview_source() == source {
+            self.follow_save();
+        } else {
+            self.changed();
+        }
         self.log(actor, format!("saved {}", file_label(&path)));
         for warning in warnings {
             self.log(actor, format!("{}: {warning}", path.display()));
@@ -2628,11 +2635,11 @@ impl Session {
         if previous == view {
             return Ok(());
         }
-        if previous.selection_tint != view.selection_tint {
-            self.tint_choices += 1;
-        }
         if previous.scene_display != view.scene_display {
             self.resolve_scene_display_for_render(view, &self.camera())?;
+        }
+        if previous.selection_tint != view.selection_tint {
+            self.tint_choices += 1;
         }
         if view.surface != render::SurfaceView::Textured {
             self.material_clock = None;
@@ -2655,6 +2662,7 @@ impl Session {
         without_resource_changes.sprite_resources = previous.sprite_resources;
         without_resource_changes.entity_helpers = previous.entity_helpers;
         without_resource_changes.selection_bounds = previous.selection_bounds;
+        without_resource_changes.selection_tint = previous.selection_tint;
         without_resource_changes.normal_maps = previous.normal_maps;
         without_resource_changes.surface_shading = previous.surface_shading;
         without_resource_changes.lighting_preview = previous.lighting_preview;

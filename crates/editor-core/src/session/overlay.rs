@@ -898,11 +898,19 @@ impl Session {
 }
 
 impl State {
-    /// The corners as they are stored carry only the handles.
-    pub(super) fn close_draft(&self) -> Option<serde_json::Value> {
-        self.draft
-            .as_ref()
-            .filter(|draft| draft.stored.as_ref() != Some(&draft.definition))
-            .map(|draft| serde_json::json!([self.serial, draft.token, draft.owner.label()]))
+    /// The corners as they are stored change nothing.
+    pub(super) fn close_draft(&self) -> Option<Value> {
+        let draft = self.draft.as_ref()?;
+        (draft.stored.as_ref() != Some(&draft.definition)).then(|| self.describe(draft))
+    }
+
+    /// A corner can be held before it was moved.
+    pub(super) fn open_handles(&self) -> Option<Value> {
+        let draft = self.draft.as_ref()?;
+        draft.handles.is_some().then(|| self.describe(draft))
+    }
+
+    fn describe(&self, draft: &Draft) -> Value {
+        json!([self.serial, draft.token, draft.owner.label()])
     }
 }

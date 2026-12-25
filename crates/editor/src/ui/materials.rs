@@ -254,24 +254,6 @@ fn bind_material_search_with_access(
     });
 }
 
-pub(crate) fn common_face_number(
-    document: &map_core::Document,
-    faces: &[map_core::surface::FaceId],
-    value: fn(&source_formats::vmf::Side) -> f64,
-) -> SharedString {
-    let values: Vec<_> = faces
-        .iter()
-        .filter_map(|face| map_core::surface::side(document, *face))
-        .map(value)
-        .collect();
-    values
-        .first()
-        .filter(|first| values.iter().all(|value| value == *first))
-        .map(|value| ((value * 1e4).round() / 1e4).to_string())
-        .unwrap_or_default()
-        .into()
-}
-
 pub(super) fn material_browser(app: slint::Weak<AppWindow>, ui: WeakUi) -> impl Fn(&str) {
     let target = ui.upgrade().map(|ui| file_access(&ui).downgrade());
     move |key| {

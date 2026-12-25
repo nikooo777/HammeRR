@@ -43,7 +43,7 @@ fn load(tool: &GroupTextureTool, session: &Session, draft: &FaceDraft) {
     tool.set_references(references(&faces));
     tool.set_reference_index(0);
     if tool.get_material().trim().is_empty() {
-        tool.set_material(shared_material(session, &faces).into());
+        tool.set_material(shared_material(&draft.sides()).into());
     }
     tool.set_ready(false);
     tool.set_message("".into());

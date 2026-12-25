@@ -40,6 +40,32 @@ pub(super) struct State {
 }
 
 impl State {
+    /// A save counts the version of the map up without an edit.
+    fn bump_map_version(&mut self) {
+        [
+            self.repeat.preview.as_mut().map(|it| &mut it.document),
+            self.linked_path.preview.as_mut().map(|it| &mut it.document),
+            self.clipboard.preview.as_mut().map(|it| &mut it.document),
+        ]
+        .into_iter()
+        .flatten()
+        .for_each(Document::bump_map_version);
+    }
+
+    /// The map is drawn in another way, but it did not change.
+    pub(super) fn follow_scene(&mut self, before: u64, now: u64) {
+        [
+            self.repeat.preview.as_mut().map(|it| &mut it.scene),
+            self.rope_placement.scene(),
+            self.entity_placement.scene(),
+            self.entity_gallery.scene(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|scene| **scene == before)
+        .for_each(|scene| *scene = now);
+    }
+
     pub(super) fn document<'a>(&'a self, committed: &'a Document) -> &'a Document {
         self.arrangement
             .document()
@@ -218,6 +244,7 @@ impl Session {
             ("terrain_drag", self.are_terrain_handles_unusable()),
             (COMPONENT_DRAG, self.is_component_drag_unusable()),
             ("clip_drag", self.is_clip_drag_unusable()),
+            ("paint", self.is_paint_stroke_unusable()),
         ]
         .into_iter()
         .filter_map(|(kind, is_unusable)| is_unusable.then_some(kind))
@@ -309,6 +336,48 @@ impl Session {
             "selection": self.selection.iter().copied().map(crate::identity::id_string).collect::<Vec<_>>(),
             "cleared_preview_kinds": cleared,
         }))
+    }
+
+    pub(super) fn preview_source(&self) -> (Option<PathBuf>, u64, u64) {
+        let revision = self.document.revision();
+        (self.path.clone(), revision, self.content_epoch)
+    }
+
+    /// Only the previews that depend on the saved file end.
+    pub(super) fn follow_save(&mut self) {
+        self.preflight_sky3d_preview();
+        self.geometry.bump_map_version();
+        let scene = self.scene_serial;
+        self.clear_instance_collapse();
+        let geometry = &self.geometry;
+        let clip = geometry.clip_preview.as_ref();
+        let carve = geometry.carving.preview.as_ref();
+        let removal = geometry.terrain_removal.preview.as_ref();
+        let faces = geometry.face_preview.as_ref();
+        let [clip, carve, removal, faces] = [
+            clip.map(|it| &it.terrain_context),
+            carve.map(|it| &it.terrain_context),
+            removal.map(|it| &it.terrain_context),
+            faces.map(|it| &it.terrain_context),
+        ]
+        .map(|context| context.is_some_and(Option::is_some));
+        if clip {
+            self.cancel_clip_preview();
+        }
+        if carve {
+            self.clear_carve_preview();
+        }
+        if removal {
+            self.clear_terrain_removal_preview();
+        }
+        if faces {
+            self.clear_face_preview();
+        }
+        self.scene_refreshes += u64::from(self.scene_serial != scene);
+    }
+
+    pub fn scene_refreshes(&self) -> u64 {
+        self.scene_refreshes
     }
 
     pub(super) fn clear_geometry_previews_except(&mut self, retained: &[Kind]) {

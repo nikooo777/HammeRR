@@ -275,11 +275,14 @@ impl Session {
         }
     }
 
-    fn checked_paint_stroke(&self, token: u64) -> Result<&Stroke, String> {
-        let stroke = self
-            .paint_stroke()
+    fn current_paint_stroke(&self, token: u64) -> Result<&Stroke, String> {
+        self.paint_stroke()
             .filter(|stroke| stroke.token == token)
-            .ok_or(STROKE_REPLACED)?;
+            .ok_or_else(|| STROKE_REPLACED.into())
+    }
+
+    fn checked_paint_stroke(&self, token: u64) -> Result<&Stroke, String> {
+        let stroke = self.current_paint_stroke(token)?;
         if stroke.generation != self.document_generation
             || stroke.revision != self.document.revision()
             || stroke.shared_camera != self.camera
@@ -512,18 +515,22 @@ impl Session {
     }
 
     pub fn cancel_texture_stroke(&mut self, token: u64) -> Result<(), String> {
-        if self.checked_paint_stroke(token)?.texture.is_none() {
+        if self.current_paint_stroke(token)?.texture.is_none() {
             return Err("This is a selection stroke".into());
         }
-        self.cancel_paint_selection(token)
+        self.clear_paint_stroke();
+        Ok(())
     }
 
     pub fn cancel_paint_selection(&mut self, token: u64) -> Result<(), String> {
-        self.paint_stroke()
-            .filter(|stroke| stroke.token == token)
-            .ok_or(STROKE_REPLACED)?;
+        self.current_paint_stroke(token)?;
         self.clear_paint_stroke();
         Ok(())
+    }
+
+    pub(super) fn is_paint_stroke_unusable(&self) -> bool {
+        self.paint_stroke()
+            .is_some_and(|stroke| self.checked_paint_stroke(stroke.token).is_err())
     }
 
     pub fn paint_selection_json(&self, offset: usize, limit: usize) -> Value {

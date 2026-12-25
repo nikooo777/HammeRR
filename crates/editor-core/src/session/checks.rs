@@ -104,8 +104,9 @@ fn nothing_named(targets: &OutputTargets<'_>, name: &str) -> (&'static str, Stri
 }
 
 impl Session {
-    pub fn map_check_serial(&self) -> u64 {
-        self.checks.serial
+    /// A check does not count for a map that was saved after it.
+    pub fn map_check_serial(&self) -> (u64, u64) {
+        (self.checks.serial, self.history_save_serial)
     }
     pub fn map_check_report(&self) -> Option<&MapReport> {
         self.checks.report.as_ref()

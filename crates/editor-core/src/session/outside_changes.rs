@@ -58,6 +58,7 @@ pub(crate) struct OutsideCall {
     shown: (u64, u64),
     settings: compiler::Options,
     saves: u64,
+    refreshes: u64,
     clipboard: u64,
     camera: u64,
     unlogged: Unlogged,
@@ -196,6 +197,9 @@ impl Session {
         if let Some(state) = self.geometry.arrangement.prepared_or_pending() {
             drafts.insert(ARRANGEMENT, state);
         }
+        if let Some(state) = self.overlay.open_handles() {
+            drafts.insert("overlay", state);
+        }
         drafts
     }
 
@@ -251,7 +255,6 @@ impl Session {
     pub(crate) fn begin_outside_call(&mut self) -> OutsideCall {
         self.in_outside_call = true;
         self.acted_in_call = false;
-        self.refreshed_in_call = false;
         self.applied_draft = None;
         let drafts = self.visible_drafts();
         self.held_by_user = drafts
@@ -267,6 +270,7 @@ impl Session {
             shown: (self.scene_serial, self.view_serial),
             settings: self.build_options(),
             saves: self.history_save_serial,
+            refreshes: self.scene_refreshes,
             clipboard: self.geometry.clipboard.content,
             camera: self.camera_serial,
             unlogged: self.unlogged_states(),
@@ -339,7 +343,7 @@ impl Session {
             || begun
                 .iter()
                 .any(|kind| !is_form(kind) && !draft_identity(&drafts[kind]).is_null());
-        let is_only_closed = !edited && !selected && !self.refreshed_in_call;
+        let is_only_closed = !edited && !selected && call.refreshes == self.scene_refreshes;
         let is_touched = |kind: &&'static str| {
             !is_form(kind)
                 && match drafts.get(kind) {

@@ -1,6 +1,7 @@
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 
 use map_core::surface::{self, FaceId};
+use slint::SharedString;
 use source_formats::vmf::Side;
 
 use crate::docked_tool::{HiddenTint, SelectionStart, WAITS_TO_START};
@@ -59,6 +60,11 @@ pub(crate) fn stored_sides(session: &Session, faces: &[FaceId]) -> Vec<Side> {
 }
 
 impl FaceDraft {
+    /// The faces as they are in the map.
+    pub(crate) fn sides(&self) -> Ref<'_, Vec<Side>> {
+        self.sides.borrow()
+    }
+
     pub(crate) fn open(&self, session: &mut Session) {
         if session.face_mode() || self.start.may_begin(session) {
             session.select_faces_of_selection();
@@ -149,11 +155,18 @@ impl FaceDraft {
     }
 }
 
-pub(crate) fn shared_material(session: &Session, faces: &[FaceId]) -> String {
-    let mut names = faces
-        .iter()
-        .filter_map(|face| surface::side(session.document(), *face))
-        .map(|side| side.material.to_ascii_lowercase());
+pub(crate) fn shared_number(sides: &[Side], value: fn(&Side) -> f64) -> SharedString {
+    let mut values = sides.iter().map(value);
+    values
+        .next()
+        .filter(|first| values.all(|value| value == *first))
+        .map(|value| ((value * 1e4).round() / 1e4).to_string())
+        .unwrap_or_default()
+        .into()
+}
+
+pub(crate) fn shared_material(sides: &[Side]) -> String {
+    let mut names = sides.iter().map(|side| side.material.to_ascii_lowercase());
     let Some(first) = names.next() else {
         return String::new();
     };

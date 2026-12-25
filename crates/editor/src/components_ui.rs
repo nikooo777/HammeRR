@@ -2337,10 +2337,12 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
-                let is_of_agent = ["components", COMPONENT_PICKING, COMPONENT_DRAG]
+                let is_of_agent = ["components", COMPONENT_PICKING]
                     .into_iter()
                     .any(|kind| session.is_draft_of_agent(kind));
-                if !is_of_agent || session.component_stamp() == window.get_stamp().as_str() {
+                let is_shown = !window.get_waits_to_start()
+                    && session.component_stamp() == window.get_stamp().as_str();
+                if !session.is_draft_of_agent(COMPONENT_DRAG) && (!is_of_agent || is_shown) {
                     session.clear_component_edit();
                 }
                 window.set_waits_to_start(false);

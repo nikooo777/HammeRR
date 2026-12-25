@@ -131,7 +131,7 @@ struct Ui {
     linked_path: Option<linked_path_ui::Controller>,
     seen_primitive: u64,
     seen_context: (u64, u64),
-    seen_checks: (u64, u64, u64),
+    seen_checks: ((u64, u64), u64, u64),
     seen_recovery: (u64, u64),
     seen_recent_maps: (u64, u64, u64),
     seen_management: (u64, u64, u64),
@@ -284,7 +284,7 @@ impl Ui {
             linked_path: None,
             seen_primitive: 0,
             seen_context: (0, 0),
-            seen_checks: (0, 0, 0),
+            seen_checks: Default::default(),
             seen_recovery: (0, 0),
             seen_recent_maps: (u64::MAX, 0, 0),
             seen_management: (0, 0, 0),
@@ -4398,7 +4398,7 @@ fn create_document_window(
 
 pub(crate) use entities::{keep_managed_fields, object_icon, property_row};
 pub(crate) use materials::{
-    bind_material_reload_with_access, bind_material_search_input, common_face_number,
-    load_more_materials, pixels_image, preview_image, refresh_material_catalog,
-    refresh_material_window, review_material_choice,
+    bind_material_reload_with_access, bind_material_search_input, load_more_materials,
+    pixels_image, preview_image, refresh_material_catalog, refresh_material_window,
+    review_material_choice,
 };

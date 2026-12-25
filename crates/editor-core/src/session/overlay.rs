@@ -43,6 +43,8 @@ struct Draft {
     previous_sources: Vec<FaceId>,
     visibility: Option<(u64, u64, bool)>,
     definition: Definition,
+    /// The definition that the map has already.
+    stored: Option<Definition>,
     operation: Operation,
     handles: Option<handles::Handles>,
 }
@@ -566,14 +568,19 @@ impl Session {
         }
         let (sources, definition) = overlay::with_corner_faces(self.document.vmf(), id, corners)?;
         self.validate_overlay_sources(&sources, self.is_water_transition(id))?;
-        Ok(self.set_overlay_draft(
+        let (_, stored) = overlay::editable_corner_faces(self.document.vmf(), id)?;
+        let report = self.set_overlay_draft(
             actor,
             sources[0],
             &sources[1..],
             definition,
             Operation::Corners(id),
             &[],
-        ))
+        );
+        if let Some(draft) = &mut self.overlay.draft {
+            draft.stored = Some(stored);
+        }
+        Ok(report)
     }
 
     pub fn browse_overlay_targets(
@@ -720,6 +727,7 @@ impl Session {
                 || overlay::is_terrain(self.document.vmf(), source))
             .then(|| self.overlay_visibility_stamp()),
             definition,
+            stored: None,
             operation,
             handles: None,
         });
@@ -890,9 +898,11 @@ impl Session {
 }
 
 impl State {
+    /// The corners as they are stored carry only the handles.
     pub(super) fn close_draft(&self) -> Option<serde_json::Value> {
         self.draft
             .as_ref()
+            .filter(|draft| draft.stored.as_ref() != Some(&draft.definition))
             .map(|draft| serde_json::json!([self.serial, draft.token, draft.owner.label()]))
     }
 }

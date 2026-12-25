@@ -807,7 +807,10 @@ impl Controller {
             .is_some_and(|context| context.current(session));
         if !current {
             follow_selection(&tool, session, &self.state);
-        } else if may_renew && !tool.get_preview_due() && session.repeat_is_behind() {
+        } else if may_renew
+            && !tool.get_preview_due()
+            && session.repeat_is_behind(self.state.token.get())
+        {
             preview_or_explain(&tool, session, &self.state);
         }
     }

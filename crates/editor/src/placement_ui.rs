@@ -477,6 +477,7 @@ impl Controller {
         } else if shown.is_some() && token != shown {
             lose_draft(&tool, &self.state);
         } else if token.is_some() && !self.state.edited.get() {
+            self.state.ray.set(session.surface_placement_ray());
             present(&tool, &report);
         } else if tool.get_picking()
             && let Some(ray) = session.surface_placement_ray()

@@ -216,6 +216,8 @@ impl Session {
             ("terrain_stroke", self.is_terrain_stroke_unusable()),
             (TERRAIN_HANDLES, self.are_terrain_handles_unusable()),
             ("terrain_drag", self.are_terrain_handles_unusable()),
+            (COMPONENT_DRAG, self.is_component_drag_unusable()),
+            ("clip_drag", self.is_clip_drag_unusable()),
         ]
         .into_iter()
         .filter_map(|(kind, is_unusable)| is_unusable.then_some(kind))

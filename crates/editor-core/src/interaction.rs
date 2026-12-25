@@ -1,6 +1,6 @@
 use render::Camera;
 
-use crate::session::{Actor, Pointer, SelectMode, Session};
+use crate::session::{Actor, Pointer, SelectMode, Session, is_box};
 
 const DRAG_THRESHOLD: f64 = 4.0;
 
@@ -386,6 +386,7 @@ impl Interaction {
             session.area_preview().is_none()
                 && Self::area_current(session, drag, pointer)
                 && (pointer.position - drag.start.position).length() >= DRAG_THRESHOLD
+                && is_box(drag.start.position, pointer.position)
         })
     }
 

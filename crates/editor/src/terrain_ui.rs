@@ -33,7 +33,7 @@ use crate::{AppWindow, DockedTool, TerrainBrush, TerrainChange, TerrainMode, Ter
 const PAINT_START_PIXELS: f64 = 6.0;
 const ARROWS_REMOVED: &str = "Another action removed the arrows. Click a point to see them again.";
 const TERRAIN_CHANGED: &str =
-    "The map or the selection changed meanwhile. Choose the height file again.";
+    "Something else was changed or opened meanwhile. Choose the height file again.";
 
 type Points = Vec<(FaceId, Vec<usize>)>;
 
@@ -76,6 +76,7 @@ struct State {
     handles: Cell<Option<u64>>,
     are_handles_closed: Cell<bool>,
     own_highlight: Cell<Option<u64>>,
+    followed_highlight: Cell<Option<u64>>,
     pressed: Cell<bool>,
     pressed_at: Cell<Option<DVec2>>,
     dragging: Cell<bool>,
@@ -132,8 +133,8 @@ impl State {
 
     /// An agent chose other points or triangles, or none.
     fn follow_highlight(&self, session: &Session) {
-        let own = self.own_highlight.get();
-        if own.is_some() && session.terrain_highlight_token() != own {
+        let now = session.terrain_highlight_token();
+        if self.followed_highlight.replace(now) != now {
             self.own_highlight.set(None);
             self.points.borrow_mut().clear();
             self.triangles.borrow_mut().clear();
@@ -155,6 +156,7 @@ impl State {
     ) -> Result<(), String> {
         if targets.is_empty() {
             self.own_highlight.set(None);
+            self.followed_highlight.set(None);
             return session.clear_terrain_triangle_highlight(None);
         }
         let token = match mode {
@@ -162,6 +164,7 @@ impl State {
             _ => session.highlight_terrain_vertices(Actor::User, targets)?,
         };
         self.own_highlight.set(Some(token));
+        self.followed_highlight.set(Some(token));
         Ok(())
     }
 }
@@ -449,6 +452,13 @@ fn preview(tool: &TerrainTool, session: &mut Session, state: &State) {
     }
     if follow_other_map(tool, session, state) {
         return;
+    }
+    if !is_current(session, state) {
+        if !follow_unrelated_edit(tool, session, state) {
+            load(tool, session, state);
+            return;
+        }
+        tool.set_preview_due(false);
     }
     state.release(session);
     state.are_handles_closed.set(false);
@@ -866,11 +876,13 @@ fn follow_unrelated_edit(tool: &TerrainTool, session: &mut Session, state: &Stat
     unrelated
 }
 
+fn is_current(session: &Session, state: &State) -> bool {
+    state.target.borrow().as_ref() == Some(&Target::current(session))
+}
+
 fn refresh(tool: &TerrainTool, session: &mut Session, state: &State) {
     state.note_closed_handles(tool, session);
-    if state.target.borrow().as_ref() != Some(&Target::current(session))
-        && !follow_unrelated_edit(tool, session, state)
-    {
+    if !is_current(session, state) && !follow_unrelated_edit(tool, session, state) {
         load(tool, session, state);
         return;
     }
@@ -1232,7 +1244,12 @@ impl Controller {
             let (link, state) = (link.clone(), state.clone());
             move || {
                 let (link, state) = (link.clone(), state.clone());
-                let before = link.with(|_, session| Target::current(session));
+                let context = |session: &Session| {
+                    let takeovers = session.outside_changes().takeovers;
+                    let highlight = session.terrain_highlight_token();
+                    (session.edit_target(), highlight, takeovers)
+                };
+                let before = link.with(|_, session| context(session));
                 Picker {
                     title: "Choose a height file",
                     target: path_picker::Target::File,
@@ -1246,7 +1263,7 @@ impl Controller {
                         if !is_open {
                             return;
                         }
-                        let used = if before.as_ref() == Some(&Target::current(session)) {
+                        let used = if before.as_ref() == Some(&context(session)) {
                             use_heights(&tool, session, &state, &path)
                         } else {
                             Err(TERRAIN_CHANGED.into())
@@ -1279,6 +1296,7 @@ impl Controller {
                     state.release(session);
                     session.show_terrain_brush(None);
                     session.show_terrain_points(&[]);
+                    state.followed_highlight.set(None);
                     if let Some(token) = state.own_highlight.take() {
                         let _ = session.clear_terrain_triangle_highlight(Some(token));
                     }

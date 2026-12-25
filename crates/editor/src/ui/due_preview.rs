@@ -115,7 +115,12 @@ fn replaceable(app: &AppWindow, session: &Session) -> Vec<&'static str> {
         DockedTool::Terrain if !session.is_draft_of_agent(session::TERRAIN_HANDLES) => {
             kinds.push(session::TERRAIN_HANDLES);
         }
-        DockedTool::Reshape => kinds.push(session::COMPONENT_PICKING),
+        DockedTool::Reshape => {
+            kinds.push(session::COMPONENT_PICKING);
+            if !session.is_draft_of_agent(session::COMPONENT_DRAG) {
+                kinds.push(session::COMPONENT_DRAG);
+            }
+        }
         _ => {}
     }
     kinds
@@ -164,7 +169,10 @@ fn forget_removed(app: &AppWindow) {
 }
 
 /// During the refresh a panel sees one kind of pending preview, whoever asked.
-pub(super) fn before_refresh(app: &AppWindow, session: &mut Session) -> Before {
+pub(super) fn before_refresh(app: &AppWindow, ui: &Ui, session: &mut Session) -> Before {
+    if ui.due_preview.borrow().panel != app.get_docked_tool() {
+        begin_panel(app, ui, session);
+    }
     let is_removed = session.take_removed_preview();
     let shared = app.global::<DuePreview>();
     if is_removed {
@@ -218,7 +226,7 @@ pub(super) fn follow(app: &AppWindow, ui: &Ui, session: &mut Session, before: Be
     if !shared.get_paused() {
         return;
     }
-    if shared.get_beside() != identity(session) {
+    if has_preview && shared.get_beside() != identity(session) {
         shared.set_paused(false);
     } else if !is_viewport_in_use(ui) && session.may_renew(&replaceable(app, session)) {
         shared.set_paused(false);
@@ -226,21 +234,27 @@ pub(super) fn follow(app: &AppWindow, ui: &Ui, session: &mut Session, before: Be
     }
 }
 
-/// The user chose the tool of the open panel once more.
-pub(super) fn ask_again(app: &AppWindow, ui: &Ui) {
-    let quiet = ui.due_preview.borrow_mut().quiet.take();
-    if quiet.is_some() {
-        forget_removed(app);
-        set_due(app, true);
-    }
-}
-
-/// A closed panel must not bring what it still wanted when it is opened again.
-fn forget_closed_panel(app: &AppWindow, closed: DockedTool) {
-    let is_wanted = is_due(app);
-    with_tool!(app, closed, (tool, _kinds) => tool.set_preview_due(false), ());
+/// The opened panel keeps only its own request, and as one that nobody made at
+/// this moment.
+fn begin_panel(app: &AppWindow, ui: &Ui, session: &mut Session) {
+    let shared = app.global::<DuePreview>();
+    let mut state = ui.due_preview.borrow_mut();
+    let panel = app.get_docked_tool();
+    let is_wanted = with_docked_tool!(app, (tool, _kinds) => tool.get_preview_due(), false)
+        || state.panel == panel && shared.get_follows();
+    with_tool!(app, state.panel, (tool, _kinds) => tool.set_preview_due(false), ());
     set_due(app, false);
-    app.global::<DuePreview>().set_follows(is_wanted);
+    shared.set_follows(is_wanted);
+    shared.set_paused(false);
+    let now = session.outside_changes();
+    *state = State {
+        panel,
+        settled: now,
+        refreshed: now,
+        ..State::default()
+    };
+    session.watch_previews(kinds_of_panel(app));
+    show_previews(app, session);
 }
 
 pub(super) fn bind(app: &AppWindow, ui: &SharedUi) {
@@ -249,18 +263,7 @@ pub(super) fn bind(app: &AppWindow, ui: &SharedUi) {
         if let (Some(app), Some(ui)) = (weak.upgrade(), owner.upgrade())
             && let Ok(ui) = ui.try_borrow()
         {
-            let mut session = lock(&ui.session);
-            let now = session.outside_changes();
-            let mut state = ui.due_preview.borrow_mut();
-            forget_closed_panel(&app, state.panel);
-            *state = State {
-                panel: app.get_docked_tool(),
-                settled: now,
-                refreshed: now,
-                ..State::default()
-            };
-            session.forget_shown_previews();
-            show_previews(&app, &mut session);
+            begin_panel(&app, &ui, &mut lock(&ui.session));
         }
     });
     let (weak, owner) = (app.as_weak(), Rc::downgrade(ui));

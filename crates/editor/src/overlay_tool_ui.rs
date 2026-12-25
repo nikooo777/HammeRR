@@ -42,6 +42,7 @@ struct State {
     target: Cell<Option<u32>>,
     target_map: Cell<u64>,
     original: Cell<Option<Corners>>,
+    shown: Cell<Corners>,
     edited: RefCell<Option<Entity>>,
     list: RefCell<Option<(ListKey, Vec<Value>)>>,
     dragging: Cell<bool>,
@@ -130,21 +131,31 @@ fn local_corners(report: &Value) -> Option<Corners> {
     Some(corners)
 }
 
-fn show_corners(tool: &OverlayTool, corners: Corners) {
+fn corner_text(value: f64) -> slint::SharedString {
+    format_number((value * 100.0).round() / 100.0).into()
+}
+
+fn show_corners(tool: &OverlayTool, state: &State, corners: Corners) {
+    state.shown.set(corners);
     tool.set_corners(ModelRc::new(VecModel::from(
         corners
             .map(|[u, v]| OverlayCorner {
-                u: format_number((u * 100.0).round() / 100.0).into(),
-                v: format_number((v * 100.0).round() / 100.0).into(),
+                u: corner_text(u),
+                v: corner_text(v),
             })
             .to_vec(),
     )));
 }
 
-fn entered_corners(tool: &OverlayTool) -> Result<Corners, String> {
-    let mut corners = Corners::default();
+/// The fields show rounded values. Only those that were changed count.
+fn entered_corners(tool: &OverlayTool, state: &State) -> Result<Corners, String> {
+    let mut corners = state.shown.get();
     for (corner, row) in corners.iter_mut().zip(tool.get_corners().iter()) {
-        *corner = [number(&row.u, "corner")?, number(&row.v, "corner")?];
+        for (value, text) in corner.iter_mut().zip([row.u, row.v]) {
+            if text != corner_text(*value) {
+                *value = number(&text, "corner")?;
+            }
+        }
     }
     Ok(corners)
 }
@@ -396,7 +407,7 @@ fn load_edit(tool: &OverlayTool, session: &mut Session, state: &State) {
     let Some(corners) = corners else {
         return;
     };
-    show_corners(tool, corners);
+    show_corners(tool, state, corners);
     tool.set_preview_due(session.foreign_overlay(Actor::User).is_none());
 }
 
@@ -544,7 +555,7 @@ fn take_over(tool: &OverlayTool, session: &mut Session, state: &State) -> Result
         tool.set_refitting(operation == "refit");
         state.original.set(None);
         if let Some(corners) = local_corners(draft) {
-            show_corners(tool, corners);
+            show_corners(tool, state, corners);
         }
         show_overlays(tool, session, state);
     } else {
@@ -597,7 +608,7 @@ fn follow_drag(tool: &OverlayTool, session: &Session, state: &State, report: &Va
     state.token.set(draft["token"].as_u64());
     state.seen.replace(session.overlay_stamp());
     if let Some(corners) = local_corners(draft) {
-        show_corners(tool, corners);
+        show_corners(tool, state, corners);
         tool.set_ready(state.original.get() != Some(corners));
     }
 }
@@ -637,7 +648,7 @@ fn preview(tool: &OverlayTool, session: &mut Session, state: &State) -> Result<(
         OverlayMode::Place => preview_place(tool, session, state),
         OverlayMode::Fit => preview_fit(tool, session, state),
         OverlayMode::Edit => {
-            let corners = entered_corners(tool)?;
+            let corners = entered_corners(tool, state)?;
             preview_corners(tool, session, state, corners)
         }
     }
@@ -743,6 +754,7 @@ impl Controller {
             target: Cell::new(None),
             target_map: Cell::new(0),
             original: Cell::new(None),
+            shown: Cell::default(),
             edited: RefCell::default(),
             list: RefCell::default(),
             dragging: Cell::new(false),

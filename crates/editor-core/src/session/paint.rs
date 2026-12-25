@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use super::*;
 
+const STROKE_REPLACED: &str = "Paint stroke was closed or replaced";
 pub const SAMPLE_SPACING: u32 = 2;
 pub const MAX_UPDATE_SAMPLES: usize = 32_768;
 pub const MAX_UPDATE_VISITS: usize = 1_048_576;
@@ -278,7 +279,7 @@ impl Session {
         let stroke = self
             .paint_stroke()
             .filter(|stroke| stroke.token == token)
-            .ok_or("Paint stroke was closed or replaced")?;
+            .ok_or(STROKE_REPLACED)?;
         if stroke.generation != self.document_generation
             || stroke.revision != self.document.revision()
             || stroke.shared_camera != self.camera
@@ -518,7 +519,9 @@ impl Session {
     }
 
     pub fn cancel_paint_selection(&mut self, token: u64) -> Result<(), String> {
-        self.checked_paint_stroke(token)?;
+        self.paint_stroke()
+            .filter(|stroke| stroke.token == token)
+            .ok_or(STROKE_REPLACED)?;
         self.clear_paint_stroke();
         Ok(())
     }

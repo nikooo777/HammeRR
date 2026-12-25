@@ -43,14 +43,6 @@ fn show_sample(tool: &TextureTool, session: &Session) {
     tool.set_sample(name.into());
 }
 
-fn shared_offsets(session: &Session) -> [SharedString; 2] {
-    let faces = session.selected_faces();
-    [
-        common_face_number(session.document(), &faces, |side| side.u_axis.offset),
-        common_face_number(session.document(), &faces, |side| side.v_axis.offset),
-    ]
-}
-
 fn load(tool: &TextureTool, session: &Session, draft: &FaceDraft) {
     let faces = draft.follow(session);
     let shared = |value: fn(&Side) -> f64| common_face_number(session.document(), &faces, value);
@@ -76,35 +68,44 @@ fn load(tool: &TextureTool, session: &Session, draft: &FaceDraft) {
     show_sample(tool, session);
 }
 
-fn patch(tool: &TextureTool) -> Result<SurfaceEdit, String> {
-    let material = tool.get_material();
-    let axes = tool.get_axes_edited();
-    let axis = |values: [SharedString; 3]| {
-        let [x, y, z] = values;
-        Ok::<_, String>([
-            number(&x, "axis")?,
-            number(&y, "axis")?,
-            number(&z, "axis")?,
-        ])
+/// The form shows rounded values. Only those that were changed count.
+fn patch(tool: &TextureTool, session: &Session, faces: &[FaceId]) -> Result<SurfaceEdit, String> {
+    let entered = |text: SharedString, value: fn(&Side) -> f64| {
+        (text != common_face_number(session.document(), faces, value)).then_some(text)
     };
+    let changed = |text: SharedString, value: fn(&Side) -> f64, name: &str| {
+        entered(text, value).map_or(Ok(None), |text| number(&text, name))
+    };
+    let axis = |[x, y, z]: [Option<SharedString>; 3]| {
+        let part = |text: Option<SharedString>| text.map_or(Ok(None), |text| number(&text, "axis"));
+        let axis = [part(x)?, part(y)?, part(z)?];
+        Ok::<_, String>((axis != [None; 3]).then_some(axis))
+    };
+    let material = tool.get_material();
+    let is_new_material = material != shared_material(session, faces);
+    let rotation = changed(tool.get_rotation(), |side| side.rotation, "rotation")?;
     Ok(SurfaceEdit {
-        material: (!material.trim().is_empty()).then(|| material.trim().to_owned()),
-        shift_u: number(&tool.get_shift_u(), "offset")?,
-        shift_v: number(&tool.get_shift_v(), "offset")?,
-        scale_u: number(&tool.get_scale_u(), "scale")?,
-        scale_v: number(&tool.get_scale_v(), "scale")?,
-        rotation: if axes {
-            None
-        } else {
-            number(&tool.get_rotation(), "rotation")?
-        },
-        u_axis: axes
-            .then(|| axis([tool.get_u_x(), tool.get_u_y(), tool.get_u_z()]))
-            .transpose()?,
-        v_axis: axes
-            .then(|| axis([tool.get_v_x(), tool.get_v_y(), tool.get_v_z()]))
-            .transpose()?,
-        lightmap_scale: lightmap_scale(&tool.get_lightmap_scale())?,
+        material: (is_new_material && !material.trim().is_empty())
+            .then(|| material.trim().to_owned()),
+        shift_u: changed(tool.get_shift_u(), |side| side.u_axis.offset, "offset")?,
+        shift_v: changed(tool.get_shift_v(), |side| side.v_axis.offset, "offset")?,
+        scale_u: changed(tool.get_scale_u(), |side| side.u_axis.scale, "scale")?,
+        scale_v: changed(tool.get_scale_v(), |side| side.v_axis.scale, "scale")?,
+        rotation: rotation.filter(|_| !tool.get_axes_edited()),
+        u_axis: axis([
+            entered(tool.get_u_x(), |side| side.u_axis.axis.x),
+            entered(tool.get_u_y(), |side| side.u_axis.axis.y),
+            entered(tool.get_u_z(), |side| side.u_axis.axis.z),
+        ])?,
+        v_axis: axis([
+            entered(tool.get_v_x(), |side| side.v_axis.axis.x),
+            entered(tool.get_v_y(), |side| side.v_axis.axis.y),
+            entered(tool.get_v_z(), |side| side.v_axis.axis.z),
+        ])?,
+        lightmap_scale: entered(tool.get_lightmap_scale(), |side| {
+            f64::from(side.lightmap_scale)
+        })
+        .map_or(Ok(None), |text| lightmap_scale(&text))?,
         ..Default::default()
     })
 }
@@ -148,9 +149,10 @@ fn preview(tool: &TextureTool, session: &mut Session, draft: &FaceDraft) {
     if faces.is_empty() {
         return;
     }
-    let result = patch(tool).and_then(|patch| {
+    let result = patch(tool, session, &faces).and_then(|patch| {
         if tool.get_varying() {
-            preview_variation(tool, session, &faces, patch)
+            let limits = variation_limits(tool)?;
+            session.preview_varied_faces(&faces, tool.get_shuffle() as u32, limits, &patch)
         } else {
             session.edit_faces(Actor::User, &faces, patch, false, true)
         }
@@ -234,29 +236,14 @@ fn variation_limits(tool: &TextureTool) -> Result<[f64; 2], String> {
 
 fn vary(tool: &TextureTool, session: &mut Session, draft: &FaceDraft) -> Result<(), String> {
     follow_changed_faces(tool, session, draft)?;
-    variation_limits(tool)?;
+    if let Err(error) = variation_limits(tool) {
+        draft.discard(session);
+        tool.set_ready(false);
+        return Err(error);
+    }
     tool.set_varying(true);
     preview(tool, session, draft);
     Ok(())
-}
-
-/// An offset that nobody entered must not undo the variation.
-fn preview_variation(
-    tool: &TextureTool,
-    session: &mut Session,
-    faces: &[FaceId],
-    mut patch: SurfaceEdit,
-) -> Result<usize, String> {
-    let limits = variation_limits(tool)?;
-    let [stored_u, stored_v] = shared_offsets(session);
-    if tool.get_shift_u() == stored_u {
-        patch.shift_u = None;
-    }
-    if tool.get_shift_v() == stored_v {
-        patch.shift_v = None;
-    }
-    let seed = tool.get_shuffle() as u32;
-    session.preview_varied_faces(faces, seed, limits, &patch)
 }
 
 fn report_change(tool: &TextureTool, result: Result<usize, String>) {

@@ -9,7 +9,7 @@ use map_core::subobject::{
 use map_core::{Document, EditError, ObjectId};
 use serde_json::{Value, json};
 
-use super::{Actor, SelectMode, Session};
+use super::{Actor, COMPONENT_DRAG, SelectMode, Session};
 
 mod extrusion;
 mod partitions;
@@ -878,7 +878,7 @@ impl Session {
 
     pub fn commit_component_edit(&mut self, actor: Actor, token: u64) -> Result<usize, String> {
         if self.geometry.components.drag.is_some() {
-            self.require_own_gesture("components")?;
+            self.require_own_gesture(COMPONENT_DRAG)?;
         }
         if self
             .geometry
@@ -1144,13 +1144,13 @@ impl Session {
 
 impl State {
     pub(super) fn close_draft(&self) -> Option<serde_json::Value> {
-        (self.preview.is_some() || self.drag.is_some()).then(|| {
-            serde_json::json!([
-                self.serial,
-                self.preview.as_ref().map(|preview| preview.token),
-                self.drag.is_some()
-            ])
-        })
+        self.preview
+            .as_ref()
+            .map(|preview| serde_json::json!([self.serial, preview.token]))
+    }
+
+    pub(super) fn close_drag(&self) -> Option<serde_json::Value> {
+        self.drag.as_ref().map(|drag| serde_json::json!(drag.token))
     }
 
     pub(super) fn close_picking(&self) -> Option<serde_json::Value> {

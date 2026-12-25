@@ -116,7 +116,9 @@ pub(super) fn refresh_clip(app: &AppWindow, session: &Session) {
     app.set_can_clip(session.can_clip_selection());
     app.set_clip_has_terrain(session.clip_tool() && session.clip_selection_has_terrain());
     app.set_clipping(session.clip_tool());
-    if !session.clip_tool() {
+    let has_other_plane = session.clip_points().is_some()
+        || session.clip_drag().is_some() && !session.is_draft_of_agent("clip_drag");
+    if !session.clip_tool() || has_other_plane {
         app.set_clip_preview_due(false);
     }
     app.set_clip_positioning(session.clip_drag().is_some());

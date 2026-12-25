@@ -8,7 +8,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::manipulation::{axis_parameter, plane_parameter};
-use super::{Actor, Pointer, Session};
+use super::{Actor, COMPONENT_DRAG, Pointer, Session};
+
+const DRAG_REPLACED: &str = "Component drag was closed or replaced";
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Options {
@@ -243,7 +245,7 @@ impl Session {
             .drag
             .as_ref()
             .filter(|d| d.token == token)
-            .ok_or("Component drag was closed or replaced")?;
+            .ok_or(DRAG_REPLACED)?;
         self.check_component_stamp(&drag.snapshot)?;
         if self.camera != drag.camera {
             return Err("Camera changed; start the component drag again".into());
@@ -257,7 +259,7 @@ impl Session {
         pointer: Option<Pointer>,
         amount: Option<DVec2>,
     ) -> Result<(), String> {
-        self.require_own_gesture("components")?;
+        self.require_own_gesture(COMPONENT_DRAG)?;
         self.checked_component_drag(token)?;
         let mut drag = self.geometry.components.drag.take().unwrap();
         let result = self
@@ -313,6 +315,7 @@ impl Session {
     }
 
     pub fn commit_component_drag(&mut self, actor: Actor, token: u64) -> Result<usize, String> {
+        self.require_own_gesture(COMPONENT_DRAG)?;
         let drag = self.checked_component_drag(token)?;
         if let Some(error) = &drag.error {
             return Err(error.clone());
@@ -326,9 +329,16 @@ impl Session {
     }
 
     pub fn cancel_component_drag(&mut self, token: u64) -> Result<(), String> {
-        self.checked_component_drag(token)?;
+        self.component_drag()
+            .filter(|drag| drag.token == token)
+            .ok_or(DRAG_REPLACED)?;
         self.clear_component_drag();
         Ok(())
+    }
+
+    pub(super) fn is_component_drag_unusable(&self) -> bool {
+        self.component_drag()
+            .is_some_and(|drag| self.checked_component_drag(drag.token).is_err())
     }
 
     pub(super) fn clear_component_drag(&mut self) {

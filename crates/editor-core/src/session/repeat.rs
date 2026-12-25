@@ -134,8 +134,15 @@ impl Session {
         preview.map(|preview| preview.token)
     }
 
-    /// Whether the user should see another preview, because an instance changed.
-    pub fn repeat_is_behind(&self) -> bool {
+    /// Whether the user should see another preview than the shown one, because an
+    /// instance changed.
+    pub fn repeat_is_behind(&self, shown: Option<u64>) -> bool {
+        if self
+            .repeat_token()
+            .is_some_and(|token| Some(token) != shown)
+        {
+            return false;
+        }
         let State {
             preview, refused, ..
         } = &self.geometry.repeat;

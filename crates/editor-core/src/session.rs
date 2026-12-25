@@ -49,8 +49,8 @@ mod save_all;
 mod workspace_snapshot;
 pub use buffer_replacement::BufferReplacementReview;
 pub use document_close::{
-    COMPONENT_PICKING, DocumentCloseReview, LINKED_PATH, PASTE, POLYGON, PRIMITIVE, REPEAT,
-    SCATTER, TERRAIN_HANDLES,
+    COMPONENT_DRAG, COMPONENT_PICKING, DocumentCloseReview, LINKED_PATH, PASTE, POLYGON, PRIMITIVE,
+    REPEAT, SCATTER, TERRAIN_HANDLES,
 };
 pub(crate) use workspace_snapshot::WorkspaceSourceGuard;
 pub mod carving;
@@ -186,7 +186,7 @@ mod rename_view;
 
 pub use manipulation::{
     AreaPreview, GridSnap, GridSnapMode, GridSnapPreview, ObjectGridSnap, Pointer, TransformDrag,
-    TransformPreview, TransformTool,
+    TransformPreview, TransformTool, is_box,
 };
 
 const LOG_LENGTH: usize = 50;
@@ -450,12 +450,16 @@ pub struct Session {
     outside_changes: outside_changes::OutsideChanges,
     in_outside_call: bool,
     acted_in_call: bool,
+    /// Saving and reloading end all previews too, without meaning to.
+    refreshed_in_call: bool,
     handled_input: Option<outside_changes::HandledInput>,
     outside_drafts: BTreeMap<&'static str, outside_changes::OutsideDraft>,
     replaced_drafts: BTreeSet<&'static str>,
+    /// What the user had open when the call of an agent began.
+    held_by_user: BTreeMap<&'static str, serde_json::Value>,
     /// How agents left what is on that a new preview turns off.
     outside_modes: BTreeMap<&'static str, String>,
-    tint_choices: std::cell::Cell<u64>,
+    tint_choices: u64,
     shown_previews: shown_previews::ShownPreviews,
     applied_draft: Option<&'static str>,
     document_generation: u64,
@@ -875,11 +879,13 @@ impl Session {
             outside_changes: outside_changes::OutsideChanges::default(),
             in_outside_call: false,
             acted_in_call: false,
+            refreshed_in_call: false,
             handled_input: None,
             outside_drafts: BTreeMap::new(),
             replaced_drafts: BTreeSet::new(),
+            held_by_user: BTreeMap::new(),
             outside_modes: BTreeMap::new(),
-            tint_choices: std::cell::Cell::default(),
+            tint_choices: 0,
             shown_previews: shown_previews::ShownPreviews::default(),
             applied_draft: None,
             document_generation: 0,
@@ -1932,6 +1938,7 @@ impl Session {
     }
 
     fn refresh_scene(&mut self) {
+        self.refreshed_in_call = true;
         self.clear_geometry_previews_except(&[previews::Kind::Paint]);
 
         self.cancel_block_preview();
@@ -2607,7 +2614,7 @@ impl Session {
 
     /// Changes each time that somebody chooses whether the selection is tinted.
     pub fn tint_choices(&self) -> u64 {
-        self.tint_choices.get()
+        self.tint_choices
     }
 
     pub fn set_view(&mut self, view: ViewOptions) -> Result<(), String> {
@@ -2622,7 +2629,7 @@ impl Session {
             return Ok(());
         }
         if previous.selection_tint != view.selection_tint {
-            self.tint_choices.set(self.tint_choices.get() + 1);
+            self.tint_choices += 1;
         }
         if previous.scene_display != view.scene_display {
             self.resolve_scene_display_for_render(view, &self.camera())?;

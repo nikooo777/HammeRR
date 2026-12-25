@@ -8,6 +8,8 @@ use super::clipping::{ClipPreview, ClipRequest};
 use super::manipulation::{axis_parameter, plane_parameter};
 use super::{Actor, Pointer, Session, clip_points};
 
+const DRAG_REPLACED: &str = "Cut-plane drag was closed or replaced";
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
     pub mode: Option<Mode>,
@@ -221,7 +223,7 @@ impl Session {
             .clip_drag
             .as_ref()
             .filter(|d| d.token == token)
-            .ok_or("Cut-plane drag was closed or replaced")?;
+            .ok_or(DRAG_REPLACED)?;
         self.check_clip_stamp(&drag.snapshot)?;
         if drag.before.terrain_mode != self.clip_terrain_mode
             || drag.before.blend_mode != self.clip_blend_mode
@@ -366,9 +368,16 @@ impl Session {
     }
 
     pub fn cancel_clip_drag(&mut self, token: u64) -> Result<(), String> {
-        self.checked_clip_drag(token)?;
+        self.clip_drag()
+            .filter(|drag| drag.token == token)
+            .ok_or(DRAG_REPLACED)?;
         self.restore_clip_drag();
         Ok(())
+    }
+
+    pub(super) fn is_clip_drag_unusable(&self) -> bool {
+        self.clip_drag()
+            .is_some_and(|drag| self.checked_clip_drag(drag.token).is_err())
     }
 
     pub(super) fn restore_clip_drag(&mut self) {

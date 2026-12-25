@@ -92,6 +92,8 @@ impl Session {
     ) -> Result<(), String> {
         self.advance_material_time();
         let seek = update.material_animation_time.is_some();
+        let chooses_tint = update.selection_tint.is_some();
+        let tint_choices = self.tint_choices;
         let view = self.resolve_view_update(update)?;
         if play == Some(true) {
             if view.surface != render::SurfaceView::Textured {
@@ -105,6 +107,9 @@ impl Session {
             }
         }
         self.set_view(view)?;
+        if chooses_tint {
+            self.tint_choices = tint_choices + 1;
+        }
         if play == Some(true) && (seek || !self.material_playing()) {
             self.material_clock = Some((std::time::Instant::now(), view.material_animation_time));
             self.view_serial += 1;
@@ -179,9 +184,6 @@ impl Session {
             view.rope_preview = value;
         }
         if let Some(value) = update.selection_tint {
-            if view.selection_tint == value {
-                self.tint_choices.set(self.tint_choices.get() + 1);
-            }
             view.selection_tint = value;
         }
         if let Some(value) = update.selection_outlines {

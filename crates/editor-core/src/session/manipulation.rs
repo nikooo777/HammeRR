@@ -1119,7 +1119,7 @@ impl Session {
         mode: SelectMode,
     ) -> Result<Selection, String> {
         start.validate()?;
-        if !end.is_finite() || (end - start.position).abs().min_element() < 1.0 {
+        if !is_box(start.position, end) {
             return Err("Drag a larger area to select".into());
         }
         let ndc = [
@@ -1244,6 +1244,10 @@ impl TransformDrag {
             "angle": self.last_angle,
         })
     }
+}
+
+pub fn is_box(start: DVec2, end: DVec2) -> bool {
+    end.is_finite() && (end - start).abs().min_element() >= 1.0
 }
 
 impl AreaPreview {

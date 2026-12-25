@@ -11,14 +11,15 @@ impl Session {
         max_shift_v: f64,
         preview: bool,
     ) -> Result<usize, String> {
-        let edits = self.varied_offsets(faces, seed, [max_shift_u, max_shift_v])?;
+        let shifts = [max_shift_u, max_shift_v];
+        let edits = self.varied_faces(faces, seed, shifts, &SurfaceEdit::default())?;
         if max_shift_u == 0.0 && max_shift_v == 0.0 {
             return Ok(0);
         }
         self.preview_or_apply_faces(actor, edits, preview)
     }
 
-    /// Shifts each face, then changes what else was entered, as one edit.
+    /// Shifts each face from where the other changes put it.
     pub fn preview_varied_faces(
         &mut self,
         faces: &[FaceId],
@@ -26,17 +27,16 @@ impl Session {
         max_shifts: [f64; 2],
         patch: &SurfaceEdit,
     ) -> Result<usize, String> {
-        let mut edits = self.varied_offsets(faces, seed, max_shifts)?;
-        let patched = edits.iter().map(|(face, _)| (*face, patch.clone()));
-        edits.extend(patched.collect::<Vec<_>>());
+        let edits = self.varied_faces(faces, seed, max_shifts, patch)?;
         self.preview_or_apply_faces(Actor::User, edits, true)
     }
 
-    fn varied_offsets(
+    fn varied_faces(
         &self,
         faces: &[FaceId],
         seed: u32,
         [max_shift_u, max_shift_v]: [f64; 2],
+        patch: &SurfaceEdit,
     ) -> Result<Vec<(FaceId, SurfaceEdit)>, String> {
         self.ensure_not_closing()?;
         if [max_shift_u, max_shift_v]
@@ -63,16 +63,21 @@ impl Session {
             edits.push((
                 face,
                 SurfaceEdit {
-                    shift_u: (max_shift_u != 0.0)
-                        .then(|| side.u_axis.offset + signed_fraction(u) * max_shift_u),
-                    shift_v: (max_shift_v != 0.0)
-                        .then(|| side.v_axis.offset + signed_fraction(v) * max_shift_v),
-                    ..Default::default()
+                    shift_u: varied(patch.shift_u, side.u_axis.offset, u, max_shift_u),
+                    shift_v: varied(patch.shift_v, side.v_axis.offset, v, max_shift_v),
+                    ..patch.clone()
                 },
             ));
         }
         Ok(edits)
     }
+}
+
+fn varied(entered: Option<f64>, stored: f64, random: u32, max_shift: f64) -> Option<f64> {
+    if max_shift == 0.0 {
+        return entered;
+    }
+    Some(entered.unwrap_or(stored) + signed_fraction(random) * max_shift)
 }
 
 fn signed_fraction(value: u32) -> f64 {

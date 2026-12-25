@@ -11,11 +11,27 @@ const HELD_BY_USER: &str = "The user holds this with the mouse at this moment. C
 /// What the open panel shows, and whether an agent ended it.
 #[derive(Default)]
 pub(super) struct ShownPreviews {
+    kinds: Vec<&'static str>,
     previews: BTreeMap<&'static str, Value>,
     is_removed: bool,
 }
 
+impl ShownPreviews {
+    fn forget(&mut self) {
+        self.previews.clear();
+        self.is_removed = false;
+    }
+}
+
 impl Session {
+    /// The kinds of previews that the open panel makes.
+    pub fn watch_previews(&mut self, kinds: Vec<&'static str>) {
+        self.shown_previews = ShownPreviews {
+            kinds,
+            ..ShownPreviews::default()
+        };
+    }
+
     /// The panel works with what the user began. It takes over what an agent
     /// prepared only if it can show that. Returns whether there is any.
     pub fn show_previews(&mut self, kinds: &[&'static str], takes_over: bool) -> bool {
@@ -33,10 +49,8 @@ impl Session {
             .collect::<BTreeMap<_, _>>();
         let has_any = !previews.is_empty();
         if has_any {
-            self.shown_previews = ShownPreviews {
-                previews,
-                is_removed: false,
-            };
+            self.shown_previews.previews = previews;
+            self.shown_previews.is_removed = false;
         }
         has_any
     }
@@ -46,7 +60,7 @@ impl Session {
     }
 
     pub fn forget_shown_previews(&mut self) {
-        self.shown_previews = ShownPreviews::default();
+        self.shown_previews.forget();
     }
 
     /// Whether an agent applied, closed or displaced what the panel showed.
@@ -70,8 +84,9 @@ impl Session {
         kinds.iter().filter(is_replaceable).copied().collect()
     }
 
-    /// A preview also ends when the map or the selection changes. That alone is
-    /// no reason for the panel to stay without one.
+    /// A preview of the user counts as shown before the panel is refreshed. One
+    /// also ends when the map or the selection changes. That alone is no reason
+    /// for the panel to stay without one.
     pub(super) fn note_removed_previews(
         &mut self,
         call: &OutsideCall,
@@ -80,11 +95,17 @@ impl Session {
         is_only_closed: bool,
     ) {
         let mut shown = std::mem::take(&mut self.shown_previews);
-        for (kind, preview) in &mut shown.previews {
-            let before = call.drafts.get(kind);
-            if let Some(state) = before.filter(|state| !self.is_by_agent(kind, state)) {
-                *preview = draft_identity(state).clone();
+        for kind in &shown.kinds {
+            let made_by_user = self.held_by_user.get(kind);
+            if let Some(identity) = made_by_user.filter(|identity| !identity.is_null())
+                && shown.previews.get(kind) != Some(identity)
+            {
+                shown.previews.insert(kind, identity.clone());
+                shown.is_removed = false;
             }
+        }
+        for (kind, preview) in &shown.previews {
+            let before = call.drafts.get(kind);
             if drafts.get(kind).map(draft_identity) == Some(preview) {
                 continue;
             }
@@ -100,9 +121,11 @@ impl Session {
         if !self.in_outside_call {
             return Ok(());
         }
-        match self.visible_drafts().get(kind) {
-            Some(state) if !self.is_by_agent(kind, state) => Err(HELD_BY_USER.into()),
-            _ => Ok(()),
+        let drafts = self.visible_drafts();
+        let now = drafts.get(kind).map(draft_identity);
+        if now.is_some() && now == self.held_by_user.get(kind) {
+            return Err(HELD_BY_USER.into());
         }
+        Ok(())
     }
 }

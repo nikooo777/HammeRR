@@ -251,7 +251,14 @@ impl Session {
     pub(crate) fn begin_outside_call(&mut self) -> OutsideCall {
         self.in_outside_call = true;
         self.acted_in_call = false;
+        self.refreshed_in_call = false;
         self.applied_draft = None;
+        let drafts = self.visible_drafts();
+        self.held_by_user = drafts
+            .iter()
+            .filter(|(kind, state)| !self.is_by_agent(kind, state))
+            .map(|(kind, state)| (*kind, draft_identity(state).clone()))
+            .collect();
         OutsideCall {
             lists: shared_lists::AgentCall::begin(),
             target: self.edit_target(),
@@ -263,7 +270,7 @@ impl Session {
             clipboard: self.geometry.clipboard.content,
             camera: self.camera_serial,
             unlogged: self.unlogged_states(),
-            drafts: self.visible_drafts(),
+            drafts,
             modes: self.modes(),
         }
     }
@@ -332,13 +339,20 @@ impl Session {
             || begun
                 .iter()
                 .any(|kind| !is_form(kind) && !draft_identity(&drafts[kind]).is_null());
+        let is_only_closed = !edited && !selected && !self.refreshed_in_call;
+        let is_touched = |kind: &&'static str| {
+            !is_form(kind)
+                && match drafts.get(kind) {
+                    Some(state) => call.drafts.get(kind) != Some(state),
+                    None => is_only_closed || self.applied_draft == Some(*kind),
+                }
+        };
         let mut touched = call.drafts.keys().chain(drafts.keys());
-        let took_over = call.modes != modes
-            || touched.any(|kind| !is_form(kind) && call.drafts.get(*kind) != drafts.get(*kind));
+        let took_over = call.modes != modes || touched.any(is_touched);
         self.outside_modes
             .retain(|mode, settings| modes.get(mode) == Some(settings));
         self.outside_modes.extend(new_modes);
-        self.note_removed_previews(call, &drafts, has_begun, !edited && !selected);
+        self.note_removed_previews(call, &drafts, has_begun, is_only_closed);
         self.outside_drafts
             .retain(|kind, _| drafts.contains_key(kind));
         for (kind, state) in &drafts {

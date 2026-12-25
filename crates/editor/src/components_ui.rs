@@ -7,7 +7,7 @@ use slint::{ComponentHandle, Model, VecModel};
 use crate::docked_tool::WAITS_TO_START;
 use crate::runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock};
 use crate::session::component_picking::Kind;
-use crate::session::{Actor, COMPONENT_PICKING, SelectMode, Session};
+use crate::session::{Actor, COMPONENT_DRAG, COMPONENT_PICKING, SelectMode, Session};
 use crate::{AppWindow, ComponentCreaseRow, ComponentRow, ReshapeTool};
 
 fn key(component: &Component) -> String {
@@ -2337,7 +2337,7 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
-                let is_of_agent = ["components", COMPONENT_PICKING]
+                let is_of_agent = ["components", COMPONENT_PICKING, COMPONENT_DRAG]
                     .into_iter()
                     .any(|kind| session.is_draft_of_agent(kind));
                 if !is_of_agent || session.component_stamp() == window.get_stamp().as_str() {

@@ -650,21 +650,14 @@ fn may_open_tool(app: &AppWindow, ui: &SharedUi) -> bool {
 
 /// Choosing an open tool again only brings it to the front.
 fn opens_tool(app: &AppWindow, ui: &SharedUi, tool: DockedTool) -> bool {
-    if !may_open_tool(app, ui) {
-        return false;
-    }
-    let is_new = app.invoke_open_tool(tool);
-    if !is_new {
-        due_preview::ask_again(app, &ui.borrow());
-    }
-    is_new
+    may_open_tool(app, ui) && app.invoke_open_tool(tool)
 }
 
 fn open_overlay_tool(app: &AppWindow, ui: &SharedUi, mode: OverlayMode) {
-    let is_new = opens_tool(app, ui, DockedTool::Overlay);
-    if app.get_docked_tool() != DockedTool::Overlay {
+    if !may_open_tool(app, ui) {
         return;
     }
+    let is_new = app.invoke_open_tool(DockedTool::Overlay);
     let ui = ui.borrow();
     if let Some(controller) = &ui.overlay_tool
         && (is_new || app.global::<OverlayTool>().get_mode() != mode)
@@ -782,7 +775,7 @@ fn cancel_flat_drags(app: &AppWindow, ui: &mut Ui) {
 }
 
 fn refresh_docked_tool(app: &AppWindow, ui: &Ui, session: &mut Session) {
-    let before = due_preview::before_refresh(app, session);
+    let before = due_preview::before_refresh(app, ui, session);
     refresh_docked_panel(app, ui, session);
     due_preview::follow(app, ui, session, before);
 }
@@ -2293,6 +2286,9 @@ fn create_document_window(
     });
     root_callback!(app, ui, on_edit_overlay_at_pointer, |app| {
         let app = app.unwrap();
+        if !may_open_tool(&app, &ui) {
+            return;
+        }
         let overlay = ObjectId::Entity(app.get_overlay_at_pointer() as u32);
         {
             let session = session_of(&ui);
@@ -2358,7 +2354,10 @@ fn create_document_window(
     });
     root_callback!(app, ui, on_edit_terrain_triangles, |app| {
         let app = app.unwrap();
-        let is_new = opens_tool(&app, &ui, DockedTool::Terrain);
+        if !may_open_tool(&app, &ui) {
+            return;
+        }
+        let is_new = app.invoke_open_tool(DockedTool::Terrain);
         let tool = app.global::<TerrainTool>();
         if !is_new && tool.get_mode() != TerrainMode::Triangles {
             tool.set_mode(TerrainMode::Triangles);

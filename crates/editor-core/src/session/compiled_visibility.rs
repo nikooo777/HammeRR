@@ -548,7 +548,7 @@ impl Session {
             }
             self.compiled_visibility.guide = None;
             self.compiled_visibility.displayed = false;
-            self.scene_serial += 1;
+            self.drawing.scene += 1;
             self.log(actor, "Cleared compiled visibility guide");
             return Ok(self.compiled_visibility_overlay());
         };
@@ -605,7 +605,7 @@ impl Session {
             world_light: report.world_light,
         });
         self.compiled_visibility.displayed = true;
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         self.log(actor, "Show compiled visibility guide");
         Ok(self.compiled_visibility_overlay())
     }
@@ -649,7 +649,7 @@ impl Session {
             && self.compiled_visibility_overlay()["displayed"] == true;
         if displayed != self.compiled_visibility.displayed {
             self.compiled_visibility.displayed = displayed;
-            self.scene_serial += 1;
+            self.drawing.scene += 1;
         }
     }
 

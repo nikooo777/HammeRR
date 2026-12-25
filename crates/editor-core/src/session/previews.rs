@@ -42,28 +42,15 @@ pub(super) struct State {
 impl State {
     /// A save counts the version of the map up without an edit.
     fn bump_map_version(&mut self) {
-        [
-            self.repeat.preview.as_mut().map(|it| &mut it.document),
-            self.linked_path.preview.as_mut().map(|it| &mut it.document),
-            self.clipboard.preview.as_mut().map(|it| &mut it.document),
-        ]
-        .into_iter()
-        .flatten()
-        .for_each(Document::bump_map_version);
-    }
-
-    /// The map is drawn in another way, but it did not change.
-    pub(super) fn follow_scene(&mut self, before: u64, now: u64) {
-        [
-            self.repeat.preview.as_mut().map(|it| &mut it.scene),
-            self.rope_placement.scene(),
-            self.entity_placement.scene(),
-            self.entity_gallery.scene(),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|scene| **scene == before)
-        .for_each(|scene| *scene = now);
+        let repeat = self.repeat.preview.as_mut().map(|it| &mut it.document);
+        let paste = self.clipboard.preview.as_mut().map(|it| &mut it.document);
+        let path = self.linked_path.preview.as_mut();
+        let paths = path.into_iter().flat_map(|it| it.documents());
+        repeat
+            .into_iter()
+            .chain(paste)
+            .chain(paths)
+            .for_each(Document::bump_map_version);
     }
 
     pub(super) fn document<'a>(&'a self, committed: &'a Document) -> &'a Document {
@@ -171,6 +158,15 @@ pub(super) enum Kind {
     Transform,
     Face,
     Paint,
+}
+
+/// Previews stay when a save leaves this as it is.
+#[derive(PartialEq)]
+pub(super) struct PreviewSource {
+    path: Option<PathBuf>,
+    revision: u64,
+    content: u64,
+    has_version: bool,
 }
 
 impl Session {
@@ -338,9 +334,14 @@ impl Session {
         }))
     }
 
-    pub(super) fn preview_source(&self) -> (Option<PathBuf>, u64, u64) {
-        let revision = self.document.revision();
-        (self.path.clone(), revision, self.content_epoch)
+    pub(super) fn preview_source(&self) -> PreviewSource {
+        let world = &self.document.vmf().world;
+        PreviewSource {
+            path: self.path.clone(),
+            revision: self.document.revision(),
+            content: self.content_epoch,
+            has_version: world.properties.get("mapversion").is_some(),
+        }
     }
 
     /// Only the previews that depend on the saved file end.
@@ -361,7 +362,8 @@ impl Session {
             faces.map(|it| &it.terrain_context),
         ]
         .map(|context| context.is_some_and(Option::is_some));
-        if clip {
+        let clip_before = self.clip_drag.as_ref().map(|drag| &drag.before);
+        if clip || clip_before.is_some_and(|before| before.terrain_context.is_some()) {
             self.cancel_clip_preview();
         }
         if carve {
@@ -374,10 +376,6 @@ impl Session {
             self.clear_face_preview();
         }
         self.scene_refreshes += u64::from(self.scene_serial != scene);
-    }
-
-    pub fn scene_refreshes(&self) -> u64 {
-        self.scene_refreshes
     }
 
     pub(super) fn clear_geometry_previews_except(&mut self, retained: &[Kind]) {

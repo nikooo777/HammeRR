@@ -59,7 +59,7 @@ fn parse(text: &str) -> Result<Vec<DVec3>, String> {
 impl Session {
     pub(super) fn reset_pointfile(&mut self) {
         if self.pointfile.loaded.take().is_some() {
-            self.scene_serial += 1;
+            self.drawing.scene += 1;
         }
         self.pointfile.index = 0;
         self.pointfile.serial += 1;
@@ -158,7 +158,7 @@ impl Session {
             leak_path: true,
             ..self.view
         })?;
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         self.log(actor, format!("loaded pointfile with {count} points"));
         Ok(())
     }
@@ -182,7 +182,7 @@ impl Session {
         self.guard_pointfile(token, false)?;
         self.reset_pointfile();
         self.leak = None;
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         Ok(())
     }
 

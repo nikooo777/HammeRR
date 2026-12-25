@@ -78,7 +78,7 @@ pub struct Preview {
     revision: u64,
     definitions: u64,
     content: u64,
-    pub(super) scene: u64,
+    scene: u64,
 }
 
 #[derive(Default)]

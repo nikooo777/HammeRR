@@ -526,10 +526,6 @@ impl Session {
 }
 
 impl State {
-    pub(super) fn scene(&mut self) -> Option<&mut u64> {
-        self.draft.as_mut().map(|draft| &mut draft.scene)
-    }
-
     pub(super) fn document(&self) -> Option<&Document> {
         self.draft.as_ref().map(|draft| &draft.document)
     }

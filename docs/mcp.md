@@ -55,7 +55,9 @@ Most previews replace each other. So that you and the agent do not end each othe
   brush. Apply or cancel that first.
 - When the agent applies or cancels the preview of a panel, the panel stays without one until
   you change a setting, the selection or the map.
-- Saving the map and finishing a build leave open previews as they are.
+- Finishing a build leaves open previews as they are, and so does saving to the same file. A
+  preview that depends on the saved file, such as one with terrain from instances, may have to
+  be prepared again. **Save as** and other game content can end every preview.
 - While you hold something with the mouse, the agent can cancel it, but not change or apply it.
   Its call is refused until you let go.
 - **Place rope** and **Overlays** leave the draft of an agent alone until you click **Take over**.

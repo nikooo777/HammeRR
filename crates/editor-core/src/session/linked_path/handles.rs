@@ -61,6 +61,18 @@ fn parameter(
     }
 }
 
+impl Preview {
+    /// The path as it is, and as it was before the drag.
+    pub(in crate::session) fn documents(&mut self) -> impl Iterator<Item = &mut Document> {
+        let drag = self
+            .handles
+            .as_mut()
+            .and_then(|handles| handles.drag.as_mut());
+        let before = drag.map(|drag| &mut drag.before.document);
+        std::iter::once(&mut self.document).chain(before)
+    }
+}
+
 impl Session {
     pub(in crate::session) fn append_linked_path_guides(&self, mesh: &mut render::SceneMesh) {
         let Some(preview) = self

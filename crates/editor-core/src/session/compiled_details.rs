@@ -406,7 +406,7 @@ impl Session {
             identity: identity.clone(),
             control: control.clone(),
         });
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         self.log(actor, "Prepare compiled details");
         Ok(Request {
             token,
@@ -472,7 +472,7 @@ impl Session {
                 }
             }
         }
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         self.log(
             actor,
             format!("Compiled details {}", self.compiled_details.status),
@@ -492,7 +492,7 @@ impl Session {
         }
         self.compiled_details.status = "unavailable";
         self.compiled_details.error = Some(baked_build::bounded_message(&message));
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         self.log(actor, "Compiled detail worker could not start");
         self.inspect_compiled_details(None, 0, MAX_ROWS)
     }
@@ -544,7 +544,7 @@ impl Session {
         self.compiled_details.distance_fade = false;
         self.compiled_details.sway = SwaySettings::default();
         self.compiled_details.serial = self.compiled_details.serial.wrapping_add(1);
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
     }
 
     fn detail_context_ready(&self) -> bool {
@@ -765,7 +765,7 @@ impl Session {
                 .is_some_and(|ready| ready.assets.is_some());
         if displayed != self.compiled_details.displayed {
             self.compiled_details.displayed = displayed;
-            self.scene_serial += 1;
+            self.drawing.scene += 1;
         }
     }
 
@@ -887,7 +887,7 @@ impl Session {
         } else if !observed.current && self.compiled_details.ready.is_some() {
             if self.compiled_details.displayed {
                 self.compiled_details.displayed = false;
-                self.scene_serial += 1;
+                self.drawing.scene += 1;
             }
             report["status"] = json!("stale");
             report["displayed"] = json!(false);
@@ -909,7 +909,7 @@ impl Session {
         if !visible {
             self.compiled_details.requested = false;
             self.compiled_details.displayed = false;
-            self.scene_serial += 1;
+            self.drawing.scene += 1;
             return self.inspect_compiled_details(None, 0, MAX_ROWS);
         }
         self.inspection_viewport_ready("showing compiled details")?;
@@ -990,14 +990,14 @@ impl Session {
             if let Some(ready) = &mut self.compiled_details.ready {
                 ready.assets = None;
             }
-            self.scene_serial += 1;
+            self.drawing.scene += 1;
             return Err(error);
         }
         self.compiled_details.requested = true;
         self.compiled_details.displayed = true;
         self.compiled_details.status = "ready";
         self.compiled_details.error = None;
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         self.log(actor, "Show compiled details");
         self.inspect_compiled_details(None, 0, MAX_ROWS)
     }
@@ -1050,7 +1050,7 @@ impl Session {
         if layer.distance_fade != distance_fade || layer.sway != sway {
             layer.distance_fade = distance_fade;
             layer.sway = sway;
-            self.scene_serial += 1;
+            self.drawing.scene += 1;
             self.log(actor, "Apply compiled detail appearance");
         }
         self.inspect_compiled_details(None, 0, MAX_ROWS)
@@ -1184,7 +1184,7 @@ impl Session {
         }
         let mode = lighting.mode;
         self.compiled_details.lighting = lighting;
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         self.log(
             actor,
             format!("Compiled detail preview lighting {}", mode.name()),
@@ -1264,7 +1264,7 @@ impl Session {
             if let Some(ready) = &mut self.compiled_details.ready {
                 ready.assets = None;
             }
-            self.scene_serial += 1;
+            self.drawing.scene += 1;
         }
     }
 }

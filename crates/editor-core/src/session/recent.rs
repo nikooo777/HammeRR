@@ -428,7 +428,7 @@ impl Session {
             name,
         });
         self.recent_operation.error = None;
-        self.view_serial += 1;
+        self.drawing.view += 1;
         Ok(Request {
             token,
             identity,
@@ -500,7 +500,7 @@ impl Session {
         let result = self.finish_recent_map_inner(actor, &request, result);
         self.recent_operation.pending = None;
         self.recent_operation.error = result.as_ref().err().cloned();
-        self.view_serial += 1;
+        self.drawing.view += 1;
         drop(request);
         result.map(|mut report| {
             report["recent_maps"] = self.recent_maps();
@@ -629,7 +629,7 @@ impl Session {
             .filter(|_| token == self.recent_operation.serial)
             .ok_or("Recent-map worker was finished or replaced")?;
         let _ = pending.control.cancel();
-        self.view_serial += 1;
+        self.drawing.view += 1;
         self.log(actor, "Cancelling recent-map validation");
         Ok(self.recent_maps())
     }
@@ -639,7 +639,7 @@ impl Session {
             self.shutdown_recent_map();
             self.recent_operation.pending = None;
             self.recent_operation.error = Some(error);
-            self.view_serial += 1;
+            self.drawing.view += 1;
         }
     }
 

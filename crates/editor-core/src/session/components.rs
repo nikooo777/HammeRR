@@ -212,6 +212,14 @@ impl Session {
         }
     }
 
+    /// The drag of somebody else goes on without it.
+    pub fn end_component_picking(&mut self) {
+        if self.geometry.components.picking.take().is_some() {
+            self.drawing.scene += 1;
+            self.drawing.view += 1;
+        }
+    }
+
     pub fn component_solids(&self) -> Vec<u32> {
         if let Some(picking) = &self.geometry.components.picking {
             return picking.solids.iter().copied().collect();

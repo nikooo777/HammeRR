@@ -279,8 +279,8 @@ impl Controller {
                 link.with(|app, session| {
                     let tool = app.global::<TextureTool>();
                     let result = commit(&tool, session, &draft).and_then(|()| {
-                        let rotation =
-                            number(&tool.get_rotation(), "rotation")?.unwrap_or_default();
+                        let rotation = shared_number(&draft.sides(), |side| side.rotation);
+                        let rotation = number(&rotation, "rotation")?.unwrap_or_default();
                         act(session, action, rotation)
                     });
                     load(&tool, session, &draft);

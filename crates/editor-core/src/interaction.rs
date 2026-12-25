@@ -63,7 +63,7 @@ impl Interaction {
                 start: pointer,
                 camera: session.camera(),
                 token,
-                view_serial: session.view_serial(),
+                view_serial: session.edited_view_serial(),
                 control,
             });
             return Ok(true);
@@ -83,7 +83,7 @@ impl Interaction {
                 start: pointer,
                 camera: session.camera(),
                 stamp: session.clip_point_stamp(),
-                view_serial: session.view_serial(),
+                view_serial: session.edited_view_serial(),
             });
             return Ok(true);
         }
@@ -107,7 +107,7 @@ impl Interaction {
                 start: pointer,
                 camera: session.camera(),
                 snapshot: session.component_stamp(),
-                view_serial: session.view_serial(),
+                view_serial: session.edited_view_serial(),
                 control,
             });
             return Ok(true);
@@ -226,7 +226,7 @@ impl Interaction {
         if let Some(click) = self.partition.take() {
             if session.partition_preview_token() == Some(click.token)
                 && click.camera == session.camera()
-                && click.view_serial == session.view_serial()
+                && click.view_serial == session.edited_view_serial()
                 && click.start.size == pointer.size
                 && pointer.validate().is_ok()
                 && pointer.position.distance(click.start.position) < DRAG_THRESHOLD
@@ -262,7 +262,7 @@ impl Interaction {
         if let Some(click) = self.clip_point.take() {
             if click.stamp == session.clip_point_stamp()
                 && click.camera == session.camera()
-                && click.view_serial == session.view_serial()
+                && click.view_serial == session.edited_view_serial()
                 && click.start.size == pointer.size
                 && pointer.validate().is_ok()
                 && pointer.position.distance(click.start.position) < DRAG_THRESHOLD
@@ -286,7 +286,7 @@ impl Interaction {
         if let Some(click) = self.component.take() {
             if click.snapshot != session.component_stamp()
                 || click.camera != session.camera()
-                || click.view_serial != session.view_serial()
+                || click.view_serial != session.edited_view_serial()
                 || click.start.size != pointer.size
                 || pointer.validate().is_err()
                 || pointer.position.distance(click.start.position) >= DRAG_THRESHOLD

@@ -2342,7 +2342,11 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                     .any(|kind| session.is_draft_of_agent(kind));
                 let is_shown = !window.get_waits_to_start()
                     && session.component_stamp() == window.get_stamp().as_str();
-                if !session.is_draft_of_agent(COMPONENT_DRAG) && (!is_of_agent || is_shown) {
+                if session.is_draft_of_agent(COMPONENT_DRAG) {
+                    if !session.is_draft_of_agent(COMPONENT_PICKING) {
+                        session.end_component_picking();
+                    }
+                } else if !is_of_agent || is_shown {
                     session.clear_component_edit();
                 }
                 window.set_waits_to_start(false);

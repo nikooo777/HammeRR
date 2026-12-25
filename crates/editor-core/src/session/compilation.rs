@@ -1869,7 +1869,6 @@ impl Session {
                 generation: result.generation,
                 revision: result.revision,
             };
-            let scene = self.scene_serial;
             if self.current_snapshot(&snapshot) && result.publication_error().is_none() {
                 self.reset_pointfile();
                 self.leak = result.output.leak.clone().map(|leak| super::LeakRoute {
@@ -1877,8 +1876,8 @@ impl Session {
                     snapshot: snapshot.clone(),
                     leak,
                 });
-                self.scene_serial += 1;
-                self.view_serial += 1;
+                self.drawing.scene += 1;
+                self.drawing.view += 1;
             }
             if result.published() {
                 let source = self
@@ -1932,13 +1931,12 @@ impl Session {
                 self.compiled_visibility = super::compiled_visibility::State::default();
                 self.compiled_prop_leaf_bounds =
                     super::baked_prop_vertices::leaf_bounds::State::default();
-                self.scene_serial += 1;
+                self.drawing.scene += 1;
             } else if result.output.leak.is_some()
                 && let Some(claim) = result.take_artifact_claim()
             {
                 self.compilation.retained_pointfile = Some(claim);
             }
-            self.geometry.follow_scene(scene, self.scene_serial);
             if let Some(warning) = result.publication_warning() {
                 self.log(actor, format!("Build output was written, but {warning}"));
             }

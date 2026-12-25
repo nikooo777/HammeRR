@@ -325,6 +325,13 @@ pub enum SelectMode {
     Toggle,
 }
 
+/// Counts what only looks different. Nothing that is being edited depends on it.
+#[derive(Default)]
+struct Drawing {
+    scene: u64,
+    view: u64,
+}
+
 pub struct Session {
     content_profiles: content_profiles::State,
     content_refresh: content_refresh::State,
@@ -444,6 +451,7 @@ pub struct Session {
     log: VecDeque<LogEntry>,
     /// Bumped whenever what the viewport shows changes, except the camera.
     scene_serial: u64,
+    drawing: Drawing,
     /// Bumped when the camera is set from outside the viewport.
     camera_serial: u64,
     log_serial: u64,
@@ -875,6 +883,7 @@ impl Session {
             materials: MaterialLibrary::default(),
             log: VecDeque::new(),
             scene_serial: 1,
+            drawing: Drawing::default(),
             camera_serial: 1,
             log_serial: 0,
             log_tool: None,
@@ -1898,7 +1907,7 @@ impl Session {
     }
 
     pub fn scene_serial(&self) -> u64 {
-        self.scene_serial
+        self.scene_serial + self.drawing.scene
     }
 
     pub fn camera_serial(&self) -> u64 {
@@ -2644,6 +2653,13 @@ impl Session {
         if view.surface != render::SurfaceView::Textured {
             self.material_clock = None;
         }
+        let mut without_tint = view;
+        without_tint.selection_tint = previous.selection_tint;
+        if without_tint == previous {
+            self.view = view;
+            self.drawing.view += 1;
+            return Ok(());
+        }
         let mut without_instance_contents = view;
         without_instance_contents.instance_contents = previous.instance_contents;
         if view.instance_contents != previous.instance_contents
@@ -2710,6 +2726,10 @@ impl Session {
     }
 
     pub fn view_serial(&self) -> u64 {
+        self.view_serial + self.drawing.view
+    }
+
+    pub(crate) fn edited_view_serial(&self) -> u64 {
         self.view_serial
     }
 

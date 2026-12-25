@@ -3789,9 +3789,6 @@ fn create_document_window(
                                 controller.refresh_status(&mut session);
                             }
                         }
-                        if session.scene_serial() != ui.seen_scene.serial {
-                            ui.brush_drag = None;
-                        }
                         ui.seen_scene = scene_key;
                         refresh_exposure_controls(&app, &session);
                         app.set_instance_contents(session.view().instance_contents);

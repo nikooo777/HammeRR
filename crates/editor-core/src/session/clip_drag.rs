@@ -39,7 +39,7 @@ pub struct Drag {
     initial: DVec2,
     last_angle: f64,
     angle: f64,
-    before: ClipPreview,
+    pub(super) before: ClipPreview,
     points: Option<clip_points::Draft>,
     snapshot: String,
 }

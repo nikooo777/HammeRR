@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::Session;
 use super::document_close::Drafts;
-use super::outside_changes::{OutsideCall, draft_identity};
+use super::outside_changes::{EditTarget, OutsideCall, draft_identity};
 
 const HELD_BY_USER: &str = "The user holds this with the mouse at this moment. Cancel it to stop them, or try again when they let go.";
 
@@ -14,6 +14,13 @@ pub(super) struct ShownPreviews {
     kinds: Vec<&'static str>,
     previews: BTreeMap<&'static str, Value>,
     is_removed: bool,
+    origin: Option<Origin>,
+}
+
+/// What the previews belong to, and how often the scene had been built again.
+struct Origin {
+    target: EditTarget,
+    scene_refreshes: u64,
 }
 
 impl ShownPreviews {
@@ -51,8 +58,23 @@ impl Session {
         if has_any {
             self.shown_previews.previews = previews;
             self.shown_previews.is_removed = false;
+            self.shown_previews.origin = Some(Origin {
+                target: self.edit_target(),
+                scene_refreshes: self.scene_refreshes,
+            });
         }
         has_any
+    }
+
+    /// Nobody closed what the panel showed, and it still fits the map.
+    pub fn have_previews_ended_with_scene(&self) -> bool {
+        let ShownPreviews {
+            previews, origin, ..
+        } = &self.shown_previews;
+        let Some(origin) = origin.as_ref().filter(|_| !previews.is_empty()) else {
+            return false;
+        };
+        origin.scene_refreshes != self.scene_refreshes && origin.target == self.edit_target()
     }
 
     pub fn shown_previews(&self) -> &BTreeMap<&'static str, Value> {
@@ -102,6 +124,10 @@ impl Session {
             {
                 shown.previews.insert(kind, identity.clone());
                 shown.is_removed = false;
+                shown.origin = Some(Origin {
+                    target: call.target.clone(),
+                    scene_refreshes: call.refreshes,
+                });
             }
         }
         for (kind, preview) in &shown.previews {

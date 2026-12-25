@@ -584,7 +584,7 @@ impl Session {
                 self.baked_surfaces.error = Some(baked_build::bounded_message(&error));
             }
         }
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         self.log(
             actor,
             format!("Baked surfaces {}", self.baked_surfaces.status),
@@ -619,7 +619,7 @@ impl Session {
         let _ = pending.control.cancel();
         self.baked_surfaces.status = "unavailable";
         self.baked_surfaces.error = Some(baked_build::bounded_message(&message));
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         self.log(actor, "Baked surface worker could not start");
         self.inspect_baked_surfaces(None, 0, MAX_ROWS)
     }
@@ -657,7 +657,7 @@ impl Session {
         self.baked_surfaces.sample_guide = None;
         self.baked_surfaces.status = "not_loaded";
         self.baked_surfaces.error = None;
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
     }
 
     fn baked_surface_context_ready(&self) -> bool {
@@ -721,7 +721,7 @@ impl Session {
         let current = observed.as_ref().is_ok_and(|(_, _, current)| *current);
         if !current {
             if self.baked_surfaces.sample_guide.take().is_some() {
-                self.scene_serial += 1;
+                self.drawing.scene += 1;
             }
             if let Some(pending) = &self.baked_surfaces.pending {
                 let _ = pending.control.cancel();
@@ -749,7 +749,7 @@ impl Session {
                 .is_some_and(|ready| ready.lighting.is_some());
         if displayed != self.baked_surfaces.displayed {
             self.baked_surfaces.displayed = displayed;
-            self.scene_serial += 1;
+            self.drawing.scene += 1;
         }
     }
 
@@ -1044,7 +1044,7 @@ impl Session {
             .ok_or("Prepare baked surfaces first")?;
         ready.lighting = Some(lighting);
         self.baked_surfaces.options = options;
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         self.log(actor, "Set baked surface lighting");
         self.inspect_baked_surfaces(None, 0, MAX_ROWS)
     }
@@ -1083,7 +1083,7 @@ impl Session {
         if visible {
             self.baked_surfaces.status = "ready";
         }
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         self.log(
             actor,
             if visible {
@@ -1409,7 +1409,7 @@ impl Session {
             self.baked_surfaces.displayed = false;
             self.baked_surfaces.status = "unavailable";
             self.baked_surfaces.error = Some(baked_build::bounded_message(error));
-            self.scene_serial += 1;
+            self.drawing.scene += 1;
         }
         result
     }

@@ -62,14 +62,7 @@ pub(super) struct State {
     /// What was edited when an agent ended the preview. The panel shows no other
     /// one until the user changes that or a setting.
     quiet: Option<EditTarget>,
-    /// What the shown preview belongs to.
-    shown: Option<Shown>,
     held_agents: Option<HeldAgents>,
-}
-
-struct Shown {
-    target: EditTarget,
-    scene_refreshes: u64,
 }
 
 /// How things were before the panel was refreshed.
@@ -104,6 +97,11 @@ fn takes_over_previews(app: &AppWindow) -> bool {
         tool,
         GroupTexture | Lighting | Overlay | Path | Rope | Terrain | Texture
     )
+}
+
+/// The preview of the others held more, such as picked points or a prefab.
+fn settings_say_all(app: &AppWindow) -> bool {
+    !matches!(app.get_docked_tool(), DockedTool::Paste | DockedTool::Rope)
 }
 
 fn kinds_of_panel(app: &AppWindow) -> Vec<&'static str> {
@@ -222,16 +220,12 @@ pub(super) fn follow(app: &AppWindow, ui: &Ui, session: &mut Session, before: Be
     } else if was_quiet.is_some() {
         forget_removed(app);
     }
-    let scene_refreshes = session.scene_refreshes();
-    let shown = has_preview.then(|| Shown {
-        target: session.edit_target(),
-        scene_refreshes,
-    });
-    let before = std::mem::replace(&mut state.shown, shown);
-    let ended_with_scene = before.is_some_and(|before| {
-        before.scene_refreshes != scene_refreshes && before.target == session.edit_target()
-    });
-    if ended_with_scene && !has_preview && state.quiet.is_none() {
+    if !has_preview
+        && !before.is_removed
+        && settings_say_all(app)
+        && session.have_previews_ended_with_scene()
+    {
+        session.forget_shown_previews();
         shared.set_follows(true);
     }
     if is_due(app) {

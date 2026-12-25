@@ -52,13 +52,13 @@ pub struct EditTarget {
 }
 
 pub(crate) struct OutsideCall {
-    target: EditTarget,
+    pub(super) target: EditTarget,
     fields: Vec<String>,
     definitions: u64,
     shown: (u64, u64),
     settings: compiler::Options,
     saves: u64,
-    refreshes: u64,
+    pub(super) refreshes: u64,
     clipboard: u64,
     camera: u64,
     unlogged: Unlogged,
@@ -267,7 +267,7 @@ impl Session {
             target: self.edit_target(),
             fields: self.selected_entity_fields(),
             definitions: self.definitions_serial,
-            shown: (self.scene_serial, self.view_serial),
+            shown: (self.scene_serial(), self.view_serial()),
             settings: self.build_options(),
             saves: self.history_save_serial,
             refreshes: self.scene_refreshes,
@@ -322,7 +322,7 @@ impl Session {
         let shown = !edited
             && !selected
             && !only_saved
-            && call.shown != (self.scene_serial, self.view_serial);
+            && call.shown != (self.scene_serial(), self.view_serial());
         let configured = call.settings != self.build_options();
         let drafts = self.visible_drafts();
         let drafted = call.drafts != drafts;

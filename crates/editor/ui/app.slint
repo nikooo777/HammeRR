@@ -2885,7 +2885,10 @@ export component AppWindow inherits Window {
 
     property <int> dock-tab: 0;
     out property <DockedTool> docked-tool: DockedTool.none;
-    changed docked-tool => { DuePreview.paused = false; DuePreview.opened(); }
+    property <int> tool-openings;
+    function start-previews() { DuePreview.paused = false; DuePreview.opened(); }
+    changed docked-tool => { root.start-previews(); }
+    changed tool-openings => { root.start-previews(); }
     property <string> docked-tool-title: root.docked-tool == DockedTool.hollow ? "Hollow"
         : root.docked-tool == DockedTool.carve ? "Carve"
         : root.docked-tool == DockedTool.merge ? "Merge"
@@ -2948,6 +2951,7 @@ export component AppWindow inherits Window {
         if root.clipping { root.cancel-clip(); }
         if root.docked-tool != tool { root.cancel-tool(); }
         root.docked-tool = tool;
+        root.tool-openings += 1;
         if root.drawing-block && root.viewport-tool { root.create-block(); }
         root.dock-tab = 3;
     }

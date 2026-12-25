@@ -3,12 +3,13 @@ use super::*;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-const TYPED_VALUE: &str = "typed_value";
+pub(super) const TYPED_VALUE: &str = "typed_value";
 pub const REPEAT: &str = "repeat";
 pub const SCATTER: &str = "scatter";
 pub const PRIMITIVE: &str = "primitive";
 pub const POLYGON: &str = "polygon";
 pub const TERRAIN_HANDLES: &str = "terrain_handles";
+pub const SURFACE_PLACEMENT: &str = "surface_placement";
 pub const LINKED_PATH: &str = "linked_path";
 pub const PASTE: &str = "paste";
 
@@ -154,7 +155,7 @@ impl Session {
             ),
             ("sound_choice", self.sounds.close_draft()),
             ("particle_choice", self.particles.close_draft()),
-            ("surface_placement", self.placement.close_draft()),
+            (SURFACE_PLACEMENT, self.placement.close_draft()),
             ("measurement", self.measurements.close_draft()),
             ("map_fix", self.checks.close_draft()),
             ("context", self.context.close_draft()),
@@ -162,6 +163,7 @@ impl Session {
             ("model_attachment", self.model_attachments.close_draft()),
             ("terrain_stroke", self.terrain_strokes.close_draft()),
             (TERRAIN_HANDLES, self.terrain_handles.close_draft()),
+            ("terrain_drag", self.terrain_handles.close_drag()),
             ("transform_pivot_pick", self.transform_pivot.close_draft()),
             ("clip_points", self.clip_points_report()),
             (

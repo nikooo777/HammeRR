@@ -155,6 +155,7 @@ impl Session {
     }
 
     pub fn commit_merge(&mut self, actor: Actor, token: u64) -> Result<merge::Result, String> {
+        self.applied_draft = Some("merge");
         let preview = self.checked_merge(token)?;
         let cubemap_bindings = preview
             .cubemap_bindings

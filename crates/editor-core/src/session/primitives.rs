@@ -148,6 +148,7 @@ impl Session {
         token: u64,
     ) -> Result<Vec<ObjectId>, String> {
         let spec = self.checked_primitive(token)?.spec.clone();
+        self.applied_draft = Some(self.geometry.primitives.draft_kind());
         self.create_primitive(actor, spec, false)
     }
 

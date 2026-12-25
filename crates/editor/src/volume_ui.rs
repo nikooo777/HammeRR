@@ -177,7 +177,9 @@ pub fn open(app: &AppWindow, session: &mut Session) {
     tool.set_target(i32::from(session.face_mode()));
     tool.set_rule(0);
     tool.set_mode(0);
-    count_again(&tool, session);
+    tool.set_message("".into());
+    present(&tool, session);
+    tool.set_preview_due(true);
 }
 
 pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {

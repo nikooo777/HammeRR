@@ -453,6 +453,10 @@ pub struct Session {
     replaced_drafts: BTreeSet<&'static str>,
     /// The last call of an agent that began, changed or ended each kind of draft.
     touched_drafts: BTreeMap<&'static str, u64>,
+    /// The last call of an agent that applied or closed each kind of draft, and
+    /// whether that was one of an agent.
+    finished_drafts: BTreeMap<(&'static str, bool), u64>,
+    applied_draft: Option<&'static str>,
     document_generation: u64,
     buffer_review_scope: String,
     compiling: bool,
@@ -874,6 +878,8 @@ impl Session {
             outside_drafts: BTreeMap::new(),
             replaced_drafts: BTreeSet::new(),
             touched_drafts: BTreeMap::new(),
+            finished_drafts: BTreeMap::new(),
+            applied_draft: None,
             document_generation: 0,
             buffer_review_scope: crate::recovery::unique_id(),
             compiling: false,
@@ -1450,6 +1456,7 @@ impl Session {
 
     pub fn commit_face_preview(&mut self, actor: Actor) -> Result<usize, String> {
         self.check_atlas_face_commit(actor)?;
+        self.applied_draft = Some("faces");
         if let Some((context, edits, mask)) =
             self.geometry.face_preview.as_ref().and_then(|preview| {
                 preview.terrain_context.as_ref().map(|context| {

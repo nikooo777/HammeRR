@@ -535,6 +535,7 @@ impl Session {
 
     pub fn apply_linked_path(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
         self.require_seen_draft(actor, "linked_path")?;
+        self.applied_draft = Some("linked_path");
         let preview = self.checked_linked_path(token)?;
         if preview.picking.is_some() || preview.handles.is_some() {
             return Err("Finish or cancel viewport positioning before applying the path".into());

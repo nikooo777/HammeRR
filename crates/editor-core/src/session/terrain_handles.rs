@@ -15,6 +15,13 @@ impl State {
             .as_ref()
             .map(|active| serde_json::json!([self.serial, active.token]))
     }
+
+    pub(super) fn close_drag(&self) -> Option<serde_json::Value> {
+        self.active
+            .as_ref()
+            .filter(|active| active.drag.is_some())
+            .map(|active| serde_json::json!(active.token))
+    }
 }
 
 #[derive(Default)]

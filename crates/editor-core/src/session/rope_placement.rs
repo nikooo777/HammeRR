@@ -574,6 +574,7 @@ impl Session {
     }
 
     pub fn apply_rope_placement(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
+        self.applied_draft = Some("rope_placement");
         let draft = self.owned_rope_placement(actor, token)?;
         if draft.picking.is_some() {
             return Err("Finish or cancel rope surface picking before Apply".into());

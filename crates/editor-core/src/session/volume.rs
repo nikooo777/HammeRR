@@ -124,6 +124,7 @@ impl Session {
         token: u64,
     ) -> Result<Selection, String> {
         self.checked_volume(token)?;
+        self.applied_draft = Some("volume");
         let preview = self.volume.preview.take().unwrap();
         self.scene_serial += 1;
         self.view_serial += 1;

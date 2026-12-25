@@ -747,6 +747,8 @@ impl Session {
         if draft.handles.is_some() {
             return Err("Finish or cancel viewport corner handles before Apply corners".into());
         }
+        self.applied_draft = Some("overlay");
+        let draft = self.checked_overlay(token)?;
         let source = draft.source;
         let sources = std::iter::once(source)
             .chain(draft.additional_sources.iter().copied())

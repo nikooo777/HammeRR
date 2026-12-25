@@ -709,6 +709,7 @@ impl Session {
     }
 
     pub fn apply_paste(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
+        self.applied_draft = Some(PASTE);
         let preview = self.checked_paste(token)?;
         let expected = preview.document.vmf().clone();
         let expected_result = preview.result.clone();

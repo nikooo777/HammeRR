@@ -896,6 +896,11 @@ impl Session {
         Ok(self.surface_placement())
     }
 
+    pub(super) fn is_transform_of_placement(&self) -> bool {
+        let owner = self.surface_transform_owner();
+        owner.is_some() && owner == self.placement.draft.as_ref().map(|draft| draft.token)
+    }
+
     fn checked_placement(&self, token: u64) -> Result<&Draft, String> {
         let draft = self
             .placement
@@ -969,6 +974,7 @@ impl Session {
             return Err("Pick a surface before applying placement".into());
         }
         let report = self.surface_placement();
+        self.applied_draft = Some("surface_placement");
         self.commit_transform_preview(actor)?;
         self.placement.draft = None;
         Ok(report)

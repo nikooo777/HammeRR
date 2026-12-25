@@ -524,6 +524,7 @@ impl Session {
     }
 
     pub fn commit_carve(&mut self, actor: Actor, token: u64) -> Result<carve::Result, String> {
+        self.applied_draft = Some("carve");
         let preview = self.checked_carve(token)?.clone();
         let expected = preview.result.clone();
         let targets = preview.targets.clone();

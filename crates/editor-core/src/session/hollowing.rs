@@ -160,6 +160,7 @@ impl Session {
     }
 
     pub fn commit_hollow(&mut self, actor: Actor, token: u64) -> Result<hollow::Result, String> {
+        self.applied_draft = Some("hollow");
         let preview = self.checked_hollow(token)?;
         let cubemap_bindings = preview
             .cubemap_bindings

@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::arrangement::ARRANGEMENT;
 use super::document_close::Drafts;
+use super::previews::is_form;
 use super::{Actor, Session};
 use crate::shared_lists;
 
@@ -83,7 +84,8 @@ pub struct OutsideChanges {
     pub clipboard_is_written: bool,
     /// What a tool or window holds until it is applied, such as a new name.
     pub drafts: u64,
-    /// Agent calls that began, changed or ended a draft or a mode.
+    /// Agent calls that began, changed or ended a mode, or a draft that a
+    /// preview could end.
     pub takeovers: u64,
     /// The files of instances, as far as anything looked at them.
     pub instances: u64,
@@ -209,6 +211,13 @@ impl Session {
         last.is_some_and(|last| *last > calls)
     }
 
+    /// Whether an agent applied or closed a draft of this `kind` after so many
+    /// calls. A draft also ends when the map, the selection or the tool changes.
+    pub fn is_finished(&self, kind: &'static str, by_agent: bool, calls: u64) -> bool {
+        let last = self.finished_drafts.get(&(kind, by_agent));
+        last.is_some_and(|last| *last > calls)
+    }
+
     pub fn edit_target(&self) -> EditTarget {
         EditTarget {
             generation: self.document_generation,
@@ -255,6 +264,7 @@ impl Session {
     pub(crate) fn begin_outside_call(&mut self) -> OutsideCall {
         self.in_outside_call = true;
         self.acted_in_call = false;
+        self.applied_draft = None;
         OutsideCall {
             lists: shared_lists::AgentCall::begin(),
             target: self.edit_target(),
@@ -323,6 +333,30 @@ impl Session {
             call.drafts.get(*kind).map(draft_identity) != Some(draft_identity(state))
         });
         self.replaced_drafts.extend(replaced.map(|(kind, _)| *kind));
+        let modes = self.modes();
+        let changed_mode =
+            call.modes != modes || call.components != self.geometry.components.selection;
+        let touched = call.drafts.keys().chain(drafts.keys());
+        let touched = touched
+            .filter(|kind| call.drafts.get(*kind) != drafts.get(*kind))
+            .copied()
+            .collect::<BTreeSet<_>>();
+        let has_begun = changed_mode
+            || touched
+                .iter()
+                .any(|kind| !is_form(kind) && drafts.contains_key(kind));
+        let took_over = changed_mode || touched.iter().any(|kind| !is_form(kind));
+        let this_call = self.outside_changes.calls + 1;
+        for (kind, state) in &call.drafts {
+            let is_applied = self.applied_draft == Some(*kind);
+            let is_closed = !edited && !selected && !has_begun;
+            if !drafts.contains_key(kind) && (is_applied || is_closed) {
+                let by_agent = self.is_by_agent(kind, state);
+                self.finished_drafts.insert((*kind, by_agent), this_call);
+            }
+        }
+        self.touched_drafts
+            .extend(touched.into_iter().map(|kind| (kind, this_call)));
         self.outside_drafts
             .retain(|kind, _| drafts.contains_key(kind));
         for (kind, state) in &drafts {
@@ -334,15 +368,6 @@ impl Session {
                 self.outside_drafts.insert(kind, draft);
             }
         }
-        let modes = self.modes();
-        let changed_mode =
-            call.modes != modes || call.components != self.geometry.components.selection;
-        let took_over = drafted || changed_mode;
-        let touched = call.drafts.keys().chain(drafts.keys());
-        let touched = touched.filter(|kind| call.drafts.get(*kind) != drafts.get(*kind));
-        let this_call = self.outside_changes.calls + 1;
-        self.touched_drafts
-            .extend(touched.map(|kind| (*kind, this_call)));
         let acted = self.acted_in_call || call.unlogged != self.unlogged_states();
         let only_looked = call.camera != self.camera_serial;
         let is_counted = edited || selected || copied || shown || configured || drafted;

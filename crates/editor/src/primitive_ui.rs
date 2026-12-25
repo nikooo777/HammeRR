@@ -7,7 +7,7 @@ use source_formats::vmf::format_number;
 use crate::count::count;
 use crate::docked_tool::{Link, resting_point};
 use crate::runtime::DocumentAccess;
-use crate::session::{Actor, Pointer, Session};
+use crate::session::{Actor, Pointer, Session, primitives::Preview};
 use crate::{AppWindow, ShapeTool, ui::preview_image};
 
 fn number(value: &str) -> Result<f64, String> {
@@ -126,19 +126,19 @@ pub fn show_material(tool: &ShapeTool, session: &Session) {
     );
 }
 
+/// Draw polygon shows the others.
+fn shape_preview(session: &Session) -> Option<&Preview> {
+    let preview = session.primitive_preview();
+    preview.filter(|preview| preview.spec.shape != Shape::Polygon)
+}
+
 fn refresh(tool: &ShapeTool, session: &Session) {
-    let Some(preview) = session.primitive_preview() else {
+    let Some(preview) = shape_preview(session) else {
         tool.set_token("".into());
         tool.set_ready(false);
         tool.set_summary("".into());
         return;
     };
-    if preview.spec.shape == Shape::Polygon {
-        tool.set_token("".into());
-        tool.set_ready(false);
-        tool.set_message("A polygon is being drawn. Finish it in Draw polygon… first.".into());
-        return;
-    }
     let token = preview.token.to_string();
     if tool.get_token() != token {
         load(tool, &preview.spec);
@@ -182,7 +182,7 @@ pub fn refresh_changed(tool: &ShapeTool, session: &Session) {
 }
 
 pub fn open(tool: &ShapeTool, session: &mut Session, material: &str) {
-    if session.primitive_preview().is_none() {
+    if shape_preview(session).is_none() {
         let mut spec = Spec {
             shape: Shape::Cylinder,
             material: material.into(),

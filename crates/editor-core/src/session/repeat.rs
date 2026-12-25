@@ -383,6 +383,7 @@ impl Session {
 
     pub fn apply_repeat_array(&mut self, actor: Actor, token: u64) -> Result<Value, String> {
         self.ensure_rename_decided()?;
+        self.applied_draft = Some(self.geometry.repeat.draft_kind());
         let preview = self.checked_repeat(token)?;
         let expected = preview.document.vmf().clone();
         let sources = preview.sources.clone();

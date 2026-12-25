@@ -288,6 +288,7 @@ impl Session {
         actor: Actor,
         token: u64,
     ) -> Result<Value, String> {
+        self.applied_draft = Some("terrain_triangle_removal");
         let preview = self.checked_terrain_removal(token)?.clone();
         self.check_fragment_references(
             &preview.result.cuts.iter().map(|cut| cut.source).collect(),

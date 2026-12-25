@@ -1,4 +1,21 @@
+use super::document_close::{Drafts, SURFACE_PLACEMENT, TYPED_VALUE};
 use super::*;
+
+/// What is being written while one of these is open stays usable beside any preview.
+const FORMS: [&str; 8] = [
+    TYPED_VALUE,
+    "compile_region",
+    "connections",
+    "context",
+    "groups",
+    "layers",
+    "properties",
+    "rename",
+];
+
+pub(super) fn is_form(kind: &str) -> bool {
+    FORMS.contains(&kind)
+}
 
 #[derive(Default)]
 pub(super) struct State {
@@ -176,14 +193,27 @@ impl Session {
         .collect()
     }
 
+    /// The other drafts that a new preview ends or makes unusable.
+    fn drafts_at_risk(&self, own: &[&str]) -> Drafts {
+        let mut drafts = self.visible_drafts();
+        drafts.retain(|kind, _| !is_form(kind) && !own.contains(kind));
+        if own.contains(&SURFACE_PLACEMENT) && self.is_transform_of_placement() {
+            drafts.remove("transform");
+        }
+        drafts
+    }
+
     /// Whether a preview may appear that nobody asked for at this moment. It
-    /// ends some drafts and all modes, and makes other drafts unusable.
+    /// also ends all modes.
     pub fn may_renew(&self, own: &[&str]) -> bool {
-        let (modes, drafts) = (self.modes(), self.visible_drafts());
-        modes
-            .keys()
-            .chain(drafts.keys())
-            .all(|other| own.contains(other))
+        self.modes().keys().all(|mode| own.contains(mode)) && self.drafts_at_risk(own).is_empty()
+    }
+
+    /// Whether a new preview would end something that an agent began.
+    pub fn is_agent_at_risk(&self, own: &[&str]) -> bool {
+        self.drafts_at_risk(own)
+            .iter()
+            .any(|(kind, state)| self.is_by_agent(kind, state))
     }
 
     /// Whether an instance changed since a preview of this `kind` was refused.

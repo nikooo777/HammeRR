@@ -888,6 +888,7 @@ impl Session {
                 "The last handle update was invalid; move to a valid position or cancel".into(),
             );
         }
+        self.applied_draft = Some("components");
         let preview = self.checked_component_preview(token)?;
         if preview.extrusion.is_some() {
             return self.commit_partition_extrusion(actor, token);

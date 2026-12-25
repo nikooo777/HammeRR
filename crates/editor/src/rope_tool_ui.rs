@@ -10,6 +10,8 @@ use crate::session::{
 };
 use crate::{AppWindow, RopeTool, ui::preview_image};
 
+const AGENT_WORKS: &str = "Take over the rope of the agent, or wait until it is closed.";
+
 fn request(tool: &RopeTool) -> Result<Request, String> {
     let material = tool.get_material().trim().to_owned();
     if material.is_empty() {
@@ -51,7 +53,14 @@ fn show_material(tool: &RopeTool, session: &Session) {
 }
 
 fn present(tool: &RopeTool, session: &Session) {
-    let report = session.get_rope_placement();
+    let mut report = session.get_rope_placement();
+    let foreign = is_foreign(&report["draft"]);
+    tool.set_agent_preview(foreign);
+    if foreign {
+        report["draft"].take();
+    } else if tool.get_message() == AGENT_WORKS {
+        tool.set_message("".into());
+    }
     let draft = &report["draft"];
     tool.set_start(place_label(&draft["start"]).into());
     tool.set_end(place_label(&draft["end"]).into());
@@ -59,8 +68,17 @@ fn present(tool: &RopeTool, session: &Session) {
         draft["owner"] == Actor::User.label()
             && draft["valid"] == true
             && draft["ready"] == true
-            && draft["picking_endpoint"].is_null(),
+            && draft["picking_endpoint"].is_null()
+            && has_settings_of_panel(tool, draft),
     );
+}
+
+fn has_settings_of_panel(tool: &RopeTool, draft: &Value) -> bool {
+    request(tool).is_ok_and(|request| {
+        draft["material"] == request.material
+            && draft["slack"] == request.slack
+            && draft["width"] == request.width
+    })
 }
 
 fn load(tool: &RopeTool, draft: &Value) {
@@ -75,23 +93,35 @@ fn load(tool: &RopeTool, draft: &Value) {
     }
 }
 
-fn owned_token(session: &mut Session) -> Option<u64> {
-    let report = session.get_rope_placement();
-    let draft = &report["draft"];
-    let token = draft["token"].as_u64()?;
-    if draft["owner"] == Actor::User.label() {
-        return Some(token);
-    }
-    session.review_rope_placement(Actor::User, token).ok()?["draft"]["token"].as_u64()
+/// An agent works on a rope that it could still place.
+fn is_foreign(draft: &Value) -> bool {
+    draft["owner"].is_string()
+        && draft["owner"] != Actor::User.label()
+        && (draft["valid"] == true || !draft["picking_endpoint"].is_null())
 }
 
+fn own_token(session: &Session) -> Option<u64> {
+    let report = session.get_rope_placement();
+    let draft = &report["draft"];
+    draft["token"]
+        .as_u64()
+        .filter(|_| draft["owner"] == Actor::User.label())
+}
+
+/// The ends that are already set stay when only a setting is wrong.
 fn current_token(tool: &RopeTool, session: &mut Session) -> Result<u64, String> {
     let request = request(tool)?;
-    if let Some(token) = owned_token(session) {
-        if let Ok(report) = session.update_rope_placement(Actor::User, token, request.clone()) {
-            return draft_token(&report);
+    let report = session.get_rope_placement();
+    let draft = &report["draft"];
+    if is_foreign(draft) {
+        return Err(AGENT_WORKS.into());
+    }
+    if let Some(token) = draft["token"].as_u64() {
+        if draft["valid"] == true {
+            return draft_token(&session.update_rope_placement(Actor::User, token, request)?);
         }
-        session.cancel_rope_placement(Actor::User, token)?;
+        let report = session.review_rope_placement(Actor::User, token)?;
+        session.cancel_rope_placement(Actor::User, draft_token(&report)?)?;
     }
     let snapshot = session.rope_placement_stamp();
     draft_token(&session.begin_rope_placement(Actor::User, request, &snapshot)?)
@@ -104,19 +134,46 @@ fn draft_token(report: &Value) -> Result<u64, String> {
 }
 
 fn cancel(session: &mut Session) {
-    if let Some(token) = owned_token(session) {
+    if let Some(token) = own_token(session) {
         let _ = session.cancel_rope_placement(Actor::User, token);
     }
+}
+
+fn next_end(draft: &Value) -> i32 {
+    match draft["picking_endpoint"].as_str() {
+        Some("start") => 0,
+        Some(_) => 1,
+        None => i32::from(!draft["start"].is_null()),
+    }
+}
+
+fn take_over(tool: &RopeTool, session: &mut Session) -> Result<(), String> {
+    let mut report = session.get_rope_placement();
+    let draft = report["draft"].take();
+    let token = draft["token"]
+        .as_u64()
+        .ok_or("The agent has closed its rope.")?;
+    session.review_rope_placement(Actor::User, token)?;
+    load(tool, &draft);
+    tool.set_next_end(next_end(&draft));
+    tool.set_preview_due(false);
+    tool.set_message("".into());
+    show_material(tool, session);
+    present(tool, session);
+    Ok(())
 }
 
 pub fn open(app: &AppWindow, session: &mut Session) {
     let tool = app.global::<RopeTool>();
     tool.set_message("".into());
     tool.set_summary("".into());
-    let _ = owned_token(session);
-    let draft = session.get_rope_placement()["draft"].take();
-    load(&tool, &draft);
-    tool.set_next_end(i32::from(!draft["start"].is_null()));
+    if own_token(session).is_some() {
+        let draft = session.get_rope_placement()["draft"].take();
+        load(&tool, &draft);
+        tool.set_next_end(next_end(&draft));
+    } else {
+        tool.set_next_end(0);
+    }
     show_material(&tool, session);
     present(&tool, session);
 }
@@ -170,8 +227,8 @@ pub fn place(
     picked.map(|_| ())
 }
 
-fn apply(tool: &RopeTool, session: &mut Session) -> Result<(), String> {
-    let token = current_token(tool, session)?;
+fn apply(session: &mut Session) -> Result<(), String> {
+    let token = own_token(session).ok_or("Click the start and the end of the rope first.")?;
     session.apply_rope_placement(Actor::User, token)?;
     Ok(())
 }
@@ -207,8 +264,7 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         move || {
             link.with(|app, session| {
                 let tool = app.global::<RopeTool>();
-                let started = !session.get_rope_placement()["draft"].is_null();
-                let result = if started {
+                let result = if own_token(session).is_some() {
                     current_token(&tool, session).map(|_| ())
                 } else {
                     request(&tool).map(|_| ())
@@ -218,12 +274,23 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
             });
         }
     });
+    tool.on_take_over({
+        let link = link.clone();
+        move || {
+            link.with(|app, session| {
+                let tool = app.global::<RopeTool>();
+                if let Err(error) = take_over(&tool, session) {
+                    tool.set_message(error.into());
+                }
+            });
+        }
+    });
     tool.on_apply({
         let link = link.clone();
         move || {
             let applied = link.with(|app, session| {
                 let tool = app.global::<RopeTool>();
-                let result = apply(&tool, session);
+                let result = apply(session);
                 present(&tool, session);
                 match result {
                     Ok(()) => {

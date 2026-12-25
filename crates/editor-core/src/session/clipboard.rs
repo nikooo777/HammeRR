@@ -227,12 +227,14 @@ impl Session {
         let State {
             preview, refused, ..
         } = &self.geometry.clipboard;
-        let Some(preview) = preview else {
-            return self.can_try_again(PASTE, *refused);
-        };
-        self.checked_paste(preview.token).is_ok()
-            && self.may_renew(&[PASTE])
-            && self.has_other_instances(&preview.document, preview.reach.as_ref())
+        if self.can_try_again(&[PASTE], *refused) {
+            return true;
+        }
+        preview.as_ref().is_some_and(|preview| {
+            self.checked_paste(preview.token).is_ok()
+                && self.may_renew(&[PASTE])
+                && self.has_other_instances(&preview.document, preview.reach.as_ref())
+        })
     }
 
     pub fn can_restore_cut_names(&self) -> bool {

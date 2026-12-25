@@ -182,6 +182,7 @@ impl DocumentWindow {
         }
         self.set_preview_activity(active)?;
         app.set_workspace_active(active);
+        app.global::<crate::DuePreview>().set_hidden(!active);
         Ok(())
     }
 

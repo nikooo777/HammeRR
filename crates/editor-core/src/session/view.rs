@@ -179,6 +179,9 @@ impl Session {
             view.rope_preview = value;
         }
         if let Some(value) = update.selection_tint {
+            if view.selection_tint == value {
+                self.tint_choices.set(self.tint_choices.get() + 1);
+            }
             view.selection_tint = value;
         }
         if let Some(value) = update.selection_outlines {

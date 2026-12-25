@@ -4,9 +4,10 @@ use glam::DVec3;
 use map_core::subobject::{Component, ComponentTransform, WeldTarget};
 use slint::{ComponentHandle, Model, VecModel};
 
+use crate::docked_tool::WAITS_TO_START;
 use crate::runtime::{DocumentAccess, DocumentContinuation, SharedSession, lock};
 use crate::session::component_picking::Kind;
-use crate::session::{Actor, SelectMode, Session};
+use crate::session::{Actor, COMPONENT_PICKING, SelectMode, Session};
 use crate::{AppWindow, ComponentCreaseRow, ComponentRow, ReshapeTool};
 
 fn key(component: &Component) -> String {
@@ -1471,6 +1472,8 @@ fn saved_partition_action(window: &ReshapeTool, shared: &SharedSession, remove: 
     window.set_message(result.err().unwrap_or_default().into());
 }
 
+const CHECK_FIRST: &str = "Check the preview, then apply it.";
+
 fn selection_key(session: &Session) -> String {
     format!("{:?}", session.component_selection())
 }
@@ -1482,7 +1485,7 @@ fn preview_new_shape(window: &ReshapeTool) {
     }
 }
 
-pub fn refresh_changed(window: &ReshapeTool, session: &Session) {
+pub fn refresh_changed(window: &ReshapeTool, session: &mut Session) {
     if window.get_stamp() != session.component_stamp() {
         let picked = window.get_seen_revision() == session.document().revision().to_string()
             && window.get_seen_selection() != selection_key(session);
@@ -1490,6 +1493,9 @@ pub fn refresh_changed(window: &ReshapeTool, session: &Session) {
         if picked {
             preview_new_shape(window);
         }
+    }
+    if window.get_waits_to_start() {
+        start_picking(window, session);
     }
 }
 
@@ -1508,17 +1514,33 @@ fn selection(
 }
 
 fn picking(window: &ReshapeTool, shared: &SharedSession, enabled: bool) {
+    pick(window, &mut lock(shared), enabled);
+}
+
+fn pick(window: &ReshapeTool, session: &mut Session, enabled: bool) {
+    window.set_waits_to_start(false);
     let kind = match window.get_kind() {
         1 => Kind::Vertex,
         2 => Kind::Face,
         _ => Kind::Edge,
     };
-    let mut session = lock(shared);
     let ids = session.component_solids();
     let result =
         session.set_component_picking(enabled.then_some(kind), &ids, window.get_stamp().as_str());
-    refresh(window, &session);
+    refresh(window, session);
     window.set_message(result.err().unwrap_or_default().into());
+}
+
+/// Picking corners ends what agents have open, so it waits for them.
+fn start_picking(window: &ReshapeTool, session: &mut Session) {
+    if window.get_picking() || !window.get_token().is_empty() {
+        window.set_waits_to_start(false);
+    } else if !session.has_agent_work_at_risk(&["components", COMPONENT_PICKING]) {
+        pick(window, session, true);
+    } else {
+        window.set_waits_to_start(true);
+        window.set_message(WAITS_TO_START.into());
+    }
 }
 
 fn edited(window: &ReshapeTool, shared: &SharedSession) {
@@ -1706,6 +1728,10 @@ fn apply(window: &ReshapeTool, shared: &SharedSession, materialize_face_cuts: bo
     window.set_preview_due(false);
     if !window.get_ready() && window.get_operation() != 6 {
         preview_edit(window, shared);
+        if window.get_ready() {
+            window.set_message(CHECK_FIRST.into());
+        }
+        return;
     }
     if !window.get_ready()
         || (materialize_face_cuts
@@ -2311,9 +2337,13 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         move || {
             with_window(&window, &target, |window, shared| {
                 let mut session = lock(shared);
-                if session.component_stamp() == window.get_stamp().as_str() {
-                    let _ = session.set_component_picking(None, &[], window.get_stamp().as_str());
+                let is_of_agent = ["components", COMPONENT_PICKING]
+                    .into_iter()
+                    .any(|kind| session.is_draft_of_agent(kind));
+                if !is_of_agent || session.component_stamp() == window.get_stamp().as_str() {
+                    session.clear_component_edit();
                 }
+                window.set_waits_to_start(false);
             });
             if let Some(app) = window.upgrade() {
                 app.invoke_finish_tool();
@@ -2328,9 +2358,7 @@ pub fn open(app: &AppWindow, shared: &SharedSession) {
     tool.set_preview_due(false);
     refresh(&tool, &lock(shared));
     refresh_material_previews(&tool, &lock(shared));
-    if !tool.get_picking() && tool.get_token().is_empty() {
-        picking(&tool, shared, true);
-    }
+    start_picking(&tool, &mut lock(shared));
 }
 
 pub fn refresh_material_previews(window: &ReshapeTool, session: &Session) {

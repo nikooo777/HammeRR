@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
-use map_core::surface::{Alignment, Justify, PaintMode, SurfaceEdit};
+use map_core::surface::{Alignment, FaceId, Justify, PaintMode, SurfaceEdit};
 use slint::{ComponentHandle, SharedString};
 use source_formats::vmf::Side;
 
 use crate::count::count;
-use crate::docked_tool::Link;
-use crate::face_edit_ui::{FaceDraft, lightmap_scale, number, shared_material};
+use crate::docked_tool::{Link, PREVIEW_REMOVED, WAITS_TO_START};
+use crate::face_edit_ui::{FaceDraft, Lost, lightmap_scale, number, shared_material};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
 use crate::ui::{common_face_number, preview_image};
@@ -109,28 +109,6 @@ fn patch(tool: &TextureTool) -> Result<SurfaceEdit, String> {
     })
 }
 
-fn keep_variation(
-    tool: &TextureTool,
-    session: &mut Session,
-    draft: &FaceDraft,
-) -> Result<(), String> {
-    if !tool.get_varying() {
-        return Ok(());
-    }
-    tool.set_varying(false);
-    let [old_u, old_v] = shared_offsets(session);
-    draft.commit(session)?;
-    draft.follow(session);
-    let [new_u, new_v] = shared_offsets(session);
-    if tool.get_shift_u() == old_u {
-        tool.set_shift_u(new_u);
-    }
-    if tool.get_shift_v() == old_v {
-        tool.set_shift_v(new_v);
-    }
-    Ok(())
-}
-
 fn follow_changed_faces(
     tool: &TextureTool,
     session: &Session,
@@ -143,23 +121,25 @@ fn follow_changed_faces(
     checked
 }
 
-fn renew_lost_preview(
-    tool: &TextureTool,
-    session: &mut Session,
-    draft: &FaceDraft,
-) -> Result<(), String> {
-    if !draft.lost_preview(session) {
-        return Ok(());
+fn show_waiting(tool: &TextureTool, waits: Option<&'static str>) {
+    if waits.is_some() || tool.get_message() == WAITS_TO_START {
+        tool.set_message(waits.unwrap_or_default().into());
     }
+}
+
+fn note_lost_preview(tool: &TextureTool, session: &Session, draft: &FaceDraft) {
+    let Some(lost) = draft.lost_preview(session) else {
+        return;
+    };
     tool.set_ready(false);
-    if tool.get_varying() {
-        return preview_variation(tool, session, draft);
+    match lost {
+        Lost::Closed => tool.set_preview_due(true),
+        Lost::Replaced => tool.set_message(PREVIEW_REMOVED.into()),
     }
-    tool.set_preview_due(true);
-    Ok(())
 }
 
 fn preview(tool: &TextureTool, session: &mut Session, draft: &FaceDraft) {
+    tool.set_preview_due(false);
     if let Err(error) = follow_changed_faces(tool, session, draft) {
         tool.set_message(error.into());
         return;
@@ -168,11 +148,13 @@ fn preview(tool: &TextureTool, session: &mut Session, draft: &FaceDraft) {
     if faces.is_empty() {
         return;
     }
-    let result = renew_lost_preview(tool, session, draft)
-        .and_then(|()| keep_variation(tool, session, draft))
-        .and_then(|()| patch(tool))
-        .and_then(|patch| session.edit_faces(Actor::User, &faces, patch, false, true));
-    tool.set_preview_due(false);
+    let result = patch(tool).and_then(|patch| {
+        if tool.get_varying() {
+            preview_variation(tool, session, &faces, patch)
+        } else {
+            session.edit_faces(Actor::User, &faces, patch, false, true)
+        }
+    });
     match result {
         Ok(_) => {
             tool.set_ready(draft.remember(session));
@@ -189,13 +171,10 @@ fn preview(tool: &TextureTool, session: &mut Session, draft: &FaceDraft) {
 
 fn commit(tool: &TextureTool, session: &mut Session, draft: &FaceDraft) -> Result<(), String> {
     follow_changed_faces(tool, session, draft)?;
-    renew_lost_preview(tool, session, draft)?;
     if tool.get_preview_due() {
-        tool.set_preview_due(false);
         preview(tool, session, draft);
     }
     tool.set_ready(false);
-    tool.set_varying(false);
     if let Some(changed) = draft.commit(session)? {
         load(tool, session, draft);
         tool.set_summary(format!("Changed {}", count(changed, "face", "faces")).into());
@@ -256,26 +235,28 @@ fn variation_limits(tool: &TextureTool) -> Result<[f64; 2], String> {
 fn vary(tool: &TextureTool, session: &mut Session, draft: &FaceDraft) -> Result<(), String> {
     follow_changed_faces(tool, session, draft)?;
     variation_limits(tool)?;
-    if !tool.get_varying() {
-        commit(tool, session, draft)?;
-        load(tool, session, draft);
-    }
-    preview_variation(tool, session, draft)
+    tool.set_varying(true);
+    preview(tool, session, draft);
+    Ok(())
 }
 
+/// An offset that nobody entered must not undo the variation.
 fn preview_variation(
     tool: &TextureTool,
     session: &mut Session,
-    draft: &FaceDraft,
-) -> Result<(), String> {
-    let [limit_u, limit_v] = variation_limits(tool)?;
-    let faces = session.selected_faces();
+    faces: &[FaceId],
+    mut patch: SurfaceEdit,
+) -> Result<usize, String> {
+    let limits = variation_limits(tool)?;
+    let [stored_u, stored_v] = shared_offsets(session);
+    if tool.get_shift_u() == stored_u {
+        patch.shift_u = None;
+    }
+    if tool.get_shift_v() == stored_v {
+        patch.shift_v = None;
+    }
     let seed = tool.get_shuffle() as u32;
-    session.vary_face_uv(Actor::User, &faces, seed, limit_u, limit_v, true)?;
-    tool.set_ready(draft.remember(session));
-    tool.set_varying(true);
-    tool.set_summary("".into());
-    Ok(())
+    session.preview_varied_faces(faces, seed, limits, &patch)
 }
 
 fn report_change(tool: &TextureTool, result: Result<usize, String>) {
@@ -356,9 +337,8 @@ impl Controller {
                     if shuffle {
                         tool.set_shuffle(tool.get_shuffle().wrapping_add(1));
                     }
-                    match vary(&tool, session, &draft) {
-                        Ok(()) => tool.set_message("".into()),
-                        Err(error) => tool.set_message(error.into()),
+                    if let Err(error) = vary(&tool, session, &draft) {
+                        tool.set_message(error.into());
                     }
                 });
             }
@@ -402,9 +382,6 @@ impl Controller {
         let tool = app.global::<TextureTool>();
         tool.set_message("".into());
         tool.set_summary("".into());
-        if self.draft.is_open() {
-            self.keep_changes(session);
-        }
         self.draft.open(session);
         load(&tool, session, &self.draft);
     }
@@ -414,10 +391,9 @@ impl Controller {
             return;
         };
         let tool = app.global::<TextureTool>();
+        show_waiting(&tool, self.draft.continue_start(session));
         if self.draft.has_same_faces(session) {
-            if let Err(error) = renew_lost_preview(&tool, session, &self.draft) {
-                tool.set_message(error.into());
-            }
+            note_lost_preview(&tool, session, &self.draft);
             show_sample(&tool, session);
         } else {
             load(&tool, session, &self.draft);

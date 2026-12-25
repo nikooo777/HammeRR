@@ -168,6 +168,11 @@ impl Session {
         Ok(())
     }
 
+    pub(super) fn is_rope_placement_unusable(&self) -> bool {
+        let draft = self.geometry.rope_placement.draft.as_ref();
+        draft.is_some_and(|draft| self.checked_rope_placement(draft.token).is_err())
+    }
+
     fn checked_rope_placement(&self, token: u64) -> Result<&Draft, String> {
         let draft = self
             .geometry

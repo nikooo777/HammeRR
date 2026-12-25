@@ -266,12 +266,19 @@ fn preview(tool: &PasteTool, session: &mut Session) {
                 && seen_instances != tool.get_seen_instances()
         });
     if let Some(changed) = changed.or(is_new.then_some(INSTANCE_CHANGED)) {
-        tool.set_held(true);
+        tool.set_held(tool.get_held() + 1);
         tool.set_message(changed.into());
     }
 }
 
-pub fn cancel(session: &mut Session) {
+/// The panel closes only what it shows.
+fn cancel(tool: &PasteTool, session: &mut Session) {
+    if tool.get_token() == token(session) {
+        discard_preview(session);
+    }
+}
+
+pub fn discard_preview(session: &mut Session) {
     if let Some(token) = session.paste_token() {
         let _ = session.cancel_paste(token);
     }
@@ -281,7 +288,7 @@ pub fn open(app: &AppWindow, session: &mut Session) {
     let tool = app.global::<PasteTool>();
     tool.set_message("".into());
     tool.set_preview_due(false);
-    tool.set_held(false);
+    tool.set_held(0);
     tool.set_promised_old_names(false);
     tool.set_import_failed(false);
     tool.set_seen_instances("".into());
@@ -348,10 +355,35 @@ pub fn refresh(tool: &PasteTool, session: &mut Session, may_renew: bool) {
             }
             None => PREVIEW_REMOVED,
         };
-        tool.set_held(true);
+        tool.set_held(tool.get_held() + 1);
         tool.set_message(message.into());
     }
     present(tool, session);
+}
+
+/// Works with the settings of the preview, because its bounds belong to them.
+fn move_to(
+    tool: &PasteTool,
+    session: &mut Session,
+    camera: render::Camera,
+    pointer: Pointer,
+) -> Result<(), String> {
+    let (options, (mins, maxs)) = session
+        .paste_options()
+        .zip(session.paste_preview_bounds())
+        .ok_or("Fix the settings in the panel first.")?;
+    let base = ((mins + maxs) * 0.5).with_z(mins.z);
+    let target = resting_point(session, camera, pointer, [mins, maxs])?;
+    let spatial = session.spatial();
+    let mut moved = target.point - base;
+    if spatial.snap {
+        for axis in target.along {
+            moved[axis] = (moved[axis] / spatial.grid_size).round() * spatial.grid_size;
+        }
+    }
+    let placed = (options.offset + moved) * STEPS_PER_UNIT;
+    set_vector(tool, OFFSET, placed.round() / STEPS_PER_UNIT);
+    Ok(())
 }
 
 pub fn place(
@@ -364,21 +396,13 @@ pub fn place(
         preview(tool, session);
         return Ok(());
     }
-    let (mins, maxs) = session
-        .paste_preview_bounds()
-        .ok_or("Fix the settings in the panel first.")?;
-    let base = ((mins + maxs) * 0.5).with_z(mins.z);
-    let target = resting_point(session, camera, pointer, [mins, maxs])?;
-    let spatial = session.spatial();
-    let mut moved = target.point - base;
-    if spatial.snap {
-        for axis in target.along {
-            moved[axis] = (moved[axis] / spatial.grid_size).round() * spatial.grid_size;
-        }
-    }
-    let placed = (offset(tool)? + moved) * STEPS_PER_UNIT;
-    set_vector(tool, OFFSET, placed.round() / STEPS_PER_UNIT);
+    let had_other_settings = tool.get_refused();
+    move_to(tool, session, camera, pointer)?;
     preview(tool, session);
+    if had_other_settings && !tool.get_refused() {
+        move_to(tool, session, camera, pointer)?;
+        preview(tool, session);
+    }
     Ok(())
 }
 
@@ -432,7 +456,7 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                 }
                 let Some(token) = session
                     .paste_token()
-                    .filter(|_| tool.get_ready() && !tool.get_held())
+                    .filter(|_| tool.get_ready() && tool.get_held() == 0)
                 else {
                     return false;
                 };
@@ -461,7 +485,7 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         }
     });
     tool.on_cancel(move || {
-        link.with(|_, session| cancel(session));
+        link.with(|app, session| cancel(&app.global::<PasteTool>(), session));
         link.finish();
     });
 }

@@ -252,8 +252,10 @@ impl Interaction {
         }
         if let Some(token) = self.clip_drag.take() {
             if session.clip_drag().is_some_and(|d| d.token == token) {
-                session.update_clip_drag(token, Some(pointer), None)?;
-                session.finish_clip_drag(token)?;
+                session
+                    .update_clip_drag(token, Some(pointer), None)
+                    .and_then(|()| session.finish_clip_drag(token))
+                    .inspect_err(|_| drop(session.cancel_clip_drag(token)))?;
             }
             return Ok(true);
         }
@@ -274,8 +276,10 @@ impl Interaction {
                 .component_drag()
                 .is_some_and(|drag| drag.token == token)
             {
-                session.update_component_drag(token, Some(pointer), None)?;
-                session.commit_component_drag(Actor::User, token)?;
+                session
+                    .update_component_drag(token, Some(pointer), None)
+                    .and_then(|()| session.commit_component_drag(Actor::User, token))
+                    .inspect_err(|_| drop(session.cancel_component_drag(token)))?;
             }
             return Ok(true);
         }
@@ -327,8 +331,10 @@ impl Interaction {
                 session.cancel_paint_selection(token)?;
                 return Err("Viewport resized; start a new paint stroke".into());
             }
-            session.update_active_stroke(token, &[pointer.position])?;
-            session.commit_active_stroke(Actor::User, token)?;
+            session
+                .update_active_stroke(token, &[pointer.position])
+                .and_then(|()| session.commit_active_stroke(Actor::User, token))
+                .inspect_err(|_| drop(session.cancel_paint_selection(token)))?;
             return Ok(true);
         }
         if let Some(epoch) = self.handle_epoch.take() {
@@ -342,8 +348,10 @@ impl Interaction {
                     (pointer.position - start.position).length() >= DRAG_THRESHOLD
                 });
             if session.transform_preview().is_some() || moved {
-                session.update_transform_drag(Some(pointer), None)?;
-                session.commit_transform_preview(Actor::User)?;
+                session
+                    .update_transform_drag(Some(pointer), None)
+                    .and_then(|_| session.commit_transform_preview(Actor::User))
+                    .inspect_err(|_| session.cancel_transform_preview())?;
             } else {
                 session.cancel_transform_preview();
             }
@@ -358,16 +366,40 @@ impl Interaction {
         if (pointer.position - drag.start.position).length() < DRAG_THRESHOLD {
             return Ok(false);
         }
-        session.preview_area_selection(
-            Actor::User,
-            drag.camera,
-            drag.start,
-            pointer.position,
-            session.area_rule(),
-            drag.mode,
-        )?;
-        session.commit_area_selection()?;
+        session
+            .preview_area_selection(
+                Actor::User,
+                drag.camera,
+                drag.start,
+                pointer.position,
+                session.area_rule(),
+                drag.mode,
+            )
+            .and_then(|_| session.commit_area_selection())
+            .inspect_err(|_| session.cancel_area_selection())?;
         Ok(true)
+    }
+
+    /// Whether this movement begins to draw a selection box, which ends previews.
+    pub fn begins_box(&self, session: &Session, pointer: Pointer) -> bool {
+        self.area.as_ref().is_some_and(|drag| {
+            session.area_preview().is_none()
+                && Self::area_current(session, drag, pointer)
+                && (pointer.position - drag.start.position).length() >= DRAG_THRESHOLD
+        })
+    }
+
+    /// Whether a press begins to paint or to move something, which ends previews.
+    pub fn begins_gesture(session: &Session, pointer: Pointer) -> bool {
+        session.paint_enabled() || session.pick_transform_handle(pointer).is_some()
+    }
+
+    /// The box can go on after an edit that the drag itself caused.
+    pub fn accept_edit(&mut self, session: &Session) {
+        if let Some(drag) = &mut self.area {
+            drag.epoch = session.interaction_epoch();
+            drag.revision = session.document().revision();
+        }
     }
 
     fn area_current(session: &Session, drag: &AreaDrag, pointer: Pointer) -> bool {
@@ -380,6 +412,7 @@ impl Interaction {
             && drag.start.size == pointer.size
     }
 
+    /// Ends only what this pointer began, never what replaced it meanwhile.
     pub fn cancel(&mut self, session: &mut Session) {
         if let Some(token) = self.clip_drag.take() {
             let _ = session.cancel_clip_drag(token);
@@ -390,14 +423,16 @@ impl Interaction {
         }
         self.component = None;
         self.partition = None;
-        self.area = None;
-        self.handle_epoch = None;
         if let Some(token) = self.paint_token.take() {
             let _ = session.cancel_paint_selection(token);
-            return;
         }
-        session.cancel_transform_preview();
-        session.cancel_area_selection();
+        let epoch = session.interaction_epoch();
+        if self.area.take().is_some_and(|drag| drag.epoch == epoch) {
+            session.cancel_area_selection();
+        }
+        if self.handle_epoch.take() == Some(epoch) {
+            session.cancel_transform_preview();
+        }
     }
 
     pub fn active(&self) -> bool {

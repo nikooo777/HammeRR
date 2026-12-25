@@ -638,7 +638,11 @@ export component ToolFooter inherits VerticalLayout {
 /// preview that is still there was made with other settings.
 export global DuePreview {
     in-out property <bool> paused;
+    /// The map of the panel is not the one that is shown.
+    in property <bool> hidden;
     in-out property <string> reason;
+    /// The panel wants a preview by itself. A new setting is due in the panel.
+    in-out property <bool> follows;
     /// The previews that were there when it was paused.
     in-out property <string> beside;
     callback opened();
@@ -655,7 +659,9 @@ export component ToolPanel inherits VerticalLayout {
     in property <string> apply-text: "Apply";
     in property <bool> ready;
     in-out property <bool> preview-due;
-    in-out property <bool> held;
+    /// How often a preview changed by itself while Apply is held back.
+    in-out property <int> held;
+    private property <int> waited-for: 1;
     callback preview();
     callback apply();
     callback cancel();
@@ -667,8 +673,8 @@ export component ToolPanel inherits VerticalLayout {
         return true;
     }
     function apply-shown() {
-        if root.preview-due && !root.show-due() { return; }
-        if root.ready && !root.held && !DuePreview.paused { root.apply(); }
+        if (root.preview-due || DuePreview.follows) && !root.show-due() { return; }
+        if root.ready && root.held == 0 && !DuePreview.paused { root.apply(); }
     }
     keys := FocusScope {
         vertical-stretch: 1;
@@ -680,13 +686,17 @@ export component ToolPanel inherits VerticalLayout {
         key-pressed(event) => { if event.text == Key.Escape { root.cancel(); accept } else { reject } }
         Timer {
             interval: 150ms;
-            running: root.preview-due;
-            triggered => { root.show-due(); }
+            running: (root.preview-due || DuePreview.follows) && !DuePreview.hidden;
+            // It can run out once more after the preview was called off.
+            triggered => { if root.preview-due || DuePreview.follows { root.show-due(); } }
         }
         Timer {
             interval: 300ms;
-            running: root.held;
-            triggered => { root.held = false; }
+            running: root.held > 0;
+            triggered => {
+                if root.held > root.waited-for { root.waited-for = root.held; }
+                else { root.held = 0; root.waited-for = 1; }
+            }
         }
         VerticalLayout {
             ScrollView {
@@ -708,7 +718,7 @@ export component ToolPanel inherits VerticalLayout {
                 shows-summary: (root.message == "" || root.ready) && !DuePreview.paused;
                 cancel-text: root.cancel-text;
                 apply-text: root.apply-text;
-                ready: (root.ready || root.preview-due) && !root.held && !DuePreview.paused;
+                ready: (root.ready || root.preview-due || DuePreview.follows) && root.held == 0 && !DuePreview.paused;
                 apply => { root.apply-shown(); }
                 cancel => { root.cancel(); }
             }

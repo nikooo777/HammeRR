@@ -2735,7 +2735,6 @@ export component AppWindow inherits Window {
     callback clip-terrain-mode-changed();
     callback clip-blend-mode-changed();
     callback clip-neighbor-partition-changed();
-    callback clip-inputs-changed();
     callback apply-clip();
     callback cancel-clip();
     callback apply-transform();
@@ -2947,14 +2946,17 @@ export component AppWindow inherits Window {
         : root.docked-tool == DockedTool.shape ? "Click to move the shape there · Enter adds it · Esc cancels"
         : root.surface-picking ? "Click the target in the viewport · Esc stops picking"
         : "Click to change the selection · Enter applies · Esc cancels";
-    public function open-tool(tool: DockedTool) {
+    /// Returns whether the tool was not open before. An open one only comes to the front.
+    public function open-tool(tool: DockedTool) -> bool {
+        let is-new = root.docked-tool != tool;
         if root.clipping { root.cancel-clip(); }
-        if root.docked-tool != tool { root.cancel-tool(); }
+        if is-new { root.cancel-tool(); }
         root.docked-tool = tool;
-        root.tool-openings += 1;
         if root.drawing-block && root.viewport-tool { root.create-block(); }
         root.dock-tab = 3;
+        return is-new;
     }
+    public function restart-previews() { root.tool-openings += 1; }
     public function finish-tool() {
         root.docked-tool = DockedTool.none;
         if root.dock-tab == 3 { root.dock-tab = 0; }
@@ -2980,7 +2982,7 @@ export component AppWindow inherits Window {
         else if root.docked-tool == DockedTool.terrain { TerrainTool.cancel(); }
         else if root.docked-tool == DockedTool.reshape { ReshapeTool.cancel(); }
     }
-    function show-due-preview() {
+    public function show-due-preview() {
         if root.docked-tool == DockedTool.hollow && HollowTool.preview-due { HollowTool.preview-due = false; HollowTool.preview-edit(); }
         else if root.docked-tool == DockedTool.carve && CarveTool.preview-due { CarveTool.preview-due = false; CarveTool.preview-edit(); }
         else if root.docked-tool == DockedTool.merge && MergeTool.preview-due { MergeTool.preview-due = false; MergeTool.preview-edit(); }
@@ -3014,13 +3016,13 @@ export component AppWindow inherits Window {
         if root.docked-tool == DockedTool.hollow && HollowTool.ready { HollowTool.apply(); return true; }
         if root.docked-tool == DockedTool.carve && CarveTool.ready { CarveTool.apply(); return true; }
         if root.docked-tool == DockedTool.merge && MergeTool.ready { MergeTool.apply(); return true; }
-        if (root.docked-tool == DockedTool.array || root.docked-tool == DockedTool.scatter) && RepeatTool.ready && !RepeatTool.held { RepeatTool.apply(); return true; }
+        if (root.docked-tool == DockedTool.array || root.docked-tool == DockedTool.scatter) && RepeatTool.ready && RepeatTool.held == 0 { RepeatTool.apply(); return true; }
         if root.docked-tool == DockedTool.placement && PlacementTool.ready { PlacementTool.apply(); return true; }
         if root.docked-tool == DockedTool.shape && ShapeTool.ready { ShapeTool.apply(); return true; }
         if root.docked-tool == DockedTool.polygon && PolygonTool.ready { PolygonTool.apply(); return true; }
         if root.docked-tool == DockedTool.rope && RopeTool.ready { RopeTool.apply(); return true; }
-        if root.docked-tool == DockedTool.paste && PasteTool.ready && !PasteTool.held { PasteTool.apply(); return true; }
-        if root.docked-tool == DockedTool.volume && VolumeTool.ready && !VolumeTool.held { VolumeTool.apply(); return true; }
+        if root.docked-tool == DockedTool.paste && PasteTool.ready && PasteTool.held == 0 { PasteTool.apply(); return true; }
+        if root.docked-tool == DockedTool.volume && VolumeTool.ready && VolumeTool.held == 0 { VolumeTool.apply(); return true; }
         if root.docked-tool == DockedTool.reshape && ReshapeTool.can-apply && !ReshapeTool.cutting { ReshapeTool.apply(); return true; }
         if root.docked-tool == DockedTool.texture && TextureTool.ready { TextureTool.apply(); return true; }
         if root.docked-tool == DockedTool.group-texture && GroupTextureTool.ready { GroupTextureTool.apply(); return true; }

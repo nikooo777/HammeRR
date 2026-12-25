@@ -11,6 +11,33 @@ impl Session {
         max_shift_v: f64,
         preview: bool,
     ) -> Result<usize, String> {
+        let edits = self.varied_offsets(faces, seed, [max_shift_u, max_shift_v])?;
+        if max_shift_u == 0.0 && max_shift_v == 0.0 {
+            return Ok(0);
+        }
+        self.preview_or_apply_faces(actor, edits, preview)
+    }
+
+    /// Shifts each face, then changes what else was entered, as one edit.
+    pub fn preview_varied_faces(
+        &mut self,
+        faces: &[FaceId],
+        seed: u32,
+        max_shifts: [f64; 2],
+        patch: &SurfaceEdit,
+    ) -> Result<usize, String> {
+        let mut edits = self.varied_offsets(faces, seed, max_shifts)?;
+        let patched = edits.iter().map(|(face, _)| (*face, patch.clone()));
+        edits.extend(patched.collect::<Vec<_>>());
+        self.preview_or_apply_faces(Actor::User, edits, true)
+    }
+
+    fn varied_offsets(
+        &self,
+        faces: &[FaceId],
+        seed: u32,
+        [max_shift_u, max_shift_v]: [f64; 2],
+    ) -> Result<Vec<(FaceId, SurfaceEdit)>, String> {
         self.ensure_not_closing()?;
         if [max_shift_u, max_shift_v]
             .into_iter()
@@ -44,10 +71,7 @@ impl Session {
                 },
             ));
         }
-        if max_shift_u == 0.0 && max_shift_v == 0.0 {
-            return Ok(0);
-        }
-        self.preview_or_apply_faces(actor, edits, preview)
+        Ok(edits)
     }
 }
 

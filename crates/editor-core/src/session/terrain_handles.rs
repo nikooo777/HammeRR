@@ -94,6 +94,11 @@ impl Session {
             active.drag = None;
         }
     }
+    pub(super) fn are_terrain_handles_unusable(&self) -> bool {
+        let active = self.terrain_handles.active.as_ref();
+        active.is_some_and(|active| self.checked_terrain_move(active.token).is_err())
+    }
+
     fn checked_terrain_move(&self, token: u64) -> Result<&Move, String> {
         let active = self
             .terrain_handles
@@ -157,7 +162,8 @@ impl Session {
         faces: &[FaceId],
         mask: u64,
     ) -> Result<u64, String> {
-        if self.terrain_handles.active.is_some()
+        let is_open = self.terrain_handles.active.is_some();
+        if is_open && !self.are_terrain_handles_unusable()
             || !std::ptr::eq(self.render_document(), &self.document)
         {
             return Err("Apply or cancel the active preview or terrain handles first".into());
@@ -275,6 +281,7 @@ impl Session {
         pointer: Option<Pointer>,
         amount: Option<DVec2>,
     ) -> Result<usize, String> {
+        self.require_own_gesture("terrain_drag")?;
         let active = self.checked_terrain_move(token)?;
         let drag = active
             .drag
@@ -326,6 +333,7 @@ impl Session {
     }
 
     pub fn finish_terrain_move_drag(&mut self, token: u64) -> Result<u64, String> {
+        self.require_own_gesture("terrain_drag")?;
         let active = self.checked_terrain_move(token)?;
         if let Some(error) = &active.error {
             return Err(error.clone());

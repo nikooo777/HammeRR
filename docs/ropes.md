@@ -26,8 +26,8 @@ Clicks go through trigger volumes, because nothing can hang on one.
 Add or cancel the rope before saving, compiling or playing.
 
 The panel starts with `cable/rope`, Slack 150 and Width 2. Use `cable/cable` or
-`cable/chain` when the mounted game supplies them. If an agent has started a rope,
-**Place rope** takes it over.
+`cable/chain` when the mounted game supplies them. If an agent is placing a rope,
+click **Take over** to go on with it.
 
 **Slack** is the native length setting. Its nominal extra length is
 `Slack − 100` units. A value of 100 adds no nominal length; larger values allow

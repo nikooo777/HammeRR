@@ -9,7 +9,7 @@ use slint::ComponentHandle;
 
 use crate::{
     AppWindow, PlacementTool,
-    docked_tool::{Link, check_same_map},
+    docked_tool::{Link, PREVIEW_REMOVED, check_same_map},
     runtime::DocumentAccess,
     session::{
         Actor, Session,
@@ -116,10 +116,21 @@ fn drop_draft(tool: &PlacementTool, session: &mut Session, state: &State) {
     tool.set_message("".into());
 }
 
-fn adopt(tool: &PlacementTool, state: &State, report: &Value) {
+fn adopt(tool: &PlacementTool, session: &Session, state: &State, report: &Value) {
     state.token.set(report["token"].as_u64());
+    state.ray.set(session.surface_placement_ray());
     state.edited.set(false);
     present(tool, report);
+}
+
+/// Another action closed the placement. The chosen surface stays.
+fn lose_draft(tool: &PlacementTool, state: &State) {
+    state.token.set(None);
+    state.edited.set(false);
+    tool.set_ready(false);
+    tool.set_picking(false);
+    tool.set_summary("".into());
+    tool.set_message(PREVIEW_REMOVED.into());
 }
 
 fn present(tool: &PlacementTool, report: &Value) {
@@ -143,7 +154,23 @@ fn present(tool: &PlacementTool, report: &Value) {
     });
 }
 
+fn is_current(session: &Session, state: &State) -> bool {
+    let context = state.context.borrow();
+    context
+        .as_ref()
+        .is_some_and(|context| context.current(session))
+}
+
 fn preview(tool: &PlacementTool, session: &mut Session, state: &State) -> Result<(), String> {
+    selected(session, state)?;
+    if !is_current(session, state) {
+        tool.set_preview_due(false);
+        follow_selection(tool, session, state);
+        if !tool.get_preview_due() {
+            return Ok(());
+        }
+        tool.set_preview_due(false);
+    }
     let ids = selected(session, state)?;
     let method = match tool.get_method() {
         0 => Method::Floor,
@@ -163,7 +190,7 @@ fn preview(tool: &PlacementTool, session: &mut Session, state: &State) -> Result
         ray.filter(|_| tool.get_method() >= PICK_SURFACE),
         options,
     )?;
-    adopt(tool, state, &report);
+    adopt(tool, session, state, &report);
     Ok(())
 }
 
@@ -174,7 +201,7 @@ fn pick(tool: &PlacementTool, session: &mut Session, state: &State) {
         session.begin_surface_placement_pick(&ids, options)
     });
     match result {
-        Ok(report) => adopt(tool, state, &report),
+        Ok(report) => adopt(tool, session, state, &report),
         Err(error) => tool.set_message(error.into()),
     }
 }
@@ -195,12 +222,15 @@ fn choose_method(tool: &PlacementTool, session: &mut Session, state: &State) {
     }
 }
 
-fn edited(tool: &PlacementTool, state: &State) {
+fn edited(tool: &PlacementTool, session: &mut Session, state: &State) {
+    let was_removed = tool.get_message() == PREVIEW_REMOVED;
     state.edited.set(true);
     tool.set_ready(false);
     tool.set_message("".into());
     if tool.get_method() < PICK_SURFACE || state.ray.get().is_some() {
         tool.set_preview_due(true);
+    } else if was_removed {
+        pick(tool, session, state);
     }
 }
 
@@ -312,7 +342,7 @@ fn follow_selection(tool: &PlacementTool, session: &mut Session, state: &State) 
     });
     if shared {
         load(tool, &report);
-        adopt(tool, state, &report);
+        adopt(tool, session, state, &report);
     } else if let Err(error) = root_objects {
         tool.set_message(error.into());
     } else if !ids.is_empty() && tool.get_method() < PICK_SURFACE {
@@ -326,7 +356,9 @@ fn bind(app: &AppWindow, access: &DocumentAccess, state: &Rc<State>) {
     tool.on_invalidate({
         let (link, state) = (link.clone(), state.clone());
         move || {
-            link.with(|app, _| edited(&app.global::<PlacementTool>(), &state));
+            link.with(|app, session| {
+                edited(&app.global::<PlacementTool>(), session, &state);
+            });
         }
     });
     tool.on_choose_method({
@@ -436,31 +468,41 @@ impl Controller {
             return;
         };
         let tool = app.global::<PlacementTool>();
-        let current = self
-            .state
-            .context
-            .borrow()
-            .as_ref()
-            .is_some_and(|context| context.current(session));
         let report = session.surface_placement();
         let token = report["token"].as_u64();
-        if !current || (token.is_some() && token != self.state.token.get()) {
+        let shown = self.state.token.get();
+        let is_other = token != shown && report["valid"] == true;
+        if !is_current(session, &self.state) || is_other {
             follow_selection(&tool, session, &self.state);
+        } else if shown.is_some() && token != shown {
+            lose_draft(&tool, &self.state);
         } else if token.is_some() && !self.state.edited.get() {
             present(&tool, &report);
+        } else if tool.get_picking()
+            && let Some(ray) = session.surface_placement_ray()
+        {
+            self.state.ray.set(Some(ray));
+            tool.set_picking(false);
+            tool.set_preview_due(true);
         }
     }
 
     pub fn pick_at_ray(&self, session: &mut Session, ray: Ray) -> Result<(), String> {
         let app = self.app.upgrade().ok_or("The editor window is closed")?;
+        let tool = app.global::<PlacementTool>();
+        if self.state.edited.get() {
+            let ids = selected(session, &self.state)?;
+            let options = options(&tool, &self.state)?;
+            let report = session.begin_surface_placement_pick(&ids, options)?;
+            adopt(&tool, session, &self.state, &report);
+        }
         let token = self
             .state
             .token
             .get()
             .ok_or("Click Pick a surface first.")?;
         let report = session.pick_surface_placement(Actor::User, token, ray)?;
-        self.state.ray.set(Some(ray));
-        adopt(&app.global::<PlacementTool>(), &self.state, &report);
+        adopt(&tool, session, &self.state, &report);
         Ok(())
     }
 

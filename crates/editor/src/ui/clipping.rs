@@ -3,6 +3,10 @@ use crate::count::count;
 use source_formats::vmf::format_number;
 use std::collections::BTreeSet;
 
+const CLIP_KINDS: [&str; 3] = ["clip", "clip_points", "clip_drag"];
+const AGENT_WORKS: &str =
+    "An agent has something open in the view. Apply or cancel it before you start a cut.";
+
 fn clip_replacement_counts(result: &map_core::clip::ClipResult) -> (usize, usize) {
     let partitioned = result
         .terrain
@@ -89,6 +93,25 @@ fn clip_summary(preview: &session::clipping::ClipPreview) -> String {
     summary
 }
 
+fn show_clip_settings(app: &AppWindow, preview: &session::clipping::ClipPreview) {
+    if !shows_plane(app, preview.plane) {
+        app.set_clip_normal_x(format_number(preview.plane.normal.x).into());
+        app.set_clip_normal_y(format_number(preview.plane.normal.y).into());
+        app.set_clip_normal_z(format_number(preview.plane.normal.z).into());
+        app.set_clip_distance(format_number(preview.plane.dist).into());
+    }
+    app.set_clip_keep_index(match preview.keep {
+        map_core::clip::Keep::Front => 0,
+        map_core::clip::Keep::Back => 1,
+        map_core::clip::Keep::Both => 2,
+    });
+    let material = preview.material.clone().unwrap_or_default();
+    if app.get_clip_material().trim() != material {
+        app.set_clip_material(material.into());
+    }
+}
+
+/// What the user typed a moment ago stays until it was tried.
 pub(super) fn refresh_clip(app: &AppWindow, session: &Session) {
     app.set_can_clip(session.can_clip_selection());
     app.set_clip_has_terrain(session.clip_tool() && session.clip_selection_has_terrain());
@@ -138,20 +161,8 @@ pub(super) fn refresh_clip(app: &AppWindow, session: &Session) {
         );
     }
     let summary = if let Some(preview) = session.clip_preview() {
-        if !shows_plane(app, preview.plane) {
-            app.set_clip_normal_x(format_number(preview.plane.normal.x).into());
-            app.set_clip_normal_y(format_number(preview.plane.normal.y).into());
-            app.set_clip_normal_z(format_number(preview.plane.normal.z).into());
-            app.set_clip_distance(format_number(preview.plane.dist).into());
-        }
-        app.set_clip_keep_index(match preview.keep {
-            map_core::clip::Keep::Front => 0,
-            map_core::clip::Keep::Back => 1,
-            map_core::clip::Keep::Both => 2,
-        });
-        let material = preview.material.clone().unwrap_or_default();
-        if app.get_clip_material().trim() != material {
-            app.set_clip_material(material.into());
+        if !app.get_clip_preview_due() {
+            show_clip_settings(app, preview);
         }
         clip_summary(preview)
     } else {
@@ -382,7 +393,12 @@ pub(super) fn bind_clip_controls_with_access(app: &AppWindow, access: &runtime::
         let callback = admission::SessionCallback::new(app, access);
         move || {
             callback.inspector(|app, session| {
-                if let Err(error) = session.set_clip_tool(Actor::User, true) {
+                let started = if session.has_agent_work_at_risk(&CLIP_KINDS) {
+                    Err(AGENT_WORKS.into())
+                } else {
+                    session.set_clip_tool(Actor::User, true)
+                };
+                if let Err(error) = started {
                     app.set_message(error.into());
                 }
                 refresh_spatial(&app, session);
@@ -403,6 +419,9 @@ pub(super) fn bind_clip_controls_with_access(app: &AppWindow, access: &runtime::
                     refresh_clip(&app, session);
                     return;
                 }
+                if app.get_clip_preview_due() {
+                    return;
+                }
                 if let Some(plane) = session.clip_preview().map(|preview| preview.plane)
                     && let Err(error) = preview_clip(&app, session, plane)
                 {
@@ -410,20 +429,6 @@ pub(super) fn bind_clip_controls_with_access(app: &AppWindow, access: &runtime::
                     refresh_clip(&app, session);
                     app.set_message(error.into());
                 }
-            })
-        }
-    });
-    app.on_clip_inputs_changed({
-        let callback = admission::SessionCallback::new(app, access);
-        move || {
-            callback.input(|app, session| {
-                if let Some(points) = session.clip_points().map(|d| d.points.clone()) {
-                    let result = change_clip_points(&app, session, points);
-                    app.set_message(result.err().unwrap_or_default().into());
-                } else {
-                    session.cancel_clip_preview();
-                }
-                refresh_clip(&app, session);
             })
         }
     });

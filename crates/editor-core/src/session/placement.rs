@@ -90,6 +90,7 @@ struct Draft {
     ids: Vec<ObjectId>,
     options: Options,
     plan: Option<Plan>,
+    ray: Option<Ray>,
     source_position: Option<DVec3>,
 }
 
@@ -815,7 +816,7 @@ impl Session {
         actor: Actor,
         ids: Vec<ObjectId>,
         options: Options,
-        plan: Plan,
+        (plan, ray): (Plan, Option<Ray>),
         token: u64,
     ) -> Result<Value, String> {
         let source_position = plan.corner.as_ref().map(|corner| corner.source);
@@ -829,6 +830,7 @@ impl Session {
             ids,
             options,
             plan: Some(plan),
+            ray,
             source_position,
         });
         Ok(self.surface_placement())
@@ -851,7 +853,7 @@ impl Session {
             .into_iter()
             .collect::<Vec<_>>();
         let plan = self.plan_placement(&ids, method, ray, &options)?;
-        self.install_placement(actor, ids, options, plan, self.placement.serial + 1)
+        self.install_placement(actor, ids, options, (plan, ray), self.placement.serial + 1)
     }
 
     pub fn begin_surface_placement_pick(
@@ -890,6 +892,7 @@ impl Session {
             ids,
             options,
             plan: None,
+            ray: None,
             source_position,
         });
         self.view_serial += 1;
@@ -899,6 +902,15 @@ impl Session {
     pub(super) fn is_transform_of_placement(&self) -> bool {
         let owner = self.surface_transform_owner();
         owner.is_some() && owner == self.placement.draft.as_ref().map(|draft| draft.token)
+    }
+
+    pub(super) fn is_placement_unusable(&self) -> bool {
+        let draft = self.placement.draft.as_ref();
+        draft.is_some_and(|draft| self.checked_placement(draft.token).is_err())
+    }
+
+    pub(super) fn retire_placement(&mut self) {
+        self.placement.draft = None;
     }
 
     fn checked_placement(&self, token: u64) -> Result<&Draft, String> {
@@ -940,7 +952,12 @@ impl Session {
             Method::Ray
         };
         let plan = self.plan_placement(&ids, method, Some(ray), &options)?;
-        self.install_placement(actor, ids, options, plan, token)
+        self.install_placement(actor, ids, options, (plan, Some(ray)), token)
+    }
+
+    /// The click that chose the target of the placement.
+    pub fn surface_placement_ray(&self) -> Option<Ray> {
+        self.placement.draft.as_ref()?.ray
     }
 
     pub fn surface_placement(&self) -> Value {
@@ -974,9 +991,7 @@ impl Session {
             return Err("Pick a surface before applying placement".into());
         }
         let report = self.surface_placement();
-        self.applied_draft = Some("surface_placement");
         self.commit_transform_preview(actor)?;
-        self.placement.draft = None;
         Ok(report)
     }
 

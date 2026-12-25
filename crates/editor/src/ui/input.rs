@@ -893,6 +893,8 @@ pub(super) fn command_key(app: &AppWindow, ui: &SharedUi, text: &str, shift: boo
                 || session.paint_stroke().is_some()
             {
                 ui.interaction.cancel(&mut session);
+                session.cancel_transform_preview();
+                session.cancel_area_selection();
                 refresh_interaction(app, &session);
                 return true;
             }

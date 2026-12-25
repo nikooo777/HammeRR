@@ -50,7 +50,7 @@ struct Draft {
 #[derive(Clone, Copy)]
 enum Operation {
     Create { water_transition: bool },
-    Place,
+    Place(Placement),
     Corners(u32),
     Refit(u32),
     Rebind { id: u32, previous: FaceId },
@@ -59,7 +59,7 @@ enum Operation {
 impl Operation {
     fn label(self) -> &'static str {
         match self {
-            Self::Create { .. } | Self::Place => "create",
+            Self::Create { .. } | Self::Place(_) => "create",
             Self::Corners(_) => "corners",
             Self::Refit(_) => "refit",
             Self::Rebind { .. } => "rebind",
@@ -68,7 +68,7 @@ impl Operation {
 
     fn entity(self) -> Option<u32> {
         match self {
-            Self::Create { .. } | Self::Place => None,
+            Self::Create { .. } | Self::Place(_) => None,
             Self::Refit(id) | Self::Corners(id) | Self::Rebind { id, .. } => Some(id),
         }
     }
@@ -310,6 +310,11 @@ impl Session {
         Ok((*id, sources, definition))
     }
 
+    pub(super) fn is_overlay_unusable(&self) -> bool {
+        let draft = self.overlay.draft.as_ref();
+        draft.is_some_and(|draft| self.checked_overlay(draft.token).is_err())
+    }
+
     fn checked_overlay(&self, token: u64) -> Result<&Draft, String> {
         let draft = self
             .overlay
@@ -488,9 +493,20 @@ impl Session {
             request.source,
             &sources[1..],
             definition,
-            Operation::Place,
+            Operation::Place(placement),
             &[],
         ))
+    }
+
+    /// Where the overlay of the draft was placed, unless it covers whole faces.
+    pub fn overlay_placement(&self) -> Option<(FaceId, Placement, Options)> {
+        let draft = self.overlay.draft.as_ref()?;
+        match draft.operation {
+            Operation::Place(placement) => {
+                Some((draft.source, placement, draft.definition.options.clone()))
+            }
+            _ => None,
+        }
     }
 
     pub fn owns_overlay(&self, actor: Actor, token: Option<u64>) -> bool {
@@ -714,7 +730,7 @@ impl Session {
         self.log(
             actor,
             match operation {
-                Operation::Create { .. } | Operation::Place => "Preview overlay creation",
+                Operation::Create { .. } | Operation::Place(_) => "Preview overlay creation",
                 Operation::Corners(_) => "Preview overlay corners",
                 Operation::Refit(_) => "Preview overlay refit",
                 Operation::Rebind { .. } => "Preview overlay rebind",
@@ -770,7 +786,7 @@ impl Session {
             self.validate_overlay_sources(&sources, water_transition)?;
         }
         let id = match operation {
-            Operation::Place => self.edit(actor, "Create overlay", |tx| {
+            Operation::Place(_) => self.edit(actor, "Create overlay", |tx| {
                 overlay::create_placed(tx, &definition)
             })?,
             Operation::Corners(id) => self.edit(actor, "Edit overlay corners", |tx| {

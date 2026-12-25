@@ -212,6 +212,7 @@ impl Session {
             );
         }
         let draft = draft.clone();
+        self.applied_draft = Some("components");
         let selection = self.geometry.components.selection.clone();
         let picking = self.geometry.components.picking.clone();
         let count = self.edit(actor, "keep flat face partitions", |tx| {

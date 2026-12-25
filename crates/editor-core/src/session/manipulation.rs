@@ -807,6 +807,9 @@ impl Session {
 
     pub fn cancel_transform_preview(&mut self) {
         self.interaction_epoch += 1;
+        if self.is_transform_of_placement() {
+            self.retire_placement();
+        }
         let changed =
             self.transform_drag.take().is_some() | self.geometry.transform_preview.take().is_some();
         if changed {
@@ -816,6 +819,7 @@ impl Session {
     }
 
     pub fn commit_transform_preview(&mut self, actor: Actor) -> Result<DVec3, String> {
+        self.require_own_gesture("transform_drag")?;
         if self
             .geometry
             .transform_preview
@@ -826,6 +830,10 @@ impl Session {
             return Err(
                 "Magnetic source, target or visibility changed; preview movement again".into(),
             );
+        }
+        if self.is_transform_of_placement() {
+            self.applied_draft = Some(super::document_close::SURFACE_PLACEMENT);
+            self.retire_placement();
         }
         let preview = self
             .geometry
@@ -940,6 +948,7 @@ impl Session {
         if pointer.is_some() == amount.is_some() {
             return Err("Provide pointer or numeric amount, exactly one".into());
         }
+        self.require_own_gesture("transform_drag")?;
         let mut drag = self
             .transform_drag
             .take()
@@ -1177,6 +1186,7 @@ impl Session {
     }
 
     pub fn commit_area_selection(&mut self) -> Result<Selection, String> {
+        self.require_own_gesture("area_selection")?;
         let preview = self
             .area_preview
             .take()

@@ -45,6 +45,22 @@ draft, or in a number box that now shows another value, than the one you were ty
 stop for a second there, then type again.
 **Save** works too, unless a [rename](entities.md#share-a-name) still waits for your decision.
 
+### Work side by side
+
+Most previews replace each other. So that you and the agent do not end each other's work:
+
+- A tool panel waits while the agent has something open that its preview would end. The panel
+  says so, and goes on by itself when that is closed. Change a setting to go on at once.
+- A tool does not open, and a cut does not start, while the agent prepares a cut or a new
+  brush. Apply or cancel that first.
+- When the agent applies or cancels the preview of a panel, the panel stays without one until
+  you change a setting, the selection or the map.
+- While you hold something with the mouse, the agent can cancel it, but not change or apply it.
+  Its call is refused until you let go.
+- **Place rope** and **Overlays** leave the draft of an agent alone until you click **Take over**.
+
+Choosing the command of an open tool again only brings its panel to the front.
+
 ## Without a window
 
 This transport requires Linux. On Windows, use the desktop HTTP endpoint above.

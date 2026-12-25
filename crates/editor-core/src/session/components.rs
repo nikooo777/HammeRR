@@ -877,6 +877,9 @@ impl Session {
     }
 
     pub fn commit_component_edit(&mut self, actor: Actor, token: u64) -> Result<usize, String> {
+        if self.geometry.components.drag.is_some() {
+            self.require_own_gesture("components")?;
+        }
         if self
             .geometry
             .components
@@ -1141,13 +1144,18 @@ impl Session {
 
 impl State {
     pub(super) fn close_draft(&self) -> Option<serde_json::Value> {
-        (self.preview.is_some() || self.picking.is_some() || self.drag.is_some()).then(|| {
+        (self.preview.is_some() || self.drag.is_some()).then(|| {
             serde_json::json!([
                 self.serial,
                 self.preview.as_ref().map(|preview| preview.token),
-                self.picking.is_some(),
                 self.drag.is_some()
             ])
         })
+    }
+
+    pub(super) fn close_picking(&self) -> Option<serde_json::Value> {
+        self.picking
+            .as_ref()
+            .map(|picking| serde_json::json!(picking))
     }
 }

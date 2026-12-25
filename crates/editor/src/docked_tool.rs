@@ -101,19 +101,47 @@ impl Link {
     }
 }
 
+pub const WAITS_TO_START: &str =
+    "An agent has something open in the view. This tool starts when that is closed.";
+
+/// Some tools change what is selected when they open. That would end what agents
+/// began, so it waits for them.
 #[derive(Default)]
-pub struct HiddenTint(Cell<bool>);
+pub struct SelectionStart(Cell<bool>);
+
+impl SelectionStart {
+    pub fn may_begin(&self, session: &Session) -> bool {
+        self.0.set(session.has_agent_work_at_risk(&[]));
+        !self.0.get()
+    }
+
+    pub fn ends_waiting(&self, session: &Session) -> bool {
+        self.0.get() && self.may_begin(session)
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.0.get()
+    }
+
+    pub fn forget(&self) {
+        self.0.set(false);
+    }
+}
+
+/// The choice of the user comes back unless somebody chose anew meanwhile.
+#[derive(Default)]
+pub struct HiddenTint(Cell<Option<u64>>);
 
 impl HiddenTint {
     pub fn hide(&self, session: &mut Session) {
         if session.view().selection_tint {
-            self.0.set(true);
             show_tint(session, false);
+            self.0.set(Some(session.tint_choices()));
         }
     }
 
     pub fn restore(&self, session: &mut Session) {
-        if self.0.take() {
+        if self.0.take() == Some(session.tint_choices()) {
             show_tint(session, true);
         }
     }

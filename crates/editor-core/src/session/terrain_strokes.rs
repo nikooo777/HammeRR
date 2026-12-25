@@ -43,6 +43,11 @@ impl Session {
     pub fn check_terrain_stroke_token(&self, token: u64) -> Result<(), String> {
         self.checked_terrain_stroke(token).map(|_| ())
     }
+    pub(super) fn is_terrain_stroke_unusable(&self) -> bool {
+        let stroke = self.terrain_strokes.stroke.as_ref();
+        stroke.is_some_and(|stroke| self.checked_terrain_stroke(stroke.token).is_err())
+    }
+
     fn checked_terrain_stroke(&self, token: u64) -> Result<&Stroke, String> {
         let stroke = self
             .terrain_strokes
@@ -148,6 +153,7 @@ impl Session {
         token: u64,
         points: &[DVec3],
     ) -> Result<usize, String> {
+        self.require_own_gesture("terrain_stroke")?;
         let stroke = self.checked_terrain_stroke(token)?;
         let path = stroke
             .path
@@ -187,6 +193,7 @@ impl Session {
         token: u64,
         ray: &Ray,
     ) -> Result<usize, String> {
+        self.require_own_gesture("terrain_stroke")?;
         let faces = self.checked_terrain_stroke(token)?.faces.clone();
         let Some(hit) = self.pick_terrain_triangle(ray, &faces)? else {
             self.interrupt_terrain_stroke(token)?;
@@ -199,6 +206,7 @@ impl Session {
     }
 
     pub fn interrupt_terrain_stroke(&mut self, token: u64) -> Result<(), String> {
+        self.require_own_gesture("terrain_stroke")?;
         self.checked_terrain_stroke(token)?;
         self.terrain_strokes
             .stroke
@@ -211,6 +219,7 @@ impl Session {
     }
 
     pub fn finish_terrain_stroke(&mut self, actor: Actor, token: u64) -> Result<u64, String> {
+        self.require_own_gesture("terrain_stroke")?;
         let stroke = self.checked_terrain_stroke(token)?;
         let preview = stroke
             .preview_token

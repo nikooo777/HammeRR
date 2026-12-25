@@ -49,7 +49,8 @@ mod save_all;
 mod workspace_snapshot;
 pub use buffer_replacement::BufferReplacementReview;
 pub use document_close::{
-    DocumentCloseReview, LINKED_PATH, PASTE, POLYGON, PRIMITIVE, REPEAT, SCATTER, TERRAIN_HANDLES,
+    COMPONENT_PICKING, DocumentCloseReview, LINKED_PATH, PASTE, POLYGON, PRIMITIVE, REPEAT,
+    SCATTER, TERRAIN_HANDLES,
 };
 pub(crate) use workspace_snapshot::WorkspaceSourceGuard;
 pub mod carving;
@@ -140,6 +141,7 @@ pub mod rope_placement;
 pub mod ropes;
 mod saved_defaults;
 pub mod saved_views;
+mod shown_previews;
 pub mod sky3d_preview;
 mod sky_preview;
 pub mod sounds;
@@ -451,11 +453,10 @@ pub struct Session {
     handled_input: Option<outside_changes::HandledInput>,
     outside_drafts: BTreeMap<&'static str, outside_changes::OutsideDraft>,
     replaced_drafts: BTreeSet<&'static str>,
-    /// The last call of an agent that began, changed or ended each kind of draft.
-    touched_drafts: BTreeMap<&'static str, u64>,
-    /// The last call of an agent that applied or closed each kind of draft, and
-    /// whether that was one of an agent.
-    finished_drafts: BTreeMap<(&'static str, bool), u64>,
+    /// How agents left what is on that a new preview turns off.
+    outside_modes: BTreeMap<&'static str, String>,
+    tint_choices: std::cell::Cell<u64>,
+    shown_previews: shown_previews::ShownPreviews,
     applied_draft: Option<&'static str>,
     document_generation: u64,
     buffer_review_scope: String,
@@ -877,8 +878,9 @@ impl Session {
             handled_input: None,
             outside_drafts: BTreeMap::new(),
             replaced_drafts: BTreeSet::new(),
-            touched_drafts: BTreeMap::new(),
-            finished_drafts: BTreeMap::new(),
+            outside_modes: BTreeMap::new(),
+            tint_choices: std::cell::Cell::default(),
+            shown_previews: shown_previews::ShownPreviews::default(),
             applied_draft: None,
             document_generation: 0,
             buffer_review_scope: crate::recovery::unique_id(),
@@ -1456,6 +1458,8 @@ impl Session {
 
     pub fn commit_face_preview(&mut self, actor: Actor) -> Result<usize, String> {
         self.check_atlas_face_commit(actor)?;
+        self.require_own_gesture("terrain_stroke")?;
+        self.require_own_gesture("terrain_drag")?;
         self.applied_draft = Some("faces");
         if let Some((context, edits, mask)) =
             self.geometry.face_preview.as_ref().and_then(|preview| {
@@ -2601,6 +2605,11 @@ impl Session {
         }
     }
 
+    /// Changes each time that somebody chooses whether the selection is tinted.
+    pub fn tint_choices(&self) -> u64 {
+        self.tint_choices.get()
+    }
+
     pub fn set_view(&mut self, view: ViewOptions) -> Result<(), String> {
         self.ensure_not_closing()?;
         self.validate_view_update(view, &self.camera())?;
@@ -2611,6 +2620,9 @@ impl Session {
         let previous = self.view();
         if previous == view {
             return Ok(());
+        }
+        if previous.selection_tint != view.selection_tint {
+            self.tint_choices.set(self.tint_choices.get() + 1);
         }
         if previous.scene_display != view.scene_display {
             self.resolve_scene_display_for_render(view, &self.camera())?;
@@ -2832,6 +2844,7 @@ impl Session {
         ]);
 
         self.clear_volume_selection();
+        self.brush_epoch += u64::from(self.in_outside_call);
         if self.block_preview != Some((mins, maxs)) {
             self.block_preview = Some((mins, maxs));
             self.view_serial += 1;

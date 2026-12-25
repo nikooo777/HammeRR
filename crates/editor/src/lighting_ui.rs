@@ -6,8 +6,8 @@ use render::SurfaceView;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::count::count;
-use crate::docked_tool::Link;
-use crate::face_edit_ui::{FaceDraft, lightmap_scale};
+use crate::docked_tool::{Link, PREVIEW_REMOVED, WAITS_TO_START};
+use crate::face_edit_ui::{FaceDraft, Lost, lightmap_scale};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
 use crate::{AppWindow, LightingGroup, LightingTool};
@@ -95,10 +95,14 @@ fn patch(tool: &LightingTool) -> Result<SurfaceEdit, String> {
     Ok(patch)
 }
 
-fn renew_lost_preview(tool: &LightingTool, session: &Session, draft: &FaceDraft) {
-    if draft.lost_preview(session) {
-        tool.set_ready(false);
-        tool.set_preview_due(true);
+fn note_lost_preview(tool: &LightingTool, session: &Session, draft: &FaceDraft) {
+    let Some(lost) = draft.lost_preview(session) else {
+        return;
+    };
+    tool.set_ready(false);
+    match lost {
+        Lost::Closed => tool.set_preview_due(true),
+        Lost::Replaced => tool.set_message(PREVIEW_REMOVED.into()),
     }
 }
 
@@ -129,7 +133,6 @@ fn preview(tool: &LightingTool, session: &mut Session, state: &State) {
 }
 
 fn commit(tool: &LightingTool, session: &mut Session, state: &State) {
-    renew_lost_preview(tool, session, &state.draft);
     if tool.get_preview_due() {
         tool.set_preview_due(false);
         preview(tool, session, state);
@@ -249,21 +252,22 @@ impl Controller {
         let tool = app.global::<LightingTool>();
         tool.set_message("".into());
         tool.set_summary("".into());
-        if self.state.draft.is_open() {
-            self.keep_changes(session);
-        }
         self.state.draft.open(session);
         load(&tool, session, &self.state);
         show_view(&tool, session);
     }
 
-    pub fn refresh(&self, session: &Session) {
+    pub fn refresh(&self, session: &mut Session) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
         let tool = app.global::<LightingTool>();
+        let waits = self.state.draft.continue_start(session);
+        if waits.is_some() || tool.get_message() == WAITS_TO_START {
+            tool.set_message(waits.unwrap_or_default().into());
+        }
         if self.state.draft.has_same_faces(session) {
-            renew_lost_preview(&tool, session, &self.state.draft);
+            note_lost_preview(&tool, session, &self.state.draft);
         } else {
             load(&tool, session, &self.state);
         }

@@ -1,4 +1,4 @@
-use super::document_close::{Drafts, SURFACE_PLACEMENT, TYPED_VALUE};
+use super::document_close::{Drafts, SURFACE_PLACEMENT, TERRAIN_HANDLES, TYPED_VALUE};
 use super::*;
 
 /// What is being written while one of these is open stays usable beside any preview.
@@ -170,11 +170,12 @@ impl Session {
             self.clip_blend_mode(),
             self.clip_partition_neighbors(),
         );
+        let components = &self.geometry.components.selection;
         [
             (
                 "components",
-                !self.geometry.components.selection.is_empty(),
-                String::new(),
+                !components.is_empty(),
+                format!("{components:?}"),
             ),
             ("clip", self.clip_tool, format!("{clip:?}")),
             (
@@ -200,7 +201,25 @@ impl Session {
         if own.contains(&SURFACE_PLACEMENT) && self.is_transform_of_placement() {
             drafts.remove("transform");
         }
+        for kind in self.unusable_drafts() {
+            drafts.remove(kind);
+        }
         drafts
+    }
+
+    /// Nobody can go on with these, because what they belong to is gone.
+    fn unusable_drafts(&self) -> Vec<&'static str> {
+        [
+            (SURFACE_PLACEMENT, self.is_placement_unusable()),
+            ("overlay", self.is_overlay_unusable()),
+            ("rope_placement", self.is_rope_placement_unusable()),
+            ("terrain_stroke", self.is_terrain_stroke_unusable()),
+            (TERRAIN_HANDLES, self.are_terrain_handles_unusable()),
+            ("terrain_drag", self.are_terrain_handles_unusable()),
+        ]
+        .into_iter()
+        .filter_map(|(kind, is_unusable)| is_unusable.then_some(kind))
+        .collect()
     }
 
     /// Whether a preview may appear that nobody asked for at this moment. It
@@ -211,16 +230,32 @@ impl Session {
 
     /// Whether a new preview would end something that an agent began.
     pub fn is_agent_at_risk(&self, own: &[&str]) -> bool {
+        let is_mode_of_agent = |(mode, settings): (&&'static str, &String)| {
+            !own.contains(mode) && self.outside_modes.get(mode) == Some(settings)
+        };
+        self.modes().iter().any(is_mode_of_agent) || self.has_agent_work_at_risk(own)
+    }
+
+    /// A mode in which nothing was begun does not hold back what the user chooses.
+    pub fn has_agent_work_at_risk(&self, own: &[&str]) -> bool {
         self.drafts_at_risk(own)
             .iter()
             .any(|(kind, state)| self.is_by_agent(kind, state))
     }
 
-    /// Whether an instance changed since a preview of this `kind` was refused.
-    pub(super) fn can_try_again(&self, kind: &str, instances: Option<u64>) -> bool {
+    /// The tools of the panels end the cut and the new brush in the views.
+    pub fn is_agent_shaping(&self) -> bool {
+        ["clip", "clip_points", "clip_drag", "block"]
+            .into_iter()
+            .any(|kind| self.is_draft_of_agent(kind))
+    }
+
+    /// Whether an instance changed since a preview was refused. An older one may
+    /// still be shown.
+    pub(super) fn can_try_again(&self, own: &[&str], instances: Option<u64>) -> bool {
         instances.is_some_and(|instances| {
             self.look_at_instances();
-            self.outside_changes().instances != instances && self.may_renew(&[kind])
+            self.outside_changes().instances != instances && self.may_renew(own)
         })
     }
 

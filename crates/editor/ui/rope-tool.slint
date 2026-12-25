@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { FieldRow, MaterialBlock, PickedPoint, SectionHeader, ToolPanel } from "kit.slint";
-import { LineEdit, SpinBox } from "widgets.slint";
+import { Button, LineEdit, SpinBox } from "widgets.slint";
 
 export global RopeTool {
     in-out property <int> next-end;
@@ -10,6 +10,7 @@ export global RopeTool {
     in property <image> material-image;
     in-out property <int> slack: 150;
     in-out property <string> rope-width: "2";
+    in property <bool> agent-preview;
     in property <bool> ready;
     in property <string> summary;
     in property <string> message;
@@ -17,6 +18,7 @@ export global RopeTool {
     callback material-changed();
     callback browse-material();
     callback preview();
+    callback take-over();
     callback apply();
     callback cancel();
 }
@@ -33,6 +35,11 @@ export component RopePanel inherits ToolPanel {
     preview => { RopeTool.preview(); }
     apply => { RopeTool.apply(); }
     cancel => { RopeTool.cancel(); }
+    if RopeTool.agent-preview: HorizontalLayout {
+        spacing: Theme.space;
+        Text { text: "An agent is placing a rope."; color: Theme.agent-text; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+        Button { text: "Take over"; clicked => { RopeTool.take-over(); } }
+    }
     PickedPoint { label: "Start"; place: RopeTool.start; selected: RopeTool.next-end == 0; clicked => { RopeTool.next-end = 0; } }
     PickedPoint { label: "End"; place: RopeTool.end; selected: RopeTool.next-end == 1; clicked => { RopeTool.next-end = 1; } }
     FieldRow {

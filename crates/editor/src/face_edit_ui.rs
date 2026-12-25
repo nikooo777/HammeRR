@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 use map_core::surface::{self, FaceId};
 use source_formats::vmf::Side;
 
-use crate::docked_tool::HiddenTint;
+use crate::docked_tool::{HiddenTint, SelectionStart, WAITS_TO_START};
 use crate::session::{Actor, Session};
 
 const FACES_CHANGED: &str = "The selection or the map changed. Check the values, then try again.";
@@ -34,11 +34,19 @@ impl Context {
     }
 }
 
+/// How the preview of the panel ended. What the user entered stays.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lost {
+    Closed,
+    Replaced,
+}
+
 #[derive(Default)]
 pub(crate) struct FaceDraft {
     source: RefCell<Option<Context>>,
     sides: RefCell<Vec<Side>>,
     token: Cell<Option<u64>>,
+    start: SelectionStart,
     tint: HiddenTint,
 }
 
@@ -52,9 +60,21 @@ pub(crate) fn stored_sides(session: &Session, faces: &[FaceId]) -> Vec<Side> {
 
 impl FaceDraft {
     pub(crate) fn open(&self, session: &mut Session) {
-        session.cancel_face_preview();
-        session.select_faces_of_selection();
+        if session.face_mode() || self.start.may_begin(session) {
+            session.select_faces_of_selection();
+        }
         self.tint.hide(session);
+    }
+
+    /// Returns what the panel should say while it waits for agents.
+    pub(crate) fn continue_start(&self, session: &mut Session) -> Option<&'static str> {
+        if self.start.ends_waiting(session) {
+            session.select_faces_of_selection();
+        }
+        if session.face_mode() {
+            self.start.forget();
+        }
+        self.start.is_waiting().then_some(WAITS_TO_START)
     }
 
     pub(crate) fn has_same_faces(&self, session: &Session) -> bool {
@@ -75,16 +95,14 @@ impl FaceDraft {
         unrelated_edit
     }
 
-    pub(crate) fn lost_preview(&self, session: &Session) -> bool {
-        let lost = self.token.get().is_some() && session.face_preview_token().is_none();
-        if lost {
-            self.token.set(None);
+    pub(crate) fn lost_preview(&self, session: &Session) -> Option<Lost> {
+        let shown = self.token.get()?;
+        let now = session.face_preview_token();
+        if now == Some(shown) {
+            return None;
         }
-        lost
-    }
-
-    pub(crate) fn is_open(&self) -> bool {
-        self.source.borrow().is_some()
+        self.token.set(None);
+        Some(now.map_or(Lost::Closed, |_| Lost::Replaced))
     }
 
     pub(crate) fn check(&self, session: &Session) -> Result<(), String> {
@@ -114,16 +132,19 @@ impl FaceDraft {
     }
 
     pub(crate) fn commit(&self, session: &mut Session) -> Result<Option<usize>, String> {
-        let Some(token) = self.token.take() else {
+        let Some(token) = self.token.get() else {
             return Ok(None);
         };
         session.check_face_preview_token(Some(token))?;
-        session.commit_face_preview(Actor::User).map(Some)
+        let changed = session.commit_face_preview(Actor::User)?;
+        self.token.set(None);
+        Ok(Some(changed))
     }
 
     pub(crate) fn close(&self, session: &mut Session) {
         self.discard(session);
         self.source.take();
+        self.start.forget();
         self.tint.restore(session);
     }
 }

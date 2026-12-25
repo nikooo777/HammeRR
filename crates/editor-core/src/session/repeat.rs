@@ -139,12 +139,14 @@ impl Session {
         let State {
             preview, refused, ..
         } = &self.geometry.repeat;
-        let Some(preview) = preview else {
-            return self.can_try_again(REPEAT, *refused);
-        };
-        self.repeats_this_map(preview)
-            && self.may_renew(&[REPEAT, SCATTER])
-            && self.has_other_instances(&preview.document, preview.reach.as_ref())
+        if self.can_try_again(&[REPEAT, SCATTER], *refused) {
+            return true;
+        }
+        preview.as_ref().is_some_and(|preview| {
+            self.repeats_this_map(preview)
+                && self.may_renew(&[REPEAT, SCATTER])
+                && self.has_other_instances(&preview.document, preview.reach.as_ref())
+        })
     }
 
     pub fn repeat_array(&self) -> Value {

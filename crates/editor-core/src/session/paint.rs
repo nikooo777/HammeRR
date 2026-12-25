@@ -438,6 +438,7 @@ impl Session {
     }
 
     pub fn update_active_stroke(&mut self, token: u64, points: &[DVec2]) -> Result<(), String> {
+        self.require_own_gesture("paint")?;
         self.checked_paint_stroke(token)?;
         let changed = update_stroke(
             self.geometry.paint.stroke.as_mut().unwrap(),
@@ -452,6 +453,7 @@ impl Session {
     }
 
     pub fn commit_texture_stroke(&mut self, actor: Actor, token: u64) -> Result<usize, String> {
+        self.require_own_gesture("paint")?;
         if self.checked_paint_stroke(token)?.texture.is_none() {
             return Err("This is a selection stroke".into());
         }
@@ -478,6 +480,7 @@ impl Session {
         actor: Actor,
         token: u64,
     ) -> Result<Selection, String> {
+        self.require_own_gesture("paint")?;
         if self.checked_paint_stroke(token)?.operation != Operation::Selection {
             return Err("Use commit_texture_stroke for a texture stroke".into());
         }

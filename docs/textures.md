@@ -128,6 +128,7 @@ map source, saved visibility, Undo history or compilation.
 2. Click a face to edit it. Hold **Ctrl** to add more faces.
 3. Set the material, **Offset**, **Scale**, **Rotation** or **Lightmap** density. The faces show the change at once.
 4. Click another face or press **Enter** to keep the change. Press **Esc** to discard it and close the tool.
+   Drawing a selection box and painting keep it too. A click beside the brushes changes nothing.
 
 The buttons under **Align** act at once:
 

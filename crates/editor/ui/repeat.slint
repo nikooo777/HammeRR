@@ -56,7 +56,7 @@ export global RepeatTool {
     in property <string> instances-notice;
     in property <string> message;
     in-out property <bool> preview-due;
-    in-out property <bool> held;
+    in-out property <int> held;
     callback preview();
     callback apply();
     callback cancel();

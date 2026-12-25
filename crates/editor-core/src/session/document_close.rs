@@ -9,6 +9,7 @@ pub const SCATTER: &str = "scatter";
 pub const PRIMITIVE: &str = "primitive";
 pub const POLYGON: &str = "polygon";
 pub const TERRAIN_HANDLES: &str = "terrain_handles";
+pub const COMPONENT_PICKING: &str = "component_picking";
 pub const SURFACE_PLACEMENT: &str = "surface_placement";
 pub const LINKED_PATH: &str = "linked_path";
 pub const PASTE: &str = "paste";
@@ -129,6 +130,7 @@ impl Session {
             (LINKED_PATH, self.geometry.linked_path.close_draft()),
             (PASTE, self.geometry.clipboard.close_draft()),
             ("components", self.geometry.components.close_draft()),
+            (COMPONENT_PICKING, self.geometry.components.close_picking()),
             ("merge", self.geometry.merging.close_draft()),
             ("carve", self.geometry.carving.close_draft()),
             (

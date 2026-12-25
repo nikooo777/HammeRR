@@ -623,6 +623,9 @@ fn model_browser_ready(app: &AppWindow, ui: &SharedUi) -> bool {
     }
 }
 
+const AGENT_SHAPES: &str =
+    "An agent is preparing a cut or a new brush. Apply or cancel it before you open a tool.";
+
 fn show_assets(app: &AppWindow, ui: &SharedUi, visible: bool) {
     if let Err(error) = lock(&session_of(ui)).show_asset_panel(visible) {
         app.set_message(error.into());
@@ -632,12 +635,48 @@ fn show_assets(app: &AppWindow, ui: &SharedUi, visible: bool) {
 /// A preview that is already there is not what the user copied.
 fn drop_preview_outside_panel(app: &AppWindow, ui: &SharedUi) {
     if app.get_docked_tool() != DockedTool::Paste {
-        paste_ui::cancel(&mut lock(&session_of(ui)));
+        paste_ui::discard_preview(&mut lock(&session_of(ui)));
+    }
+}
+
+/// A tool ends the cut or the new brush in the views, but not that of an agent.
+fn may_open_tool(app: &AppWindow, ui: &SharedUi) -> bool {
+    let may_open = !lock(&session_of(ui)).is_agent_shaping();
+    if !may_open {
+        app.set_message(AGENT_SHAPES.into());
+    }
+    may_open
+}
+
+/// Choosing an open tool again only brings it to the front.
+fn opens_tool(app: &AppWindow, ui: &SharedUi, tool: DockedTool) -> bool {
+    if !may_open_tool(app, ui) {
+        return false;
+    }
+    let is_new = app.invoke_open_tool(tool);
+    if !is_new {
+        due_preview::ask_again(app, &ui.borrow());
+    }
+    is_new
+}
+
+fn open_overlay_tool(app: &AppWindow, ui: &SharedUi, mode: OverlayMode) {
+    let is_new = opens_tool(app, ui, DockedTool::Overlay);
+    if app.get_docked_tool() != DockedTool::Overlay {
+        return;
+    }
+    let ui = ui.borrow();
+    if let Some(controller) = &ui.overlay_tool
+        && (is_new || app.global::<OverlayTool>().get_mode() != mode)
+    {
+        controller.open(&mut lock(&ui.session), mode);
+        app.invoke_restart_previews();
     }
 }
 
 fn open_paste_tool(app: &AppWindow, ui: &SharedUi) {
     app.invoke_open_tool(DockedTool::Paste);
+    app.invoke_restart_previews();
     paste_ui::open(app, &mut lock(&session_of(ui)));
 }
 
@@ -728,10 +767,24 @@ fn pointer_ray(camera: &render::Camera, pointer: Pointer) -> Ray {
     }
 }
 
+/// Ends a line of a cut or a block that is being drawn in a flat view, but
+/// nothing that replaced it meanwhile.
+fn cancel_flat_drags(app: &AppWindow, ui: &mut Ui) {
+    let (line, block) = (ui.clip_drag.take(), ui.brush_drag.take());
+    let mut session = lock(&ui.session);
+    if line.is_some_and(|drag| drag.epoch == session.clip_epoch()) {
+        session.cancel_clip_preview();
+        refresh_clip(app, &session);
+    }
+    if block.is_some_and(|drag| drag.epoch == session.brush_epoch()) {
+        session.cancel_block_preview();
+    }
+}
+
 fn refresh_docked_tool(app: &AppWindow, ui: &Ui, session: &mut Session) {
-    let was_due = due_preview::is_due(app);
+    let before = due_preview::before_refresh(app, session);
     refresh_docked_panel(app, ui, session);
-    due_preview::follow(app, ui, session, was_due);
+    due_preview::follow(app, ui, session, before);
 }
 
 fn refresh_docked_panel(app: &AppWindow, ui: &Ui, session: &mut Session) {
@@ -1703,7 +1756,9 @@ fn create_document_window(
     });
     root_callback!(app, ui, on_place_rope, |app| {
         let app = app.unwrap();
-        app.invoke_open_tool(DockedTool::Rope);
+        if !opens_tool(&app, &ui, DockedTool::Rope) {
+            return;
+        }
         rope_tool_ui::open(&app, &mut lock(&session_of(&ui)));
     });
     root_callback!(app, ui, on_inspect_rope_preview, |app| {
@@ -1828,7 +1883,9 @@ fn create_document_window(
     editor_visibility::bind(&app, &file_access(&ui));
     root_callback!(app, ui, on_place_entity, |app| {
         let app = app.unwrap();
-        app.invoke_open_tool(DockedTool::Entity);
+        if !opens_tool(&app, &ui, DockedTool::Entity) {
+            return;
+        }
         if let Some(controller) = &ui.borrow().entity_tool {
             controller.open(&mut lock(&session_of(&ui)));
         }
@@ -1892,22 +1949,30 @@ fn create_document_window(
     ));
     root_callback!(app, ui, on_hollow_brushes, |app| {
         let app = app.unwrap();
-        app.invoke_open_tool(DockedTool::Hollow);
+        if !opens_tool(&app, &ui, DockedTool::Hollow) {
+            return;
+        }
         hollow_ui::open(&app.global::<HollowTool>(), &mut lock(&session_of(&ui)));
     });
     root_callback!(app, ui, on_carve_brushes, |app| {
         let app = app.unwrap();
-        app.invoke_open_tool(DockedTool::Carve);
+        if !opens_tool(&app, &ui, DockedTool::Carve) {
+            return;
+        }
         carve_ui::open(&app.global::<CarveTool>(), &mut lock(&session_of(&ui)));
     });
     root_callback!(app, ui, on_merge_brushes, |app| {
         let app = app.unwrap();
-        app.invoke_open_tool(DockedTool::Merge);
+        if !opens_tool(&app, &ui, DockedTool::Merge) {
+            return;
+        }
         merge_ui::open(&app.global::<MergeTool>(), &mut lock(&session_of(&ui)));
     });
     root_callback!(app, ui, on_brush_components, |app| {
         let app = app.unwrap();
-        app.invoke_open_tool(DockedTool::Reshape);
+        if !opens_tool(&app, &ui, DockedTool::Reshape) {
+            return;
+        }
         components_ui::open(&app, &session_of(&ui));
     });
     root_callback!(app, ui, on_pointfile, |app| {
@@ -1989,7 +2054,9 @@ fn create_document_window(
     });
     root_callback!(app, ui, on_draw_polygon, |app| {
         let app = app.unwrap();
-        app.invoke_open_tool(DockedTool::Polygon);
+        if !opens_tool(&app, &ui, DockedTool::Polygon) {
+            return;
+        }
         if let Some(controller) = &ui.borrow().polygon {
             controller.open(
                 &mut lock(&session_of(&ui)),
@@ -1999,7 +2066,9 @@ fn create_document_window(
     });
     root_callback!(app, ui, on_brush_shapes, |app| {
         let app = app.unwrap();
-        app.invoke_open_tool(DockedTool::Shape);
+        if !opens_tool(&app, &ui, DockedTool::Shape) {
+            return;
+        }
         primitive_ui::open(
             &app.global::<ShapeTool>(),
             &mut lock(&session_of(&ui)),
@@ -2140,25 +2209,28 @@ fn create_document_window(
     root_callback!(app, ui, on_edit_textures, |app| {
         let app = app.unwrap();
         app.global::<TextureTool>().set_show_align(true);
-        app.invoke_open_tool(DockedTool::Texture);
+        if !opens_tool(&app, &ui, DockedTool::Texture) {
+            return;
+        }
         if let Some(controller) = &ui.borrow().texture_tool {
             controller.open(&mut lock(&session_of(&ui)));
         }
     });
     root_callback!(app, ui, on_place_overlay, |app| {
-        app.unwrap().invoke_open_tool(DockedTool::Overlay);
-        if let Some(controller) = &ui.borrow().overlay_tool {
-            controller.open(&mut lock(&session_of(&ui)), OverlayMode::Place);
-        }
+        open_overlay_tool(&app.unwrap(), &ui, OverlayMode::Place);
     });
     root_callback!(app, ui, on_measure, |app| {
-        app.unwrap().invoke_open_tool(DockedTool::Measure);
+        if !opens_tool(&app.unwrap(), &ui, DockedTool::Measure) {
+            return;
+        }
         if let Some(controller) = &ui.borrow().measure_tool {
             controller.open(&mut lock(&session_of(&ui)));
         }
     });
     root_callback!(app, ui, on_draw_path, |app| {
-        app.unwrap().invoke_open_tool(DockedTool::Path);
+        if !opens_tool(&app.unwrap(), &ui, DockedTool::Path) {
+            return;
+        }
         if let Some(controller) = &ui.borrow().path_tool {
             controller.open(&mut lock(&session_of(&ui)));
         }
@@ -2203,10 +2275,7 @@ fn create_document_window(
         }
     });
     root_callback!(app, ui, on_create_overlay, |app| {
-        app.unwrap().invoke_open_tool(DockedTool::Overlay);
-        if let Some(controller) = &ui.borrow().overlay_tool {
-            controller.open(&mut lock(&session_of(&ui)), OverlayMode::Fit);
-        }
+        open_overlay_tool(&app.unwrap(), &ui, OverlayMode::Fit);
     });
     root_callback!(@changed app, ui, on_toggle_assets, |app| {
         let app = app.unwrap();
@@ -2220,32 +2289,32 @@ fn create_document_window(
         }
     });
     root_callback!(app, ui, on_edit_overlays, |app| {
-        app.unwrap().invoke_open_tool(DockedTool::Overlay);
-        if let Some(controller) = &ui.borrow().overlay_tool {
-            controller.open(&mut lock(&session_of(&ui)), OverlayMode::Edit);
-        }
+        open_overlay_tool(&app.unwrap(), &ui, OverlayMode::Edit);
     });
     root_callback!(app, ui, on_edit_overlay_at_pointer, |app| {
         let app = app.unwrap();
         let overlay = ObjectId::Entity(app.get_overlay_at_pointer() as u32);
-        app.invoke_open_tool(DockedTool::Overlay);
-        if let Some(controller) = &ui.borrow().overlay_tool {
+        {
             let session = session_of(&ui);
             let mut session = lock(&session);
             session.set_face_mode(false);
             if let Err(error) = session.select(&[overlay], SelectMode::Replace) {
                 app.set_message(error.into());
             }
-            controller.open(&mut session, OverlayMode::Edit);
         }
+        open_overlay_tool(&app, &ui, OverlayMode::Edit);
     });
     root_callback!(app, ui, on_select_volume, |app| {
         let app = app.unwrap();
-        app.invoke_open_tool(DockedTool::Volume);
+        if !opens_tool(&app, &ui, DockedTool::Volume) {
+            return;
+        }
         volume_ui::open(&app, &mut lock(&session_of(&ui)));
     });
     root_callback!(app, ui, on_map_face_group, |app| {
-        app.unwrap().invoke_open_tool(DockedTool::GroupTexture);
+        if !opens_tool(&app.unwrap(), &ui, DockedTool::GroupTexture) {
+            return;
+        }
         if let Some(controller) = &ui.borrow().surface_group {
             controller.open(&mut lock(&session_of(&ui)));
         }
@@ -2280,21 +2349,33 @@ fn create_document_window(
     });
     bind_terrain_controls_with_access(&app, &file_access(&ui));
     root_callback!(app, ui, on_edit_terrain, |app| {
-        app.unwrap().invoke_open_tool(DockedTool::Terrain);
+        if !opens_tool(&app.unwrap(), &ui, DockedTool::Terrain) {
+            return;
+        }
         if let Some(controller) = &ui.borrow().terrain {
             controller.open(&mut lock(&session_of(&ui)));
         }
     });
     root_callback!(app, ui, on_edit_terrain_triangles, |app| {
         let app = app.unwrap();
-        app.invoke_open_tool(DockedTool::Terrain);
-        app.global::<TerrainTool>().set_mode(TerrainMode::Triangles);
+        let is_new = opens_tool(&app, &ui, DockedTool::Terrain);
+        let tool = app.global::<TerrainTool>();
+        if !is_new && tool.get_mode() != TerrainMode::Triangles {
+            tool.set_mode(TerrainMode::Triangles);
+            tool.invoke_chosen();
+        }
+        if !is_new {
+            return;
+        }
+        tool.set_mode(TerrainMode::Triangles);
         if let Some(controller) = &ui.borrow().terrain {
             controller.open(&mut lock(&session_of(&ui)));
         }
     });
     root_callback!(app, ui, on_edit_face_lighting, |app| {
-        app.unwrap().invoke_open_tool(DockedTool::Lighting);
+        if !opens_tool(&app.unwrap(), &ui, DockedTool::Lighting) {
+            return;
+        }
         if let Some(controller) = &ui.borrow().lighting {
             controller.open(&mut lock(&session_of(&ui)));
         }
@@ -2365,7 +2446,9 @@ fn create_document_window(
     });
     root_callback!(@named app, ui, on_repeat_array, |app| {
         let app = app.unwrap();
-        app.invoke_open_tool(DockedTool::Array);
+        if !opens_tool(&app, &ui, DockedTool::Array) {
+            return;
+        }
         ui.borrow()
             .repeat
             .as_ref()
@@ -2374,7 +2457,9 @@ fn create_document_window(
     });
     root_callback!(app, ui, on_surface_scatter, |app| {
         let app = app.unwrap();
-        app.invoke_open_tool(DockedTool::Scatter);
+        if !opens_tool(&app, &ui, DockedTool::Scatter) {
+            return;
+        }
         ui.borrow()
             .repeat
             .as_ref()
@@ -2482,7 +2567,9 @@ fn create_document_window(
     });
     root_callback!(app, ui, on_place_on_surface, |app| {
         let app = app.unwrap();
-        app.invoke_open_tool(DockedTool::Placement);
+        if !opens_tool(&app, &ui, DockedTool::Placement) {
+            return;
+        }
         ui.borrow()
             .placement
             .as_ref()
@@ -2720,16 +2807,6 @@ fn create_document_window(
                 return;
             }
             if button == 0 && down {
-                if app.get_docked_tool() == DockedTool::Texture
-                    && let Some(controller) = &ui.texture_tool
-                {
-                    controller.keep_changes(&mut lock(&ui.session));
-                }
-                if app.get_docked_tool() == DockedTool::Lighting
-                    && let Some(controller) = &ui.lighting
-                {
-                    controller.keep_changes(&mut lock(&ui.session));
-                }
                 ui.object_cycle = object_picking::Gesture::default();
             } else if button != 0 && down {
                 ui.object_cycle.cancel();
@@ -2855,19 +2932,27 @@ fn create_document_window(
             }
             let rope_report = lock(&ui.session).get_rope_placement();
             let rope_picking = !rope_report["draft"]["picking_endpoint"].is_null();
-            if button == 0 && down && rope_picking && app.get_docked_tool() != DockedTool::Rope {
+            if button == 0 && down && rope_picking && app.get_docked_tool() == DockedTool::None {
                 app.invoke_open_tool(DockedTool::Rope);
                 rope_tool_ui::open(&app, &mut lock(&ui.session));
             }
             let entity_picking =
                 lock(&ui.session).get_entity_placement()["draft"]["picking"] == true;
-            if button == 0 && down && entity_picking && app.get_docked_tool() != DockedTool::Entity {
+            if button == 0 && down && entity_picking && app.get_docked_tool() == DockedTool::None {
                 app.invoke_open_tool(DockedTool::Entity);
                 if let Some(controller) = &ui.entity_tool {
                     controller.open(&mut lock(&ui.session));
                 }
             }
             let drawing_tool = app.get_docked_tool();
+            if button == 0
+                && down
+                && drawing_tool == DockedTool::Paste
+                && !due_preview::settle_now(&app, &ui)
+            {
+                ui.pick_release = true;
+                return;
+            }
             if button == 0 && app.get_drawing_tool() {
                 if down {
                     ui.pick_release = true;
@@ -2988,16 +3073,15 @@ fn create_document_window(
                 }
                 return;
             }
-            if button == 0
-                && app.get_docked_tool() == DockedTool::Terrain
-                && let Some(controller) = &ui.terrain
-            {
+            let is_terrain = button == 0 && app.get_docked_tool() == DockedTool::Terrain;
+            let is_settled = is_terrain && down && due_preview::settle(&app, &ui);
+            if is_terrain && let Some(controller) = &ui.terrain {
                 let pointer = viewport_pointer((x, y), viewport_size);
                 let ray = pointer_ray(&ui.viewport.camera, pointer);
                 let mut session = lock(&ui.session);
                 session.publish_camera(ui.viewport.camera);
                 let consumed = if down {
-                    controller.press(&mut session, &ray, pointer, control)
+                    controller.press(&mut session, &ray, pointer, (control, is_settled))
                 } else {
                     controller.release(&mut session)
                 };
@@ -3010,10 +3094,8 @@ fn create_document_window(
                 ui.interaction.cancel(&mut lock(&shared));
                 refresh_interaction(&app, &lock(&shared));
             }
-            if button != 0 && down && ui.clip_drag.take().is_some() {
-                let mut session = lock(&ui.session);
-                session.cancel_clip_preview();
-                refresh_clip(&app, &session);
+            if button != 0 && down {
+                cancel_flat_drags(&app, &mut ui);
             }
             if button == 0 {
                 let shared = ui.session.clone();
@@ -3053,6 +3135,7 @@ fn create_document_window(
                         session.spatial().elevation,
                     ) {
                         session.cancel_clip_preview();
+                        app.set_clip_preview_due(false);
                         ui.clip_drag = Some(BrushDrag {
                             start,
                             epoch: session.clip_epoch(),
@@ -3119,7 +3202,9 @@ fn create_document_window(
                     .and_then(|(mins, maxs)| {
                         session.create_block(Actor::User, mins, maxs, &app.get_material(), false)
                     });
-                    session.cancel_block_preview();
+                    if drag.epoch == session.brush_epoch() {
+                        session.cancel_block_preview();
+                    }
                     if let Err(message) = result {
                         app.set_message(message.into());
                     }
@@ -3150,6 +3235,14 @@ fn create_document_window(
                             return;
                         }
                     }
+                }
+                if down
+                    && due_preview::edits_faces(&app)
+                    && interaction::Interaction::begins_gesture(&session, pointer)
+                {
+                    drop(session);
+                    due_preview::keep_face_changes(&app, &ui);
+                    session = lock(&shared);
                 }
                 let result = if down {
                     ui.interaction.down(&mut session, pointer, control)
@@ -3244,13 +3337,25 @@ fn create_document_window(
             if kept {
                 return;
             }
+            let face = hit.as_ref().and_then(|hit| {
+                Some(map_core::surface::FaceId {
+                    solid: hit.solid?,
+                    side: hit.side?,
+                })
+            });
+            if due_preview::has_face_changes(&app) {
+                let is_missed = hit.is_none() || session.face_mode() && face.is_none();
+                let is_same = session.face_mode()
+                    && !click.control
+                    && face.is_some_and(|face| session.selected_faces() == [face]);
+                if is_missed || is_same {
+                    return;
+                }
+                drop(session);
+                due_preview::keep_face_changes(&app, &ui);
+                session = lock(&ui.session);
+            }
             let result = if session.face_mode() {
-                let face = hit.and_then(|hit| {
-                    Some(map_core::surface::FaceId {
-                        solid: hit.solid?,
-                        side: hit.side?,
-                    })
-                });
                 match (face, click.control) {
                     (Some(face), true) => session.select_faces(&[face], SelectMode::Toggle),
                     (Some(face), false) => session.select_faces(&[face], SelectMode::Replace),
@@ -3407,6 +3512,12 @@ fn create_document_window(
                         size.1.round().max(1.0) as u32,
                     ),
                 };
+                if due_preview::edits_faces(&app) && ui.interaction.begins_box(&session, pointer) {
+                    drop(session);
+                    due_preview::keep_face_changes(&app, &ui);
+                    session = lock(&shared);
+                    ui.interaction.accept_edit(&session);
+                }
                 if let Err(error) = ui.interaction.moved(&mut session, pointer) {
                     app.set_message(error.into());
                 }
@@ -3448,11 +3559,7 @@ fn create_document_window(
                     ui.interaction.cancel(&mut lock(&shared));
                     refresh_interaction(&app, &lock(&shared));
                 }
-                if ui.clip_drag.take().is_some() {
-                    let mut session = lock(&ui.session);
-                    session.cancel_clip_preview();
-                    refresh_clip(&app, &session);
-                }
+                cancel_flat_drags(&app, &mut ui);
                 ui.viewport.wheel(delta, ndc, width / height)
             })
         }
@@ -3486,10 +3593,7 @@ fn create_document_window(
                             refresh_interaction(&app, &lock(&shared));
                         }
                     }
-                    if ui.borrow_mut().clip_drag.take().is_some() {
-                        lock(&session_of(&ui)).cancel_clip_preview();
-                    }
-                    lock(&session_of(&ui)).cancel_block_preview();
+                    cancel_flat_drags(&app, &mut ui.borrow_mut());
                 },
                 |ui| {
                     let mut ui = ui.borrow_mut();

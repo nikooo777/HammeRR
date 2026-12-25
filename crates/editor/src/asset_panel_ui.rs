@@ -609,6 +609,7 @@ impl Controller {
                         .map(|result| {
                             result.map(|()| {
                                 app.invoke_open_tool(DockedTool::Paste);
+                                app.invoke_restart_previews();
                                 link.with(paste_ui::open);
                                 link.with(paste_ui::settle);
                             })

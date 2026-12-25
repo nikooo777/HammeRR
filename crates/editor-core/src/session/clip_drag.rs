@@ -300,6 +300,7 @@ impl Session {
         pointer: Option<Pointer>,
         amount: Option<DVec2>,
     ) -> Result<(), String> {
+        self.require_own_gesture("clip_drag")?;
         self.checked_clip_drag(token)?;
         let mut drag = self.clip_drag.take().unwrap();
         let result =
@@ -354,6 +355,7 @@ impl Session {
     }
 
     pub fn finish_clip_drag(&mut self, token: u64) -> Result<(), String> {
+        self.require_own_gesture("clip_drag")?;
         if let Some(error) = &self.checked_clip_drag(token)?.error {
             return Err(format!("Fix or cancel the cut-plane drag: {error}"));
         }

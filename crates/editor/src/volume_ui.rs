@@ -81,7 +81,7 @@ fn spec(tool: &VolumeTool) -> Result<Spec, String> {
 
 fn count_again(tool: &VolumeTool, session: &mut Session) {
     let result = spec(tool).and_then(|spec| session.preview_volume_selection(spec));
-    if result.is_err() {
+    if result.is_err() && tool.get_token() == token(session) {
         session.clear_volume_selection();
     }
     present(tool, session);
@@ -90,7 +90,7 @@ fn count_again(tool: &VolumeTool, session: &mut Session) {
 
 fn ask_again(tool: &VolumeTool, session: &Session) {
     if session.volume_preview().is_some() {
-        tool.set_held(true);
+        tool.set_held(tool.get_held() + 1);
         tool.set_message(
             format!(
                 "The map changed: {} now. Click Select again.",
@@ -121,7 +121,7 @@ pub fn refresh(tool: &VolumeTool, session: &mut Session, may_renew: bool) {
             }
             None => "Another action removed the preview. Change a value to see it again.",
         };
-        tool.set_held(true);
+        tool.set_held(tool.get_held() + 1);
         tool.set_message(message.into());
     } else if session.volume_preview_is_outdated() {
         if !may_renew {
@@ -166,7 +166,7 @@ fn present(tool: &VolumeTool, session: &Session) {
 pub fn open(app: &AppWindow, session: &mut Session) {
     let tool = app.global::<VolumeTool>();
     tool.set_preview_due(false);
-    tool.set_held(false);
+    tool.set_held(0);
     if let Some(shown) = session.volume_preview() {
         load(&tool, &shown.spec);
         tool.set_message("".into());
@@ -230,7 +230,7 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                 }
                 let Some(token) = session
                     .volume_preview()
-                    .filter(|_| !tool.get_held())
+                    .filter(|_| tool.get_held() == 0)
                     .map(|preview| preview.token)
                 else {
                     return false;
@@ -248,7 +248,11 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         }
     });
     tool.on_cancel(move || {
-        link.with(|_, session| session.clear_volume_selection());
+        link.with(|app, session| {
+            if app.global::<VolumeTool>().get_token() == token(session) {
+                session.clear_volume_selection();
+            }
+        });
         link.finish();
     });
 }

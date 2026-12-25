@@ -257,6 +257,7 @@ impl Session {
         pointer: Option<Pointer>,
         amount: Option<DVec2>,
     ) -> Result<(), String> {
+        self.require_own_gesture("components")?;
         self.checked_component_drag(token)?;
         let mut drag = self.geometry.components.drag.take().unwrap();
         let result = self

@@ -11,7 +11,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use source_formats::vmf::{Entity, format_number};
 
 use crate::count::count;
-use crate::docked_tool::{HiddenTint, Link, check_same_map};
+use crate::docked_tool::{HiddenTint, Link, SelectionStart, WAITS_TO_START, check_same_map};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, OverlaySpot, Pointer, SelectMode, Session, overlay::Request};
 use crate::{AppWindow, OverlayCorner, OverlayMode, OverlayRow, OverlayTool, ui::preview_image};
@@ -32,6 +32,8 @@ struct ListKey {
 struct State {
     token: Cell<Option<u64>>,
     spot: RefCell<Option<OverlaySpot>>,
+    /// What a placed overlay keeps that the panel has no fields for.
+    placed_options: RefCell<Options>,
     spot_map: Cell<u64>,
     texture: Cell<[f64; 2]>,
     sized: Cell<bool>,
@@ -44,6 +46,7 @@ struct State {
     list: RefCell<Option<(ListKey, Vec<Value>)>>,
     dragging: Cell<bool>,
     view: Cell<Option<(render::Camera, (u32, u32))>>,
+    start: SelectionStart,
     tint: HiddenTint,
 }
 
@@ -394,11 +397,7 @@ fn load_edit(tool: &OverlayTool, session: &mut Session, state: &State) {
         return;
     };
     show_corners(tool, corners);
-    if session.foreign_overlay(Actor::User).is_none()
-        && let Err(error) = preview_corners(tool, session, state, corners)
-    {
-        tool.set_message(error.into());
-    }
+    tool.set_preview_due(session.foreign_overlay(Actor::User).is_none());
 }
 
 fn selected_entity(session: &Session) -> Option<Entity> {
@@ -455,19 +454,33 @@ fn enter_mode(tool: &OverlayTool, session: &mut Session, state: &State) {
             if tool.get_moving().is_empty() {
                 state.target.set(None);
             }
-            if !session.face_mode() {
-                session.set_face_mode(true);
-            }
         }
         OverlayMode::Edit | OverlayMode::Place => {
             state.tint.restore(session);
             stop_moving(tool, state);
-            if tool.get_mode() == OverlayMode::Edit && session.face_mode() {
-                session.set_face_mode(false);
-            }
         }
     }
+    begin_selection(tool, session, state);
     load(tool, session, state);
+}
+
+/// Overlays are chosen as objects, and the faces they cover as faces.
+fn begin_selection(tool: &OverlayTool, session: &mut Session, state: &State) {
+    let wants_faces = match tool.get_mode() {
+        OverlayMode::Place => session.face_mode(),
+        OverlayMode::Fit => true,
+        OverlayMode::Edit => false,
+    };
+    if session.face_mode() == wants_faces {
+        state.start.forget();
+    } else if state.start.may_begin(session) {
+        session.set_face_mode(wants_faces);
+    }
+    let waits = state.start.is_waiting();
+    if waits || tool.get_message() == WAITS_TO_START {
+        let message = if waits { WAITS_TO_START } else { "" };
+        tool.set_message(message.into());
+    }
 }
 
 fn stop_moving(tool: &OverlayTool, state: &State) {
@@ -505,12 +518,27 @@ fn take_over(tool: &OverlayTool, session: &mut Session, state: &State) -> Result
         .and_then(|id| id.parse().ok());
     let faces = bound_faces(draft);
     let operation = draft["operation"].as_str().unwrap_or_default();
+    let placement = session.overlay_placement();
     state.spot.take();
     tool.set_placed(false);
     tool.set_preview_due(false);
     state.target.set(target);
     state.target_map.set(session.document_generation());
-    if matches!(operation, "corners" | "refit") {
+    if let Some((face, placement, options)) = placement {
+        tool.set_mode(OverlayMode::Place);
+        tool.set_material(options.material.as_str().into());
+        show_material(tool, session, state);
+        let [width, height] = placement.size;
+        tool.set_overlay_width(format_number(width).into());
+        tool.set_overlay_height(format_number(height).into());
+        tool.set_rotation(format_number(placement.rotation).into());
+        state.sized.set(true);
+        let point = placement.center;
+        state.spot.replace(Some(OverlaySpot { face, point }));
+        state.spot_map.set(session.document_generation());
+        state.placed_options.replace(options);
+        tool.set_placed(true);
+    } else if matches!(operation, "corners" | "refit") {
         tool.set_mode(OverlayMode::Edit);
         tool.set_editing(true);
         tool.set_refitting(operation == "refit");
@@ -595,7 +623,7 @@ fn apply(tool: &OverlayTool, session: &mut Session, state: &State) {
             forget_spot(tool, state);
             if mode == OverlayMode::Fit {
                 stop_moving(tool, state);
-                session.set_face_mode(true);
+                begin_selection(tool, session, state);
             }
             load(tool, session, state);
             tool.set_summary(summary.into());
@@ -634,7 +662,7 @@ fn preview_place(tool: &OverlayTool, session: &mut Session, state: &State) -> Re
             source: spot.face,
             options: Options {
                 material: tool.get_material().trim().into(),
-                ..Options::default()
+                ..state.placed_options.borrow().clone()
             },
             water_transition: false,
             placement: Some(Placement {
@@ -688,6 +716,7 @@ fn show_preview(tool: &OverlayTool, session: &mut Session, state: &State) {
 fn forget_spot(tool: &OverlayTool, state: &State) {
     state.token.set(None);
     state.spot.take();
+    state.placed_options.take();
     tool.set_placed(false);
     tool.set_ready(false);
     tool.set_message("".into());
@@ -705,6 +734,7 @@ impl Controller {
         let state = Rc::new(State {
             token: Cell::new(None),
             spot: RefCell::new(None),
+            placed_options: RefCell::default(),
             spot_map: Cell::new(0),
             texture: Cell::new(FALLBACK_SIZE),
             sized: Cell::new(false),
@@ -717,6 +747,7 @@ impl Controller {
             list: RefCell::default(),
             dragging: Cell::new(false),
             view: Cell::new(None),
+            start: SelectionStart::default(),
             tint: HiddenTint::default(),
         });
         let tool = app.global::<OverlayTool>();
@@ -879,6 +910,7 @@ impl Controller {
                     state.list.take();
                     tool.set_preview_due(false);
                     tool.set_editing(false);
+                    state.start.forget();
                     state.tint.restore(session);
                 });
                 link.finish();
@@ -923,7 +955,9 @@ impl Controller {
         let spot = session.overlay_spot(camera, pointer)?;
         self.state.spot.replace(Some(spot));
         self.state.spot_map.set(session.document_generation());
+        self.state.placed_options.take();
         tool.set_placed(true);
+        tool.set_preview_due(false);
         show_preview(&tool, session, &self.state);
         Ok(())
     }
@@ -933,6 +967,9 @@ impl Controller {
             return;
         };
         let tool = app.global::<OverlayTool>();
+        if self.state.start.ends_waiting(session) {
+            begin_selection(&tool, session, &self.state);
+        }
         let agent_preview = session.foreign_overlay(Actor::User).is_some();
         let own = session.owns_overlay(Actor::User, self.state.token.get());
         tool.set_agent_preview(agent_preview);

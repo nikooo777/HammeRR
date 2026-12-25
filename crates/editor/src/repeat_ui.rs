@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeSet,
     rc::Rc,
 };
 
@@ -7,6 +8,7 @@ use glam::DVec3;
 use map_core::{ObjectId, surface::FaceId};
 use serde_json::{Value, json};
 use slint::ComponentHandle;
+use source_formats::vmf::{Entity, Solid};
 
 use crate::{
     AppWindow, RepeatTool,
@@ -38,15 +40,77 @@ impl Selection {
     }
 }
 
+/// Brushes and entities as they were when the user chose them.
+#[derive(Default, PartialEq)]
+struct Stored {
+    brushes: Vec<Solid>,
+    entities: Vec<Entity>,
+}
+
+impl Stored {
+    fn of(session: &Session, ids: &[ObjectId], faces: &[FaceId]) -> Self {
+        let mut brushes = faces.iter().map(|face| face.solid).collect::<BTreeSet<_>>();
+        let mut chosen_entities = BTreeSet::new();
+        for id in ids {
+            match id {
+                ObjectId::Solid(id) => brushes.insert(*id),
+                ObjectId::Entity(id) => chosen_entities.insert(*id),
+            };
+        }
+        let vmf = session.document().vmf();
+        let brushes = vmf.solids().filter(|brush| brushes.contains(&brush.id));
+        let entities = vmf.entities.iter();
+        let entities = entities.filter(|entity| chosen_entities.contains(&entity.id));
+        Self {
+            brushes: brushes.cloned().collect(),
+            entities: entities.cloned().collect(),
+        }
+    }
+}
+
+/// Objects and surfaces can be chosen one after the other. What is no longer
+/// selected stays in use as long as nobody changes it.
+#[derive(Default)]
+struct Kept {
+    objects: Stored,
+    surfaces: Stored,
+}
+
+impl Kept {
+    fn of(session: &Session, used: &Selection) -> Self {
+        Self {
+            objects: Stored::of(session, &used.ids, &[]),
+            surfaces: Stored::of(session, &[], &used.faces),
+        }
+    }
+}
+
 struct Context {
     seen: Selection,
     used: Selection,
+    kept: Kept,
     generation: u64,
     revision: u64,
     definitions: u64,
 }
 
 impl Context {
+    fn new(tool: &RepeatTool, session: &Session, used: Selection) -> Self {
+        let kept = if tool.get_scatter_mode() {
+            Kept::of(session, &used)
+        } else {
+            Kept::default()
+        };
+        Self {
+            seen: Selection::of(session),
+            used,
+            kept,
+            generation: session.document_generation(),
+            revision: session.document().revision(),
+            definitions: session.definitions_serial(),
+        }
+    }
+
     fn current(&self, session: &Session) -> bool {
         self.generation == session.document_generation()
             && self.revision == session.document().revision()
@@ -408,11 +472,20 @@ fn present(tool: &RepeatTool, report: &Value) {
 }
 
 fn preview(tool: &RepeatTool, session: &mut Session, state: &State) -> Result<(), String> {
+    let is_current = match state.context.borrow().as_ref() {
+        Some(context) => {
+            check_same_map(session, context.generation)?;
+            context.current(session)
+        }
+        None => return Ok(()),
+    };
+    if !is_current {
+        use_selection(tool, session, state);
+    }
     let context = state.context.borrow();
     let Some(context) = context.as_ref() else {
         return Ok(());
     };
-    check_same_map(session, context.generation)?;
     let used = &context.used;
     if used.ids.is_empty() || (tool.get_scatter_mode() && used.faces.is_empty()) {
         return Ok(());
@@ -427,7 +500,7 @@ fn preview(tool: &RepeatTool, session: &mut Session, state: &State) -> Result<()
     state.token.set(report["preview"]["token"].as_u64());
     present(tool, &report);
     if session.show_repeat_preview() == Some(true) {
-        tool.set_held(true);
+        tool.set_held(tool.get_held() + 1);
         tool.set_message(
             "An instance changed, so links or names may be different. Check the preview, then create the copies."
                 .into(),
@@ -476,32 +549,33 @@ fn describe(tool: &RepeatTool, used: &Selection) {
     });
 }
 
-fn follow_selection(tool: &RepeatTool, session: &mut Session, state: &State) {
-    drop_draft(tool, session, state);
-    let seen = Selection::of(session);
-    let mut used = seen.clone();
+/// Returns whether there is enough for a preview.
+fn use_selection(tool: &RepeatTool, session: &Session, state: &State) -> bool {
+    let mut used = Selection::of(session);
     if tool.get_scatter_mode()
         && let Some(previous) = state.context.borrow().as_ref()
         && previous.generation == session.document_generation()
     {
-        if used.ids.is_empty() {
+        let Kept { objects, surfaces } = &previous.kept;
+        if used.ids.is_empty() && Stored::of(session, &previous.used.ids, &[]) == *objects {
             used.ids.clone_from(&previous.used.ids);
         }
-        if used.faces.is_empty() {
+        if used.faces.is_empty() && Stored::of(session, &[], &previous.used.faces) == *surfaces {
             used.faces.clone_from(&previous.used.faces);
         }
     }
     describe(tool, &used);
-    if !used.ids.is_empty() && (!tool.get_scatter_mode() || !used.faces.is_empty()) {
+    let is_enough = !used.ids.is_empty() && (!tool.get_scatter_mode() || !used.faces.is_empty());
+    let context = Context::new(tool, session, used);
+    *state.context.borrow_mut() = Some(context);
+    is_enough
+}
+
+fn follow_selection(tool: &RepeatTool, session: &mut Session, state: &State) {
+    drop_draft(tool, session, state);
+    if use_selection(tool, session, state) {
         tool.set_preview_due(true);
     }
-    *state.context.borrow_mut() = Some(Context {
-        seen,
-        used,
-        generation: session.document_generation(),
-        revision: session.document().revision(),
-        definitions: session.definitions_serial(),
-    });
 }
 
 fn array_step(session: &Session) -> f64 {
@@ -576,13 +650,7 @@ fn adopt_shared(tool: &RepeatTool, session: &mut Session, state: &State) -> Resu
     }
     let used = shared_selection(preview)?;
     describe(tool, &used);
-    *state.context.borrow_mut() = Some(Context {
-        seen: Selection::of(session),
-        used,
-        generation: session.document_generation(),
-        revision: session.document().revision(),
-        definitions: session.definitions_serial(),
-    });
+    *state.context.borrow_mut() = Some(Context::new(tool, session, used));
     state.token.set(preview["token"].as_u64());
     session.show_repeat_preview();
     tool.set_preview_due(false);
@@ -701,15 +769,12 @@ impl Controller {
             self.state.tint.restore(session);
         }
         tool.set_last_settings_available(session.last_repeat_array_settings().is_some());
-        tool.set_held(false);
+        tool.set_held(0);
         session.forget_shown_repeat();
         match adopt_shared(&tool, session, &self.state) {
             Ok(true) => return,
             Ok(false) => {}
             Err(error) => app.set_message(error.into()),
-        }
-        if let Some(token) = session.repeat_token() {
-            self.state.token.set(Some(token));
         }
         if scatter {
             load_scatter_settings(&tool, &scatter_defaults(session));
@@ -726,16 +791,13 @@ impl Controller {
         };
         let tool = app.global::<RepeatTool>();
         let token = session.repeat_token();
-        if token.is_some() && token != self.state.token.get() {
+        if token != self.state.token.get() {
+            lose_preview(&tool, &self.state);
             match adopt_shared(&tool, session, &self.state) {
-                Ok(true) => {}
-                Ok(false) => lose_preview(&tool, &self.state),
+                Ok(true) => return,
+                Ok(false) => {}
                 Err(error) => tool.set_message(error.into()),
             }
-            return;
-        }
-        if token.is_none() {
-            lose_preview(&tool, &self.state);
         }
         let current = self
             .state

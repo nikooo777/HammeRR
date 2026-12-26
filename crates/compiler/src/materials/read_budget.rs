@@ -2,7 +2,7 @@ use std::io;
 
 use source_formats::gamefs::GameFs;
 
-use crate::asset_sources::BuildMaterialSources;
+use crate::asset_sources::{BuildMaterialSources, CapturedBuildAsset};
 use crate::lighting::asset_tracking::SourceReads;
 
 #[derive(Clone, Copy)]
@@ -38,6 +38,14 @@ impl ReadBudget {
         self.build_sources
             .as_ref()
             .is_some_and(|owner| owner.same_capture(sources))
+    }
+
+    pub fn retained(&self, path: &str) -> io::Result<CapturedBuildAsset> {
+        self.build_sources
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Original build sources unavailable"))?
+            .retained(path)?
+            .ok_or_else(|| io::Error::other(format!("Original asset {path} was not retained")))
     }
 
     pub fn read(

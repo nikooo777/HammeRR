@@ -8,7 +8,7 @@ const PROOF_MARGIN: f64 = 1e-6;
 const MAX_SUBDIVISIONS: u32 = 16;
 type Cell = [DVec3; 4];
 
-fn basis() -> [DVec3; 3] {
+pub(super) fn basis() -> [DVec3; 3] {
     [
         DVec3::new((2.0_f64 / 3.0).sqrt(), 0.0, (1.0_f64 / 3.0).sqrt()),
         DVec3::new(

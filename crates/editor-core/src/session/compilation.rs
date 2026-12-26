@@ -979,14 +979,17 @@ impl Session {
             .name()
             .into();
         settings["terrain_lighting_normals_choices"] = json!(terrain_lighting_normals_choices);
-        settings["terrain_lighting_normals_description"] = "Authored preserves current terrain smoothing. Native client selects only the native load N field from the exact emitted BSP, using the bound current CPU, nearest-even and FTZ/DAZ. It requires Direct LDR or Direct LDR + HDR and unbumped terrain; unsupported inputs or kernel errors fail explicitly. Existing triangle-barycentric receiver sampling stays unchanged. Both channels/direct/bounce share the selected field. It does not inject S/T or claim VRAD, bump-basis or pixel parity.".into();
+        settings["terrain_lighting_normals_description"] =
+            compiler::TerrainLightingNormals::NativeClient
+                .description()
+                .into();
         settings["terrain_lighting_normals_scope"] = json!({
             "native_client_available":self.compilation.options.lighting.performs_lighting(),
             "unavailable_reason":(!self.compilation.options.lighting.performs_lighting()).then_some("Choose Direct LDR or Direct LDR + HDR before Native client terrain normals"),
             "qualification":"Source material support and the bound CPU/kernel profile validate during compilation",
-            "normal_field":"native load N only","receiver_sampling":"existing triangle-barycentric sampling",
+            "normal_field":"native load N only","receiver_sampling":compiler::TerrainLightingNormals::NativeClient.sampling(),
             "profile":{"cpu":"current bound x86-64 Intel/AMD RSQRTSS","position_rounding":"nearest_even","rounding":"nearest_even","flush_to_zero":true,"denormals_are_zero":true},
-            "unbumped_terrain_only":true,"empty_catalog":"not_applied","vrad_parity":false,"pixel_parity":false,
+            "unbumped_terrain_only":false,"empty_catalog":"not_applied","vrad_parity":false,"pixel_parity":false,
             "limits":{"kernel_scratch_bytes":source_formats::bsp::native_terrain::basis::MAX_NATIVE_BASIS_SCRATCH_BYTES,
                 "kernel_work_units":source_formats::bsp::native_terrain::basis::MAX_NATIVE_BASIS_WORK,
                 "kernel_retained_bytes":source_formats::bsp::native_terrain::basis::MAX_NATIVE_BASIS_RETAINED_BYTES}

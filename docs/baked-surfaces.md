@@ -18,7 +18,10 @@ Face style 0 defaults to gain 1. Other stored face styles default to 0.
 Static props keep baked weight 1. Channel and exposure affect both.
 Enable [Generate reflections](reflections.md) before compilation to see the
 packed cubemaps. The channel selects the matching lightmaps and reflections.
-Style gains change the lightmaps. Recompile to change the captured scene.
+The preview applies style gains before it converts the lightmaps for display.
+It matches the three directional maps to the base brightness before filtering.
+LDR uses the CS:S overbright conversion. HDR uses 16-bit integer lightmaps.
+Recompile to change the captured scene.
 Gains range from 0 to 2; exposure ranges from −8 to +8 EV.
 A failed update keeps the previous settings. **Prepare** and **Clear** reset them.
 **Previous** and **Next** page through the records. Change **Detail level** before **Prepare**; an unavailable level stops preparation.

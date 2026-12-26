@@ -2858,18 +2858,15 @@ The getter reports the current value, shared choices, description and
 `terrain_lighting_normals_scope` with the explicit profile and kernel limits.
 For an atomic switch from Fullbright, pass
 `{"lighting":"direct_ldr","terrain_lighting_normals":"native_client"}`.
-Native client normals require Direct LDR or Direct LDR + HDR; unsupported
-materials, bumped terrain and kernel failures stop the build without fallback.
-Omitting the setting or passing `null` retains the applied value. Unknown values
-or incompatible combined settings reject the entire update.
+Native mode requires a lit build. It accepts plain and
+[normal-mapped terrain](compile-and-play.md#terrain-lighting-normals).
+Unsupported materials and kernel errors stop the build. Omit the setting
+or pass `null` to retain it. Invalid combinations reject the entire update.
 
-Authored smoothing keeps Automatic, Hard borders and Angle limit behavior.
-Native client normals model CS:S Linux64 build25338318 and use only its load N
-inputs from the emitted BSP, with the bound current CPU, nearest-even
-position/basis arithmetic and FTZ/DAZ.
-Both lighting channels and direct/reflected reception share those inputs.
-Receiver sampling remains HammeRR's triangle-barycentric sampling; S/T,
-VRAD, bump-basis and pixel parity are outside this option's scope.
+Authored mode uses triangle sampling and the map's border settings. Native
+mode uses the emitted CS:S normal field for both channels. It samples cell
+centers for direct light and grid points for bounces. The compiler uses
+VRAD normal interpolation and separate direct and bounce bump directions.
 Recipes, content profiles, per-map preferences and captured jobs retain the
 selected mode. Older persisted settings without the field use `authored`;
 invalid persisted values fail validation. The mode participates in build

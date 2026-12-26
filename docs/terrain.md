@@ -157,6 +157,10 @@ Interior samples stay fixed. Sewing can remove fine border detail.
 2. Set **Physics props**, **Players** and **Shots and rays**. **Keep** leaves a setting as it is.
 3. Click **Apply**.
 
+Player collision uses the full triangle grid, even at simplified borders.
+A player can stand on the rim of an opening that a line passes through.
+Leave room for the full player width.
+
 ## Say where players can walk
 
 1. In the **Terrain** panel, choose **Triangles**.
@@ -224,8 +228,8 @@ Conflicting or cancelling border support stops preparation.
 
 > [!NOTE]
 > These controls affect HammeRR previews and baked lighting with **Authored smoothing**.
-> **Native client normals** uses fixed native load normal inputs for unbumped
-> baked terrain and ignores these authored border choices. The checked CS:S
+> **Native client normals** uses CS:S normals on plain and normal-mapped
+> terrain. It ignores these border choices. The checked CS:S
 > Linux client uses fixed runtime normal and tangent smoothing; the BSP angle
 > field does not control that process. See [Terrain lighting normals](compile-and-play.md#terrain-lighting-normals).
 

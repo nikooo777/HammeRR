@@ -21,8 +21,10 @@ use crate::brush_shadow_casters::{opaque_parameters, static_material_raw};
 const MAX_PATH_BYTES: usize = 259;
 const MAX_TEXTURE_EDGE: u32 = 32768;
 const MAX_DETAIL_BLEND_MODE: u32 = 3;
+const FLAG_SRGB: u32 = 0x40;
+const FLAG_NORMAL: u32 = 0x80;
 const UNSUPPORTED_TEXTURE_FLAGS: u32 =
-    0x80 | 0x800 | 0x4000 | 0x8000 | 0x1_0000 | source_formats::vtf::FLAG_SSBUMP;
+    0x800 | 0x4000 | 0x8000 | 0x1_0000 | source_formats::vtf::FLAG_SSBUMP;
 const MATERIAL_PARAMETERS: [&str; 7] = [
     "$basetexture",
     "$surfaceprop",
@@ -112,21 +114,21 @@ impl Materials<'_> {
     }
 }
 
-fn checked_path(path: &str) -> Result<(), String> {
+pub(super) fn checked_path(path: &str) -> Result<(), String> {
     if path.len() > MAX_PATH_BYTES
         || !path.is_ascii()
         || path.bytes().any(|byte| byte.is_ascii_control())
     {
         return Err(format!(
-            "Flat terrain asset paths require ASCII names within {MAX_PATH_BYTES} bytes"
+            "Terrain asset paths require ASCII names within {MAX_PATH_BYTES} bytes"
         ));
     }
     asset_relative(path)
         .map(|_| ())
-        .map_err(|error| format!("Flat terrain asset path {path}: {error}"))
+        .map_err(|error| format!("Terrain asset path {path}: {error}"))
 }
 
-fn checked_reference(reference: &str, extension: &str) -> Result<(), String> {
+pub(super) fn checked_reference(reference: &str, extension: &str) -> Result<(), String> {
     if reference.is_empty()
         || reference.starts_with("materials/")
         || reference.starts_with('_')
@@ -146,7 +148,7 @@ fn checked_reference(reference: &str, extension: &str) -> Result<(), String> {
             .any(|part| part.is_empty() || matches!(part, "." | ".."))
     {
         return Err(format!(
-            "Flat terrain reference {reference:?} requires a lowercase relative name without a materials/ prefix, {extension} suffix, runtime provider, alias or special characters"
+            "Terrain reference {reference:?} requires a lowercase relative name without a materials/ prefix, {extension} suffix, runtime provider, alias or special characters"
         ));
     }
     Ok(())
@@ -310,19 +312,17 @@ fn detail_scale(value: &str) -> Result<f32, String> {
     scale.is_normal().then_some(scale).ok_or_else(invalid)
 }
 
-fn capture_texture(
-    materials: &mut Materials<'_>,
+pub(super) fn texture_provider(
     material: &Material,
     key: &'static str,
     path: &str,
-    control: &Control,
-) -> Result<[u32; 2], String> {
+) -> Result<HeaderProvider, String> {
     let provider = HeaderProvider::new(material, key)
-        .map_err(|error| format!("Flat terrain material {path}: {error}"))?;
+        .map_err(|error| format!("Terrain material {path}: {error}"))?;
     checked_path(&provider.path)?;
     if provider.runtime() {
         return Err(format!(
-            "Flat terrain material {path} uses a runtime-generated {key} texture",
+            "Terrain material {path} uses a runtime-generated {key} texture",
         ));
     }
     checked_reference(
@@ -333,36 +333,42 @@ fn capture_texture(
             .to_ascii_lowercase(),
         ".vtf",
     )
-    .map_err(|error| format!("Flat terrain material {path}: {error}"))?;
+    .map_err(|error| format!("Terrain material {path} {key}: {error}"))?;
+    Ok(provider)
+}
+
+pub(super) fn capture_texture(
+    materials: &mut Materials<'_>,
+    material: &Material,
+    key: &'static str,
+    path: &str,
+    control: &Control,
+) -> Result<[u32; 2], String> {
+    let provider = texture_provider(material, key, path)?;
     control.checkpoint()?;
     let bytes = materials
         .texture_reads
         .read(materials.fs, &provider.path, MAX_METRIC_TEXTURE_BYTES, None)
-        .map_err(|error| format!("Flat terrain material {path}: {error}"))?
+        .map_err(|error| format!("Terrain material {path}: {error}"))?
         .ok_or_else(|| {
             format!(
-                "Flat terrain material {path} {key} texture {} was not found",
+                "Terrain material {path} {key} texture {} was not found",
                 provider.path
             )
         })?;
     let texture = Vtf::parse(bytes)
-        .map_err(|error| format!("Flat terrain {key} texture {}: {error}", provider.path))?;
+        .map_err(|error| format!("Terrain {key} texture {}: {error}", provider.path))?;
     control.checkpoint()?;
     let validated = if key == "%tooltexture" {
         validate_dimensions(&texture)
     } else {
-        validate_texture(&texture)
+        validate_texture(&texture, matches!(key, "$bumpmap" | "$bumpmap2"))
     };
-    validated.map_err(|error| {
-        format!(
-            "Flat terrain {key} texture {} cannot supply static native UV data: {error}",
-            provider.path
-        )
-    })?;
+    validated.map_err(|error| format!("Terrain {key} texture {}: {error}", provider.path))?;
     Ok([texture.width, texture.height])
 }
 
-fn validate_texture(texture: &Vtf) -> Result<(), String> {
+pub(super) fn validate_texture(texture: &Vtf, normal: bool) -> Result<(), String> {
     if texture.authored_frames != 1
         || texture.frames != 1
         || texture.faces != 1
@@ -371,7 +377,13 @@ fn validate_texture(texture: &Vtf) -> Result<(), String> {
         || texture.first_frame != 0
         || texture.flags & UNSUPPORTED_TEXTURE_FLAGS != 0
     {
-        return Err("requires one static ordinary frame, face and depth without normal, procedural, environment or render-target flags".into());
+        return Err("requires one static ordinary frame, face and depth without SSBump, procedural, environment or render-target flags".into());
+    }
+    if normal && texture.flags & FLAG_SRGB != 0 {
+        return Err("requires a linear RGB normal map without the sRGB flag".into());
+    }
+    if !normal && texture.flags & FLAG_NORMAL != 0 {
+        return Err("requires a color texture without the normal flag".into());
     }
     if !matches!(
         texture.format,

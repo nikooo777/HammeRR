@@ -518,8 +518,8 @@ fn baked_weights(in: VertexOut, normal: ptr<function, vec3<f32>>) -> vec3<f32> {
     let bitangent = cross(n, tangent) * in.tangent.w;
     let mapped = tangent * tangent_normal.x + bitangent * tangent_normal.y + n * tangent_normal.z;
     *normal = mapped;
-    let basis = bump_basis(n, tangent, bitangent);
-    let projected = max(transpose(basis) * mapped, vec3<f32>(0.0));
+    let basis = bump_basis(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0));
+    let projected = saturate(transpose(basis) * sampled);
     let squared = projected * projected;
     return squared / dot(squared, vec3<f32>(1.0));
 }

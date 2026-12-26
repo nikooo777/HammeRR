@@ -4,14 +4,18 @@ use sha2::{Digest, Sha256};
 use source_formats::bsp::{DisplacementLightmapSample, DisplacementSurfaceSampler, TexInfo};
 
 use super::bake::{Allocation, Budget};
+use super::bump::MAPS;
 use crate::map::{Map, Terrain};
 use crate::{NativeTerrainNormalInputs, TerrainLightingNormals, TerrainNormalInputs};
+
+mod vrad;
 
 const MAX_EXTENT: usize = 125;
 
 pub(super) struct Fields {
-    pub positions: Vec<Vec<[f32; 3]>>,
-    pub normals: Vec<Vec<[f64; 3]>>,
+    mode: TerrainLightingNormals,
+    positions: Vec<Vec<[f32; 3]>>,
+    normals: Vec<Vec<[f64; 3]>>,
     _allocation: Option<Allocation>,
 }
 
@@ -76,6 +80,7 @@ fn authored_fields(
     let normals =
         neighbors::vertex_normals_with_corners(&grids, &pairs, &corners, &angles, consume)?;
     Ok(Fields {
+        mode: TerrainLightingNormals::Authored,
         positions,
         normals,
         _allocation: None,
@@ -95,7 +100,7 @@ pub(super) fn fields(
         } else {
             "applied"
         },
-        sampling: "hammerr_lightmap_triangle_barycentric_then_normalize",
+        sampling: mode.sampling(),
         displacement_count: map.terrains.len(),
         sample_count: map
             .terrains
@@ -115,17 +120,7 @@ pub(super) fn fields(
         MAX_NATIVE_BASIS_SCRATCH_BYTES, MAX_NATIVE_BASIS_WORK, NativeTerrainBasisProfile,
         predict_native_terrain_basis_budgeted_controlled,
     };
-    use source_formats::bsp::{LightingKind, NativeDisplacementRounding, surf};
-    for terrain in &map.terrains {
-        budget.consume(1)?;
-        let material = map.materials.get(terrain.material);
-        if !material.lit() || material.surface & surf::BUMPLIGHT != 0 {
-            return Err(format!(
-                "solid:{} side:{}: native client terrain normals require an ordinary unbumped lit terrain material",
-                terrain.solid, terrain.side
-            ));
-        }
-    }
+    use source_formats::bsp::{LightingKind, NativeDisplacementRounding};
     let field_bytes = report
         .sample_count
         .checked_mul(size_of::<[f32; 3]>() + size_of::<[f64; 3]>())
@@ -237,6 +232,7 @@ pub(super) fn fields(
     });
     Ok((
         Fields {
+            mode,
             positions,
             normals,
             _allocation: Some(allocation),
@@ -245,19 +241,95 @@ pub(super) fn fields(
     ))
 }
 
-pub(super) struct TerrainSample {
+#[derive(Clone, Copy)]
+pub(super) enum Pass {
+    Direct,
+    Bounce,
+}
+
+pub(super) struct Target {
+    pub uv: [f64; 2],
+    pub bias: DVec3,
+    pub visibility_point: DVec3,
+}
+
+pub(super) struct Sample {
     pub point: DVec3,
     pub normal: DVec3,
-    pub record: Option<DisplacementLightmapSample>,
+    pub native: Option<Target>,
+}
+
+impl Sample {
+    pub(super) fn surface(point: DVec3, normal: DVec3) -> Self {
+        Self {
+            point,
+            normal,
+            native: None,
+        }
+    }
+}
+
+struct NativeSample {
+    direct: vrad::Receiver,
+    luxel: vrad::Receiver,
+}
+
+enum Samples {
+    Authored(Vec<(DVec3, DVec3)>),
+    Native {
+        receivers: Vec<NativeSample>,
+        bump: Option<vrad::Basis>,
+    },
 }
 
 pub(super) struct TerrainPlan {
     pub patch: usize,
     pub dimensions: [usize; 2],
-    pub samples: Vec<TerrainSample>,
+    pub records: Vec<Option<DisplacementLightmapSample>>,
+    samples: Samples,
 }
 
 impl TerrainPlan {
+    pub(super) fn bytes_per_sample(mode: TerrainLightingNormals) -> usize {
+        let receivers = match mode {
+            TerrainLightingNormals::Authored => size_of::<(DVec3, DVec3)>(),
+            TerrainLightingNormals::NativeClient => size_of::<NativeSample>(),
+        };
+        receivers + size_of::<Option<DisplacementLightmapSample>>()
+    }
+
+    pub(super) fn sample(&self, s: usize, t: usize, pass: Pass) -> Sample {
+        let index = t * self.dimensions[0] + s;
+        match &self.samples {
+            Samples::Authored(samples) => {
+                let (point, normal) = samples[index];
+                Sample::surface(point, normal)
+            }
+            Samples::Native { receivers, .. } => match pass {
+                Pass::Direct => receivers[index].direct.sample(),
+                Pass::Bounce => receivers[index].luxel.sample(),
+            },
+        }
+    }
+
+    pub(super) fn bump_normals(
+        &self,
+        normal: DVec3,
+        pass: Pass,
+        budget: &mut Budget<'_>,
+    ) -> Result<Option<[DVec3; MAPS]>, String> {
+        match &self.samples {
+            Samples::Authored(_) => Ok(None),
+            Samples::Native { bump, .. } => {
+                budget.consume(32)?;
+                let basis = bump
+                    .as_ref()
+                    .ok_or("Missing native terrain bump projection")?;
+                basis.normals(normal, pass).map(Some)
+            }
+        }
+    }
+
     pub(super) fn dimensions(terrain: &Terrain, info: &TexInfo) -> Result<[usize; 2], String> {
         let scale = DVec3::from_array(
             [
@@ -268,11 +340,11 @@ impl TerrainPlan {
             .map(f64::from),
         )
         .length()
-        .recip();
+        .recip()
+        .round();
         if !scale.is_finite() || scale < 1.0 || scale > f64::from(i32::MAX) {
             return Err("Terrain lightmap scale must fit a positive native integer".into());
         }
-        let scale = scale.round();
         let size = terrain.mesh.size;
         let points = &terrain.mesh.base_positions;
         let [a, b, c, d] = [
@@ -291,35 +363,80 @@ impl TerrainPlan {
     pub(super) fn new(
         terrain: &Terrain,
         patch: usize,
-        positions: &[[f32; 3]],
-        normals: Vec<[f64; 3]>,
+        fields: &mut Fields,
         dimensions: [usize; 2],
+        info: &TexInfo,
+        face_normal: DVec3,
         consume: &mut impl FnMut(usize) -> Result<(), String>,
     ) -> Result<Self, String> {
         consume(terrain.vertices.len() + terrain.triangles.len())?;
+        let positions = &fields.positions[patch];
+        let normals = std::mem::take(&mut fields.normals[patch]);
+        let count = dimensions[0] * dimensions[1];
+        let mut samples = match fields.mode {
+            TerrainLightingNormals::Authored => Samples::Authored(Vec::with_capacity(count)),
+            TerrainLightingNormals::NativeClient => {
+                let size = terrain
+                    .info
+                    .grid_size()
+                    .map_err(|error| error.to_string())?;
+                if positions.len() != size * size || normals.len() != positions.len() {
+                    return Err(
+                        "Native terrain receiver grid does not match its displacement".into(),
+                    );
+                }
+                let grid = vrad::Grid {
+                    size,
+                    positions,
+                    normals: &normals,
+                };
+                let face = face_normal.as_vec3();
+                let bump = vrad::Basis::new(info, face)?;
+                let mut receivers = Vec::with_capacity(count);
+                for t in 0..dimensions[1] {
+                    for s in 0..dimensions[0] {
+                        receivers.push(NativeSample {
+                            direct: grid.receiver([s, t], dimensions, Some(face), consume)?,
+                            luxel: grid.receiver([s, t], dimensions, None, consume)?,
+                        });
+                    }
+                }
+                Samples::Native { receivers, bump }
+            }
+        };
         let sampler =
             DisplacementSurfaceSampler::with_vertex_normals(terrain.info, positions, normals)
                 .map_err(|error| error.to_string())?;
-        let mut samples = Vec::with_capacity(dimensions[0] * dimensions[1]);
+        let mut records = Vec::with_capacity(count);
         for t in 0..dimensions[1] {
             for s in 0..dimensions[0] {
                 consume(DisplacementSurfaceSampler::MAX_SAMPLE_WORK)?;
-                let sample = sampler
-                    .sample_smoothed([
-                        s as f64 / (dimensions[0] - 1) as f64,
-                        t as f64 / (dimensions[1] - 1) as f64,
-                    ])
-                    .map_err(|error| error.to_string())?;
-                samples.push(TerrainSample {
-                    point: DVec3::from_array(sample.surface.position),
-                    normal: DVec3::from_array(sample.surface.normal),
-                    record: sample.lightmap_record(),
-                });
+                let uv = [
+                    s as f64 / (dimensions[0] - 1) as f64,
+                    t as f64 / (dimensions[1] - 1) as f64,
+                ];
+                let sample = match &mut samples {
+                    Samples::Authored(samples) => {
+                        let sample = sampler
+                            .sample_smoothed(uv)
+                            .map_err(|error| error.to_string())?;
+                        samples.push((
+                            DVec3::from_array(sample.surface.position),
+                            DVec3::from_array(sample.surface.normal),
+                        ));
+                        sample
+                    }
+                    Samples::Native { .. } => {
+                        sampler.sample(uv).map_err(|error| error.to_string())?
+                    }
+                };
+                records.push(sample.lightmap_record());
             }
         }
         Ok(Self {
             patch,
             dimensions,
+            records,
             samples,
         })
     }

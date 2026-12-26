@@ -22,7 +22,7 @@ or automatic mounting by Hammer. See [Portable VMFs](portable-maps.md).
 
 ## Group completion
 
-![Estimated implementation: 97.75% across 107 equally weighted capability groups](images/roadmap-progress.svg)
+![Estimated implementation: 97.97% across 107 equally weighted capability groups](images/roadmap-progress.svg)
 
 The bar averages the [per-group implementation estimates](progress.csv).
 Each group has equal weight: a 10% implemented group contributes 0.1 of a complete group.
@@ -35,7 +35,7 @@ Other partial-group scores remain estimates.
 | Group | Complete | Total | Implemented |
 | --- | ---: | ---: | ---: |
 | G07 · Plane clipping | 21 | 21 | 100% |
-| C05 · Displacements | 13 | 17 | 76.47% |
+| C05 · Displacements | 17 | 17 | 100% |
 | P02 · Source material fidelity | 16 | 16 | 100% |
 
 <details>
@@ -56,10 +56,10 @@ Other partial-group scores remain estimates.
 | C05-11 | Choose authored or native client normals for baked lighting | Complete |
 | C05-12 | Preview authored LDR/HDR lighting on plain two-base terrain | Complete |
 | C05-13 | Preview normal maps on single-base terrain | Complete |
-| C05-14 | Match native bumped terrain shader selection | Open |
-| C05-15 | Match native VRAD receiver and bump-basis conversion | Open |
-| C05-16 | Qualify broader native player-hull contact behavior | Open |
-| C05-17 | Qualify rendered terrain lighting agreement | Open |
+| C05-14 | Match native bumped terrain shader selection | Complete |
+| C05-15 | Match native VRAD receiver and bump-basis conversion | Complete |
+| C05-16 | Qualify broader native player-hull contact behavior | Complete |
+| C05-17 | Qualify rendered terrain lighting agreement | Complete |
 
 Workflows use the supported geometry, material and resource limits in
 [Terrain](terrain.md). Native displacement grids remain world-owned.
@@ -157,7 +157,7 @@ Completed workflows retain the limits in [Materials](textures.md) and
 | [Material lighting](compile-and-play.md#normal-map-lighting) | Checked normal maps, albedo, reflectivity and [cutout or partial-transparency texture shadows](brush-texture-shadows.md), including opt-in [colored transport](brush-texture-shadows.md#colored-texture-shadows), for world/detail brushes, terrain and eligible stationary root/child brush models, with shared direct/indirect coverage, covered planar boundary samples, certified occlusion at buried opaque contacts, bounded directional clearance at exposed contacts and strict original-material/Patch admission. | Self shadows need a lit receiver in the same model. Invalid covered geometry and exhausted origin searches remain build errors. Alpha modulation, blend shaders, animated effects, ambiguous materials, physical absorption and native VRAD parity are unsupported. |
 | [Physics](physics.md) | Engine world, terrain and supported brush-model collision, contact materials and derived mass. Builds track consumed surface definitions. | Custom density and broader moving-body behavior. |
 | [Brush entities](compile-and-play.md#brush-entities-and-pivots) | Checked pivots, initial rotation, moving models and attached lightmaps. | General parenting, arbitrary model classes and initial poses. |
-| [Terrain](terrain.md) | Full/half neighbors with reciprocal stored-coordinate near-edge matching, displaced-corner links, shared compiled/viewport LOD and interpolated edge/corner border shading, lighting, collision, native-patch openings and opt-in base-texture alpha shadows. Shading retains the graph approved before LOD snapping. Choose authored smoothing or native client normal inputs for unbumped terrain lighting. | Order-dependent near-half matches refuse. Exact topology edits need matching native contacts. Painted-alpha opacity remains unsupported. Predictive arithmetic does not establish the observed game's generation-time FP state or shader/VRAD parity. Native displacement grids stay world-owned; moving brush entities need other geometry. Hard/Angle choices affect HammeRR previews and Authored smoothing builds. The checked CS:S Linux client uses fixed runtime smoothing. Native mode rejects Fullbright, bumped terrain and unsupported kernel inputs without fallback; VRAD sampling and pixel parity remain unclaimed. Native representation and work limits apply. |
+| [Terrain](terrain.md) | Full and half edges, displaced corners, shared LOD, native openings and full-grid player collision. [Bake terrain lighting](compile-and-play.md#terrain-lighting-normals) with authored smoothing or CS:S normals. Both support plain and normal-mapped terrain. | Terrain stays in the world. Ambiguous neighbors and topology changes that break contacts stop the build. Native mode requires lit terrain and a supported CPU and material. The game controls runtime smoothing. Painted opacity is unsupported. |
 | [Water and slime](water.md) | Structural pools with sloping banks, depth, fog and per-pool physics. [Player currents](water.md#push-players), [moving water boxes](water.md#water-boxes), inclined detail liquids, liquid brush models and separate slime fog materials. Pack static dependencies and paired reflections. | World fog and depth require a level top. Detail liquids lack buoyancy. A brush model alone does not provide swimming. Keep `func_water` stationary. Use static opaque slime and supported [liquid materials](water.md#pack-static-liquid-assets). |
 | [Static props](static-props.md) | Per-mesh convex hulls for leaf membership, collision choices, shadows, opt-in [exact byte-coverage emission shadows](static-props.md#cast-exact-emission-shadows) from body 0, LOD 0 and the selected skin, ambient/vertex lighting, a static style-0 VHV base alongside supported runtime point/spot styles, opt-in root-LOD reflected sources, and nested material edits. Packing and baked vertex lighting support two-sided foliage cutouts and authored alpha thresholds. Builds track consumed shadow assets even when packing and vertex lighting are off. | Exact opaque prop shadows require plain VertexLitGeneric or supported Patch chains; cutout and fractional scalar/RGB transmission reuse the supported static sampler and original model texture-shadow request, with unchanged geometry/resource limits and explicit coplanar refusals. Switched indirect ambient, animated VHV, per-texel prop lightmaps and general materials/bodygroups. |
 | [Detail props](material-detail-scattering.md) | Models, cards, cross/tri shapes, rectangular atlases, dictionary editing and tint inheritance. Scatter uses retained side area after [regional terrain cuts](compile-regions.md). The [compiled preview](compiled-details.md) supports camera-facing models, card mirroring, three model blend modes, up to four settled lights, explicit spot falloff and light order, controller fade, fixed or seeded sway and single-player avoidance. | Preview inputs cannot predict live light or player state, the game's random sequence or automatic exposure. |

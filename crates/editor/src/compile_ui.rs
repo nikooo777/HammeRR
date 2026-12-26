@@ -157,11 +157,18 @@ fn terrain_normal_input_details(stats: &serde_json::Value) -> String {
         .as_str()
         .and_then(|mode| compiler::TerrainLightingNormals::parse(mode).ok());
     let mut details = format!(
-        "\nTerrain lighting normals: {} · {}\nTerrain normal inputs: {} displacements · {} samples\nReceiver sampling: triangle barycentric, then normalize",
+        "\nTerrain lighting normals: {} · {}\nTerrain normal inputs: {} displacements · {} samples\nReceiver sampling: {}",
         mode.map(|mode| mode.label()).unwrap_or("unavailable"),
         inputs["status"].as_str().unwrap_or("unavailable"),
         inputs["displacement_count"],
-        inputs["sample_count"]
+        inputs["sample_count"],
+        match inputs["sampling"].as_str() {
+            Some(value) if value == compiler::TerrainLightingNormals::NativeClient.sampling() =>
+                "cell centers for direct light, luxel endpoints for bounces",
+            Some(value) if value == compiler::TerrainLightingNormals::Authored.sampling() =>
+                "triangle barycentric, then normalize",
+            _ => "unavailable",
+        }
     );
     let native = &inputs["native"];
     if native.is_object() {

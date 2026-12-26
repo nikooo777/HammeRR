@@ -11,7 +11,7 @@ use source_formats::bsp::{
 use super::progress::Contributor;
 use super::shadows::{ShadowIndex, Triangle};
 use super::sky::SkyLight;
-use super::terrain::TerrainPlan;
+use super::terrain::{Pass, Sample, TerrainPlan};
 use super::terrain_shadows::TerrainTriangle;
 use super::transport::Scene;
 use super::work_pool::{Limit, WorkPool, WorkReservation};
@@ -144,10 +144,16 @@ impl Plan {
     pub(super) fn shading_normals(
         &self,
         normal: DVec3,
+        pass: Pass,
         budget: &mut Budget<'_>,
     ) -> Result<[DVec3; super::bump::MAPS], String> {
         match &self.bump {
             Some(basis) => {
+                if let Surface::Terrain(terrain) = &self.surface
+                    && let Some(normals) = terrain.bump_normals(normal, pass, budget)?
+                {
+                    return Ok(normals);
+                }
                 budget.consume(12)?;
                 basis.normals(normal)
             }
@@ -171,9 +177,10 @@ impl Plan {
         &self,
         s: usize,
         t: usize,
+        pass: Pass,
         workspace: &mut super::surface_samples::Workspace,
         budget: &mut Budget<'_>,
-    ) -> Result<(DVec3, DVec3), String> {
+    ) -> Result<Sample, String> {
         match &self.surface {
             Surface::Plane {
                 sampling,
@@ -199,15 +206,14 @@ impl Plan {
                                 .into(),
                         );
                     }
-                    Ok((point, shading))
+                    Ok(Sample::surface(point, shading))
                 } else {
-                    Ok((point + self.pose.offset, shading))
+                    Ok(Sample::surface(point + self.pose.offset, shading))
                 }
             }
             Surface::Terrain(plan) => {
                 budget.consume(1)?;
-                let sample = &plan.samples[t * plan.dimensions[0] + s];
-                Ok((sample.point, sample.normal))
+                Ok(plan.sample(s, t, pass))
             }
         }
     }
@@ -215,11 +221,10 @@ impl Plan {
         &self,
         ctx: &OriginContext<'_>,
         sample: [usize; 2],
-        point: DVec3,
-        normal: DVec3,
+        receiver: &Sample,
         budget: &mut Budget<'_>,
     ) -> Result<super::sample_origins::Origin, String> {
-        let (source, bias) = match &self.surface {
+        let (source, bias, maximum) = match &self.surface {
             Surface::Plane {
                 world_normal,
                 source_plane,
@@ -241,22 +246,32 @@ impl Plan {
                         error: *source_error,
                     },
                     *world_normal,
+                    SAMPLE_BIAS,
                 )
             }
             Surface::Terrain(plan) => {
                 budget.consume(4)?;
+                let (uv, bias, maximum) = match &receiver.native {
+                    Some(target) => (target.uv, target.bias, target.bias.length()),
+                    None => (
+                        std::array::from_fn(|axis| {
+                            sample[axis] as f64 / (plan.dimensions[axis] - 1) as f64
+                        }),
+                        receiver.normal,
+                        SAMPLE_BIAS,
+                    ),
+                };
                 (
                     super::sample_origins::Source::Terrain {
                         patch: plan.patch,
-                        uv: std::array::from_fn(|axis| {
-                            sample[axis] as f64 / (plan.dimensions[axis] - 1) as f64
-                        }),
+                        uv,
                     },
-                    normal,
+                    bias,
+                    maximum,
                 )
             }
         };
-        super::sample_origins::origin(ctx.scene, &source, point, bias, SAMPLE_BIAS, budget)
+        super::sample_origins::origin(ctx.scene, &source, receiver.point, bias, maximum, budget)
     }
 }
 
@@ -920,10 +935,9 @@ fn plans(
                 let dimensions = TerrainPlan::dimensions(terrain, &info).map_err(|error| {
                     format!("solid:{} side:{}: {error}", terrain.solid, terrain.side)
                 })?;
-                let bump = super::bump::Basis::new(
-                    &info,
-                    DVec3::from_array(planes[face.plane as usize].normal.map(f64::from)),
-                )?;
+                let face_normal =
+                    DVec3::from_array(planes[face.plane as usize].normal.map(f64::from));
+                let bump = super::bump::Basis::new(&info, face_normal)?;
                 let maps = if bump.is_some() { super::bump::MAPS } else { 1 };
                 sample_records = sample_records
                     .checked_add(dimensions[0] * dimensions[1] * maps + 1)
@@ -933,11 +947,15 @@ fn plans(
                 let terrain = TerrainPlan::new(
                     terrain,
                     face.dispinfo as usize,
-                    &terrain_fields.positions[face.dispinfo as usize],
-                    std::mem::take(&mut terrain_fields.normals[face.dispinfo as usize]),
+                    terrain_fields,
                     dimensions,
+                    &info,
+                    face_normal,
                     &mut |amount| budget.consume(amount),
-                )?;
+                )
+                .map_err(|error| {
+                    format!("solid:{} side:{}: {error}", terrain.solid, terrain.side)
+                })?;
                 let texinfo = i16::try_from(infos.len())
                     .map_err(|_| "Terrain lighting texinfo count exceeds native short limits")?;
                 infos.push(TexInfo {
@@ -1292,7 +1310,9 @@ fn bake_inner(
                 )?;
                 bytes
                     .checked_add(
-                        dimensions[0] * dimensions[1] * size_of::<super::terrain::TerrainSample>(),
+                        dimensions[0]
+                            * dimensions[1]
+                            * TerrainPlan::bytes_per_sample(options.terrain_lighting_normals),
                     )
                     .ok_or_else(|| "Terrain lighting plan allocation size overflow".to_string())
             })?;
@@ -1458,20 +1478,20 @@ fn bake_inner(
             let Surface::Terrain(terrain) = &plan.surface else {
                 continue;
             };
-            budget.consume(terrain.samples.len())?;
+            budget.consume(terrain.records.len())?;
             missing += terrain
-                .samples
+                .records
                 .iter()
-                .filter(|sample| sample.record.is_none())
+                .filter(|sample| sample.is_none())
                 .count();
             let index = faces[plan.face].dispinfo as usize;
             data.infos[index].lightmap_sample_start = i32::try_from(bytes.len())
                 .map_err(|_| "Terrain sample offset exceeds native limits")?;
             let records = terrain
-                .samples
+                .records
                 .iter()
                 .map(|sample| {
-                    sample.record.unwrap_or(bsp::DisplacementLightmapSample {
+                    sample.unwrap_or(bsp::DisplacementLightmapSample {
                         triangle: 0,
                         weights: [0; 3],
                     })
@@ -1920,29 +1940,29 @@ fn bake_channel(
         for t in 0..height {
             for s in 0..width {
                 budget.phase(LightingPhase::Direct);
-                let (point, normal) =
-                    plan.sample(s, t, &mut sample_workspace, budget)
-                        .map_err(|message| {
-                            channel_failure(
-                                instances,
-                                map,
-                                face_sources,
-                                plan,
-                                None,
-                                std::iter::empty(),
-                                format!("Lighting sample [{s}, {t}]: {message}"),
-                                report,
-                            )
-                        })?;
-                let origin = plan
-                    .origin(&origin_context, [s, t], point, normal, budget)
+                let receiver = plan
+                    .sample(s, t, Pass::Direct, &mut sample_workspace, budget)
                     .map_err(|message| {
                         channel_failure(
                             instances,
                             map,
                             face_sources,
                             plan,
-                            Some(point),
+                            None,
+                            std::iter::empty(),
+                            format!("Lighting sample [{s}, {t}]: {message}"),
+                            report,
+                        )
+                    })?;
+                let origin = plan
+                    .origin(&origin_context, [s, t], &receiver, budget)
+                    .map_err(|message| {
+                        channel_failure(
+                            instances,
+                            map,
+                            face_sources,
+                            plan,
+                            Some(receiver.point),
                             std::iter::empty(),
                             message,
                             report,
@@ -1957,7 +1977,13 @@ fn bake_channel(
                     budget.finish_sample();
                     continue;
                 };
-                let normals = plan.shading_normals(normal, budget)?;
+                let point = if receiver.native.is_some() {
+                    origin
+                } else {
+                    receiver.point
+                };
+                let normal = receiver.normal;
+                let normals = plan.shading_normals(normal, Pass::Direct, budget)?;
                 let mut color = [[DVec3::ZERO; super::bump::MAPS]; 4];
                 let add_channel = |channels: &mut super::styles::Channels,
                                    style,
@@ -1985,7 +2011,15 @@ fn bake_channel(
                             )
                         })
                 };
-                let cluster = candidates.cluster(origin, map, tree, visibility, budget)?;
+                let mut cluster = candidates.cluster(origin, map, tree, visibility, budget)?;
+                if let Some(target) = &receiver.native
+                    && cluster.is_some()
+                    && candidates.cluster(target.visibility_point, map, tree, visibility, budget)?
+                        != cluster
+                {
+                    // A contact can shorten the offset. Only cull when both receivers agree.
+                    cluster = None;
+                }
                 let culling_enabled = candidates.enabled();
                 let mut evaluated = 0;
                 let mut range_skipped = 0;

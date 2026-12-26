@@ -85,7 +85,7 @@ what it does. A greyed-out option says what it needs.
 | **Fullbright** | Geometry checks without baked lighting. |
 | **Direct LDR** | LDR lightmaps and light records. |
 | **Direct LDR + HDR** | Both lighting channels and required HDR map data. |
-| **Terrain lighting normals** | **Authored smoothing** or **Native client normals** for unbumped terrain. Native mode requires a lit build. |
+| **Terrain lighting normals** | **Authored smoothing** or **Native client normals**. Native mode requires a lit build. |
 | **Fast (conservative)** visibility | Faster, conservative visibility. |
 | **Detailed (portal clipping)** visibility | More precise portal visibility. |
 | **Indirect light** | Direct only, or one to four diffuse bounces. |
@@ -143,21 +143,24 @@ Choose the normal field used to bake terrain lighting.
 4. Compile, then open **Build results…**. Read the captured mode and terrain
    normal input report. Native mode includes its CPU and arithmetic settings.
 
-**Authored smoothing** is the default. It preserves terrain **Automatic**,
-**Hard borders** and **Angle limit** behavior. **Native client normals** uses
-verified native load normal inputs from the exact emitted BSP, with current-CPU
-nearest-even arithmetic and FTZ/DAZ enabled. Direct light, diffuse bounces and
-both lighting channels share that field. Triangle-barycentric receiver sampling
-stays unchanged. Editor authored shading remains independent.
+**Authored smoothing** is the default. It uses **Automatic**, **Hard borders**
+or **Angle limit** and samples the triangles.
+
+**Native client normals** uses the emitted CS:S grid and its shared border
+normals. Direct light samples cell centers. Bounces sample the lightmap grid
+points. Both use VRAD normal interpolation and bump directions. The setting
+does not change the editing view.
+
+For normal maps, use a plain `LightmappedGeneric` or `WorldVertexTransition`
+material with a static `$bumpmap`. The second layer can use `$bumpmap2`.
+If you omit it, both layers use the first normal map. Set
+`$nodiffusebumplighting 1` to use only the base lightmap.
 
 > [!NOTE]
-> The native preset models CS:S Linux64 build25338318. It requires an x86-64
-> Intel or AMD CPU and ordinary unbumped terrain.
-> Fullbright combinations, bumped terrain and unsupported kernel inputs fail
-> explicitly; no authored
-> fallback is selected. This option does not establish VRAD sampling, bump-basis
-> or pixel parity. The shared lighting budget charges actual kernel work.
-> The scratch reservation is a bounded allowance, not measured RSS.
+> Native mode requires an x86-64 Intel or AMD CPU. Missing textures,
+> unsupported normal-map effects and incompatible builds stop compilation.
+> The normal calculation uses the CS:S Linux64 build 25338318 profile.
+> HammeRR keeps its own light transport and filtering.
 
 ## World geometry and visibility
 

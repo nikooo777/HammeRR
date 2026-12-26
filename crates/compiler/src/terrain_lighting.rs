@@ -29,13 +29,20 @@ impl TerrainLightingNormals {
         }
     }
 
+    pub fn sampling(self) -> &'static str {
+        match self {
+            Self::Authored => "hammerr_lightmap_triangle_barycentric_then_normalize",
+            Self::NativeClient => "vrad_cell_centers_and_luxel_endpoints_normalized_bilinear",
+        }
+    }
+
     pub fn description(self) -> &'static str {
         match self {
             Self::Authored => {
                 "Use terrain Automatic, Hard borders and Angle limit smoothing. This is the default."
             }
             Self::NativeClient => {
-                "Use native client normals for unbumped terrain. Ignore authored border settings. Requires Direct LDR or Direct LDR + HDR. Editor shading stays authored."
+                "Use CS:S client normals and VRAD terrain receivers. Supports plain and normal-mapped terrain. Ignore authored border settings. Requires Direct LDR or Direct LDR + HDR. Editor shading stays authored."
             }
         }
     }

@@ -110,7 +110,8 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
                     "\n--radar-overview off|auto|<ceiling-z> packs a CS:S overview into the BSP. Auto cuts 64 units above the highest team spawn. Use a whole-number ceiling Z to select a height explicitly. Default off."
                 );
                 println!(
-                    "\n--terrain-lighting-normals defaults to authored. native_client selects verified CS:S load-normal inputs for unbumped lit terrain, using nearest-even position/basis rounding with FTZ/DAZ on this CPU. Authored border choices are ignored. HammeRR triangle-barycentric luxel sampling remains; VRAD, bump and pixel parity are not established. The kernel charges actual work to the shared lighting limit and retains its 128 Mi-unit guard. Its conservative 384 MiB scratch reservation is not measured RSS. Fullbright, bumped terrain or unsupported kernel input rejects without fallback."
+                    "\n--terrain-lighting-normals defaults to authored. native_client: {}",
+                    TerrainLightingNormals::NativeClient.description()
                 );
                 println!(
                     "\n--postprocess-order controls only the supported lighting/physics sequence; default {}. Disabled phases are skipped, and either phase's failure stops the remaining sequence. {} run before both; {} follows both. No external commands or other stage rearrangement are supported.",

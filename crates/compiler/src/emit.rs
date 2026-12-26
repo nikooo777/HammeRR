@@ -730,11 +730,16 @@ pub fn build(
                 .base
                 .map(|point| stored_vertex(point).as_vec3().to_array());
             let positions = data.positions(index, quad).map_err(|e| e.to_string())?;
-            if terrain.indices.iter().any(|&[a, b, c]| {
+            let collapsed = |[a, b, c]: [usize; 3]| {
                 let [a, b, c] =
                     [a, b, c].map(|index| DVec3::from_array(positions[index].map(f64::from)));
                 (b - a).cross(c - a).length_squared() < 1e-12
-            }) {
+            };
+            // The player hull uses the full grid even when rendering omits LOD vertices.
+            if terrain.indices.iter().copied().any(collapsed)
+                || (terrain.indices.len() != terrain.triangles.len()
+                    && terrain.mesh.triangles().any(collapsed))
+            {
                 return Err(format!(
                     "Displacement {} has collapsed native float triangles; enlarge its base or reduce its power",
                     terrain.side

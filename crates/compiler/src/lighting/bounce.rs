@@ -6,6 +6,7 @@ use source_formats::bsp::{
 use super::Occluder;
 use super::bake::{Budget, OriginContext, Plan, Share};
 use super::shadows::ShadowIndex;
+use super::terrain::Pass;
 use super::work_pool::Limit;
 use crate::SkyQuality;
 use crate::map::Map;
@@ -423,20 +424,23 @@ impl Receivers<'_> {
         };
         for t in 0..height {
             for s in 0..width {
-                let (point, normal) = plan.sample(s, t, workspace, budget).map_err(|message| {
-                    super::bake::channel_failure(
-                        self.instances,
-                        self.map,
-                        self.face_sources,
-                        plan,
-                        None,
-                        std::iter::empty(),
-                        format!("Lighting sample [{s}, {t}]: {message}"),
-                        report,
-                    )
-                })?;
+                let receiver =
+                    plan.sample(s, t, Pass::Bounce, workspace, budget)
+                        .map_err(|message| {
+                            super::bake::channel_failure(
+                                self.instances,
+                                self.map,
+                                self.face_sources,
+                                plan,
+                                None,
+                                std::iter::empty(),
+                                format!("Lighting sample [{s}, {t}]: {message}"),
+                                report,
+                            )
+                        })?;
+                let point = receiver.point;
                 let origin = plan
-                    .origin(&origin_context, [s, t], point, normal, budget)
+                    .origin(&origin_context, [s, t], &receiver, budget)
                     .map_err(|message| {
                         super::bake::channel_failure(
                             self.instances,
@@ -458,7 +462,7 @@ impl Receivers<'_> {
                     budget.finish_sample();
                     continue;
                 };
-                let normals = plan.shading_normals(normal, budget)?;
+                let normals = plan.shading_normals(receiver.normal, Pass::Bounce, budget)?;
                 let mut colors = [[DVec3::ZERO; super::bump::MAPS]; 4];
                 for (map, &normal) in normals.iter().enumerate().take(plan.map_count()) {
                     let bounce = gather(normal, self.directions, &mut |direction| {

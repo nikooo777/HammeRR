@@ -1075,7 +1075,7 @@ pub(crate) fn bake(
     if has_physics_props {
         report.diagnostics.push(Diagnostic::info("Engine physics derives brush-model base masses from native material density and thickness using the dominant emitted surface area; runtime massScale and override scripts remain effective. Per-face contact surfaces remain independent", None, None));
     } else {
-        report.diagnostics.push(Diagnostic::info("Engine physics compiles checked brush/fluid hulls and world terrain meshes with authored primary and alpha-selected secondary surface properties; broader collision validation remains unfinished", None, None));
+        report.diagnostics.push(Diagnostic::info("Engine physics compiles checked brush/fluid hulls and world terrain meshes with authored primary and alpha-selected secondary surface properties", None, None));
     }
     Ok(stats)
 }

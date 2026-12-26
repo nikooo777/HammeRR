@@ -12,6 +12,71 @@ struct Plan {
     wires: usize,
 }
 
+fn upload_luxel(channel: LightingChannel, maps: &mut [DVec3]) -> Result<(), String> {
+    if maps
+        .iter()
+        .any(|color| !color.is_finite() || color.max_element() > f64::from(f32::MAX))
+    {
+        return Err("Baked surface style gains exceed finite floating-point radiance".into());
+    }
+    let (base, directions) = maps.split_first_mut().ok_or("Missing base lightmap")?;
+    if channel == LightingChannel::Ldr {
+        let limit = if directions.is_empty() {
+            4091.0
+        } else {
+            4095.0
+        };
+        *base = DVec3::from_array(base.to_array().map(|value| {
+            let index = (value * 1024.0).round_ties_even().min(limit);
+            ((index / 1024.0).powf(1.0 / f64::from(2.2_f32)) * 0.5).min(1.0)
+        }));
+    }
+    if let [a, b, c] = directions {
+        // Source restores the base brightness before quantization and texture filtering.
+        let mean = (*a + *b + *c) / 3.0;
+        let scale = DVec3::from_array(std::array::from_fn(|i| {
+            if mean[i] == 0.0 {
+                0.0
+            } else {
+                base[i] / mean[i]
+            }
+        }));
+        *a *= scale;
+        *b *= scale;
+        *c *= scale;
+        if channel == LightingChannel::Ldr {
+            redistribute_overbright([a, b, c]);
+        }
+    }
+    for color in maps {
+        *color = DVec3::from_array(color.to_array().map(|value| match channel {
+            LightingChannel::Ldr => {
+                let byte = (value * 255.0).round_ties_even() as f32;
+                f64::from(materials::srgb_to_linear(byte / 255.0) * 2.0_f32.powf(2.2))
+            }
+            LightingChannel::Hdr => (value * 4096.0).min(65535.0).trunc() * (16.0 / 65535.0),
+        }));
+    }
+    Ok(())
+}
+
+fn redistribute_overbright(mut colors: [&mut DVec3; 3]) {
+    colors.reverse();
+    colors.sort_by(|a, b| b.max_element().total_cmp(&a.max_element()));
+    for i in 0..3 {
+        let peak = colors[i].max_element();
+        if peak > 1.0 {
+            let excess = *colors[i] * ((peak - 1.0) / peak);
+            *colors[i] -= excess;
+            *colors[(i + 1) % 3] += excess * 0.5;
+            *colors[(i + 2) % 3] += excess * 0.5;
+        }
+    }
+    for color in colors {
+        *color /= color.max_element().max(1.0);
+    }
+}
+
 impl Channel {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn decode(
@@ -407,29 +472,25 @@ impl Channel {
         let mut faces = Vec::with_capacity(self.layouts.len());
         for (layout, surface) in self.layouts.iter().zip(&self.surfaces) {
             let mut map_offsets = [0; 4];
-            for (map, offset) in map_offsets.iter_mut().enumerate().take(layout.maps) {
+            for offset in &mut map_offsets[..layout.maps] {
                 *offset = u32::try_from(samples.len())
                     .map_err(|_| "Baked surface sample offset exceeds 32 bits")?;
-                for index in 0..layout.count {
-                    let mut color = [0.0_f64; 3];
-                    for (slot, &style) in surface.styles.iter().enumerate() {
+                samples.resize(samples.len() + layout.count, [0.0; 4]);
+            }
+            for index in 0..layout.count {
+                let mut colors = [DVec3::ZERO; 4];
+                let maps = &mut colors[..layout.maps];
+                for (slot, &style) in surface.styles.iter().enumerate() {
+                    let gain = settings.gain(style) / 255.0;
+                    for (map, color) in maps.iter_mut().enumerate() {
                         let sample = self.samples
                             [layout.offset + (slot * layout.maps + map) * layout.count + index];
-                        let gain = settings.gain(style);
-                        for (total, value) in color.iter_mut().zip(sample.linear()) {
-                            *total += value * (gain / 255.0);
-                        }
+                        *color += DVec3::from_array(sample.linear()) * gain;
                     }
-                    if color
-                        .iter()
-                        .any(|&value| !value.is_finite() || value > f64::from(f32::MAX))
-                    {
-                        return Err(
-                            "Baked surface style gains exceed finite floating-point radiance"
-                                .into(),
-                        );
-                    }
-                    samples.push([color[0] as f32, color[1] as f32, color[2] as f32, 0.0]);
+                }
+                upload_luxel(settings.channel, maps)?;
+                for (color, &offset) in maps.iter().zip(&map_offsets) {
+                    samples[offset as usize + index] = color.as_vec3().extend(0.0).to_array();
                 }
             }
             faces.push(FaceLighting {

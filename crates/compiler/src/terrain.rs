@@ -304,7 +304,7 @@ impl Map<'_> {
             });
         }
         if !self.terrains.is_empty() {
-            report.diagnostics.push(Diagnostic::info("Terrain does not seal the map: it needs a world brush behind it. Native full/whole-to-half links include compatible mixed powers, LOD masks and snapping; corner-only contacts have reciprocal lists. Other fractional spans remain unfinished; imported triangle REMOVE flags remain unsupported. CS:S engine physics adds terrain contact bodies", None, None));
+            report.diagnostics.push(Diagnostic::info("Terrain does not seal the map: it needs a world brush behind it. Native full/whole-to-half links include compatible mixed powers, LOD masks and snapping; corner-only contacts have reciprocal lists. Other fractional spans and imported triangle REMOVE flags are unsupported. CS:S engine physics adds terrain contact bodies", None, None));
         }
         Ok(faces)
     }

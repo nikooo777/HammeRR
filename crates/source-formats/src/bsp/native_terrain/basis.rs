@@ -19,6 +19,14 @@ const MAX_INPUT_BYTES: usize = 96 * 1024 * 1024;
 const IMPLEMENTATION: &str = "css_linux64_build25338318_ordered_basis_v1";
 const ENGINE_SHA256: &str = "965b90157cbec58187c553ce8bb65907e186c990b08453cb4abd75e909ec794a";
 
+pub fn normalize_terrain_receiver(vector: [f32; 3]) -> Option<[f32; 3]> {
+    if !cfg!(target_arch = "x86_64") || vector == [0.0; 3] {
+        return None;
+    }
+    let unit = Arithmetic.normalize(vector, NormalizeOrder::XyFirst);
+    (unit != [0.0; 3] && unit.iter().all(|value| value.is_finite())).then_some(unit)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeTerrainBasisCpu {
     pub vendor: String,

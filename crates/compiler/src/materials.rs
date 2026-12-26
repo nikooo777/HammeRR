@@ -13,6 +13,7 @@ mod flat_terrain;
 mod fog;
 pub(crate) mod metrics;
 mod read_budget;
+mod terrain_shader;
 pub use flat_terrain::{FlatTerrainMappings, FlatTerrainMaterial, capture_flat_terrain_materials};
 pub use fog::LiquidFog;
 pub(crate) use fog::fog_color;
@@ -103,6 +104,7 @@ pub struct MaterialInfo {
     pub warnings: Vec<String>,
     pub(crate) bottom_material: Option<String>,
     pub(crate) detail_type: Option<String>,
+    terrain_shader: terrain_shader::Inputs,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -197,6 +199,7 @@ impl MaterialInfo {
             warnings: Vec::new(),
             bottom_material: None,
             detail_type: None,
+            terrain_shader: terrain_shader::Inputs::Unbumped,
         };
         let Some(m) = material else {
             return Ok(info);
@@ -510,6 +513,7 @@ impl<'a> Materials<'a> {
         match self.requirements {
             Requirements::Compile => {
                 if let Some(material) = &material {
+                    info.terrain_shader = terrain_shader::Inputs::from_material(material);
                     self.measure(material, &mut info)?;
                 }
             }
@@ -595,6 +599,9 @@ impl<'a> Materials<'a> {
                     provider.key, provider.path,
                 )
             })?;
+            if primary_path.as_deref() == Some(provider.path.as_str()) {
+                info.terrain_shader.check_base(&vtf);
+            }
             if provider.key != "%tooltexture"
                 || primary_path.as_deref() == Some(provider.path.as_str())
             {

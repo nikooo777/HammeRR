@@ -1392,6 +1392,19 @@ fn build(
     if output.report.has_errors() {
         return Ok(());
     }
+    if options.terrain_lighting_normals == TerrainLightingNormals::NativeClient {
+        let mut checked = std::collections::BTreeSet::new();
+        for terrain in &map.terrains {
+            control.checkpoint()?;
+            if checked.insert(terrain.material) {
+                map.materials
+                    .native_terrain_shader(terrain.material, control)
+                    .map_err(|error| {
+                        format!("solid:{} side:{}: {error}", terrain.solid, terrain.side)
+                    })?;
+            }
+        }
+    }
     let water_plan = if options.pack_water_assets
         && let Some(sources) = &material_sources
         && !output.report.has_errors()

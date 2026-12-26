@@ -161,8 +161,9 @@ fn preview(
         return Err(error);
     }
     tool.set_preview_due(false);
-    if draft.refused_with(&tool.get_shuffle_error()) {
-        tool.set_shuffle_error("".into());
+    if !vary && !tool.get_shuffle_error().is_empty() {
+        let limits = variation_limits(tool).and_then(Session::check_uv_shifts);
+        tool.set_shuffle_error(limits.err().unwrap_or_default().into());
     }
     let result = draft.record_preview(session, result);
     tool.set_ready(result.is_ok());

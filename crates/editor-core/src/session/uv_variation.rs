@@ -31,20 +31,26 @@ impl Session {
         self.preview_or_apply_faces(Actor::User, edits, true)
     }
 
-    fn varied_faces(
-        &self,
-        faces: &[FaceId],
-        seed: u32,
-        [max_shift_u, max_shift_v]: [f64; 2],
-        patch: &SurfaceEdit,
-    ) -> Result<Vec<(FaceId, SurfaceEdit)>, String> {
-        self.ensure_not_closing()?;
-        if [max_shift_u, max_shift_v]
+    pub fn check_uv_shifts(shifts: [f64; 2]) -> Result<(), String> {
+        if shifts
             .into_iter()
             .any(|value| !value.is_finite() || value < 0.0)
         {
             return Err("Maximum U/V shifts must be finite and nonnegative texel values".into());
         }
+        Ok(())
+    }
+
+    fn varied_faces(
+        &self,
+        faces: &[FaceId],
+        seed: u32,
+        shifts: [f64; 2],
+        patch: &SurfaceEdit,
+    ) -> Result<Vec<(FaceId, SurfaceEdit)>, String> {
+        self.ensure_not_closing()?;
+        Self::check_uv_shifts(shifts)?;
+        let [max_shift_u, max_shift_v] = shifts;
         if faces.is_empty() {
             return Err("Select at least one face".into());
         }

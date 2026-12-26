@@ -118,7 +118,6 @@ impl Session {
             self.prepare_brush_cubemap_bindings(&mut document, &result.side_mapping)?;
         self.select(ids, SelectMode::Replace)?;
         cubemap_bindings.retain_after_selection(self);
-        self.cancel_block_preview();
         self.clear_geometry_previews_except(&[previews::Kind::Hollow]);
 
         self.cancel_area_selection();

@@ -6,10 +6,11 @@ use render::SurfaceView;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::count::count;
-use crate::docked_tool::{Link, PREVIEW_REMOVED, WAITS_TO_START};
-use crate::face_edit_ui::{FaceDraft, Lost, lightmap_scale, shared_number};
+use crate::docked_tool::Link;
+use crate::face_edit_ui::{FaceDraft, lightmap_scale, shared_number};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, Session};
+use crate::ui::due_preview;
 use crate::{AppWindow, LightingGroup, LightingTool};
 
 const KEEP: i32 = 0;
@@ -93,57 +94,38 @@ fn patch(tool: &LightingTool) -> Result<SurfaceEdit, String> {
     Ok(patch)
 }
 
-fn note_lost_preview(tool: &LightingTool, session: &Session, draft: &FaceDraft) {
-    let Some(lost) = draft.lost_preview(session) else {
-        return;
-    };
-    tool.set_ready(false);
-    match lost {
-        Lost::Closed => tool.set_preview_due(true),
-        Lost::Replaced => tool.set_message(PREVIEW_REMOVED.into()),
-    }
-}
-
-fn preview(tool: &LightingTool, session: &mut Session, state: &State) {
+fn preview(tool: &LightingTool, session: &mut Session, state: &State) -> Result<(), String> {
+    tool.set_preview_due(false);
     if let Err(error) = state.draft.check(session) {
         load(tool, session, state);
-        tool.set_message(error.into());
-        return;
+        return Err(error);
     }
     let faces = session.selected_faces();
     if faces.is_empty() {
-        return;
+        return Ok(());
     }
     let result =
         patch(tool).and_then(|patch| session.edit_faces(Actor::User, &faces, patch, false, true));
     tool.set_summary("".into());
-    match result {
-        Ok(_) => {
-            tool.set_ready(state.draft.remember(session));
-            tool.set_message("".into());
-        }
-        Err(error) => {
-            state.draft.discard(session);
-            tool.set_ready(false);
-            tool.set_message(error.into());
-        }
-    }
+    let result = state.draft.record_preview(session, result);
+    tool.set_ready(result.is_ok());
+    result?;
+    tool.set_message("".into());
+    Ok(())
 }
 
-fn commit(tool: &LightingTool, session: &mut Session, state: &State) {
+fn commit(tool: &LightingTool, session: &mut Session, state: &State) -> Result<(), String> {
     if tool.get_preview_due() {
-        tool.set_preview_due(false);
-        preview(tool, session, state);
+        preview(tool, session, state)?;
+    } else {
+        state.draft.check(session)?;
     }
     tool.set_ready(false);
-    match state.draft.commit(session) {
-        Ok(Some(changed)) => {
-            load(tool, session, state);
-            tool.set_summary(format!("Changed {}", count(changed, "face", "faces")).into())
-        }
-        Ok(None) => {}
-        Err(error) => tool.set_message(error.into()),
+    if let Some(changed) = state.draft.commit(session)? {
+        load(tool, session, state);
+        tool.set_summary(format!("Changed {}", count(changed, "face", "faces")).into());
     }
+    Ok(())
 }
 
 fn set_group(tool: &LightingTool, index: usize, member: bool) {
@@ -214,14 +196,22 @@ impl Controller {
             let (link, state) = (link.clone(), state.clone());
             move || {
                 link.with(|app, session| {
-                    preview(&app.global::<LightingTool>(), session, &state);
+                    let tool = app.global::<LightingTool>();
+                    if let Err(error) = preview(&tool, session, &state) {
+                        tool.set_message(error.into());
+                    }
                 });
             }
         });
         tool.on_apply({
             let (link, state) = (link.clone(), state.clone());
             move || {
-                link.with(|app, session| commit(&app.global::<LightingTool>(), session, &state));
+                link.with(|app, session| {
+                    let tool = app.global::<LightingTool>();
+                    if let Err(error) = commit(&tool, session, &state) {
+                        tool.set_message(error.into());
+                    }
+                });
             }
         });
         tool.on_cancel({
@@ -260,21 +250,17 @@ impl Controller {
             return;
         };
         let tool = app.global::<LightingTool>();
-        let waits = self.state.draft.continue_start(session);
-        if waits.is_some() || tool.get_message() == WAITS_TO_START {
-            tool.set_message(waits.unwrap_or_default().into());
-        }
-        if self.state.draft.has_same_faces(session) {
-            note_lost_preview(&tool, session, &self.state.draft);
-        } else {
+        if due_preview::needs_face_reload(&app, session, &self.state.draft) {
             load(&tool, session, &self.state);
         }
         show_view(&tool, session);
     }
 
-    pub fn keep_changes(&self, session: &mut Session) {
-        if let Some(app) = self.app.upgrade() {
-            commit(&app.global::<LightingTool>(), session, &self.state);
-        }
+    pub fn has_changes(&self) -> bool {
+        self.state.draft.has_changes()
+    }
+
+    pub fn keep_changes(&self, app: &AppWindow, session: &mut Session) -> Result<(), String> {
+        commit(&app.global::<LightingTool>(), session, &self.state)
     }
 }

@@ -145,6 +145,7 @@ impl Session {
         let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
         let points = parse(&text)?;
         let count = points.len();
+        self.show_leak_path(true)?;
         self.reset_pointfile();
         self.pointfile.loaded = Some(Loaded {
             path: path.to_owned(),
@@ -154,13 +155,16 @@ impl Session {
                 revision: self.document.revision(),
             },
         });
-        self.set_view(ViewOptions {
-            leak_path: true,
-            ..self.view
-        })?;
         self.drawing.scene += 1;
         self.log(actor, format!("loaded pointfile with {count} points"));
         Ok(())
+    }
+
+    pub(super) fn show_leak_path(&mut self, visible: bool) -> Result<(), String> {
+        self.set_view(ViewOptions {
+            leak_path: visible,
+            ..self.view()
+        })
     }
 
     fn guard_pointfile(&self, token: Option<&str>, require_current: bool) -> Result<(), String> {

@@ -114,8 +114,6 @@ impl Session {
                 previews::Kind::Paint,
             ]);
 
-            self.cancel_block_preview();
-
             self.cancel_area_selection();
             self.clear_volume_selection();
 

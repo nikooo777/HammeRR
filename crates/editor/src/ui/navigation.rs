@@ -100,19 +100,27 @@ pub(super) fn plane_coordinates(
     Some(DVec2::new(point[horizontal], point[vertical]))
 }
 
-pub(super) fn drag_bounds(
-    session: &Session,
-    drag: BrushDrag,
-    end: DVec2,
-) -> Result<(DVec3, DVec3), String> {
-    if drag.generation != session.document_generation()
-        || drag.revision != session.document().revision()
-        || drag.projection != session.camera().projection
-        || drag.epoch != session.brush_epoch()
-    {
-        return Err("The brush drag was cancelled or its map/settings changed".into());
+impl BrushDrag {
+    pub(super) fn owns_preview(self, session: &Session) -> bool {
+        self.epoch == session.brush_epoch()
     }
-    session.drawn_block_bounds(drag.projection, drag.start, end, None, None)
+
+    pub(super) fn cancel(self, session: &mut Session) {
+        if self.owns_preview(session) {
+            session.cancel_block_preview();
+        }
+    }
+
+    pub(super) fn bounds(self, session: &Session, end: DVec2) -> Result<(DVec3, DVec3), String> {
+        if !self.owns_preview(session)
+            || self.generation != session.document_generation()
+            || self.revision != session.document().revision()
+            || self.projection != session.camera().projection
+        {
+            return Err("The brush drag was cancelled or its map/settings changed".into());
+        }
+        session.drawn_block_bounds(self.projection, self.start, end, None, None)
+    }
 }
 
 pub(super) fn create_starter_room(app: &AppWindow, ui: &SharedUi) {

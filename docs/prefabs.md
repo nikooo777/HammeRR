@@ -57,6 +57,8 @@ If the source file changes, refresh the library and review it again before editi
 
 **Original place** uses the coordinates that the prefab was saved with.
 Cancel discards only the pending placement.
+If the placement ends, click **Place in map** again. To use the clipboard instead,
+choose **Edit → Paste special…**.
 Use **Rename…** or **Delete prefab…** to manage the library.
 
 > [!WARNING]

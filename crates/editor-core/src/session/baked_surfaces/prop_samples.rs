@@ -270,7 +270,7 @@ impl Session {
         ready.build.verify(&control, MAX_METADATA_BYTES)?;
         ready.verify_assets(&control)?;
         self.baked_surfaces.sample_guide = Some(guide);
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         self.log(actor, format!("Show compiled prop {prop} sample guide"));
         Ok(self.prop_sample_guide_report(self.view.authored_models))
     }
@@ -282,7 +282,7 @@ impl Session {
     ) -> Result<Value, String> {
         self.check_baked_surface_token(token)?;
         self.baked_surfaces.sample_guide = None;
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         self.log(actor, "Cleared prepared prop sample guide");
         Ok(self.prop_sample_guide_report(self.view.authored_models))
     }

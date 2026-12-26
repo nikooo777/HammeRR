@@ -563,8 +563,7 @@ impl Session {
                 });
             }
         }
-        self.scene_serial += 1;
-        self.view_serial += 1;
+        self.drawing.refresh();
         self.log(
             actor,
             format!("3D sky preview {}", self.sky3d_preview.status),
@@ -607,8 +606,7 @@ impl Session {
         self.sky3d_preview.ready = None;
         self.sky3d_preview.status = "cancelled";
         self.sky3d_preview.issue = Some("Preparation cancelled".into());
-        self.scene_serial += 1;
-        self.view_serial += 1;
+        self.drawing.refresh();
         Ok(self.sky3d_preview_state())
     }
 
@@ -824,8 +822,7 @@ impl Session {
 
     fn retire_sky3d_preview(&mut self, status: &'static str, issue: Option<String>) {
         self.retire_sky3d_preview_work(status, issue);
-        self.scene_serial += 1;
-        self.view_serial += 1;
+        self.drawing.refresh();
     }
 
     fn retire_sky3d_preview_work(&mut self, status: &'static str, issue: Option<String>) {

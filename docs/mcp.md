@@ -53,16 +53,18 @@ Most previews replace each other. So that you and the agent do not end each othe
   says so, and goes on by itself when that is closed. Change a setting to go on at once.
 - A tool does not open, and a cut does not start, while the agent prepares a cut or a new
   brush. Apply or cancel that first.
-- When the agent applies or cancels the preview of a panel, the panel stays without one until
-  you change a setting, the selection or the map.
-- Finishing a build leaves open previews as they are, and so does saving to the same file. A
-  preview that depends on the saved file, such as one with terrain from instances, may have to
-  be prepared again. **Save as** and other game content can end every preview.
+- If the agent applies or cancels a preview, most panels wait for a change to the settings,
+  selection or map. To restart a prefab placement, use **Place in map** again.
+- Finishing a build keeps open previews. Saving to the same file usually keeps them too.
+  If the save adds a missing `mapversion` to the world, all previews end. **Save as** and a
+  change of game content can also end all previews. A preview that reads the saved file,
+  such as one with terrain from instances, can require a new preview after any save.
 - While you hold something with the mouse, the agent can cancel it, but not change or apply it.
   Its call is refused until you let go.
 - **Place rope** and **Overlays** leave the draft of an agent alone until you click **Take over**.
 
-Choosing the command of an open tool again only brings its panel to the front.
+Choosing an open tool again usually brings its panel to the front. After a prefab
+placement ends, **Edit → Paste special…** starts a new paste from the clipboard.
 
 ## Without a window
 
@@ -1640,6 +1642,12 @@ before shader/category filtering and paging. A requested filter with no valid
 FGD catalog fails before asset reads. Set the flag to `false` to override it;
 use `get_entity_definitions` for complete rule provenance and load diagnostics.
 Neither filtering nor browsing edits source, history, camera or compilation.
+
+### Turn face textures
+
+Use `edit_faces` with `rotation_delta: 90` to turn each selected texture by 90°.
+Faces at 10° and 40° go to 100° and 130°. Use `rotation` to set one angle for all faces.
+Do not combine `rotation_delta` with `rotation`, `alignment`, `u_axis` or `v_axis`.
 
 ### Material matching and image layers
 

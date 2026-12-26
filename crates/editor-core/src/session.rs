@@ -332,6 +332,13 @@ struct Drawing {
     view: u64,
 }
 
+impl Drawing {
+    fn refresh(&mut self) {
+        self.scene += 1;
+        self.view += 1;
+    }
+}
+
 pub struct Session {
     content_profiles: content_profiles::State,
     content_refresh: content_refresh::State,
@@ -449,7 +456,7 @@ pub struct Session {
     view_serial: u64,
     materials: MaterialLibrary,
     log: VecDeque<LogEntry>,
-    /// Bumped whenever what the viewport shows changes, except the camera.
+    /// Changes that can invalidate an edit. Redraws are counted separately.
     scene_serial: u64,
     drawing: Drawing,
     /// Bumped when the camera is set from outside the viewport.
@@ -1910,6 +1917,10 @@ impl Session {
         self.scene_serial + self.drawing.scene
     }
 
+    pub fn edited_scene_serial(&self) -> u64 {
+        self.scene_serial
+    }
+
     pub fn camera_serial(&self) -> u64 {
         self.camera_serial
     }
@@ -1951,9 +1962,6 @@ impl Session {
     fn refresh_scene(&mut self) {
         self.scene_refreshes += 1;
         self.clear_geometry_previews_except(&[previews::Kind::Paint]);
-
-        self.cancel_block_preview();
-
         self.clear_volume_selection();
 
         self.cancel_area_selection();
@@ -2653,9 +2661,10 @@ impl Session {
         if view.surface != render::SurfaceView::Textured {
             self.material_clock = None;
         }
-        let mut without_tint = view;
-        without_tint.selection_tint = previous.selection_tint;
-        if without_tint == previous {
+        let mut without_guides = view;
+        without_guides.selection_tint = previous.selection_tint;
+        without_guides.leak_path = previous.leak_path;
+        if without_guides == previous {
             self.view = view;
             self.drawing.view += 1;
             return Ok(());
@@ -2846,7 +2855,6 @@ impl Session {
             self.try_set_camera(camera)?;
             self.log(actor, format!("{} view", Projection::Top.name()));
         }
-        self.cancel_block_preview();
         self.clear_geometry_previews_except(&[previews::Kind::Face, previews::Kind::Paint]);
 
         self.clear_volume_selection();
@@ -2872,6 +2880,7 @@ impl Session {
     pub fn preview_block(&mut self, mins: DVec3, maxs: DVec3) -> Result<(), String> {
         spatial::validate_bounds(mins, maxs)?;
         self.clear_geometry_previews_except(&[
+            previews::Kind::Block,
             previews::Kind::Clip,
             previews::Kind::Transform,
             previews::Kind::Face,

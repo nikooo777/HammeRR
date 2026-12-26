@@ -59,6 +59,7 @@ pub struct State {
     pub preview: Option<Preview>,
     /// The instances of the last preview that the user saw in the open panel.
     seen: Option<InstancesRead>,
+    shown_prefab: Option<u64>,
     refused: Option<u64>,
 }
 
@@ -72,6 +73,7 @@ impl Default for State {
             transport: Box::<Native>::default(),
             preview: None,
             seen: None,
+            shown_prefab: None,
             refused: None,
         }
     }
@@ -208,12 +210,22 @@ impl Session {
     /// The user sees the paste preview now. Tells whether they saw one that was
     /// made from other instances before, if they saw any.
     pub fn show_paste_preview(&mut self) -> Option<bool> {
-        let State { preview, seen, .. } = &mut self.geometry.clipboard;
-        preview.as_ref()?.reach.as_ref()?.is_new_to(seen)
+        let clipboard = &mut self.geometry.clipboard;
+        let preview = clipboard.preview.as_ref()?;
+        clipboard.shown_prefab = preview.prefab_source.as_ref().map(|_| preview.token);
+        preview.reach.as_ref()?.is_new_to(&mut clipboard.seen)
+    }
+
+    pub fn lost_prefab_preview(&self) -> bool {
+        self.geometry
+            .clipboard
+            .shown_prefab
+            .is_some_and(|shown| self.paste_token() != Some(shown))
     }
 
     pub fn forget_shown_paste(&mut self) {
         self.geometry.clipboard.seen = None;
+        self.geometry.clipboard.shown_prefab = None;
         self.set_paste_refused(false);
     }
 

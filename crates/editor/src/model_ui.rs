@@ -146,7 +146,7 @@ fn attachment_edit(
         parent,
         child,
         revision: session.document().revision(),
-        scene: session.scene_serial(),
+        scene: session.edited_scene_serial(),
         attachment: attachment.to_string(),
         parent_name,
     })

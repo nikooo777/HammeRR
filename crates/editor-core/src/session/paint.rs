@@ -244,7 +244,6 @@ impl Session {
         }
         self.cancel_area_selection();
         if enabled {
-            self.cancel_block_preview();
             self.clear_geometry_previews_except(&[previews::Kind::Paint]);
 
             self.clear_volume_selection();
@@ -408,7 +407,6 @@ impl Session {
         };
         update_stroke(&mut stroke, &self.document, &[spec.pointer.position])?;
         self.cancel_area_selection();
-        self.cancel_block_preview();
         self.clear_geometry_previews_except(&[previews::Kind::Paint]);
 
         self.clear_volume_selection();

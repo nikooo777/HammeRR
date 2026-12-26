@@ -225,7 +225,6 @@ impl Session {
         if let Some(materials) = &terrain_materials {
             materials.verify(&self.game)?;
         }
-        self.cancel_block_preview();
         self.clear_geometry_previews_except(&[]);
         self.cancel_area_selection();
         self.clear_volume_selection();

@@ -215,8 +215,7 @@ impl Session {
     /// The drag of somebody else goes on without it.
     pub fn end_component_picking(&mut self) {
         if self.geometry.components.picking.take().is_some() {
-            self.drawing.scene += 1;
-            self.drawing.view += 1;
+            self.drawing.refresh();
         }
     }
 
@@ -443,7 +442,6 @@ impl Session {
         if !owners.is_empty() {
             self.select(&owners.into_iter().collect::<Vec<_>>(), SelectMode::Replace)?;
         }
-        self.cancel_block_preview();
         self.clear_geometry_previews_except(&[previews::Kind::Components]);
 
         self.clear_volume_selection();

@@ -534,7 +534,6 @@ impl Session {
 
             self.clear_volume_selection();
             self.spatial.draw_block = false;
-            self.cancel_block_preview();
         }
         self.view_serial += 1;
         self.log(actor, "transform controls changed");
@@ -787,7 +786,6 @@ impl Session {
         }
         self.clip_tool = false;
 
-        self.cancel_block_preview();
         self.spatial.draw_block = false;
         self.geometry.transform_preview = Some(TransformPreview {
             review_serial: self.scene_serial,
@@ -1151,7 +1149,6 @@ impl Session {
         self.clear_volume_selection();
         self.clip_tool = false;
 
-        self.cancel_block_preview();
         self.spatial.draw_block = false;
         let matches = self.select_region(&region, rule, self.face_mode);
         let begun = (camera, start, rule, mode, self.face_mode);

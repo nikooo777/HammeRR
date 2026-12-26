@@ -362,7 +362,6 @@ impl Session {
         if !keeps_target_faces {
             self.select(sources, SelectMode::Replace)?;
         }
-        self.cancel_block_preview();
         self.clear_geometry_previews_except(&[]);
         self.cancel_area_selection();
         self.clear_volume_selection();

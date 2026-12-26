@@ -16,7 +16,9 @@ struct Target {
 
 impl Target {
     fn cancel_preview(&mut self, session: &mut Session) {
-        crate::face_edit_ui::cancel_preview(session, &mut self.preview);
+        if let Some(token) = self.preview.take() {
+            crate::face_edit_ui::cancel_preview(session, token);
+        }
     }
 }
 

@@ -4,11 +4,11 @@ use glam::DVec2;
 use map_core::surface::FaceId;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::docked_tool::{Link, PREVIEW_REMOVED, WAITS_TO_START};
-use crate::face_edit_ui::{FaceDraft, Lost, shared_material};
+use crate::docked_tool::Link;
+use crate::face_edit_ui::{FaceDraft, shared_material};
 use crate::runtime::DocumentAccess;
 use crate::session::{Actor, GroupProjection, Session};
-use crate::ui::preview_image;
+use crate::ui::{due_preview, preview_image};
 use crate::{AppWindow, GroupTextureTool};
 
 const FROM_VIEW: i32 = 1;
@@ -58,17 +58,6 @@ fn tiles(value: &str) -> Result<f64, String> {
         .map_err(|_| "Enter how many tiles fit across and down.".to_owned())
 }
 
-fn note_lost_preview(tool: &GroupTextureTool, session: &Session, draft: &FaceDraft) {
-    let Some(lost) = draft.lost_preview(session) else {
-        return;
-    };
-    tool.set_ready(false);
-    match lost {
-        Lost::Closed => tool.set_preview_due(true),
-        Lost::Replaced => tool.set_message(PREVIEW_REMOVED.into()),
-    }
-}
-
 fn preview(tool: &GroupTextureTool, session: &mut Session, draft: &FaceDraft) {
     if let Err(error) = draft.check(session) {
         load(tool, session, draft);
@@ -101,17 +90,9 @@ fn preview(tool: &GroupTextureTool, session: &mut Session, draft: &FaceDraft) {
                 true,
             )
         });
-    match result {
-        Ok(_) => {
-            tool.set_ready(draft.remember(session));
-            tool.set_message("".into());
-        }
-        Err(error) => {
-            draft.discard(session);
-            tool.set_ready(false);
-            tool.set_message(error.into());
-        }
-    }
+    let result = draft.record_preview(session, result);
+    tool.set_ready(result.is_ok());
+    tool.set_message(result.err().unwrap_or_default().into());
 }
 
 impl Controller {
@@ -183,14 +164,8 @@ impl Controller {
             return;
         };
         let tool = app.global::<GroupTextureTool>();
-        let waits = self.draft.continue_start(session);
-        if self.draft.has_same_faces(session) {
-            note_lost_preview(&tool, session, &self.draft);
-        } else {
+        if due_preview::needs_face_reload(&app, session, &self.draft) {
             load(&tool, session, &self.draft);
-        }
-        if waits.is_some() || tool.get_message() == WAITS_TO_START {
-            tool.set_message(waits.unwrap_or_default().into());
         }
     }
 

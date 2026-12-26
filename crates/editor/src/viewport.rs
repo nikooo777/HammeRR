@@ -357,6 +357,10 @@ impl Viewport {
         self.redraw_active();
     }
 
+    pub fn cancel_click(&mut self) {
+        self.left_press = None;
+    }
+
     /// Clears held keys, e.g. when the viewport loses focus, so the camera
     /// doesn't keep flying.
     pub fn release_all(&mut self) {
@@ -364,7 +368,7 @@ impl Viewport {
         self.looking = false;
         self.last_mouse = None;
         self.look_press = None;
-        self.left_press = None;
+        self.cancel_click();
     }
 
     /// Advances the camera by `dt` seconds of held movement keys. Returns

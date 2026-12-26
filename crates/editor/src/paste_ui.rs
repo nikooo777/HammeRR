@@ -61,6 +61,14 @@ const NEW_NAMES: &str = "The map changed after the cut, so the objects get new n
 const INSTANCE_CHANGED: &str =
     "An instance changed, so links or names may be different. Check the preview, then click Paste.";
 
+pub fn removal_message(session: &Session) -> &'static str {
+    if session.lost_prefab_preview() {
+        "This placement ended. Use Prefabs… → Place in map again or Edit → Paste special… for the clipboard."
+    } else {
+        PREVIEW_REMOVED
+    }
+}
+
 fn restores_names(tool: &PasteTool, session: &Session) -> bool {
     session.can_restore_cut_names() && tool.get_restore_names()
 }
@@ -230,7 +238,35 @@ fn present(tool: &PasteTool, session: &Session) {
     tool.set_renames(renames.join("\n").into());
 }
 
+fn follow_replacement(tool: &PasteTool, session: &mut Session) -> bool {
+    let changed = session.lost_prefab_preview()
+        || session.paste_token().is_some() && tool.get_token() != token(session);
+    if !changed {
+        return false;
+    }
+    tool.set_preview_due(false);
+    let Some(options) = session.paste_options() else {
+        tool.set_ready(false);
+        tool.set_renames("".into());
+        tool.set_instances_notice("".into());
+        tool.set_outside_links(0);
+        tool.set_can_restore(false);
+        tool.set_message(removal_message(session).into());
+        return true;
+    };
+    tool.set_import_failed(false);
+    load(tool, &options);
+    session.show_paste_preview();
+    present(tool, session);
+    tool.set_held(tool.get_held() + 1);
+    tool.set_message("The preview changed. Check the settings, then click Paste again.".into());
+    true
+}
+
 fn preview(tool: &PasteTool, session: &mut Session) {
+    if follow_replacement(tool, session) {
+        return;
+    }
     let imported = if tool.get_import_failed() {
         session.update_clipboard(Actor::User)
     } else {
@@ -328,12 +364,12 @@ pub fn settle(app: &AppWindow, session: &mut Session) {
 }
 
 pub fn refresh(tool: &PasteTool, session: &mut Session, may_renew: bool) {
-    if tool.get_preview_due() {
+    if follow_replacement(tool, session) || tool.get_preview_due() {
         return;
     }
     session.look_at_instances();
-    let is_replaced = tool.get_token() != token(session);
-    if may_renew && !is_replaced && session.paste_is_behind() {
+    let removed = session.paste_token().is_none() && !tool.get_token().is_empty();
+    if may_renew && !removed && session.paste_is_behind() {
         preview(tool, session);
         return;
     }
@@ -343,20 +379,11 @@ pub fn refresh(tool: &PasteTool, session: &mut Session, may_renew: bool) {
         tool.set_ready(session.paste_options().is_some() && !tool.get_refused());
         return;
     }
-    if is_replaced {
+    if removed {
         tool.set_refused(false);
         session.set_paste_refused(false);
-        let message = match session.paste_options() {
-            Some(options) => {
-                tool.set_import_failed(false);
-                load(tool, &options);
-                session.show_paste_preview();
-                ""
-            }
-            None => PREVIEW_REMOVED,
-        };
         tool.set_held(tool.get_held() + 1);
-        tool.set_message(message.into());
+        tool.set_message(PREVIEW_REMOVED.into());
     }
     present(tool, session);
 }
@@ -392,6 +419,9 @@ pub fn place(
     camera: render::Camera,
     pointer: Pointer,
 ) -> Result<(), String> {
+    if follow_replacement(tool, session) {
+        return Ok(());
+    }
     if tool.get_import_failed() {
         preview(tool, session);
         return Ok(());
@@ -429,9 +459,13 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
         let link = link.clone();
         move || {
             link.with(|app, session| {
+                let tool = app.global::<PasteTool>();
+                if follow_replacement(&tool, session) {
+                    return;
+                }
                 let aspect = app.get_viewport_width() / app.get_viewport_height().max(1.0);
                 if let Err(error) = session.frame_paste_preview(aspect) {
-                    app.global::<PasteTool>().set_message(error.into());
+                    tool.set_message(error.into());
                 }
             });
         }
@@ -446,12 +480,6 @@ pub fn bind_with_access(app: &AppWindow, access: &DocumentAccess) {
                     preview(&tool, session);
                 } else if tool.get_token() != token(session) {
                     refresh(&tool, session, true);
-                    if session.paste_token().is_some() {
-                        tool.set_message(
-                            "The preview changed. Check the settings, then click Paste again."
-                                .into(),
-                        );
-                    }
                     return false;
                 }
                 let Some(token) = session

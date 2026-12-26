@@ -11,8 +11,7 @@ struct Press {
     camera: Camera,
     generation: u64,
     revision: u64,
-    scene: render::SceneKey,
-    view: u64,
+    pick_key: (render::SceneKey, u64),
     filters: u64,
     dragged: bool,
 }
@@ -58,8 +57,7 @@ impl Gesture {
             camera,
             generation: session.document_generation(),
             revision: session.document().revision(),
-            scene: session.render_scene_key(session.view()),
-            view: session.view_serial(),
+            pick_key: session.object_pick_key(),
             filters: session.selection_filter_revision(),
             dragged: false,
         });
@@ -104,8 +102,7 @@ impl Gesture {
             || session.camera() != press.camera
             || session.document_generation() != press.generation
             || session.document().revision() != press.revision
-            || session.render_scene_key(session.view()) != press.scene
-            || session.view_serial() != press.view
+            || session.object_pick_key() != press.pick_key
             || session.selection_filter_revision() != press.filters
         {
             return Ok(None);

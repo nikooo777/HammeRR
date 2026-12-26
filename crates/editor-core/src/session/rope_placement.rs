@@ -374,7 +374,6 @@ impl Session {
         }
         self.validate_rope_request(&request)?;
         self.clear_geometry_previews_except(&[super::previews::Kind::RopePlacement]);
-        self.cancel_block_preview();
         self.cancel_area_selection();
         self.clear_volume_selection();
         self.spatial.draw_block = false;

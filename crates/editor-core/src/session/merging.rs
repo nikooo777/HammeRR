@@ -114,7 +114,6 @@ impl Session {
             .map_err(|error| error.to_string())?;
         self.select(&owners.into_iter().collect::<Vec<_>>(), SelectMode::Replace)?;
         cubemap_bindings.retain_after_selection(self);
-        self.cancel_block_preview();
         self.clear_geometry_previews_except(&[]);
 
         self.cancel_area_selection();

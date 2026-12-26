@@ -130,6 +130,10 @@ map source, saved visibility, Undo history or compilation.
 4. Click another face or press **Enter** to keep the change. Press **Esc** to discard it and close the tool.
    Drawing a selection box and painting keep it too. A click beside the brushes changes nothing.
 
+**Turn 90°** adds 90° to each face's rotation. Faces at 10° and 40° turn to
+100° and 130°. If an entry is invalid, the tool keeps your entries and the
+selection. Correct the entry or press <kbd>Esc</kbd> to discard the edit.
+
 The buttons under **Align** act at once:
 
 | Button | Result |

@@ -96,7 +96,6 @@ impl Session {
                 spatial::MAX_EXTENT
             ));
         }
-        self.cancel_block_preview();
         self.clear_geometry_previews_except(&[previews::Kind::Paint]);
 
         self.cancel_area_selection();

@@ -1,10 +1,10 @@
-use std::cell::{Cell, Ref, RefCell};
+use std::cell::{Ref, RefCell};
 
 use map_core::surface::{self, FaceId};
 use slint::SharedString;
 use source_formats::vmf::Side;
 
-use crate::docked_tool::{HiddenTint, SelectionStart, WAITS_TO_START};
+use crate::docked_tool::{HiddenTint, PREVIEW_REMOVED, SelectionStart, WAITS_TO_START};
 use crate::session::{Actor, Session};
 
 const FACES_CHANGED: &str = "The selection or the map changed. Check the values, then try again.";
@@ -43,10 +43,19 @@ pub(crate) enum Lost {
 }
 
 #[derive(Default)]
+enum Preview {
+    #[default]
+    Unchanged,
+    Shown(u64),
+    Removed,
+    Refused(String),
+}
+
+#[derive(Default)]
 pub(crate) struct FaceDraft {
     source: RefCell<Option<Context>>,
     sides: RefCell<Vec<Side>>,
-    token: Cell<Option<u64>>,
+    preview: RefCell<Preview>,
     start: SelectionStart,
     tint: HiddenTint,
 }
@@ -102,12 +111,14 @@ impl FaceDraft {
     }
 
     pub(crate) fn lost_preview(&self, session: &Session) -> Option<Lost> {
-        let shown = self.token.get()?;
+        let Preview::Shown(shown) = *self.preview.borrow() else {
+            return None;
+        };
         let now = session.face_preview_token();
         if now == Some(shown) {
             return None;
         }
-        self.token.set(None);
+        self.preview.replace(Preview::Removed);
         Some(now.map_or(Lost::Closed, |_| Lost::Replaced))
     }
 
@@ -121,29 +132,58 @@ impl FaceDraft {
 
     pub(crate) fn follow(&self, session: &Session) -> Vec<FaceId> {
         let faces = session.selected_faces();
-        self.token.set(None);
+        self.preview.take();
         self.sides.replace(stored_sides(session, &faces));
         self.source
             .replace(Some(Context::capture(session, faces.clone())));
         faces
     }
 
-    pub(crate) fn remember(&self, session: &Session) -> bool {
-        self.token.set(session.face_preview_token());
-        self.token.get().is_some()
+    pub(crate) fn has_changes(&self) -> bool {
+        matches!(
+            *self.preview.borrow(),
+            Preview::Shown(_) | Preview::Refused(_)
+        )
     }
 
-    pub(crate) fn discard(&self, session: &mut Session) {
-        cancel_preview(session, &mut self.token.take());
+    pub(crate) fn record_preview(
+        &self,
+        session: &mut Session,
+        result: Result<usize, String>,
+    ) -> Result<(), String> {
+        match result {
+            Ok(_) => {
+                let Some(token) = session.face_preview_token() else {
+                    self.preview.replace(Preview::Removed);
+                    return Err(PREVIEW_REMOVED.into());
+                };
+                self.preview.replace(Preview::Shown(token));
+                Ok(())
+            }
+            Err(error) => {
+                self.discard(session);
+                self.preview.replace(Preview::Refused(error.clone()));
+                Err(error)
+            }
+        }
+    }
+
+    fn discard(&self, session: &mut Session) {
+        if let Preview::Shown(token) = self.preview.take() {
+            cancel_preview(session, token);
+        }
     }
 
     pub(crate) fn commit(&self, session: &mut Session) -> Result<Option<usize>, String> {
-        let Some(token) = self.token.get() else {
-            return Ok(None);
+        let token = match &*self.preview.borrow() {
+            Preview::Unchanged => return Ok(None),
+            Preview::Removed => return Err(PREVIEW_REMOVED.into()),
+            Preview::Refused(error) => return Err(error.clone()),
+            Preview::Shown(token) => *token,
         };
         session.check_face_preview_token(Some(token))?;
         let changed = session.commit_face_preview(Actor::User)?;
-        self.token.set(None);
+        self.preview.take();
         Ok(Some(changed))
     }
 
@@ -198,9 +238,8 @@ pub(crate) fn lightmap_scale(value: &str) -> Result<Option<u32>, String> {
     }))
 }
 
-pub(crate) fn cancel_preview(session: &mut Session, token: &mut Option<u64>) {
-    if token.is_some() && session.face_preview_token() == *token {
+pub(crate) fn cancel_preview(session: &mut Session, token: u64) {
+    if session.face_preview_token() == Some(token) {
         session.cancel_face_preview();
     }
-    *token = None;
 }

@@ -276,7 +276,6 @@ impl Session {
         }
         self.prepare_entity_placement_request(&mut request)?;
         self.clear_geometry_previews_except(&[super::previews::Kind::EntityPlacement]);
-        self.cancel_block_preview();
         self.cancel_area_selection();
         self.clear_volume_selection();
         self.spatial.draw_block = false;

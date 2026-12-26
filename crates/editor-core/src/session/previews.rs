@@ -141,6 +141,7 @@ impl State {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
+    Block,
     InstanceCollapse,
     EntityPlacement,
     RopePlacement,
@@ -379,6 +380,9 @@ impl Session {
     }
 
     pub(super) fn clear_geometry_previews_except(&mut self, retained: &[Kind]) {
+        if !retained.contains(&Kind::Block) {
+            self.cancel_block_preview();
+        }
         self.clear_model_animation();
         self.clear_arrangement();
         if !retained.contains(&Kind::InstanceCollapse) {

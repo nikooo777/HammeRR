@@ -760,6 +760,18 @@ fn pointer_ray(camera: &render::Camera, pointer: Pointer) -> Ray {
     }
 }
 
+fn start_face_gesture(app: &AppWindow, ui: &mut Ui) -> bool {
+    let kept = due_preview::keep_face_changes(app, ui);
+    let mut session = lock(&ui.session);
+    if kept {
+        ui.interaction.accept_edit(&session);
+    } else {
+        ui.interaction.cancel(&mut session);
+        ui.viewport.cancel_click();
+    }
+    kept
+}
+
 /// Ends a line of a cut or a block that is being drawn in a flat view, but
 /// nothing that replaced it meanwhile.
 fn cancel_flat_drags(app: &AppWindow, ui: &mut Ui) {
@@ -769,8 +781,8 @@ fn cancel_flat_drags(app: &AppWindow, ui: &mut Ui) {
         session.cancel_clip_preview();
         refresh_clip(app, &session);
     }
-    if block.is_some_and(|drag| drag.epoch == session.brush_epoch()) {
-        session.cancel_block_preview();
+    if let Some(block) = block {
+        block.cancel(&mut session);
     }
 }
 
@@ -3197,13 +3209,11 @@ fn create_document_window(
                         session.spatial().elevation,
                     )
                     .ok_or_else(|| "Viewport has no size".to_string())
-                    .and_then(|end| drag_bounds(&session, drag, end))
+                    .and_then(|end| drag.bounds(&session, end))
                     .and_then(|(mins, maxs)| {
                         session.create_block(Actor::User, mins, maxs, &app.get_material(), false)
                     });
-                    if drag.epoch == session.brush_epoch() {
-                        session.cancel_block_preview();
-                    }
+                    drag.cancel(&mut session);
                     if let Err(message) = result {
                         app.set_message(message.into());
                     }
@@ -3235,12 +3245,14 @@ fn create_document_window(
                         }
                     }
                 }
-                if down
-                    && due_preview::edits_faces(&app)
-                    && interaction::Interaction::begins_gesture(&session, pointer)
+                if due_preview::has_face_changes(&app, &ui)
+                    && (down && interaction::Interaction::begins_gesture(&session, pointer)
+                        || !down && ui.interaction.begins_box(&session, pointer))
                 {
                     drop(session);
-                    due_preview::keep_face_changes(&app, &ui);
+                    if !start_face_gesture(&app, &mut ui) {
+                        return;
+                    }
                     session = lock(&shared);
                 }
                 let result = if down {
@@ -3342,7 +3354,7 @@ fn create_document_window(
                     side: hit.side?,
                 })
             });
-            if due_preview::has_face_changes(&app) {
+            if due_preview::has_face_changes(&app, &ui) {
                 let is_missed = hit.is_none() || session.face_mode() && face.is_none();
                 let is_same = session.face_mode()
                     && !click.control
@@ -3351,7 +3363,9 @@ fn create_document_window(
                     return;
                 }
                 drop(session);
-                due_preview::keep_face_changes(&app, &ui);
+                if !due_preview::keep_face_changes(&app, &ui) {
+                    return;
+                }
                 session = lock(&ui.session);
             }
             let result = if session.face_mode() {
@@ -3494,11 +3508,14 @@ fn create_document_window(
                         size,
                         session.spatial().elevation,
                     ) {
-                        match drag_bounds(&session, drag, end) {
+                        match drag.bounds(&session, end) {
                             Ok((mins, maxs)) => {
-                                drop(session.preview_block(mins, maxs));
+                                if let Err(error) = session.preview_block(mins, maxs) {
+                                    app.set_message(error.into());
+                                }
                             }
-                            Err(_) => session.clear_block_preview(),
+                            Err(_) if drag.owns_preview(&session) => session.clear_block_preview(),
+                            Err(_) => ui.brush_drag = None,
                         }
                     }
                 }
@@ -3511,11 +3528,14 @@ fn create_document_window(
                         size.1.round().max(1.0) as u32,
                     ),
                 };
-                if due_preview::edits_faces(&app) && ui.interaction.begins_box(&session, pointer) {
+                if due_preview::has_face_changes(&app, &ui)
+                    && ui.interaction.begins_box(&session, pointer)
+                {
                     drop(session);
-                    due_preview::keep_face_changes(&app, &ui);
+                    if !start_face_gesture(&app, &mut ui) {
+                        return;
+                    }
                     session = lock(&shared);
-                    ui.interaction.accept_edit(&session);
                 }
                 if let Err(error) = ui.interaction.moved(&mut session, pointer) {
                     app.set_message(error.into());
@@ -3691,7 +3711,7 @@ fn create_document_window(
                     }
                     if ui
                         .brush_drag
-                        .is_some_and(|drag| drag.epoch != session.brush_epoch())
+                        .is_some_and(|drag| !drag.owns_preview(&session))
                     {
                         ui.brush_drag = None;
                     }

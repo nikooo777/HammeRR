@@ -9,7 +9,8 @@ use slint::ComponentHandle;
 use super::clipping::refresh_clip;
 use super::pointer_lock::{HeldAgents, hold_agents_of};
 use super::{SharedUi, Ui, lock};
-use crate::docked_tool::PREVIEW_REMOVED;
+use crate::docked_tool::{PREVIEW_REMOVED, WAITS_TO_START};
+use crate::face_edit_ui::{FaceDraft, Lost};
 use crate::{
     AppWindow, CarveTool, DockedTool, DuePreview, GroupTextureTool, HollowTool, LightingTool,
     MergeTool, OverlayTool, PasteTool, PathTool, PlacementTool, PolygonTool, RepeatTool,
@@ -154,14 +155,18 @@ pub(crate) fn pause(app: &AppWindow, session: &Session, reason: &str) {
 }
 
 /// The panel asks for nothing by itself until the user does something.
-fn show_removed(app: &AppWindow) {
+fn show_removed(app: &AppWindow, session: &Session) {
     let shared = app.global::<DuePreview>();
     shared.set_paused(false);
     shared.set_follows(false);
+    let message = match app.get_docked_tool() {
+        DockedTool::Paste => crate::paste_ui::removal_message(session),
+        _ => PREVIEW_REMOVED,
+    };
     with_docked_tool!(app, (tool, _kinds) => {
         tool.set_preview_due(false);
         tool.set_ready(false);
-        tool.set_message(PREVIEW_REMOVED.into());
+        tool.set_message(message.into());
     }, ());
 }
 
@@ -215,7 +220,7 @@ pub(super) fn follow(app: &AppWindow, ui: &Ui, session: &mut Session, before: Be
     if stays_quiet && !has_preview && !before.by_user {
         state.quiet = Some(target);
         if before.is_removed || asks {
-            show_removed(app);
+            show_removed(app, session);
         }
     } else if was_quiet.is_some() {
         forget_removed(app);
@@ -330,30 +335,60 @@ pub(super) fn settle_now(app: &AppWindow, ui: &Ui) -> bool {
     settle(app, ui)
 }
 
-/// Changes of faces are kept when the user goes on with something else. What an
-/// agent removed or what still waits is not.
-pub(super) fn keep_face_changes(app: &AppWindow, ui: &Ui) {
-    let gives_way = is_due(app) && gives_way(app, ui);
-    if !gives_way && !app.global::<DuePreview>().get_paused() {
+pub(crate) fn needs_face_reload(app: &AppWindow, session: &mut Session, draft: &FaceDraft) -> bool {
+    let waits = draft.continue_start(session);
+    let reload = !draft.has_same_faces(session);
+    let lost = if reload {
+        None
+    } else {
+        draft.lost_preview(session)
+    };
+    with_docked_tool!(app, (tool, _kinds) => {
+        if waits.is_some() || tool.get_message() == WAITS_TO_START {
+            tool.set_message(waits.unwrap_or_default().into());
+        }
+        if let Some(lost) = lost {
+            tool.set_ready(false);
+            match lost {
+                Lost::Closed => tool.set_preview_due(true),
+                Lost::Replaced => tool.set_message(PREVIEW_REMOVED.into()),
+            }
+        }
+    }, ());
+    reload
+}
+
+pub(super) fn has_face_changes(app: &AppWindow, ui: &Ui) -> bool {
+    let changed = match (app.get_docked_tool(), &ui.texture_tool, &ui.lighting) {
+        (DockedTool::Texture, Some(controller), _) => controller.has_changes(),
+        (DockedTool::Lighting, _, Some(controller)) => controller.has_changes(),
+        _ => return false,
+    };
+    changed || is_due(app) || app.global::<DuePreview>().get_paused()
+}
+
+pub(super) fn keep_face_changes(app: &AppWindow, ui: &Ui) -> bool {
+    if is_due(app) && gives_way(app, ui) || app.global::<DuePreview>().get_paused() {
+        return false;
+    }
+    let result = {
         let mut session = lock(&ui.session);
         match (app.get_docked_tool(), &ui.texture_tool, &ui.lighting) {
-            (DockedTool::Texture, Some(controller), _) => controller.keep_changes(&mut session),
-            (DockedTool::Lighting, _, Some(controller)) => controller.keep_changes(&mut session),
-            _ => {}
+            (DockedTool::Texture, Some(controller), _) => {
+                controller.keep_changes(app, &mut session)
+            }
+            (DockedTool::Lighting, _, Some(controller)) => {
+                controller.keep_changes(app, &mut session)
+            }
+            _ => Err("The face editor closed. Select the faces again.".into()),
         }
-    }
+    };
     finish(app, ui);
-}
-
-pub(super) fn edits_faces(app: &AppWindow) -> bool {
-    matches!(
-        app.get_docked_tool(),
-        DockedTool::Texture | DockedTool::Lighting
-    )
-}
-
-pub(super) fn has_face_changes(app: &AppWindow) -> bool {
-    edits_faces(app) && (is_ready(app) || is_due(app))
+    if let Err(error) = result {
+        with_docked_tool!(app, (tool, _kinds) => tool.set_message(error.into()), app.set_message(error.into()));
+        return false;
+    }
+    true
 }
 
 fn gives_way(app: &AppWindow, ui: &Ui) -> bool {
@@ -394,7 +429,7 @@ fn gives_way(app: &AppWindow, ui: &Ui) -> bool {
     set_due(app, false);
     if is_removed {
         state.quiet = Some(session.edit_target());
-        show_removed(app);
+        show_removed(app, &session);
     } else {
         pause(app, &session, WAITS);
     }

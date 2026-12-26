@@ -122,7 +122,17 @@ impl Session {
     }
 
     pub fn render_scene_key(&self, view: ViewOptions) -> render::SceneKey {
-        let mut key = view.scene_key(self.scene_serial());
+        self.scene_key(view, self.scene_serial())
+    }
+
+    pub fn object_pick_key(&self) -> (render::SceneKey, u64) {
+        let mut view = self.view();
+        view.selection_tint = false;
+        (self.scene_key(view, self.scene_serial), self.view_serial)
+    }
+
+    fn scene_key(&self, view: ViewOptions, serial: u64) -> render::SceneKey {
+        let mut key = view.scene_key(serial);
         key.instance_contents_serial = self.instance_contents_serial();
         key.reference_images_serial = self.reference_images_serial();
         key.rope_preview_serial = self.rope_preview_serial();

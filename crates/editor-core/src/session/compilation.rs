@@ -1876,8 +1876,7 @@ impl Session {
                     snapshot: snapshot.clone(),
                     leak,
                 });
-                self.drawing.scene += 1;
-                self.drawing.view += 1;
+                self.drawing.refresh();
             }
             if result.published() {
                 let source = self
@@ -2118,13 +2117,10 @@ impl Session {
         if leak_route.is_some() {
             let current = self.leak_of_job(job).is_some();
             let shows_other_route = self.pointfile_is_loaded() || !current && self.leak().is_some();
+            self.show_leak_path(current || self.view.leak_path && !shows_other_route)?;
             if current && self.pointfile_is_loaded() {
                 self.reset_pointfile();
             }
-            self.set_view(super::ViewOptions {
-                leak_path: current || self.view.leak_path && !shows_other_route,
-                ..self.view
-            })?;
         }
         let may_be_hidden = camera.projection == render::Projection::Perspective
             && (leak_route.is_some() && viewpoint.is_none()

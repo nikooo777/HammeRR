@@ -243,7 +243,11 @@ impl Session {
         if let Some(camera) = camera {
             self.view_camera_candidates(camera)?;
         }
-        self.clear_geometry_previews_except(&[previews::Kind::Face, previews::Kind::Paint]);
+        self.clear_geometry_previews_except(&[
+            previews::Kind::Block,
+            previews::Kind::Face,
+            previews::Kind::Paint,
+        ]);
 
         self.clear_volume_selection();
 
@@ -434,7 +438,6 @@ impl Session {
             self.clip_points = None;
             self.spatial.draw_block = false;
 
-            self.cancel_block_preview();
             self.clip_terrain_mode = terrain_mode;
             self.clip_blend_mode = blend_mode;
             self.clip_partition_neighbors = partition_neighbors;

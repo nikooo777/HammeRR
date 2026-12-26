@@ -491,7 +491,6 @@ impl Session {
         })?;
         let (objects, outcome) = tried.result;
         self.clear_geometry_previews_except(&[]);
-        self.cancel_block_preview();
         self.cancel_area_selection();
         self.clear_volume_selection();
         self.clip_tool = false;

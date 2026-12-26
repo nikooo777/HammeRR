@@ -419,7 +419,6 @@ impl Session {
         if !terrain_sources.is_empty() {
             self.retire_clipped_terrain_state();
         }
-        self.cancel_block_preview();
         self.clear_geometry_previews_except(&[]);
 
         self.cancel_area_selection();

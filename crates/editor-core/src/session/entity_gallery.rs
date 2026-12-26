@@ -376,7 +376,6 @@ impl Session {
             }
         }
         self.clear_geometry_previews_except(&[previews::Kind::EntityGallery]);
-        self.cancel_block_preview();
         self.cancel_area_selection();
         self.clear_volume_selection();
         self.geometry.entity_gallery.serial = NEXT_ID.fetch_add(1, Ordering::Relaxed);

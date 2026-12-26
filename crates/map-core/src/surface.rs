@@ -20,6 +20,7 @@ pub struct SurfaceEdit {
     pub scale_u: Option<f64>,
     pub scale_v: Option<f64>,
     pub rotation: Option<f64>,
+    pub rotation_delta: Option<f64>,
     pub u_axis: Option<[Option<f64>; 3]>,
     pub v_axis: Option<[Option<f64>; 3]>,
     pub fit: Option<[u32; 2]>,
@@ -42,6 +43,7 @@ impl SurfaceEdit {
             && self.scale_u.is_none()
             && self.scale_v.is_none()
             && self.rotation.is_none()
+            && self.rotation_delta.is_none()
             && self.u_axis.is_none()
             && self.v_axis.is_none()
             && self.fit.is_none()
@@ -316,11 +318,17 @@ pub(crate) fn update(
             .map_err(|error| invalid(&error.to_string()))?;
         side.material = material.trim().to_ascii_uppercase();
     }
-    if let Some(rotation) = edit.rotation {
-        let turn = DQuat::from_axis_angle(normal, (rotation - side.rotation).to_radians());
+    let delta = edit
+        .rotation_delta
+        .map(|degrees| degrees % 360.0)
+        .filter(|degrees| *degrees != 0.0);
+    if let Some(degrees) = delta.or_else(|| edit.rotation.map(|angle| angle - side.rotation)) {
+        let turn = DQuat::from_axis_angle(normal, degrees.to_radians());
         side.u_axis.axis = turn * side.u_axis.axis;
         side.v_axis.axis = turn * side.v_axis.axis;
-        side.rotation = rotation;
+        side.rotation = edit
+            .rotation
+            .unwrap_or_else(|| (side.rotation % 360.0 + degrees).rem_euclid(360.0));
     }
     for (axis, shift, scale) in [
         (&mut side.u_axis, edit.shift_u, edit.scale_u),
@@ -464,6 +472,7 @@ pub fn edit_faces(
         edit.scale_u,
         edit.scale_v,
         edit.rotation,
+        edit.rotation_delta,
     ]
     .into_iter()
     .flatten()
@@ -471,8 +480,15 @@ pub fn edit_faces(
     {
         return Err(invalid("texture values must be finite"));
     }
+    let replaces_rotation =
+        edit.rotation.is_some() || edit.alignment.is_some() || edit.projection.is_some();
+    if edit.rotation_delta.is_some() && replaces_rotation {
+        return Err(invalid(
+            "Relative rotation cannot be combined with absolute rotation, alignment or copied projection",
+        ));
+    }
     if edit.u_axis.is_some() || edit.v_axis.is_some() {
-        if edit.alignment.is_some() || edit.projection.is_some() || edit.rotation.is_some() {
+        if replaces_rotation || edit.rotation_delta.is_some() {
             return Err(invalid(
                 "Direct texture vectors cannot be combined with alignment, copied projection or rotation",
             ));

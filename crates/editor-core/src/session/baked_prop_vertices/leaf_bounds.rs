@@ -91,7 +91,7 @@ impl Session {
                 return Err("Clearing prop leaf bounds accepts no build token".into());
             }
             self.compiled_prop_leaf_bounds = State::default();
-            self.scene_serial += 1;
+            self.drawing.scene += 1;
             self.log(actor, "Cleared compiled prop leaf bounds");
             return Ok(self.compiled_prop_leaf_bounds());
         };
@@ -121,7 +121,7 @@ impl Session {
         control.checkpoint()?;
         self.compiled_prop_leaf_bounds.guide = Some(guide);
         self.compiled_prop_leaf_bounds.displayed = true;
-        self.scene_serial += 1;
+        self.drawing.scene += 1;
         self.log(actor, format!("Show compiled prop {prop} leaf bounds"));
         Ok(self.compiled_prop_leaf_bounds())
     }
@@ -134,7 +134,7 @@ impl Session {
             .is_some_and(|guide| self.compiled_prop_leaf_bounds_current(guide));
         if displayed != self.compiled_prop_leaf_bounds.displayed {
             self.compiled_prop_leaf_bounds.displayed = displayed;
-            self.scene_serial += 1;
+            self.drawing.scene += 1;
         }
     }
 

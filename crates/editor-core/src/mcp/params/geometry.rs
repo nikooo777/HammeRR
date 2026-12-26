@@ -380,6 +380,8 @@ pub struct EditFacesArgs {
     pub scale_u: Option<f64>,
     pub scale_v: Option<f64>,
     pub rotation: Option<f64>,
+    /// Add degrees to each face's stored rotation, wrapping at 360. Cannot combine with rotation, alignment or direct axes.
+    pub rotation_delta: Option<f64>,
     /// Direct world-space U vector, without normalization. Null components keep each face's value. Cannot combine with alignment or rotation; scales/texel offsets stay independent.
     pub u_axis: Option<[Option<f64>; 3]>,
     /// Direct world-space V vector, allowing skew. Null components preserve values. Must span every target face together with U; no fallback projection.

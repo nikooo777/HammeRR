@@ -147,13 +147,22 @@ pub struct Viewport {
     scene_error: Option<String>,
 }
 
-fn click_at((x, y): (f32, f32), viewport: (f32, f32), control: bool, menu: bool) -> Option<Click> {
-    (viewport.0 > 0.0 && viewport.1 > 0.0).then(|| Click {
-        ndc: (2.0 * x / viewport.0 - 1.0, 1.0 - 2.0 * y / viewport.1),
-        aspect: viewport.0 / viewport.1,
-        control,
-        menu,
-    })
+fn click_at(
+    (x, y): (f32, f32),
+    (width, height): (f32, f32),
+    control: bool,
+    menu: bool,
+) -> Option<Click> {
+    if width > 0.0 && height > 0.0 {
+        Some(Click {
+            ndc: (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height),
+            aspect: width / height,
+            control,
+            menu,
+        })
+    } else {
+        None
+    }
 }
 
 impl Viewport {

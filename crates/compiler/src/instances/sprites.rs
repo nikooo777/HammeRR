@@ -10,22 +10,11 @@ fn byte(key: &str, value: &str) -> Result<u8, String> {
 }
 
 pub(super) fn admit(entity: &Entity) -> Result<(), String> {
-    if !entity.solids.is_empty()
-        || !entity.extra.is_empty()
-        || entity
-            .connections
-            .as_ref()
-            .is_some_and(|pairs| !pairs.is_empty())
-    {
-        return Err("Child sprites cannot have brushes, connections or opaque blocks".into());
-    }
-    let mut keys = BTreeSet::new();
+    let keys = runtime::point(entity)?;
     for (key, value) in entity.properties.iter() {
-        field(key)?;
-        field(value)?;
         let lower = key.to_ascii_lowercase();
-        if !keys.insert(lower.clone()) {
-            return Err(format!("Child sprite repeats property {key}"));
+        if runtime::link_field(&lower) {
+            continue;
         }
         if value.len() > entity_resources::MAX_REFERENCE_BYTES {
             return Err(format!(
@@ -34,15 +23,7 @@ pub(super) fn admit(entity: &Entity) -> Result<(), String> {
             ));
         }
         match lower.as_str() {
-            "targetname" if value.is_empty() => {}
-            "classname" | "origin" | "angles" | "angle" | "targetname" => {
-                if key != lower {
-                    return Err(format!("Child sprite requires canonical property {lower}"));
-                }
-                if key == "targetname" {
-                    names::component(value)?;
-                }
-            }
+            "classname" | "origin" | "angles" | "angle" => {}
             "model" => {
                 if value.contains(['*', '?', '$']) {
                     return Err("Sprite model requires a literal path without wildcards".into());
@@ -89,12 +70,6 @@ pub(super) fn admit(entity: &Entity) -> Result<(), String> {
             "mindxlevel" | "maxdxlevel" | "disablereceiveshadows" => {
                 if byte(key, value)? != 0 {
                     return Err(format!("Child sprite requires {key} 0"));
-                }
-            }
-            "target" | "parentname" | "parent" | "name" | "globalname" | "killtarget"
-            | "lightingorigin" => {
-                if !value.is_empty() {
-                    return Err(format!("Child sprite requires empty {key}"));
                 }
             }
             _ => return Err(format!("Child sprite property {key} is unsupported")),

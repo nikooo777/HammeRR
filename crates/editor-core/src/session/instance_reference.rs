@@ -72,24 +72,24 @@ pub(super) fn light_value_binding_scope() -> Value {
         "scope":"direct_visible_child_of_immediately_containing_func_instance",
         "helper_fields":REPLACEMENT_KEYS,
         "binding_form":"$identifier literal","binding_separator":"first ASCII space",
-        "token_form":"whole_value_$identifier","identifier":"1–64 ASCII bytes: letter or underscore first, then letters, digits or underscores",
+        "token_form":"whole_or_embedded_$identifier","identifier":"1–64 ASCII bytes: letter or underscore first, then letters, digits or underscores",
         "case_insensitive_names":true,"field_bytes":instances::MAX_FIELD_BYTES,
         "literal_only":false,"root_literal_only":true,"empty_replacement_fields":true,
-        "nested_forwarding":true,"forwarding_operand":"whole_value_$identifier",
+        "nested_forwarding":true,"forwarding_operand":"whole_or_embedded_$identifier",
         "forwarding_scope":"immediately_containing_func_instance","forwarding_same_name":true,
         "forwarding_sibling_lookup":false,"forwarding_recursive":false,
         "forwarding_max_helper_levels":instances::MAX_EXPANSION_DEPTH,
-        "rejected":["duplicates","missing","unused","recursive","embedded","unsupported_context","implicit_ancestor_search"],
+        "rejected":["duplicates","missing","unused","recursive","unsupported_context","implicit_ancestor_search"],
         "runtime_prop_fields":runtime_fields,
         "static_prop_fields":instances::STATIC_PROP_FIELDS.iter().copied().collect::<BTreeMap<_,_>>(),
         "brush_side_material":{
-            "owners":["worldspawn","func_detail","func_brush","func_wall","func_water","func_water_analog"],
+            "owners":instances::material_owners().collect::<Vec<_>>(),
             "terrain_owners":["worldspawn","func_detail"],
             "literal":"Relative material name such as brick/brickwall001a, without materials/ or a .vmt or .vtf extension",
-            "whole_field_only":true,
+            "whole_field_only":false,
             "effective_material_checks":["refresh","child_edit_preview","collapse","compile"]
         },
-        "other_parameter_contexts":false,"scalar_parameters":true,
+        "other_parameter_contexts":true,"contexts":["entity_fields","connections","nested_file","nested_pose","nested_replacements","brush_materials"],"scalar_parameters":true,
         "scalar_properties":scalar_properties,
         "sun_spread_properties":properties_for_kind(ValueKind::SunSpreadAngle),"sun_spread_classes":classes_for_kind(ValueKind::SunSpreadAngle),"sun_spread_degrees":[0,90],
         "falloff_distance_properties":properties_for_kind(ValueKind::FalloffDistance),
@@ -157,7 +157,32 @@ struct Form {
     candidate_error: Option<String>,
 }
 
+impl Fields {
+    fn file_parameterized(&self) -> bool {
+        instances::entity_parameter("func_instance", "file", &self.file).is_some()
+    }
+}
+
 impl Form {
+    fn location(&self) -> Result<&SourceLocation, String> {
+        self.location.as_ref().ok_or_else(|| {
+            self.source_error
+                .clone()
+                .unwrap_or_else(|| "Save the parent first".into())
+        })
+    }
+
+    fn check_file(&self) -> Result<Option<ReferencePath>, String> {
+        let location = self.location()?;
+        if self.values.file_parameterized() {
+            return Ok(None);
+        }
+        location
+            .reference(&self.values.file)
+            .map(Some)
+            .map_err(|error| error.to_string())
+    }
+
     fn changes(&self, entity: &Entity) -> Vec<(String, Option<String>)> {
         let mut changes = Vec::new();
         if self.entity.is_some() {
@@ -425,6 +450,9 @@ impl Session {
             "token":form.token,"owner":form.owner.label(),"entity":form.entity.map(|id|format!("entity:{id}")),
             "mode":if form.entity.is_some(){"edit"}else{"create"},"modified":form.values!=form.original,"valid":error.is_none() && presence_error.is_none(),"error":error,
             "file":form.values.file,"origin":form.values.origin,"angles":form.values.angles,
+            "file_parameterized":form.values.file_parameterized(),
+            "origin_parameterized":instances::entity_parameter("func_instance","origin",&form.values.origin).is_some(),
+            "angles_parameterized":instances::entity_parameter("func_instance","angles",&form.values.angles).is_some(),
             "replacements":form.values.replacements,
             "origin_components":components(&form.values.origin),"angle_components":components(&form.values.angles),
             "source":form.path.as_ref().map(|path|path.display().to_string()),
@@ -433,7 +461,7 @@ impl Session {
             "presence_error":presence_error,"bytes":form.checked.as_ref().map(ReferencePath::bytes),
             "contents_validation":"not_checked",
             "light_value_bindings":light_value_binding_scope(),
-            "limits":"Path and file presence only: explicit relative .vmf inside the saved referring parent tree, no child symlinks or path substitution, at most 4 MiB. Load contents and Compile check child keys, whole-value entity and brush material bindings and aggregate/transformed geometry limits. Refresh, child-edit preview, Collapse and Compile check mounted materials for bound sides. Compile checks native validity. Update replacements by slot (replace01 through replace10). An empty string clears the slot. Other slots keep their values. Nested assemblies support four levels with all paths relative to the saved root, including unnamed unparented ordinary func_brush children and ordinary opaque func_wall children with absent or zero source angles. Both require resolved finite origins from an explicit origin or one consumed origin volume. Unnamed func_water and func_water_analog children require an explicit origin, one nodraw cuboid and upright references with yaw in multiples of 90 degrees. Admitted func_brush nonzero initial poses are baked into stationary geometry before helper transforms. Child func_wall cutouts, brush-only controls and global shadow requests are unsupported. Edit supported child objects through Instance contents. See light_value_bindings for the supported fields, including env_sprite. Other substitutions are unavailable.",
+            "limits":"Check verifies literal paths only. A parent must resolve file templates. Use a relative .vmf under the saved root, with no symlinks. Limit 4 MiB per file and four levels. Each replacement uses one of ten slots. An empty string clears the slot. Refresh checks bindings, geometry and mounted materials. Compile checks native output.",
         })
     }
 
@@ -489,15 +517,8 @@ impl Session {
         self.instance_reference_context()?;
         let form = self.instance_reference_form(token, Some(actor))?;
         self.instance_reference_candidate(form)?;
-        let location = form.location.as_ref().ok_or_else(|| {
-            form.source_error
-                .clone()
-                .unwrap_or("Save the parent first".into())
-        })?;
-        let reference = location
-            .reference(&form.values.file)
-            .map_err(|error| error.to_string())?;
-        self.instance_reference.form.as_mut().unwrap().checked = Some(reference);
+        let reference = form.check_file()?;
+        self.instance_reference.form.as_mut().unwrap().checked = reference;
         self.instance_reference.serial += 1;
         Ok(self.get_instance_reference())
     }
@@ -510,17 +531,13 @@ impl Session {
     ) -> Result<Value, String> {
         self.instance_reference_context()?;
         let form = self.instance_reference_form(token, Some(actor))?;
-        let location = form.location.as_ref().ok_or_else(|| {
-            form.source_error
-                .clone()
-                .unwrap_or("Save the parent first".into())
-        })?;
-        let reference = location
+        let reference = form
+            .location()?
             .reference_from_path(selected)
             .map_err(|error| error.to_string())?;
         let form = self.instance_reference.form.as_mut().unwrap();
         form.values.file = reference.relative().into();
-        form.checked = Some(reference);
+        form.checked = (!form.values.file_parameterized()).then_some(reference);
         let error = self
             .instance_reference_candidate(self.instance_reference.form.as_ref().unwrap())
             .err();
@@ -566,20 +583,15 @@ impl Session {
         self.instance_reference_context()?;
         let form = self.instance_reference_form(token, Some(actor))?;
         let candidate = self.instance_reference_candidate(form)?;
-        let location = form.location.as_ref().ok_or_else(|| {
-            form.source_error
-                .clone()
-                .unwrap_or("Save the parent first".into())
-        })?;
         let reference = match &form.checked {
-            Some(reference) => reference.clone(),
-            None => location
-                .reference(&form.values.file)
-                .map_err(|error| error.to_string())?,
+            Some(reference) => Some(reference.clone()),
+            None => form.check_file()?,
         };
-        reference
-            .verify_metadata()
-            .map_err(|error| error.to_string())?;
+        if let Some(reference) = &reference {
+            reference
+                .verify_metadata()
+                .map_err(|error| error.to_string())?;
+        }
         let id = if let Some(id) = form.entity {
             let edits = form.changes(self.instance_reference_entity(id)?);
             self.set_entity_properties(actor, id, &edits)?;
@@ -602,7 +614,7 @@ impl Session {
         };
         self.instance_reference.clear_document_draft();
         Ok(
-            json!({"id":crate::identity::id_string(id),"applied":true,"presence_checked":true,"contents_validation":"not_checked"}),
+            json!({"id":crate::identity::id_string(id),"applied":true,"presence_checked":reference.is_some(),"contents_validation":"not_checked"}),
         )
     }
 }

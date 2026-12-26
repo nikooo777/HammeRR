@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use compiler::water_dependencies::{self, DependencyRole};
+use compiler::{
+    vscripts,
+    water_dependencies::{self, DependencyRole},
+};
 use map_core::checks::{Location, Report, Severity};
 use source_formats::{
     bsp::{Bsp, DetailProps, PakArchive, PakEntry, PakLimits},
@@ -391,6 +394,18 @@ impl<'a> Collection<'a> {
         Ok(bytes.map(|data| (target, data)))
     }
 
+    fn script_files(&mut self, value: &str, from: &str) -> Result<(), String> {
+        if matches!(self.input, Input::Package(_)) {
+            return Err(format!(
+                "{from}: portable maps cannot include runtime scripts"
+            ));
+        }
+        for path in vscripts::files(value).map_err(|e| format!("{from}: {e}"))? {
+            self.enqueue(path, from)?;
+        }
+        Ok(())
+    }
+
     fn world(&mut self, vmf: &Vmf) -> Result<(), String> {
         let material = vmf.world.properties.get("detailmaterial");
         self.details.atlas = vmt::material_path(DetailProps::sprite_material_name(material));
@@ -429,6 +444,16 @@ impl<'a> Collection<'a> {
         }
         if material.is_some_and(|name| !name.is_empty()) {
             self.enqueue(self.details.atlas.clone(), "world detailmaterial")?;
+        }
+        for value in vmf
+            .world
+            .properties
+            .get_all("vscripts")
+            .filter(|v| !v.is_empty())
+        {
+            self.location.property = Some("vscripts".into());
+            self.script_files(value, "world vscripts")?;
+            self.location.property = None;
         }
         Ok(())
     }
@@ -494,22 +519,38 @@ impl<'a> Collection<'a> {
         mut report: Option<&mut Report>,
     ) -> Result<(), String> {
         for (index, connection) in entity.connections.iter().flatten().enumerate() {
-            let Some(input) = connection.fields().nth(1) else {
+            let mut fields = connection.fields();
+            let Some(input) = fields.nth(1) else {
                 continue;
             };
-            if map_core::connections::runs_script(input) {
+            let script = map_core::connections::runs_script(input);
+            if script && matches!(self.input, Input::Package(_)) {
                 self.location.connection = Some(index);
                 return Err(format!(
                     "Entity {} {} → {input}: runtime script dependencies are unsupported",
                     entity.id, connection.output
                 ));
             }
+            if input.eq_ignore_ascii_case("RunScriptFile") {
+                self.location.connection = Some(index);
+                let from = format!("entity {} {} → {input}", entity.id, connection.output);
+                let path = vscripts::file(fields.next().unwrap_or_default())
+                    .map_err(|e| format!("{from}: {e}"))?;
+                self.enqueue(path, from)?;
+                self.location.connection = None;
+            }
             if let Some(report) = report.as_deref_mut()
-                && (input.eq_ignore_ascii_case("AddOutput")
+                && (script
+                    || input.eq_ignore_ascii_case("CallScriptFunction")
+                    || input.eq_ignore_ascii_case("AddOutput")
                     || input.eq_ignore_ascii_case("Command"))
             {
                 report.add(
-                    Severity::Info,
+                    if input.eq_ignore_ascii_case("RunScriptCode") {
+                        Severity::Warning
+                    } else {
+                        Severity::Info
+                    },
                     "asset_dependency",
                     &Location {
                         connection: Some(index),
@@ -594,6 +635,7 @@ impl<'a> Collection<'a> {
                 entity.id
             ));
         }
+        let mut script_note = false;
         for (key, value) in entity.properties.iter() {
             if value.is_empty() || missing_model && key.eq_ignore_ascii_case("model") {
                 continue;
@@ -605,9 +647,26 @@ impl<'a> Collection<'a> {
                     .map(|property| property.kind.as_str())
             });
             let from = format!("entity {} {key}", entity.id);
-            if matches!(kind, Some("script" | "scene"))
-                || key.eq_ignore_ascii_case("vscripts")
-                || key.eq_ignore_ascii_case("thinkfunction")
+            if key.eq_ignore_ascii_case("vscripts") {
+                self.script_files(value, &from)?;
+            }
+            if let Some(report) = report.as_deref_mut()
+                && (key.eq_ignore_ascii_case("vscripts")
+                    || key.eq_ignore_ascii_case("thinkfunction"))
+            {
+                if !script_note {
+                    report.add(
+                        Severity::Info,
+                        "asset_dependency",
+                        &self.location,
+                        format!("{from}: check callbacks and assets loaded by scripts in CS:S."),
+                        None,
+                    );
+                    script_note = true;
+                }
+                continue;
+            }
+            if matches!(kind, Some("script" | "scene")) || key.eq_ignore_ascii_case("thinkfunction")
             {
                 return Err(format!(
                     "{from}: runtime script or choreography dependencies are unsupported"
@@ -1043,6 +1102,10 @@ impl<'a> Collection<'a> {
             let nodes = keyvalues::parse_lenient_bounded(text, 64, 4096)
                 .map_err(|error| format!("{path}: {error}"))?;
             return self.material_nodes(&nodes, path, liquid);
+        }
+        if path.ends_with(".nut") {
+            let bytes = self.read_required(path, from, PakLimits::default().max_entry_bytes)?;
+            return vscripts::validate_source(path, &bytes);
         }
         if matches!(self.input, Input::Mounted { .. })
             && matches!(

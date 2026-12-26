@@ -1,9 +1,11 @@
 use super::*;
 
+pub(super) const CLASS: &str = "func_viscluster";
+
 pub(super) fn is_helper(entity: &Entity) -> bool {
     entity
         .classname()
-        .is_some_and(|class| class.eq_ignore_ascii_case("func_viscluster"))
+        .is_some_and(|class| class.eq_ignore_ascii_case(CLASS))
 }
 
 pub(super) fn admit(entity: &Entity) -> Result<(), String> {

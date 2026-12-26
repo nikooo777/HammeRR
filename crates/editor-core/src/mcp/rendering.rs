@@ -66,6 +66,7 @@ impl FrameMetadata {
         camera: Camera,
         display: render::ResolvedSceneDisplay,
         lighting: &render::lighting::Report,
+        instance_contents: &Value,
     ) -> Self {
         Self {
             scene_display: session.scene_display_report_for_resolved(view, &camera, display),
@@ -76,7 +77,10 @@ impl FrameMetadata {
             color_correction: session.color_correction_report(),
             skybox: session.sky_preview_state_for_render(view, camera, display),
             working_region: session.working_region_summary(),
-            rope_preview: session.rope_preview_report(view.rope_preview),
+            rope_preview: session.rope_preview_report_for(
+                view.rope_preview,
+                view.instance_contents && instance_contents["status"] != "failed",
+            ),
             material_reload: json!(session.material_reload_report()),
             compiled_details: json!({"state":session.compiled_details_observation(),"lighting":session.compiled_details_lighting_report_for_render(view,camera,display)}),
             baked_surfaces: session.baked_surfaces_render_report_for_render(view, camera, display),
@@ -299,7 +303,14 @@ impl EditorServer {
             let instance_contents_guard =
                 session.instance_contents_render_guard(view.instance_contents);
             (
-                FrameMetadata::capture(&mut session, view, *camera, display, lighting),
+                FrameMetadata::capture(
+                    &mut session,
+                    view,
+                    *camera,
+                    display,
+                    lighting,
+                    instance_contents,
+                ),
                 color_correction,
                 session.baked_surfaces_render_guard(view)?,
                 session.reference_images_render_guard(camera.projection)?,

@@ -55,7 +55,15 @@ to select the outer reference.
 3. Click **Frame**. This also works for a child that has only markers.
 
 Markers include lights, spotlight targets, lighting origins, player starts,
-fog controllers and cubemap samples. Player starts show markers only.
+fog controllers and cubemap samples. Enable **Guide models** for player models declared in the FGD.
+
+## Show runtime objects
+
+1. Enable **Instance contents**. Load the contents after each child file change.
+2. Enable **Entity helpers** for markers or **Guide models** for FGD models.
+3. For [ropes](ropes.md#preview-a-rope), click **Prepare preview** after loading the child.
+
+The preview shows the authored scene. It does not run game inputs or scripts.
 
 ## Show props
 
@@ -92,7 +100,7 @@ For other objects, open the child separately.
 To change a nested reference's name scope, select it alone. Choose
 **Prefix names** or **Postfix names**. Enter a **Text** or leave it
 empty for [automatic names](instances.md#names-and-parameters).
-A nested name can also use a whole token such as `$Wing`. Supply its
+A nested name can include a token such as `$Wing`. Supply its
 value on each containing reference.
 Clear a legacy `name` in the child before switching to automatic names.
 **No name fixup** keeps local names. Names that start with `@` stay global.
@@ -109,7 +117,7 @@ the same file are not checked: run [Check map…](map-tools.md#check-the-map) th
 ## Limits
 
 - **Textured** shows saved materials, including [one water pool](water.md#preview-water-reflections-and-refraction) across the assembly. Other surface views retain brush guides.
-- Stationary `func_brush` and `func_wall` show their posed bodies. Origin brushes and invisible water volumes add no geometry.
+- Brush models show their authored bodies. Origin brushes and invisible water volumes add no geometry.
 - Compatible terrain joins share edge samples, triangles and normals. Object picks use the joined surface. Face and terrain edits use the source grid.
 - Display filters hide references after the join. Disable **Instance contents** to see the parent surface alone.
 - Source changes retire reference geometry and terrain joins together. Frames are checked before display, including cached frames.
@@ -117,7 +125,7 @@ the same file are not checked: run [Check map…](map-tools.md#check-the-map) th
 - Props use their initial pose. Physics, runtime fade and DX-level behavior are not simulated.
 - A model read, pose or shared geometry-budget failure hides the reference layer and reports an error. Root reference markers can remain visible.
 - Hidden child content is omitted. Editor visibility filters apply to the outer reference; the working region tests its full content bounds.
-- Enable **Tool textures** to see tool faces on child visibility clusters and occluders. Frame includes their source bounds. Compile to see the visibility result.
+- Enable **Tool textures** to see tool faces on child area portals, visibility clusters and occluders. Frame includes their source bounds. Compile to see the visibility result.
 - **Textured** shows supported [overlays](overlays.md) on the visible child faces.
   Open the child to edit the projection. Click its receiver in the parent to select the reference.
 - Source edits or changed dependencies require another refresh.

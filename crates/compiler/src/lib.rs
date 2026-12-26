@@ -41,6 +41,7 @@ pub mod tree;
 mod visclusters;
 mod visibility;
 pub mod visibility_inspection;
+pub mod vscripts;
 mod water;
 mod water_analog;
 pub mod water_assets;
@@ -1335,6 +1336,12 @@ fn build(
     });
     output.stats.compile_region = prepared.region;
     let vmf = prepared.vmf.as_ref();
+    if output.stats.compile_region.is_some()
+        && let Err(problem) = prepared_instances.check_region_parents(vmf, control)
+    {
+        output.report.diagnostics.push(problem);
+        return Ok(());
+    }
     let prop_sources = options
         .bake_static_prop_vertices
         .then_some(if options.bounces == 0 {
@@ -1357,6 +1364,9 @@ fn build(
     map.water_current = water_current;
     map.water_damping = water_damping;
     if !output.report.has_errors() {
+        if let Some(sources) = &material_sources {
+            vscripts::capture(vmf, &map.entities, fs, sources, &mut output.report, control)?;
+        }
         if let Some(region) = &output.stats.compile_region {
             region.validate_shell(&map, control)?;
         }

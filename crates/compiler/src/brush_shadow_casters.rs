@@ -84,7 +84,7 @@ pub(crate) fn requests<'a>(vmf: &'a Vmf, control: &Control) -> Result<Vec<&'a En
                 .checked_add(shape.geometry_work)
                 .filter(|count| *count <= instances::MAX_GEOMETRY_WORK)
                 .ok_or("requested models exceed the aggregate geometry-work limit")?;
-            instances::brush_models::admit_stationary(entity, true)
+            instances::brush_models::admit_stationary(entity)
         })();
         checked.map_err(|error| diagnostic(entity, error))?;
         requests.push(entity);

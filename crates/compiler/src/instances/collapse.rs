@@ -117,6 +117,13 @@ fn empty_settings(node: &source_formats::keyvalues::Node, key: &str, value: &str
     })
 }
 
+fn inactive_regions(child: &Vmf) -> bool {
+    let mut regions = child.cordon.iter().chain(&child.extra);
+    regions.all(|node| empty_settings(node, "active", "0"))
+        || map_core::compile_region::saved(child)
+            .is_ok_and(|saved| !saved.is_empty() && saved.iter().all(|entry| !entry.region.enabled))
+}
+
 pub(super) fn editor(editor: Option<&Properties>) -> Result<(), String> {
     let mut seen = BTreeSet::new();
     for (key, value) in editor.into_iter().flat_map(Properties::iter) {
@@ -234,19 +241,17 @@ pub(super) fn child(child: &Vmf) -> Result<(), String> {
             .as_ref()
             .is_some_and(|groups| !groups.is_empty())
         || !child.visgroups_extra.is_empty()
-        || child.extra.iter().any(|node| {
-            !node.key.eq_ignore_ascii_case("cordons") || !empty_settings(node, "active", "0")
-        })
+        || child
+            .extra
+            .iter()
+            .any(|node| !node.key.eq_ignore_ascii_case("cordons"))
+        || !inactive_regions(child)
         || child
             .cameras
             .as_ref()
             .is_some_and(|node| !empty_settings(node, "activecamera", "-1"))
-        || child
-            .cordon
-            .as_ref()
-            .is_some_and(|node| !empty_settings(node, "active", "0"))
     {
-        return Err("Collapse cannot preserve child groups, layers, saved cameras, cordons or map extension metadata".into());
+        return Err("Collapse cannot preserve child groups, layers, saved cameras, invalid region settings or map extension metadata".into());
     }
     let defaults = Document::empty().into_vmf();
     for (key, value) in child.world.properties.iter() {

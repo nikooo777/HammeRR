@@ -8,10 +8,12 @@ pub(super) struct Shape {
     pub sides: usize,
 }
 
+pub(super) const CLASS: &str = "func_occluder";
+
 pub(super) fn is_helper(entity: &Entity) -> bool {
     entity
         .classname()
-        .is_some_and(|class| class.eq_ignore_ascii_case("func_occluder"))
+        .is_some_and(|class| class.eq_ignore_ascii_case(CLASS))
 }
 
 pub(super) fn shape(entity: &Entity) -> Result<Option<Shape>, String> {
@@ -51,52 +53,13 @@ pub(super) fn admit(entity: &Entity) -> Result<(), String> {
     if shape(entity)?.is_none() {
         return Ok(());
     }
-    if !entity.extra.is_empty()
-        || entity
-            .connections
-            .as_ref()
-            .is_some_and(|pairs| !pairs.is_empty())
-    {
-        return Err("Child occluders cannot have opaque blocks or connections".into());
+    if !entity.extra.is_empty() {
+        return Err("Child occluders cannot have opaque blocks".into());
     }
-    let fields = [
-        "classname",
-        "StartActive",
-        "origin",
-        "angles",
-        "angle",
-        "spawnflags",
-        "mindxlevel",
-        "maxdxlevel",
-        "targetname",
-        "target",
-        "parentname",
-        "name",
-        "globalname",
-        "killtarget",
-        "lightingorigin",
-    ];
-    let mut seen = 0_u16;
+    runtime::checked_fields(entity, CLASS)?;
     for (key, value) in entity.properties.iter() {
-        field(key)?;
-        field(value)?;
-        let index = fields
-            .iter()
-            .position(|field| field.eq_ignore_ascii_case(key))
-            .ok_or_else(|| format!("Child occluder property {key} is unsupported"))?;
-        let bit = 1 << index;
-        if seen & bit != 0 {
-            return Err(format!("Child occluder repeats property {key}"));
-        }
-        seen |= bit;
-        if key != fields[index] {
-            return Err(format!(
-                "Child occluder requires canonical property {}",
-                fields[index]
-            ));
-        }
         match key {
-            "classname" | "origin" => {}
+            "classname" | "origin" | "targetname" | "vscripts" | "thinkfunction" => {}
             "StartActive" => {
                 if !matches!(value.trim(), "0" | "1") {
                     return Err("Child occluder StartActive must be 0 or 1".into());
@@ -106,17 +69,17 @@ pub(super) fn admit(entity: &Entity) -> Result<(), String> {
             "angle" if value.trim().parse::<f64>().ok() == Some(0.0) => {}
             "spawnflags" | "mindxlevel" | "maxdxlevel"
                 if value.trim().parse::<u32>().ok() == Some(0) => {}
-            "targetname" | "target" | "parentname" | "name" | "globalname" | "killtarget"
-            | "lightingorigin" => {
+            "target" | "parentname" | "name" | "globalname" | "killtarget" | "lightingorigin" => {
                 if !value.is_empty() {
                     return Err(format!("Child occluder requires exactly empty {key}"));
                 }
             }
-            _ => return Err(format!("Child occluder property {key} must be neutral")),
+            _ => {
+                return Err(format!(
+                    "Unsupported child occluder field or value for {key}. Keep the helper stationary"
+                ));
+            }
         }
-    }
-    if entity.properties.get("classname").is_none() {
-        return Err("Child occluder requires canonical property classname".into());
     }
     check_origin(entity)
 }

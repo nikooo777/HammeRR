@@ -254,7 +254,7 @@ impl Cut<'_> {
 }
 
 impl<'a> Cuts<'a> {
-    pub(super) fn prepare_analog(
+    pub(crate) fn prepare_analog(
         &mut self,
         entity: &Entity,
         kind: water_analog::StationaryWater,
@@ -329,7 +329,7 @@ impl<'a> Cuts<'a> {
         Ok(())
     }
 
-    pub(super) fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.brushes.is_empty() && self.analogs.is_empty()
     }
 

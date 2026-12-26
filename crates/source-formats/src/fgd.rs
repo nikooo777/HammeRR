@@ -168,6 +168,7 @@ pub struct MapSize {
 
 #[derive(Clone, Default, Debug)]
 pub struct Catalog {
+    concrete: BTreeMap<String, String>,
     classes: BTreeMap<String, Class>,
     pub sources: Vec<PathBuf>,
     pub map_size: Option<MapSize>,
@@ -219,7 +220,7 @@ impl Catalog {
         for (name, class) in &raw.classes {
             if class.kind != ClassKind::Base {
                 budget.metadata(name)?;
-                if let Some(other) = concrete.insert(name.to_ascii_lowercase(), name) {
+                if let Some(other) = concrete.insert(name.to_ascii_lowercase(), name.clone()) {
                     return Err(format!(
                         "Ambiguous FGD entity classes {other:?} and {name:?} differ only by case"
                     ));
@@ -274,6 +275,7 @@ impl Catalog {
             }
         }
         Ok(Self {
+            concrete,
             classes,
             sources,
             map_size: raw.map_size,
@@ -290,8 +292,8 @@ impl Catalog {
     }
 
     pub fn class(&self, name: &str) -> Option<&Class> {
-        self.classes()
-            .find(|class| class.name.eq_ignore_ascii_case(name))
+        self.classes
+            .get(self.concrete.get(&name.to_ascii_lowercase())?)
     }
 
     /// Accepts a canonical material name relative to materials/, including its filename.

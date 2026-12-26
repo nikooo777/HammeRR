@@ -54,6 +54,10 @@ not a force or a tension measurement.
 
 ![Textured cable, rope and chain spans with a model attachment](images/rope-span.png)
 
+For child ropes, load and enable [Instance contents](instance-contents.md#show-runtime-objects)
+before **Prepare preview**. Each copy uses its own endpoints. Select the
+outer reference in the parent. Edit endpoints in the saved child.
+
 Edit rope fields in **Inspector**, then prepare again. An unavailable source
 or asset makes the requested preview unavailable. Each outgoing span simulates
 independently, including self links and cycles.

@@ -1,9 +1,12 @@
-use map_core::instance_parameters::entity_field;
-use source_formats::vmf::{Properties, Side};
+use map_core::instance_parameters::{binding_name, entity_field, parameter_tokens};
+use map_core::light::parameter_name;
+use source_formats::fgd::Catalog;
+use source_formats::vmf::{Connection, Side};
 
 use super::*;
 
 const MAX_BINDINGS: usize = REPLACEMENT_KEYS.len();
+type Used = [bool; MAX_BINDINGS];
 
 #[derive(Clone, Copy)]
 struct Binding<'a> {
@@ -37,16 +40,13 @@ fn parse_replacement<'a>(
     let (token, literal) = value.split_once(' ').ok_or(
         "Instance binding needs a whole $name followed by an ASCII space and literal value",
     )?;
-    let name = map_core::light::parameter_name(token)
+    let name = binding_name(token)
         .ok_or("Instance binding requires a whole $name with 1–64 ASCII identifier bytes")?;
-    if !template && map_core::light::parameter_name(literal).is_some() {
+    if !template && parameter_name(literal).is_some() {
         return Err("Unresolved instance forwarding requires an immediately containing parent binding scope".into());
     }
-    if literal.trim().is_empty()
-        || (literal.contains('$')
-            && !(template && map_core::light::parameter_name(literal).is_some()))
-    {
-        return Err("Instance bindings require nonempty literals or an exact whole immediate-parent token in a nested helper; recursive and embedded replacements are unsupported".into());
+    if literal.trim().is_empty() {
+        return Err("Supply a nonempty value after the instance binding name".into());
     }
     field(value)?;
     field(literal)?;
@@ -60,23 +60,39 @@ pub(super) fn replacement(key: &str, value: &str, template: bool) -> Result<(), 
     parse_replacement(key, value, template).map(|_| ())
 }
 
-fn forwarding_name(value: &str) -> Option<&str> {
-    let (_, operand) = value.split_once(' ')?;
-    map_core::light::parameter_name(operand)
-}
-
-fn has_forwarding(entity: &Entity) -> bool {
-    is_instance(entity)
-        && entity
-            .properties
-            .iter()
-            .any(|(key, value)| replacement_key(key) && forwarding_name(value).is_some())
+pub(super) fn validate_vector_template(key: &str, value: &str) -> Result<(), String> {
+    for (index, component) in source_formats::vmf::numeric_tokens(value).enumerate() {
+        if index >= 3 {
+            return Err(format!(
+                "Instance {key} must resolve to exactly three coordinates"
+            ));
+        }
+        if parameter_name(component).is_some() {
+            continue;
+        }
+        let number = component
+            .parse::<f64>()
+            .ok()
+            .filter(|number| (*number as f32).is_finite())
+            .ok_or_else(|| {
+                format!(
+                    "Instance {key} needs a finite number or a parameter in place of {component}"
+                )
+            })?;
+        if key.eq_ignore_ascii_case("origin") && number.abs() > crate::map::MAX_COMPILE_COORD {
+            return Err("Instance origin exceeds Source compile bounds".into());
+        }
+    }
+    Ok(())
 }
 
 fn hidden_brush(entity: &Entity) -> bool {
-    entity.classname() == Some("func_brush")
-        && !entity.solids.is_empty()
+    !entity.solids.is_empty()
         && entity.solids.iter().all(|solid| solid.hidden)
+        && (map_core::brush::is_detail(entity)
+            || brush_models::is_model(entity)
+            || visclusters::is_helper(entity)
+            || occluders::is_helper(entity))
 }
 
 fn malformed_parameter(entity: &Entity) -> Option<(&str, String)> {
@@ -100,57 +116,70 @@ fn malformed_parameter(entity: &Entity) -> Option<(&str, String)> {
     Some((
         key,
         format!(
-            "{class} {} requires a whole $name in {key}. Embedded or malformed replacements are unsupported.",
+            "{class} {} requires a valid $identifier in {key}.",
             entity.id
         ),
     ))
 }
 
-pub(super) fn defer_admission(entity: &Entity) -> Result<bool, String> {
-    if let Some((_, error)) = malformed_parameter(entity) {
-        return Err(error);
-    }
-    let class = entity.classname().unwrap_or_default();
-    if hidden_brush(entity)
-        || !entity.properties.iter().any(|(key, value)| {
-            map_core::light::parameter_name(value).is_some() && entity_field(class, key).is_some()
-        })
-    {
-        return Ok(false);
-    }
-    // Resolution copies properties only. Validate the original envelope before each
-    // occurrence submits its effective values to the ordinary class validator.
-    if (class != "func_brush" && !entity.solids.is_empty())
-        || !entity.extra.is_empty()
-        || entity
-            .connections
-            .as_ref()
-            .is_some_and(|pairs| !pairs.is_empty())
-    {
-        return Err(format!(
-            "Child {class} {} has unexpected brush geometry, opaque blocks or connections",
-            entity.id
-        ));
-    }
-    Ok(true)
+fn script_input(name: &str) -> bool {
+    let name = name.trim();
+    map_core::connections::runs_script(name) || name.eq_ignore_ascii_case("CallScriptFunction")
 }
 
-fn parameter(entity: &Entity) -> Option<(&str, &str)> {
-    if hidden_brush(entity) {
+fn script_property(key: &str) -> bool {
+    key.eq_ignore_ascii_case("vscripts") || key.eq_ignore_ascii_case("thinkfunction")
+}
+
+fn connection_parameter(connection: &Connection) -> Option<&str> {
+    let mut script = false;
+    for (index, field) in connection.fields().enumerate() {
+        if index == 1 {
+            script = script_input(field);
+        }
+        if !(index == 2 && script)
+            && let Some(name) = parameter_name(field)
+        {
+            return Some(name);
+        }
+    }
+    None
+}
+
+fn parameter(entity: &Entity, child: bool) -> Option<(&str, &str)> {
+    if hidden_brush(entity) || declarations::is_declaration(entity) {
         return None;
     }
     let class = entity.classname()?;
-    entity
-        .properties
-        .iter()
-        .find_map(|(key, value)| entity_parameter(class, key, value).map(|(name, _)| (key, name)))
+    let nested = is_instance(entity);
+    for (key, value) in entity.properties.iter() {
+        if !value.contains('$') || script_property(key) {
+            continue;
+        }
+        if nested && replacement_key(key) {
+            if let Some((_, operand)) = value.split_once(' ')
+                && let Some(name) = parameter_name(operand)
+            {
+                return Some((key, name));
+            }
+        } else if let Some(name) = parameter_name(value)
+            && (child || entity_parameter(class, key, value).is_some() || runtime_class(class))
+        {
+            return Some((key, name));
+        }
+    }
+    entity.connections.iter().flatten().find_map(|connection| {
+        parameter_name(&connection.output)
+            .or_else(|| connection_parameter(connection))
+            .map(|name| (connection.output.as_str(), name))
+    })
 }
 
 pub fn unresolved_parameter(entity: &Entity) -> Option<(&str, String)> {
     if let Some(error) = malformed_parameter(entity) {
         return Some(error);
     }
-    let (key, name) = parameter(entity)?;
+    let (key, name) = parameter(entity, false)?;
     Some((
         key,
         format!(
@@ -161,7 +190,7 @@ pub fn unresolved_parameter(entity: &Entity) -> Option<(&str, String)> {
 }
 
 pub(super) fn has_parameters(entity: &Entity) -> bool {
-    parameter(entity).is_some()
+    parameter(entity, true).is_some()
 }
 
 pub(super) fn visible_solids(vmf: &Vmf) -> impl Iterator<Item = &Solid> {
@@ -180,14 +209,14 @@ pub(super) fn visible_solids(vmf: &Vmf) -> impl Iterator<Item = &Solid> {
 pub(super) fn needs_bindings(vmf: &Vmf) -> bool {
     vmf.entities
         .iter()
-        .any(|entity| !entity.hidden && (has_parameters(entity) || has_forwarding(entity)))
+        .any(|entity| !entity.hidden && has_parameters(entity))
         || visible_solids(vmf)
             .flat_map(|solid| &solid.sides)
-            .any(|side| map_core::light::parameter_name(&side.material).is_some())
+            .any(|side| parameter_name(&side.material).is_some())
 }
 
 pub fn unresolved_material(solid: u32, side: &Side) -> Option<String> {
-    let name = map_core::light::parameter_name(&side.material)?;
+    let name = parameter_name(&side.material)?;
     Some(format!(
         "Brush {solid} side {} needs an instance binding for material ${name}. Compile the containing map.",
         side.id
@@ -266,45 +295,135 @@ impl<'a> Bindings<'a> {
             })
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
     fn unsupported(&self, value: &str) -> Result<(), String> {
-        for suffix in value.split('$').skip(1) {
-            let length = suffix
-                .bytes()
-                .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-                .count();
-            if let Some((_, binding)) = self.get(&suffix[..length]) {
+        for (_, name) in parameter_tokens(value) {
+            if self.get(name).is_some() {
                 return Err(format!(
-                    "Instance binding ${} appears outside an immediate supported whole value field",
-                    binding.name
+                    "Instance binding ${name} cannot change property names, classes or world settings"
                 ));
             }
         }
         Ok(())
     }
 
-    pub fn check_child(
+    fn substitute(&self, value: &str, used: &mut Used) -> Result<Option<String>, String> {
+        let mut result = String::new();
+        let mut start = 0;
+        for (offset, name) in parameter_tokens(value) {
+            let (index, binding) = self
+                .get(name)
+                .ok_or_else(|| format!("Missing immediate binding ${name}"))?;
+            append(&mut result, &value[start..offset])?;
+            append(&mut result, binding.value)?;
+            start = offset + name.len() + 1;
+            used[index] = true;
+        }
+        if start == 0 {
+            return Ok(None);
+        }
+        append(&mut result, &value[start..])?;
+        field(value)?;
+        field(&result)?;
+        Ok(Some(result))
+    }
+
+    fn property(
         &self,
-        child: &Vmf,
+        class: &str,
+        key: &str,
+        value: &str,
+        used: &mut Used,
+    ) -> Result<Option<String>, String> {
+        self.unsupported(key)?;
+        if key.eq_ignore_ascii_case("classname") {
+            self.unsupported(value)?;
+            return Ok(None);
+        }
+        if script_property(key) {
+            return Ok(None);
+        }
+        if class.eq_ignore_ascii_case("func_instance") && replacement_key(key) {
+            let Some(binding) = parse_replacement(key, value, true)? else {
+                return Ok(None);
+            };
+            let Some(effective) = self.substitute(binding.value, used)? else {
+                return Ok(None);
+            };
+            let mut forwarded = format!("${} ", binding.name);
+            append(&mut forwarded, &effective)?;
+            return Ok(Some(forwarded));
+        }
+        self.substitute(value, used)
+    }
+
+    fn connection(
+        &self,
+        connection: &Connection,
+        used: &mut Used,
+    ) -> Result<Option<String>, String> {
+        if parameter_name(&connection.output).is_some() {
+            return Err(
+                "Use a literal output name. Bind parameters in its connection value".into(),
+            );
+        }
+        if connection_parameter(connection).is_none() {
+            return Ok(None);
+        }
+        field(&connection.output)?;
+        field(&connection.value)?;
+        let whole = binding_name(&connection.value).is_some();
+        let value = if whole {
+            self.substitute(&connection.value, used)?.unwrap()
+        } else {
+            let separator = map_core::connections::separator(connection);
+            let mut result = String::new();
+            let mut script = false;
+            for (index, part) in connection.fields().enumerate() {
+                if index != 0 {
+                    result.push(separator);
+                }
+                let replaced = if index == 2 && script {
+                    None
+                } else {
+                    self.substitute(part, used)?
+                };
+                let part = replaced.as_deref().unwrap_or(part);
+                if part.contains([separator, '\u{1b}']) {
+                    return Err("A connection binding cannot insert a field separator".into());
+                }
+                if index == 1 {
+                    script = script_input(part);
+                }
+                append(&mut result, part)?;
+            }
+            result
+        };
+        let resolved = Connection {
+            output: connection.output.clone(),
+            value,
+        };
+        let spec = map_core::connections::parse(&resolved)?;
+        if whole && script_input(&spec.input) {
+            return Err("Write script commands literally in the connection".into());
+        }
+        spec.validate(map_core::connections::separator(&resolved))?;
+        Ok(Some(resolved.value))
+    }
+
+    pub fn apply_child(
+        &self,
+        child: &mut Vmf,
         source_bytes: usize,
-        template: bool,
+        definitions: &Catalog,
         work: &mut usize,
         control: &Control,
     ) -> Result<(), NameError> {
-        if self.len == 0 && !template {
-            return Ok(());
-        }
         let scan = source_bytes
             .checked_mul(self.len + 2)
-            .and_then(|amount| {
-                self.values[..self.len]
-                    .iter()
-                    .try_fold(amount, |amount, binding| {
-                        let binding = binding.as_ref()?;
-                        amount
-                            .checked_add(binding.name.len())?
-                            .checked_add(binding.value.len())
-                    })
-            })
             .ok_or("Instance binding scan-work overflow")?;
         charge(work, scan, control)?;
         let mut used = [false; MAX_BINDINGS];
@@ -313,227 +432,175 @@ impl<'a> Bindings<'a> {
             self.unsupported(key)?;
             self.unsupported(value)?;
         }
-        for solid in child.world.solids.iter().filter(|solid| !solid.hidden) {
-            self.check_materials(solid, true, &mut used, work, control)?;
+        for solid in &mut child.world.solids {
+            self.apply_solid(solid, &mut used, work, control)?;
         }
-        for entity in child.entities.iter().filter(|entity| !entity.hidden) {
+        for entity in &mut child.entities {
             control.checkpoint()?;
-            if hidden_brush(entity) {
+            if entity.hidden || hidden_brush(entity) || declarations::is_declaration(entity) {
                 continue;
             }
-            let nested = is_instance(entity);
-            let class = entity.classname().unwrap_or_default();
-            for (key, value) in entity.properties.iter() {
-                self.unsupported(key)?;
-                if let Some((name, kind)) = entity_parameter(class, key, value) {
-                    let (index, binding) = self.get(name).ok_or_else(|| {
-                        let missing = format!(
-                            "Child entity {} field {key} is missing immediate binding ${name}",
-                            entity.id
-                        );
-                        if nested {
-                            NameError::unusable(missing)
-                        } else {
-                            missing.into()
-                        }
-                    })?;
-                    if nested && key == "targetname" {
-                        charge(work, binding.value.len(), control)?;
-                        validate_fixup_name(binding.value).map_err(|error| {
-                            NameError::unusable(format!(
-                                "Child instance {} has an invalid ${name}. {error}",
-                                entity.id
-                            ))
-                        })?;
-                    }
-                    if kind == "material" {
-                        validate_material(binding.value, work, control).map_err(|error| {
-                            format!(
-                                "Child overlay {} has an invalid material binding ${name}. {error}",
-                                entity.id
-                            )
-                        })?;
-                    }
-                    if key.eq_ignore_ascii_case("style") {
-                        charge(work, binding.value.len(), control)?;
-                        binding.value.trim().parse::<u8>().map_err(|_| {
-                            format!(
-                                "Child light {} needs a whole number for style ${name}",
-                                entity.id
-                            )
-                        })?;
-                    }
-                    used[index] = true;
-                } else if nested && replacement_key(key) {
-                    if let Some(name) = forwarding_name(value) {
-                        let (index, _) = self.get(name).ok_or_else(|| {
-                            format!(
-                                "Child instance {} is missing immediate-parent binding ${name}",
-                                entity.id
-                            )
-                        })?;
-                        used[index] = true;
-                    }
-                } else {
-                    self.unsupported(value)?;
-                }
+            if let Some((_, error)) = malformed_parameter(entity) {
+                return Err(error.into());
             }
-            let supported = map_core::brush::is_detail(entity) || brush_models::is_model(entity);
-            for solid in entity.solids.iter().filter(|solid| !solid.hidden) {
-                self.check_materials(solid, supported, &mut used, work, control)?;
-            }
+            self.apply_entity(entity, &mut used, definitions, work, control)
+                .map_err(|error| {
+                    error.within(format!(
+                        "Child {} {}",
+                        entity.classname().unwrap_or("entity"),
+                        entity.id
+                    ))
+                })?;
         }
         for (index, binding) in self.values[..self.len].iter().enumerate() {
             if !used[index] {
                 return Err(format!(
-                    "Instance binding ${} is unused by direct visible child materials, entity fields or forwarding helpers",
+                    "Instance binding ${} is unused by visible child materials, entity fields, connections or forwarding helpers",
                     binding.unwrap().name
-                )
-                .into());
+                ).into());
             }
         }
         Ok(())
     }
 
-    fn material(&self, solid: u32, side: &Side) -> Result<Option<(usize, Binding<'a>)>, String> {
-        let Some(name) = map_core::light::parameter_name(&side.material) else {
-            return Ok(None);
-        };
-        self.get(name).map(Some).ok_or_else(|| {
-            format!(
-                "Child brush {solid} side {} material is missing immediate binding ${name}",
-                side.id
-            )
-        })
-    }
-
-    fn check_materials(
+    fn apply_solid(
         &self,
-        solid: &Solid,
-        supported: bool,
-        used: &mut [bool; MAX_BINDINGS],
+        solid: &mut Solid,
+        used: &mut Used,
         work: &mut usize,
         control: &Control,
     ) -> Result<(), String> {
-        for side in &solid.sides {
+        if solid.hidden {
+            return Ok(());
+        }
+        for side in &mut solid.sides {
             control.checkpoint()?;
-            let Some((index, binding)) = self.material(solid.id, side)? else {
-                self.unsupported(&side.material)?;
+            let context = |error| format!("Brush {} side {} material: {error}", solid.id, side.id);
+            let Some(material) = self.substitute(&side.material, used).map_err(context)? else {
                 continue;
             };
-            if !supported {
-                return Err(format!(
-                    "Child brush {} side {} cannot bind materials outside world, detail or supported stationary model geometry",
-                    solid.id, side.id
-                ));
-            }
-            validate_material(binding.value, work, control).map_err(|error| {
-                format!(
-                    "Child brush {} side {} has an invalid material binding ${}. {error}",
-                    solid.id, side.id, binding.name
-                )
-            })?;
-            used[index] = true;
+            validate_material(&material, work, control).map_err(context)?;
+            side.material = material;
         }
         Ok(())
     }
 
-    pub fn resolve_solid(&self, original: &Solid) -> Result<Solid, String> {
-        let mut solid = original.clone();
-        for side in &mut solid.sides {
-            if let Some((_, binding)) = self.material(solid.id, side)? {
-                binding.value.clone_into(&mut side.material);
-            }
-        }
-        Ok(solid)
-    }
-
-    fn forwarded<'v>(
+    fn apply_entity(
         &self,
-        key: &str,
-        value: &'v str,
-    ) -> Result<Option<(&'v str, &'a str)>, String> {
-        if !replacement_key(key) {
-            return Ok(None);
-        }
-        let Some(name) = forwarding_name(value) else {
-            return Ok(None);
-        };
-        let (_, binding) = self
-            .get(name)
-            .ok_or_else(|| format!("Missing immediate-parent binding ${name}"))?;
-        let (token, _) = value.split_once(' ').unwrap();
-        token
-            .len()
-            .checked_add(1)
-            .and_then(|bytes| bytes.checked_add(binding.value.len()))
-            .filter(|bytes| *bytes <= MAX_FIELD_BYTES)
-            .ok_or_else(|| {
-                format!("Forwarded instance replacement exceeds {MAX_FIELD_BYTES} bytes")
-            })?;
-        Ok(Some((token, binding.value)))
-    }
-
-    pub fn resolve<'e, E: From<String>>(
-        &self,
-        original: &'e Entity,
-        admit: impl FnOnce(&Entity) -> Result<(), E>,
+        entity: &mut Entity,
+        used: &mut Used,
+        definitions: &Catalog,
         work: &mut usize,
         control: &Control,
-    ) -> Result<Cow<'e, Entity>, E> {
-        let Some(properties) = self.resolve_properties(original, work, control)? else {
-            return Ok(Cow::Borrowed(original));
-        };
-        if overlays::is_helper(original) {
+    ) -> Result<(), NameError> {
+        let class = entity.classname().unwrap_or_default();
+        field(class)?;
+        let class = class.to_owned();
+        let nested = is_instance(entity);
+        let mut changed = false;
+        for (key, value) in &mut entity.properties.0 {
+            control.checkpoint()?;
+            let key = key.as_str();
+            field(key)?;
+            let context = |error: String| {
+                let message = format!("{key}: {error}");
+                if nested && matches!(key, "targetname" | "name" | "fixup_style") {
+                    NameError::unusable(message)
+                } else {
+                    message.into()
+                }
+            };
+            let Some(resolved) = self.property(&class, key, value, used).map_err(context)? else {
+                continue;
+            };
+            charge(work, resolved.len(), control)?;
+            if nested && matches!(key, "targetname" | "name") {
+                validate_fixup_name(&resolved)
+                    .map_err(|error| context(format!("{value}: {error}")))?;
+            }
+            if key.eq_ignore_ascii_case("spawnflags") {
+                resolved.trim().parse::<u32>().map_err(|_| {
+                    context(format!("{value} requires a nonnegative 32-bit integer"))
+                })?;
+            }
+            if !nested && entity_parameter(&class, key, value).is_none() {
+                validate_defined_field(definitions, &class, key, &resolved, work, control)
+                    .map_err(context)?;
+            } else if entity_field(&class, key) == Some("material") {
+                validate_material(&resolved, work, control).map_err(context)?;
+            }
+            if matches!(class.as_str(), "light" | "light_spot") && key.eq_ignore_ascii_case("style")
+            {
+                resolved
+                    .trim()
+                    .parse::<u8>()
+                    .map_err(|_| context(format!("{value} requires a whole number")))?;
+            }
+            *value = resolved;
+            changed = true;
+        }
+        if changed && overlays::is_helper(entity) {
             charge(work, overlays::POSE_WORK, control)?;
         }
-        let mut entity = Entity::new(original.id, "");
-        entity.properties = properties;
-        admit(&entity)?;
-        Ok(Cow::Owned(entity))
-    }
-
-    fn resolve_value<'v>(
-        &'v self,
-        class: &str,
-        key: &str,
-        value: &'v str,
-    ) -> Result<&'v str, String> {
-        let Some((name, _)) = entity_parameter(class, key, value) else {
-            return Ok(value);
-        };
-        self.get(name)
-            .map(|(_, binding)| binding.value)
-            .ok_or_else(|| format!("Missing immediate binding ${name} for {key}"))
-    }
-
-    pub fn resolve_properties(
-        &self,
-        original: &Entity,
-        work: &mut usize,
-        control: &Control,
-    ) -> Result<Option<Properties>, String> {
-        let forward = has_forwarding(original);
-        if !forward && !has_parameters(original) {
-            return Ok(None);
-        }
-        let classname = original.classname().unwrap_or("");
-        let mut properties = Vec::with_capacity(original.properties.0.len());
-        for (key, value) in original.properties.iter() {
+        for connection in entity.connections.iter_mut().flatten() {
             control.checkpoint()?;
-            let value = if forward && let Some((token, literal)) = self.forwarded(key, value)? {
-                Cow::Owned(format!("{token} {literal}"))
-            } else {
-                Cow::Borrowed(self.resolve_value(classname, key, value)?)
+            let Some(resolved) = self
+                .connection(connection, used)
+                .map_err(|error| format!("{} connection: {error}", connection.output))?
+            else {
+                continue;
             };
-            let amount = key
-                .len()
-                .checked_add(value.len())
-                .and_then(|bytes| bytes.checked_mul(2))
-                .ok_or("Instance effective copy-work overflow")?;
-            charge(work, amount, control)?;
-            properties.push((key.to_owned(), value.into_owned()));
+            charge(work, resolved.len(), control)?;
+            connection.value = resolved;
         }
-        Ok(Some(Properties(properties)))
+        for solid in &mut entity.solids {
+            self.apply_solid(solid, used, work, control)?;
+        }
+        Ok(())
     }
+}
+
+fn validate_defined_field(
+    definitions: &Catalog,
+    classname: &str,
+    key: &str,
+    value: &str,
+    work: &mut usize,
+    control: &Control,
+) -> Result<(), String> {
+    charge(work, classname.len(), control)?;
+    let class = definitions.class(classname);
+    let class =
+        class.ok_or_else(|| format!("Load the FGD for {classname} before binding this field"))?;
+    charge(
+        work,
+        class.properties.len().saturating_mul(key.len() + 1),
+        control,
+    )?;
+    let property = class
+        .property(key)
+        .ok_or("This field has no type in the loaded FGD")?;
+    if property.read_only {
+        return Err("Cannot bind a read-only FGD field".into());
+    }
+    charge(
+        work,
+        property.choices.len().saturating_mul(value.len() + 1),
+        control,
+    )?;
+    property.validate(value)?;
+    if matches!(property.kind.as_str(), "material" | "decal") {
+        validate_material(value, work, control)?;
+    }
+    Ok(())
+}
+
+fn append(output: &mut String, part: &str) -> Result<(), String> {
+    if output.len().saturating_add(part.len()) > MAX_FIELD_BYTES {
+        return Err(format!(
+            "Expanded instance value exceeds {MAX_FIELD_BYTES} bytes"
+        ));
+    }
+    output.push_str(part);
+    Ok(())
 }

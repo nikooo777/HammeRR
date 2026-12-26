@@ -145,9 +145,7 @@ fn origin_matches(entity: &Entity, volumes: &[u32], expected: &str) -> Result<bo
 fn origin_fingerprints(entity: &Entity, volumes: &[u32]) -> Result<(String, String, bool), String> {
     let class = entity
         .classname()
-        .filter(|class| {
-            class.eq_ignore_ascii_case("func_brush") || class.eq_ignore_ascii_case("func_wall")
-        })
+        .and_then(crate::instance_parameters::runtime_brush_class)
         .ok_or("Origin custody requires a brush-model entity")?;
     if volumes.is_empty() || volumes.len() > MAX_IDS || entity.solids.len() > MAX_IDS {
         return Err("Origin custody requires bounded nonempty origin volumes".into());

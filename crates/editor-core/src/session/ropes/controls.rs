@@ -91,6 +91,16 @@ impl Session {
                 replay,
             }
         } else {
+            let instances = match self.rope_instances() {
+                Ok(instances) => instances,
+                Err(error) => {
+                    self.unavailable_rope_preview("failed", Some(error.clone()));
+                    return Err(error);
+                }
+            };
+            if instances.is_some() {
+                self.preflight_instance_contents();
+            }
             let document = self.render_document();
             let snapshot_bytes = match map_core::references::admit_snapshot_storage(
                 document.vmf(),
@@ -109,6 +119,7 @@ impl Session {
                     .model_choice_override(document)
                     .map(|(ids, asset)| (ids.to_vec(), asset.clone())),
                 included: self.rope_source_visibility(document),
+                instances,
                 snapshot_bytes,
             }
         };
@@ -297,6 +308,7 @@ impl Session {
             Arc::new(super::state::Sources {
                 control: compiler::Control::default(),
                 appearance: appearance_sources.clone(),
+                instances: ready.instances,
                 collision: ready
                     .collision
                     .as_ref()
@@ -413,13 +425,25 @@ impl Session {
             .filter(|frame| frame.key.current(self))
     }
 
-    pub(in crate::session) fn rope_preview_geometry_in(&self, document: &Document) -> Arc<Preview> {
-        self.rope_preview_frame()
+    pub(in crate::session) fn rope_preview_geometry_in(
+        &self,
+        document: &Document,
+        instance_contents: bool,
+    ) -> Arc<Preview> {
+        let Some(frame) = self
+            .rope_preview_frame()
             .filter(|frame| frame.key.document_matches(document))
-            .map_or_else(
-                || self.rope_preview.empty.clone(),
-                |frame| frame.preview.clone(),
-            )
+        else {
+            return self.rope_preview.empty.clone();
+        };
+        if frame.sources.instances.is_none() || self.instance_contents_visible(instance_contents) {
+            return frame.preview.clone();
+        }
+        let mut preview = frame.preview.as_ref().clone();
+        preview
+            .links
+            .retain(|link| link.source == link.owner && link.target == link.target_owner);
+        Arc::new(preview)
     }
 
     pub(in crate::session) fn rope_preview_appearance(

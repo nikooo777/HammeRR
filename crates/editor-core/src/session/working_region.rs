@@ -369,6 +369,7 @@ impl Session {
             .iter()
             .filter(|entity| render::ropes::is_rope(entity))
             .flat_map(|entity| entity.properties.get_all("NextKey"))
+            .chain(self.rope_instance_targets())
             .map(|name| name.trim().to_ascii_lowercase())
             .collect::<HashSet<_>>();
         let relevant = document

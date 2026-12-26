@@ -9,6 +9,7 @@ use source_formats::gamefs::GameFs;
 
 use super::state::{Key, MAX_METADATA_BYTES, Machine, Settings, Sources};
 use super::{collision, endpoints, materials};
+use crate::session::instance_contents::RopeInstances;
 use crate::session::worker::Ticket;
 
 pub(super) const VERIFY_INTERVAL: Duration = Duration::from_secs(1);
@@ -19,6 +20,7 @@ pub(super) enum Input {
         document: Box<Document>,
         choice: Option<(Vec<u32>, Arc<render::models::Asset>)>,
         included: HashSet<ObjectId>,
+        instances: Option<Box<RopeInstances>>,
         snapshot_bytes: usize,
     },
     Continue {
@@ -61,6 +63,7 @@ pub(super) struct Ready {
     pub snapshot_bytes: usize,
     pub verified: Instant,
     pub sources: Option<Arc<Sources>>,
+    pub instances: Option<compiler::instances::DependencyGuard>,
 }
 
 pub(super) enum Output {
@@ -132,6 +135,11 @@ fn verify_models(
 
 fn verify_sources(sources: &Sources, game: &GameFs, control: &Control) -> Result<(), String> {
     sources.control.checkpoint()?;
+    if let Some(guard) = &sources.instances {
+        guard
+            .verify_metadata()
+            .map_err(|error| format!("Rope instance sources changed: {error}"))?;
+    }
     if let Some(collision) = &sources.collision {
         collision
             .verify_original_metadata(control, collision::MAX_SOURCE_METADATA)
@@ -242,11 +250,24 @@ fn prepare(
     control.checkpoint()?;
     match input {
         Input::Source {
-            document,
+            mut document,
             choice,
-            included,
-            snapshot_bytes,
+            mut included,
+            instances,
+            mut snapshot_bytes,
         } => {
+            let owners = if let Some(instances) = &instances {
+                let owners = instances.expand(&mut document, &mut included, game, control)?;
+                snapshot_bytes = map_core::references::admit_snapshot_storage(
+                    document.vmf(),
+                    super::state::MAX_SOURCE_BYTES,
+                    &mut || control.checkpoint(),
+                )?;
+                owners
+            } else {
+                BTreeMap::new()
+            };
+            let owner = |id| owners.get(&id).copied().unwrap_or(id);
             let models = endpoints::resolve_required_models(
                 &document,
                 game,
@@ -255,14 +276,22 @@ fn prepare(
                 control,
             )?;
             let mut model_sources = BTreeMap::new();
-            let prepared = Arc::new(ropes::prepare_with_endpoints(
+            let mut prepared = ropes::prepare_with_endpoints(
                 document.vmf(),
                 |id| included.contains(&id),
                 |source, target| {
                     control.checkpoint()?;
                     endpoints::resolve(&document, &models, source, target, &mut model_sources)
                 },
-            ));
+            );
+            for span in &mut prepared.spans {
+                span.owner = owner(span.source);
+                span.target_owner = span.target.map(owner);
+            }
+            for issue in &mut prepared.issues {
+                issue.entity = owner(issue.entity);
+            }
+            let prepared = Arc::new(prepared);
             diagnostics.issues = prepared.issues.clone();
             diagnostics.omitted = prepared.omitted;
             let mut simulation = Simulation::new(prepared.clone(), settings.environment()?)?;
@@ -285,6 +314,12 @@ fn prepare(
             }
             verify_models(&model_sources, game, control)?;
             appearance.verify_sources(game, control)?;
+            if let Some(instances) = &instances {
+                instances
+                    .dependencies
+                    .verify_metadata()
+                    .map_err(|error| format!("Rope instance sources changed: {error}"))?;
+            }
             control.checkpoint()?;
             Ok(Output::Ready(Box::new(Ready {
                 simulation,
@@ -298,6 +333,7 @@ fn prepare(
                 snapshot_bytes,
                 verified: Instant::now(),
                 sources: None,
+                instances: instances.map(|scene| scene.dependencies),
             })))
         }
         Input::Continue {
@@ -340,6 +376,7 @@ fn prepare(
                     machine.verified
                 },
                 sources: Some(machine.sources),
+                instances: None,
             })))
         }
         Input::Verify(sources) => {

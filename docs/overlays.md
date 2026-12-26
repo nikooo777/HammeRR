@@ -31,7 +31,8 @@ Select coplanar faces that face the same direction. Joined or sculpted terrain c
 In **Textured** view, supported materials appear on the bound faces. Unbound gaps stay clear. Preview errors appear in the viewport status. Compile and play to check the game result.
 
 For a referenced map, refresh and enable **Instance contents** in the parent.
-An unnamed child overlay follows its placement and its own bound faces.
+The child overlay follows its placement and bound faces.
+If you name it, the compiled accessor uses the [placement name scope](instances.md#names-and-parameters).
 Open the child to edit it. Parent and child projections share the preview limits.
 
 ![One native overlay spans two panels and leaves the unbound gap clear](images/overlay-native.png)

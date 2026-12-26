@@ -194,7 +194,8 @@ impl Session {
             components: self.component_selection().len(),
             ..Default::default()
         };
-        let presentation_bounds = self.presentation_bounds_in(document, Some(view.rope_preview));
+        let presentation_bounds =
+            self.presentation_bounds_for(document, Some(view.rope_preview), view.instance_contents);
         let mut owners = BTreeSet::new();
         let mut brushes = BTreeSet::new();
         let mut bounds = Vec::new();

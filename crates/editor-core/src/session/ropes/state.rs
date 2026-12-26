@@ -140,6 +140,7 @@ pub(super) struct Key {
     content: u64,
     definitions: u64,
     models: u64,
+    instances: Option<u64>,
 }
 
 impl Key {
@@ -155,6 +156,7 @@ impl Key {
             content: session.content_epoch,
             definitions: session.definitions_serial,
             models: session.models.borrow().reload_generation(),
+            instances: session.rope_instance_serial(),
         }
     }
 
@@ -182,6 +184,8 @@ impl Key {
             self.content,
             self.definitions,
             self.models,
+            u64::from(self.instances.is_some()),
+            self.instances.unwrap_or_default(),
         ] {
             digest.update(value.to_le_bytes());
         }
@@ -204,6 +208,7 @@ pub(super) struct Machine {
 pub(super) struct Sources {
     pub control: compiler::Control,
     pub appearance: AssetSourceGuard,
+    pub instances: Option<compiler::instances::DependencyGuard>,
     pub collision: Option<AssetSourceGuard>,
     pub models: Vec<Arc<render::models::Asset>>,
 }

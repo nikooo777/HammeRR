@@ -1,43 +1,19 @@
 use super::*;
 
 pub(super) fn admit(entity: &Entity) -> Result<(), String> {
-    if !entity.solids.is_empty()
-        || !entity.extra.is_empty()
-        || entity
-            .connections
-            .as_ref()
-            .is_some_and(|pairs| !pairs.is_empty())
-    {
-        return Err(
-            "Static child fog controllers cannot have brushes, connections or opaque blocks".into(),
-        );
-    }
-    let mut keys = BTreeSet::new();
+    let keys = runtime::point(entity)?;
     for (key, value) in entity.properties.iter() {
-        field(key)?;
-        field(value)?;
         let lower = key.to_ascii_lowercase();
-        if !keys.insert(lower.clone()) {
-            return Err(format!(
-                "Static child fog controller repeats property {key}"
-            ));
+        if runtime::link_field(&lower) {
+            continue;
         }
         match lower.as_str() {
-            "classname" | "origin" | "angles" | "angle" => {
-                if key != lower {
-                    return Err(format!(
-                        "Static child fog controller requires canonical property {lower}"
-                    ));
-                }
-            }
+            "classname" | "origin" | "angles" | "angle" => {}
             "fogcolor" | "fogcolor2" | "fogdir" | "fogstart" | "fogend" | "fogmaxdensity"
             | "fogenable" | "fogblend" | "fogradial" | "farz" | "hdrcolorscale"
             | "zoomfogscale" | "foglerptime" | "use_angles" => {}
             "spawnflags" | "mindxlevel" | "maxdxlevel"
                 if value.trim().parse::<u32>().ok() == Some(0) => {}
-            "targetname" | "target" | "parentname" | "name" | "globalname" | "killtarget"
-            | "lightingorigin"
-                if value.is_empty() => {}
             _ => {
                 return Err(format!(
                     "Static child fog controller property {key} is unsupported"

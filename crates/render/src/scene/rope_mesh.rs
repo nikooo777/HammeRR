@@ -48,9 +48,10 @@ impl SceneMesh {
             if link.points.len() < 2 || link.points.len() > crate::ropes::MAX_CURVE_SEGMENTS + 1 {
                 return Err("Rope mesh point count is outside the admitted span limits".into());
             }
-            let material = appearance.by_source.get(&link.source).ok_or_else(|| {
-                format!("Rope material for entity:{} is unavailable", link.source)
-            })?;
+            let material = appearance
+                .by_source
+                .get(&link.source)
+                .ok_or_else(|| format!("Rope material for entity:{} is unavailable", link.owner))?;
             let height = f64::from(material.report.dimensions[1]);
             if height <= 0.0 {
                 return Err("Rope material has no texture mapping height".into());
@@ -75,7 +76,7 @@ impl SceneMesh {
                     }
                 }
             }
-            if selected.contains(&ObjectId::Entity(link.source)) {
+            if selected.contains(&ObjectId::Entity(link.owner)) {
                 line_count = line_count
                     .checked_add(link.points.len().saturating_sub(1) * 2)
                     .ok_or("Rope selection line count overflow")?;
@@ -131,7 +132,7 @@ impl SceneMesh {
         for link in &preview.links {
             let material = &appearance.by_source[&link.source];
             let height = f64::from(material.report.dimensions[1]);
-            let is_selected = selected.contains(&ObjectId::Entity(link.source));
+            let is_selected = selected.contains(&ObjectId::Entity(link.owner));
             let color = if is_selected && selection_tint {
                 SELECTED_TINT
             } else {

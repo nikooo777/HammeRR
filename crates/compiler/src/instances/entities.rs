@@ -14,6 +14,7 @@ pub(super) enum Kind {
     Sprite,
     StaticProp,
     RuntimeProp,
+    Runtime,
     LightingOrigin,
     SpotlightTarget,
     PlayerSpawn,
@@ -28,6 +29,7 @@ impl Kind {
             Self::Sprite => "sprite",
             Self::StaticProp => "prop",
             Self::RuntimeProp => "runtime prop",
+            Self::Runtime => "runtime entity",
             Self::LightingOrigin => "lighting origin",
             Self::SpotlightTarget => "spotlight target",
             Self::PlayerSpawn => "player spawn",
@@ -47,6 +49,19 @@ pub(super) fn kind(entity: &Entity) -> Option<Kind> {
         "info_target" => Some(Kind::SpotlightTarget),
         "info_player_terrorist" | "info_player_counterterrorist" => Some(Kind::PlayerSpawn),
         class if ModelUse::prop(class).is_some_and(ModelUse::breakable) => Some(Kind::RuntimeProp),
+        class
+            if entity.solids.is_empty()
+                && !map_core::light::is_not_compiled_as_entity(class)
+                && !is_instance(entity)
+                && !declarations::is_declaration(entity)
+                && !cubemaps::is_helper(entity)
+                && !visclusters::is_helper(entity)
+                && !occluders::is_helper(entity)
+                && !brush_models::is_model(entity)
+                && !map_core::brush::is_detail(entity) =>
+        {
+            Some(Kind::Runtime)
+        }
         _ => None,
     }
 }
@@ -55,60 +70,28 @@ pub(super) fn admit_with_targets(
     entity: &Entity,
     kind: Kind,
     targets: &map_core::light::Targets<'_>,
-) -> Result<(), String> {
-    admit(entity, kind, false, targets)
-}
-
-pub(super) fn admit_template_with_targets(
-    entity: &Entity,
-    kind: Kind,
-    targets: &map_core::light::Targets<'_>,
-) -> Result<(), String> {
-    admit(entity, kind, true, targets)
-}
-
-fn admit(
-    entity: &Entity,
-    kind: Kind,
-    template: bool,
-    targets: &map_core::light::Targets<'_>,
+    definitions: &source_formats::fgd::Catalog,
 ) -> Result<(), String> {
     match kind {
         Kind::Fog => return fog::admit(entity),
         Kind::Sprite => return sprites::admit(entity),
         Kind::PlayerSpawn => return spawns::admit(entity),
         Kind::LightingOrigin => return names::admit(entity),
-        Kind::SpotlightTarget => return super::targets::admit(entity),
-        Kind::StaticProp => return props::admit(entity, template),
+        Kind::SpotlightTarget => return runtime::admit(entity, definitions),
+        Kind::StaticProp => return props::admit(entity),
+        Kind::Runtime => return runtime::admit(entity, definitions),
         Kind::RuntimeProp => return props::admit_runtime(entity),
         Kind::Point | Kind::Spot | Kind::Environment => {}
     }
-    if !entity.solids.is_empty()
-        || !entity.extra.is_empty()
-        || entity
-            .connections
-            .as_ref()
-            .is_some_and(|pairs| !pairs.is_empty())
-    {
-        return Err("Static child lights cannot have brushes, connections or opaque blocks".into());
-    }
-    let mut keys = BTreeSet::new();
+    runtime::point(entity)?;
     let mut validate_appearance = false;
     for (key, value) in entity.properties.iter() {
-        field(key)?;
-        field(value)?;
         let lower = key.to_ascii_lowercase();
-        if !keys.insert(lower.clone()) {
-            return Err(format!("Static child light repeats property {key}"));
+        if runtime::link_field(&lower) && lower != "target" {
+            continue;
         }
         match lower.as_str() {
-            "classname" | "origin" | "angles" | "angle" => {
-                if key != lower.as_str() {
-                    return Err(format!(
-                        "Static child light requires canonical property {lower}"
-                    ));
-                }
-            }
+            "classname" | "origin" | "angles" | "angle" => {}
             "pitch" if matches!(kind, Kind::Spot | Kind::Environment) => {
                 if key != "pitch" {
                     let label = if matches!(kind, Kind::Environment) {
@@ -136,6 +119,9 @@ fn admit(
             "style" if matches!(kind, Kind::Point | Kind::Spot) => {
                 validate_appearance = value.trim().parse::<f64>().ok() != Some(0.0);
             }
+            "spawnflags"
+                if !matches!(kind, Kind::Environment)
+                    && value.parse::<u32>().is_ok_and(|flags| flags <= 1) => {}
             "style" | "defaultstyle" | "spawnflags" => {
                 if value.trim().parse::<f64>().ok() != Some(0.0) {
                     return Err(format!("Static child light requires {key} 0"));
@@ -147,8 +133,7 @@ fn admit(
                 }
                 names::component(value)?;
             }
-            "targetname" | "target" | "parentname" | "name" | "globalname" | "killtarget"
-            | "lightingorigin" | "pattern" => {
+            "target" | "name" | "pattern" => {
                 if !value.is_empty() {
                     return Err(format!("Static child light requires empty {key}"));
                 }
@@ -159,7 +144,7 @@ fn admit(
     if entity.properties.get("classname").is_none() {
         return Err("Static child light requires canonical property classname".into());
     }
-    check_pose_parameters(entity, kind, template)?;
+    check_pose(entity, kind)?;
     if matches!(kind, Kind::Spot)
         && let Some(name) = entity
             .properties
@@ -182,11 +167,7 @@ fn admit(
         origin: entity.origin(),
     };
     if matches!(kind, Kind::Environment) {
-        return if template && bindings::has_parameters(entity) {
-            crate::lighting::validate_environment_light_template(&mapped)
-        } else {
-            crate::lighting::validate_environment_light(&mapped)
-        };
+        return crate::lighting::validate_environment_light(&mapped);
     }
     if validate_appearance {
         let appearance = crate::lighting::styles::appearance(&mapped, "style")?;
@@ -195,13 +176,6 @@ fn admit(
                 "Static child light requires style from 0 to {MAX_CHILD_LIGHT_APPEARANCE}"
             ));
         }
-    }
-    if template && bindings::has_parameters(entity) {
-        return crate::lighting::validate_point_light_template(
-            &mapped,
-            matches!(kind, Kind::Spot),
-            targets,
-        );
     }
     for lighting in [LightingKind::Ldr, LightingKind::Hdr] {
         let light = crate::lighting::PointLight::from_entity_kind(&mapped, -1, lighting)?;
@@ -222,16 +196,13 @@ fn scalar(entity: &Entity, key: &str, label: &str) -> Result<f64, String> {
 }
 
 pub(super) fn check_pose(entity: &Entity, kind: Kind) -> Result<(), String> {
-    check_pose_parameters(entity, kind, false)
-}
-
-fn check_pose_parameters(entity: &Entity, kind: Kind, template: bool) -> Result<(), String> {
     let label = match kind {
         Kind::Fog => return fog::check_pose(entity),
         Kind::LightingOrigin => return names::check_point(entity),
         Kind::SpotlightTarget => return targets::check_pose(entity),
         Kind::StaticProp => return props::check_pose(entity).map(|_| ()),
         Kind::RuntimeProp => "Child runtime prop",
+        Kind::Runtime => "Child runtime entity",
         Kind::PlayerSpawn => "Child player spawn",
         Kind::Sprite => "Child sprite",
         Kind::Point | Kind::Spot | Kind::Environment => "Static child light",
@@ -245,19 +216,21 @@ fn check_pose_parameters(entity: &Entity, kind: Kind, template: bool) -> Result<
             "{label} origin exceeds finite Source compile bounds"
         ));
     }
+    if matches!(
+        kind,
+        Kind::Runtime | Kind::RuntimeProp | Kind::Sprite | Kind::PlayerSpawn
+    ) {
+        if entity.properties.get("angle").is_some() && entity.properties.get("angles").is_some() {
+            return Err(format!("{label} cannot combine angle with angles"));
+        }
+        map_core::query::checked_point_entity_angles(entity)?;
+        return Ok(());
+    }
     let angles = vector(entity, "angles")?;
     if entity.properties.get("angle").is_some() && scalar(entity, "angle", label)? != 0.0 {
         return Err(format!("{label} legacy angle must be absent or zero"));
     }
     if matches!(kind, Kind::Spot | Kind::Environment) {
-        if template
-            && matches!(kind, Kind::Spot)
-            && entity.properties.get("pitch").is_some_and(|value| {
-                map_core::light::value_parameter("light_spot", "pitch", value).is_some()
-            })
-        {
-            return Ok(());
-        }
         let pitch = scalar(entity, "pitch", label)?;
         let label = if matches!(kind, Kind::Environment) {
             "environment light"

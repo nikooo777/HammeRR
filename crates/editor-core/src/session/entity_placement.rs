@@ -113,6 +113,12 @@ impl Session {
             ClassKind::Point,
             request.properties.clone(),
         )?;
+        if properties.iter().any(|(key, value)| {
+            matches!(key.as_str(), "origin" | "angles")
+                && compiler::instances::entity_parameter(&classname, key, value).is_some()
+        }) {
+            return Err("Pick a surface with a fixed position and rotation. Set instance parameters after placing the entity.".into());
+        }
         let name = properties
             .iter()
             .find(|(key, _)| key.eq_ignore_ascii_case("targetname"))

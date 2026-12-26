@@ -262,7 +262,7 @@ impl Controller {
         let spots = state["stats"]["spot_lights"].as_u64().unwrap_or_default();
         if points > 0 || spots > 0 {
             summary.push_str(&format!(
-                "\nExpanded static lights: {points} point · {spots} spot · before compile-region filtering"
+                "\nExpanded static lights: {points} point · {spots} spot · before parent region filtering"
             ));
         }
         if let Some(lights) = state["stats"]["environment_lights"]
@@ -270,7 +270,7 @@ impl Controller {
             .filter(|&count| count > 0)
         {
             summary.push_str(&format!(
-                "\nSun and sky lights: {lights} · expanded before compile-region filtering"
+                "\nSun and sky lights: {lights} · expanded before parent region filtering"
             ));
         }
         if let Some(reason) = state["static_light_preview"]["reason"].as_str() {
@@ -282,7 +282,7 @@ impl Controller {
             .filter(|&count| count > 0)
         {
             summary.push_str(&format!(
-                "\nExpanded brush models: {models} · before compile-region filtering"
+                "\nExpanded brush models: {models} · before parent region filtering"
             ));
         }
         if let Some(reason) = state["brush_model_preview"]["reason"].as_str() {

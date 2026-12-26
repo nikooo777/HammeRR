@@ -75,6 +75,8 @@ pub struct SpanSettings {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
+    pub owner: u32,
+    pub target_owner: Option<u32>,
     pub source: u32,
     pub target: Option<u32>,
     pub endpoints: ResolvedEndpoints,
@@ -104,19 +106,19 @@ impl Prepared {
         let mut sources = std::collections::HashSet::new();
         for span in &self.spans {
             if !sources.insert(span.source) {
-                return Err(format!("Rope source entity:{} is duplicated", span.source));
+                return Err(format!("Rope source entity:{} is duplicated", span.owner));
             }
             span.settings.validate()?;
             if !(0..=16_383).contains(&span.endpoints.rope_length) {
                 return Err(format!(
                     "Rope entity:{} length exceeds the supported 0–16383 range",
-                    span.source
+                    span.owner
                 ));
             }
             if span.endpoints.end.is_none() {
                 return Err(format!(
                     "Rope entity:{} needs a resolved end anchor, including dangling ropes",
-                    span.source
+                    span.owner
                 ));
             }
             if span.target.is_none()
@@ -129,7 +131,7 @@ impl Prepared {
             {
                 return Err(format!(
                     "Rope entity:{} has an invalid absent-end binding",
-                    span.source
+                    span.owner
                 ));
             }
             for endpoint in [Some(span.endpoints.start), span.endpoints.end]
@@ -143,7 +145,7 @@ impl Prepared {
                 {
                     return Err(format!(
                         "Rope entity:{} has an invalid resolved anchor",
-                        span.source
+                        span.owner
                     ));
                 }
             }

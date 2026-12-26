@@ -1,5 +1,104 @@
 use source_formats::entity_resources::ModelUse;
 
+pub const RUNTIME_BRUSH_CLASSES: &[&str] = &[
+    "color_correction_volume",
+    "env_bubbles",
+    "env_embers",
+    "func_bomb_target",
+    "func_breakable",
+    "func_breakable_surf",
+    "func_brush",
+    "func_button",
+    "func_buyzone",
+    "func_clip_vphysics",
+    "func_conveyor",
+    "func_door",
+    "func_door_rotating",
+    "func_dustcloud",
+    "func_dustmotes",
+    "func_escapezone",
+    "func_guntarget",
+    "func_hostage_rescue",
+    "func_illusionary",
+    "func_lod",
+    "func_movelinear",
+    "func_physbox",
+    "func_physbox_multiplayer",
+    "func_plat",
+    "func_platrot",
+    "func_precipitation",
+    "func_reflective_glass",
+    "func_rot_button",
+    "func_rotating",
+    "func_smokevolume",
+    "func_tanktrain",
+    "func_trackautochange",
+    "func_trackchange",
+    "func_tracktrain",
+    "func_train",
+    "func_traincontrols",
+    "func_vip_safetyzone",
+    "func_wall",
+    "func_wall_toggle",
+    "game_zone_player",
+    "momentary_door",
+    "momentary_rot_button",
+    "trigger_autosave",
+    "trigger_changelevel",
+    "trigger_gravity",
+    "trigger_hurt",
+    "trigger_impact",
+    "trigger_look",
+    "trigger_multiple",
+    "trigger_once",
+    "trigger_playermovement",
+    "trigger_proximity",
+    "trigger_push",
+    "trigger_remove",
+    "trigger_serverragdoll",
+    "trigger_soundscape",
+    "trigger_teleport",
+    "trigger_transition",
+    "trigger_wind",
+];
+
+pub fn runtime_brush_class(class: &str) -> Option<&'static str> {
+    RUNTIME_BRUSH_CLASSES
+        .iter()
+        .copied()
+        .find(|known| class.eq_ignore_ascii_case(known))
+}
+
+const MAX_PARAMETER_NAME_BYTES: usize = 64;
+
+pub fn binding_name(token: &str) -> Option<&str> {
+    let name = token.strip_prefix('$')?;
+    let first = *name.as_bytes().first()?;
+    (name.len() <= MAX_PARAMETER_NAME_BYTES
+        && (first.is_ascii_alphabetic() || first == b'_')
+        && name.bytes().all(identifier_byte))
+    .then_some(name)
+}
+
+fn identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+pub fn parameter_tokens(value: &str) -> impl Iterator<Item = (usize, &str)> {
+    value.match_indices('$').filter_map(|(offset, _)| {
+        if value[..offset].ends_with('$') {
+            return None;
+        }
+        let suffix = &value[offset + 1..];
+        let len = suffix
+            .bytes()
+            .take_while(|&byte| identifier_byte(byte))
+            .count();
+        let token = &value[offset..offset + 1 + len];
+        Some((offset, binding_name(token)?))
+    })
+}
+
 pub const REPLACEMENT_KEYS: [&str; 10] = [
     "replace01",
     "replace02",
@@ -54,7 +153,13 @@ pub const ENTITY_BINDING_FIELDS: &[(&str, &str, &str)] = &[
     ("func_brush", "vrad_brush_cast_shadows", "choices"),
     ("func_brush", "spawnflags", "flags"),
     ("func_instance", "targetname", "target_source"),
+    ("func_instance", "name", "string"),
+    ("func_instance", "file", "instance_file"),
+    ("func_instance", "origin", "origin"),
+    ("func_instance", "angles", "angle"),
     ("func_instance", "fixup_style", "choices"),
+    ("info_lighting", "targetname", "target_source"),
+    ("info_target", "targetname", "target_source"),
 ];
 
 pub const STATIC_PROP_FIELDS: &[(&str, &str)] = &[
@@ -155,6 +260,25 @@ pub fn runtime_prop_fields(class: &str) -> impl Iterator<Item = (&'static str, &
 }
 
 pub fn entity_field(classname: &str, key: &str) -> Option<&'static str> {
+    if !matches!(
+        classname,
+        "" | "worldspawn" | "func_instance" | "func_instance_parms"
+    ) {
+        match key {
+            "origin" => return Some("origin"),
+            "angles" | "movedir" | "pushdir" | "gibdir" => return Some("angle"),
+            "targetname" => return Some("target_source"),
+            "parentname" | "target" | "lightingorigin" => return Some("target_destination"),
+            "filtername" => return Some("filterclass"),
+            "spawnflags" => return Some("flags"),
+            _ => {}
+        }
+    }
+    if crate::references::is_script_group(classname, key)
+        || (classname == "func_areaportalwindow" && key.eq_ignore_ascii_case("BackgroundBModel"))
+    {
+        return Some("target_destination");
+    }
     if classname.starts_with("prop_") {
         return runtime_prop_fields(classname)
             .find_map(|(field, kind)| (field == key).then_some(kind));
@@ -182,8 +306,8 @@ pub fn entity_parameter<'a>(
 ) -> Option<(&'a str, &'static str)> {
     use crate::light::ValueKind;
 
-    if classname == "prop_static" {
-        return static_prop_parameter(classname, key, value);
+    if let Some(parameter) = static_prop_parameter(classname, key, value) {
+        return Some(parameter);
     }
     let name = crate::light::parameter_name(value)?;
     let kind = match crate::light::value_kind(classname, key) {

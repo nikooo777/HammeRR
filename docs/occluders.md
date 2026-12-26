@@ -22,8 +22,8 @@ Global clipping can also remove a duplicate or fully covered boundary.
 The compiler keeps an empty record for each such helper. It does not renumber later records.
 **Occluders** counts these records; **Polygons** and **Vertex references** count retained geometry.
 
-For root-map control, name the helper and target it with `Activate`, `Deactivate` or `Toggle` connections.
-Supported unnamed child occluders can compile through [referenced assemblies](instances.md).
+Name the helper. Connect an output to its `Activate`, `Deactivate` or `Toggle` input.
+In an [instance](instances.md#connect-entities-in-a-child), the helper and its connections use the placement's name scope.
 These inputs enable or disable retained polygons. They do not restore faces removed during compilation.
 
 ## Limits
@@ -33,7 +33,7 @@ These inputs enable or disable retained polygons. They do not restore faces remo
 - Disconnected islands, oblique edge/point contacts, shared faces and checked shallow overlaps retain their exterior boundaries.
 - Source boundaries and generated cuts must keep their topology after native vertex conversion. Collapsed gaps, lost slivers, nonplanar stored rings and ambiguous conversions fail explicitly. Even a small authored offset can differ from an exact shared boundary.
 - Checked arithmetic and shared work, point and fragment limits remain. Invalid geometry is not replaced with an empty record.
-- Child runtime parenting and named control are unsupported.
+- Keep the helper unparented.
 - Enable **Instance contents** and **Tool textures** to see child brushes. Click a brush to select the outer reference. Both start states show the source shape.
 - Native sky-view occlusion uses the player's connected-area mask. A helper in a separate sky-only area does not hide that sky's props.
 

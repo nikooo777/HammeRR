@@ -51,6 +51,7 @@ struct Job {
     status: &'static str,
     result: Option<Value>,
     instance_dependencies: Option<compiler::instances::DependencyGuard>,
+    instance_definitions: Option<u64>,
     static_prop_sources: Option<StaticPropSources>,
     guarded: bool,
 }
@@ -888,11 +889,19 @@ impl Session {
         }
     }
 
+    pub(super) fn instance_definitions_changed(&self, serial: Option<u64>) -> bool {
+        serial.is_some_and(|serial| serial != self.definitions_serial)
+    }
+
     pub(super) fn instance_dependency_issue(
         &self,
         dependencies: Option<&compiler::instances::DependencyGuard>,
         source_path: &Option<PathBuf>,
+        definitions: Option<u64>,
     ) -> Option<String> {
+        if self.instance_definitions_changed(definitions) {
+            return Some("Entity definitions changed since instance compilation".into());
+        }
         let dependencies = dependencies?;
         if source_path != &self.path {
             return Some("The source map path changed since instance compilation".into());
@@ -1633,6 +1642,7 @@ impl Session {
             status: "running",
             result: None,
             instance_dependencies: None,
+            instance_definitions: instances.then_some(self.definitions_serial),
             static_prop_sources: None,
             guarded,
         });
@@ -1726,6 +1736,11 @@ impl Session {
                 .as_ref()
                 .filter(|job| job.token == result.token)
                 .ok_or("Guarded compile job was replaced")?;
+            if self.instance_definitions_changed(job.instance_definitions) {
+                return Err(format!(
+                    "Entity definitions changed during {activity}; previous output preserved"
+                ));
+            }
             if job.source_path != self.path {
                 return Err(format!(
                     "Map source path changed during {activity}; previous output preserved"
@@ -1869,11 +1884,17 @@ impl Session {
                 generation: result.generation,
                 revision: result.revision,
             };
+            let instance_definitions = self
+                .compilation
+                .job
+                .as_ref()
+                .and_then(|job| job.instance_definitions);
             if self.current_snapshot(&snapshot) && result.publication_error().is_none() {
                 self.reset_pointfile();
                 self.leak = result.output.leak.clone().map(|leak| super::LeakRoute {
                     job: result.token,
                     snapshot: snapshot.clone(),
+                    instance_definitions,
                     leak,
                 });
                 self.drawing.refresh();
@@ -1910,6 +1931,7 @@ impl Session {
                     options: result.options,
                     content_epoch: result.content_epoch,
                     instance_dependencies: result.output.instance_dependencies.clone(),
+                    instance_definitions,
                     instance_source_path: result.output.instance_dependencies.as_ref().and_then(
                         |_| {
                             self.compilation
@@ -2147,7 +2169,11 @@ impl Session {
     pub fn compile_status(&self) -> Value {
         let job = self.compilation.job.as_ref().map(|job| {
             let progress = job.control.progress();
-            let dependency_issue=self.instance_dependency_issue(job.instance_dependencies.as_ref(),&job.source_path);
+            let dependency_issue = self.instance_dependency_issue(
+                job.instance_dependencies.as_ref(),
+                &job.source_path,
+                job.instance_definitions,
+            );
             let static_prop_source_issue=self.static_prop_source_issue(job.static_prop_sources.as_ref());
             let material_source_issue=self.compiled_material_source_issue(job.token);
             let mut status=json!({"token":job.token.to_string(),"status":if matches!(job.status(), "queued" | "running") && progress.cancel_requested {"cancelling"} else {job.status()},
@@ -2240,7 +2266,8 @@ impl Session {
                     && self
                         .instance_dependency_issue(
                             job.instance_dependencies.as_ref(),
-                            &job.source_path
+                            &job.source_path,
+                            job.instance_definitions,
                         )
                         .is_none()
                     && self

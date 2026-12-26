@@ -2,12 +2,12 @@ use source_formats::entity_resources::{MAX_REFERENCE_BYTES, ModelUse};
 
 use super::*;
 
-pub(super) fn admit(entity: &Entity, template: bool) -> Result<(), String> {
-    admit_profile(entity, false, template)
+pub(super) fn admit(entity: &Entity) -> Result<(), String> {
+    admit_profile(entity, false)
 }
 
 pub(super) fn admit_root(entity: &Entity) -> Result<(), String> {
-    admit_profile(entity, true, false)
+    admit_profile(entity, true)
 }
 
 fn point_prop(entity: &Entity) -> Result<(), String> {
@@ -23,10 +23,9 @@ fn point_prop(entity: &Entity) -> Result<(), String> {
     Ok(())
 }
 
-fn admit_profile(entity: &Entity, root_name: bool, template: bool) -> Result<(), String> {
+fn admit_profile(entity: &Entity, root_name: bool) -> Result<(), String> {
     point_prop(entity)?;
     let mut keys = BTreeSet::new();
-    let mut has_parameters = false;
     for (key, value) in entity.properties.iter() {
         field(key)?;
         field(value)?;
@@ -38,10 +37,6 @@ fn admit_profile(entity: &Entity, root_name: bool, template: bool) -> Result<(),
             return Err(format!(
                 "Static child prop requires canonical property {lower}"
             ));
-        }
-        if template && static_prop_parameter("prop_static", key, value).is_some() {
-            has_parameters = true;
-            continue;
         }
         match key {
             "classname" | "origin" | "angles" | "model" | "rendercolor" => {}
@@ -95,10 +90,8 @@ fn admit_profile(entity: &Entity, root_name: bool, template: bool) -> Result<(),
     if entity.properties.get("classname") != Some("prop_static") {
         return Err("Static child prop requires canonical classname prop_static".into());
     }
-    if !has_parameters {
-        crate::static_props::model_path(entity)?;
-        crate::static_props::visibility(entity)?;
-    }
+    crate::static_props::model_path(entity)?;
+    crate::static_props::visibility(entity)?;
     source_formats::render_color::model_tint(entity)?;
     source_formats::render_color::appearance(entity)?;
     check_pose(entity)?;
@@ -106,15 +99,12 @@ fn admit_profile(entity: &Entity, root_name: bool, template: bool) -> Result<(),
 }
 
 pub(super) fn admit_runtime(entity: &Entity) -> Result<(), String> {
-    point_prop(entity)?;
+    runtime::point(entity)?;
     let class = entity.classname().ok_or("Missing runtime prop classname")?;
-    let mut keys = BTreeSet::new();
     for (key, value) in entity.properties.iter() {
-        field(key)?;
-        field(value)?;
         let lower = key.to_ascii_lowercase();
-        if !keys.insert(lower.clone()) {
-            return Err(format!("Child {class} repeats property {key}"));
+        if runtime::link_field(&lower) || lower == "overridescript" {
+            continue;
         }
         if value.contains('$') {
             return Err(format!(
@@ -122,29 +112,13 @@ pub(super) fn admit_runtime(entity: &Entity) -> Result<(), String> {
             ));
         }
         match lower.as_str() {
-            "classname" | "origin" | "angles" | "angle" | "targetname" => {
-                if key != lower {
-                    return Err(format!("Child {class} requires canonical property {lower}"));
-                }
-                if key == "targetname" && !value.is_empty() {
-                    names::component(value)?;
-                }
-            }
-            "target" | "parentname" | "parent" | "name" | "globalname" | "killtarget"
-            | "lightingorigin" | "damagefilter" | "overridescript" => {
-                if !value.is_empty() {
-                    return Err(format!("Child {class} requires empty {key}"));
-                }
-            }
+            "classname" | "origin" | "angles" | "angle" => {}
             "puntsound" if ModelUse::prop(class) == Some(ModelUse::Physics) => {
                 literal(key, value)?;
                 source_formats::gamefs::asset_relative(value).map_err(|e| e.to_string())?;
             }
             _ => runtime_setting(class, key, value)?,
         }
-    }
-    if keys.contains("angle") && keys.contains("angles") {
-        return Err(format!("Child {class} cannot combine angle with angles"));
     }
     crate::static_props::model_path(entity)?;
     crate::static_props::visibility(entity)?;

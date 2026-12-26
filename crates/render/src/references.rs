@@ -19,12 +19,14 @@ pub struct Layer<'a> {
     pub remaining: MeshBudget,
     pub overlays: Vec<&'a Overlay>,
     pub points: Vec<Point<'a>>,
+    pub brush_targets: Vec<&'a source_formats::vmf::Entity>,
 }
 
 pub struct Point<'a> {
     pub owner: u32,
     pub source: &'a dyn std::fmt::Display,
-    pub image_error: Option<std::borrow::Cow<'static, str>>,
+    pub has_model: bool,
+    pub resource_error: Option<std::borrow::Cow<'static, str>>,
     pub entity: &'a source_formats::vmf::Entity,
     pub helper: &'a map_core::entity_helpers::Appearance,
     pub icon: Option<crate::icons::Instance>,
@@ -59,6 +61,7 @@ pub struct Mesh {
     pub edges: Vec<LineVertex>,
     pub brushes: Vec<Brush>,
     pub overlays: Vec<Overlay>,
+    pub brush_targets: Vec<(u32, source_formats::vmf::Entity)>,
 }
 
 #[derive(Debug)]

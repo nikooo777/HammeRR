@@ -83,6 +83,9 @@ fn admitted(
 }
 
 pub(crate) fn append_instance_helpers(summary: &mut String, stats: &serde_json::Value) {
+    if let Some(n) = stats["region_excluded"].as_u64().filter(|&count| count > 0) {
+        summary.push_str(&format!("\nExcluded by child regions: {n}"));
+    }
     let mut has_props = false;
     for (key, label) in [
         ("static_props", "static props"),
@@ -90,7 +93,7 @@ pub(crate) fn append_instance_helpers(summary: &mut String, stats: &serde_json::
     ] {
         if let Some(n) = stats[key].as_u64().filter(|&count| count > 0) {
             summary.push_str(&format!(
-                "\nExpanded {label}: {n} · before compile-region filtering"
+                "\nExpanded {label}: {n} · before parent region filtering"
             ));
             has_props = true;
         }
@@ -102,7 +105,7 @@ pub(crate) fn append_instance_helpers(summary: &mut String, stats: &serde_json::
     for (key, label, _, reason) in editor_core::session::instance_contents::HELPER_PREVIEWS {
         if let Some(n) = stats[key].as_u64().filter(|&count| count > 0) {
             summary.push_str(&format!(
-                "\n{label}: {n} · before compile-region filtering\n{reason}"
+                "\n{label}: {n} · before parent region filtering\n{reason}"
             ));
         }
     }
@@ -1289,12 +1292,12 @@ impl Controller {
                 let suns = stats["environment_lights"].as_u64().unwrap_or_default();
                 if points > 0 || spots > 0 {
                     summary.push_str(&format!(
-                        "\nExpanded static lights: {points} point · {spots} spot · before compile-region filtering"
+                        "\nExpanded static lights: {points} point · {spots} spot · before parent region filtering"
                     ));
                 }
                 if suns > 0 {
                     summary.push_str(&format!(
-                        "\nSun and sky lights: {suns} · expanded before compile-region filtering"
+                        "\nSun and sky lights: {suns} · expanded before parent region filtering"
                     ));
                 }
                 if points > 0 || spots > 0 || suns > 0 {
@@ -1305,13 +1308,13 @@ impl Controller {
                 }
                 if let Some(models) = stats["brush_models"].as_u64().filter(|&count| count > 0) {
                     summary.push_str(&format!(
-                        "\nExpanded brush models: {models} · before compile-region filtering\n{}",
+                        "\nExpanded brush models: {models} · before parent region filtering\n{}",
                         editor_core::session::instance_contents::BRUSH_MODEL_PREVIEW_REASON
                     ));
                 }
                 if let Some(origins) = stats["consumed_origin_brushes"].as_u64().filter(|&count| count > 0) {
                     summary.push_str(&format!(
-                        "\nConsumed child origin brushes: {origins} · expanded before compile-region filtering"
+                        "\nConsumed child origin brushes: {origins} · expanded before parent region filtering"
                     ));
                 }
                 append_instance_helpers(&mut summary, stats);

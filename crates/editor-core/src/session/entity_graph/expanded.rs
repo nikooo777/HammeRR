@@ -97,6 +97,7 @@ impl Source {
         let mut fingerprint = Sha256::new();
         fingerprint.update(b"entity-graph-expanded-v1");
         if let Some(source) = &source {
+            fingerprint.update(session.definitions_serial().to_le_bytes());
             let path = source
                 .path()
                 .to_str()

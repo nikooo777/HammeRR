@@ -25,8 +25,10 @@ impl StationaryWater {
         position_key: "spawnpos",
     };
 
+    pub(crate) const KINDS: [Self; 2] = [Self::ANALOG, Self::DOOR];
+
     pub fn for_class(classname: &str) -> Option<Self> {
-        [Self::ANALOG, Self::DOOR]
+        Self::KINDS
             .into_iter()
             .find(|kind| classname.eq_ignore_ascii_case(kind.classname))
     }

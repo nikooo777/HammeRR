@@ -352,13 +352,17 @@ impl Mapping {
         Ok(())
     }
 
-    fn orientation(&self, entity: &mut Entity) -> Result<(), EditError> {
-        let angles = crate::query::checked_point_entity_angles(entity)
-            .map_err(|error| invalid(format!("Entity {}: {error}", entity.id)))?;
+    fn angles(&self, angles: DVec3) -> DVec3 {
         let angles = angles.map(|angle| angle.rem_euclid(360.0));
         let orientation = self.rotation * crate::query::source_angle_rotation(angles);
         let (yaw, pitch_angle, roll) = orientation.to_euler(EulerRot::ZYX);
-        let angles = DVec3::new(pitch_angle, yaw, roll).map(entity_degrees);
+        DVec3::new(pitch_angle, yaw, roll).map(entity_degrees)
+    }
+
+    fn orientation(&self, entity: &mut Entity) -> Result<(), EditError> {
+        let angles = crate::query::checked_point_entity_angles(entity)
+            .map_err(|error| invalid(format!("Entity {}: {error}", entity.id)))?;
+        let angles = self.angles(angles);
         entity.properties.set("angles", format_vec3(angles));
         entity.properties.remove("angle");
         if crate::light::directional(entity)
@@ -379,6 +383,13 @@ fn entity_degrees(radians: f64) -> f64 {
     } else {
         degrees
     }
+}
+
+pub fn transform_angles(angles: DVec3, transform: Transform) -> Result<DVec3, EditError> {
+    if !angles.is_finite() {
+        return Err(invalid("Angles must be finite"));
+    }
+    Ok(Mapping::new(transform)?.angles(angles))
 }
 
 pub fn transform_point(point: DVec3, transform: Transform) -> Result<DVec3, EditError> {

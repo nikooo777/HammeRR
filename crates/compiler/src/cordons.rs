@@ -221,14 +221,31 @@ impl Receiver {
 }
 
 #[derive(Default)]
-struct Selection {
-    solids: BTreeSet<u32>,
-    entities: BTreeSet<u32>,
+pub(super) struct Selection {
+    pub solids: BTreeSet<u32>,
+    pub entities: BTreeSet<u32>,
 }
 
 impl Selection {
     fn includes(&self, entity: &Entity, solid: u32) -> bool {
         self.entities.contains(&entity.id) && (!is_detail(entity) || self.solids.contains(&solid))
+    }
+
+    pub(super) fn retain(&self, vmf: &mut Vmf) {
+        vmf.world
+            .solids
+            .retain(|solid| self.solids.contains(&solid.id));
+        vmf.entities.retain_mut(|entity| {
+            if !self.entities.contains(&entity.id) {
+                return false;
+            }
+            if is_detail(entity) {
+                entity
+                    .solids
+                    .retain(|solid| self.solids.contains(&solid.id));
+            }
+            true
+        });
     }
 }
 
@@ -343,14 +360,17 @@ fn check_side_bindings(
     Ok(())
 }
 
-fn selected_geometry<'a>(
-    solid: &'a Solid,
+pub(super) struct RegionBrush {
+    pub geometry: BrushGeometry,
+    pub terrain_cut: Option<[DVec3; 2]>,
+}
+
+pub(super) fn intersecting_brush(
+    solid: &Solid,
     scope: &Scope,
-    materials: &mut Materials<'_>,
-    cuts: &mut Vec<terrain::Cut<'a>>,
     report: &mut Report,
     control: &Control,
-) -> Result<Option<BrushGeometry>, String> {
+) -> Result<Option<RegionBrush>, String> {
     control.checkpoint()?;
     if solid.hidden {
         return Ok(None);
@@ -379,7 +399,24 @@ fn selected_geometry<'a>(
     if !scope.intersects(mins, maxs) {
         return Ok(None);
     }
-    if terrain && !scope.covers(mins, maxs) {
+    Ok(Some(RegionBrush {
+        geometry,
+        terrain_cut: (terrain && !scope.covers(mins, maxs)).then_some([mins, maxs]),
+    }))
+}
+
+fn selected_geometry<'a>(
+    solid: &'a Solid,
+    scope: &Scope,
+    materials: &mut Materials<'_>,
+    cuts: &mut Vec<terrain::Cut<'a>>,
+    report: &mut Report,
+    control: &Control,
+) -> Result<Option<BrushGeometry>, String> {
+    let Some(brush) = intersecting_brush(solid, scope, report, control)? else {
+        return Ok(None);
+    };
+    if let Some(bounds) = brush.terrain_cut {
         if cuts.len() == MAX_TERRAIN_SOURCES {
             return Err(format!(
                 "Compile regions support up to {MAX_TERRAIN_SOURCES} terrain cuts (solid:{})",
@@ -388,14 +425,14 @@ fn selected_geometry<'a>(
         }
         cuts.push(terrain::Cut::prepare(
             solid,
-            &geometry,
-            [mins, maxs],
+            &brush.geometry,
+            bounds,
             scope,
             materials,
             control,
         )?);
     }
-    Ok(Some(geometry))
+    Ok(Some(brush.geometry))
 }
 
 fn selected_helper(
@@ -459,6 +496,58 @@ fn origin(entity: &Entity) -> Result<Option<DVec3>, String> {
     Ok(point)
 }
 
+pub(super) enum EntitySelection {
+    Whole(bool),
+    ByBrush,
+    ByPivot,
+}
+
+pub(super) fn select_entity(
+    entity: &Entity,
+    scope: &Scope,
+    report: &mut Report,
+    control: &Control,
+) -> Result<EntitySelection, String> {
+    use EntitySelection::*;
+
+    let classname = entity.classname().unwrap_or("");
+    if is_overlay(classname) || classname.eq_ignore_ascii_case("info_lighting") {
+        return Ok(Whole(true));
+    }
+    let point = origin(entity)?;
+    if [
+        "prop_detail",
+        "detail_prop",
+        "prop_detail_sprite",
+        "func_instance",
+    ]
+    .iter()
+    .any(|name| classname.eq_ignore_ascii_case(name))
+    {
+        return Ok(Whole(scope.contains(point.unwrap_or(DVec3::ZERO))));
+    }
+    if [
+        "func_occluder",
+        "func_areaportal",
+        "func_areaportalwindow",
+        "func_viscluster",
+    ]
+    .iter()
+    .any(|name| classname.eq_ignore_ascii_case(name))
+    {
+        return selected_helper(entity, scope, report, control).map(Whole);
+    }
+    if is_detail(entity) {
+        return Ok(ByBrush);
+    }
+    if entity.solids.iter().any(|solid| !solid.hidden) {
+        return Ok(ByPivot);
+    }
+    Ok(Whole(
+        is_global(classname) || point.is_none_or(|point| scope.contains(point)),
+    ))
+}
+
 pub(super) fn prepare_with_material_sources<'a>(
     source: &'a Vmf,
     fs: &GameFs,
@@ -515,39 +604,15 @@ pub(super) fn prepare_with_material_sources<'a>(
     }
     for entity in source.entities.iter().filter(|entity| !entity.hidden) {
         control.checkpoint()?;
-        let classname = entity.classname().unwrap_or("");
         if let Some(diagnostic) = crate::map::unresolved_instance_diagnostic(entity) {
             return Err(format!("{} (entity:{})", diagnostic.message, entity.id));
         }
-        if is_overlay(classname) || classname.eq_ignore_ascii_case("info_lighting") {
-            selected.entities.insert(entity.id);
-            continue;
-        }
-        let point = origin(entity)?;
-        if ["prop_detail", "detail_prop", "prop_detail_sprite"]
-            .iter()
-            .any(|name| classname.eq_ignore_ascii_case(name))
-        {
-            if scope.contains(point.unwrap_or(DVec3::ZERO)) {
+        let selection = select_entity(entity, &scope, report, control)?;
+        if let EntitySelection::Whole(include) = selection {
+            if include {
                 selected.entities.insert(entity.id);
             }
-            continue;
-        }
-        if [
-            "func_occluder",
-            "func_areaportal",
-            "func_areaportalwindow",
-            "func_viscluster",
-        ]
-        .iter()
-        .any(|name| classname.eq_ignore_ascii_case(name))
-        {
-            if selected_helper(entity, &scope, report, control)? {
-                selected.entities.insert(entity.id);
-            }
-            continue;
-        }
-        if is_detail(entity) {
+        } else if matches!(selection, EntitySelection::ByBrush) {
             for solid in &entity.solids {
                 if selected_geometry(
                     solid,
@@ -564,7 +629,7 @@ pub(super) fn prepare_with_material_sources<'a>(
                     selected.entities.insert(entity.id);
                 }
             }
-        } else if entity.solids.iter().any(|solid| !solid.hidden) {
+        } else {
             let plan = origins::prepare_origins(&mut materials, entity, report, control)?;
             if report.has_errors() {
                 return Err("Compile region cannot resolve a brush-entity pivot".into());
@@ -589,8 +654,6 @@ pub(super) fn prepare_with_material_sources<'a>(
             if include {
                 selected.entities.insert(entity.id);
             }
-        } else if is_global(classname) || point.is_none_or(|point| scope.contains(point)) {
-            selected.entities.insert(entity.id);
         }
     }
     let terrain_batches =
@@ -695,20 +758,7 @@ pub(super) fn prepare_with_material_sources<'a>(
         })
         .map_err(|error| error.to_string())?;
     let mut vmf = document.into_vmf();
-    vmf.world
-        .solids
-        .retain(|solid| selected.solids.contains(&solid.id));
-    vmf.entities.retain_mut(|entity| {
-        if !selected.entities.contains(&entity.id) {
-            return false;
-        }
-        if is_detail(entity) {
-            entity
-                .solids
-                .retain(|solid| selected.solids.contains(&solid.id));
-        }
-        true
-    });
+    selected.retain(&mut vmf);
     summary.generated_brushes = shell.iter().map(|solid| solid.id).collect();
     vmf.world.solids.extend(shell);
     let brushes = if terrain_side_aliases.is_empty() && liquid_cuts.is_empty() {

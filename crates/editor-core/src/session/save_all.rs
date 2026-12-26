@@ -1,6 +1,8 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use compiler::instances::{SourceContext, SourceLocation};
+use source_formats::fgd::Catalog;
 use source_formats::file_publication::BoundDestination;
 
 use super::Session;
@@ -8,6 +10,7 @@ use super::Session;
 /// The file of the open map, which the paths of its instances start from.
 #[derive(Clone, Copy)]
 pub(super) struct MapFile<'a> {
+    pub(super) definitions: &'a Arc<Catalog>,
     pub(super) path: Option<&'a Path>,
     pub(super) claims: &'a crate::path_claims::Binding,
 }
@@ -34,8 +37,11 @@ impl MapFile<'_> {
             return Err("Save the parent VMF before resolving instances".into());
         }
         let parent = self.verified()?;
-        let location =
-            SourceLocation::capture(parent.authored_path()).map_err(|error| error.to_string())?;
+        let location = SourceLocation::capture_with_definitions(
+            parent.authored_path(),
+            self.definitions.clone(),
+        )
+        .map_err(|error| error.to_string())?;
         parent
             .verify()
             .and_then(|()| location.verify_metadata())
@@ -56,6 +62,7 @@ impl Session {
 
     pub(super) fn map_file(&self) -> MapFile<'_> {
         MapFile {
+            definitions: &self.definitions,
             path: self.path.as_deref(),
             claims: &self.file_claims,
         }

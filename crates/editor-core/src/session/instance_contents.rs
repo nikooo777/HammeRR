@@ -20,17 +20,20 @@ mod edit;
 mod lights;
 mod models;
 mod overlays;
-pub use edit::ChildChange;
+mod ropes;
 mod terrain;
 
-pub const BRUSH_MODEL_PREVIEW_REASON: &str = "Refresh resolves child func_brush and func_wall pivots and initial poses from the saved solids and mounted materials. Picking and framing use the posed bodies. Origin brushes and invisible water volumes have no reference geometry.";
+pub use edit::ChildChange;
+pub(super) use ropes::RopeInstances;
+
+pub const BRUSH_MODEL_PREVIEW_REASON: &str = "Refresh resolves child brush pivots and authored poses from the saved solids and mounted materials. Picking and framing use the posed bodies. Origin brushes and invisible water volumes have no reference geometry.";
 pub const PROP_PREVIEW_REASON: &str = "Enable Instance contents to load prop models. Runtime props show their authored pose. Use Reload models after asset changes.";
 pub const ENVIRONMENT_LIGHT_PREVIEW_REASON: &str = "Enable Instance contents to see light markers. Select the reference to show spotlight cones and sun direction. Map lights in Textured view shares the parent's light and sun limits.";
 pub const FOG_PREVIEW_REASON: &str = "Child fog markers select and frame with their outer reference. Child controllers cannot drive the parent's Fog preview.";
 pub const LIGHTING_ORIGIN_PREVIEW_REASON: &str =
     "Lighting-origin markers select and frame with their outer reference.";
 pub const SPOTLIGHT_TARGET_PREVIEW_REASON: &str = "Spotlights aim at their transformed targets. Target markers select and frame with their outer reference.";
-pub const PLAYER_SPAWN_PREVIEW_REASON: &str = "Spawn markers select and frame with their outer reference. Child player models are unavailable.";
+pub const PLAYER_SPAWN_PREVIEW_REASON: &str = "Spawn markers select and frame with their outer reference. Enable Guide models to show player models declared in the FGD.";
 pub const VISCLUSTER_PREVIEW_REASON: &str = "Visibility cluster brushes select and frame with their outer reference. Enable Tool textures for tool faces. Compile to resolve visibility groups.";
 pub const OCCLUDER_PREVIEW_REASON: &str = "Occluder brushes select and frame with their outer reference. Enable Tool textures for tool faces. Compile to resolve occluder polygons.";
 pub const OVERLAY_PREVIEW_REASON: &str = "Enable Instance contents in Textured view to project supported child overlays onto their bound world, detail and terrain faces. Overlay helpers add no icons, picking or framing bounds. Edit projections in the child.";
@@ -39,7 +42,13 @@ pub const CUBEMAP_PREVIEW_REASON: &str =
 
 const SPRITE_PREVIEW_REASON: &str = "Turn on Sprites. Use a centered sprite with zero final angles and an env_sprite FGD. Select the image to pick the reference.";
 
-pub const HELPER_PREVIEWS: [(&str, &str, &str, &str); 8] = [
+pub const HELPER_PREVIEWS: [(&str, &str, &str, &str); 10] = [
+    (
+        "runtime_entities",
+        "Runtime entities",
+        "runtime_entity_preview",
+        "Show authored point helpers and models with Instance contents. Enable Instance contents before choosing Prepare preview in Rope preview. Pick and frame the outer reference. Runtime inputs and parent motion are not simulated.",
+    ),
     (
         "lighting_origins",
         "Lighting origins",
@@ -63,6 +72,12 @@ pub const HELPER_PREVIEWS: [(&str, &str, &str, &str); 8] = [
         "Sprites",
         "sprite_preview",
         SPRITE_PREVIEW_REASON,
+    ),
+    (
+        "areaportals",
+        "Area portals",
+        "areaportal_preview",
+        "Enable Tool textures to see the portal brushes. Compile to check area boundaries.",
     ),
     (
         "visclusters",
@@ -119,6 +134,7 @@ impl Key {
         self.generation == session.document_generation
             && self.revision == session.document.revision()
             && self.path == session.path
+            && self.definitions_serial == session.definitions_serial()
     }
 
     fn json(&self) -> Value {
@@ -157,7 +173,7 @@ pub struct Request {
     vmf: Option<Vmf>,
     location: Option<SourceLocation>,
     game: Arc<source_formats::gamefs::GameFs>,
-    point_styles: lights::Styles,
+    definitions: Arc<source_formats::fgd::Catalog>,
     edit: Option<edit::Proposal>,
     worker: Ticket,
 }
@@ -251,7 +267,6 @@ struct Ready {
     diagnostics_truncated: bool,
     cpu_bytes: usize,
     gpu_bytes: usize,
-    props: Vec<models::Prop>,
     points: Arc<[lights::Source]>,
     point_budget: lights::Budget,
     control: compiler::Control,
@@ -260,10 +275,7 @@ struct Ready {
 impl Ready {
     fn verify(&self, session: &Session) -> Result<(), String> {
         if !self.key.current(session) {
-            return Err("Map or referring path changed. Load contents".into());
-        }
-        if !self.points.is_empty() && self.key.definitions_serial != session.definitions_serial() {
-            return Err("Entity helper definitions changed. Load contents".into());
+            return Err("Map, referring path or entity definitions changed. Load contents".into());
         }
         if self
             .dependencies
@@ -402,7 +414,6 @@ impl Request {
                 diagnostics_truncated: false,
                 cpu_bytes: 0,
                 gpu_bytes: 0,
-                props: Vec::new(),
                 points: Arc::default(),
                 point_budget: lights::Budget::default(),
                 control: self.control.clone(),
@@ -470,14 +481,9 @@ impl Request {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let (props, prop_bytes) = models::sources(&prepared, &self.control)?;
-        let (points, point_budget, source_bytes) = lights::sources(
-            &prepared,
-            &self.control,
-            prop_bytes,
-            &self.point_styles,
-            &mut owners,
-        )?;
+        let (points, point_budget, mut source_bytes) =
+            lights::sources(&prepared, &self.control, &self.definitions, &mut owners)?;
+        let brush_targets = lights::brush_targets(&prepared, &self.control, &mut source_bytes)?;
         let (overlays, source_bytes) = overlays::sources(&prepared, &self.control, source_bytes)?;
         let source_bytes = if prepared
             .dependencies()
@@ -519,6 +525,7 @@ impl Request {
         }
         let mut mesh = Mesh {
             overlays,
+            brush_targets,
             ..Default::default()
         };
         let mut records = Vec::<BrushRecord>::new();
@@ -918,7 +925,6 @@ impl Request {
             diagnostics_truncated: report.diagnostics.len() > MAX_DIAGNOSTICS,
             cpu_bytes,
             gpu_bytes,
-            props,
             points,
             point_budget,
             control: self.control.clone(),
@@ -1049,7 +1055,7 @@ impl Session {
             vmf: has_instances.then(|| self.document.vmf().clone()),
             location,
             game: self.game.clone(),
-            point_styles: lights::styles(self),
+            definitions: self.definitions.clone(),
             edit,
             worker,
         })
@@ -1082,7 +1088,7 @@ impl Session {
             if self.instance_contents.serial == result.token {
                 self.instance_contents.status = "stale";
                 self.instance_contents.error =
-                    Some("Map or referring path changed while resolving instance contents".into());
+                    Some("Map, referring path or entity definitions changed while resolving instance contents".into());
                 self.invalidate_instance_contents_render();
             }
             return Err("Instance contents result is stale; Refresh again".into());
@@ -1243,6 +1249,7 @@ impl Session {
             edit::authorize(edit.actor, actor)?;
         }
         self.reset_instance_contents();
+        self.preflight_rope_preview();
         self.log(actor, "cleared instance contents");
         self.inspect_instance_contents(0, MAX_ROWS)
     }
@@ -1352,13 +1359,13 @@ impl Session {
             .as_ref()
             .and_then(|cached| cached.result.as_ref().err());
         let complete = ready.is_some_and(|ready| {
-            ready.props.is_empty() || models.is_none() || model_geometry.is_some()
+            ready.point_budget.models == 0 || models.is_none() || model_geometry.is_some()
         });
         let available = complete
             && ready.is_some_and(|ready| {
                 !ready.mesh.indices.is_empty()
-                    || !ready.points.is_empty()
-                    || model_geometry.is_some_and(|geometry| !geometry.instances.is_empty())
+                    || ready.points.iter().any(|point| !point.model)
+                    || model_geometry.is_some_and(|geometry| !geometry.bounds.is_empty())
             });
         let (visible, displayed) = ready
             .map(|ready| {
@@ -1369,16 +1376,24 @@ impl Session {
                 let displayed = enabled
                     && available
                     && suppression.is_none()
-                    && (model_geometry.is_some_and(|geometry| {
-                        geometry.bounds.keys().any(|owner| owners.contains(owner))
-                    }) || ready.points.iter().any(|point| {
-                        owners.contains(&point.owner)
-                            && (point.has_marker(self, view) || outlined(point.owner))
-                    }) || ready.mesh.brushes.iter().any(|brush| {
-                        owners.contains(&brush.owner)
-                            && (!baked || outlined(brush.owner))
-                            && self.show_instance_brush(brush, view)
-                    }));
+                    && (view.rope_preview
+                        && self.rope_preview_frame().is_some_and(|frame| {
+                            frame.preview.links.iter().any(|link| {
+                                link.source != link.owner && owners.contains(&link.owner)
+                            })
+                        })
+                        || model_geometry.is_some_and(|geometry| {
+                            geometry.bounds.keys().any(|owner| owners.contains(owner))
+                        })
+                        || ready.points.iter().any(|point| {
+                            owners.contains(&point.owner)
+                                && (point.has_marker(self, view) || outlined(point.owner))
+                        })
+                        || ready.mesh.brushes.iter().any(|brush| {
+                            owners.contains(&brush.owner)
+                                && (!baked || outlined(brush.owner))
+                                && self.show_instance_brush(brush, view)
+                        }));
                 (owners.len(), displayed)
             })
             .unwrap_or_default();
@@ -1459,10 +1474,11 @@ impl Session {
                 } else {
                     format!(" · {model_brushes} model brush{}", if model_brushes == 1 { "" } else { "es" })
                 };
-                let points = if ready.points.is_empty() {
+                let point_count = ready.points.len() - ready.stats.static_props - ready.stats.runtime_props;
+                let points = if point_count == 0 {
                     String::new()
                 } else {
-                    format!(" · {}", crate::count::count(ready.points.len(), "point helper", "point helpers"))
+                    format!(" · {}", crate::count::count(point_count, "point helper", "point helpers"))
                 };
                 let visibility = ready.owners.iter().map(|owner| owner.visibility_brushes).sum::<usize>();
                 let helpers = if visibility == 0 {
@@ -1561,17 +1577,17 @@ impl Session {
             });
         }
         if let Some(ready) = ready.filter(|ready| ready.stats.brush_models > 0) {
-            let stationary = ready
+            let authored = ready
                 .owners
                 .iter()
                 .map(|owner| owner.brush_models)
                 .sum::<usize>();
             report["brush_model_preview"] = json!({
-                "available":stationary > 0,
+                "available":authored > 0,
                 "reason":BRUSH_MODEL_PREVIEW_REASON,
-                "stationary_models":stationary,
+                "authored_models":authored,
                 "body_brushes":model_brushes,
-                "invisible_volumes":ready.stats.brush_models - stationary,
+                "invisible_volumes":ready.stats.brush_models - authored,
                 "consumed_origin_brushes":ready.stats.consumed_origin_brushes,
                 "preparation":"resolved",
                 "brush_texture_shadows":ready.key.brush_texture_shadows,
@@ -1618,6 +1634,15 @@ impl Session {
         Ok(self.instance_report(self.view(), &self.displayed_selection().0, offset, limit))
     }
 
+    pub(super) fn instance_contents_visible(&self, enabled: bool) -> bool {
+        enabled
+            && self.instance_contents.ready.is_some()
+            && self.instance_contents_suppression().is_none()
+            && self
+                .cached_instance_models()
+                .is_none_or(|cached| cached.result.is_ok())
+    }
+
     pub(super) fn instance_contents_preview(
         &mut self,
         view: render::ViewOptions,
@@ -1628,17 +1653,16 @@ impl Session {
         if enabled
             && self.instance_contents_suppression().is_none()
             && let Some(ready) = self.current_instance_contents()
-            && !ready.props.is_empty()
+            && ready.point_budget.models > 0
         {
             self.prepare_instance_models(ready);
         }
         let report = self.instance_report(view, selected, 0, MAX_ROWS);
         let cached = self.cached_instance_models();
-        let ready = (enabled
-            && cached.as_ref().is_none_or(|cached| cached.result.is_ok())
-            && self.instance_contents_suppression().is_none())
-        .then(|| self.current_instance_contents())
-        .flatten();
+        let ready = self
+            .instance_contents_visible(enabled)
+            .then(|| self.current_instance_contents())
+            .flatten();
         let owners = ready
             .map(|ready| self.visible_instance_owners(ready))
             .unwrap_or_default();
@@ -1722,7 +1746,7 @@ impl Session {
         let Some(ready) = self.instance_contents.ready.clone() else {
             return InstanceHits::default();
         };
-        let models = (!ready.props.is_empty()).then(|| self.prepare_instance_models(&ready));
+        let models = (ready.point_budget.models > 0).then(|| self.prepare_instance_models(&ready));
         let geometry = models
             .as_ref()
             .and_then(|cached| cached.result.as_ref().ok());
@@ -1756,7 +1780,12 @@ impl Session {
                     ready
                         .points
                         .iter()
-                        .filter(|point| point.owner == owner.id)
+                        .filter(|point| {
+                            point.owner == owner.id
+                                && (!point.model
+                                    || geometry
+                                        .is_some_and(|g| g.fallback.contains_key(&point.entity.id)))
+                        })
                         .filter_map(|point| point.pick(&ray)),
                 )
                 .min_by(f64::total_cmp);
@@ -1825,15 +1854,20 @@ impl Session {
         enabled: Option<bool>,
         rope_preview: Option<bool>,
     ) -> Option<(DVec3, DVec3)> {
-        let ordinary = self.presentation_object_bounds_in(document, ids, rope_preview);
-        if !enabled.unwrap_or(self.view.instance_contents)
+        if ids.is_empty() {
+            return None;
+        }
+        let enabled = enabled.unwrap_or(self.view.instance_contents);
+        let bounds = self.presentation_bounds_for(document, rope_preview, enabled);
+        let ordinary = super::models::combined_bounds(document, ids, &bounds);
+        if !enabled
             || self.instance_contents_suppression().is_some()
             || !std::ptr::eq(document, &self.document)
         {
             return ordinary;
         }
         if let Some(ready) = self.current_instance_contents()
-            && !ready.props.is_empty()
+            && ready.point_budget.models > 0
             && self.prepare_instance_models(ready).result.is_err()
         {
             return ordinary;
@@ -1880,7 +1914,7 @@ impl Session {
         }) {
             return Err("Frame accepts current root instance owners only".into());
         }
-        if !ready.props.is_empty() {
+        if ready.point_budget.models > 0 {
             let models = self.prepare_instance_models(ready);
             if let Err(error) = &models.result {
                 return Err(format!(
@@ -1888,6 +1922,16 @@ impl Session {
                 ));
             }
         }
+        let ropes = self.rope_preview_geometry();
+        let spans = ropes
+            .links
+            .iter()
+            .filter(|link| {
+                self.view.rope_preview
+                    && link.owner != link.source
+                    && (ids.is_empty() || ids.contains(&ObjectId::Entity(link.owner)))
+            })
+            .map(render::ropes::Link::bounds);
         let bounds = map_core::query::union(
             ready
                 .owners
@@ -1899,7 +1943,8 @@ impl Session {
                 .filter_map(|owner| {
                     self.instance_owner_bounds(owner)
                         .map(|bounds| (bounds[0], bounds[1]))
-                }),
+                })
+                .chain(spans),
         )
         .ok_or("Instance contents have no visible geometry to frame")?;
         self.try_set_camera(self.camera.frame_bounds(

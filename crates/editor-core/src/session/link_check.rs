@@ -11,7 +11,6 @@ use map_core::references::{
     self, CompiledMap, Expansion, InstanceRecipient, MapBefore, Placement, Reference,
 };
 use map_core::{Document, EditError, NameChanges, Newcomer, ObjectId, Transaction};
-use source_formats::fgd::Catalog;
 use source_formats::vmf::{Entity, Vmf};
 
 use super::Session;
@@ -21,7 +20,6 @@ use super::save_all::MapFile;
 /// Looks at a map together with the entities of its live instances.
 #[derive(Clone, Copy)]
 pub(super) struct LinkCheck<'a> {
-    pub(super) catalog: &'a Catalog,
     pub(super) file: MapFile<'a>,
 }
 
@@ -112,6 +110,7 @@ impl Drop for OneLook {
 
 struct Shown {
     map: (u64, u64, Option<PathBuf>),
+    definitions: u64,
     looked: Cell<Instant>,
     /// How long to wait before another try to read what could not be read.
     retry_after: Duration,
@@ -165,7 +164,8 @@ impl Shown {
             CompiledMap::new(document, shown.expansion.clone()).recipients_in_instances()
         };
         let contents = |shown: &Self| shown.files.as_ref().map(DependencyGuard::contents);
-        self.problem == before.problem
+        self.definitions == before.definitions
+            && self.problem == before.problem
             && self.unusable == before.unusable
             && contents(self) == contents(before)
             && recipients(self) == recipients(before)
@@ -550,9 +550,10 @@ impl LinkCheck<'_> {
         let map = after.with(document);
         let newcomers = after.newcomers_since(&before);
         let nothing_made = HashSet::new();
+        let catalog = self.file.definitions;
         references::keep_path_names(&map, &newcomers)
             .and_then(|()| {
-                references::keep_recipients(&map, self.catalog, &newcomers, &nothing_made, || {
+                references::keep_recipients(&map, catalog, &newcomers, &nothing_made, || {
                     MapBefore {
                         map: before.with(document),
                         now_in_instances: before.now_in(&after),
@@ -602,8 +603,6 @@ impl LinkCheck<'_> {
         })
     }
 
-    /// Another name, style or value may not make an instance unusable. Only
-    /// another file can need values that the instance does not have yet.
     fn keep_usable(
         after: (&Document, &Built),
         before: (&Document, &Built),
@@ -627,6 +626,14 @@ impl LinkCheck<'_> {
             })
         };
         for (id, problem) in &after.unusable {
+            if changes.instances.contains(id)
+                && let Some(entity) = document.entity(*id)
+                && is_instance(entity)
+                && instances::unresolved_parameter(entity).is_some()
+            {
+                instances::helper_template_admission(entity).map_err(EditError::Invalid)?;
+                continue;
+            }
             let earlier = before.unusable.get(id);
             if is_about_names(problem) && !earlier.is_some_and(is_about_names) {
                 return Err(EditError::Invalid(format!(
@@ -714,6 +721,7 @@ impl LinkCheck<'_> {
         let own = changes.newcomers.iter().copied();
         let everyone = own.chain(in_instances.iter().copied()).collect::<Vec<_>>();
         references::keep_path_names(&map, &everyone)?;
+        let catalog = self.file.definitions;
         let unplanned = match new_names {
             NewNames::Unplanned => everyone,
             NewNames::Planned(_) => in_instances,
@@ -722,17 +730,15 @@ impl LinkCheck<'_> {
                 let came_since = at_cut.changed_until(now);
                 let cut = at_cut.cut.iter().map(|entity| &entity.recipient);
                 let made = &changes.made;
-                references::keep_restored_links(&map, self.catalog, made, cut, &came_since)?;
+                references::keep_restored_links(&map, catalog, made, cut, &came_since)?;
                 let mut newcomers = in_instances;
                 newcomers.retain(|newcomer| came_since.contains(&newcomer.entity));
                 newcomers
             }
         };
-        references::keep_recipients(&map, self.catalog, &unplanned, &changes.made, || {
-            MapBefore {
-                map: before.with(&document_before),
-                now_in_instances: before.now_in(&after),
-            }
+        references::keep_recipients(&map, catalog, &unplanned, &changes.made, || MapBefore {
+            map: before.with(&document_before),
+            now_in_instances: before.now_in(&after),
         })?;
         Ok(reach)
     }
@@ -741,7 +747,6 @@ impl LinkCheck<'_> {
 impl Session {
     pub(super) fn link_check(&self) -> LinkCheck<'_> {
         LinkCheck {
-            catalog: &self.definitions,
             file: self.map_file(),
         }
     }
@@ -758,8 +763,12 @@ impl Session {
         );
         let look = self.shown_instances.kept_look();
         let is_kept = |old: &Shown| look.is_some() && old.look == look;
-        let is_usable =
-            |old: &Shown| old.map == map && !old.is_outdated && (is_kept(old) || old.is_current());
+        let is_usable = |old: &Shown| {
+            old.map == map
+                && old.definitions == self.definitions_serial
+                && !old.is_outdated
+                && (is_kept(old) || old.is_current())
+        };
         let mut shown = self.shown_instances.shown.borrow_mut();
         let old = shown.take();
         let shown = shown.insert(match old {
@@ -769,6 +778,7 @@ impl Session {
                 let built = self.link_check().build(self.document.vmf());
                 let now = Shown {
                     map,
+                    definitions: self.definitions_serial,
                     looked: Cell::new(Instant::now()),
                     retry_after: built.pause_after(start.elapsed()),
                     is_outdated: false,

@@ -21,22 +21,50 @@ assets and blocked team spawns before compilation.
 | World and ordinary `func_detail` brushes | Checked transformed geometry and textures. |
 | Terrain | Supported explicit grids, borders and transformed geometry. Parent [compile regions](compile-regions.md) can cut the expanded terrain. |
 | Point, spot and sun lights | Checked static or supported built-in appearance settings. |
-| [Sprites](instance-contents.md#show-child-sprites) | Unparented `env_sprite` points without connections. Optional [scoped names](#names-and-parameters), **Start on** and **Play Once**. |
-| Spotlight targets | Named static `info_target` endpoints in the same child. See [name rules](#names-and-parameters). |
+| [Sprites](instance-contents.md#show-child-sprites) | `env_sprite` points with local links. Optional [scoped names](#names-and-parameters), **Start on** and **Play Once**. |
+| Spotlight targets | Named `info_target` endpoints in the same child. See [name rules](#names-and-parameters). |
 | [Runtime props](#runtime-props-per-reference) | Dynamic and physics props with a model, an initial pose and an optional scoped name. |
 | Static props | Supported models, skins, transforms, [per-reference values](#static-props-per-reference) and scoped lighting origins. |
 | Player spawns | Supported CS:S spawn classes. |
-| Stationary brush models | `func_brush` with supported pivots and initial poses; ordinary opaque `func_wall` with zero source angles. |
+| [Runtime entities](#connect-entities-in-a-child) | FGD point classes, logic, I/O, parents, script groups and ropes. |
+| Brush models | Doors, triggers, platforms, buttons, walls and other supported brush classes. |
 | [Invisible water](#include-an-invisible-water-box) | Unnamed stationary `func_water` and `func_water_analog` boxes. |
-| Overlays | Supported unnamed projections bound to direct child world/detail or terrain faces. |
+| Overlays | Projections on local world, detail or terrain faces. Names identify the compiled accessors. |
 | Cubemap samples | Supported positions and direct ordinary world/detail manual bindings. |
-| Visibility helpers and occluders | Checked static helper classes and supported geometry. |
+| Visibility helpers | Area portals, fading portal windows, [switchable occluders](occluders.md) and visibility clusters. |
 | `func_instance_parms` | Optional type hints. The compiler consumes this helper. |
 | Saved atlas regions | Valid editor-only catalogs stay in child sources and are omitted from compiled assemblies. |
 
 Use [Instance contents](instance-contents.md) to see child materials, terrain,
-stationary brush models, props and authored lighting in the parent.
+brush models, props and authored lighting in the parent.
 Click geometry to select its outer reference.
+
+## Connect entities in a child
+
+1. Load the game FGD. In the child, give the door the name `gate`.
+2. Add a button. Connect its `OnPressed` output to `gate`, input `Open`.
+3. To attach a prop, set its `parentname` to `gate`. Save the child.
+4. Place two copies. Set **Entity Name Fix Up** to **Prefix**. Set **Fix Up Name** to `east` and `west`.
+5. Load the contents and compile. The buttons now open `east-gate` and `west-gate` separately.
+
+A parent must resolve to one runtime entity. Keep the parent inside the build
+region. An attachment suffix, as in `gate,handle`, stays unchanged.
+The compiler scopes names, typed target fields, rope links, output targets
+and entity-valued input parameters. It keeps special targets such as `!self`.
+Use **Prefix** for local wildcard outputs. A postfix cannot isolate them.
+
+Doors and buttons retain their slide distance. A rotated copy can have a
+different `lip` or an explicit `movedistance`. Keep vertical lifts upright.
+If a rotation cannot preserve a native axis or travel, use a quarter turn.
+
+### Scripts
+
+Use `vscripts` or `RunScriptFile` with a path relative to `scripts/vscripts/`.
+Install the script on the game's search path. Check map and Compile report
+missing files. The compiler does not run code or pack scripts.
+Use `logic_script` slots `Group00` through `Group14` and `Group16` in CS:S.
+These names follow each placement. Code, callback names and strings inside
+scripts stay literal. Use an authored connection instead of `AddOutput`.
 
 ## Collapse references into editable geometry
 
@@ -83,8 +111,8 @@ preparation with an error.
 
 Collapse uses the same four-level preparation and supported content families
 as compilation: world/detail/terrain, point/spot/sun lights, fog, CS:S spawns,
-lighting origins and spotlight targets, static and runtime props, stationary brush models,
-overlays, cubemaps, visibility clusters and occluders. Nested references are
+lighting origins and spotlight targets, static and runtime props, brush models,
+runtime links, overlays, cubemaps, area portals, visibility clusters and occluders. Nested references are
 materialized recursively. Child object color and logical layout remain attached
 to the new objects. A multi-brush `func_detail` keeps one owner and its settings;
 empty detail owners are retained. Reference markers are removed, consuming
@@ -93,8 +121,9 @@ Child file version/view settings remain local to the unchanged child files;
 the parent's settings stay authoritative.
 
 Lights retain their supported LDR/HDR values, appearance settings, composed poses,
-whole-value bindings and scoped local targets. Named/switchable lights and
-runtime connections remain unsupported. New objects receive fresh editor IDs.
+bindings and scoped local targets. Collapse keeps entity connections and parents.
+Review **Excluded by child regions** before you apply. Omitted objects stay in
+the child file. New objects receive fresh editor IDs.
 
 Overlay and cubemap face bindings follow the fresh side IDs of the same reviewed
 geometry. Their compiler restrictions still apply: overlays use supported direct
@@ -176,11 +205,8 @@ with its attached textures. The emitted entity keeps its `func_wall` class and
 zero source pose.
 
 Source `angles` must be absent or one canonical three-component zero value.
-Only ordinary opaque SOLID body materials are supported. Cutouts, nonneutral
-render or shadow fields, brush-only controls, `_minlight`, runtime names,
-parenting and connections reject. `vrad_brush_cast_shadows` must be absent or
-zero; global shadow requests remain available only to eligible `func_brush`
-models.
+Use ordinary opaque SOLID body materials. Reserve **Shadows → Yes** for
+eligible stationary `func_brush` models.
 
 ## Rotate a stationary child brush
 
@@ -203,7 +229,6 @@ The compiled body has zero entity angles; the child VMF keeps its authored value
 
 The foreground assembly combines initial pitch, yaw and roll with a containing reference rotation.
 
-Moving brush models, parenting and named brush models remain unsupported.
 Eligible child `func_brush` models with **Shadows → Yes** can cast [cutout or partial-transparency shadows](brush-texture-shadows.md#cast-from-a-stationary-child-brush-model) when **Brush texture shadows** is enabled in a lit build. **Colored texture shadows** adds base-RGB transport through admitted fractional materials. Without a global request, supported child texture shadows affect only lit receivers in the same model. General translucent effects remain unsupported. Effective origins and initial poses use the same lowering described above.
 Eligible requested stationary children also [reflect their assembled baked maps](compile-and-play.md#bounced-light), with the existing bounce and material settings. Unrequested children do not become reflected sources.
 The compiled entity does not retain the child's original angle value.
@@ -220,8 +245,8 @@ Use **Load contents** to see the posed body in the parent.
    **Instance contents** in **Textured** view.
 
 Use a complete material name without `materials/`, a file extension or wildcards.
-A token replaces the entire field. The target can be a world, detail, terrain
-or supported stationary brush-model face. Its normal compile rules still apply.
+You can also use `brick/$Finish` and supply only the last part of the name.
+Use a world, detail, terrain or supported brush-model face. Its normal compile rules still apply.
 
 The child alone cannot resolve the texture. Set up texture-dependent operations
 such as overlay fitting before you replace the material with a token.
@@ -247,10 +272,11 @@ for a nested child.
 | [Runtime props](#runtime-props-per-reference) | Model, skin, body, name, tint, fade and class-specific settings |
 | `prop_static` | [Lighting Origin](#static-props-per-reference) (`lightingorigin`) and other prop settings |
 | `func_brush` | `vrad_brush_cast_shadows` and supported `spawnflags` |
-| `func_instance` | [Nested `targetname` and `fixup_style`](#names-and-parameters) |
+| `func_instance` | File, position, rotation, [name and style](#names-and-parameters) and forwarded values |
+| Runtime entities | Writable FGD fields, target names, parent links and connection values |
 
-The value must pass the same checks as a literal. Keep spatial values,
-helper names and target sides in the child.
+The resolved value must pass the same checks as a literal. Keep class names,
+keys, output names and face IDs literal.
 
 To keep type hints, add one `func_instance_parms` to the child. Set
 `parm1` to `$Arrow material`. Use `parm2` through `parm10` for other hints.
@@ -265,7 +291,7 @@ receiving entity determines which values it accepts.
 4. Load the contents. Run **Check map** to check the model and collision data.
 
 The compiler keeps the original class. Names follow the [placement scope](#names-and-parameters).
-Use unparented props without connections, scripts or external target links.
+Use [local parents and connections](#connect-entities-in-a-child) for each copy.
 The editor shows the authored pose. It does not run animation or physics.
 For multiplayer props, **Check map** reports that it cannot verify spawn clearance.
 The game can choose the collision mode from model data and server settings.
@@ -328,7 +354,7 @@ To bind sun and sky colors, use an unnamed `light_environment` in the child:
 7. Set `replace02` to `$sky 180 210 255 40` the same way.
 8. Choose **Direct LDR** or **Direct LDR + HDR** in **Build settings…**, then compile.
 
-The child's `_lightHDR` and `_ambientHDR` also accept whole-value tokens.
+The child's `_lightHDR` and `_ambientHDR` also accept tokens.
 Bind them in separate replacement slots; a literal `-1 -1 -1 1` keeps normal HDR inheritance.
 See [sun spread bindings](instance-authoring.md#bind-sun-spread) to set soft-shadow spread per reference.
 Baked lighting still permits one global `light_environment` across the parent and its children.
@@ -350,7 +376,7 @@ An absent gain keeps the normal value of 1. An unresolved token has no evaluated
 Use `replace01` through `replace10`. Root values have the form `$name literal`.
 Nested helpers may use `$name $ParentName` to [forward one immediate-parent value](instance-authoring.md#forward-light-values-through-nested-references).
 Names are case-insensitive, with 1–64 ASCII letters, digits or underscores; the first character cannot be a digit.
-A parameter must fill the whole supported value field. Each containing reference must supply every used parameter.
+Use a whole value or embed a token, as in `lamp_$Wing`. Each containing reference must supply every used parameter.
 
 Missing, duplicate or unused bindings fail. Invalid effective values also fail, including in Fullbright builds.
 An unresolved child template can be edited and saved, but cannot compile alone.
@@ -364,7 +390,7 @@ See [light falloff bindings](instance-authoring.md#bind-light-falloff-distances)
 See [legacy attenuation bindings](instance-authoring.md#bind-legacy-light-attenuation) for coefficient rules and percentage-distance precedence.
 Bindings apply to direct child brush materials and supported entity fields.
 Nested references bind their own direct children. Explicit forwarding can pass a literal through each of the supported four helper levels, including same-name passthrough.
-Every hop must declare its binding. Implicit ancestor search, same-helper slot lookup, recursive substitution and partial text replacement remain unsupported.
+Every hop must declare its binding. Implicit ancestor search, same-helper slot lookup, and recursive substitution are unavailable.
 
 ## Names and parameters
 
@@ -391,8 +417,7 @@ To set a nested name and style from the outer map:
    The inner **Postfix** changes `lamp` to `lamp-west-deck`.
 
 Use `0` for **Prefix**, `1` for **Postfix** or `2` for **None**.
-Bind the complete field. Keep the file path and the names of
-`info_target` and `info_lighting` helpers literal.
+Resolve each nested value in its immediate parent.
 
 Leave **Fix Up Name** empty to use the legacy `name` value, if present.
 With both fields empty, the compiler uses `InstanceAuto1`, `InstanceAuto2`
@@ -410,12 +435,12 @@ You can still choose another child file first and then give it the values it nee
 
 Nested explicit names inherit the outer scope. For example, an outer **Postfix**
 `west` and inner **Prefix** `hall` give `hall-west-lamp`.
-A leading `@` keeps the local name unchanged. The target must still be in
-the same child. A second copy with the same final name stops the build.
+A leading `@` keeps a name unchanged. Use it for a shared runtime destination.
+Lighting origins and baked spotlight targets must stay in the same child.
+Avoid name collisions between references.
 
 Use ASCII letters, digits and underscores. Separate local name parts with
 hyphens. Use one part for **Fix Up Name**. Final names must fit 127 bytes.
-Scripts and general target lookup are unavailable.
 
 ## Aim a child spotlight
 
@@ -432,7 +457,7 @@ postfix after it finds the local point.
 A target must match one visible endpoint in the same child. Match the case.
 Missing, duplicate, external, coincident and colliding targets stop the build. Keep both lamp and endpoint inside a lit compile region.
 Enable **Entity helpers**. Select the reference to see the spotlight direction. The parent counts targets before region filtering.
-Endpoint parenting, I/O and dynamic references remain unsupported.
+Baked light uses the authored target position. It cannot track motion in the game.
 
 ## Source ownership
 
@@ -445,7 +470,10 @@ A failed expansion preserves the previous published BSP.
 - Four helper levels, 256 occurrences and 32 normalized requested paths, plus shared source and geometry budgets.
 - Each reference resolves from the saved root parent's tree. Child symlinks and outside paths reject.
 - Source and intermediate positions must remain within ±16384.
-- General runtime entities, arbitrary parenting, dynamic scripts and unsupported initial poses remain unavailable.
+- Use `--fgd <game.fgd>` with `hammerr-compile` for game-specific entity and input types.
+- Use translation only for `env_embers`, `trigger_wind` and `trigger_impact`.
+- Child `func_ladder` and `func_territory_respawn_area` are unavailable in this CS:S workflow.
+- Keep [child regions](compile-regions.md) inside the assembly. Only parent regions add a seal.
 - Child overlay and cubemap bindings cannot cross occurrence scopes or target unsupported owners.
 - Child cubemaps accept case variants of `sides`; duplicate keys and unsupported aliases reject.
 - Inspect the current diagnostic for exact class and material restrictions; admission differs by compiler consumer.

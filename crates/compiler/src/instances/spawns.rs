@@ -1,22 +1,11 @@
 use super::*;
 
 pub(super) fn admit(entity: &Entity) -> Result<(), String> {
-    if !entity.solids.is_empty()
-        || !entity.extra.is_empty()
-        || entity
-            .connections
-            .as_ref()
-            .is_some_and(|pairs| !pairs.is_empty())
-    {
-        return Err("Child player spawns cannot have brushes, connections or opaque blocks".into());
-    }
-    let mut keys = BTreeSet::new();
+    runtime::point(entity)?;
     for (key, value) in entity.properties.iter() {
-        field(key)?;
-        field(value)?;
         let lower = key.to_ascii_lowercase();
-        if !keys.insert(lower.clone()) {
-            return Err(format!("Child player spawn repeats property {key}"));
+        if runtime::link_field(&lower) {
+            continue;
         }
         if key != lower.as_str() {
             return Err(format!(
@@ -27,11 +16,6 @@ pub(super) fn admit(entity: &Entity) -> Result<(), String> {
             "classname" | "origin" | "angles" | "angle" => {}
             "spawnflags" if value.parse::<i32>().ok() == Some(0) => {}
             "spawnflags" => return Err("Child player spawn requires integer spawnflags 0".into()),
-            "targetname" | "target" | "parentname" | "name" | "globalname" | "killtarget" => {
-                if !value.is_empty() {
-                    return Err(format!("Child player spawn requires empty {key}"));
-                }
-            }
             _ => return Err(format!("Child player spawn property {key} is unsupported")),
         }
     }

@@ -9,6 +9,19 @@ use compiler::instances::REPLACEMENT_KEYS;
 use session::instance_collapse::Scope;
 use session::instance_reference::Changes;
 
+fn vector_fields(value: &str, parameterized: bool) -> [&str; 3] {
+    let mut parts = value.split_whitespace();
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(x), Some(y), Some(z), None) => [x, y, z],
+        _ if parameterized => [value, "", ""],
+        _ => ["", "", ""],
+    }
+}
+
+fn vector_text(x: SharedString, y: SharedString, z: SharedString) -> String {
+    format!("{x} {y} {z}").trim_end().to_owned()
+}
+
 fn selected_collapse_scope(scope: &serde_json::Value) -> bool {
     matches!(
         scope.as_str(),
@@ -43,7 +56,8 @@ fn collapse_summary(report: &serde_json::Value) -> String {
         ("world_brushes", "World brushes"),
         ("detail_brushes", "Detail brushes"),
         ("terrain_patches", "Terrain patches"),
-        ("brush_models", "Stationary brush models"),
+        ("brush_models", "Brush models"),
+        ("region_excluded", "Excluded by child regions"),
         ("static_props", "Static props"),
         ("runtime_props", "Runtime props"),
         ("point_lights", "Point lights"),
@@ -176,10 +190,16 @@ impl Controller {
             .set_shared_form(self.token.get().is_some() && !owned);
         self.window.set_edit_mode(report["mode"] == "edit");
         self.window.set_ready(report["valid"] == true);
+        let file_parameterized = report["file_parameterized"] == true;
+        let origin_parameterized = report["origin_parameterized"] == true;
+        let angles_parameterized = report["angles_parameterized"] == true;
         self.window.set_can_collapse(
             owned
                 && report["mode"] == "edit"
                 && report["valid"] == true
+                && !file_parameterized
+                && !origin_parameterized
+                && !angles_parameterized
                 && report["modified"] != true,
         );
         self.window.set_source(
@@ -207,27 +227,21 @@ impl Controller {
             self.window.set_file(next[0].clone().into());
         }
         if next[1] != previous[1] && !self.editing.get() {
-            let values = next[1].split_whitespace().collect::<Vec<_>>();
-            self.window
-                .set_origin_x(if values.len() == 3 { values[0] } else { "" }.into());
-            self.window
-                .set_origin_y(if values.len() == 3 { values[1] } else { "" }.into());
-            self.window
-                .set_origin_z(if values.len() == 3 { values[2] } else { "" }.into());
+            let [x, y, z] = vector_fields(&next[1], origin_parameterized);
+            self.window.set_origin_x(x.into());
+            self.window.set_origin_y(y.into());
+            self.window.set_origin_z(z.into());
         }
         if next[2] != previous[2] && !self.editing.get() {
-            let values = next[2].split_whitespace().collect::<Vec<_>>();
-            self.window
-                .set_pitch(if values.len() == 3 { values[0] } else { "" }.into());
-            self.window
-                .set_yaw(if values.len() == 3 { values[1] } else { "" }.into());
-            self.window
-                .set_roll(if values.len() == 3 { values[2] } else { "" }.into());
+            let [pitch, yaw, roll] = vector_fields(&next[2], angles_parameterized);
+            self.window.set_pitch(pitch.into());
+            self.window.set_yaw(yaw.into());
+            self.window.set_roll(roll.into());
         }
         drop(previous);
         self.values.replace(next);
-        self.window
-            .set_raw_origin(if report["origin_components"].is_null() {
+        self.window.set_raw_origin(
+            if !origin_parameterized && report["origin_components"].is_null() {
                 report["origin"]
                     .as_str()
                     .filter(|value| !value.is_empty())
@@ -235,9 +249,10 @@ impl Controller {
                     .into()
             } else {
                 "".into()
-            });
-        self.window
-            .set_raw_angles(if report["angle_components"].is_null() {
+            },
+        );
+        self.window.set_raw_angles(
+            if !angles_parameterized && report["angle_components"].is_null() {
                 report["angles"]
                     .as_str()
                     .filter(|value| !value.is_empty())
@@ -245,20 +260,27 @@ impl Controller {
                     .into()
             } else {
                 "".into()
-            });
+            },
+        );
         let status = report["error"]
             .as_str()
             .or_else(|| report["presence_error"].as_str())
             .map(str::to_owned)
             .unwrap_or_else(|| {
-                if report["presence_checked"] == true {
+                let mut status = if file_parameterized {
+                    "The containing map checks the file after resolving its parameters.".to_owned()
+                } else if report["presence_checked"] == true {
                     format!(
-                        "File present; contents unchecked · {} bytes",
+                        "File present · {} bytes · Contents unchecked",
                         report["bytes"]
                     )
                 } else {
-                    "File presence unchecked; Create/Apply checks it before editing the map".into()
+                    "Create or Apply will check that the file exists.".into()
+                };
+                if origin_parameterized || angles_parameterized {
+                    status.push_str(" The containing map resolves the position and rotation.");
                 }
+                status
             });
         self.window.set_status(
             if owned {
@@ -406,19 +428,17 @@ impl Controller {
         match field {
             0 => changes.file = Some(self.window.get_file().into()),
             1 => {
-                changes.origin = Some(format!(
-                    "{} {} {}",
+                changes.origin = Some(vector_text(
                     self.window.get_origin_x(),
                     self.window.get_origin_y(),
-                    self.window.get_origin_z()
+                    self.window.get_origin_z(),
                 ))
             }
             2 => {
-                changes.angles = Some(format!(
-                    "{} {} {}",
+                changes.angles = Some(vector_text(
                     self.window.get_pitch(),
                     self.window.get_yaw(),
-                    self.window.get_roll()
+                    self.window.get_roll(),
                 ))
             }
             _ => return,

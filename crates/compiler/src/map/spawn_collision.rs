@@ -1,7 +1,7 @@
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
-use glam::{DAffine3, DMat3, DVec3};
+use glam::{DAffine3, DMat3, DVec3, Vec3};
 use map_core::BrushGeometry;
 use map_core::fog::{self, ParentContext};
 use map_core::query::source_angle_basis;
@@ -60,7 +60,7 @@ fn collision_angles(entity: &Entity) -> Result<DVec3, String> {
         .ok_or("Invalid angles".into())
 }
 
-fn collision_number(entity: &Entity, name: &str) -> Result<f32, String> {
+pub(crate) fn collision_number(entity: &Entity, name: &str) -> Result<f32, String> {
     collision_field(entity, name)?.map_or(Ok(0.0), |raw| {
         raw.parse::<f32>()
             .ok()
@@ -133,21 +133,27 @@ pub fn initial_prop_collision_pose(entity: &Entity) -> Result<Option<RuntimeProp
     }))
 }
 
+pub(crate) fn slide_projection([low, high]: [DVec3; 2], angles: Vec3) -> (Vec3, f32) {
+    let direction = source_angle_basis(angles.as_dvec3()).x_axis.as_vec3();
+    // CS:S expands the BSP model by one unit on each side before the door subtracts two.
+    let size = (high.as_vec3() + 1.0) - (low.as_vec3() - 1.0) - 2.0;
+    (direction, (direction * size).abs().element_sum())
+}
+
 fn slide_offset(
     materials: &mut Materials<'_>,
     entity: &Entity,
     plan: &OriginPlan,
     pivot: DVec3,
 ) -> Result<DVec3, String> {
-    let direction = match collision_field(entity, "movedir")? {
+    let angles = match collision_field(entity, "movedir")? {
         None => DVec3::ZERO,
         Some(raw) => source_formats::vmf::parse_vec3(raw).ok_or("Invalid door movedir")?,
     };
-    let direction = direction.as_vec3();
-    if !direction.is_finite() {
+    let angles = angles.as_vec3();
+    if !angles.is_finite() {
         return Err("Door movedir must contain three finite angles".into());
     }
-    let direction = source_angle_basis(direction.as_dvec3()).x_axis.as_vec3();
     let lip = collision_number(entity, "lip")?;
     let mut low = DVec3::MAX;
     let mut high = DVec3::MIN;
@@ -175,9 +181,8 @@ fn slide_offset(
     if !within_compile_bounds(low) || !within_compile_bounds(high) {
         return Err("Sliding door needs compiled brush bounds within the map limits".into());
     }
-    // CS:S expands the BSP model by one unit on each side before the door subtracts two.
-    let size = (high.as_vec3() + 1.0) - (low.as_vec3() - 1.0) - 2.0;
-    let travel = (direction * size).abs().element_sum() - lip;
+    let (direction, span) = slide_projection([low, high], angles);
+    let travel = span - lip;
     let opened = (pivot.as_vec3() + direction * travel).as_dvec3();
     if !within_compile_bounds(opened) {
         return Err("Open door position exceeds the map limits. Check movedir and lip".into());

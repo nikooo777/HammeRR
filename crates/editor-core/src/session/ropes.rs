@@ -28,6 +28,15 @@ impl Session {
         document: &Document,
         rope_preview: Option<bool>,
     ) -> BTreeMap<ObjectId, (DVec3, DVec3)> {
+        self.presentation_bounds_for(document, rope_preview, self.view.instance_contents)
+    }
+
+    pub(super) fn presentation_bounds_for(
+        &self,
+        document: &Document,
+        rope_preview: Option<bool>,
+        instance_contents: bool,
+    ) -> BTreeMap<ObjectId, (DVec3, DVec3)> {
         let mut bounds = self.display_bounds_in(document);
         if let Some(pose) = self.model_animation_pose(document) {
             bounds.insert(pose.id, pose.bounds());
@@ -35,8 +44,11 @@ impl Session {
         if !rope_preview.unwrap_or(self.view.rope_preview) {
             return bounds;
         }
-        for link in &self.rope_preview_geometry_in(document).links {
-            let source = ObjectId::Entity(link.source);
+        for link in &self
+            .rope_preview_geometry_in(document, instance_contents)
+            .links
+        {
+            let source = ObjectId::Entity(link.owner);
             let span = link.bounds();
             let helper = bounds
                 .get(&source)
@@ -62,7 +74,7 @@ impl Session {
     }
 
     pub(super) fn rope_preview_geometry(&self) -> Arc<Preview> {
-        self.rope_preview_geometry_in(self.render_document())
+        self.rope_preview_geometry_in(self.render_document(), self.view.instance_contents)
     }
 
     pub fn rope_preview_state(&self) -> Value {
@@ -70,6 +82,10 @@ impl Session {
     }
 
     pub fn rope_preview_report(&self, enabled: bool) -> Value {
+        self.rope_preview_report_for(enabled, self.view.instance_contents)
+    }
+
+    pub(crate) fn rope_preview_report_for(&self, enabled: bool, instance_contents: bool) -> Value {
         let clock = self.rope_preview_clock();
         let frame = self.rope_preview_frame();
         let ready = frame.is_some() && self.rope_preview.machine.is_some() && !clock.busy;
@@ -78,16 +94,17 @@ impl Session {
         } else {
             self.rope_preview.error.as_deref()
         };
-        let summary = self.rope_preview_summary_for(enabled);
+        let preview = self.rope_preview_geometry_in(self.render_document(), instance_contents);
+        let summary = self.rope_preview_summary_for(enabled, preview.links.len());
         let links = frame
             .into_iter()
             .flat_map(|frame| {
-                frame.preview.links.iter().map(move |link| {
+                preview.links.iter().map(move |link| {
                     let span = frame.prepared.spans.iter().find(|span| span.source == link.source);
                     let appearance = frame.appearance.by_source.get(&link.source);
                     json!({
-                        "source":format!("entity:{}",link.source),
-                        "target":link.target.map(|id|format!("entity:{id}")),
+                        "source":format!("entity:{}",link.owner),
+                        "target":link.target_owner.map(|id|format!("entity:{id}")),
                         "width":link.width,"slack":link.slack,"length":link.length(),
                         "points":link.points.iter().map(|point|point.to_array()).collect::<Vec<_>>(),
                         "material":link.material,"material_status":appearance.map(|appearance|&appearance.report),
@@ -129,7 +146,7 @@ impl Session {
             super::Actor::System => "system",
         });
         json!({
-            "enabled":enabled,"applied":enabled && frame.is_some_and(|frame|!frame.preview.links.is_empty()),
+            "enabled":enabled,"applied":enabled && !links.is_empty(),
             "ready":ready,"published":frame.is_some(),"static":false,"preview_only":true,
             "status":clock.status,"summary":summary,"error":error,"playing":clock.playing,"busy":clock.busy,
             "presentation_active":clock.presentation_active,
@@ -170,16 +187,19 @@ impl Session {
             "playback_policy":"Play uses one shared runtime clock in desktop and headless sessions. The UI only refreshes the published state. Presentation suspension freezes wall time without catch-up; explicit Seek and Advance remain available. Expensive scenes may play slower than wall time. Seek and Reset pause. Settings require preparation again. Disabling visibility pauses and preserves only a current published pose.",
             "collision_policy":"Authored compile-visible world, func_detail and qualified terrain are prepared for fixed ±2 hull traces independently of the transient working region. Brush models, model surfaces and dynamic native collision are excluded and counted. Rope admission itself uses the captured visible source set.",
             "source_check_policy":"Current map/render-document, visibility, definitions, model and material/content reload epochs are checked without I/O. Original material/collision metadata and actual used parent-model sources are rechecked outside the Session lock on preparation and due one-second polling. Explicit render/pick verification uses the same retained original sources.",
-            "selection":"Rendering, picking, framing and conservative area/volume bounds use this same published immutable pose. Each span belongs to its source entity and enlarges its ordinary helper by the full sampled curve plus half Width; incoming targets retain independent ownership. Publishing or retiring a pose expires area/volume reviews. Authored transforms, pivots, placement and paint retain ordinary helper bounds.",
+            "selection":"Rendering, picking, framing and conservative area/volume bounds use this same published immutable pose. Each span belongs to its source entity or outer instance and enlarges its ordinary helper by the full sampled curve plus half Width; incoming targets retain independent ownership. Publishing or retiring a pose expires area/volume reviews. Authored transforms, pivots, placement and paint retain ordinary helper bounds.",
             "persistence":"Preview environment, time and playback are Session view state only. They do not edit VMF properties, create Undo steps or persist as rope entity settings. The existing rope_preview visibility default remains separate.",
         })
     }
 
     pub fn rope_preview_summary(&self) -> String {
-        self.rope_preview_summary_for(self.view.rope_preview)
+        self.rope_preview_summary_for(
+            self.view.rope_preview,
+            self.rope_preview_geometry().links.len(),
+        )
     }
 
-    fn rope_preview_summary_for(&self, enabled: bool) -> String {
+    fn rope_preview_summary_for(&self, enabled: bool, spans: usize) -> String {
         let frame = self.rope_preview_frame();
         if self.rope_preview.frame.is_some() && frame.is_none() {
             return "Rope source changed; prepare the preview again".into();
@@ -189,8 +209,8 @@ impl Session {
         }
         if let Some(frame) = frame {
             format!(
-                "{} rope spans · {:.3} s · {}{}",
-                frame.preview.links.len(),
+                "{} · {:.3} s · {}{}",
+                crate::count::count(spans, "rope span", "rope spans"),
                 frame.preview.time,
                 self.rope_preview.status,
                 if enabled { "" } else { " · preview off" }

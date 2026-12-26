@@ -238,7 +238,7 @@ fn material(raw: &str) -> Result<String, String> {
         return Err(if crate::light::parameter_name(raw).is_some() {
             format!("Overlay material {raw} requires a binding on the containing instance")
         } else {
-            "An overlay material parameter must occupy the entire field".into()
+            "An overlay material parameter requires $ followed by an ASCII identifier".into()
         });
     }
     let material =

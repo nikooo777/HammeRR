@@ -124,8 +124,10 @@ on the opposite edges to keep the seams intact.
 You can leave a neighboring patch outside the box if the cut removes
 the complete shared edge or corner. Leave a gap between the retained
 patch and the omitted neighbor. The original seam must be valid.
-For [instances](instances.md), set the box in parent coordinates. Keep the
-child region off. Select a baked face to find its original instance and side.
+For [instances](instances.md), save an active region in the child to limit
+each copy. The compiler selects objects in child coordinates before placement.
+Only the parent adds a seal. Put terrain and liquid cuts in the parent region.
+Keep linked objects together. Review exclusions before you collapse a copy.
 If a cut fails, include the complete terrain or disable the region.
 
 Keep the pivot of each [stationary water box](water.md#stationary-invisible-water)

@@ -69,12 +69,14 @@ export component InstanceReferenceWindow inherits Window {
                         }
                         VectorRow {
                             label: "Position"; label-width: root.field-label-width; enabled: root.owned;
+                            input-type: InputType.text;
                             x-text <=> root.origin-x; y-text <=> root.origin-y; z-text <=> root.origin-z;
                             edited => { root.edited(1); }
                         }
                         if root.raw-origin != "": Text { text: "Invalid stored Position: " + root.raw-origin; color: Theme.warning; wrap: word-wrap; }
                         VectorRow {
                             label: "Rotation"; label-width: root.field-label-width; angles: true; enabled: root.owned;
+                            input-type: InputType.text;
                             x-text <=> root.pitch; y-text <=> root.yaw; z-text <=> root.roll;
                             edited => { root.edited(2); }
                         }

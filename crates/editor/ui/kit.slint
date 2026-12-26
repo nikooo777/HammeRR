@@ -446,6 +446,7 @@ component AxisField inherits HorizontalLayout {
     in property <string> axis;
     in property <color> tint;
     in property <string> label;
+    in property <InputType> input-type: decimal;
     in property <bool> enabled: true;
     in-out property <string> value;
     callback edited();
@@ -455,7 +456,7 @@ component AxisField inherits HorizontalLayout {
     LineEdit {
         text <=> root.value;
         enabled: root.enabled;
-        input-type: decimal;
+        input-type: root.input-type;
         min-width: 56px;
         preferred-width: 80px;
         horizontal-stretch: 1;
@@ -468,26 +469,28 @@ export component VectorField inherits HorizontalLayout {
     in property <string> label;
     in property <bool> enabled: true;
     in property <bool> angles;
+    in property <InputType> input-type: decimal;
     in-out property <string> x-text;
     in-out property <string> y-text;
     in-out property <string> z-text;
     callback edited();
     spacing: Theme.space-lg;
     horizontal-stretch: 1;
-    AxisField { axis: root.angles ? "Pitch" : "X"; tint: root.angles ? Theme.text-muted : Theme.axis-x; label: root.label; enabled: root.enabled; value <=> root.x-text; edited => { root.edited(); } }
-    AxisField { axis: root.angles ? "Yaw" : "Y"; tint: root.angles ? Theme.text-muted : Theme.axis-y; label: root.label; enabled: root.enabled; value <=> root.y-text; edited => { root.edited(); } }
-    AxisField { axis: root.angles ? "Roll" : "Z"; tint: root.angles ? Theme.text-muted : Theme.axis-z; label: root.label; enabled: root.enabled; value <=> root.z-text; edited => { root.edited(); } }
+    AxisField { axis: root.angles ? "Pitch" : "X"; tint: root.angles ? Theme.text-muted : Theme.axis-x; label: root.label; enabled: root.enabled; input-type: root.input-type; value <=> root.x-text; edited => { root.edited(); } }
+    AxisField { axis: root.angles ? "Yaw" : "Y"; tint: root.angles ? Theme.text-muted : Theme.axis-y; label: root.label; enabled: root.enabled; input-type: root.input-type; value <=> root.y-text; edited => { root.edited(); } }
+    AxisField { axis: root.angles ? "Roll" : "Z"; tint: root.angles ? Theme.text-muted : Theme.axis-z; label: root.label; enabled: root.enabled; input-type: root.input-type; value <=> root.z-text; edited => { root.edited(); } }
 }
 
 export component VectorRow inherits FieldRow {
     in property <bool> enabled: true;
     in property <bool> angles;
+    in property <InputType> input-type: decimal;
     in-out property <string> x-text;
     in-out property <string> y-text;
     in-out property <string> z-text;
     callback edited();
     inset: false;
-    VectorField { label: root.label; enabled: root.enabled; angles: root.angles; x-text <=> root.x-text; y-text <=> root.y-text; z-text <=> root.z-text; edited => { root.edited(); } }
+    VectorField { label: root.label; enabled: root.enabled; angles: root.angles; input-type: root.input-type; x-text <=> root.x-text; y-text <=> root.y-text; z-text <=> root.z-text; edited => { root.edited(); } }
 }
 
 export component ListFrame inherits Rectangle {

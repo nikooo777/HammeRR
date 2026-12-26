@@ -74,7 +74,9 @@ fn validate(entity: &Entity) -> Result<(), String> {
         }
         let (name, kind) = value
             .split_once(' ')
-            .and_then(|(name, kind)| map_core::light::parameter_name(name).map(|name| (name, kind)))
+            .and_then(|(name, kind)| {
+                map_core::instance_parameters::binding_name(name).map(|name| (name, kind))
+            })
             .ok_or_else(|| format!("{key} requires $identifier type"))?;
         if kind.is_empty()
             || !kind

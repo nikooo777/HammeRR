@@ -214,6 +214,7 @@ struct Snapshot {
 struct LeakRoute {
     job: u64,
     snapshot: Snapshot,
+    instance_definitions: Option<u64>,
     leak: compiler::Leak,
 }
 
@@ -234,6 +235,7 @@ struct CompiledMap {
     static_prop_sources: Option<StaticPropSources>,
     instance_dependencies: Option<compiler::instances::DependencyGuard>,
     instance_source_path: Option<PathBuf>,
+    instance_definitions: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -500,7 +502,7 @@ pub struct Session {
     game_run: Option<game::Run>,
     game_exit_reported: bool,
     closing: bool,
-    definitions: Catalog,
+    definitions: Arc<Catalog>,
     definitions_error: Option<String>,
     definitions_serial: u64,
     definitions_load: definitions::LoadState,
@@ -523,6 +525,7 @@ pub struct LaunchRequest {
 pub struct LaunchOrigin {
     generation: u64,
     static_props: bool,
+    instances: bool,
     ticket: Arc<LaunchTicket>,
 }
 
@@ -569,6 +572,7 @@ impl LaunchOrigin {
         Self {
             generation,
             static_props: false,
+            instances: false,
             ticket: Arc::new(LaunchTicket {
                 active: AtomicBool::new(true),
                 cancelled: AtomicBool::new(false),
@@ -708,7 +712,7 @@ impl Session {
         self.clear_model_animation();
         self.content_epoch = self.content_epoch.wrapping_add(1);
         if let Some(origin) = &self.pending_launch
-            && origin.static_props
+            && (origin.static_props || origin.instances)
         {
             origin.ticket.content_changed.store(true, Ordering::Release);
         }
@@ -928,7 +932,7 @@ impl Session {
             game_run: None,
             game_exit_reported: false,
             closing: false,
-            definitions: Catalog::default(),
+            definitions: Arc::default(),
             definitions_error: None,
             definitions_serial: 0,
             definitions_load: definitions::LoadState::default(),
@@ -1589,15 +1593,24 @@ impl Session {
         self.definitions_serial
     }
 
+    fn install_definitions(&mut self, catalog: Catalog) {
+        self.definitions = Arc::new(catalog);
+        self.definitions_error = None;
+        self.definitions_serial += 1;
+        if let Some(origin) = &self.pending_launch
+            && origin.instances
+        {
+            origin.ticket.content_changed.store(true, Ordering::Release);
+        }
+    }
+
     pub fn set_definitions(&mut self, actor: Actor, catalog: Catalog) {
         let count = catalog.classes().count();
         if let Some(config) = &mut self.content_profiles.current {
             config.fgd = catalog.sources.last().cloned();
         }
         self.clear_paint_stroke();
-        self.definitions = catalog;
-        self.definitions_error = None;
-        self.definitions_serial += 1;
+        self.install_definitions(catalog);
         self.changed();
         self.log(actor, format!("loaded {count} entity classes"));
         self.remember_current_map_context();
@@ -1699,17 +1712,28 @@ impl Session {
                 }
             }
         }
-        let values = values.into_iter().collect();
-        if dynamic {
+        let values: Vec<_> = values.into_iter().collect();
+        if dynamic
+            && !values.iter().any(|(key, value)| {
+                (key.eq_ignore_ascii_case("angles") || key.eq_ignore_ascii_case("pitch"))
+                    && map_core::light::parameter_name(value).is_some()
+            })
+        {
             source_formats::bsp::dynamic_light_angles(&values)
                 .map_err(|error| error.to_string())?;
         }
         Ok((classname.into(), values))
     }
 
-    fn template_field(classname: &str, key: &str, value: &str, kind_name: &str) -> bool {
-        compiler::instances::entity_parameter(classname, key, value)
-            .is_some_and(|(_, expected)| kind_name == expected)
+    pub(crate) fn template_field(classname: &str, key: &str, value: &str, kind_name: &str) -> bool {
+        if let Some((_, expected)) = compiler::instances::entity_parameter(classname, key, value) {
+            return kind_name == expected;
+        }
+        map_core::light::parameter_name(value).is_some()
+            && compiler::instances::runtime_class(classname)
+            && !key.eq_ignore_ascii_case("vscripts")
+            && !key.eq_ignore_ascii_case("thinkfunction")
+            && !key.eq_ignore_ascii_case("classname")
     }
 
     fn validate_property(
@@ -1762,6 +1786,7 @@ impl Session {
         if let Some(value) = value
             && (key.eq_ignore_ascii_case("origin") || key.eq_ignore_ascii_case("angles"))
             && fgd::vector(value, 3).is_none()
+            && compiler::instances::entity_parameter(classname, key, value).is_none()
         {
             return Err(format!("{key} expects three finite coordinates"));
         }
@@ -1777,20 +1802,34 @@ impl Session {
     ) -> Result<ObjectId, String> {
         let (classname, properties) =
             self.entity_properties(classname, ClassKind::Point, properties)?;
-        let origin = origin
-            .or_else(|| {
-                properties
-                    .iter()
-                    .find(|(key, _)| key.eq_ignore_ascii_case("origin"))
-                    .and_then(|(_, value)| fgd::vector(value, 3))
-                    .map(|value| DVec3::new(value[0], value[1], value[2]))
-            })
-            .unwrap_or_else(|| self.placement_origin());
-        if !origin.is_finite() {
+        let property = properties
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("origin"));
+        let origin = if property.is_some_and(|(key, value)| {
+            compiler::instances::entity_parameter(&classname, key, value).is_some()
+        }) {
+            if origin.is_some() {
+                return Err(
+                    "Supply either a fixed origin or an instance parameter for origin".into(),
+                );
+            }
+            None
+        } else {
+            Some(
+                origin
+                    .or_else(|| {
+                        property
+                            .and_then(|(_, value)| fgd::vector(value, 3))
+                            .map(|value| DVec3::new(value[0], value[1], value[2]))
+                    })
+                    .unwrap_or_else(|| self.placement_origin()),
+            )
+        };
+        if origin.is_some_and(|point| !point.is_finite()) {
             return Err("origin expects three finite coordinates".into());
         }
         let id = self.edit(actor, &format!("create {classname}"), |tx| {
-            map_core::edit::create_entity(tx, &classname, Some(origin), &properties, Vec::new())
+            map_core::edit::create_entity(tx, &classname, origin, &properties, Vec::new())
         })?;
         self.select(&[id], SelectMode::Replace)?;
         Ok(id)
@@ -2329,8 +2368,8 @@ impl Session {
             .collect::<Vec<_>>();
         let selected = self.selection.clone();
         let links = LinkCheck {
-            catalog: &self.definitions,
             file: MapFile {
+                definitions: &self.definitions,
                 path: self.path.as_deref(),
                 claims: &self.file_claims,
             },
@@ -2669,15 +2708,6 @@ impl Session {
             self.drawing.view += 1;
             return Ok(());
         }
-        let mut without_instance_contents = view;
-        without_instance_contents.instance_contents = previous.instance_contents;
-        if view.instance_contents != previous.instance_contents
-            && without_instance_contents == previous
-        {
-            self.view = view;
-            self.view_serial += 1;
-            return Ok(());
-        }
         let mut without_resource_changes = view;
         without_resource_changes.instance_contents = previous.instance_contents;
         without_resource_changes.entity_images = previous.entity_images;
@@ -2705,6 +2735,7 @@ impl Session {
         without_resource_changes.scene_display = previous.scene_display;
         if without_resource_changes == previous {
             self.view = view;
+            self.preflight_rope_preview();
             self.view_serial += 1;
             return Ok(());
         }
@@ -2726,6 +2757,7 @@ impl Session {
         }
         let rope_changed = self.view.rope_preview != view.rope_preview;
         self.view = view;
+        self.preflight_rope_preview();
         if rope_changed {
             self.rope_preview_view_changed(view.rope_preview);
         }
@@ -3067,7 +3099,10 @@ impl Session {
     pub fn leak(&self) -> Option<&compiler::Leak> {
         self.leak
             .as_ref()
-            .filter(|route| self.current_snapshot(&route.snapshot))
+            .filter(|route| {
+                self.current_snapshot(&route.snapshot)
+                    && !self.instance_definitions_changed(route.instance_definitions)
+            })
             .map(|route| &route.leak)
     }
 
@@ -3116,6 +3151,7 @@ impl Session {
         if let Some(error) = self.instance_dependency_issue(
             compiled.instance_dependencies.as_ref(),
             &compiled.instance_source_path,
+            compiled.instance_definitions,
         ) {
             return Err(format!(
                 "Instance source/dependencies changed since compilation; compile again before launching: {error}"
@@ -3210,6 +3246,10 @@ impl Session {
             .and_then(|compiled| compiled.material_sources.clone());
         let mut origin = LaunchOrigin::new(self.document_generation);
         origin.static_props = static_prop_sources.is_some();
+        origin.instances = self
+            .compiled
+            .as_ref()
+            .is_some_and(|compiled| compiled.instance_dependencies.is_some());
         let request = LaunchRequest {
             native,
             path_claims: self.file_claims.authority(),
@@ -3528,7 +3568,7 @@ impl Session {
                 )
                 .chain(
                     view.rope_preview
-                        .then(|| self.rope_preview_geometry())
+                        .then(|| self.rope_preview_geometry_in(document, view.instance_contents))
                         .into_iter()
                         .flat_map(|preview| {
                             preview
@@ -3688,6 +3728,7 @@ impl Session {
                     .filter(|overlay| references.owners.contains(&overlay.owner))
                     .collect(),
                 points: Vec::new(),
+                brush_targets: references.visible_brush_targets().collect(),
             });
         let document = self
             .model_browser
@@ -3712,7 +3753,15 @@ impl Session {
                 .count();
             layer.points = references.point_helpers(self, view, displayed);
         }
-        let model_guides = self.fgd_model_guides(document, &evaluation, view.entity_model_guides);
+        let model_guides = self.fgd_model_guides(
+            document,
+            &evaluation,
+            view.entity_model_guides,
+            layer
+                .as_mut()
+                .map(|layer| layer.points.as_mut_slice())
+                .unwrap_or_default(),
+        );
         let mut lighting =
             lighting_preview::prepare(self, document.vmf(), &evaluation.objects, view, &references);
         let baked_surfaces = allow_baked_surfaces && self.baked_surfaces_visible();
@@ -3778,7 +3827,7 @@ impl Session {
             }
         };
         let mut rope_error = None;
-        let preview = self.rope_preview_geometry_in(document);
+        let preview = self.rope_preview_geometry_in(document, references.mesh.is_some());
         if let Some(appearance) = self.rope_preview_appearance()
             && let Err(error) =
                 mesh.append_rope_preview(&preview, &appearance, &selected, view.selection_tint)

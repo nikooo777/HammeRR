@@ -35,6 +35,7 @@ mod spawn_collision;
 pub use spawn_collision::{
     BrushCollisionPose, BrushCollisionScene, RuntimePropPose, initial_prop_collision_pose,
 };
+pub(crate) use spawn_collision::{collision_number, slide_projection};
 
 #[path = "cubemaps.rs"]
 mod cubemaps;

@@ -72,15 +72,14 @@ pub(super) fn admit(entity: &Entity) -> Result<(), String> {
             ));
         }
         match key {
-            "classname" | "material" | "sides" | "BasisOrigin" | "BasisNormal" | "BasisU"
-            | "BasisV" | "uv0" | "uv1" | "uv2" | "uv3" | "RenderOrder" | "StartU" | "EndU"
-            | "StartV" | "EndV" | "fademindist" | "fademaxdist" | "origin" => {}
+            "classname" | "targetname" | "material" | "sides" | "BasisOrigin" | "BasisNormal"
+            | "BasisU" | "BasisV" | "uv0" | "uv1" | "uv2" | "uv3" | "RenderOrder" | "StartU"
+            | "EndU" | "StartV" | "EndV" | "fademindist" | "fademaxdist" | "origin" => {}
             "angles" if vector(entity, "angles")? == DVec3::ZERO => {}
             "angle" if value.trim().parse::<f64>().ok() == Some(0.0) => {}
             "spawnflags" | "mindxlevel" | "maxdxlevel"
                 if value.trim().parse::<u32>().ok() == Some(0) => {}
-            "targetname" | "target" | "parentname" | "name" | "globalname" | "killtarget"
-            | "lightingorigin" => {
+            "target" | "parentname" | "name" | "globalname" | "killtarget" | "lightingorigin" => {
                 if !value.is_empty() {
                     return Err(format!("Child overlay requires exactly empty {key}"));
                 }

@@ -551,8 +551,8 @@ pub(in crate::session) fn reference_row(
 ) -> Result<(Report, Option<Instance>), &'static str> {
     let class = session
         .definitions()
-        .class("env_sprite")
-        .ok_or("Load an FGD with an env_sprite definition to preview sprites")?;
+        .class(entity.classname().unwrap_or_default())
+        .ok_or("Load an FGD with a matching sprite definition to preview this sprite")?;
     let facts = Facts::for_entity(entity, class, invalid_size);
     Ok(resolve(
         session,

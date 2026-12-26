@@ -36,14 +36,24 @@ The nested replacement reads `$RoomLight` only from its immediately containing r
 For more levels, declare an explicit forwarding slot at every step. `$Lamp $Lamp` passes the same name from the parent; it does not refer to itself or another slot in the same helper.
 The root supplies literals. Up to four helper levels and ten replacement slots per helper are supported.
 
-The forwarding operand must be exactly one whole `$identifier`, without surrounding spaces or embedded text. The final `$name literal` field must fit 512 bytes, including its local name and separating space.
+A slot can combine text and parameters, such as `$Finish brick/$Pattern`.
+The final name, space and value must fit 512 bytes.
 Missing, duplicate or unused declarations fail. Passing a value into an unused descendant slot still fails, and invalid field values fail before compile-region filtering.
 Use the same steps for [static](instances.md#static-props-per-reference) or [runtime props](instances.md#runtime-props-per-reference).
 For example, pass `$Finish $RoomFinish` to the child and `$RoomFinish 1` to its parent.
 You can also [bind brush materials](instances.md#brush-materials-per-reference).
-Keep file paths literal. You can [bind a nested name and style](instances.md#names-and-parameters).
+### Set a nested file or transform
 
-The ordinary property controls and **Edit instance reference…** retain forwarding text. A map whose own references need parent values cannot refresh or compile alone, including **Fullbright**. **Check file** still confirms presence only.
+1. Edit the reference in the middle map. Set **Map file** to `parts/$Wing.vmf`.
+2. For a single coordinate, type `$Height` in **Position** Z. For a complete
+   vector, type `$Offset` in X and clear Y and Z. **Rotation** works the same way.
+3. Save the middle map. In the outer reference set `$Wing east` and
+   `$Height 64` or `$Offset 0 0 64`. Use one slot per value.
+4. Click **Refresh contents** in the outer map. Check the resolved placements.
+
+**Check file** verifies literal paths only. A file template needs its parent.
+You can save a template. To compile it, use the map that supplies all values.
+Use the same rule for [nested names and styles](instances.md#names-and-parameters).
 
 ## Add static child fog
 
@@ -88,7 +98,7 @@ Both fields keep integer authoring controls for ordinary literals. Replacement s
 
 Unresolved tokens stay as text. They exclude the lamp from authored-lighting preview and prevent standalone compilation, including **Fullbright**.
 Refresh **Instance contents** in the parent to [preview the resolved lights](instance-contents.md#show-surfaces-and-lights).
-Only immediate child point/spot distances consume these bindings. Use [explicit forwarding](#forward-light-values-through-nested-references) to pass values through more helpers. Environment distances and embedded tokens remain unsupported.
+Only immediate child point/spot distances consume these bindings. Use [explicit forwarding](#forward-light-values-through-nested-references) to pass values through more helpers. Do not use point-light distances on a sun.
 
 ## Bind legacy light attenuation
 
@@ -102,7 +112,7 @@ An effective all-zero triple uses ordinary constant falloff. Absent or empty coe
 A positive **50 percent falloff distance** selects percentage falloff instead, leaving the legacy coefficients unused.
 Unresolved tokens stay as text, exclude the lamp from authored-lighting preview and prevent standalone compilation, including **Fullbright**.
 Only the immediately containing reference supplies values. See [falloff distance and limit bindings](#bind-light-falloff-distances) for `_distance` and `_hardfalloff`.
-Use [explicit forwarding](#forward-light-values-through-nested-references) for more helper levels. Environment attenuation and embedded tokens remain unsupported binding contexts.
+Use [explicit forwarding](#forward-light-values-through-nested-references) for more helper levels. Use these coefficients only on point lights and spotlights.
 
 ## Bind spotlight cones and focus
 
@@ -140,7 +150,7 @@ Only immediate child `light_spot` pitch supports this binding. Sun pitch and ang
 Each reference can supply a finite spread from 0 to 90 degrees. An absent or empty `SunSpreadAngle` property keeps the ordinary default of 0.
 Lit builds retain one global sun across the parent and its children.
 Unresolved tokens stay as text, exclude the sun from authored-lighting preview and prevent standalone compilation, including **Fullbright**.
-Only the immediately containing reference supplies the value; use [explicit forwarding](#forward-light-values-through-nested-references) for more helper levels. Sun angles and pitch and embedded tokens remain unsupported.
+Only the immediately containing reference supplies the value; use [explicit forwarding](#forward-light-values-through-nested-references) for more helper levels. The final spread must be a number.
 
 ## Limits
 

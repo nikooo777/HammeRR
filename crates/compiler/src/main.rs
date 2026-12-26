@@ -12,12 +12,13 @@ use source_formats::vmf::Vmf;
 
 const MAX_PRINTED_LIGHTING_CONTRIBUTORS: usize = 8;
 
-const USAGE: &str = "usage: hammerr-compile <map.vmf> --game <gameinfo.txt> [-o <map.bsp>] [--lighting fullbright|direct_ldr|direct_ldr_hdr] [--terrain-lighting-normals authored|native_client] [--physics none|engine] [--postprocess-order lighting_then_physics|physics_then_lighting] [--sky-quality fast|balanced|detailed] [--lighting-work-limit <units>] [--visibility fast|detailed] [--bounces 0..4] [--smoothing-angle 0..90] [--pack-sky-assets] [--pack-water-assets] [--pack-static-prop-assets] [--bake-static-prop-vertices] [--reflect-static-props] [--brush-texture-shadows] [--colored-texture-shadows] [--refine-ambient-probes] [--radar-overview off|auto|<ceiling-z>] [--generate-reflections] [--reflection-engine-root <directory>] [--reflection-steam-root <directory>]";
+const USAGE: &str = "usage: hammerr-compile <map.vmf> --game <gameinfo.txt> [--fgd <game.fgd>] [-o <map.bsp>] [--lighting fullbright|direct_ldr|direct_ldr_hdr] [--terrain-lighting-normals authored|native_client] [--physics none|engine] [--postprocess-order lighting_then_physics|physics_then_lighting] [--sky-quality fast|balanced|detailed] [--lighting-work-limit <units>] [--visibility fast|detailed] [--bounces 0..4] [--smoothing-angle 0..90] [--pack-sky-assets] [--pack-water-assets] [--pack-static-prop-assets] [--bake-static-prop-vertices] [--reflect-static-props] [--brush-texture-shadows] [--colored-texture-shadows] [--refine-ambient-probes] [--radar-overview off|auto|<ceiling-z>] [--generate-reflections] [--reflection-engine-root <directory>] [--reflection-steam-root <directory>]";
 
 fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let mut map = None;
     let mut game = None;
+    let mut fgd = None;
     let mut destination = None;
     let mut options = Options::default();
     let mut reflection_engine = None;
@@ -44,6 +45,7 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
             Some("--reflection-steam-root") => {
                 reflection_steam = PathBuf::from(args.next().ok_or(USAGE)?)
             }
+            Some("--fgd") => fgd = Some(PathBuf::from(args.next().ok_or(USAGE)?)),
             Some("--game") => game = Some(PathBuf::from(args.next().ok_or(USAGE)?)),
             Some("-o" | "--output") => destination = Some(PathBuf::from(args.next().ok_or(USAGE)?)),
             Some("--lighting") => {
@@ -170,9 +172,22 @@ fn run(control: &Control) -> Result<(), Box<dyn std::error::Error>> {
         identity.verify_bytes(source_text.as_bytes())?;
         identity.verify(control)?;
     }
-    let source_context = has_instances
-        .then(|| instances::SourceContext::capture(&map, control))
+    let definitions = fgd
+        .map(|path| {
+            source_formats::fgd::Catalog::load_controlled(&path, &mut || control.checkpoint())
+        })
         .transpose()?;
+    let source_context = if has_instances {
+        let location = match definitions {
+            Some(catalog) => {
+                instances::SourceLocation::capture_with_definitions(&map, catalog.into())?
+            }
+            None => instances::SourceLocation::capture(&map)?,
+        };
+        Some(location.hydrate(control)?)
+    } else {
+        None
+    };
     if let Some(source) = &source_context {
         source.verify_bytes(source_text.as_bytes())?;
     }

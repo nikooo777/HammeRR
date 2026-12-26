@@ -113,7 +113,7 @@ impl EditorServer {
     }
 
     #[tool(
-        description = "Manage Instance contents. Refresh reads the saved child VMFs through four levels, resolves whole-field replacements and scoped names, and checks geometry and materials. Use get_compile_settings.light_value_bindings for fields. Refresh accepts optional background:true. Poll inspect_instance_contents and use its current token for cancel, clear or frame. Frame takes optional reference ids (default selection) and aspect (default 1). Display with set_view or render_view using instance_contents:true in Objects mode. Textured shows child surfaces, a shared water pool, projections and authored prop meshes. lighting_preview includes supported child lights. Refresh after child edits. Use Reload models after asset changes. Does not build the BSP, capture reflections or simulate runtime entities."
+        description = "Manage Instance contents. Refresh reads the saved child VMFs through four levels, resolves whole and embedded replacements and scoped names, and checks geometry and materials. Use get_compile_settings.light_value_bindings for fields. Refresh accepts optional background:true. Poll inspect_instance_contents and use its current token for cancel, clear or frame. Frame takes optional reference ids (default selection) and aspect (default 1). Display with set_view or render_view using instance_contents:true in Objects mode. Textured shows child surfaces, a shared water pool, projections and authored prop meshes. lighting_preview includes supported child lights. Refresh after child edits. Use Reload models after asset changes. Does not build the BSP, capture reflections or simulate runtime entities."
     )]
     pub(in crate::mcp) fn set_instance_contents(
         &self,

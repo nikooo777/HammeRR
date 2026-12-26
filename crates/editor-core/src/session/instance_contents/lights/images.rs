@@ -17,8 +17,8 @@ fn sprite_error(report: &sprites::Report) -> Option<Cow<'static, str>> {
             "render_mode_none" | "sprite_starts_off" | "view_disabled" => return None,
             "scene_image_limit" => "Scene image limit reached",
             "specialized_helper" => "Sprite declaration conflicts with another specialized helper",
-            "brush_or_nonpoint" => "env_sprite requires a point class",
-            "invalid_fgd_size" => "Invalid env_sprite FGD size",
+            "brush_or_nonpoint" => "Sprite requires a point class",
+            "invalid_fgd_size" => "Invalid sprite FGD size",
             "invalid_origin" => "Sprite origin is outside the supported range",
             reason => reason,
         }));
@@ -93,10 +93,11 @@ impl<'a> Images<'a> {
             source,
             entity: &source.entity,
             helper: &source.style.helper,
-            image_error: None,
+            has_model: source.model,
+            resource_error: None,
             icon: None,
         };
-        if source.style.sprite && (view.sprite_resources || guides.is_some()) {
+        if !source.model && source.style.sprite && (view.sprite_resources || guides.is_some()) {
             match sprites::reference_row(
                 session,
                 point.entity,
@@ -106,7 +107,7 @@ impl<'a> Images<'a> {
                 true,
             ) {
                 Ok((report, icon)) => {
-                    point.image_error = sprite_error(&report);
+                    point.resource_error = sprite_error(&report);
                     point.icon = icon;
                     if let Some(guides) = guides {
                         guides.push_reference(
@@ -117,13 +118,13 @@ impl<'a> Images<'a> {
                         );
                     }
                 }
-                Err(error) => point.image_error = Some(Cow::Borrowed(error)),
+                Err(error) => point.resource_error = Some(Cow::Borrowed(error)),
             }
         } else if let Some(path) = source.icon_path() {
             let library = &session.materials.icons;
             let asset = if !view.entity_images || self.displayed >= MAX_INSTANCES {
                 if view.entity_images {
-                    point.image_error = Some(Cow::Borrowed("Scene icon limit reached"));
+                    point.resource_error = Some(Cow::Borrowed("Scene icon limit reached"));
                 }
                 library
                     .cached(path)
@@ -158,8 +159,17 @@ impl Presentation {
     ) -> Vec<Point<'a>> {
         let mut images = Images::new(displayed);
         let mut points = Vec::with_capacity(self.points.len());
+        let cached = session.cached_instance_models();
+        let geometry = cached
+            .as_ref()
+            .and_then(|cached| cached.result.as_ref().ok());
         for source in self.visible_points() {
-            points.push(images.point(session, source, view, None));
+            let mut point = images.point(session, source, view, None);
+            if let Some(error) = geometry.and_then(|g| g.fallback.get(&source.entity.id)) {
+                point.has_model = false;
+                point.resource_error = error.clone().map(Cow::Owned);
+            }
+            points.push(point);
         }
         points
     }
@@ -183,11 +193,11 @@ impl Session {
         }
         let Some(ready) = self
             .current_instance_contents()
-            .filter(|ready| ready.stats.sprites != 0)
+            .filter(|ready| ready.point_budget.sprites > 0)
         else {
             return;
         };
-        if !ready.props.is_empty() && self.prepare_instance_models(ready).result.is_err() {
+        if ready.point_budget.models > 0 && self.prepare_instance_models(ready).result.is_err() {
             return;
         }
         let owners = self.visible_instance_owners(ready);

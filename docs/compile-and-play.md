@@ -178,6 +178,10 @@ For a basic areaportal:
 3. Choose **Initial State**, and name it if logic must control it.
 4. Compile and inspect **Visibility areas**, **Areaportals** and diagnostics.
 
+In a child VMF, place the portal across the final opening. Keep its
+rendered and foreground models in that child. The compiler scopes these
+names per copy and checks the area boundaries in the assembled map.
+
 For a fading portal window:
 
 1. Use **Tie to entity… → func_areaportalwindow**. Set **Rendered Window** to the
@@ -441,8 +445,9 @@ See [overlays](overlays.md).
 
 ## Referenced assemblies
 
-Saved child VMFs compile through checked instance transforms.
-Keep child sources available, then inspect dependency errors before building.
+For [assemblies](instances.md), keep each child VMF under the saved parent.
+Load the game FGD before you build. After a definition change, load the
+contents again and rebuild.
 See [instances](instances.md) for supported entities and limitations.
 
 ## Compile regions

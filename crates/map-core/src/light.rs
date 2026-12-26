@@ -5,21 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{brush::BrushGeometry, overlay};
 
-const MAX_PARAMETER_NAME_BYTES: usize = 64;
-
 pub fn parameter_name(value: &str) -> Option<&str> {
-    let name = value.strip_prefix('$')?;
-    let bytes = name.as_bytes();
-    if bytes.is_empty()
-        || bytes.len() > MAX_PARAMETER_NAME_BYTES
-        || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_')
-        || !bytes
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-    {
-        return None;
-    }
-    Some(name)
+    crate::instance_parameters::parameter_tokens(value)
+        .next()
+        .map(|(_, name)| name)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,7 +206,7 @@ pub(crate) fn is_left_out_as(entity: &Entity, classname: &str) -> bool {
     entity.hidden || needs_brush() && entity.solids.iter().all(|solid| solid.hidden)
 }
 
-pub(crate) fn exists_in_game(entity: &Entity) -> bool {
+pub fn exists_in_game(entity: &Entity) -> bool {
     own_class_in_game(entity).is_some()
 }
 

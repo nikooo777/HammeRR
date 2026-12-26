@@ -285,7 +285,7 @@ impl Plan {
     /// The names of the instance that was placed last are used now.
     pub fn keep_placed(&mut self) {
         let placed = std::mem::take(&mut self.registry.placed);
-        self.registry.generated.extend(placed);
+        self.registry.generated.extend(placed.into_keys());
     }
 
     /// Others can use the names of an instance that is left out. It still counts
@@ -299,29 +299,53 @@ impl Plan {
         &mut self,
         entity: &mut Entity,
         kind: entities::Kind,
+        graph: &runtime::Graph<'_>,
         occurrence: &OccurrencePath,
         work: &mut usize,
         control: &Control,
     ) -> Result<(), NameError> {
-        use entities::Kind;
-        let key = match kind {
-            Kind::LightingOrigin | Kind::SpotlightTarget | Kind::Sprite | Kind::RuntimeProp => {
-                "targetname"
-            }
-            Kind::Spot => "target",
-            Kind::StaticProp => "lightingorigin",
-            _ => return Ok(()),
-        };
-        let Some(raw) = entity.properties.get(key).filter(|raw| !raw.is_empty()) else {
-            return Ok(());
-        };
-        let path = occurrence.steps().map(|step| step.helper);
-        let name = self.compose(&path.collect::<Vec<_>>(), raw, work, control)?;
-        charge(work, key.len() + name.len() + 1, control)?;
-        if key == "targetname" {
-            self.registry.insert(kind, &name, work, control)?;
+        let path = occurrence
+            .steps()
+            .map(|step| step.helper)
+            .collect::<Vec<_>>();
+        let raw = entity
+            .properties
+            .unique("targetname")?
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned);
+        if let Some(name) = &raw {
+            component(name)?;
         }
-        entity.properties.set(key, name);
+        let scope = |value: &str, work: &mut usize| {
+            if value.starts_with('!') {
+                return Ok(value.to_owned());
+            }
+            if let Some(prefix) = value.strip_suffix('*') {
+                if !prefix.starts_with('@')
+                    && self
+                        .scopes
+                        .get(&path)
+                        .is_some_and(|scope| scope.style == Fixup::Postfix)
+                {
+                    return Err("An instance wildcard cannot be isolated with Postfix. Use Prefix or an exact name".into());
+                }
+                if !prefix.is_empty() {
+                    component(prefix)?;
+                }
+            } else {
+                component(value)?;
+            }
+            self.compose(&path, value, work, control)
+        };
+        graph.remap(entity, scope, work, control)?;
+        if let Some(raw) = raw {
+            let name = entity
+                .properties
+                .get("targetname")
+                .ok_or("Missing remapped name")?;
+            self.registry
+                .insert(kind, name, &path, &raw, work, control)?;
+        }
         Ok(())
     }
 
@@ -507,7 +531,7 @@ struct Registry {
     entities: BTreeSet<String>,
     generated: BTreeSet<String>,
     /// Names of the instance that is being placed.
-    placed: BTreeSet<String>,
+    placed: BTreeMap<String, (Vec<u32>, String, bool)>,
 }
 
 impl Registry {
@@ -534,6 +558,8 @@ impl Registry {
         &mut self,
         kind: entities::Kind,
         name: &str,
+        path: &[u32],
+        raw: &str,
         work: &mut usize,
         control: &Control,
     ) -> Result<(), NameError> {
@@ -549,11 +575,24 @@ impl Registry {
                 "Scoped {label} name collides with a visible root {root_kind}: {name}"
             )));
         }
-        if self.generated.contains(&folded) || !self.placed.insert(folded) {
+        let unique = matches!(
+            kind,
+            entities::Kind::LightingOrigin | entities::Kind::SpotlightTarget
+        );
+        if self.generated.contains(&folded)
+            || self
+                .placed
+                .get(&folded)
+                .is_some_and(|(scope, original, single)| {
+                    unique || *single || scope != path || original != raw
+                })
+        {
             return Err(NameError::unusable(format!(
                 "Scoped {label} name collides with another generated name: {name}"
             )));
         }
+        self.placed
+            .insert(folded, (path.to_vec(), raw.to_owned(), unique));
         Ok(())
     }
 }

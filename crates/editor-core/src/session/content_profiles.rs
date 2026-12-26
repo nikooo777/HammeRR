@@ -730,9 +730,7 @@ impl Session {
     fn install_prepared_sources(&mut self, game: Arc<GameFs>, catalog: Catalog) {
         self.game = game;
         self.game_error = None;
-        self.definitions = catalog;
-        self.definitions_error = None;
-        self.definitions_serial += 1;
+        self.install_definitions(catalog);
         self.reset_mounted_content_assets();
         self.changed();
     }

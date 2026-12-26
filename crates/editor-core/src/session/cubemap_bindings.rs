@@ -273,9 +273,10 @@ impl Session {
 
     pub fn cubemap_binding_report_stamp(&self) -> String {
         format!(
-            "{}:{}:{}:{}:{}:{}:{}",
+            "{}:{}:{}:{}:{}:{}:{}:{}",
             self.document_generation,
             self.document.revision(),
+            self.definitions_serial,
             self.build_content_epoch(),
             self.compile_options().brush_texture_shadows,
             self.cubemap_binding_namespace()

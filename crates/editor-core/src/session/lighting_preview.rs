@@ -170,6 +170,7 @@ pub(super) fn prepare(
     let visible_entities = entities
         .clone()
         .map(|(entity, _)| entity)
+        .chain(references.visible_brush_targets())
         .collect::<Vec<_>>();
     let targets =
         map_core::light::scene_targets(&visible_entities, |name| session.is_origin_material(name));

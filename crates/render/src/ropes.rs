@@ -38,6 +38,8 @@ pub struct Issue {
 
 #[derive(Debug, Clone)]
 pub struct Link {
+    pub owner: u32,
+    pub target_owner: Option<u32>,
     pub source: u32,
     pub target: Option<u32>,
     pub points: Vec<DVec3>,
@@ -212,7 +214,7 @@ impl Link {
             .filter_map(|triangle| map_core::query::ray_triangle(&ray, triangle))
             .min_by(f64::total_cmp)?;
         Some(Hit {
-            object: ObjectId::Entity(self.source),
+            object: ObjectId::Entity(self.owner),
             solid: None,
             side: None,
             distance,
@@ -303,6 +305,8 @@ pub fn prepare_with_endpoints(
             }
             let endpoints = resolve(source, target)?;
             Ok(Some(Span {
+                owner: source.id,
+                target_owner: target.map(|target| target.id),
                 source: source.id,
                 target: target.map(|target| target.id),
                 endpoints,

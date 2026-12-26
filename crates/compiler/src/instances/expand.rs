@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use map_core::{EditError, Transaction, edit};
@@ -6,19 +7,18 @@ use source_formats::keyvalues;
 use super::*;
 
 struct Child {
-    vmf: Vmf,
+    vmf: Arc<Vmf>,
     identity: FileIdentity,
     bytes: usize,
-    names: names::LocalIndex,
-    /// Where the visible instances in this file are.
-    nested: Vec<usize>,
     binding_parameters: bool,
-    targets: targets::LocalIndex,
+    region: bool,
     ordering: Arc<ordering::ScopePlan>,
 }
 
 /// How much looking at a root instance and its files took.
 pub(super) struct Survey {
+    scenes: VecDeque<Arc<Vmf>>,
+    region_excluded: usize,
     work: usize,
 }
 
@@ -33,11 +33,10 @@ struct Placed {
     misnamed: Option<Diagnostic>,
     /// Why it cannot be placed, and where in it.
     problem: Option<NameError>,
-    /// What the survey already counted.
-    repeated_work: usize,
 }
 
-struct EntitySpec {
+struct EntitySpec<'a> {
+    graph: &'a runtime::Graph<'a>,
     kind: entities::Kind,
     binding: Option<crate::lighting_origins::Binding>,
 }
@@ -331,24 +330,22 @@ impl<'a> Expansion<'a> {
             &mut self.file_work,
             self.control,
         )?);
-        let targets = targets::LocalIndex::new(&child, &mut self.file_work, self.control)?;
-        let positions = targets.positions(&mut self.file_work, self.control)?;
-        child_admission(&child, self.control, &positions)?;
+        child_metadata(&child)?;
+        let region = map_core::compile_region::active(&child)
+            .map_err(|error| error.to_string())?
+            .is_some();
         let declaration = parameter_declaration(&child).map_err(|error| error.message)?;
-        if self.purpose.is_collapse() {
-            collapse::child(&child)?;
-            if self.purpose.materials().is_none()
-                && child
+        if self.purpose.is_collapse()
+            && let Some(id) = declaration
+        {
+            collapse::helper(
+                child
                     .entities
                     .iter()
-                    .any(|entity| !entity.hidden && brush_models::is_model(entity))
-            {
-                return Err(
-                    "Editable brush-model collapse requires material-aware preparation".into(),
-                );
-            }
+                    .find(|entity| entity.id == id)
+                    .unwrap(),
+            )?;
         }
-        drop(positions);
         if let Some(id) = declaration {
             child.entities.retain(|entity| entity.id != id);
         }
@@ -379,17 +376,11 @@ impl<'a> Expansion<'a> {
                 owner.origin(),
             ));
         }
-        let names = names::LocalIndex::new(&child, &mut self.file_work, self.control)?;
-        let entities = child.entities.iter().enumerate();
-        let nested = entities.filter(|(_, entity)| !entity.hidden && is_instance(entity));
-        let nested = nested.map(|(index, _)| index).collect();
         Ok(Child {
-            nested,
+            region,
             binding_parameters: bindings::needs_bindings(&child),
-            names,
-            targets,
             ordering,
-            vmf: child,
+            vmf: Arc::new(child),
             identity,
             bytes: input.len(),
         })
@@ -404,7 +395,11 @@ impl<'a> Expansion<'a> {
         }
         admit_helper(root, false)?;
         let unavailable = MAX_GEOMETRY_WORK.saturating_sub(allowance);
-        let mut survey = Survey { work: unavailable };
+        let mut survey = Survey {
+            work: unavailable,
+            scenes: VecDeque::new(),
+            region_excluded: 0,
+        };
         let mut path = Vec::with_capacity(MAX_EXPANSION_DEPTH);
         let mut ancestors = vec![self.source.root.clone()];
         let surveyed =
@@ -442,25 +437,79 @@ impl<'a> Expansion<'a> {
         let within = |error: NameError| error.within(instance(&relative));
         let bindings = bindings::Bindings::new(helper)?;
         let (size, template) = (child.bytes, child.binding_parameters);
-        bindings
-            .check_child(&child.vmf, size, template, &mut survey.work, self.control)
-            .map_err(within)?;
-        path.push(helper.id);
-        ancestors.push(child.identity.clone());
-        let order = Arc::clone(&child.ordering);
-        self.names
-            .capture(helper, path.clone(), order, &mut survey.work, self.control)?;
-        for &index in &child.nested {
-            let nested = &child.vmf.entities[index];
-            let effective = bindings
-                .resolve(
-                    nested,
-                    |entity| admit_helper(entity, false),
+        let mut scene = Arc::clone(&child.vmf);
+        let mut order = Arc::clone(&child.ordering);
+        if template || !bindings.is_empty() || child.region {
+            names::charge(&mut survey.work, size, self.control)?;
+            let effective = Arc::make_mut(&mut scene);
+            if template || !bindings.is_empty() {
+                bindings
+                    .apply_child(
+                        effective,
+                        size,
+                        self.source.definitions(),
+                        &mut survey.work,
+                        self.control,
+                    )
+                    .map_err(within)?;
+            }
+            if child.region {
+                if let Some((game, _)) = self.purpose.materials() {
+                    self.prepare_materials(game);
+                }
+                if let Some((message, omitted)) = regions::filter(
+                    effective,
+                    Arc::make_mut(&mut order),
+                    self.materials.as_mut(),
+                    self.purpose,
                     &mut survey.work,
                     self.control,
                 )
+                .map_err(NameError::from)
+                .map_err(within)?
+                {
+                    survey.region_excluded += omitted;
+                    self.report.diagnostics.push(Diagnostic::warning(
+                        format!("Instance {relative}: {message}"),
+                        Some(format!("entity:{}", owner.id)),
+                        owner.origin(),
+                    ));
+                }
+            }
+            if template || !bindings.is_empty() {
+                self.bound_surfaces(&child.vmf, effective)
+                    .map_err(NameError::from)
+                    .map_err(within)?;
+            }
+        }
+        if self.purpose.is_collapse() {
+            collapse::child(&scene)
+                .map_err(NameError::from)
+                .map_err(within)?;
+            if self.purpose.materials().is_none()
+                && scene
+                    .entities
+                    .iter()
+                    .any(|e| !e.hidden && brush_models::is_model(e))
+            {
+                return Err(within(
+                    "Editable brush-model collapse requires material-aware preparation".into(),
+                ));
+            }
+        }
+        path.push(helper.id);
+        ancestors.push(child.identity.clone());
+        self.names
+            .capture(helper, path.clone(), order, &mut survey.work, self.control)?;
+        survey.scenes.push_back(Arc::clone(&scene));
+        for nested in scene
+            .entities
+            .iter()
+            .filter(|e| !e.hidden && is_instance(e))
+        {
+            admit_helper(nested, false)
                 .map_err(|error| within(error.within(format!("Child instance {}", nested.id))))?;
-            self.survey_placement(&effective, owner, path, ancestors, placements, survey)
+            self.survey_placement(nested, owner, path, ancestors, placements, survey)
                 .map_err(within)?;
         }
         ancestors.pop();
@@ -479,7 +528,7 @@ impl<'a> Expansion<'a> {
         &mut self,
         document: &mut Document,
         root: &Entity,
-        survey: Survey,
+        mut survey: Survey,
     ) -> Result<(), Diagnostic> {
         let refused = |error: String| refusal(root, error.into());
         self.check_wasted_work().map_err(refused)?;
@@ -492,7 +541,7 @@ impl<'a> Expansion<'a> {
         let before = self.used();
         let placed = document.edit("expand brush instance", |tx| {
             let mut transforms = Vec::with_capacity(MAX_EXPANSION_DEPTH);
-            self.helper(tx, root, root, &mut transforms)
+            self.helper(tx, root, root, &mut transforms, &mut survey.scenes)
         });
         if let Err(error) = placed {
             let Placed {
@@ -502,6 +551,7 @@ impl<'a> Expansion<'a> {
             let problem = problem.unwrap_or_else(|| error.to_string().into());
             return Err(misnamed.unwrap_or_else(|| refusal(root, problem)));
         }
+        self.stats.region_excluded += survey.region_excluded;
         self.keep_placed();
         Ok(())
     }
@@ -512,6 +562,7 @@ impl<'a> Expansion<'a> {
         helper: &Entity,
         owner: &Entity,
         transforms: &mut Vec<edit::Transform>,
+        scenes: &mut VecDeque<Arc<Vmf>>,
     ) -> Result<(), EditError> {
         self.control.checkpoint().map_err(EditError::Invalid)?;
         let depth = transforms.len() + 1;
@@ -520,11 +571,9 @@ impl<'a> Expansion<'a> {
         }
         let relative =
             filename(helper.properties.get("file").unwrap()).map_err(EditError::Invalid)?;
-        let known = self.files.get(&relative).cloned();
-        let child = known
-            .unwrap_or_else(|| Err(format!("Instance {relative} was not read")))
-            .map_err(EditError::Invalid)?;
-        let bindings = bindings::Bindings::new(helper).map_err(EditError::Invalid)?;
+        let scene = scenes
+            .pop_front()
+            .ok_or_else(|| EditError::Invalid(format!("Instance {relative} was not surveyed")))?;
         let angles = vector(helper, "angles").map_err(EditError::Invalid)?;
         transforms.push(edit::Transform {
             translation: vector(helper, "origin").map_err(EditError::Invalid)?,
@@ -547,13 +596,28 @@ impl<'a> Expansion<'a> {
                 .map_err(EditError::Invalid)?,
         );
         let result: Result<(), EditError> = (|| {
-            let target_positions = child
-                .targets
-                .positions(&mut self.work, self.control)
+            let target_positions = targets::positions(&scene, &mut self.work, self.control)
                 .map_err(EditError::Invalid)?;
+            child_admission(
+                &scene,
+                self.control,
+                &target_positions,
+                self.source.definitions(),
+            )
+            .map_err(EditError::Invalid)?;
+            brush_models::check_window_poses(&scene, &mut self.work, self.control)
+                .map_err(EditError::Invalid)?;
+            let local_names = names::LocalIndex::new(&scene, &mut self.work, self.control)
+                .map_err(EditError::Invalid)?;
+            let graph = runtime::Graph::new(
+                &scene,
+                self.source.definitions(),
+                &mut self.work,
+                self.control,
+            )
+            .map_err(EditError::Invalid)?;
             let mut local_helpers = BTreeMap::new();
-            let mut local_sides = child
-                .vmf
+            let mut local_sides = scene
                 .entities
                 .iter()
                 .any(|entity| {
@@ -561,15 +625,14 @@ impl<'a> Expansion<'a> {
                         && (cubemaps::has_manual_bindings(entity) || overlays::is_helper(entity))
                 })
                 .then(BTreeMap::new);
-            let mut displacement_sides = child
-                .vmf
+            let mut displacement_sides = scene
                 .entities
                 .iter()
                 .any(|entity| !entity.hidden && overlays::is_helper(entity))
                 .then(BTreeMap::new);
             let mut manual_cubemaps = Vec::new();
             let mut overlay_bindings = Vec::new();
-            for entity in child.vmf.entities.iter().filter(|entity| {
+            for entity in scene.entities.iter().filter(|entity| {
                 !entity.hidden
                     && matches!(entity.classname(), Some("info_lighting" | "info_target"))
             }) {
@@ -579,6 +642,7 @@ impl<'a> Expansion<'a> {
                         tx,
                         entity,
                         EntitySpec {
+                            graph: &graph,
                             kind,
                             binding: None,
                         },
@@ -595,11 +659,10 @@ impl<'a> Expansion<'a> {
                 names::charge(&mut self.work, 1, self.control).map_err(EditError::Invalid)?;
                 local_helpers.insert(entity.id, generated);
             }
-            for solid in child.vmf.world.solids.iter().filter(|solid| !solid.hidden) {
+            for solid in scene.world.solids.iter().filter(|solid| !solid.hidden) {
                 self.solid(
                     tx,
                     solid,
-                    &bindings,
                     None,
                     owner.id,
                     &relative,
@@ -608,25 +671,15 @@ impl<'a> Expansion<'a> {
                     displacement_sides.as_mut(),
                 )?;
             }
-            for entity in child.vmf.entities.iter().filter(|entity| !entity.hidden) {
+            for entity in scene.entities.iter().filter(|entity| !entity.hidden) {
                 self.control.checkpoint().map_err(EditError::Invalid)?;
                 if entity
                     .classname()
                     .is_some_and(|class| class.eq_ignore_ascii_case("func_instance"))
                 {
-                    let effective = bindings
-                        .resolve(
-                            entity,
-                            |entity| admit_helper(entity, false),
-                            &mut self.placed.repeated_work,
-                            self.control,
-                        )
-                        .map_err(|error| {
-                            EditError::Invalid(format!("Child instance {}: {error}", entity.id))
-                        })?;
-                    self.helper(tx, &effective, owner, transforms)?;
+                    self.helper(tx, entity, owner, transforms, scenes)?;
                 } else if brush_models::is_model(entity) {
-                    self.brush_model(tx, entity, &bindings, owner.id, &relative, transforms)
+                    self.brush_model(tx, entity, &graph, owner.id, &relative, transforms)
                         .map_err(|error| {
                             EditError::Invalid(format!("Child brush model {}: {error}", entity.id))
                         })?;
@@ -636,33 +689,20 @@ impl<'a> Expansion<'a> {
                             EditError::Invalid(format!("Child viscluster {}: {error}", entity.id))
                         })?;
                 } else if occluders::is_helper(entity) {
-                    self.occluder(tx, entity, owner.id, &relative, transforms)
+                    self.occluder(tx, entity, &graph, owner.id, &relative, transforms)
                         .map_err(|error| {
                             EditError::Invalid(format!("Child occluder {}: {error}", entity.id))
                         })?;
                 } else if overlays::is_helper(entity) {
-                    let effective = bindings
-                        .resolve(entity, overlays::admit, &mut self.work, self.control)
-                        .map_err(|error| {
-                            EditError::Invalid(format!("Child overlay {}: {error}", entity.id))
-                        })?;
                     let generated = self
-                        .overlay(tx, &effective, owner.id, &relative, transforms)
+                        .overlay(tx, entity, &graph, owner.id, &relative, transforms)
                         .map_err(|error| {
                             EditError::Invalid(format!("Child overlay {}: {error}", entity.id))
                         })?;
-                    if self.purpose.is_collapse() {
-                        tx.entity_mut(generated)?.editor = entity.editor.clone();
-                    }
                     overlay_bindings.push((entity.id, generated));
                 } else if cubemaps::is_helper(entity) {
-                    let effective = bindings
-                        .resolve(entity, cubemaps::admit, &mut self.work, self.control)
-                        .map_err(|error| {
-                            EditError::Invalid(format!("Child cubemap {}: {error}", entity.id))
-                        })?;
                     let generated = self
-                        .cubemap(tx, &effective, owner.id, &relative, transforms)
+                        .cubemap(tx, entity, owner.id, &relative, transforms)
                         .map_err(|error| {
                             EditError::Invalid(format!("Child cubemap {}: {error}", entity.id))
                         })?;
@@ -680,45 +720,32 @@ impl<'a> Expansion<'a> {
                         continue;
                     }
                     let result: Result<(), EditError> = (|| {
-                        let effective = bindings
-                            .resolve(
-                                entity,
-                                |effective| {
-                                    entities::admit_with_targets(effective, kind, &target_positions)
-                                },
-                                &mut self.work,
-                                self.control,
-                            )
-                            .map_err(EditError::Invalid)?;
                         let mut spec = EntitySpec {
+                            graph: &graph,
                             kind,
                             binding: None,
                         };
                         if matches!(kind, entities::Kind::StaticProp)
-                            && let Some(reference) = effective
+                            && let Some(reference) = entity
                                 .properties
                                 .get("lightingorigin")
                                 .filter(|value| !value.is_empty())
                         {
                             use crate::lighting_origins::Binding;
-                            let binding = child
-                                .names
+                            let binding = local_names
                                 .helpers
                                 .get(reference)
                                 .and_then(|id| local_helpers.get(id))
                                 .copied()
                                 .map_or(Binding::Missing, Binding::Helper);
-                            let bound = entity.properties.get("lightingorigin") != Some(reference);
-                            if bound || self.purpose.is_collapse() {
-                                binding.helper().map_err(|error| {
-                                    EditError::Invalid(format!("{error}: {reference}"))
-                                })?;
-                            }
+                            binding.helper().map_err(|error| {
+                                EditError::Invalid(format!("{error}: {reference}"))
+                            })?;
                             spec.binding = Some(binding);
                         }
                         if matches!(kind, entities::Kind::Spot) {
                             targets::check_poses(
-                                &effective,
+                                entity,
                                 &target_positions,
                                 transforms,
                                 &mut self.work,
@@ -727,7 +754,7 @@ impl<'a> Expansion<'a> {
                             .map_err(EditError::Invalid)?;
                         }
                         let generated =
-                            self.entity(tx, &effective, spec, owner.id, &relative, transforms)?;
+                            self.entity(tx, entity, spec, owner.id, &relative, transforms)?;
                         if self.purpose.is_collapse() {
                             tx.entity_mut(generated)?.editor = entity.editor.clone();
                         }
@@ -740,7 +767,6 @@ impl<'a> Expansion<'a> {
                     self.detail(
                         tx,
                         entity,
-                        &bindings,
                         owner.id,
                         &relative,
                         transforms,
@@ -786,22 +812,48 @@ impl<'a> Expansion<'a> {
         })
     }
 
+    fn runtime_helper(
+        &mut self,
+        tx: &mut Transaction<'_>,
+        original: &Entity,
+        graph: &runtime::Graph<'_>,
+        owner: u32,
+        relative: &str,
+        transforms: &[edit::Transform],
+    ) -> Result<Entity, EditError> {
+        let class = original
+            .classname()
+            .ok_or_else(|| EditError::Invalid("Child helper needs a classname".into()))?;
+        let mut entity = Entity::new(tx.new_object_id()?, class);
+        entity.properties = original.properties.clone();
+        entity.connections = original.connections.clone();
+        self.name(
+            &mut entity,
+            original,
+            entities::Kind::Runtime,
+            graph,
+            owner,
+            relative,
+            transforms,
+        )?;
+        if self.purpose.is_collapse() {
+            entity.editor = original.editor.clone();
+        }
+        Ok(entity)
+    }
+
     fn overlay(
         &mut self,
         tx: &mut Transaction<'_>,
         original: &Entity,
+        graph: &runtime::Graph<'_>,
         owner: u32,
         relative: &str,
         transforms: &[edit::Transform],
     ) -> Result<u32, EditError> {
         self.control.checkpoint().map_err(EditError::Invalid)?;
         self.objects = self.objects.saturating_add(1);
-        let property_bytes = original
-            .properties
-            .iter()
-            .try_fold(0_usize, |bytes, (key, value)| {
-                bytes.checked_add(key.len())?.checked_add(value.len())
-            });
+        let property_bytes = runtime::field_bytes(original);
         let work = property_bytes
             .and_then(|bytes| bytes.checked_add(overlays::POSE_WORK))
             .and_then(|work| work.checked_mul(transforms.len() + 2))
@@ -816,11 +868,7 @@ impl<'a> Expansion<'a> {
         }
         self.work = work;
         overlays::check_pose(original).map_err(EditError::Invalid)?;
-        let mut entity = original.clone();
-        entity.id = tx.new_object_id()?;
-        if !self.purpose.is_collapse() {
-            entity.editor = None;
-        }
+        let mut entity = self.runtime_helper(tx, original, graph, owner, relative, transforms)?;
         for transform in transforms.iter().rev() {
             self.control.checkpoint().map_err(EditError::Invalid)?;
             overlays::transform(&mut entity, *transform)?;
@@ -892,6 +940,7 @@ impl<'a> Expansion<'a> {
         &mut self,
         tx: &mut Transaction<'_>,
         original: &Entity,
+        graph: &runtime::Graph<'_>,
         owner: u32,
         relative: &str,
         transforms: &[edit::Transform],
@@ -902,12 +951,7 @@ impl<'a> Expansion<'a> {
         };
         self.objects = self.objects.saturating_add(1 + shape.brushes);
         self.sides = self.sides.saturating_add(shape.sides);
-        let property_bytes = original
-            .properties
-            .iter()
-            .try_fold(0_usize, |bytes, (key, value)| {
-                bytes.checked_add(key.len())?.checked_add(value.len())
-            });
+        let property_bytes = runtime::field_bytes(original);
         let work = original
             .solids
             .iter()
@@ -937,12 +981,7 @@ impl<'a> Expansion<'a> {
         }
         self.work = work;
         occluders::check_pose(original, self.control).map_err(EditError::Invalid)?;
-        let mut entity = original.clone();
-        entity.id = tx.new_object_id()?;
-        if !self.purpose.is_collapse() {
-            entity.editor = None;
-        }
-        entity.solids.clear();
+        let mut entity = self.runtime_helper(tx, original, graph, owner, relative, transforms)?;
         self.record_origin(
             format!("entity:{}", entity.id),
             (owner, relative.to_owned(), original.id, None),
@@ -998,6 +1037,45 @@ impl<'a> Expansion<'a> {
         }
     }
 
+    fn bound_surfaces(&mut self, template: &Vmf, effective: &Vmf) -> Result<(), String> {
+        fn surfaces(vmf: &Vmf) -> impl Iterator<Item = &Solid> {
+            vmf.world
+                .solids
+                .iter()
+                .chain(
+                    vmf.entities
+                        .iter()
+                        .filter(|e| {
+                            !e.hidden
+                                && (map_core::brush::is_detail(e)
+                                    || occluders::is_helper(e)
+                                    || visclusters::is_helper(e))
+                        })
+                        .flat_map(|e| &e.solids),
+                )
+                .filter(|s| !s.hidden)
+        }
+        let original = surfaces(template)
+            .flat_map(|s| &s.sides)
+            .map(|s| (s.id, &s.material))
+            .collect::<BTreeMap<_, _>>();
+        for solid in surfaces(effective) {
+            for side in &solid.sides {
+                if let Some(before) = original.get(&side.id)
+                    && **before != side.material
+                {
+                    self.check_bound_material(side).map_err(|error| {
+                        format!(
+                            "Child brush {} side {} cannot use material binding {}. {error}",
+                            solid.id, side.id, before
+                        )
+                    })?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn check_bound_material(&mut self, side: &source_formats::vmf::Side) -> Result<(), String> {
         use source_formats::bsp::contents;
 
@@ -1021,7 +1099,7 @@ impl<'a> Expansion<'a> {
         }
         if info.contents & (contents::ORIGIN | contents::AREAPORTAL) != 0 {
             return Err(
-                "World and detail material bindings cannot use origin or areaportal contents"
+                "World, detail and visibility helper material bindings cannot use origin or areaportal contents"
                     .into(),
             );
         }
@@ -1047,7 +1125,7 @@ impl<'a> Expansion<'a> {
         &mut self,
         tx: &mut Transaction<'_>,
         original: &Entity,
-        bindings: &bindings::Bindings<'_>,
+        graph: &runtime::Graph<'_>,
         owner: u32,
         relative: &str,
         transforms: &[edit::Transform],
@@ -1069,21 +1147,17 @@ impl<'a> Expansion<'a> {
                 "Child {classname} needs upright instances with yaw in multiples of 90 degrees"
             )));
         }
-        let rotation = crate::brush_model_pose::initial_rotation(classname, &original.properties.0)
-            .map_err(EditError::Invalid)?;
+        let portal = brush_models::portal_class(original).is_some();
+        let rotation = if classname == "func_areaportalwindow" {
+            crate::brush_model_pose::initial_window_rotation(&original.properties.0)
+        } else {
+            crate::brush_model_pose::initial_rotation(classname, &original.properties.0)
+        }
+        .map_err(EditError::Invalid)?;
         let lower_pose = self.purpose.materials().is_some() && rotation.is_some();
         self.objects = self.objects.saturating_add(1 + shape.brushes);
         self.sides = self.sides.saturating_add(shape.sides);
-        let resolved = bindings
-            .resolve_properties(original, &mut self.work, self.control)
-            .map_err(EditError::Invalid)?;
-        let property_bytes = resolved
-            .as_ref()
-            .unwrap_or(&original.properties)
-            .iter()
-            .try_fold(0_usize, |bytes, (key, value)| {
-                bytes.checked_add(key.len())?.checked_add(value.len())
-            });
+        let property_bytes = runtime::field_bytes(original);
         let work = transforms
             .len()
             .checked_mul(2)
@@ -1124,20 +1198,15 @@ impl<'a> Expansion<'a> {
         }
         self.work = work;
         let mut source = Entity::new(original.id, classname);
-        let bound = resolved.is_some();
-        source.properties = resolved.unwrap_or_else(|| original.properties.clone());
+        source.properties = original.properties.clone();
+        source.connections = original.connections.clone();
         source
             .solids
             .try_reserve_exact(shape.brushes)
             .map_err(|_| EditError::Invalid("Cannot reserve child brush-model solids".into()))?;
         for solid in original.solids.iter().filter(|solid| !solid.hidden) {
             self.control.checkpoint().map_err(EditError::Invalid)?;
-            source
-                .solids
-                .push(bindings.resolve_solid(solid).map_err(EditError::Invalid)?);
-        }
-        if bound {
-            brush_models::admit(&source).map_err(EditError::Invalid)?;
+            source.solids.push(solid.clone());
         }
         brush_models::check_source(&source, self.control).map_err(EditError::Invalid)?;
         let origins = if let Some((fs, brush_texture_shadows)) = self.purpose.materials() {
@@ -1161,22 +1230,35 @@ impl<'a> Expansion<'a> {
                     validate_origin_custody(&source, &plan, custody).map_err(EditError::Invalid)?,
                 );
             }
-            Some(plan)
+            (!portal).then_some(plan)
         } else {
             None
         };
         let mut entity = Entity::new(tx.new_object_id()?, classname);
         entity.properties = source.properties;
+        entity.connections = source.connections;
+        if portal && lower_pose {
+            entity.properties.set("angles", "0 0 0");
+        }
+        self.name(
+            &mut entity,
+            original,
+            entities::Kind::Runtime,
+            graph,
+            owner,
+            relative,
+            transforms,
+        )?;
         if self.purpose.is_collapse() {
             entity.editor = original.editor.clone();
         }
         if let Some(origins) = &origins
-            && !origins.volumes.is_empty()
+            && (!origins.volumes.is_empty() || entity.properties.get("origin").is_none())
         {
             entity.properties.remove("origin");
             entity.properties.set(
                 "origin",
-                source_formats::vmf::format_vec3(origins.position.unwrap()),
+                source_formats::vmf::format_vec3(origins.position.unwrap_or(DVec3::ZERO)),
             );
         }
         entity
@@ -1243,13 +1325,18 @@ impl<'a> Expansion<'a> {
             }
             entity.solids.push(solid);
         }
-        if origins.is_some() {
-            brush_models::check_pose(&entity, self.control).map_err(EditError::Invalid)?;
+        let source_bounds = if origins.is_some() {
+            let bounds =
+                brush_models::check_pose(&entity, self.control).map_err(EditError::Invalid)?;
             if let Some(rotation) = rotation {
                 brush_models::lower_initial_pose(&mut entity, rotation, self.control)
                     .map_err(EditError::Invalid)?;
             }
-        }
+            Some(bounds)
+        } else {
+            None
+        };
+        let mut placed_bounds = source_bounds;
         let generated = entity.id;
         let id = tx.add_entity(entity)?;
         for transform in transforms.iter().rev() {
@@ -1257,12 +1344,20 @@ impl<'a> Expansion<'a> {
             edit::transform(tx, &[id], *transform)?;
             let entity = tx.entity_mut(generated)?;
             if origins.is_some() {
-                brush_models::check_pose(entity, self.control)
+                placed_bounds = Some(
+                    brush_models::check_pose(entity, self.control).map_err(EditError::Invalid)?,
+                );
             } else {
-                brush_models::check_source(entity, self.control)
+                brush_models::check_source(entity, self.control).map_err(EditError::Invalid)?;
             }
-            .map_err(EditError::Invalid)?;
         }
+        brush_models::transform_motion(
+            tx.entity_mut(generated)?,
+            classname,
+            transforms,
+            source_bounds.zip(placed_bounds),
+        )
+        .map_err(EditError::Invalid)?;
         let mut retained_ids = BTreeSet::new();
         for (position, solid) in retained_origins {
             self.control.checkpoint().map_err(EditError::Invalid)?;
@@ -1308,7 +1403,11 @@ impl<'a> Expansion<'a> {
                     fingerprint,
                 });
         }
-        self.stats.brush_models += 1;
+        if portal {
+            self.stats.areaportals += 1;
+        } else {
+            self.stats.brush_models += 1;
+        }
         if !self.purpose.is_collapse() {
             self.stats.consumed_origin_brushes +=
                 origins.as_ref().map_or(0, |origins| origins.volumes.len());
@@ -1453,7 +1552,7 @@ impl<'a> Expansion<'a> {
         &mut self,
         tx: &mut Transaction<'_>,
         original: &Entity,
-        spec: EntitySpec,
+        spec: EntitySpec<'_>,
         owner: u32,
         relative: &str,
         transforms: &[edit::Transform],
@@ -1461,12 +1560,7 @@ impl<'a> Expansion<'a> {
         let kind = spec.kind;
         self.control.checkpoint().map_err(EditError::Invalid)?;
         self.objects = self.objects.saturating_add(1);
-        let bytes = original
-            .properties
-            .iter()
-            .try_fold(0_usize, |bytes, (key, value)| {
-                bytes.checked_add(key.len())?.checked_add(value.len())
-            });
+        let bytes = runtime::field_bytes(original);
         let work = bytes
             .and_then(|bytes| bytes.checked_mul(transforms.len() + 1))
             .and_then(|work| self.work.checked_add(work));
@@ -1500,7 +1594,15 @@ impl<'a> Expansion<'a> {
             format!("entity:{}", entity.id),
             (owner, relative.to_owned(), original.id, None),
         )?;
-        self.name(&mut entity, original, kind, owner, relative, transforms)?;
+        self.name(
+            &mut entity,
+            original,
+            kind,
+            spec.graph,
+            owner,
+            relative,
+            transforms,
+        )?;
         let id = tx.add_entity(entity)?;
         for transform in transforms.iter().rev() {
             self.control.checkpoint().map_err(EditError::Invalid)?;
@@ -1508,6 +1610,13 @@ impl<'a> Expansion<'a> {
             let ObjectId::Entity(entity) = id else {
                 unreachable!()
             };
+            if matches!(kind, entities::Kind::Runtime) {
+                runtime::transform_fields(
+                    tx.entity_mut(entity)?,
+                    self.source.definitions(),
+                    *transform,
+                )?;
+            }
             if matches!(kind, entities::Kind::StaticProp) {
                 poses.push(props::check_pose(tx.entity_mut(entity)?).map_err(EditError::Invalid)?);
             } else {
@@ -1521,6 +1630,7 @@ impl<'a> Expansion<'a> {
             entities::Kind::Fog => self.stats.fog_controllers += 1,
             entities::Kind::Sprite => self.stats.sprites += 1,
             entities::Kind::RuntimeProp => self.stats.runtime_props += 1,
+            entities::Kind::Runtime => self.stats.runtime_entities += 1,
             entities::Kind::LightingOrigin => self.stats.lighting_origins += 1,
             entities::Kind::SpotlightTarget => self.stats.spotlight_targets += 1,
             entities::Kind::PlayerSpawn => self.stats.player_spawns += 1,
@@ -1539,11 +1649,13 @@ impl<'a> Expansion<'a> {
         Ok(generated)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn name(
         &mut self,
         entity: &mut Entity,
         original: &Entity,
         kind: entities::Kind,
+        graph: &runtime::Graph<'_>,
         owner: u32,
         relative: &str,
         transforms: &[edit::Transform],
@@ -1551,9 +1663,14 @@ impl<'a> Expansion<'a> {
         let Some(occurrence) = &self.current_occurrence else {
             return Ok(());
         };
-        let named = self
-            .names
-            .apply(entity, kind, occurrence, &mut self.work, self.control);
+        let named = self.names.apply(
+            entity,
+            kind,
+            graph,
+            occurrence,
+            &mut self.work,
+            self.control,
+        );
         named.map_err(|error| {
             let reason = EditError::Invalid(error.to_string());
             let error = error
@@ -1579,7 +1696,6 @@ impl<'a> Expansion<'a> {
         &mut self,
         tx: &mut Transaction<'_>,
         original: &Entity,
-        bindings: &bindings::Bindings<'_>,
         owner: u32,
         relative: &str,
         transforms: &[edit::Transform],
@@ -1639,7 +1755,6 @@ impl<'a> Expansion<'a> {
             self.solid(
                 tx,
                 solid,
-                bindings,
                 Some(generated),
                 owner,
                 relative,
@@ -1656,7 +1771,6 @@ impl<'a> Expansion<'a> {
         &mut self,
         tx: &mut Transaction<'_>,
         original: &Solid,
-        bindings: &bindings::Bindings<'_>,
         detail_owner: Option<u32>,
         owner: u32,
         relative: &str,
@@ -1687,20 +1801,8 @@ impl<'a> Expansion<'a> {
         self.terrain
             .expanded(original, transforms.len(), self.control)
             .map_err(EditError::Invalid)?;
-        let mut solid = bindings
-            .resolve_solid(original)
-            .map_err(EditError::Invalid)?;
+        let mut solid = original.clone();
         checked_solid_controlled(&solid, self.control).map_err(EditError::Invalid)?;
-        for (template, side) in original.sides.iter().zip(&solid.sides) {
-            if template.material != side.material {
-                self.check_bound_material(side).map_err(|error| {
-                    EditError::Invalid(format!(
-                        "Child brush {} side {} cannot use material binding {}. {error}",
-                        solid.id, side.id, template.material
-                    ))
-                })?;
-            }
-        }
         if local_sides.is_some() {
             cubemaps::charge_bindings(&mut self.work, original.sides.len() * 2, self.control)
                 .map_err(EditError::Invalid)?;
@@ -1797,7 +1899,7 @@ impl<'a> Expansion<'a> {
         self.names.drop_placed();
         self.current_occurrence = None;
         let work = self.work.saturating_sub(before.work);
-        self.wasted_work += work + placed.repeated_work;
+        self.wasted_work += work;
         self.wasted_terrain_work = self
             .wasted_terrain_work
             .saturating_add(self.terrain.work.saturating_sub(before.terrain.work));

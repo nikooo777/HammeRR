@@ -114,7 +114,7 @@ impl Simulation {
                 if !position_valid(position, span.settings.width) {
                     return Err(format!(
                         "Rope entity:{} initial nodes exceed finite preview bounds",
-                        span.source
+                        span.owner
                     ));
                 }
                 nodes.push(Node {
@@ -234,10 +234,7 @@ impl Simulation {
                     let delta = state.nodes[index].position - state.nodes[index + 1].position;
                     let distance_squared = delta.length_squared();
                     if !distance_squared.is_finite() {
-                        return Err(format!(
-                            "Rope entity:{} has a nonfinite spring",
-                            span.source
-                        ));
+                        return Err(format!("Rope entity:{} has a nonfinite spring", span.owner));
                     }
                     if distance_squared > state.spring * state.spring {
                         let adjustment =
@@ -249,7 +246,7 @@ impl Simulation {
                 if span.settings.collide {
                     for (index, node) in state.nodes.iter_mut().enumerate() {
                         contact(node, trace, &mut self.work).map_err(|error| {
-                            format!("Rope entity:{} node:{index}: {error}", span.source)
+                            format!("Rope entity:{} node:{index}: {error}", span.owner)
                         })?;
                     }
                 }
@@ -271,7 +268,7 @@ impl Simulation {
                 {
                     return Err(format!(
                         "Rope entity:{} simulation exceeds finite ±65536 bounds",
-                        span.source
+                        span.owner
                     ));
                 }
             }
@@ -344,16 +341,18 @@ impl Simulation {
             {
                 return Err(format!(
                     "Rope entity:{} visual curve exceeds preview bounds",
-                    span.source
+                    span.owner
                 ));
             }
             if !points.windows(2).any(|pair| pair[0] != pair[1]) {
                 return Err(format!(
                     "Rope entity:{} has a fully collapsed curve",
-                    span.source
+                    span.owner
                 ));
             }
             links.push(Link {
+                owner: span.owner,
+                target_owner: span.target_owner,
                 source: span.source,
                 target: span.target,
                 points,

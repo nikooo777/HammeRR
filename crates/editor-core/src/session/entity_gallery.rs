@@ -301,7 +301,7 @@ impl Session {
                 Ok(())
             })?;
         let evaluation = self.working_evaluation(&document);
-        let guides = self.fgd_model_guides(&document, &evaluation, true);
+        let guides = self.fgd_model_guides(&document, &evaluation, true, &mut []);
         let images = self.fgd_icon_instances(
             &document,
             &evaluation,

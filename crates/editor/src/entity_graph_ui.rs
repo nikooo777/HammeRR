@@ -24,6 +24,7 @@ struct State {
     report: Option<Inspection>,
     diagram: Option<Diagram>,
     diagram_serial: u64,
+    definitions_serial: u64,
     retired: bool,
 }
 pub struct Form {
@@ -638,6 +639,7 @@ fn inspect(
         report: Some(report),
         diagram,
         diagram_serial: session.entity_graph_diagram_serial(),
+        definitions_serial: session.definitions_serial(),
         retired: false,
     };
     window.set_message("".into());
@@ -945,10 +947,15 @@ impl Form {
             return;
         }
         self.window.set_aspect(aspect);
-        let changed = self.state.borrow().report.as_ref().is_some_and(|report| {
-            report.generation != session.document_generation()
-                || report.revision != session.document().revision()
-        });
+        let changed = {
+            let state = self.state.borrow();
+            state.report.as_ref().is_some_and(|report| {
+                report.generation != session.document_generation()
+                    || report.revision != session.document().revision()
+                    || (report.source_scope == Scope::Expanded
+                        && state.definitions_serial != session.definitions_serial())
+            })
+        };
         if changed {
             refresh(&self.window, session, &self.state);
             return;

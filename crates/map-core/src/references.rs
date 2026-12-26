@@ -457,7 +457,7 @@ fn keeps_path_names(
     Ok(())
 }
 
-fn reference_kind(kind: &str) -> bool {
+pub fn reference_kind(kind: &str) -> bool {
     matches!(kind, "target_destination" | "target_name_or_class")
 }
 
@@ -466,7 +466,19 @@ pub fn is_bomb_mount(classname: Option<&str>, key: &str) -> bool {
         && classname.is_some_and(|name| name.eq_ignore_ascii_case("func_bomb_target"))
 }
 
-fn builtin_target(classname: Option<&str>, key: &str) -> Option<&'static str> {
+pub fn is_script_group(class: &str, key: &str) -> bool {
+    // CS:S exposes group slot 15 as Group16.
+    class.eq_ignore_ascii_case("logic_script")
+        && key.split_at_checked(5).is_some_and(|(prefix, slot)| {
+            prefix.eq_ignore_ascii_case("group")
+                && matches!(
+                    slot.as_bytes(),
+                    [b'0', b'0'..=b'9'] | [b'1', b'0'..=b'4' | b'6']
+                )
+        })
+}
+
+pub fn builtin_target(classname: Option<&str>, key: &str) -> Option<&'static str> {
     if key.eq_ignore_ascii_case("target") && classname.is_some_and(follows_path) {
         Some("Built-in linked path target")
     } else if key.eq_ignore_ascii_case("altpath")
@@ -475,6 +487,12 @@ fn builtin_target(classname: Option<&str>, key: &str) -> Option<&'static str> {
         Some("Built-in path branch target")
     } else if is_bomb_mount(classname, key) {
         Some("Bomb mount target")
+    } else if classname.is_some_and(|class| is_script_group(class, key)) {
+        Some("Script group target")
+    } else if key.eq_ignore_ascii_case("BackgroundBModel")
+        && classname.is_some_and(|class| class.eq_ignore_ascii_case("func_areaportalwindow"))
+    {
+        Some("Foreground window model")
     } else {
         match Lookup::of(classname, key) {
             Lookup::Game => None,

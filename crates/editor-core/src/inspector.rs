@@ -374,17 +374,15 @@ fn field(
             "Stored in the water transition projection. Use Edit overlays… to refit or move it."
                 .into();
     }
-    if compiler::instances::entity_parameter(
-        entity.classname().unwrap_or_default(),
-        &result.key,
-        &result.value,
-    )
-    .is_some()
+    let classname = entity.classname().unwrap_or_default();
+    if compiler::instances::entity_parameter(classname, &result.key, &result.value).is_some()
+        || property.is_some()
+            && crate::session::Session::template_field(classname, &result.key, &result.value, kind)
     {
         if !result.description.is_empty() {
             result.description.push(' ');
         }
-        result.description.push_str("Instance parameter. Bind this entire value with replace01–replace10 on the containing reference. Compile the parent map.");
+        result.description.push_str("Bind each $identifier with replace01–replace10 on the containing reference. Compile the parent map.");
         if matches!(kind, "choices" | "flags" | "integer" | "float") {
             return result;
         }

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use map_core::Document;
 
 use render::models::Instance;
+use render::references::Point;
 use serde::Serialize;
 
 use super::super::{Session, working_region::Evaluation};
@@ -62,6 +63,7 @@ impl Session {
         inspected: Option<u32>,
         enabled: bool,
         admit: bool,
+        references: &[Point<'_>],
     ) -> BTreeMap<u32, (Report, Option<Instance>)> {
         let mut rows = BTreeMap::new();
         let mut preceding_assets = Vec::new();
@@ -70,7 +72,18 @@ impl Session {
         let mut indices = 0;
         let context = super::classification::Context::new(evaluation, self.selection());
         let entities = context.entities(document, inspected, false);
-        for (id, entity) in entities {
+        let roots = entities.into_iter().map(|(id, entity)| (id, entity, None));
+        let children = references
+            .iter()
+            .filter(|point| !point.has_model)
+            .map(|point| {
+                (
+                    point.entity.id,
+                    point.entity,
+                    Some(point.helper.invalid_size),
+                )
+            });
+        for (id, entity, reference) in roots.chain(children) {
             if inspected.is_some_and(|target| id > target) {
                 break;
             }
@@ -89,7 +102,12 @@ impl Session {
             let Some(first) = declarations.first() else {
                 continue;
             };
-            let facts = context.facts(entity, class);
+            let facts = match reference {
+                Some(invalid_size) => {
+                    super::classification::Facts::for_entity(entity, class, invalid_size)
+                }
+                None => context.facts(entity, class),
+            };
             let literal = first.arguments.first().map_or("", String::as_str);
             let mut report = Report {
                 source: "fgd_literal",
@@ -299,6 +317,7 @@ impl Session {
             Some(id),
             self.view().entity_model_guides,
             true,
+            &[],
         )
         .remove(&id)
         .map(|(report, _)| report)
@@ -310,7 +329,7 @@ impl Session {
         evaluation: &Evaluation,
         enabled: bool,
     ) -> BTreeMap<u32, String> {
-        self.fgd_model_rows(document, evaluation, None, enabled, false)
+        self.fgd_model_rows(document, evaluation, None, enabled, false, &[])
             .into_iter()
             .filter_map(|(id, (report, _))| {
                 if report.declaration_supported
@@ -329,12 +348,25 @@ impl Session {
         document: &Document,
         evaluation: &Evaluation,
         enabled: bool,
+        references: &mut [Point<'_>],
     ) -> Vec<Instance> {
         if !enabled {
             return Vec::new();
         }
-        self.fgd_model_rows(document, evaluation, None, enabled, true)
-            .into_values()
+        let rows = self.fgd_model_rows(document, evaluation, None, enabled, true, references);
+        for point in references {
+            if let Some((report, _)) = rows.get(&point.entity.id)
+                && point.resource_error.is_none()
+                && let Some(error) = &report.error
+                && matches!(
+                    report.suppression_reason,
+                    None | Some("scene_geometry_limit")
+                )
+            {
+                point.resource_error = Some(std::borrow::Cow::Owned(error.clone()));
+            }
+        }
+        rows.into_values()
             .filter_map(|(_, instance)| instance)
             .collect()
     }

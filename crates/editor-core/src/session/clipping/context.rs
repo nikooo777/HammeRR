@@ -30,6 +30,7 @@ pub(in crate::session) struct Context {
     path: PathBuf,
     saved: u64,
     content: u64,
+    definitions: u64,
 }
 
 impl Context {
@@ -141,6 +142,7 @@ impl Context {
             path: source.path().to_owned(),
             saved: session.history_save_serial,
             content: session.build_content_epoch(),
+            definitions: session.definitions_serial(),
         };
         Ok(Some(Arc::new(context)))
     }
@@ -154,9 +156,10 @@ impl Context {
         if current_path.as_ref() != Some(&self.path)
             || self.saved != session.history_save_serial
             || self.content != session.build_content_epoch()
+            || self.definitions != session.definitions_serial()
         {
             return Err(
-                "Map path, saved source or content changed; preview the terrain cut again".into(),
+                "Map path, saved source, definitions or content changed; preview the terrain cut again".into(),
             );
         }
         self.dependencies

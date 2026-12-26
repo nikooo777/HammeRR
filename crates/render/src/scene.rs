@@ -1515,7 +1515,7 @@ impl Builder<'_> {
             ),
         };
         let diagnostic = light_helper
-            || reference.is_some_and(|point| point.image_error.is_some() && icon.is_none())
+            || reference.is_some_and(|point| point.resource_error.is_some() && icon.is_none())
             || helper.is_some_and(|helper| !helper.errors.is_empty())
             || icon.is_some_and(|icon| icon.asset.material.is_none());
         if let Some(point) = reference
@@ -1525,7 +1525,7 @@ impl Builder<'_> {
                 .first()
                 .or_else(|| icon.and_then(|icon| icon.asset.report.error.as_ref()))
                 .map(String::as_str)
-                .or(point.image_error.as_deref())
+                .or(point.resource_error.as_deref())
         {
             let issue = SceneIssue::Instance {
                 owner: point.owner,
@@ -2670,11 +2670,13 @@ impl SceneMesh {
             .entities
             .iter()
             .filter(|entity| !entity.hidden && include(ObjectId::Entity(entity.id)))
-            .chain(
-                reference_surfaces
-                    .into_iter()
-                    .flat_map(|layer| layer.points.iter().map(|point| point.entity)),
-            )
+            .chain(reference_surfaces.into_iter().flat_map(|layer| {
+                layer
+                    .points
+                    .iter()
+                    .map(|point| point.entity)
+                    .chain(layer.brush_targets.iter().copied())
+            }))
             .collect::<Vec<_>>();
         let mut is_origin_material = |name: &str| {
             let material = library.load(fs, name);
@@ -2773,9 +2775,12 @@ impl SceneMesh {
         }
 
         if let Some(layer) = reference_surfaces {
-            for point in &layer.points {
+            for point in layer.points.iter().filter(|point| !point.has_model) {
                 let selected = selected.contains(&ObjectId::Entity(point.owner));
-                builder.add_point_entity(point.entity, selected, false, Some(point));
+                let model_guide = model_guides
+                    .iter()
+                    .any(|guide| guide.id == ObjectId::Entity(point.entity.id));
+                builder.add_point_entity(point.entity, selected, model_guide, Some(point));
             }
         }
         if let Some(layer) = reference_surfaces
@@ -2804,7 +2809,15 @@ impl SceneMesh {
             .map(|v| Vec3::from(v.position))
             .chain(builder.helper_bounds.iter().copied())
             .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
-        for instance in model_guides.iter().filter(|instance| include(instance.id)) {
+        for instance in model_guides.iter().filter(|instance| {
+            include(instance.id)
+                || reference_surfaces.is_some_and(|layer| {
+                    layer
+                        .points
+                        .iter()
+                        .any(|point| instance.id == ObjectId::Entity(point.entity.id))
+                })
+        }) {
             builder.add_model_with_material(instance, false, Some(MaterialLibrary::EDITOR));
             builder.stats.model_entities -= 1;
             builder.stats.fgd_model_helpers += 1;

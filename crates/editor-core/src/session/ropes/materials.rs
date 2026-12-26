@@ -67,7 +67,7 @@ pub(in crate::session) fn prepare(
             let asset = Asset::load(&link.material, &mut |path, maximum| {
                 observe(&sources, game, path, maximum, control)
             })
-            .map_err(|error| format!("entity:{}: {error}", link.source))?;
+            .map_err(|error| format!("entity:{}: {error}", link.owner))?;
             decoded_bytes = decoded_bytes
                 .checked_add(asset.decoded_bytes)
                 .ok_or("Rope decoded texture total overflow")?;

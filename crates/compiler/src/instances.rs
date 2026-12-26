@@ -2,9 +2,11 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use glam::DVec3;
 use map_core::{BrushGeometry, Document, ObjectId};
+use source_formats::fgd::Catalog;
 use source_formats::gamefs::GameFs;
 use source_formats::vmf::{Entity, Solid, Vmf, parse_vec3};
 
@@ -27,6 +29,8 @@ mod occurrences;
 mod ordering;
 mod overlays;
 mod props;
+mod regions;
+mod runtime;
 mod spawns;
 mod sprites;
 mod targets;
@@ -38,7 +42,7 @@ pub(crate) fn admit_static_prop(entity: &Entity) -> Result<(), String> {
 }
 
 pub use bindings::{unresolved_material, unresolved_parameter};
-pub use brush_models::is_model as is_brush_model;
+pub use brush_models::{is_model as is_brush_model, material_owners};
 pub(crate) use collapse::custodied_origin as validate_origin_custody;
 pub use collapse::{CollapseEntityKind, collapse_entity_kind, remap_collapsed_entity_sides};
 pub use cubemaps::remap_collapsed_cubemap_sides;
@@ -53,6 +57,7 @@ pub use occurrences::{MAX_OCCURRENCE_BYTES, OccurrencePath, OccurrenceStep, seri
 pub use ordering::{
     ExtractionOrder, collapse_root_order, extraction_order, remap_collapsed_ordering,
 };
+pub use runtime::runtime_class;
 
 pub const MAX_INSTANCES: usize = map_core::instance_order::MAX_SLOTS;
 pub use map_core::instance_order::MAX_EXPANSION_DEPTH;
@@ -81,6 +86,7 @@ pub const MAX_PREVIEW_MATERIAL_LOOKUPS: usize = 4096;
 
 #[derive(Clone, Debug)]
 pub struct SourceLocation {
+    definitions: Arc<Catalog>,
     requested: PathBuf,
     alias: FileStamp,
     directory_alias: Option<FileStamp>,
@@ -154,6 +160,10 @@ impl ReferencePath {
 
 impl SourceLocation {
     pub fn capture(path: &Path) -> io::Result<Self> {
+        Self::capture_with_definitions(path, Arc::default())
+    }
+
+    pub fn capture_with_definitions(path: &Path, definitions: Arc<Catalog>) -> io::Result<Self> {
         let requested = std::path::absolute(path)?;
         let alias = FileStamp::capture_container(&requested)?;
         let parent = requested
@@ -173,6 +183,7 @@ impl SourceLocation {
             return Err(io::Error::other("Saved instance parent exceeds 128 MiB"));
         }
         let location = Self {
+            definitions,
             requested,
             alias,
             directory_alias,
@@ -280,6 +291,7 @@ impl SourceLocation {
         self.root.verify_identity(&root)?;
         self.verify_metadata()?;
         Ok(SourceContext {
+            definitions: self.definitions,
             requested: self.requested,
             alias: self.alias,
             directory_alias: self.directory_alias,
@@ -292,6 +304,7 @@ impl SourceLocation {
 
 #[derive(Clone, Debug)]
 pub struct SourceContext {
+    definitions: Arc<Catalog>,
     requested: PathBuf,
     alias: FileStamp,
     directory_alias: Option<FileStamp>,
@@ -303,6 +316,10 @@ pub struct SourceContext {
 impl SourceContext {
     pub fn capture(path: &Path, control: &Control) -> io::Result<Self> {
         SourceLocation::capture(path)?.hydrate(control)
+    }
+
+    pub fn definitions(&self) -> &Catalog {
+        &self.definitions
     }
 
     pub fn path(&self) -> &Path {
@@ -502,6 +519,8 @@ pub struct InstanceStats {
     #[serde(skip_serializing_if = "is_zero")]
     pub brush_models: usize,
     #[serde(skip_serializing_if = "is_zero")]
+    pub areaportals: usize,
+    #[serde(skip_serializing_if = "is_zero")]
     pub consumed_origin_brushes: usize,
     #[serde(skip_serializing_if = "is_zero")]
     pub terrain_patches: usize,
@@ -521,6 +540,10 @@ pub struct InstanceStats {
     pub static_props: usize,
     #[serde(skip_serializing_if = "is_zero")]
     pub runtime_props: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub runtime_entities: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub region_excluded: usize,
     #[serde(skip_serializing_if = "is_zero")]
     pub lighting_origins: usize,
     #[serde(skip_serializing_if = "is_zero")]
@@ -679,7 +702,6 @@ fn admit_helper(entity: &Entity, template: bool) -> Result<(), NameError> {
         return Err("Brush instances cannot have brushes, connections or opaque blocks".into());
     }
     let mut keys = BTreeSet::new();
-    let mut bound_style = false;
     for (key, value) in entity.properties.iter() {
         field(key)?;
         let lower = key.to_ascii_lowercase();
@@ -696,18 +718,24 @@ fn admit_helper(entity: &Entity, template: bool) -> Result<(), NameError> {
         if lower.starts_with("replace") {
             bindings::replacement(key, value, template)
                 .map_err(|error| format!("Instance {key}: {error}"))?;
-        } else if matches!(lower.as_str(), "targetname" | "fixup_style") && value.contains('$') {
+        } else if matches!(
+            lower.as_str(),
+            "targetname" | "fixup_style" | "origin" | "angles" | "name" | "file"
+        ) && value.contains('$')
+        {
             if entity_parameter(entity.classname().unwrap_or_default(), key, value).is_none() {
                 return Err(NameError::unusable(format!(
-                    "Instance {key} requires one whole $name and a canonical field name"
+                    "Instance {key} requires $identifier tokens and a canonical field name"
                 )));
+            }
+            if template && matches!(lower.as_str(), "origin" | "angles") {
+                bindings::validate_vector_template(key, value)?;
             }
             if !template {
                 return Err(NameError::unusable(format!(
                     "Instance {key} needs an immediate parent binding for {value}"
                 )));
             }
-            bound_style |= key == "fixup_style";
         } else if !matches!(
             lower.as_str(),
             "classname" | "origin" | "angles" | "file" | "fixup_style" | "targetname" | "name"
@@ -720,18 +748,24 @@ fn admit_helper(entity: &Entity, template: bool) -> Result<(), NameError> {
     } else {
         bindings::Bindings::new(entity)?;
     }
-    filename(
-        entity
-            .properties
-            .get("file")
-            .ok_or("Instance file is missing")?,
-    )?;
-    let origin = vector(entity, "origin")?;
-    if origin.abs().max_element() > crate::map::MAX_COMPILE_COORD {
+    let bound = |key: &str| template && entity.properties.get(key).is_some_and(|v| v.contains('$'));
+    if !bound("file") {
+        filename(
+            entity
+                .properties
+                .get("file")
+                .ok_or("Instance file is missing")?,
+        )?;
+    }
+    if !bound("origin")
+        && vector(entity, "origin")?.abs().max_element() > crate::map::MAX_COMPILE_COORD
+    {
         return Err("Instance origin exceeds Source compile bounds".into());
     }
-    vector(entity, "angles")?;
-    if !bound_style {
+    if !bound("angles") {
+        vector(entity, "angles")?;
+    }
+    if !bound("fixup_style") {
         names::fixup(entity).map_err(NameError::unusable)?;
     }
     Ok(())
@@ -810,37 +844,40 @@ pub(crate) fn checked_solid_geometry_controlled(
     Ok(geometry)
 }
 
+fn child_metadata(child: &Vmf) -> Result<(), String> {
+    child.validate_ids().map_err(|error| error.to_string())?;
+    editor_metadata::admit(child)?;
+    for key in ["vscripts", "thinkfunction"] {
+        if child
+            .world
+            .properties
+            .get_all(key)
+            .any(|value| !value.is_empty())
+        {
+            return Err(format!(
+                "Set world {key} on the parent map. An instance cannot replace the root world script."
+            ));
+        }
+    }
+    if !child.world.extra.is_empty() || !child.visgroups_extra.is_empty() {
+        return Err("Instance child has unknown or compiler-owned map metadata".into());
+    }
+    Ok(())
+}
+
 fn child_admission(
     child: &Vmf,
     control: &Control,
     targets: &map_core::light::Targets<'_>,
+    definitions: &source_formats::fgd::Catalog,
 ) -> Result<(), String> {
-    child.validate_ids().map_err(|error| error.to_string())?;
-    editor_metadata::admit(child)?;
-    if !child.world.extra.is_empty() || !child.visgroups_extra.is_empty() {
-        return Err("Instance child has unknown or compiler-owned map metadata".into());
-    }
-    if map_core::compile_region::active(child)
-        .map_err(|error| error.to_string())?
-        .is_some()
-    {
-        return Err("Active child compile regions are unsupported".into());
-    }
     for entity in child.entities.iter().filter(|entity| !entity.hidden) {
         control.checkpoint()?;
-        if declarations::is_declaration(entity) {
-            continue;
-        }
         if is_instance(entity) {
-            helper_template_admission(entity)
-                .map_err(|error| format!("Child instance {}: {error}", entity.id))?;
-            continue;
-        }
-        if bindings::defer_admission(entity)? {
             continue;
         }
         if let Some(kind) = entities::kind(entity) {
-            entities::admit_template_with_targets(entity, kind, targets)
+            entities::admit_with_targets(entity, kind, targets, definitions)
                 .map_err(|error| format!("Child {} {}: {error}", kind.label(), entity.id))?;
             continue;
         }
@@ -875,7 +912,7 @@ fn child_admission(
         }
         if !map_core::brush::is_detail(entity) {
             return Err(format!(
-                "Child entity {} ({}) is unsupported; only world/func_detail brushes, bounded unnamed func_brush, func_wall and stationary water models, unnamed static point/spot/environment lights and static LDR fog controllers, unparented env_sprite with optional scoped names, bounded static, dynamic and physics props, scoped info_lighting and info_target helpers, neutral player spawns, consumed func_viscluster volumes, unnamed stationary func_occluder helpers, bounded unnamed info_overlay projections, bounded env_cubemap samples and bounded func_instance helpers are supported",
+                "Child entity {} ({}) is not a supported instance point, brush model or compiler helper",
                 entity.id,
                 entity.classname().unwrap_or("missing class")
             ));
@@ -1051,6 +1088,14 @@ pub struct InstanceBrush<'a> {
 }
 
 impl PreparedInstances<'_> {
+    pub(crate) fn check_region_parents(
+        &self,
+        vmf: &Vmf,
+        control: &Control,
+    ) -> Result<(), Diagnostic> {
+        runtime::check_parents(vmf, &self.provenance, &mut 0, control, None)
+    }
+
     pub fn collapse_ordering(&self) -> Result<&map_core::instance_order::Ordering, String> {
         self.collapse_order
             .as_ref()
@@ -1143,7 +1188,7 @@ impl PreparedInstances<'_> {
     pub(crate) fn has_brush_models(&self) -> bool {
         self.stats
             .as_ref()
-            .is_some_and(|stats| stats.brush_models > 0)
+            .is_some_and(|stats| stats.brush_models > 0 || stats.areaportals > 0)
     }
 
     pub(crate) fn validate_brush_model_materials(
@@ -1184,24 +1229,23 @@ impl PreparedInstances<'_> {
                     .entities
                     .iter()
                     .filter_map(move |entity| {
-                        if visclusters::is_helper(entity) {
-                            return reference.then_some((
-                                entity,
-                                None,
-                                Some(("func_viscluster", entity)),
-                            ));
+                        let helper = if visclusters::is_helper(entity) {
+                            Some("func_viscluster")
+                        } else if occluders::is_helper(entity) {
+                            Some("func_occluder")
+                        } else {
+                            brush_models::portal_class(entity)
+                        };
+                        if let Some(class) = helper {
+                            return reference.then_some((entity, None, Some((class, entity))));
                         }
-                        if occluders::is_helper(entity) {
-                            return reference.then_some((
-                                entity,
-                                None,
-                                Some(("func_occluder", entity)),
-                            ));
-                        }
-                        let model = match brush_models::classname(entity) {
-                            Some("func_brush" | "func_wall") if reference => Some(entity),
-                            Some(_) => return None,
-                            None => None,
+                        let model = if brush_models::is_model(entity) {
+                            if !reference || crate::water_analog::declared(entity).is_some() {
+                                return None;
+                            }
+                            Some(entity)
+                        } else {
+                            None
                         };
                         Some((entity, model, None))
                     })
@@ -1661,6 +1705,13 @@ fn prepare_purpose_roots<'a>(
     check(expanded.validate_ids().map_err(|error| error.to_string()))?;
     prepared.unusable = unusable;
     let mut expanded_sources = expansion.finish();
+    runtime::check_parents(
+        &expanded,
+        &expanded_sources.provenance,
+        &mut expanded_sources.work,
+        control,
+        skips_unusable.then_some(&mut prepared.unusable),
+    )?;
     ordering::apply(
         &mut expanded,
         &order_plan,
@@ -1692,8 +1743,8 @@ fn prepare_purpose_roots<'a>(
     prepared.material_sources = expanded_sources.material_sources;
     report.diagnostics.push(Diagnostic::info(
         format!(
-            "Expanded {} brush instances from {} files: {} world brushes, {} detail brushes",
-            stats.instances, stats.files, stats.world_brushes, stats.detail_brushes
+            "Expanded instances: {}. Source files: {}. Maximum depth: {}.",
+            stats.instances, stats.files, stats.max_expansion_depth
         ),
         None,
         None,

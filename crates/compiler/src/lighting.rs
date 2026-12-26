@@ -56,14 +56,6 @@ pub(crate) fn validate_environment_light(entity: &MapEntity) -> Result<(), Strin
     Ok(())
 }
 
-pub(crate) fn validate_environment_light_template(entity: &MapEntity) -> Result<(), String> {
-    let targets = map_core::light::Targets::new();
-    for kind in [LightingKind::Ldr, LightingKind::Hdr] {
-        sky::SkyLight::parse(entity, &targets, kind, true)?;
-    }
-    Ok(())
-}
-
 #[derive(Clone, Copy)]
 pub(super) enum ReceiverAngularMode {
     Normal,
@@ -306,25 +298,6 @@ fn ldr_intensity(
     let color = LightColor::ldr(value)?;
     gain.map(|gain| checked_intensity(color.intensity(gain)))
         .transpose()
-}
-
-pub(crate) fn validate_point_light_template(
-    entity: &MapEntity,
-    is_spotlight: bool,
-    targets: &map_core::light::Targets<'_>,
-) -> Result<(), String> {
-    for kind in [LightingKind::Ldr, LightingKind::Hdr] {
-        PointLight::parse(entity, -1, kind, true)?;
-    }
-    if is_spotlight {
-        spotlight(
-            &entity.properties,
-            targets,
-            entity.origin.ok_or("Point light needs an origin")?,
-            true,
-        )?;
-    }
-    Ok(())
 }
 
 impl PointLight {

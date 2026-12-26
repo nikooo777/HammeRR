@@ -261,6 +261,7 @@ fn build_state_with_mode(
     if let Some(error) = session.instance_dependency_issue(
         build.instance_dependencies.as_ref(),
         &build.instance_source_path,
+        build.instance_definitions,
     ) {
         diagnostics.push(format!(
             "Instance source/dependencies changed or cannot be verified: {error}"

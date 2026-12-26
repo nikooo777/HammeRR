@@ -1,34 +1,5 @@
 use super::*;
 
-pub const STATIC_PROP_FIELDS: &[(&str, &str)] = &[
-    ("model", "studio"),
-    ("skin", "integer"),
-    ("solid", "choices"),
-    ("ignorenormals", "choices"),
-    ("disableshadows", "choices"),
-    ("disablevertexlighting", "choices"),
-    ("disableselfshadowing", "choices"),
-    ("fademindist", "float"),
-    ("fademaxdist", "float"),
-    ("fadescale", "float"),
-    ("screenspacefade", "choices"),
-    ("mindxlevel", "choices"),
-    ("maxdxlevel", "choices"),
-];
-
-pub fn static_prop_parameter<'a>(
-    class: &str,
-    key: &str,
-    value: &'a str,
-) -> Option<(&'a str, &'static str)> {
-    if class != "prop_static" {
-        return None;
-    }
-    let name = map_core::light::parameter_name(value)?;
-    let (_, kind) = STATIC_PROP_FIELDS.iter().find(|(field, _)| *field == key)?;
-    Some((name, kind))
-}
-
 pub(super) fn admit(entity: &Entity, template: bool) -> Result<(), String> {
     admit_profile(entity, false, template)
 }

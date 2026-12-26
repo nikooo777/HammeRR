@@ -180,7 +180,8 @@ pub(super) fn prepare(
         render::LightingChannel::Hdr => LightingKind::Hdr,
     };
     for (entity, child) in entities {
-        let class = entity.classname().unwrap_or_default().to_ascii_lowercase();
+        let classname = entity.classname().unwrap_or_default();
+        let class = classname.to_ascii_lowercase();
         if class != "light" && !class.starts_with("light_") {
             continue;
         }
@@ -191,8 +192,7 @@ pub(super) fn prepare(
                 "Unshadowed preview does not support {class}; ambient and dynamic lights are excluded"
             ))
         } else if let Some((key, value)) = entity.properties.iter().find(|(key, value)| {
-            map_core::light::value_parameter(entity.classname().unwrap_or_default(), key, value)
-                .is_some()
+            compiler::instances::entity_parameter(classname, key, value).is_some()
         }) {
             Err(format!(
                 "Unresolved template light value {key}={value}. Bind it through replace01–replace10 on the immediately containing func_instance and refresh Instance contents in the parent."

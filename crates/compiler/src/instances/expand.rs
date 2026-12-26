@@ -680,12 +680,22 @@ impl<'a> Expansion<'a> {
                         continue;
                     }
                     let result: Result<(), EditError> = (|| {
+                        let effective = bindings
+                            .resolve(
+                                entity,
+                                |effective| {
+                                    entities::admit_with_targets(effective, kind, &target_positions)
+                                },
+                                &mut self.work,
+                                self.control,
+                            )
+                            .map_err(EditError::Invalid)?;
                         let mut spec = EntitySpec {
                             kind,
                             binding: None,
                         };
                         if matches!(kind, entities::Kind::StaticProp)
-                            && let Some(reference) = entity
+                            && let Some(reference) = effective
                                 .properties
                                 .get("lightingorigin")
                                 .filter(|value| !value.is_empty())
@@ -698,21 +708,14 @@ impl<'a> Expansion<'a> {
                                 .and_then(|id| local_helpers.get(id))
                                 .copied()
                                 .map_or(Binding::Missing, Binding::Helper);
-                            if self.purpose.is_collapse() {
-                                binding.helper().map_err(EditError::Invalid)?;
+                            let bound = entity.properties.get("lightingorigin") != Some(reference);
+                            if bound || self.purpose.is_collapse() {
+                                binding.helper().map_err(|error| {
+                                    EditError::Invalid(format!("{error}: {reference}"))
+                                })?;
                             }
                             spec.binding = Some(binding);
                         }
-                        let effective = bindings
-                            .resolve(
-                                entity,
-                                |effective| {
-                                    entities::admit_with_targets(effective, kind, &target_positions)
-                                },
-                                &mut self.work,
-                                self.control,
-                            )
-                            .map_err(EditError::Invalid)?;
                         if matches!(kind, entities::Kind::Spot) {
                             targets::check_poses(
                                 &effective,

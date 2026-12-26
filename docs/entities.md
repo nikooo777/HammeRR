@@ -247,6 +247,10 @@ Exact references, including **Bomb Mount Target**, change in the same undo step.
 Rename also checks the recipients of existing outputs and refuses a name that
 would redirect one.
 
+Rename cannot turn a spotlight or static prop link into an
+[instance parameter](instances.md#names-and-parameters). To use a parameter,
+edit **Entity to point at** or **Lighting Origin** directly.
+
 ## Share a name
 
 Give several entities the same name to control them together. For example, one

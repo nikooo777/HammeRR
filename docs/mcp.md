@@ -318,6 +318,9 @@ not decided yet. Until then these calls are refused: `begin_entity_rename`,
 `duplicate_objects`, `copy_objects`, `cut_objects`, `apply_repeat_array`, `save_prefab`,
 `replace_prefab`, `portable_map` and a new `targetname` in `set_entity_properties`.
 `cancel_entity_rename` drops the typed name.
+
+Rename refuses a replacement that would turn a literal link into a parameter.
+To bind a link, set `light_spot.target` or `prop_static.lightingorigin` directly.
 `duplicate_objects` keeps names, except that path nodes and trains get new ones and the
 copied links follow them. It is refused when a copied path node would lead to a node
 outside the copy, or when a link to a path also reaches an object that keeps its name.
@@ -474,6 +477,8 @@ and radar limits. A link with no match gives `missing_reference`, also when the 
 cannot use the class of the entity with that name. `ambiguous_reference` means that the
 build needs exactly one entity there and finds several. `reference_unchecked` means that
 the target could not be checked, for example because an instance could not be read.
+An unbound instance parameter gives `compiler_entity`. It does not count as
+a missing entity name.
 Multiple matches for a bomb mount give `ambiguous_bomb_mount`. The single and batch rename
 tools update exact `func_bomb_target.bomb_mount_target` references.
 
@@ -3276,7 +3281,11 @@ For [sun spread](instance-authoring.md#bind-sun-spread), bind `SunSpreadAngle` o
 For [spotlight shape](instance-authoring.md#bind-spotlight-cones-and-focus), bind `_inner_cone`, `_cone` and `_exponent` on child `light_spot`.
 Use class-specific discovery for angle/focus scope and ordinary cone rules. Unresolved integer rows retain text tokens without an evaluated value.
 For [spotlight pitch](instance-authoring.md#bind-spotlight-pitch), use `spotlight_pitch_properties`, `spotlight_pitch_classes` and `spotlight_pitch_degrees`. Bind `pitch` to one finite signed value from −90 to 90. A value of `0` requires the first `angles` component to be `0`, including targeted and point-mode child lights. Other scalar ranges stay unchanged.
-Child spotlights can reference one visible local `info_target`.
+To aim a child spotlight per placement, set `light_spot.target` to `$Aim`.
+For a static prop, set `prop_static.lightingorigin` to `$Probe`.
+On the reference, set `replace01` to `$Aim door` and `replace02` to
+`$Probe window`. Use the exact local names of a visible `info_target`
+and `info_lighting` in the same child. Refresh checks both before name fixup.
 For spotlight targets and prop lighting origins, set `fixup_style` on
 `func_instance` to `0` (Prefix), `1` (Postfix) or `2` (None).
 Prefix and Postfix use `targetname`, then legacy `name`, then `InstanceAutoN`.

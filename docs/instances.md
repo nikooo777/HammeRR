@@ -242,11 +242,13 @@ for a nested child.
 | `env_cubemap` | `cubemapsize` |
 | `env_fog_controller` | Static fog settings within the [child limits](fog.md#fog-controllers-in-a-child-map) |
 | `light`, `light_spot` | Built-in `style` from 0 to 11 |
+| `light_spot` | [Entity to point at](#aim-a-child-spotlight) (`target`) |
+| `prop_static` | [Lighting Origin](#static-props-per-reference) (`lightingorigin`) and other prop settings |
 | `func_brush` | `vrad_brush_cast_shadows` and supported `spawnflags` |
 | `func_instance` | [Nested `targetname` and `fixup_style`](#names-and-parameters) |
 
 The value must pass the same checks as a literal. Keep spatial values,
-spotlight and lighting-origin links, connections and target sides in the child.
+helper names and target sides in the child.
 
 To keep type hints, add one `func_instance_parms` to the child. Set
 `parm1` to `$Arrow material`. Use `parm2` through `parm10` for other hints.
@@ -271,6 +273,11 @@ You can also bind `solid` (0, 2 or 6), `ignorenormals`, `disableshadows`,
 `fadescale`, `screenspacefade`, `mindxlevel` and `maxdxlevel`.
 Use lowercase keys. Keep the whole model path in one value.
 Props and lights share ten slots. Collapse writes the resolved values.
+
+To change the lighting sample point per placement, add named `info_lighting`
+points to the child. Set **Lighting Origin** to `$Probe`. On each reference,
+set a slot to the exact local name, for example `$Probe window`.
+**Load contents** checks the name before region filtering.
 
 ## Light colors per reference
 
@@ -336,7 +343,7 @@ Refresh **Instance contents** in the parent to preview the resolved lights.
 The child alone reports unresolved lamps.
 
 Point and spot lights support `_light`, `_lightHDR`, `_lightscaleHDR`, `_fifty_percent_distance`, `_zero_percent_distance`, `_constant_attn`, `_linear_attn`, `_quadratic_attn`, `_distance` and `_hardfalloff`.
-Spotlights also support `_inner_cone`, `_cone`, `_exponent` and signed `pitch`; see [cone and focus bindings](instance-authoring.md#bind-spotlight-cones-and-focus) and [pitch bindings](instance-authoring.md#bind-spotlight-pitch).
+Spotlights also support `_inner_cone`, `_cone`, `_exponent`, signed `pitch` and [a local target](#aim-a-child-spotlight). See [cone and focus bindings](instance-authoring.md#bind-spotlight-cones-and-focus) and [pitch bindings](instance-authoring.md#bind-spotlight-pitch).
 Sun lights support `_light`, `_lightHDR`, `_ambient`, `_ambientHDR`, `_lightscaleHDR`, `_AmbientScaleHDR` and `SunSpreadAngle`.
 See [light falloff bindings](instance-authoring.md#bind-light-falloff-distances) for the distance rules.
 See [legacy attenuation bindings](instance-authoring.md#bind-legacy-light-attenuation) for coefficient rules and percentage-distance precedence.
@@ -369,7 +376,8 @@ To set a nested name and style from the outer map:
    The inner **Postfix** changes `lamp` to `lamp-west-deck`.
 
 Use `0` for **Prefix**, `1` for **Postfix** or `2` for **None**.
-Bind the complete field. Keep the file path and helper links literal.
+Bind the complete field. Keep the file path and the names of
+`info_target` and `info_lighting` helpers literal.
 
 Leave **Fix Up Name** empty to use the legacy `name` value, if present.
 With both fields empty, the compiler uses `InstanceAuto1`, `InstanceAuto2`
@@ -401,7 +409,12 @@ Scripts and general target lookup are unavailable.
 3. Save the child. Set **Entity Name Fix Up** to **Prefix** on each reference.
 4. Refresh **Instance contents…**, then compile the parent.
 
-Each spotlight must reference one visible endpoint in its immediate child, with exact name spelling.
+To aim each copy at a different point, add a second `info_target` named
+`door`. Set **Entity to point at** to `$Aim`. Use `$Aim aim` on one
+reference and `$Aim door` on the other. The compiler adds the prefix or
+postfix after it finds the local point.
+
+A target must match one visible endpoint in the same child. Match the case.
 Missing, duplicate, external, coincident and colliding targets stop the build. Keep both lamp and endpoint inside a lit compile region.
 Enable **Entity helpers**. Select the reference to see the spotlight direction. The parent counts targets before region filtering.
 Endpoint parenting, I/O and dynamic references remain unsupported.

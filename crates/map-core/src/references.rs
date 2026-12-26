@@ -137,6 +137,7 @@ pub struct Reference {
     pub reason: String,
     pub hidden: bool,
     pub lookup: Lookup,
+    accepts_parameter: bool,
 }
 
 impl Reference {
@@ -509,6 +510,7 @@ struct BorrowedReference<'a> {
     reason: &'a str,
     hidden: bool,
     lookup: Lookup,
+    accepts_parameter: bool,
 }
 
 impl BorrowedReference<'_> {
@@ -540,6 +542,7 @@ impl BorrowedReference<'_> {
             reason: self.reason.into(),
             hidden: self.hidden,
             lookup: self.lookup,
+            accepts_parameter: self.accepts_parameter,
         }
     }
 }
@@ -967,6 +970,13 @@ fn scan_visit<'a>(
                 continue;
             }
             work.charge(value.len().saturating_add(key.len()))?;
+            let accepts_parameter = builtin.is_some()
+                && classname.is_some_and(|class| {
+                    crate::instance_parameters::accepts_target_parameter(class, key)
+                });
+            if accepts_parameter && light::parameter_name(value).is_some() {
+                continue;
+            }
             let parent = key.eq_ignore_ascii_case("parentname");
             let target = if parent {
                 value
@@ -1023,6 +1033,7 @@ fn scan_visit<'a>(
                     reason,
                     hidden: entity.hidden,
                     lookup: Lookup::of(classname, key),
+                    accepts_parameter,
                 },
                 work,
             )? {
@@ -1086,6 +1097,7 @@ fn scan_visit<'a>(
                         },
                         hidden: entity.hidden,
                         lookup: Lookup::Game,
+                        accepts_parameter: false,
                     },
                     work,
                 )? {

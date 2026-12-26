@@ -142,6 +142,24 @@ impl<'a> BuildLinks<'a> {
         reference: &Reference,
         work: &mut Work,
     ) -> Result<Option<BuildLink>, String> {
+        let link = self.resolve(reference, work)?;
+        if reference.accepts_parameter
+            && let Some(link) = &link
+            && light::parameter_name(&link.replacement).is_some()
+        {
+            return Err(format!(
+                "Renaming {} to {} would turn the link from entity {} into an instance parameter. Choose another name.",
+                reference.target, link.replacement, reference.source
+            ));
+        }
+        Ok(link)
+    }
+
+    fn resolve(
+        &mut self,
+        reference: &Reference,
+        work: &mut Work,
+    ) -> Result<Option<BuildLink>, String> {
         if !self.changed_names.contains(reference.target.as_str()) {
             return Ok(None);
         }

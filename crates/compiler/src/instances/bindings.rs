@@ -1,51 +1,9 @@
+use map_core::instance_parameters::entity_field;
 use source_formats::vmf::{Properties, Side};
 
 use super::*;
 
 const MAX_BINDINGS: usize = 10;
-
-pub const ENTITY_BINDING_FIELDS: &[(&str, &str, &str)] = &[
-    ("env_fog_controller", "fogcolor", "color255"),
-    ("env_fog_controller", "fogcolor2", "color255"),
-    ("env_fog_controller", "fogdir", "string"),
-    ("env_fog_controller", "fogstart", "string"),
-    ("env_fog_controller", "fogend", "string"),
-    ("env_fog_controller", "fogmaxdensity", "float"),
-    ("env_fog_controller", "fogenable", "choices"),
-    ("env_fog_controller", "fogblend", "choices"),
-    ("env_fog_controller", "fogradial", "choices"),
-    ("env_fog_controller", "farz", "string"),
-    ("env_fog_controller", "HDRColorScale", "float"),
-    ("env_fog_controller", "ZoomFogScale", "float"),
-    ("env_fog_controller", "foglerptime", "float"),
-    ("env_fog_controller", "use_angles", "choices"),
-    ("env_cubemap", "cubemapsize", "choices"),
-    ("env_sprite", "targetname", "target_source"),
-    ("env_sprite", "model", "sprite"),
-    ("env_sprite", "framerate", "string"),
-    ("env_sprite", "scale", "string"),
-    ("env_sprite", "spawnflags", "flags"),
-    ("env_sprite", "GlowProxySize", "float"),
-    ("env_sprite", "HDRColorScale", "float"),
-    ("env_sprite", "rendermode", "choices"),
-    ("env_sprite", "renderfx", "choices"),
-    ("env_sprite", "renderamt", "integer"),
-    ("env_sprite", "rendercolor", "color255"),
-    ("info_overlay", "material", "material"),
-    ("info_overlay", "RenderOrder", "integer"),
-    ("info_overlay", "StartU", "float"),
-    ("info_overlay", "EndU", "float"),
-    ("info_overlay", "StartV", "float"),
-    ("info_overlay", "EndV", "float"),
-    ("info_overlay", "fademindist", "float"),
-    ("info_overlay", "fademaxdist", "float"),
-    ("light", "style", "choices"),
-    ("light_spot", "style", "choices"),
-    ("func_brush", "vrad_brush_cast_shadows", "choices"),
-    ("func_brush", "spawnflags", "flags"),
-    ("func_instance", "targetname", "target_source"),
-    ("func_instance", "fixup_style", "choices"),
-];
 
 #[derive(Clone, Copy)]
 struct Binding<'a> {
@@ -119,48 +77,6 @@ fn has_forwarding(entity: &Entity) -> bool {
             .properties
             .iter()
             .any(|(key, value)| replacement_key(key) && forwarding_name(value).is_some())
-}
-
-fn entity_field(classname: &str, key: &str) -> Option<&'static str> {
-    ENTITY_BINDING_FIELDS
-        .iter()
-        .find_map(|&(class, field, kind)| {
-            let matches = match class {
-                "info_overlay" | "env_cubemap" => {
-                    class.eq_ignore_ascii_case(classname) && field == key
-                }
-                "func_brush" | "func_instance" => class == classname && field == key,
-                _ => class == classname && field.eq_ignore_ascii_case(key),
-            };
-            matches.then_some(kind)
-        })
-}
-
-pub fn entity_parameter<'a>(
-    classname: &str,
-    key: &str,
-    value: &'a str,
-) -> Option<(&'a str, &'static str)> {
-    use map_core::light::ValueKind;
-
-    if classname == "prop_static" {
-        return static_prop_parameter(classname, key, value);
-    }
-    let name = map_core::light::parameter_name(value)?;
-    let kind = match map_core::light::value_kind(classname, key) {
-        Some(ValueKind::Color) => "color255",
-        Some(ValueKind::HdrGain | ValueKind::SunSpreadAngle) => "float",
-        Some(ValueKind::FalloffDistance | ValueKind::AttenuationCoefficient) => "string",
-        Some(
-            ValueKind::SpotlightAngle
-            | ValueKind::SpotlightFocus
-            | ValueKind::SpotlightPitch
-            | ValueKind::FalloffRadius
-            | ValueKind::HardFalloff,
-        ) => "integer",
-        None => entity_field(classname, key)?,
-    };
-    Some((name, kind))
 }
 
 fn hidden_brush(entity: &Entity) -> bool {

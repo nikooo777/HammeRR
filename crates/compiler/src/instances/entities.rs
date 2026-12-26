@@ -63,14 +63,6 @@ pub(super) fn admit_template_with_targets(
     admit(entity, kind, true, targets)
 }
 
-fn has_target(entity: &Entity, kind: Kind) -> bool {
-    matches!(kind, Kind::Spot)
-        && entity
-            .properties
-            .get("target")
-            .is_some_and(|value| !value.is_empty())
-}
-
 fn admit(
     entity: &Entity,
     kind: Kind,
@@ -163,8 +155,14 @@ fn admit(
         return Err("Static child light requires canonical property classname".into());
     }
     check_pose_parameters(entity, kind, template)?;
-    if has_target(entity, kind) {
-        let target = map_core::light::target(entity.properties.get("target"), targets)?;
+    if matches!(kind, Kind::Spot)
+        && let Some(name) = entity
+            .properties
+            .get("target")
+            .filter(|name| !name.is_empty())
+    {
+        let target = map_core::light::target(Some(name), targets)
+            .map_err(|error| format!("{error}. Check the local info_target named {name}"))?;
         map_core::light::direction(None, None, None, entity.origin().unwrap(), target)?;
     }
     let mapped = crate::map::MapEntity {

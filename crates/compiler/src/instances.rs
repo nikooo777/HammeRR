@@ -37,21 +37,21 @@ pub(crate) fn admit_static_prop(entity: &Entity) -> Result<(), String> {
     props::admit_root(entity)
 }
 
-pub use bindings::{
-    ENTITY_BINDING_FIELDS, entity_parameter, unresolved_material, unresolved_parameter,
-};
+pub use bindings::{unresolved_material, unresolved_parameter};
 pub use brush_models::is_model as is_brush_model;
 pub(crate) use collapse::custodied_origin as validate_origin_custody;
 pub use collapse::{CollapseEntityKind, collapse_entity_kind, remap_collapsed_entity_sides};
 pub use cubemaps::remap_collapsed_cubemap_sides;
 pub use declarations::parameter_declaration;
 pub use extraction::{equivalent_extraction, verify_extracted_solid};
+pub use map_core::instance_parameters::{
+    ENTITY_BINDING_FIELDS, STATIC_PROP_FIELDS, entity_parameter, static_prop_parameter,
+};
 pub use names::validate_fixup_name;
 pub use occurrences::{MAX_OCCURRENCE_BYTES, OccurrencePath, OccurrenceStep, serialize_occurrence};
 pub use ordering::{
     ExtractionOrder, collapse_root_order, extraction_order, remap_collapsed_ordering,
 };
-pub use props::{STATIC_PROP_FIELDS, static_prop_parameter};
 
 pub const MAX_INSTANCES: usize = map_core::instance_order::MAX_SLOTS;
 pub use map_core::instance_order::MAX_EXPANSION_DEPTH;

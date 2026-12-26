@@ -137,15 +137,13 @@ pub fn specialized_light(entity: &Entity) -> bool {
         return class.eq_ignore_ascii_case("light_environment")
             || class.eq_ignore_ascii_case("light_dynamic");
     }
-    !["pitch", "_inner_cone", "_cone", "_exponent"]
-        .iter()
-        .any(|key| {
-            entity
-                .properties
-                .get(key)
-                .and_then(crate::light::parameter_name)
-                .is_some()
-        })
+    !entity.properties.iter().any(|(key, value)| {
+        crate::light::parameter_name(value).is_some()
+            && (crate::instance_parameters::accepts_target_parameter(class, key)
+                || ["pitch", "_inner_cone", "_cone", "_exponent"]
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(name)))
+    })
 }
 
 fn values(helper: &Helper) -> Result<Vec<i32>, String> {

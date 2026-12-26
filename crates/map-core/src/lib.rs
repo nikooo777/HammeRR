@@ -21,6 +21,7 @@ pub mod free_partition_metadata;
 pub mod groups;
 pub mod hollow;
 pub mod instance_order;
+pub mod instance_parameters;
 pub mod layers;
 pub mod light;
 pub mod linked_path;

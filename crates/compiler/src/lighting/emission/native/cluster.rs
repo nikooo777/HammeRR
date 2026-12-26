@@ -165,7 +165,7 @@ impl Clusters {
         budget.consume(PATCH_WORK)?;
         let point = DVec3::from_array(origin.map(f64::from));
         let direction = normal.as_vec3().as_dvec3();
-        let equation = patch.boundary.equation;
+        let equation = patch.equation;
         let centroid = patch.points.iter().copied().sum::<DVec3>() / 3.0;
         let outward = direction.dot(equation.normal);
         if !point.is_finite()
@@ -184,9 +184,6 @@ impl Clusters {
             );
         }
         let support = if let Some(index) = patch.world_plane {
-            if index != patch.boundary.plane {
-                return Err("Source cluster lost its original world plane identity".into());
-            }
             let plane = self
                 .planes
                 .get(index)

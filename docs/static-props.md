@@ -98,8 +98,9 @@ eligible stationary **Shadows → Yes** root or assembled-child brush models.
 The existing zero-to-four bounce depth and independent LDR/HDR channels apply.
 VHV stores only the static style-0 base. The game adds supported point/spot
 switching and patterns as runtime direct lighting.
-The editor's baked preview shows the stored base; it does not animate these
-runtime contributions. Switched indirect ambient and animated VHV remain unsupported.
+Enable [Bounce switchable lights onto models](compile-and-play.md#bounce-switchable-lights-onto-models)
+to add reflected light from opaque map surfaces in CS:S. The editor's baked
+preview and the stored vertex colors stay static.
 
 Vertex lighting requires a stricter model/material subset than ordinary prop placement.
 Unsupported model or material effects stop the build.
@@ -131,8 +132,8 @@ receiver self-shadow choices remain effective.
 Only admitted opaque or strict binary-cutout vertex-lighting materials qualify.
 Missing source reflectivity, required textures or unsupported material effects
 stop the build. A prop with **Disable Vertex lighting** enabled is not a source.
-Runtime direct styles remain separate. Switched indirect ambient, intrinsic
-prop emission, arbitrary model shaders and animated sources remain unsupported.
+Props reflect only style 0. Intrinsic prop emission, arbitrary model shaders
+and animated sources remain unsupported.
 
 ## Visibility and lighting options
 

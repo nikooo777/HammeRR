@@ -11,6 +11,10 @@ pub(super) fn describe(before: Options, after: Options) -> String {
                 "indirect light",
                 compiler::bounce_label(options.bounces).to_owned(),
             ),
+            (
+                "switchable light bounced onto models",
+                switch(options.styled_model_bounces),
+            ),
             ("sampling", options.sky_quality.label().to_owned()),
             ("brush smoothing", format!("{}°", options.smoothing_angle)),
             (

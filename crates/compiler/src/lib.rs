@@ -134,10 +134,10 @@ impl LightingMode {
         match self {
             Self::Fullbright => "No lightmaps; useful for fast geometry checks.",
             Self::DirectLdr => {
-                "Bakes static, switchable and animated point/spot lights, sun and sky on world brushes, brush entities and terrain, with directional normal-map lightmaps, shadows, scoped world/model brush smoothing and model ambient. Up to four diffuse bounces from world, terrain and eligible stationary Shadows Yes func_brush baked maps reach world, terrain, brush entities and opted-in prop vertices. Map reception preserves styles. Prop VHV stores a static style-0 base while supported point/spot styles remain native runtime direct lighting. Switched indirect ambient remains unsupported. Moving, parented and unrequested brush-model sources remain unsupported. Eligible VHV static-prop sources require Reflect light from static props; other MDL sources remain unsupported. Prop lightmaps remain unfinished."
+                "Bakes static, switchable and animated point/spot lights, sun and sky on world brushes, brush entities and terrain, with directional normal-map lightmaps, shadows, scoped world/model brush smoothing and model ambient. Up to four diffuse bounces from world, terrain and eligible stationary Shadows Yes func_brush baked maps reach world, terrain, brush entities and opted-in prop vertices. Map reception preserves styles. Prop VHV stores a static style-0 base while supported point/spot styles remain native runtime direct lighting. Enable Bounce switchable lights onto models for an in-game point approximation of reflected light. Indexed ambient stays static. Moving, parented and unrequested brush-model sources remain unsupported. Eligible VHV static-prop sources require Reflect light from static props; other MDL sources remain unsupported. Prop lightmaps remain unfinished."
             }
             Self::DirectLdrHdr => {
-                "Bakes separate LDR and HDR lightmaps, world lights and model ambient, selecting each channel's authored light inputs. Sampling, diffuse bounces and brush smoothing apply to both channels within one shared work limit. Prop VHV stores style 0 while supported point/spot styles remain native runtime direct lighting; switched indirect ambient remains unsupported. Eligible stationary Shadows Yes root and assembled-child func_brush baked maps supply reflected light alongside world and terrain; moving, parented and unrequested brush-model sources remain unsupported. Eligible VHV static-prop sources require Reflect light from static props; other MDL sources remain unsupported. Empty HDR lighting, world-light or ambient data cannot activate native HDR. Runtime HDR depends on the game and hardware; Generate reflections captures both LDR and HDR cubemaps when enabled. HDR preview and exposure controls are available. Prop lightmaps remain unfinished."
+                "Bakes separate LDR and HDR lightmaps, world lights and model ambient, selecting each channel's authored light inputs. Sampling, diffuse bounces and brush smoothing apply to both channels within one shared work limit. Prop VHV stores style 0 while supported point/spot styles remain native runtime direct lighting. Enable Bounce switchable lights onto models for an in-game point approximation of reflected light. Indexed ambient stays static. Eligible stationary Shadows Yes root and assembled-child func_brush baked maps supply reflected light alongside world and terrain; moving, parented and unrequested brush-model sources remain unsupported. Eligible VHV static-prop sources require Reflect light from static props; other MDL sources remain unsupported. Empty HDR lighting, world-light or ambient data cannot activate native HDR. Runtime HDR depends on the game and hardware; Generate reflections captures both LDR and HDR cubemaps when enabled. HDR preview and exposure controls are available. Prop lightmaps remain unfinished."
             }
         }
     }
@@ -206,6 +206,7 @@ pub struct Options {
     pub lighting_work_limit: u64,
     pub visibility: VisibilityMode,
     pub bounces: u8,
+    pub styled_model_bounces: bool,
     pub smoothing_angle: u8,
     pub generate_reflections: bool,
     pub reflection_bounces: u8,
@@ -257,6 +258,7 @@ impl Default for Options {
             lighting_work_limit: DEFAULT_LIGHTING_WORK_LIMIT,
             visibility: VisibilityMode::default(),
             bounces: 0,
+            styled_model_bounces: false,
             smoothing_angle: 0,
             generate_reflections: false,
             reflection_bounces: 1,
@@ -274,6 +276,9 @@ impl Default for Options {
 }
 
 pub const MAX_LIGHT_BOUNCES: u8 = 4;
+pub const STYLED_MODEL_BOUNCES_DESCRIPTION: &str = "The game uses point sources to approximate light reflected from map surfaces onto models as lights switch. \
+    Baked ambient samples and static-prop vertex colors stay fixed. The editor preview does not show these changes. \
+    The build fails if no switchable light reflects off the map or a source is unsupported.";
 pub const MAX_REFLECTION_BOUNCES: u8 = 4;
 pub const BOUNCE_LABELS: [&str; MAX_LIGHT_BOUNCES as usize + 1] = [
     "Direct only",
@@ -291,6 +296,10 @@ pub fn bounce_label(count: u8) -> &'static str {
 }
 
 impl Options {
+    pub const fn supports_styled_model_bounces(self) -> bool {
+        self.lighting.performs_lighting() && self.bounces > 0
+    }
+
     pub fn requires_guarded_publication_for(self, vmf: &Vmf) -> bool {
         self.requires_guarded_publication()
             || vmf.solids().next().is_some()
@@ -311,6 +320,7 @@ impl Options {
             || self.pack_static_prop_assets
             || self.bake_static_prop_vertices
             || self.reflect_static_props
+            || self.styled_model_bounces
             || self.brush_texture_shadows
             || self.colored_texture_shadows
     }
@@ -372,6 +382,11 @@ impl Options {
             return Err(format!(
                 "Light bounces must be between 0 and {MAX_LIGHT_BOUNCES}"
             ));
+        }
+        if self.styled_model_bounces && !self.supports_styled_model_bounces() {
+            return Err(
+                "Choose Direct LDR or Direct LDR + HDR and at least one diffuse bounce to enable Bounce switchable lights onto models".into(),
+            );
         }
         if self.smoothing_angle > 90 {
             return Err("Brush smoothing angle must be a whole number from 0 to 90 degrees".into());
@@ -2013,7 +2028,9 @@ fn build(
                             prop_material_sources,
                             prop_asset_sources: prop_stats.source_owner.as_ref(),
                             brush_material_sources: material_sources.as_ref().filter(|_| {
-                                options.brush_texture_shadows || emission_file.is_some()
+                                options.brush_texture_shadows
+                                    || options.styled_model_bounces
+                                    || emission_file.is_some()
                             }),
                         },
                         &mut output.stats.lighting_progress,

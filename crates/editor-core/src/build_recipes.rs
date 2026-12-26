@@ -112,6 +112,7 @@ pub(crate) fn builtins() -> [Recipe; 2] {
                 sky_quality: compiler::SkyQuality::Detailed,
                 visibility: compiler::VisibilityMode::Detailed,
                 bounces: compiler::MAX_LIGHT_BOUNCES,
+                styled_model_bounces: false,
                 smoothing_angle: 45,
                 lighting_work_limit: compiler::MAX_LIGHTING_WORK_LIMIT,
                 generate_reflections: false,

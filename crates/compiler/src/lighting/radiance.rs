@@ -12,6 +12,8 @@ use super::transport::{Coverage, Scene, SourceTarget};
 use crate::brush_model_pose::Pose;
 use crate::map::Map;
 
+mod styled;
+
 const LOCAL_FILTER_START: f64 = 20.0;
 const LOCAL_FILTER_END: f64 = 40.0;
 const SOURCE_ROUNDING_OPERATIONS: f64 = 64.0;
@@ -137,6 +139,7 @@ impl Geometry {
 }
 
 struct Radiance {
+    face: Option<usize>,
     frame: Arc<Frame>,
     average: DVec3,
     reflectivity: DVec3,
@@ -554,17 +557,26 @@ impl Radiance {
         if samples.is_empty() || blend == 1.0 {
             return average;
         }
-        let coordinates: [f64; 2] = std::array::from_fn(|axis| {
-            let coordinate = if let Some(uv) = uv {
+        self.sample(samples, self.luxel(point, uv))
+            .lerp(average, blend)
+    }
+
+    fn luxel(&self, point: DVec3, uv: Option<DVec2>) -> DVec2 {
+        DVec2::from_array(std::array::from_fn(|axis| {
+            if let Some(uv) = uv {
                 uv[axis] * (self.dimensions[axis] - 1) as f64
             } else {
                 let row = self.projection[axis];
                 DVec3::from_array([row[0], row[1], row[2]].map(f64::from)).dot(point)
                     + f64::from(row[3])
                     - f64::from(self.mins[axis])
-            };
-            coordinate.clamp(0.0, (self.dimensions[axis] - 1) as f64)
-        });
+            }
+        }))
+    }
+
+    fn sample(&self, samples: &[RgbExp32], luxel: DVec2) -> DVec3 {
+        let coordinates: [f64; 2] =
+            std::array::from_fn(|axis| luxel[axis].clamp(0.0, (self.dimensions[axis] - 1) as f64));
         let lower = coordinates.map(|value| value.floor() as usize);
         let upper: [usize; 2] =
             std::array::from_fn(|axis| (lower[axis] + 1).min(self.dimensions[axis] - 1));
@@ -576,7 +588,7 @@ impl Radiance {
         ];
         let near = color(lower[0], lower[1]).lerp(color(upper[0], lower[1]), weight[0]);
         let far = color(lower[0], upper[1]).lerp(color(upper[0], upper[1]), weight[0]);
-        (near.lerp(far, weight[1]) * self.reflectivity).lerp(average, blend)
+        near.lerp(far, weight[1]) * self.reflectivity
     }
 }
 
@@ -1187,6 +1199,7 @@ fn build_with_styles(
                 }
             }
             radiance.push(Radiance {
+                face: Some(index),
                 frame: Arc::clone(&frame),
                 alpha,
                 casters,
@@ -1299,6 +1312,7 @@ fn build_with_styles(
             pose: None,
         });
         radiance.push(Radiance {
+            face: None,
             frame,
             average: DVec3::ZERO,
             reflectivity: DVec3::ONE,

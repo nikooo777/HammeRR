@@ -722,7 +722,8 @@ pub(super) struct NativePatch<'a> {
     pub material: &'a Arc<str>,
     pub points: &'a [DVec3; 3],
     pub radiance: DVec3,
-    pub boundary: &'a SourceBoundary,
+    pub equation: map_core::Plane,
+    pub style: u8,
     pub texinfo: usize,
     pub world_plane: Option<usize>,
 }
@@ -1473,7 +1474,7 @@ fn admit_exact_providers(
                     {
                         cutouts.admit(face.exact_mapping().0, budget)?;
                     } else {
-                        admit_exact_material(
+                        admit_opaque_material(
                             original.material,
                             map,
                             &mut assets,
@@ -1517,7 +1518,7 @@ fn admit_exact_providers(
                 );
             }
             if !alpha {
-                admit_exact_material(
+                admit_opaque_material(
                     terrain.material,
                     map,
                     &mut assets,
@@ -1599,7 +1600,7 @@ fn admit_exact_providers(
     Ok(cutouts)
 }
 
-fn admit_exact_material(
+pub(super) fn admit_opaque_material(
     index: usize,
     map: &Map<'_>,
     assets: &mut super::props::Assets<'_, '_>,
@@ -1611,7 +1612,7 @@ fn admit_exact_material(
     budget.consume(1 + material.name.len().div_ceil(64))?;
     if !crate::instances::brush_models::ordinary(material) {
         return Err(format!(
-            "Exact emission visibility requires retained ordinary opaque material {} on every original boundary and terrain patch",
+            "Surface lighting requires retained ordinary opaque material {}",
             material.name
         ));
     }
@@ -1809,6 +1810,12 @@ impl Prepared {
                 .material
                 .as_ref()
                 .ok_or("Native emission source lost its captured original material")?;
+            if source
+                .world_plane
+                .is_some_and(|plane| plane != source.boundary.plane)
+            {
+                return Err("Source cluster lost its original world plane identity".into());
+            }
             for (triangle, points) in source.triangles.iter().enumerate() {
                 budget.consume(1)?;
                 visit(
@@ -1817,7 +1824,8 @@ impl Prepared {
                         material,
                         points,
                         radiance: source.radiance[channel],
-                        boundary: &source.boundary,
+                        equation: source.boundary.equation,
+                        style: 0,
                         texinfo: source.texinfo,
                         world_plane: source.world_plane,
                     },

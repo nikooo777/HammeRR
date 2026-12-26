@@ -43,6 +43,7 @@ pub(crate) struct BakeStats {
     pub hdr: Option<crate::HdrLightingStats>,
     pub total_work: usize,
     pub lights: usize,
+    styled_model_lights: usize,
     pub light_styles: usize,
     pub styled_faces: usize,
     pub light_style_maps: usize,
@@ -1541,6 +1542,9 @@ fn bake_inner(
         face_sources: settings.face_sources,
         instances: settings.instances,
         brush_textures: brush_textures.as_ref(),
+        styled_inputs: settings
+            .brush_material_sources
+            .map(|sources| (settings.fs, sources)),
         options,
     };
     let mut detail_ldr = None;
@@ -1560,6 +1564,7 @@ fn bake_inner(
     stats.normal_work = normal_work;
     stats.terrain_normal_inputs = Some(terrain_normal_inputs);
     stats.prop_shadows = prop_stats;
+    let mut styled_model_lights = stats.styled_model_lights;
     if dual && !report.has_errors() {
         let mut hdr = bake_channel(
             &ctx,
@@ -1570,6 +1575,7 @@ fn bake_inner(
             &mut detail_hdr,
             &mut prop_vertices,
         )?;
+        styled_model_lights += hdr.styled_model_lights;
         stats.world_light_origins.channels[1] = hdr.world_light_origins.channels[1].take();
         stats.hdr = Some(crate::HdrLightingStats {
             world_lights: hdr.lights,
@@ -1600,6 +1606,9 @@ fn bake_inner(
             .into_iter()
             .all(|index| !bsp.lumps[index].data.is_empty()),
         });
+    }
+    if options.styled_model_bounces && styled_model_lights == 0 && !report.has_errors() {
+        return Err("No switchable light reflects onto models. Check light reach, color and surface reflectivity".into());
     }
     stats
         .bytes
@@ -1632,6 +1641,10 @@ fn bake_inner(
 }
 
 struct ChannelContext<'a> {
+    styled_inputs: Option<(
+        &'a source_formats::gamefs::GameFs,
+        &'a crate::asset_sources::BuildMaterialSources,
+    )>,
     emission: Option<&'a super::emission::Prepared>,
     instances: &'a crate::instances::Prepared<'a>,
     brush_textures: Option<&'a super::brush_alpha::Prepared>,
@@ -1752,6 +1765,7 @@ fn bake_channel(
     budget.channel(kind);
     let start_work = budget.work;
     let ChannelContext {
+        styled_inputs,
         emission,
         instances,
         brush_textures,
@@ -1798,12 +1812,17 @@ fn bake_channel(
     {
         return Err("HDR material emission requires a nonempty WORLDLIGHTS_HDR table from authored lighting or positive native emission. Add a genuine authored light (zero brightness is allowed), supply positive native emission, or use Direct LDR; no substitute light is generated".into());
     }
-    let _native_light_allocation = budget.reserve::<bsp::WorldLight>(count)?;
+    let capacity = if options.styled_model_bounces {
+        MAX_WORLD_LIGHTS
+    } else {
+        count
+    };
+    let _native_light_allocation = budget.reserve::<bsp::WorldLight>(capacity)?;
     let mut world_lights = Vec::new();
     world_lights
-        .try_reserve_exact(count)
+        .try_reserve_exact(capacity)
         .map_err(|_| "Native world lights cannot be allocated")?;
-    let mut origins = crate::world_light_origins::ChannelOrigins::new(count)?;
+    let mut origins = crate::world_light_origins::ChannelOrigins::new(capacity)?;
     for emitter in &lights {
         budget.consume(1)?;
         for light in emitter.world_lights().into_iter().flatten() {
@@ -1818,21 +1837,18 @@ fn bake_channel(
         }
     }
     if let Some(emission) = emission.filter(|_| native_emission_count != 0) {
-        let appended = super::emission::native::append(
-            emission,
-            kind,
-            bsp,
-            native_emission_count,
-            &mut world_lights,
-            &mut origins,
-            budget,
-        )?;
-        if appended != native_emission_count || world_lights.len() != count {
+        let mut writer =
+            super::emission::native::Writer::new(bsp, &mut world_lights, &mut origins, budget)?;
+        emission.visit_native_patches(kind, budget, |patch, budget| writer.push(patch, budget))?;
+        if world_lights.len() != count {
             return Err(
                 "Native material-emission world-light count differs from its admitted count".into(),
             );
         }
-        emission.set_native_surface_lights(kind, appended)?;
+        emission.set_native_surface_lights(kind, native_emission_count)?;
+    }
+    if options.styled_model_bounces && !world_lights.iter().any(|light| light.style != 0) {
+        return Err("Bounce switchable lights onto models needs a named or animated point light or spotlight".into());
     }
     let _candidate_allocation = budget.reserve_bytes(super::culling::allocation_bytes(
         visibility.count,
@@ -2238,13 +2254,6 @@ fn bake_channel(
     budget.consume(0)?;
     bsp.set_lighting(kind, &colors)
         .map_err(|error| error.to_string())?;
-    bsp.set_world_lights(kind, &world_lights)
-        .map_err(|error| error.to_string())?;
-    let origin_lump = match kind {
-        LightingKind::Ldr => bsp::lump::WORLDLIGHTS,
-        LightingKind::Hdr => bsp::lump::WORLDLIGHTS_HDR,
-    };
-    origins.finish(&bsp.lumps[origin_lump].data)?;
     bsp.set_lighting_faces(kind, &faces)
         .map_err(|error| error.to_string())?;
     budget.phase(LightingPhase::Bounce);
@@ -2296,6 +2305,29 @@ fn bake_channel(
                 budget,
             )?;
             final_stats = stats;
+            if options.styled_model_bounces && index + 1 == options.bounces {
+                let mut writer = super::emission::native::Writer::new(
+                    bsp,
+                    &mut world_lights,
+                    &mut origins,
+                    budget,
+                )?;
+                let (fs, sources) = styled_inputs
+                    .ok_or("Switchable model bounces need the original material sources")?;
+                let mut assets = super::props::Assets::for_brushes(fs, sources);
+                surfaces.write_styled_lights(
+                    map,
+                    &faces,
+                    infos,
+                    &mut assets,
+                    &mut writer,
+                    budget,
+                )?;
+                let reflected = world_lights.len() - count;
+                report.diagnostics.push(Diagnostic::info(format!(
+                    "{kind:?}: switchable reflected model lights: {reflected}. Native triangle-center approximation uses limited local lights and world-only occlusion. Vertex colors and ambient probes stay static."
+                ), None, None));
+            }
             if let Some(state) = prop_channel.as_mut() {
                 let prepared = prop_vertices
                     .as_ref()
@@ -2387,6 +2419,13 @@ fn bake_channel(
         )?;
     }
     drop(prop_source);
+    bsp.set_world_lights(kind, &world_lights)
+        .map_err(|error| error.to_string())?;
+    let origin_lump = match kind {
+        LightingKind::Ldr => bsp::lump::WORLDLIGHTS,
+        LightingKind::Hdr => bsp::lump::WORLDLIGHTS_HDR,
+    };
+    origins.finish(&bsp.lumps[origin_lump].data)?;
     let sky_radiance = lights
         .iter()
         .find_map(|light| match light {
@@ -2452,6 +2491,7 @@ fn bake_channel(
     Ok(BakeStats {
         world_light_origins,
         lights: world_lights.len(),
+        styled_model_lights: world_lights.len() - count,
         light_styles: used_styles.len(),
         styled_faces,
         light_style_maps: style_maps,

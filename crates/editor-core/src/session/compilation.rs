@@ -756,6 +756,7 @@ pub struct BuildSettingsUpdate<'a> {
     pub sky_quality: Option<&'a str>,
     pub visibility: Option<&'a str>,
     pub bounces: Option<u8>,
+    pub styled_model_bounces: Option<bool>,
     pub smoothing_angle: Option<u8>,
     pub lighting_work_limit: Option<u64>,
     pub generate_reflections: Option<bool>,
@@ -1128,6 +1129,20 @@ impl Session {
             "unit":"work_units"
         });
         settings["lighting_work_description"] = "One aggregate allowance for preparation, LDR and HDR lighting. Raising it preserves sampling quality and all independent allocation, sample, light, probe and geometry limits.".into();
+        settings["styled_model_bounces"] = self.compilation.options.styled_model_bounces.into();
+        let styled_available = self.compilation.options.supports_styled_model_bounces();
+        settings["styled_model_lighting"] = json!({
+            "available":styled_available,
+            "unavailable_reason":(!styled_available).then_some("Choose Direct LDR or Direct LDR + HDR and at least one diffuse bounce."),
+            "description":compiler::STYLED_MODEL_BOUNCES_DESCRIPTION,
+            "limits":{
+                "lighting_modes":["direct_ldr","direct_ldr_hdr"],
+                "bounces":{"min":1,"max":compiler::MAX_LIGHT_BOUNCES},
+                "runtime_approximation":"style_tagged_surface_world_light_points",
+                "world_lights_per_channel":source_formats::bsp::MAX_WORLD_LIGHTS,
+                "indexed_ambient":"static","vhv_base":"static","runtime_preview":false
+            }
+        });
         settings["bake_static_prop_vertices"] =
             self.compilation.options.bake_static_prop_vertices.into();
         settings["reflect_static_props"] = self.compilation.options.reflect_static_props.into();
@@ -1292,7 +1307,7 @@ impl Session {
         settings["prop_vertex_lighting"] = json!({
             "available":unavailable_reason.is_none(),
             "unavailable_reason":unavailable_reason,
-            "description":"Bake direct lighting and up to four diffuse bounces from world, terrain and eligible stationary Shadows Yes root/assembled-child func_brush maps on unit-scale static props with one bodypart/model, body0/root0, all 1–8 draw LODs and plain opaque or strict cutout VertexLitGeneric materials, up to 256 hardware sections total. Direct LDR + HDR evaluates both channels independently. Stored VHV contains the static style-0 base; supported effective point/spot styles remain runtime direct lighting through native WorldLight records and are excluded from VHV. Editor VHV preview stays static; switched indirect ambient remains unsupported. At depth N above zero, prop reception uses world/terrain and eligible stationary requested brush-model lighting from depth N-1 and adds direct light once. When Reflect light from static props is enabled, eligible prop sources join the same previous-depth snapshot. Indirect reception requires texture-header or authored material reflectivity for every consumed world/terrain or eligible stationary requested brush-model source. Dimensions independently use diffuse or tool VTF headers, or the SDK no-preview 128x128 convention; every complete VTF actually read for metrics is hashed. Authored $reflectivity accepts one ASCII [r g b] triple of finite linear values from 0 to 1, at most 128 bytes; only trimmed %notooltexture 0 or 1 selects the no-preview convention before dimension reads. Empty or other no-preview values and non-path tool values reject; failed required providers never fall back. disableselfshadowing=1 omits only the receiving prop’s own shadow triangles. lightingorigin preserves a uniquely resolved info_lighting point for native runtime lighting; baked samples, normals and PVS remain at actual vertices, without embedded-vertex recovery. ignorenormals=1 supports zero to four bounces: constant 0.35 point/spot/sun reception, full-sphere sky ambient, and spherical reflected reception with SDK angular normalization. It retains real shadows and finite nonzero model normals. Original vertices may touch opaque world brushes; buried vertices and terrain/other-prop contacts reject. Model/material compatibility is checked during compilation. Unsupported requested receivers stop the build; disablevertexlighting=1 explicitly opts out one prop. No native capture runtime is required.",
+            "description":"Bake direct lighting and up to four diffuse bounces from world, terrain and eligible stationary Shadows Yes root/assembled-child func_brush maps on unit-scale static props with one bodypart/model, body0/root0, all 1–8 draw LODs and plain opaque or strict cutout VertexLitGeneric materials, up to 256 hardware sections total. Direct LDR + HDR evaluates both channels independently. Stored VHV contains the static style-0 base; supported effective point/spot styles remain runtime direct lighting through native WorldLight records and are excluded from VHV. Editor VHV preview and indexed ambient stay static. At depth N above zero, prop reception uses world/terrain and eligible stationary requested brush-model lighting from depth N-1 and adds direct light once. When Reflect light from static props is enabled, eligible prop sources join the same previous-depth snapshot. Indirect reception requires texture-header or authored material reflectivity for every consumed world/terrain or eligible stationary requested brush-model source. Dimensions independently use diffuse or tool VTF headers, or the SDK no-preview 128x128 convention; every complete VTF actually read for metrics is hashed. Authored $reflectivity accepts one ASCII [r g b] triple of finite linear values from 0 to 1, at most 128 bytes; only trimmed %notooltexture 0 or 1 selects the no-preview convention before dimension reads. Empty or other no-preview values and non-path tool values reject; failed required providers never fall back. disableselfshadowing=1 omits only the receiving prop’s own shadow triangles. lightingorigin preserves a uniquely resolved info_lighting point for native runtime lighting; baked samples, normals and PVS remain at actual vertices, without embedded-vertex recovery. ignorenormals=1 supports zero to four bounces: constant 0.35 point/spot/sun reception, full-sphere sky ambient, and spherical reflected reception with SDK angular normalization. It retains real shadows and finite nonzero model normals. Original vertices may touch opaque world brushes; buried vertices and terrain/other-prop contacts reject. Model/material compatibility is checked during compilation. Unsupported requested receivers stop the build; disablevertexlighting=1 explicitly opts out one prop. No native capture runtime is required.",
             "limits":{
                 "lighting_modes":["direct_ldr","direct_ldr_hdr"],
                 "bounces":{"min":0,"max":compiler::MAX_LIGHT_BOUNCES},"indirect_sources":["world","terrain","requested_stationary_root_func_brush","requested_stationary_assembled_child_func_brush"],"indirect_reflectivity":"texture_header_or_authored_material","indirect_dimensions":"header_or_native_no_preview","indirect_dimension_sources":["diffuse_vtf_header","tool_vtf_header","native_no_preview_convention"],"receiver":{"body":0,"root_lod":0,"bodyparts":1,"models":1,"lods":{"min":1,"max":8,"all_required":true},"hardware_meshes_max":compiler::prop_lighting_assets::MAX_RECEIVER_MESHES,"scale":1,"sample_origin":"original_vertex","lighting_origin":{"property":"lightingorigin","baked_samples":"actual_vertices","embedded_recovery":false},"support_contacts":"opaque_world_brush","self_shadowing":{"default":true,"disable_property":"disableselfshadowing","disable_value":1,"disabled_scope":"receiver_owned_triangles","retained_blockers":["other_props","world","terrain"]},"ignore_normals":{"property":"ignorenormals","enabled_value":1,"bounces":{"min":0,"max":compiler::MAX_LIGHT_BOUNCES},"direct_factor":compiler::lighting::IGNORE_NORMALS_FACTOR,"sky_ambient":"full_sphere_visibility_mean","indirect":"spherical_sdk_normalization","keeps_shadows":true}},
@@ -1380,6 +1395,7 @@ impl Session {
             sky_quality,
             visibility,
             bounces,
+            styled_model_bounces,
             smoothing_angle,
             lighting_work_limit,
             generate_reflections,
@@ -1424,6 +1440,8 @@ impl Session {
                 .transpose()?
                 .unwrap_or(self.compilation.options.radar_overview),
             bounces,
+            styled_model_bounces: styled_model_bounces
+                .unwrap_or(self.compilation.options.styled_model_bounces),
             smoothing_angle: smoothing_angle.unwrap_or(self.compilation.options.smoothing_angle),
             lighting_work_limit: lighting_work_limit
                 .unwrap_or(self.compilation.options.lighting_work_limit),
@@ -2195,6 +2213,7 @@ impl Session {
                 "compile_region":job.region,"recipe":job.recipe,"native_runtime":job.native_runtime,"reflections":{"channel":if job.options.lighting==compiler::LightingMode::DirectLdrHdr {"ldr_hdr"} else {"ldr"},"samples_complete":progress.reflection_samples_complete,"samples_total":progress.reflection_samples_total},"settings":{"bake_static_prop_vertices":job.options.bake_static_prop_vertices,"pack_sky_assets":job.options.pack_sky_assets,"pack_water_assets":job.options.pack_water_assets,"pack_static_prop_assets":job.options.pack_static_prop_assets,"generate_reflections":job.options.generate_reflections,"smoothing_angle":job.options.smoothing_angle,"bounces":job.options.bounces,"lighting":job.options.lighting.name(),"physics":job.options.physics.name(),"sky_quality":job.options.sky_quality.name(),"visibility":job.options.visibility.name()},
                 "stale":!self.current_snapshot(&job.snapshot) || job.options != self.compilation.options || (job.guarded && job.content_epoch != self.content_epoch) || dependency_issue.is_some() || static_prop_source_issue.is_some() || material_source_issue.is_some(),"static_prop_source_issue":static_prop_source_issue,"material_source_issue":material_source_issue,"result":job.result()});
             status["settings"]["lighting_work_limit"] = job.options.lighting_work_limit.into();
+            status["settings"]["styled_model_bounces"] = job.options.styled_model_bounces.into();
             status["settings"]["reflection_bounces"] = job.options.reflection_bounces.into();
             status["settings"]["terrain_lighting_normals"] = job.options.terrain_lighting_normals.name().into();
             status["settings"]["postprocess_order"] = job.options.postprocess_order.name().into();

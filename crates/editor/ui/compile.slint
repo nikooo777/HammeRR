@@ -132,6 +132,11 @@ export component CompileWindow inherits Window {
     in property <[string]> bounce-modes;
     in-out property <string> selected-bounces;
     callback change-bounces(int);
+    in property <bool> styled-model-bounces;
+    in property <bool> styled-model-bounces-enabled;
+    in property <string> styled-model-bounces-unavailable;
+    in property <string> styled-model-bounces-description;
+    callback change-styled-model-bounces(bool);
     in-out property <string> lighting-work-limit-millions;
     in-out property <bool> lighting-work-limit-editing;
     in property <string> stored-work-limit;
@@ -239,6 +244,12 @@ export component CompileWindow inherits Window {
                             label: "Indirect light";
                             help: "Light that bounces off surfaces into shaded areas. Each extra bounce adds build time.";
                             ComboBox { model: root.bounce-modes; current-value <=> root.selected-bounces; enabled: root.sky-enabled; selected(value) => { root.change-bounces(self.current-index); } }
+                        }
+                        OptionRow {
+                            help: root.styled-model-bounces-description;
+                            note: root.lighting-choice == 0 ? "" : root.styled-model-bounces-unavailable;
+                            CheckBox { text: "Bounce switchable lights onto models"; checked: root.styled-model-bounces; enabled: root.styled-model-bounces-enabled; toggled => { root.change-styled-model-bounces(self.checked); } }
+                            Rectangle { horizontal-stretch: 1; }
                         }
                         OptionRow {
                             label: "Sampling quality";

@@ -469,6 +469,20 @@ fn refresh_current_settings(window: &CompileWindow, session: &Session) {
             .unwrap_or_default()
             .into(),
     );
+    let styled = &settings["styled_model_lighting"];
+    window.set_styled_model_bounces(settings["styled_model_bounces"] == true);
+    window.set_styled_model_bounces_enabled(
+        settings["editable"] == true && styled["available"] == true,
+    );
+    window.set_styled_model_bounces_unavailable(
+        styled["unavailable_reason"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    );
+    window.set_styled_model_bounces_description(
+        styled["description"].as_str().unwrap_or_default().into(),
+    );
     let visibility_choice = settings["visibility_choices"]
         .as_array()
         .into_iter()
@@ -984,6 +998,27 @@ impl Controller {
                         Ok(_) => {
                             "Indirect light updated. The next build will use this setting.".into()
                         }
+                        Err(error) => error.into(),
+                    });
+                });
+            }
+        });
+        window.on_change_styled_model_bounces({
+            let (target, window, recipes) = (access.downgrade(), window.as_weak(), recipes.clone());
+            move |enabled| {
+                admitted(&window, &target, |window, shared| {
+                    let mut session = lock(shared);
+                    let result = session.update_build_settings(
+                        Actor::User,
+                        BuildSettingsUpdate {
+                            styled_model_bounces: Some(enabled),
+                            ..Default::default()
+                        },
+                    );
+                    refresh_recipes(&window, &session, &recipes);
+                    window.set_message(match result {
+                        Ok(_) if enabled => "The game will approximate switchable light reflected onto models. The editor preview stays static.".into(),
+                        Ok(_) => "Models will no longer receive bounced light from switchable lights.".into(),
                         Err(error) => error.into(),
                     });
                 });

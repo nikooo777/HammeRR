@@ -89,6 +89,7 @@ what it does. A greyed-out option says what it needs.
 | **Fast (conservative)** visibility | Faster, conservative visibility. |
 | **Detailed (portal clipping)** visibility | More precise portal visibility. |
 | **Indirect light** | Direct only, or one to four diffuse bounces. |
+| **Bounce switchable lights onto models** | Let models respond to reflected light in CS:S. Requires at least one bounce. |
 | **Brush smoothing angle** | Smooth ungrouped brush corners from 0° to 90°. |
 | **Sampling quality** | Fast (32 directions), Balanced (128 directions), or Detailed (512 directions). |
 | **Postprocess order** | Run lighting before physics, or physics before lighting. |
@@ -248,8 +249,7 @@ Point and spot lights support color, brightness, falloff and checked directions.
 Use **50 percent falloff distance** and **0 percent falloff distance** for controlled attenuation.
 Named lights can use supported switching and built-in patterns. Custom or unsupported appearances reject.
 These point/spot styles can coexist with **Bake static-prop vertex lighting**.
-The VHV base stores style 0; the game adds supported runtime direct contributions.
-The editor's VHV preview stays static. Switched indirect ambient remains unsupported.
+The VHV base stores style 0. The game adds direct light as the style changes.
 Each face supports four styles, including Normal. If this limit is exceeded,
 the build error identifies the source side, sample position and light groups.
 Remove unnecessary light names or reduce overlapping groups.
@@ -336,6 +336,22 @@ Other MDL source families remain unsupported.
 Direct and bounced light share **Lighting work limit (millions)**.
 Exceeding it stops the build and preserves the previous BSP.
 Unsupported material effects report diagnostics rather than fabricated reflectance.
+
+### Bounce switchable lights onto models
+
+1. Open **Build → Build settings…**.
+2. Set **Build lighting** to **Direct LDR** or **Direct LDR + HDR**.
+3. Set **Indirect light** to one to four bounces.
+4. Enable **Bounce switchable lights onto models**. Click **Compile**.
+5. Use **Run Map** to see the light change on models.
+
+CS:S approximates each lit surface triangle with a light at its center.
+The game checks world geometry for shadows and can blend surplus lights into
+ambient light. Baked probes, prop vertex colors and the editor preview stay static.
+
+Use opaque reflectors with measured or authored reflectivity. The build stops
+if no switchable light reflects from the map, a reflector is unsupported or
+the combined light count exceeds 8,192 in either channel.
 
 ### Normal-map lighting
 

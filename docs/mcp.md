@@ -3001,8 +3001,15 @@ remain in native WorldLight records and are excluded from VHV.
 `prop_vertex_lighting.limits.light_styles` remains `[0]` for stored colors;
 `prop_vertex_lighting.limits.light_styles_scope` and
 `prop_vertex_lighting.limits.runtime_direct` describe the separation.
-The editor's VHV preview shows the stored base. Switched indirect ambient and
-animated VHV remain unsupported.
+The editor's VHV preview shows the stored base.
+
+Set `styled_model_bounces:true` in `set_compile_settings` with
+`lighting:"direct_ldr"` or `"direct_ldr_hdr"` and `bounces:1` through `4`.
+[Switchable reflections on models](compile-and-play.md#bounce-switchable-lights-onto-models)
+use surface WorldLights in CS:S. Stored vertex colors and probes stay static.
+`get_compile_settings` reports prerequisites and limits in `styled_model_lighting`.
+The option defaults to off. Set it to false in the same request when you
+disable lighting or bounces.
 
 Set `reflect_static_props:true` in `set_compile_settings`, together with
 `bake_static_prop_vertices:true` and `lighting:"direct_ldr"` or `"direct_ldr_hdr"`,
@@ -3013,8 +3020,7 @@ them; disable the flag in the same request when disabling a prerequisite.
 per-map settings and job settings retain the flag; older recipes default false.
 Sources use actual root-LOD triangles and selected skins/UVs. The shared
 `bounces:0` through `4` depth advances maps and vertices together; ambient/details
-sample final output. Runtime direct styles remain separate, and switched
-indirect ambient remains unsupported. `stats.prop_vertex_lighting` reports
+sample final output. Props reflect only style 0. `stats.prop_vertex_lighting` reports
 `reflected_source_props`, `reflected_source_triangles` and
 `reflected_source_vertices` (unique used root-LOD vertices), counted once per admitted occurrence.
 

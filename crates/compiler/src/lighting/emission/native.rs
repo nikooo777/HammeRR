@@ -1,12 +1,10 @@
 use std::f64::consts::PI;
 
 use glam::DVec3;
-use source_formats::bsp::{
-    Bsp, LightingKind, MAX_WORLD_LIGHTS, Model, WorldLight, world_light_kind,
-};
+use source_formats::bsp::{Bsp, MAX_WORLD_LIGHTS, Model, WorldLight, world_light_kind};
 
 use super::super::bake::Budget;
-use super::{NativePatch, Prepared};
+use super::NativePatch;
 
 mod cluster;
 
@@ -105,7 +103,7 @@ fn record(
         normal,
         cluster,
         kind: world_light_kind::SURFACE,
-        style: 0,
+        style: i32::from(patch.style),
         stop_dot: 0.0,
         stop_dot2: 0.0,
         exponent: 0.0,
@@ -119,46 +117,43 @@ fn record(
     })
 }
 
-pub(in crate::lighting) fn append(
-    prepared: &Prepared,
-    kind: LightingKind,
-    bsp: &Bsp,
-    expected: usize,
-    lights: &mut Vec<WorldLight>,
-    origins: &mut crate::world_light_origins::ChannelOrigins,
-    budget: &mut Budget<'_>,
-) -> Result<usize, String> {
-    if expected == 0 {
-        return Ok(0);
+pub(in crate::lighting) struct Writer<'a> {
+    clusters: Clusters,
+    lights: &'a mut Vec<WorldLight>,
+    origins: &'a mut crate::world_light_origins::ChannelOrigins,
+}
+
+impl<'a> Writer<'a> {
+    pub fn new(
+        bsp: &Bsp,
+        lights: &'a mut Vec<WorldLight>,
+        origins: &'a mut crate::world_light_origins::ChannelOrigins,
+        budget: &mut Budget<'_>,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            clusters: Clusters::new(bsp, budget)?,
+            lights,
+            origins,
+        })
     }
-    if !prepared.native_enabled()
-        || lights
-            .len()
-            .checked_add(expected)
-            .is_none_or(|count| count > MAX_WORLD_LIGHTS)
-    {
-        return Err("Native emission admission exceeds the shared WorldLight limit".into());
-    }
-    let mut clusters = Clusters::new(bsp, budget)?;
-    let mut emitted = 0;
-    prepared.visit_native_patches(kind, budget, |patch, budget| {
-        if emitted == expected {
-            return Err("Native emission source count changed after admission".into());
+
+    pub fn push(&mut self, patch: NativePatch<'_>, budget: &mut Budget<'_>) -> Result<(), String> {
+        if self.lights.len() >= MAX_WORLD_LIGHTS {
+            return Err(
+                "Authored, emitting and reflected lights exceed the shared 8,192 WorldLight limit"
+                    .into(),
+            );
         }
-        let light = record(&mut clusters, &patch, budget).map_err(|message| {
+        let light = record(&mut self.clusters, &patch, budget).map_err(|message| {
             format!(
                 "centroid {:?}: {message}",
                 (patch.points[0] + patch.points[1] + patch.points[2]) / 3.0,
             )
         })?;
         budget.consume(1)?;
-        origins.push_emitting_face(patch.face, patch.material)?;
-        lights.push(light);
-        emitted += 1;
+        self.origins
+            .push_emitting_face(patch.face, patch.material)?;
+        self.lights.push(light);
         Ok(())
-    })?;
-    if emitted != expected {
-        return Err("Native emission source count changed after admission".into());
     }
-    Ok(emitted)
 }

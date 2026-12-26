@@ -12,6 +12,8 @@ pub struct BuildSettings {
     pub sky_quality: String,
     pub visibility: String,
     pub bounces: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub styled_model_bounces: bool,
     pub smoothing_angle: u8,
     #[serde(
         default = "default_lighting_work_limit",
@@ -92,6 +94,7 @@ impl BuildSettings {
             sky_quality: options.sky_quality.name().into(),
             visibility: options.visibility.name().into(),
             bounces: options.bounces,
+            styled_model_bounces: options.styled_model_bounces,
             smoothing_angle: options.smoothing_angle,
             lighting_work_limit: options.lighting_work_limit,
             generate_reflections: options.generate_reflections,
@@ -119,6 +122,7 @@ impl BuildSettings {
             sky_quality: compiler::SkyQuality::parse(&self.sky_quality)?,
             visibility: compiler::VisibilityMode::parse(&self.visibility)?,
             bounces: self.bounces,
+            styled_model_bounces: self.styled_model_bounces,
             smoothing_angle: self.smoothing_angle,
             lighting_work_limit: self.lighting_work_limit,
             generate_reflections: self.generate_reflections,
@@ -141,6 +145,7 @@ impl BuildSettings {
     pub(crate) fn report(&self) -> serde_json::Value {
         let mut settings = serde_json::json!(self);
         settings["lighting_work_limit"] = self.lighting_work_limit.into();
+        settings["styled_model_bounces"] = self.styled_model_bounces.into();
         settings["brush_texture_shadows"] = self.brush_texture_shadows.into();
         settings["colored_texture_shadows"] = self.colored_texture_shadows.into();
         settings["reflect_static_props"] = self.reflect_static_props.into();
@@ -152,6 +157,10 @@ impl BuildSettings {
     pub fn description(&self) -> Result<String, String> {
         let options = self.options()?;
         let enabled = [
+            (
+                options.styled_model_bounces,
+                "switchable light bounced onto models",
+            ),
             (options.refine_ambient_probes, "ambient probe refinement"),
             (options.brush_texture_shadows, "brush texture shadows"),
             (options.colored_texture_shadows, "colored texture shadows"),
@@ -213,6 +222,7 @@ impl BuildSettings {
             sky_quality: Some(&self.sky_quality),
             visibility: Some(&self.visibility),
             bounces: Some(self.bounces),
+            styled_model_bounces: Some(self.styled_model_bounces),
             smoothing_angle: Some(self.smoothing_angle),
             lighting_work_limit: Some(self.lighting_work_limit),
             generate_reflections: Some(self.generate_reflections),

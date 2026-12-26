@@ -28,6 +28,7 @@ export global TextureTool {
     in-out property <string> vary-v: "16";
     in property <bool> varying;
     in property <int> shuffle;
+    in-out property <string> shuffle-error;
     in-out property <bool> show-align: true;
     in-out property <bool> show-copy;
     in-out property <bool> show-vary;
@@ -156,11 +157,24 @@ export component TexturePanel inherits ToolPanel {
     }
     if TextureTool.show-copy: MutedText { text: "Then click the target faces. Line up suits parallel faces. Wrapping continues the texture around the edges they share."; }
     SectionHeader { text: "Vary the offsets"; inset: false; expanded <=> TextureTool.show-vary; }
-    if TextureTool.show-vary: PairRow { name: "Up to"; u <=> TextureTool.vary-u; v <=> TextureTool.vary-v; edited => { if TextureTool.varying { TextureTool.vary(false); } } }
+    if TextureTool.show-vary: PairRow {
+        name: "Up to";
+        u <=> TextureTool.vary-u;
+        v <=> TextureTool.vary-v;
+        edited => {
+            TextureTool.shuffle-error = "";
+            if TextureTool.varying { TextureTool.vary(false); }
+        }
+    }
     if TextureTool.show-vary: HorizontalLayout {
         spacing: Theme.space;
         Button { text: "Shuffle"; enabled: TextureTool.faces > 0; clicked => { TextureTool.vary(true); } }
         MutedText { text: "Shifts each face by a random amount, in texture pixels."; horizontal-stretch: 1; vertical-alignment: center; }
+    }
+    if TextureTool.show-vary && TextureTool.shuffle-error != "" && TextureTool.shuffle-error != TextureTool.message: Text {
+        text: "Shuffle failed. " + TextureTool.shuffle-error;
+        color: Theme.warning;
+        wrap: word-wrap;
     }
     SectionHeader { text: "Texture axes"; inset: false; expanded <=> TextureTool.show-axes; }
     if TextureTool.show-axes: VectorRow { label: "U axis"; label-width: 60px; enabled: TextureTool.faces > 0; x-text <=> TextureTool.u-x; y-text <=> TextureTool.u-y; z-text <=> TextureTool.u-z; edited => { TextureTool.axes-edited = true; root.preview-due = true; } }

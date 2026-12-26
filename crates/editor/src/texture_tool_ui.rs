@@ -64,6 +64,7 @@ fn load(tool: &TextureTool, session: &Session, draft: &FaceDraft) {
     tool.set_v_z(shared(|side| side.v_axis.axis.z));
     tool.set_axes_edited(false);
     tool.set_varying(false);
+    tool.set_shuffle_error("".into());
     tool.set_ready(false);
     tool.set_preview_due(false);
     show_material(tool, session);
@@ -131,35 +132,50 @@ fn preview(
     tool: &TextureTool,
     session: &mut Session,
     draft: &FaceDraft,
-    vary: bool,
+    shuffle: bool,
 ) -> Result<(), String> {
-    tool.set_preview_due(false);
     follow_changed_faces(tool, session, draft)?;
     let faces = session.selected_faces();
     if faces.is_empty() {
+        tool.set_preview_due(false);
         return Ok(());
     }
-    let patch = patch(tool, &draft.sides());
-    let result = patch.and_then(|patch| {
+    let vary = shuffle || tool.get_varying();
+    let mut seed = tool.get_shuffle();
+    if shuffle {
+        seed = seed.wrapping_add(1);
+    }
+    let result = patch(tool, &draft.sides()).and_then(|patch| {
         if vary {
             let limits = variation_limits(tool)?;
-            session.preview_varied_faces(&faces, tool.get_shuffle() as u32, limits, &patch)
+            session.preview_varied_faces(&faces, seed as u32, limits, &patch)
         } else {
             session.edit_faces(Actor::User, &faces, patch, false, true)
         }
     });
+    if shuffle
+        && !tool.get_varying()
+        && let Err(error) = result
+    {
+        return Err(error);
+    }
+    tool.set_preview_due(false);
     let result = draft.record_preview(session, result);
     tool.set_ready(result.is_ok());
     tool.set_summary("".into());
     result?;
-    tool.set_varying(vary);
+    if shuffle {
+        tool.set_shuffle(seed);
+        tool.set_varying(true);
+        tool.set_shuffle_error("".into());
+    }
     tool.set_message("".into());
     Ok(())
 }
 
 fn commit(tool: &TextureTool, session: &mut Session, draft: &FaceDraft) -> Result<(), String> {
     if tool.get_preview_due() {
-        preview(tool, session, draft, tool.get_varying())?;
+        preview(tool, session, draft, false)?;
     } else {
         follow_changed_faces(tool, session, draft)?;
     }
@@ -292,11 +308,12 @@ impl Controller {
             move |shuffle| {
                 link.with(|app, session| {
                     let tool = app.global::<TextureTool>();
-                    if shuffle {
-                        tool.set_shuffle(tool.get_shuffle().wrapping_add(1));
-                    }
-                    if let Err(error) = preview(&tool, session, &draft, true) {
-                        tool.set_message(error.into());
+                    if let Err(error) = preview(&tool, session, &draft, shuffle) {
+                        if tool.get_varying() {
+                            tool.set_message(error.into());
+                        } else {
+                            tool.set_shuffle_error(error.into());
+                        }
                     }
                 });
             }
@@ -306,7 +323,7 @@ impl Controller {
             move || {
                 link.with(|app, session| {
                     let tool = app.global::<TextureTool>();
-                    if let Err(error) = preview(&tool, session, &draft, tool.get_varying()) {
+                    if let Err(error) = preview(&tool, session, &draft, false) {
                         tool.set_message(error.into());
                     }
                 });

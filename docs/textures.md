@@ -183,8 +183,12 @@ Sampling another face cancels an open stroke.
 ## Vary texture offsets
 
 1. Select the faces and open **Wrap, copy or vary textures…**.
-2. Under **Vary the offsets**, set how far to shift U and V, in texture pixels.
+2. Under **Vary the offsets**, set the U and V limits in **Up to**, in texture
+   pixels. Use zero to keep one axis fixed. At least one limit must be positive.
 3. Click **Shuffle**. Click it again for another variation, then press **Enter**.
+
+If the first **Shuffle** fails, your other edits stay in place. Correct the
+input and click **Shuffle** again to start the variation.
 
 ## Map faces together
 

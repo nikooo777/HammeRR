@@ -287,16 +287,15 @@ fn field(
         "float"
     } else if detail_tint || generated_detail_tint {
         "string"
+    } else if let Some(property) = property {
+        property.kind.as_str()
     } else {
-        property.map_or_else(
-            || match lower.as_str() {
-                "origin" => "origin",
-                "angles" => "vector",
-                "_light" | "_ambient" => "color255",
-                _ => "string",
-            },
-            |property| property.kind.as_str(),
-        )
+        match lower.as_str() {
+            "origin" => "origin",
+            "angles" => "vector",
+            "_light" | "_ambient" => "color255",
+            _ => "string",
+        }
     };
     let value = stored_value
         .map(str::to_owned)

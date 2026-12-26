@@ -872,7 +872,7 @@ fn child_admission(
         }
         if !map_core::brush::is_detail(entity) {
             return Err(format!(
-                "Child entity {} ({}) is unsupported; only world/func_detail brushes, bounded unnamed func_brush, func_wall and stationary water models, unnamed static point/spot/environment lights and static LDR fog controllers, unnamed env_sprite, bounded static props, scoped info_lighting and info_target helpers, neutral player spawns, consumed func_viscluster volumes, unnamed stationary func_occluder helpers, bounded unnamed info_overlay projections, bounded env_cubemap samples and bounded func_instance helpers are supported",
+                "Child entity {} ({}) is unsupported; only world/func_detail brushes, bounded unnamed func_brush, func_wall and stationary water models, unnamed static point/spot/environment lights and static LDR fog controllers, unparented env_sprite with optional scoped names, bounded static props, scoped info_lighting and info_target helpers, neutral player spawns, consumed func_viscluster volumes, unnamed stationary func_occluder helpers, bounded unnamed info_overlay projections, bounded env_cubemap samples and bounded func_instance helpers are supported",
                 entity.id,
                 entity.classname().unwrap_or("missing class")
             ));

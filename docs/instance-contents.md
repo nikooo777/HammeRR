@@ -36,6 +36,14 @@ Click a child brush, terrain patch, marker or model to select its outer referenc
    **Sprites** and **Sprite colors and glow** in **Overlays**.
 4. Use [Material time](sprite-guides.md#play-an-animated-sprite) to sample a frame.
 
+To name a sprite, set **Name** to `lamp` or bind the whole field with
+`$Lamp`. With **Prefix** and **Fix Up Name** set to `west`, a slot value
+of `$Lamp glow` gives `west-glow`. Use a unique [final name](instances.md#names-and-parameters).
+
+Enable **Start on** to show a named sprite at spawn. An unnamed sprite
+starts on. To set this flag per reference, set `spawnflags` to `$Start`
+in the child. Use `$Start 1` for on or `$Start 0` for off.
+
 Use zero final angles and a centered sprite. The parent shares the
 [image limits](sprite-guides.md#limits) with its children. Click the marker
 to select the outer reference.

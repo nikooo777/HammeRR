@@ -21,7 +21,7 @@ assets and blocked team spawns before compilation.
 | World and ordinary `func_detail` brushes | Checked transformed geometry and textures. |
 | Terrain | Supported explicit grids, borders and transformed geometry. Parent [compile regions](compile-regions.md) can cut the expanded terrain. |
 | Point, spot and sun lights | Checked static or supported built-in appearance settings. |
-| [Sprites](instance-contents.md#show-child-sprites) | Unnamed, unparented `env_sprite` points without connections. Use **Start on** or **Play Once**. |
+| [Sprites](instance-contents.md#show-child-sprites) | Unparented `env_sprite` points without connections. Optional [scoped names](#names-and-parameters), **Start on** and **Play Once**. |
 | Spotlight targets | Named static `info_target` endpoints in the same child. See [name rules](#names-and-parameters). |
 | Static props | Supported models, skins, transforms, [per-reference values](#static-props-per-reference) and scoped lighting origins. |
 | Player spawns | Supported CS:S spawn classes. |
@@ -238,15 +238,15 @@ for a nested child.
 | Child | Bind these values |
 | --- | --- |
 | `info_overlay` | Material, render order, UV limits and fade distances |
-| `env_sprite` | Sprite name, scale, frame rate, flags, glow proxy size, HDR scale, render mode, FX, amount and color |
+| `env_sprite` | **Name** (`targetname`), **Sprite Name** (`model`), scale, frame rate, flags, glow proxy size, HDR scale, render mode, FX, amount and color |
 | `env_cubemap` | `cubemapsize` |
 | `env_fog_controller` | Static fog settings within the [child limits](fog.md#fog-controllers-in-a-child-map) |
 | `light`, `light_spot` | Built-in `style` from 0 to 11 |
 | `func_brush` | `vrad_brush_cast_shadows` and supported `spawnflags` |
 | `func_instance` | [Nested `targetname` and `fixup_style`](#names-and-parameters) |
 
-The value must pass the same checks as a literal. Set spatial values,
-local target names, connections and target sides in the child.
+The value must pass the same checks as a literal. Keep spatial values,
+spotlight and lighting-origin links, connections and target sides in the child.
 
 To keep type hints, add one `func_instance_parms` to the child. Set
 `parm1` to `$Arrow material`. Use `parm2` through `parm10` for other hints.
@@ -347,7 +347,8 @@ Every hop must declare its binding. Implicit ancestor search, same-helper slot l
 ## Names and parameters
 
 1. In the child, give each `info_lighting` or `info_target` a unique **Name**.
-2. Use that exact name on its prop or spotlight. Save the child.
+   You can also name an `env_sprite`.
+2. For a prop or spotlight, use the exact name of its helper. Save the child.
 3. In the parent, select the reference. Enable **Advanced properties**.
 4. Set **Entity Name Fix Up**. For a stable prefix or postfix, set **Fix Up Name**.
 
@@ -368,7 +369,7 @@ To set a nested name and style from the outer map:
    The inner **Postfix** changes `lamp` to `lamp-west-deck`.
 
 Use `0` for **Prefix**, `1` for **Postfix** or `2` for **None**.
-Bind the complete field. Keep the file path and local target names literal.
+Bind the complete field. Keep the file path and helper links literal.
 
 Leave **Fix Up Name** empty to use the legacy `name` value, if present.
 With both fields empty, the compiler uses `InstanceAuto1`, `InstanceAuto2`

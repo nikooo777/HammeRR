@@ -305,7 +305,7 @@ impl Plan {
     ) -> Result<(), NameError> {
         use entities::Kind;
         let key = match kind {
-            Kind::LightingOrigin | Kind::SpotlightTarget => "targetname",
+            Kind::LightingOrigin | Kind::SpotlightTarget | Kind::Sprite => "targetname",
             Kind::Spot => "target",
             Kind::StaticProp => "lightingorigin",
             _ => return Ok(()),
@@ -316,10 +316,8 @@ impl Plan {
         let path = occurrence.steps().map(|step| step.helper);
         let name = self.compose(&path.collect::<Vec<_>>(), raw, work, control)?;
         charge(work, key.len() + name.len() + 1, control)?;
-        match kind {
-            Kind::LightingOrigin => self.registry.insert(&name, work, control)?,
-            Kind::SpotlightTarget => self.registry.insert_target(&name, work, control)?,
-            _ => {}
+        if key == "targetname" {
+            self.registry.insert(kind, &name, work, control)?;
         }
         entity.properties.set(key, name);
         Ok(())
@@ -530,50 +528,30 @@ impl Registry {
         Ok(registry)
     }
 
-    pub fn insert(
+    fn insert(
         &mut self,
+        kind: entities::Kind,
         name: &str,
         work: &mut usize,
         control: &Control,
     ) -> Result<(), NameError> {
         charge(work, name.len(), control)?;
         let folded = name.to_ascii_lowercase();
-        if self.lighting_origins.contains(&folded) {
+        let (root_names, root_kind) = match kind {
+            entities::Kind::LightingOrigin => (&self.lighting_origins, "helper"),
+            _ => (&self.entities, "entity"),
+        };
+        let label = kind.label();
+        if root_names.contains(&folded) {
             return Err(NameError::unusable(format!(
-                "Scoped lighting origin name collides with a visible root helper: {name}"
+                "Scoped {label} name collides with a visible root {root_kind}: {name}"
             )));
         }
-        if self.is_generated(&folded) {
+        if self.generated.contains(&folded) || !self.placed.insert(folded) {
             return Err(NameError::unusable(format!(
-                "Scoped lighting origin name collides with another generated helper: {name}"
+                "Scoped {label} name collides with another generated name: {name}"
             )));
         }
-        self.placed.insert(folded);
         Ok(())
-    }
-
-    fn is_generated(&self, folded: &str) -> bool {
-        self.placed.contains(folded) || self.generated.contains(folded)
-    }
-
-    pub fn insert_target(
-        &mut self,
-        name: &str,
-        work: &mut usize,
-        control: &Control,
-    ) -> Result<(), NameError> {
-        charge(work, name.len(), control)?;
-        let folded = name.to_ascii_lowercase();
-        if self.is_generated(&folded) {
-            return Err(NameError::unusable(format!(
-                "Scoped spotlight target name collides with another generated helper: {name}"
-            )));
-        }
-        if self.entities.contains(&folded) {
-            return Err(NameError::unusable(format!(
-                "Scoped spotlight target name collides with a visible root entity: {name}"
-            )));
-        }
-        self.insert(name, work, control)
     }
 }

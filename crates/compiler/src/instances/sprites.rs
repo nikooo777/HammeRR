@@ -34,9 +34,13 @@ pub(super) fn admit(entity: &Entity) -> Result<(), String> {
             ));
         }
         match lower.as_str() {
-            "classname" | "origin" | "angles" | "angle" => {
+            "targetname" if value.is_empty() => {}
+            "classname" | "origin" | "angles" | "angle" | "targetname" => {
                 if key != lower {
                     return Err(format!("Child sprite requires canonical property {lower}"));
+                }
+                if key == "targetname" {
+                    names::component(value)?;
                 }
             }
             "model" => {
@@ -87,8 +91,8 @@ pub(super) fn admit(entity: &Entity) -> Result<(), String> {
                     return Err(format!("Child sprite requires {key} 0"));
                 }
             }
-            "targetname" | "target" | "parentname" | "parent" | "name" | "globalname"
-            | "killtarget" | "lightingorigin" => {
+            "target" | "parentname" | "parent" | "name" | "globalname" | "killtarget"
+            | "lightingorigin" => {
                 if !value.is_empty() {
                     return Err(format!("Child sprite requires empty {key}"));
                 }

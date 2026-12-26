@@ -3245,6 +3245,9 @@ For [child sprites](instance-contents.md#show-child-sprites), enable
 `instance_contents.displayed` describes the submitted layer.
 Read `render_view.sprite_guides` for each frame. Child rows identify
 `owner`, `child_entity` and `occurrence`. Root rows keep `id`.
+Set `env_sprite.targetname` to a local name or a whole parameter such as
+`$Lamp`. Name fixup follows replacement. A named sprite without the
+**Start on** bit in `spawnflags` reports `sprite_starts_off`.
 
 For [other entity fields](instances.md#entity-values-per-reference), read
 `light_value_bindings.entity_fields` for class, key and FGD type.

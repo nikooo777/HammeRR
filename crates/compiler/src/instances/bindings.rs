@@ -20,6 +20,7 @@ pub const ENTITY_BINDING_FIELDS: &[(&str, &str, &str)] = &[
     ("env_fog_controller", "foglerptime", "float"),
     ("env_fog_controller", "use_angles", "choices"),
     ("env_cubemap", "cubemapsize", "choices"),
+    ("env_sprite", "targetname", "target_source"),
     ("env_sprite", "model", "sprite"),
     ("env_sprite", "framerate", "string"),
     ("env_sprite", "scale", "string"),

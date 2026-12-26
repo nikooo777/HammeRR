@@ -1,10 +1,12 @@
 mod closure;
+mod generic;
 mod raw;
 mod report;
 
 pub(crate) use closure::{
     GeneratedLiquidAssets, canonical_material_path, collect_water_closure, logical_material_path,
 };
+pub(crate) use generic::GenericLiquid;
 pub use report::*;
 
 use crate::Control;

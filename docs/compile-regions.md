@@ -130,11 +130,14 @@ Only the parent adds a seal. Put terrain and liquid cuts in the parent region.
 Keep linked objects together. Review exclusions before you collapse a copy.
 If a cut fails, include the complete terrain or disable the region.
 
-Keep the pivot of each [stationary water box](water.md#stationary-invisible-water)
+Keep the pivot of each [stationary water box](water.md#water-boxes)
 inside the region. This also applies to instances. Cut the sides or bottom
 to keep one box. CS:S uses the top of the box to set the water level.
 Keep the ceiling at or above that level. If the whole volume is inside
 the region but its pivot is outside, the build omits it and gives a warning.
+
+For moving water, include the pivot and the complete travel path, or
+exclude both. Keep each detail or brush-model liquid whole.
 
 ## Include overlays and visibility helpers
 

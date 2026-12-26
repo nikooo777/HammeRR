@@ -47,7 +47,7 @@ fn parameters(nodes: &[Node], packing: bool) -> Result<BTreeMap<String, Paramete
             )
             .key(&node.key));
         }
-        if !(supported_water_key(&key) || packing && supported_slime_key(&key)) {
+        if !(supported_water_key(&key) || packing && supported_generic_key(&key)) {
             return Err(unsupported(
                 "unknown_property",
                 format!("Unsupported Water declaration {}", node.key),
@@ -247,13 +247,16 @@ pub(super) fn supported_water_key(key: &str) -> bool {
     )
 }
 
-pub(super) fn supported_slime_key(key: &str) -> bool {
+pub(super) fn supported_generic_key(key: &str) -> bool {
     if crate::materials::detail::is_parameter(key) {
         return true;
     }
     matches!(
         key,
         "%compileslime"
+            | "%compilewater"
+            | "%compilenodraw"
+            | "$abovewater"
             | "$detailframe"
             | "$detailtint"
             | "$bottommaterial"

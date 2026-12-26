@@ -29,7 +29,7 @@ assets and blocked team spawns before compilation.
 | Player spawns | Supported CS:S spawn classes. |
 | [Runtime entities](#connect-entities-in-a-child) | FGD point classes, logic, I/O, parents, script groups and ropes. |
 | Brush models | Doors, triggers, platforms, buttons, walls and other supported brush classes. |
-| [Invisible water](#include-an-invisible-water-box) | Unnamed stationary `func_water` and `func_water_analog` boxes. |
+| [Water boxes](#include-a-water-box) | Stationary boxes and moving `func_water_analog` volumes. |
 | Overlays | Projections on local world, detail or terrain faces. Names identify the compiled accessors. |
 | Cubemap samples | Supported positions and direct ordinary world/detail manual bindings. |
 | Visibility helpers | Area portals, fading portal windows, [switchable occluders](occluders.md) and visibility clusters. |
@@ -179,16 +179,16 @@ Valid opaque catalog extensions remain editor-only. Catalogs are never copied in
 Malformed or duplicate catalogs, unsupported versions and unknown top-level map blocks reject. Nested and repeated references follow the same rules.
 Changing only a saved region or catalog extension still makes prior previews and builds stale because dependency checks retain the complete original child file.
 
-## Include an invisible water box
+## Include a water box
 
-1. Make a [stationary water box](water.md#stationary-invisible-water) in the child map.
-2. Leave the name empty. Keep the box origin and save the child.
+1. Make a [water box](water.md#water-boxes) in the child map.
+2. Keep the box origin. Leave stationary boxes unnamed. Save the child.
 3. In the parent, keep each reference upright. Set yaw in steps of 90 degrees.
    Use the same rule for nested references.
 4. Compile with **CS:S engine physics**.
 
-The box and its pivot move together. Collapse keeps the water class.
-Keep a gap between the box and other geometry in the assembled map.
+The box, pivot and motion direction turn together. Collapse keeps the water
+class. Leave a gap around the entire travel path in the assembled map.
 
 ## Include a stationary wall
 

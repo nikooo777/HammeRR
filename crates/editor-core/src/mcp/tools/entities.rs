@@ -644,6 +644,21 @@ impl EditorServer {
         })
     }
 
+    #[tool(
+        description = "Create and select one independent player-only trigger_push that matches the selected world pools. It pushes on player hull contact, even at the edge. It does not change pool physics or follow later pool edits. Overlapping pushes can add."
+    )]
+    pub(in crate::mcp) fn create_player_current(
+        &self,
+        Parameters(args): Parameters<PlayerCurrentArgs>,
+    ) -> ToolResult {
+        run(|| {
+            let mut session = self.session();
+            let ids = ids_or_selection(&session, args.ids.as_deref())?;
+            let entity = session.create_player_current(Actor::Agent, &ids, args.speed, args.yaw)?;
+            detail(session.document(), entity)
+        })
+    }
+
     #[tool(description = "Move a brush entity's brushes back into the world, deleting the entity.")]
     pub(in crate::mcp) fn move_to_world(
         &self,

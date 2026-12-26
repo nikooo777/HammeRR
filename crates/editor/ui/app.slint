@@ -1391,6 +1391,56 @@ export struct TypedValue {
     unfinished: bool,
 }
 
+export component PlayerCurrentWindow inherits Window {
+    title: "Create player current - HammeRR";
+    default-font-size: Theme.font;
+    background: Theme.panel;
+    preferred-width: 470px;
+    preferred-height: 286px;
+    min-width: 380px;
+    min-height: 274px;
+    in property <string> summary;
+    in property <string> message;
+    in-out property <string> speed: "40";
+    in-out property <string> yaw: "0";
+    callback create();
+    callback cancel();
+    forward-focus: dialog-focus;
+    dialog-focus := FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(event) => {
+            if event.text == Key.Escape { root.cancel(); accept } else { reject }
+        }
+        VerticalLayout {
+            padding: Theme.space-xl;
+            spacing: Theme.space;
+            Text { text: "Create player current"; font-size: Theme.font-display; font-weight: 600; }
+            Text { text: root.summary; color: Theme.text-muted; }
+            MutedText {
+                text: "The push starts when a player touches the pool. Pushes can add up. If you change the pool shape, edit the trigger too.";
+            }
+            FieldRow {
+                label: "Speed (HU/s)"; label-width: 108px; inset: false;
+                LineEdit { text <=> root.speed; placeholder-text: "1 to 128"; accessible-label: "Speed in whole units per second"; }
+            }
+            FieldRow {
+                label: "World yaw (°)"; label-width: 108px; inset: false;
+                LineEdit { text <=> root.yaw; placeholder-text: "-360 to 360"; accessible-label: "World yaw in degrees"; }
+            }
+            MutedText { text: "Use 1 to 128 HU/s. Set 0° for +X or 90° for +Y."; }
+            if root.message != "": Text { text: root.message; color: Theme.danger; wrap: word-wrap; }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: Theme.space;
+                Button { text: "Cancel"; clicked => { root.cancel(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Create player current"; primary: true; clicked => { root.create(); } }
+            }
+        }
+    }
+}
+
 export component PropertiesWindow inherits Window {
     default-font-size: Theme.font;
     background: Theme.panel;
@@ -2869,6 +2919,7 @@ export component AppWindow inherits Window {
     callback carve-brushes();
     callback merge-brushes();
     callback tie-entity();
+    callback create-player-current();
     callback move-to-world();
     // Returns whether the key was handled.
     callback key(text: string, down: bool, repeat: bool, control: bool, shift: bool, alt: bool, meta: bool) -> bool;
@@ -3214,6 +3265,7 @@ export component AppWindow inherits Window {
         { id: "edit-instance-reference", title: "Edit instance reference…", group: "Entity › Instances", enabled: root.can-edit-instance-reference, needs: "Select an instance first" },
         { id: "world-settings", title: "World settings…", group: "Map", enabled: true },
         { id: "pool-settings", title: "Pool settings…", group: "Map", enabled: root.single-brush-selection, needs: "Select one water or slime brush" },
+        { id: "create-player-current", title: "Create player current…", group: "Map", enabled: root.can-tie && !root.face-mode, needs: "Select world water or slime brushes" },
         { id: "map-statistics", title: "Map statistics…", group: "Map", enabled: true },
         { id: "map-checks", title: "Check map…", group: "Map", enabled: true },
         { id: "pointfile", title: "Pointfile…", group: "Map", enabled: true },
@@ -3438,6 +3490,7 @@ export component AppWindow inherits Window {
         else if id == "edit-instance-reference" { root.edit-instance-reference(); }
         else if id == "world-settings" { root.world-settings(); }
         else if id == "pool-settings" { root.batch-properties(); }
+        else if id == "create-player-current" { root.create-player-current(); }
         else if id == "map-statistics" { root.map-statistics(); }
         else if id == "map-checks" { root.map-checks(); }
         else if id == "pointfile" { root.pointfile(); }
@@ -3661,6 +3714,7 @@ export component AppWindow inherits Window {
             title: "Map";
             MenuItem { title: "World settings…"; activated => { root.world-settings(); } }
             MenuItem { title: "Pool settings…"; enabled: root.single-brush-selection; activated => { root.batch-properties(); } }
+            MenuItem { title: "Create player current…"; enabled: root.can-tie && !root.face-mode; activated => { root.create-player-current(); } }
             MenuItem { title: "Map statistics…"; activated => { root.map-statistics(); } }
             MenuItem { title: "Check map…"; activated => { root.map-checks(); } }
             MenuItem { title: "Pointfile…"; activated => { root.pointfile(); } }

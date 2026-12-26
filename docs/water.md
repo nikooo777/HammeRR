@@ -2,7 +2,7 @@
 
 # Water and slime
 
-Create horizontal world-liquid volumes with native depth, inward surfaces and optional fluid physics.
+Use a world pool for fog, depth and buoyancy. Use a water box for motion.
 
 ## Create a pool
 
@@ -67,9 +67,12 @@ this preview. Compile and play for the wider native effects.
 Use an opaque `LightmappedGeneric`, `UnlitGeneric` or scalar `Patch` material.
 Slime uses the same material on both sides of each exposed face.
 
-- Set `%compileslime 1`. Set `$bottommaterial` to the applied material name.
-  For example, use `$bottommaterial slime/pool` for `slime/pool`, even in a Patch.
-  Omit `materials/`, `.vmt` and extra spaces. Letter case can differ.
+- Set `%compileslime 1`. For one material, set `$bottommaterial` to its
+  own name, such as `slime/pool`. Omit `materials/` and `.vmt`.
+- To change fog below the surface, use a separate opaque `$bottommaterial`.
+  Use `%compilewater 1`, a base texture and explicit fog settings on that
+  material. Omit nested bottom references. Try `nature/toxicslime002a_dx70`
+  on the pool. CS:S reads fog from its `_beneath` material.
 - Keep alpha at one. Disable additive, translucent and vertex-alpha effects.
   Conditional blocks, proxies and animation are unsupported.
 - Use the material's own lighting and envmap. Water-shader reflection and
@@ -88,7 +91,8 @@ Inspection does not pack assets.
 
 ## Pack static liquid assets
 
-1. Use a supported static Water declaration or opaque slime material and dependencies.
+1. For structural pools, use a supported Water shader or opaque slime.
+   For water boxes and brush models, use static generic materials.
 2. Enable **Pack liquid assets** in **Build settings…**.
 3. Compile and inspect **Liquid assets** in **Build results…**.
 
@@ -149,25 +153,69 @@ For a pool made of joined brushes with the same liquid, level and surface
 material, use the same effective values on each brush. Separate pools can
 use different values even if they have the same level and material.
 
-## Stationary invisible water
+## Push players
 
-1. Draw an axis-aligned box in dry open space, separated from other geometry.
-2. Apply `tools/toolsnodraw` to every face.
-3. Use **Tie to entity…**. Enter `func_water_analog` or the legacy class `func_water`.
-4. Click **Tie brushes**.
+1. Select 1 to 16 world water or slime brushes.
+2. Open **Map → Create player current…**.
+3. Set **Speed (HU/s)** to a whole number from 1 to 128.
+4. Set **World yaw (°)** from −360 to 360. Use 0 for +X or 90 for +Y.
+5. Click **Create player current**.
+
+One player-only `trigger_push` copies the brush shapes. The push starts
+on contact. Its strength does not depend on water depth. Separate triggers can add their speeds.
+If you change the pool shape, edit the trigger too. Undo removes the
+new trigger and leaves the pool intact.
+
+## Water boxes
+
+1. Draw one axis-aligned box. Apply `tools/toolsnodraw` to all six faces.
+2. For visible water, apply `nature/water_movingplane` to the top only.
+   Keep the stock assets mounted. Use **Generate reflections** with
+   [cubemap samples](reflections.md) for map reflections.
+3. Click **Tie to entity…**. Choose `func_water_analog` and click **Tie brushes**.
+4. Keep the origin, zero angles and zero flags. For motion, set the
+   [properties](entities.md) below. Leave all three motion fields absent
+   for stationary water.
 5. Compile with **CS:S engine physics**.
 
-Use at most two boxes in the build, including [instances](instances.md#include-an-invisible-water-box).
-Keep rotation, start position and flags at zero. Use `StartPosition` for
-`func_water_analog` and `spawnpos` for `func_water`.
-You can include structural water or slime in the same map. Leave a gap
-between each invisible box and all other geometry, including pools.
-For a [regional build](compile-regions.md), include the pivot. Keep one box.
-You can cut the sides and bottom. Keep the original top for buoyancy.
-World current and damping apply only to structural pools. Keep at least
-one such pool in the build if you set either value. The invisible boxes
-use their own native controllers.
-Movement, parenting and rendered surfaces are unsupported.
+| Field | Example | Effect |
+| --- | --- | --- |
+| `movedir` | `-90 0 0` | Move up. Use pitch, yaw and roll. |
+| `movedistance` | `96` | Travel 96 units from closed to open. |
+| `speed` | `24` | Move 24 units per second. |
+| `StartPosition` | `0.5` | Start halfway. The drawn box is the starting position. The default is 0. |
+
+Give the mover a name. In [Connections…](entities.md#connections), send
+`Open`, `Close`, `SetPosition` (0 to 1) or `SetSpeed` (positive).
+Use `OnFullyOpen` and `OnFullyClosed` for endpoint actions.
+The compiler checks direct inputs and `!activator` through `logic_relay`
+triggers. Keep scripted inputs within the same limits.
+
+Leave a gap around the complete travel bounds, including other water paths,
+brushes and terrain. Each box uses an inline model and its own controller.
+World current and damping do not apply. Keep legacy `func_water` stationary
+with `spawnpos 0`. Do not send it motion inputs. See [instances](instances.md#include-a-water-box) and
+[regional builds](compile-regions.md#include-terrain-and-liquids).
+
+For a custom visible top, use a culled `LightmappedGeneric` or `UnlitGeneric`
+pair. Give both materials `%compilewater 1` and a base texture. Set
+`$abovewater 1` on the top. Point its `$bottommaterial` to the lower material
+with `$abovewater 0`. Use static textures for **Pack liquid assets**.
+The moving surface has no world fog or planar refraction.
+
+## Inclined liquids
+
+1. Shape the brush. Tilt the top as needed.
+2. For slime, use a single-sided opaque material such as `dev/dev_slime`.
+   For water, use a material with `%compilewater 1` and `%compilenodraw 1`
+   on a hidden face. Use ordinary materials on visible faces.
+3. Click **Tie to entity…**. Choose `func_detail` and click **Tie brushes**.
+
+The player enters liquid inside the brush. Detail brushes do not split
+world leaves. They have no pool depth, fog or buoyancy. For a visible
+brush model, use `func_brush` with one liquid type and no dry brushes.
+Use an opaque generic material without a separate bottom. The model draws
+outward faces. It does not make a swimming volume.
 
 ## Limits
 
@@ -178,13 +226,11 @@ Movement, parenting and rendered surfaces are unsupported.
   Use separate or overlapping boxes to cut one pool. Each part needs open
   liquid space. Keep each [overlay or water transition](overlays.md)
   on exposed faces. It can cross a seam but cannot cross a gap.
-- For a sloping bank, keep the top flat and make the pool narrower at the
-  bottom. Apply a Water material with a `$bottommaterial` to the bank.
-  The dry side uses the applied material. The wet side uses its bottom
-  material. This also works on vertical sides and flat bottoms.
-- Fog and reflections use the horizontal water level. Sloped upper surfaces
-  and detail or model liquids remain unsupported.
-- Water-shader slime, non-neutral opacity, conditional/proxy blocks, missing or different slime below-view materials and mixed WATER/SLIME contents in one brush are unsupported.
+- A bank can slope in either direction. Apply a Water material with a
+  `$bottommaterial`. The wet side uses the lower material. Keep the pool
+  top level. CS:S stores one height for world fog and view clipping.
+- Keep water and slime in separate brushes. Structural slime uses opaque
+  generic materials. Water-shader slime and animated slime are unsupported.
 - Connected compatible liquids share depth metadata. Conflicting overlapping liquids fail.
 - Other water materials keep their editor appearance and report unavailable preview effects.
 - Invalid controls, missing required assets and exceeded geometry budgets fail without replacing the previous BSP.

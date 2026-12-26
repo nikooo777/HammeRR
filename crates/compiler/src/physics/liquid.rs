@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use source_formats::vmf::Vmf;
 
 use crate::map::Map;
-use crate::water::{LIQUID_CONTENTS, horizontal_surface};
+use crate::water::horizontal_surface;
 use crate::{Control, PhysicsMode};
 
 #[derive(Default)]
@@ -54,7 +54,7 @@ impl Controls {
         for brush in &map.brushes {
             control.checkpoint()?;
             let configured = pending.remove(&brush.id);
-            if !configured && (settings.world.is_empty() || brush.contents & LIQUID_CONTENTS == 0) {
+            if !configured && (settings.world.is_empty() || !brush.liquid_pool()) {
                 continue;
             }
             if horizontal_surface(map, brush).is_none() {

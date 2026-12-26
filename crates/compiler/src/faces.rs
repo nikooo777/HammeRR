@@ -356,6 +356,7 @@ fn build_impl(
                     water_budget.visit(winding.0.len(), control)?;
                 }
                 let node = &tree.nodes[index];
+                let inline_bottom = entity != 0 && below_water;
                 match node.split {
                     Some((plane, children)) if face_plane & !1 == plane => {
                         let front = face_plane & 1 == 0;
@@ -397,7 +398,7 @@ fn build_impl(
                             }
                         }
                     }
-                    None if !node.solid() && winding.area() > MIN_AREA => {
+                    None if node.solid() == inline_bottom && winding.area() > MIN_AREA => {
                         if below_water
                             && node.contents & water::LIQUID_CONTENTS
                                 != brush.contents & water::LIQUID_CONTENTS

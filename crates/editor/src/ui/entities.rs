@@ -744,6 +744,87 @@ pub(super) fn show_entity_window(app: &AppWindow, ui: &SharedUi) {
     }
 }
 
+pub(super) fn show_player_current_window(app: &AppWindow, ui: &SharedUi) {
+    let shared = session_of(ui);
+    let Some(session) = inspector_session(app, &shared) else {
+        return;
+    };
+    let stamp = inspector_stamp(&session);
+    let revision = session.document().revision();
+    let ids = session.selected_ids();
+    drop(session);
+    if ui.borrow().player_current_window.is_none() {
+        let window = match PlayerCurrentWindow::new() {
+            Ok(window) => window,
+            Err(error) => {
+                app.set_message(error.to_string().into());
+                return;
+            }
+        };
+        window.on_cancel({
+            let window = window.as_weak();
+            move || {
+                if let Some(window) = window.upgrade()
+                    && let Err(error) = window.hide()
+                {
+                    window.set_message(error.to_string().into());
+                }
+            }
+        });
+        ui.borrow_mut().player_current_window = Some(window);
+    }
+    let window = ui
+        .borrow()
+        .player_current_window
+        .as_ref()
+        .unwrap()
+        .clone_strong();
+    window.set_summary(crate::count::count(ids.len(), "selected brush", "selected brushes").into());
+    window.set_message("".into());
+    window.on_create({
+        let access = file_access(ui).downgrade();
+        let window = window.as_weak();
+        move || {
+            let Some(window) = window.upgrade() else {
+                return;
+            };
+            let result = access.upgrade().and_then(|access| {
+                access.with_session(|session| {
+                    if revision != session.document().revision()
+                        || stamp != inspector_stamp(session)
+                    {
+                        return Err(
+                            "The map or selection changed. Open Create player current again."
+                                .into(),
+                        );
+                    }
+                    let speed = window
+                        .get_speed()
+                        .trim()
+                        .parse()
+                        .map_err(|_| "Enter a whole speed in HU/s.")?;
+                    let yaw = window
+                        .get_yaw()
+                        .trim()
+                        .parse()
+                        .map_err(|_| "Enter a yaw in degrees.")?;
+                    session.create_player_current(Actor::User, &ids, speed, yaw)
+                })
+            });
+            if let Err(error) = result {
+                window.set_message(error.into());
+            } else if let Err(error) = window.hide() {
+                window.set_message(
+                    format!("Current created. Cannot close the window: {error}").into(),
+                );
+            }
+        }
+    });
+    if let Err(error) = window.show_in_front() {
+        app.set_message(error.to_string().into());
+    }
+}
+
 pub(super) fn show_connection_window(app: &AppWindow, ui: &SharedUi) {
     let shared = session_of(ui);
     let mut session = lock(&shared);

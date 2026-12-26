@@ -88,6 +88,7 @@ assistive_windows! {
     ObjectGroupsWindow,
     OpenDocumentsWindow,
     ParticleBrowserWindow,
+    PlayerCurrentWindow,
     PointfileWindow,
     PortableMapWindow,
     PrefabsWindow,

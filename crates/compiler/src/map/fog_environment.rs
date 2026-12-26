@@ -5,12 +5,12 @@ use source_formats::bsp::contents;
 
 use super::Map;
 use crate::asset_sources::BuildMaterialSources;
+use crate::water::LIQUID_CONTENTS;
 use crate::{Control, Report, portals, tree};
 
 pub const MAX_FOG_ENVIRONMENT_NODES: usize = 8191;
 pub const MAX_FOG_ENVIRONMENT_LIQUIDS: usize = 256;
 
-const LIQUID_CONTENTS: i32 = contents::WATER | contents::SLIME;
 const TREE_LIMITS: tree::Limits = tree::Limits {
     nodes: MAX_FOG_ENVIRONMENT_NODES,
     pending: 4096,
@@ -59,19 +59,13 @@ impl Map<'_> {
         let mut candidates = Vec::new();
         for brush in &self.brushes {
             control.checkpoint()?;
-            if brush.contents & LIQUID_CONTENTS == 0 {
+            if !brush.liquid_pool() {
                 geometry.solid_brushes += usize::from(
                     brush.entity == 0
                         && brush.structural()
                         && brush.contents & contents::SOLID != 0,
                 );
                 continue;
-            }
-            if brush.entity != 0 || !brush.structural() {
-                return Err(format!(
-                    "Fog environment liquid brush {} requires structural world geometry",
-                    brush.id
-                ));
             }
             if brush.contents & LIQUID_CONTENTS == LIQUID_CONTENTS {
                 return Err(format!(
@@ -159,7 +153,12 @@ impl Map<'_> {
                 .ok_or("Fog environment top material is missing")?;
             let top = self.materials.get(top_material);
             let bottom_material = if contents == contents::SLIME {
-                top_material
+                let name = top.bottom_material.as_deref().ok_or_else(|| {
+                    format!("Slime material {:?} has no $bottommaterial", top.name)
+                })?;
+                self.materials
+                    .cached(&name.to_ascii_lowercase())
+                    .ok_or_else(|| format!("Slime $bottommaterial {name} was not loaded"))?
             } else {
                 let bottom_texinfo = *self.water_bottom_texinfos.get(&texinfo)
                     .ok_or_else(|| format!("Fog environment material {:?} needs an explicit supported $bottommaterial", top.name))?;

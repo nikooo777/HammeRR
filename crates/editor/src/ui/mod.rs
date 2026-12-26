@@ -106,6 +106,7 @@ struct Ui {
     game_log_window: Option<GameLogWindow>,
     last_log_refresh: Instant,
     entity_window: Option<EntityWindow>,
+    player_current_window: Option<PlayerCurrentWindow>,
     entity_gallery: Option<entity_gallery_ui::Controller>,
     entity_graph: Option<entity_graph_ui::Form>,
     external_comparison: Option<Rc<external_comparison::Controller>>,
@@ -259,6 +260,7 @@ impl Ui {
             game_log_window: None,
             last_log_refresh: Instant::now(),
             entity_window: None,
+            player_current_window: None,
             entity_gallery: None,
             entity_graph: None,
             external_comparison: None,
@@ -1904,6 +1906,9 @@ fn create_document_window(
         &app.unwrap(),
         &ui
     ));
+    root_callback!(app, ui, on_create_player_current, |app| {
+        show_player_current_window(&app.unwrap(), &ui)
+    });
     root_callback!(app, ui, on_move_to_world, |app| show_bulk_entities_window(
         &app.unwrap(),
         &ui,

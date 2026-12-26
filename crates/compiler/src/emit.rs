@@ -524,19 +524,25 @@ pub fn build(
         for &brush in &map.entities[model.entity].brushes {
             control.checkpoint()?;
             let id = index(brush, "leaf brush")?;
-            let memberships = model.tree.brush_leaves(&map.brushes[brush], &map.planes)?;
+            let brush = &map.brushes[brush];
+            let memberships = model.tree.brush_leaves(brush, &map.planes)?;
+            if brush.liquid_detail()
+                && memberships
+                    .iter()
+                    .all(|&leaf| model.tree.nodes[leaf].solid())
+            {
+                return Err(format!(
+                    "Detail liquid solid:{} reaches no open world leaf. Expose part of the brush inside the sealed playable space",
+                    brush.id
+                ));
+            }
             leaf_brush_count += memberships.len();
             check_count(
                 "leaf brush references",
                 leaf_brush_count,
                 bsp::MAX_LEAF_BRUSHES,
             )
-            .map_err(|error| {
-                format!(
-                    "solid:{}: {error} Reduce brush splits.",
-                    map.brushes[brush].id
-                )
-            })?;
+            .map_err(|error| format!("solid:{}: {error} Reduce brush splits.", brush.id))?;
             for leaf in memberships {
                 leaf_brushes[(-1 - mapping[leaf]) as usize].push(id);
             }

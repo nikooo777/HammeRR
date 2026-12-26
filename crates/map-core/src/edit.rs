@@ -129,14 +129,54 @@ pub fn block_solid(
         let p2 = p1 + b * size;
         sides.push(new_side(tx, [p0, p1, p2], material)?);
     }
-    Ok(Solid {
+    Ok(new_solid(id, sides))
+}
+
+/// Copy only the shape of a world brush into a new, independent volume.
+pub fn copy_brush_volume(
+    tx: &mut Transaction,
+    source: u32,
+    material: &str,
+) -> Result<Solid, EditError> {
+    let brush = tx
+        .document()
+        .solid(source)
+        .ok_or(EditError::NotFound(ObjectId::Solid(source)))?;
+    if brush.sides.iter().any(|side| side.displacement.is_some()) {
+        return Err(invalid(format!("Brush {source} has a displacement")));
+    }
+    let planes: Vec<_> = brush
+        .sides
+        .iter()
+        .map(|side| {
+            let vertices = side
+                .extra
+                .iter()
+                .filter(|block| source_formats::vmf::is_precise_vertices_key(&block.key))
+                .cloned()
+                .collect();
+            (side.plane.0, vertices)
+        })
+        .collect();
+    let id = tx.new_object_id()?;
+    let mut sides = Vec::with_capacity(planes.len());
+    for (points, vertices) in planes {
+        let mut side = new_side(tx, points, material)?;
+        side.extra = vertices;
+        sides.push(side);
+    }
+    Ok(new_solid(id, sides))
+}
+
+fn new_solid(id: u32, sides: Vec<Side>) -> Solid {
+    Solid {
         id,
         sides,
         editor: Some(default_editor(None)),
         hidden: false,
         extra_properties: Default::default(),
         extra: Vec::new(),
-    })
+    }
 }
 
 /// The `editor` block Hammer writes for new objects.

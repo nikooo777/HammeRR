@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use source_formats::vmf::Entity;
+use source_formats::vmf::{Entity, Vmf};
 
 use super::batch::{Work, in_game};
 use super::name_index::{Found, NameIndex};
@@ -79,13 +79,14 @@ pub struct Findable<'a> {
 
 impl<'a> Findable<'a> {
     pub fn in_map(document: &'a Document) -> Self {
-        Self::in_order(document, document.vmf().entities.iter())
+        Self::in_vmf(document.vmf())
     }
 
-    pub(super) fn in_order(
-        document: &'a Document,
-        entities: impl IntoIterator<Item = &'a Entity>,
-    ) -> Self {
+    pub fn in_vmf(vmf: &'a Vmf) -> Self {
+        Self::in_order(vmf, &vmf.entities)
+    }
+
+    pub(super) fn in_order(vmf: &'a Vmf, entities: impl IntoIterator<Item = &'a Entity>) -> Self {
         let visible = entities
             .into_iter()
             .enumerate()
@@ -100,7 +101,7 @@ impl<'a> Findable<'a> {
                 Some((found, holder))
             });
         let visible = visible.collect::<Vec<_>>();
-        let in_build = document.vmf().entities.iter();
+        let in_build = vmf.entities.iter();
         let in_build = in_build.filter(|entity| !light::is_left_out(entity));
         let named = visible.iter().map(|(found, holder)| (found.name, *holder));
         let classes = visible.iter().map(|(found, holder)| (found.class, *holder));

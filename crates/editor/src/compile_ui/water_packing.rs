@@ -18,7 +18,10 @@ fn change(window: &CompileWindow, session: &mut Session, enabled: bool) {
     );
     refresh(window, session);
     window.set_message(match result {
-        Ok(_) if enabled => "Liquid asset packing enabled. The next Compile or Run Map packs original supported static Water or opaque SLIME assets; missing or unsupported dependencies stop the build.".into(),
+        Ok(_) if enabled => {
+            "Liquid asset packing enabled. Missing or unsupported liquid assets stop the build."
+                .into()
+        }
         Ok(_) => "Liquid asset packing disabled.".into(),
         Err(error) => error.into(),
     });

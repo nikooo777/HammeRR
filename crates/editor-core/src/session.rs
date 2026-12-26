@@ -1630,12 +1630,11 @@ impl Session {
         self.spatial.snap_point(position)
     }
 
-    fn entity_properties(
+    fn entity_class(
         &self,
         classname: &str,
         kind: ClassKind,
-        properties: BTreeMap<String, String>,
-    ) -> Result<(String, Vec<(String, String)>), String> {
+    ) -> Result<Option<&fgd::Class>, String> {
         let class = self.definitions.class(classname);
         if let Some(class) = class
             && class.kind != kind
@@ -1646,18 +1645,28 @@ impl Session {
                 class.kind.label()
             ));
         }
-        let stationary_water = compiler::StationaryWater::for_class(classname);
-        if stationary_water.is_some() && kind != ClassKind::Solid {
+        Ok(class)
+    }
+
+    fn entity_properties(
+        &self,
+        classname: &str,
+        kind: ClassKind,
+        properties: BTreeMap<String, String>,
+    ) -> Result<(String, Vec<(String, String)>), String> {
+        let class = self.entity_class(classname, kind)?;
+        let water_box = compiler::WaterBox::for_class(classname);
+        if water_box.is_some() && kind != ClassKind::Solid {
             return Err(format!("{classname} needs a brush. Use Tie to entity…"));
         }
-        let classname = stationary_water.map_or_else(
+        let classname = water_box.map_or_else(
             || class.map_or(classname, |class| class.name.as_str()),
             |water| water.classname,
         );
         if classname.trim().is_empty() {
             return Err("classname must not be empty".into());
         }
-        let mut values = if stationary_water.is_some() {
+        let mut values = if water_box.is_some() {
             BTreeMap::new()
         } else {
             class.map_or_else(BTreeMap::new, |class| class.defaults())
@@ -1690,7 +1699,7 @@ impl Session {
                 continue;
             }
             self.validate_property(classname, &key, Some(&value))?;
-            let name = if stationary_water.is_some() {
+            let name = if water_box.is_some() {
                 if values.keys().any(|name| name.eq_ignore_ascii_case(&key)) {
                     return Err(format!("duplicate {classname} property {key}"));
                 }
@@ -1702,7 +1711,7 @@ impl Session {
             };
             values.insert(name, value);
         }
-        if let Some(water) = stationary_water {
+        if let Some(water) = water_box {
             for (key, value) in water.defaults() {
                 if !values.keys().any(|name| {
                     name.eq_ignore_ascii_case(key)
@@ -1873,16 +1882,9 @@ impl Session {
         format!("{action} {property} of {owner}")
     }
 
-    pub fn tie_to_entity(
-        &mut self,
-        actor: Actor,
-        ids: &[ObjectId],
-        classname: &str,
-        properties: BTreeMap<String, String>,
-    ) -> Result<ObjectId, String> {
+    fn world_brush_ids(&self, ids: &[ObjectId]) -> Result<Vec<u32>, String> {
         self.require_root_objects(ids)?;
-        let solids = ids
-            .iter()
+        ids.iter()
             .map(|id| match id {
                 ObjectId::Solid(id) => Ok(*id),
                 ObjectId::Entity(_) => Err(format!(
@@ -1890,10 +1892,97 @@ impl Session {
                     crate::identity::id_string(*id)
                 )),
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect()
+    }
+
+    pub fn create_player_current(
+        &mut self,
+        actor: Actor,
+        ids: &[ObjectId],
+        speed: u32,
+        yaw: f64,
+    ) -> Result<ObjectId, String> {
+        use map_core::liquid::MAX_WATER_CURRENT_SPEED;
+        use map_core::subobject::MAX_SOLIDS;
+        use placement::TRIGGER_MATERIAL;
+        use source_formats::bsp::{contents, surf};
+
+        if speed == 0 || f64::from(speed) > MAX_WATER_CURRENT_SPEED {
+            return Err(format!(
+                "Set a speed from 1 to {MAX_WATER_CURRENT_SPEED} HU/s."
+            ));
+        }
+        if !(-360.0..=360.0).contains(&yaw) {
+            return Err("Set a yaw from -360 to 360 degrees.".into());
+        }
+        if ids.is_empty() || ids.len() > MAX_SOLIDS {
+            return Err(format!(
+                "Select 1 to {MAX_SOLIDS} world water or slime brushes."
+            ));
+        }
+        let solids = self.world_brush_ids(ids)?;
+        let mut seen = HashSet::new();
+        for &id in &solids {
+            if !seen.insert(id) {
+                return Err(format!("Pool brush {id} occurs more than once."));
+            }
+            let solid = self
+                .document
+                .solid(id)
+                .ok_or_else(|| format!("Missing pool brush {id}"))?;
+            compiler::validate_pool_brush(self.document.vmf(), solid, self.game())?;
+        }
+        let mut materials = compiler::materials::Materials::for_geometry(self.game());
+        let index = materials.load(TRIGGER_MATERIAL)?;
+        let material = materials.get(index);
+        if !material.unsupported_flags.is_empty() {
+            return Err(format!(
+                "{TRIGGER_MATERIAL}: {}",
+                material.unsupported_flags.join(", ")
+            ));
+        }
+        if material.surface & surf::TRIGGER == 0
+            || material.contents != contents::SOLID
+            || material.draws
+        {
+            return Err(format!(
+                "{TRIGGER_MATERIAL} must be a non-drawing solid trigger material."
+            ));
+        }
+        let classname = "trigger_push";
+        self.entity_class(classname, ClassKind::Solid)?;
+        let properties: [(String, String); 5] = [
+            ("spawnflags".into(), "1".into()),
+            ("StartDisabled".into(), "0".into()),
+            ("alternateticksfix".into(), "0".into()),
+            ("pushdir".into(), format!("0 {yaw} 0")),
+            ("speed".into(), speed.to_string()),
+        ];
+        for (key, value) in &properties {
+            self.validate_property(classname, key, Some(value))?;
+        }
+        let entity = self.edit(actor, "create player current", |tx| {
+            let volumes = solids
+                .iter()
+                .map(|&id| map_core::edit::copy_brush_volume(tx, id, TRIGGER_MATERIAL))
+                .collect::<Result<_, _>>()?;
+            map_core::edit::create_entity(tx, classname, None, &properties, volumes)
+        })?;
+        self.select(&[entity], SelectMode::Replace)?;
+        Ok(entity)
+    }
+
+    pub fn tie_to_entity(
+        &mut self,
+        actor: Actor,
+        ids: &[ObjectId],
+        classname: &str,
+        properties: BTreeMap<String, String>,
+    ) -> Result<ObjectId, String> {
+        let solids = self.world_brush_ids(ids)?;
         let (classname, mut properties) =
             self.entity_properties(classname, ClassKind::Solid, properties)?;
-        if compiler::StationaryWater::for_class(&classname).is_some()
+        if compiler::WaterBox::for_class(&classname).is_some()
             && !properties
                 .iter()
                 .any(|(key, _)| key.eq_ignore_ascii_case("origin"))

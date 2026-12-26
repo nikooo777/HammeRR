@@ -102,7 +102,7 @@ pub use sky_assets::{SkyAssetManifest, SkyAssetPlan, read_packed_sky, verify_pac
 pub use terrain_lighting::{
     NativeTerrainNormalInputs, TerrainLightingNormals, TerrainNormalInputs,
 };
-pub use water_analog::{StationaryWater, WATER_ANALOG_CLASSNAME, WATER_ANALOG_DEFAULTS};
+pub use water_analog::{WATER_ANALOG_CLASSNAME, WATER_ANALOG_DEFAULTS, WaterBox};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1380,7 +1380,7 @@ fn build(
             .liquid_cuts
             .validate(&map, &mut output.report, control)?;
         water::validate_static_slime_materials(
-            &map,
+            &mut map,
             material_sources
                 .as_ref()
                 .ok_or("Static slime requires original build material sources")?,
@@ -1396,10 +1396,29 @@ fn build(
         && let Some(sources) = &material_sources
         && !output.report.has_errors()
     {
+        let mut surface_water = std::collections::BTreeSet::new();
+        for brush in &map.brushes {
+            control.checkpoint()?;
+            let surfaces = brush
+                .material_sides()
+                .map(|side| side.material)
+                .chain(brush.submerged_top.as_ref().map(|top| top.material));
+            for index in surfaces {
+                let info = map.materials.get(index);
+                if !info.water && info.contents & bsp::contents::WATER != 0 {
+                    surface_water.insert(index);
+                }
+            }
+        }
         let roots = map
             .materials
             .iter()
             .filter(|info| info.water || info.contents & bsp::contents::SLIME != 0)
+            .chain(
+                surface_water
+                    .into_iter()
+                    .map(|index| map.materials.get(index)),
+            )
             .map(|info| {
                 water_dependencies::logical_material_path(&info.name.to_ascii_lowercase())
                     .map_err(|error| format!("Pack liquid assets: material {}: {error}", info.name))
@@ -1622,13 +1641,17 @@ fn build(
             let material = map.materials.get(map.texdata[texinfo.texdata as usize]);
             if !material.water && material.contents & bsp::contents::SLIME == 0 {
                 return Err(format!(
-                    "Pack liquid assets requires supported Water-shader or static opaque SLIME liquid surfaces; material {} is outside that subset",
+                    "Pack liquid assets requires a Water shader or static opaque slime on a structural pool. Material {} is outside that subset",
                     material.name
                 ));
             }
         }
-    } else if !water.records.is_empty() {
-        output.report.diagnostics.push(Diagnostic::warning("Liquid material assets must remain mounted; Pack liquid assets embeds only supported static Water or opaque SLIME closures", None, None));
+    } else if map
+        .materials
+        .iter()
+        .any(|info| info.contents & water::LIQUID_CONTENTS != 0)
+    {
+        output.report.diagnostics.push(Diagnostic::warning("Keep liquid materials mounted. Pack liquid assets embeds supported static material dependencies", None, None));
     }
     if !water.records.is_empty()
         && !map

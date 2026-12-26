@@ -6,9 +6,9 @@ use source_formats::vtf::{ImageFormat, Vtf};
 
 use super::raw::{self, Parameter};
 use super::{
-    DEFAULT_NORMAL_MAP, DependencyRole, MAX_ASSETS, MAX_DEPTH, MAX_EDGES, MAX_MATERIAL_BYTES,
-    MAX_MATERIAL_READS, MAX_MATERIAL_TOTAL_BYTES, MAX_SOURCE_BYTES, MAX_TEXTURE_AXIS,
-    MAX_TEXTURE_BYTES, is_water_shader, material_dependency, native_self_bottom,
+    DEFAULT_NORMAL_MAP, DependencyRole, GenericLiquid, MAX_ASSETS, MAX_DEPTH, MAX_EDGES,
+    MAX_MATERIAL_BYTES, MAX_MATERIAL_READS, MAX_MATERIAL_TOTAL_BYTES, MAX_SOURCE_BYTES,
+    MAX_TEXTURE_AXIS, MAX_TEXTURE_BYTES, is_water_shader, material_dependency,
 };
 use crate::Control;
 
@@ -34,6 +34,14 @@ struct Resolved {
     declarations: Vec<(String, Parameter)>,
     edited: BTreeSet<String>,
     repeated_edit: bool,
+}
+
+impl Resolved {
+    fn get(&self, key: &str) -> Option<&str> {
+        self.parameters
+            .get(key)
+            .map(|parameter| parameter.value.as_str())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -293,7 +301,7 @@ where
                     resolved.shader
                 )));
             }
-            return self.slime(path, &resolved);
+            return self.generic_pair(path, &resolved);
         }
         if let Some((key, _)) = resolved
             .declarations
@@ -410,7 +418,74 @@ where
         Ok(())
     }
 
-    fn slime(&mut self, path: &str, resolved: &Resolved) -> io::Result<()> {
+    fn generic_pair(&mut self, path: &str, top: &Resolved) -> io::Result<()> {
+        let kind = match (
+            top.get("%compileslime").map(str::trim),
+            top.get("%compilewater").map(str::trim),
+        ) {
+            (Some("1"), None) => GenericLiquid::Slime,
+            (None, Some("1")) => GenericLiquid::Water,
+            _ => {
+                return Err(invalid(format!(
+                    "Generic liquid packing requires either %compileslime 1 or %compilewater 1: {path}"
+                )));
+            }
+        };
+        let name = path
+            .strip_prefix("materials/")
+            .unwrap()
+            .strip_suffix(".vmt")
+            .unwrap();
+        let get = |key: &str| top.get(key);
+        let standalone = get("$bottommaterial").is_none_or(|value| {
+            kind == GenericLiquid::Water
+                && super::native_self_bottom(name, "$bottommaterial", value)
+        });
+        if standalone {
+            kind.standalone(name, get)
+        } else {
+            kind.top(name, get).map(|_| ())
+        }
+        .map_err(|error| invalid(format!("Liquid surface {path}: {error}")))?;
+        self.generic_assets(path, top, kind, true)?;
+        let mut seen = BTreeSet::new();
+        for (_, param) in top
+            .declarations
+            .iter()
+            .filter(|(key, _)| key == "$bottommaterial")
+        {
+            self.edge()?;
+            let name = param.value.to_ascii_lowercase();
+            let target = logical_material_path(&name)?;
+            if target == path || !seen.insert(target.clone()) {
+                continue;
+            }
+            if let Some(material) = self.resolved.get(&target)
+                && material
+                    .get("$bottommaterial")
+                    .is_some_and(|value| super::native_self_bottom(&name, "$bottommaterial", value))
+                && get("$bottommaterial").is_none_or(|value| !value.eq_ignore_ascii_case(&name))
+            {
+                continue;
+            }
+            let below = self.resolve(&target, 1)?;
+            kind.bottom(|key| below.get(key)).map_err(|error| {
+                invalid(format!(
+                    "Below-water material {target} required by {path}: {error}"
+                ))
+            })?;
+            self.generic_assets(&target, &below, kind, false)?;
+        }
+        Ok(())
+    }
+
+    fn generic_assets(
+        &mut self,
+        path: &str,
+        resolved: &Resolved,
+        kind: GenericLiquid,
+        surface: bool,
+    ) -> io::Result<()> {
         if !matches!(
             resolved.shader.as_str(),
             "lightmappedgeneric" | "unlitgeneric"
@@ -422,32 +497,37 @@ where
         }
         if resolved.repeated_edit {
             return Err(invalid(format!(
-                "Static slime Patch chains cannot edit the same key in multiple materials: {path}"
+                "Generic liquid Patch chains cannot edit the same key in multiple materials: {path}"
             )));
         }
         for (key, _) in &resolved.declarations {
-            if !raw::supported_slime_key(key) {
+            if !raw::supported_generic_key(key) {
                 return Err(invalid(format!(
-                    "Unsupported static slime declaration {key}; effects and other resources are outside the packing subset: {path}"
+                    "Unsupported generic liquid declaration {key}; effects and other resources are outside the packing subset: {path}"
                 )));
             }
         }
-        let get = |key: &str| {
-            resolved
-                .parameters
-                .get(key)
-                .map(|parameter| parameter.value.as_str())
-        };
+        let get = |key: &str| resolved.get(key);
+        if let Some(value) = get("%compilenodraw")
+            && !(kind == GenericLiquid::Water
+                && surface
+                && value.trim() == "1"
+                && get("$bottommaterial").is_none())
+        {
+            return Err(invalid(format!(
+                "Use %compilenodraw 1 only on standalone water without a bottom material: {path}"
+            )));
+        }
         let detail = crate::materials::detail::validate_blend(get, 1)
-            .map_err(|error| invalid(format!("Static slime {path}: {error}")))?;
+            .map_err(|error| invalid(format!("Generic liquid {path}: {error}")))?;
         if !detail && (get("$detailframe").is_some() || get("$detailtint").is_some()) {
             return Err(invalid(format!(
-                "Static slime detail controls require $detail: {path}"
+                "Generic liquid detail controls require $detail: {path}"
             )));
         }
         if get("$detailtint").is_some() && resolved.shader != "lightmappedgeneric" {
             return Err(invalid(format!(
-                "Static slime $detailtint requires LightmappedGeneric: {path}"
+                "Generic liquid $detailtint requires LightmappedGeneric: {path}"
             )));
         }
         if get("$detailscale").is_some_and(|value| {
@@ -457,31 +537,26 @@ where
                 .is_ok_and(|scale| (1.0 / 1024.0..=1024.0).contains(&scale))
         }) {
             return Err(invalid(format!(
-                "Static slime $detailscale must be from 1/1024 to 1024: {path}"
+                "Generic liquid $detailscale must be from 1/1024 to 1024: {path}"
             )));
         }
         for key in ["$envmapframe", "$detailframe"] {
             if get(key).is_some_and(|value| value.trim().parse::<i32>() != Ok(0)) {
                 return Err(invalid(format!(
-                    "Static slime requires integer {key} 0 or absent: {path}"
+                    "Generic liquid requires integer {key} 0 or absent: {path}"
                 )));
             }
         }
-        if get("%compileslime").map(str::trim) != Some("1") {
-            return Err(invalid(format!(
-                "Non-Water liquid packing requires %compileslime 1: {path}"
-            )));
-        }
         if get("$basetexture").is_none() {
             return Err(invalid(format!(
-                "Static slime packing requires an explicit $basetexture: {path}"
+                "Generic liquid packing requires an explicit $basetexture: {path}"
             )));
         }
-        crate::brush_shadow_casters::opaque_parameters(path, get).map_err(invalid)?;
+        kind.opacity(path, get).map_err(invalid)?;
         for key in ["%notooltexture", "$nofog", "$fogenable"] {
             if get(key).is_some_and(|value| !matches!(value.trim(), "0" | "1")) {
                 return Err(invalid(format!(
-                    "Static slime requires {key} 0 or 1: {path}"
+                    "Generic liquid requires {key} 0 or 1: {path}"
                 )));
             }
         }
@@ -489,20 +564,18 @@ where
             if get(key).is_some_and(|value| !value.trim().parse::<f32>().is_ok_and(f32::is_finite))
             {
                 return Err(invalid(format!(
-                    "Static slime requires finite {key}: {path}"
+                    "Generic liquid requires finite {key}: {path}"
                 )));
             }
         }
-        for key in [
-            "$reflectivity",
-            "$fogcolor",
-            "$color",
-            "$color2",
-            "$detailtint",
-        ] {
+        if let Some(value) = get("$fogcolor") {
+            crate::materials::fog_color(value)
+                .map_err(|error| invalid(format!("Generic liquid {path}: {error}")))?;
+        }
+        for key in ["$reflectivity", "$color", "$color2", "$detailtint"] {
             if let Some(value) = get(key) {
                 crate::materials::parse_unit_rgb(key, value)
-                    .map_err(|error| invalid(format!("Static slime {path}: {error}")))?;
+                    .map_err(|error| invalid(format!("Generic liquid {path}: {error}")))?;
             }
         }
         for key in ["$basetexturetransform", "$bumptransform"] {
@@ -511,29 +584,18 @@ where
                 source_formats::vmt::DuplicateOperations::Reject,
             )
             .map_err(|error| {
-                invalid(format!("Unsupported static slime {key}: {path}: {error:?}"))
+                invalid(format!(
+                    "Unsupported generic liquid {key}: {path}: {error:?}"
+                ))
             })?;
         }
-        let name = path
-            .strip_prefix("materials/")
-            .unwrap()
-            .strip_suffix(".vmt")
-            .unwrap();
-        if !get("$bottommaterial")
-            .is_some_and(|value| native_self_bottom(name, "$bottommaterial", value))
-        {
-            return Err(invalid(format!(
-                "Static slime requires an explicit $bottommaterial equal to its own native material name: {path}"
-            )));
-        }
-        self.edge()?;
         for (key, parameter) in &resolved.declarations {
             if key == "$envmap" {
                 self.edge()?;
                 if parameter.value.eq_ignore_ascii_case("env_cubemap") {
-                    if !self.generated.materials.contains(path) {
+                    if !surface || !self.generated.materials.contains(path) {
                         return Err(invalid(format!(
-                            "Static slime runtime env_cubemap requires Generate reflections with Direct LDR + HDR and a bound generated material: {path}"
+                            "Generic liquid runtime env_cubemap requires Generate reflections with Direct LDR + HDR and a bound generated material: {path}"
                         )));
                     }
                     self.runtime_materials.insert(path.into());
@@ -546,16 +608,16 @@ where
                 "$basetexture" | "$bumpmap" | "$detail" | "%tooltexture"
             ) {
                 self.edge()?;
-                let target = logical_path(&parameter.value, false)?;
+                let target = logical_path(&parameter.value.to_ascii_lowercase(), false)?;
                 let layout = self.texture(&target, TextureRole::image(key))?;
                 if key == "$detail" && layout.flags & source_formats::vtf::FLAG_SSBUMP != 0 {
                     return Err(invalid(format!(
-                        "SSBump detail overrides the static slime blend mode: {target}"
+                        "SSBump detail overrides the generic liquid blend mode: {target}"
                     )));
                 }
                 if layout.first_frame != 0 {
                     return Err(invalid(format!(
-                        "Static slime textures require first_frame 0: {target}"
+                        "Generic liquid textures require first_frame 0: {target}"
                     )));
                 }
             }

@@ -257,7 +257,7 @@ impl<'a> Cuts<'a> {
     pub(crate) fn prepare_analog(
         &mut self,
         entity: &Entity,
-        kind: water_analog::StationaryWater,
+        kind: water_analog::WaterBox,
         solid: &Solid,
         pivot: DVec3,
         scope: &Scope,
@@ -275,11 +275,22 @@ impl<'a> Cuts<'a> {
         let geometry = origins::checked_geometry(solid, report)
             .ok_or_else(|| reject("cannot determine the complete water volume"))?;
         let origin = origins::native_position(pivot)?;
-        let (mins, maxs) =
-            water_analog::stationary_bounds(origin, geometry.mins - origin, geometry.maxs - origin)
-                .map_err(|error| reject(&error))?;
+        let travel = water_analog::Travel::read(entity, kind).map_err(|e| reject(&e))?;
+        let (mins, maxs) = travel
+            .bounds(origin, geometry.mins - origin, geometry.maxs - origin)
+            .map_err(|error| reject(&error))?;
         let mins = mins.min(geometry.mins);
         let maxs = maxs.max(geometry.maxs);
+        if matches!(travel, water_analog::Travel::Linear { .. }) {
+            if (scope.contains(pivot) || scope.intersects(mins, maxs))
+                && !(scope.contains(pivot) && scope.covers(mins, maxs))
+            {
+                return Err(reject(
+                    "include the pivot and the entire path of moving water, or exclude both",
+                ));
+            }
+            return Ok(());
+        }
         if scope.covers(mins, maxs) {
             if !scope.contains(pivot) {
                 report.diagnostics.push(Diagnostic::warning(
@@ -293,13 +304,13 @@ impl<'a> Cuts<'a> {
         if !scope.contains(pivot) && !scope.intersects(mins, maxs) {
             return Ok(());
         }
-        if !water_analog::admit_source(entity, kind, report) {
+        if water_analog::admit_source(entity, kind, report).is_none() {
             return Err(reject(
                 "the original water volume must be valid before cutting",
             ));
         }
         if self.analogs.len() >= water_analog::MAX_CARRIERS {
-            return Err(reject("too many stationary water volumes"));
+            return Err(reject("too many water boxes"));
         }
         let cut = AnalogCut::plan(scope, &geometry, origin, pivot).map_err(|reason| {
             let message = reject(reason);
@@ -361,10 +372,11 @@ impl<'a> Cuts<'a> {
         Some((side, face))
     }
 
-    pub(super) fn prepare(
+    pub(super) fn prepare_world(
         &mut self,
         solid: &'a Solid,
-        world: Option<(&Scope, &BrushGeometry)>,
+        scope: &Scope,
+        geometry: &BrushGeometry,
         materials: &mut Materials<'_>,
         control: &Control,
     ) -> Result<(), String> {
@@ -385,13 +397,7 @@ impl<'a> Cuts<'a> {
         if flags & LIQUID_CONTENTS == 0 {
             return Ok(());
         }
-        let Some((scope, geometry)) = world.filter(|_| flags & contents::DETAIL == 0) else {
-            return Err(format!(
-                "Compile regions support liquids only in structural world brushes; detail/model liquids require a full-map build (solid:{})",
-                solid.id
-            ));
-        };
-        if scope.covers(geometry.mins, geometry.maxs) {
+        if flags & contents::DETAIL != 0 || scope.covers(geometry.mins, geometry.maxs) {
             return Ok(());
         }
         let reject = |reason: &str| unsupported(solid.id, reason);
@@ -688,7 +694,7 @@ impl<'a> Cuts<'a> {
         if self.is_empty() {
             return Ok(());
         }
-        for carrier in &map.water_analogs {
+        for carrier in map.water_analogs.values() {
             let brush = &map.brushes[carrier.brush];
             let Some(cut) = self.analogs.remove(&brush.id) else {
                 continue;

@@ -131,58 +131,6 @@ fn static_material(bytes: &[u8]) -> Result<(), String> {
     )
 }
 
-fn number(material: &Material, key: &str) -> Result<f32, String> {
-    let value = material
-        .get(key)
-        .ok_or_else(|| format!("Underwater fog requires explicit {key}"))?
-        .trim()
-        .parse::<f32>()
-        .map_err(|_| format!("Underwater fog {key} must be a finite number"))?;
-    if !value.is_finite() {
-        return Err(format!("Underwater fog {key} must be finite"));
-    }
-    Ok(value)
-}
-
-fn color(material: &Material) -> Result<[f32; 3], String> {
-    let value = material
-        .get("$fogcolor")
-        .ok_or("Underwater fog requires explicit $fogcolor")?
-        .trim();
-    let (inner, maximum, scale) = if let Some(inner) = value
-        .strip_prefix('[')
-        .and_then(|value| value.strip_suffix(']'))
-    {
-        (inner, 1.0, 1.0)
-    } else if let Some(inner) = value
-        .strip_prefix('{')
-        .and_then(|value| value.strip_suffix('}'))
-    {
-        (inner, 255.0, 1.0_f32 / 255.0)
-    } else {
-        return Err("Underwater fog $fogcolor requires a square-bracket normalized or curly-brace byte RGB triple".into());
-    };
-    let mut values = inner.split_ascii_whitespace();
-    let mut color = [0.0; 3];
-    for channel in &mut color {
-        let value = values
-            .next()
-            .ok_or("Underwater fog $fogcolor needs three channels")?
-            .parse::<f64>()
-            .map_err(|_| "Underwater fog $fogcolor needs finite channels")?;
-        if !value.is_finite() || !(0.0..=maximum).contains(&value) {
-            return Err(format!(
-                "Underwater fog $fogcolor channels must be finite within 0–{maximum}"
-            ));
-        }
-        *channel = value as f32 * scale;
-    }
-    if values.next().is_some() {
-        return Err("Underwater fog $fogcolor needs exactly three channels".into());
-    }
-    Ok(color)
-}
-
 pub(super) fn load(
     volume: &FogLiquidVolume,
     game: &GameFs,
@@ -221,23 +169,8 @@ pub(super) fn load(
             material.shader
         ));
     }
-    let enabled = match material.get("$fogenable").map(str::trim) {
-        Some("0") => false,
-        Some("1") => true,
-        _ => {
-            return Err(format!(
-                "Underwater material {path} requires explicit $fogenable 0 or 1"
-            ));
-        }
-    };
-    let start = number(&material, "$fogstart")?;
-    let end = number(&material, "$fogend")?;
-    let range = end - start;
-    if range <= 0.0 || !range.is_finite() || !range.recip().is_finite() {
-        return Err(format!(
-            "Underwater material {path} needs fogstart < fogend and a finite inverse range"
-        ));
-    }
+    let fog = compiler::materials::LiquidFog::read(|key| material.get(key))
+        .map_err(|error| format!("Underwater material {path}: {error}"))?;
     Ok(UnderwaterFog {
         solid: volume.solid,
         source_solids: volume.source_solids.clone(),
@@ -245,9 +178,9 @@ pub(super) fn load(
         material: volume.material.clone(),
         surface_material: volume.surface_material.clone(),
         surface_z: volume.surface,
-        color_normalized: color(&material)?,
-        start,
-        end,
-        enabled,
+        color_normalized: fog.color,
+        start: fog.start,
+        end: fog.end,
+        enabled: fog.enabled,
     })
 }

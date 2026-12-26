@@ -1,4 +1,7 @@
+mod travel;
+
 use std::collections::{BTreeMap, BTreeSet};
+pub(crate) use travel::{Travel, check_inputs};
 
 use glam::DVec3;
 use source_formats::bsp::{contents, surf};
@@ -6,16 +9,16 @@ use source_formats::vmf::Entity;
 
 use crate::brush_model_pose::{Pose, component, initial_offset, initial_rotation};
 use crate::emit::Model;
-use crate::map::{MAX_COMPILE_COORD, Map};
+use crate::map::{MAX_COMPILE_COORD, Map, MapSide};
 use crate::{Control, Diagnostic, PhysicsMode, Report};
 
 #[derive(Clone, Copy)]
-pub struct StationaryWater {
+pub struct WaterBox {
     pub classname: &'static str,
     position_key: &'static str,
 }
 
-impl StationaryWater {
+impl WaterBox {
     const ANALOG: Self = Self {
         classname: "func_water_analog",
         position_key: "StartPosition",
@@ -42,24 +45,26 @@ impl StationaryWater {
     }
 }
 
-pub const WATER_ANALOG_CLASSNAME: &str = StationaryWater::ANALOG.classname;
-pub const WATER_ANALOG_DEFAULTS: [(&str, &str); 3] = StationaryWater::ANALOG.defaults();
+pub const WATER_ANALOG_CLASSNAME: &str = WaterBox::ANALOG.classname;
+pub const WATER_ANALOG_DEFAULTS: [(&str, &str); 3] = WaterBox::ANALOG.defaults();
 
 const GEOMETRY_EPSILON: f64 = 1e-6;
 const MAX_FIELD_BYTES: usize = 128;
-pub(crate) const MAX_CARRIERS: usize = 2;
+pub(crate) const MAX_CARRIERS: usize = source_formats::bsp::MAX_PHYSICS_MODELS - 1;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Carrier {
     pub entity: usize,
     pub brush: usize,
+    pub travel: Travel,
+    bounds: (DVec3, DVec3),
 }
 
-pub(crate) fn declared(entity: &Entity) -> Option<StationaryWater> {
+pub(crate) fn declared(entity: &Entity) -> Option<WaterBox> {
     entity
         .properties
         .get_all("classname")
-        .find_map(StationaryWater::for_class)
+        .find_map(WaterBox::for_class)
 }
 
 fn diagnostic(
@@ -96,29 +101,33 @@ fn zero(value: &str, count: usize) -> bool {
     values.next().is_none()
 }
 
-pub(crate) fn source_fields(entity: &Entity, kind: StationaryWater) -> Result<(), String> {
+pub(crate) fn source_fields(entity: &Entity, kind: WaterBox) -> Result<Travel, String> {
     if entity.solids.len() != 1 || entity.solids[0].hidden {
         return Err("one visible cuboid brush with no hidden children is required".into());
     }
     if entity.solids[0].sides.len() != 6 {
-        return Err("exactly six source sides are required for the stationary cuboid".into());
+        return Err("exactly six source sides are required for the water box".into());
     }
     if entity.solids[0]
         .sides
         .iter()
         .any(|side| side.displacement.is_some())
     {
-        return Err("terrain is unsupported in a stationary water volume".into());
+        return Err("terrain is unsupported in a water volume".into());
     }
-    if !entity.extra.is_empty()
-        || entity
-            .connections
-            .as_ref()
-            .is_some_and(|connections| !connections.is_empty())
-    {
-        return Err(
-            "runtime blocks and outputs are unsupported for a stationary water volume".into(),
-        );
+    if !entity.extra.is_empty() {
+        return Err("water boxes do not support opaque runtime blocks".into());
+    }
+    let travel = Travel::read(entity, kind)?;
+    for link in entity.connections.iter().flatten() {
+        if matches!(travel, Travel::Fixed)
+            || !["OnFullyOpen", "OnFullyClosed"]
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(&link.output))
+        {
+            return Err("Moving water supports OnFullyOpen and OnFullyClosed outputs only".into());
+        }
+        map_core::connections::parse(link)?.validate(map_core::connections::separator(link))?;
     }
     let mut keys = BTreeSet::new();
     let mut pose = false;
@@ -150,19 +159,21 @@ pub(crate) fn source_fields(entity: &Entity, kind: StationaryWater) -> Result<()
                 }
                 pose = true;
             }
-            field if field == "spawnflags" || field.eq_ignore_ascii_case(kind.position_key) => {
+            "movedir" | "movedistance" | "speed" => {}
+            field if field.eq_ignore_ascii_case(kind.position_key) => {}
+            "spawnflags" => {
                 if !zero(value, 1) {
-                    return Err(format!("set {key} to 0 for stationary water"));
+                    return Err(format!("set {key} to 0 for water boxes"));
                 }
             }
             "targetname" | "hammerid" => {}
-            _ => return Err(format!("unsupported stationary-volume field {key}")),
+            _ => return Err(format!("unsupported water box field {key}")),
         }
     }
     if !keys.contains("origin") {
         return Err("an explicit finite origin is required".into());
     }
-    Ok(())
+    Ok(travel)
 }
 
 pub(crate) fn check_box(geometry: &map_core::BrushGeometry) -> Result<(), String> {
@@ -171,31 +182,34 @@ pub(crate) fn check_box(geometry: &map_core::BrushGeometry) -> Result<(), String
         .map_err(str::to_owned)
 }
 
-pub(crate) fn admit_source(entity: &Entity, kind: StationaryWater, report: &mut Report) -> bool {
-    let result = source_fields(entity, kind).and_then(|()| {
+pub(crate) fn admit_source(entity: &Entity, kind: WaterBox, report: &mut Report) -> Option<Travel> {
+    let result = source_fields(entity, kind).and_then(|travel| {
         let geometry = crate::map::origins::checked_geometry(&entity.solids[0], report)
             .ok_or("the cuboid geometry is invalid")?;
-        check_box(&geometry)
+        check_box(&geometry)?;
+        Ok(travel)
     });
-    match result {
-        Ok(()) => true,
-        Err(message) => {
+    result
+        .inspect_err(|message| {
             report.diagnostics.push(diagnostic(
                 kind.classname,
                 entity.id,
                 entity.origin(),
                 message,
             ));
-            false
-        }
-    }
+        })
+        .ok()
 }
 
 pub(crate) fn check_material(
     previous: &mut Option<usize>,
     index: usize,
     material: &crate::materials::MaterialInfo,
+    normal: DVec3,
 ) -> Result<(), String> {
+    if material.draws && material.found && normal.abs_diff_eq(DVec3::Z, GEOMETRY_EPSILON) {
+        return material.check_generic_water(true);
+    }
     if !material.found
         || material.contents != contents::SOLID
         || material.draws
@@ -205,45 +219,60 @@ pub(crate) fn check_material(
         || !material.unsupported_flags.is_empty()
     {
         return Err(format!(
-            "material {} must be a found ordinary SOLID nodraw material without unsupported compile flags",
+            "material {} must be a found ordinary SOLID nodraw material without unsupported compile flags. Only the top may use visible water",
             material.name
         ));
     }
     if previous.replace(index).is_some_and(|other| other != index) {
-        return Err("one uniform ordinary SOLID nodraw material is required".into());
+        return Err("use the same ordinary SOLID nodraw material on all hidden sides".into());
     }
     Ok(())
 }
 
-pub(crate) fn admit_carrier(map: &mut Map, entity: usize, report: &mut Report) {
+pub(crate) fn admit_carrier(map: &mut Map, entity: usize, travel: Travel, report: &mut Report) {
     let owner = &map.entities[entity];
     let result: Result<Carrier, String> = (|| {
         if map.water_analogs.len() >= MAX_CARRIERS {
             return Err(format!(
-                "at most {MAX_CARRIERS} retained stationary water volumes are supported"
+                "at most {MAX_CARRIERS} retained water volumes are supported"
             ));
         }
         let &[brush] = owner.brushes.as_slice() else {
             return Err("one compiled ordinary SOLID cuboid is required".into());
         };
         let geometry = &map.brushes[brush];
-        if geometry.contents != contents::SOLID {
-            return Err("the cuboid requires ordinary SOLID nodraw materials".into());
-        }
         let native_mins = geometry.mins.as_vec3();
         let native_maxs = geometry.maxs.as_vec3();
         if !native_maxs.cmpgt(native_mins).all() {
             return Err("cuboid bounds collapse in native float coordinates".into());
         }
         let mut material_id = None;
-        for side in geometry.sides.iter().filter(|side| !side.bevel) {
+        for side in geometry.material_sides() {
             let material = map.materials.get(side.material);
-            check_material(&mut material_id, side.material, material)?;
+            check_material(
+                &mut material_id,
+                side.material,
+                material,
+                map.planes.get(side.plane).normal,
+            )?;
         }
-        Ok(Carrier { entity, brush })
+        let origin = owner
+            .origin
+            .ok_or("water box requires an explicit origin")?;
+        let bounds = travel.bounds(origin, geometry.mins, geometry.maxs)?;
+        Ok(Carrier {
+            entity,
+            brush,
+            travel,
+            bounds,
+        })
     })();
     match result {
-        Ok(carrier) => map.water_analogs.push(carrier),
+        Ok(carrier) => {
+            // Cook one solid inline convex. Only its BSP brush and occupied leaf carry WATER.
+            map.brushes[carrier.brush].contents = contents::SOLID;
+            map.water_analogs.insert(entity, carrier);
+        }
         Err(message) => report.diagnostics.push(diagnostic(
             &owner.classname,
             owner.id,
@@ -253,8 +282,16 @@ pub(crate) fn admit_carrier(map: &mut Map, entity: usize, report: &mut Report) {
     }
 }
 
+impl Carrier {
+    pub(crate) fn rendered_top<'a>(self, map: &'a Map<'_>) -> Option<&'a MapSide> {
+        map.brushes[self.brush]
+            .material_sides()
+            .find(|side| side.visible)
+    }
+}
+
 pub(crate) fn admit_mode(map: &Map, physics: PhysicsMode, report: &mut Report) {
-    for &carrier in &map.water_analogs {
+    for &carrier in map.water_analogs.values() {
         if physics != PhysicsMode::Engine {
             report
                 .diagnostics
@@ -300,6 +337,33 @@ fn boundary_contact(a: (DVec3, DVec3), b: (DVec3, DVec3)) -> bool {
     a.0.cmpeq(b.1).any() || a.1.cmpeq(b.0).any()
 }
 
+pub(crate) fn brush_bounds(
+    map: &Map,
+    brush: &crate::map::MapBrush,
+    poses: &mut BTreeMap<usize, Pose>,
+) -> Result<(DVec3, DVec3), String> {
+    if let Some(water) = map.water_analogs.get(&brush.entity) {
+        return Ok(water.bounds);
+    }
+    if brush.entity == 0 {
+        return stationary_bounds(DVec3::ZERO, brush.mins, brush.maxs);
+    }
+    let pose = match poses.entry(brush.entity) {
+        std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            let entity = &map.entities[brush.entity];
+            let rotation = initial_rotation(&entity.classname, &entity.properties)?;
+            let offset = if rotation.is_some() {
+                initial_offset(&entity.properties)?
+            } else {
+                entity.origin.unwrap_or(DVec3::ZERO)
+            };
+            *entry.insert(Pose { offset, rotation })
+        }
+    };
+    conservative_bounds(pose, brush.mins, brush.maxs)
+}
+
 pub(crate) fn admit_world(
     map: &Map,
     tree: &crate::tree::Tree,
@@ -315,100 +379,18 @@ pub(crate) fn admit_world(
         .flat_map(|r| &r.generated_brushes)
         .copied()
         .collect::<BTreeSet<_>>();
-    for &carrier in &map.water_analogs {
-        control.checkpoint()?;
-        admit_carrier_world(map, carrier, tree, &seal, report, control)?;
-    }
-    Ok(())
-}
-
-fn admit_carrier_world(
-    map: &Map,
-    carrier: Carrier,
-    tree: &crate::tree::Tree,
-    seal: &BTreeSet<u32>,
-    report: &mut Report,
-    control: &Control,
-) -> Result<(), String> {
-    let brush = &map.brushes[carrier.brush];
-    let Some(origin) = map.entities[carrier.entity].origin else {
-        report.diagnostics.push(error(
-            map,
-            carrier,
-            "the admitted carrier lost its explicit origin",
-        ));
-        return Ok(());
-    };
-    let bounds = match stationary_bounds(origin, brush.mins, brush.maxs) {
-        Ok(bounds) => bounds,
-        Err(message) => {
-            report.diagnostics.push(error(map, carrier, message));
-            return Ok(());
-        }
-    };
-    let mut contacts = BTreeSet::new();
+    let mut brushes = Vec::with_capacity(map.brushes.len());
     let mut poses = BTreeMap::<usize, Pose>::new();
-    for (index, other) in map.brushes.iter().enumerate() {
+    for other in &map.brushes {
         control.checkpoint()?;
-        if index == carrier.brush {
-            continue;
-        }
-        if other.contents & (contents::WATER | contents::SLIME) != 0
-            && (other.entity != 0 || !other.structural())
-        {
-            report.diagnostics.push(error(
-                map,
-                carrier,
-                format!(
-                    "nonstructural WATER or SLIME brush solid:{} cannot be combined with stationary water volumes",
-                    other.id
-                ),
-            ));
-            return Ok(());
-        }
-        let other_bounds = if other.entity == 0 {
-            stationary_bounds(DVec3::ZERO, other.mins, other.maxs)
-        } else {
-            let entity = &map.entities[other.entity];
-            let pose = if let Some(pose) = poses.get(&other.entity) {
-                Ok(*pose)
-            } else {
-                initial_rotation(&entity.classname, &entity.properties).and_then(|rotation| {
-                    let offset = if rotation.is_some() {
-                        initial_offset(&entity.properties)?
-                    } else {
-                        entity.origin.unwrap_or(DVec3::ZERO)
-                    };
-                    let pose = Pose { offset, rotation };
-                    poses.insert(other.entity, pose);
-                    Ok(pose)
-                })
-            };
-            pose.and_then(|pose| conservative_bounds(pose, other.mins, other.maxs))
-        };
-        let other_bounds = match other_bounds {
-            Ok(bounds) => bounds,
-            Err(message) => {
-                report.diagnostics.push(error(
-                    map,
-                    carrier,
-                    format!(
-                        "cannot establish initial bounds for entity:{}: {message}",
-                        map.entities[other.entity].id
-                    ),
-                ));
-                return Ok(());
-            }
-        };
-        if touches(bounds, other_bounds) {
-            if seal.contains(&other.id) && boundary_contact(bounds, other_bounds) {
-                contacts.insert(index);
-                continue;
-            }
-            report.diagnostics.push(error(map, carrier, format!("conservative bounds touch or overlap solid:{}; keep the stationary water cuboid disjoint from other initial brush geometry", other.id)));
-            return Ok(());
-        }
+        brushes.push(brush_bounds(map, other, &mut poses).map_err(|message| {
+            format!(
+                "Cannot establish bounds for solid:{} (entity:{}) beside a water box: {message}",
+                other.id, map.entities[other.entity].id
+            )
+        })?);
     }
+    let mut terrains = Vec::with_capacity(map.terrains.len());
     for terrain in &map.terrains {
         control.checkpoint()?;
         let mut bounds_other = (DVec3::MAX, DVec3::MIN);
@@ -421,18 +403,59 @@ fn admit_carrier_world(
             let point = DVec3::from_array(point.map(f64::from));
             bounds_other = (bounds_other.0.min(point), bounds_other.1.max(point));
         }
-        if touches(bounds, bounds_other) {
-            report.diagnostics.push(error(
-                map,
-                carrier,
-                format!(
-                    "conservative terrain bounds touch or overlap solid:{}",
-                    terrain.solid
-                ),
-            ));
+        terrains.push(bounds_other);
+    }
+    for &carrier in map.water_analogs.values() {
+        control.checkpoint()?;
+        let bounds = carrier.bounds;
+        let mut contacts = BTreeSet::new();
+        for (index, &other_bounds) in brushes.iter().enumerate() {
+            if index == carrier.brush || !touches(bounds, other_bounds) {
+                continue;
+            }
+            let other = &map.brushes[index];
+
+            if matches!(carrier.travel, Travel::Fixed)
+                && seal.contains(&other.id)
+                && boundary_contact(bounds, other_bounds)
+            {
+                contacts.insert(index);
+                continue;
+            }
+            report.diagnostics.push(error(map, carrier, format!("conservative bounds touch or overlap solid:{}; keep the full water path clear of other brushes and water paths", other.id)));
             return Ok(());
         }
+        for (terrain, &bounds_other) in map.terrains.iter().zip(&terrains) {
+            if touches(bounds, bounds_other) {
+                report.diagnostics.push(error(
+                    map,
+                    carrier,
+                    format!(
+                        "conservative terrain bounds touch or overlap solid:{}",
+                        terrain.solid
+                    ),
+                ));
+                return Ok(());
+            }
+        }
+
+        check_world_leaves(map, carrier, tree, &contacts, report, control)?;
+        if report.has_errors() {
+            break;
+        }
     }
+    Ok(())
+}
+
+fn check_world_leaves(
+    map: &Map,
+    carrier: Carrier,
+    tree: &crate::tree::Tree,
+    contacts: &BTreeSet<usize>,
+    report: &mut Report,
+    control: &Control,
+) -> Result<(), String> {
+    let bounds = carrier.bounds;
     let center = (bounds.0 + bounds.1) * 0.5;
     let extent = (bounds.1 - bounds.0) * 0.5;
     let mut pending = vec![0];
@@ -456,7 +479,7 @@ fn admit_carrier_world(
             {
                 continue;
             }
-            report.diagnostics.push(error(map, carrier, "the complete cuboid must fit dry open world space; conservative world-leaf bounds touch unsupported contents"));
+            report.diagnostics.push(error(map, carrier, "the full water path must fit dry open world space; conservative world-leaf bounds touch unsupported contents"));
             return Ok(());
         }
     }
@@ -470,17 +493,15 @@ pub(crate) fn model_index(carrier: Carrier, models: &[Model]) -> Result<usize, S
         .filter(|(_, model)| model.entity == carrier.entity);
     let (index, _) = indices
         .next()
-        .ok_or("stationary water volume is missing its inline model")?;
+        .ok_or("water volume is missing its inline model")?;
     if index == 0 || indices.next().is_some() {
-        return Err(
-            "stationary water volume requires one uniquely owned non-world inline model".into(),
-        );
+        return Err("water volume requires one uniquely owned non-world inline model".into());
     }
     Ok(index)
 }
 
 pub(crate) fn admit_models(map: &Map, models: &[Model], report: &mut Report) {
-    for &carrier in &map.water_analogs {
+    for &carrier in map.water_analogs.values() {
         if let Err(message) = check_model(map, carrier, models) {
             report.diagnostics.push(error(map, carrier, message));
         }
@@ -489,9 +510,6 @@ pub(crate) fn admit_models(map: &Map, models: &[Model], report: &mut Report) {
 
 fn check_model(map: &Map, carrier: Carrier, models: &[Model]) -> Result<(), String> {
     let model = &models[model_index(carrier, models)?];
-    if !model.faces.is_empty() {
-        return Err("stationary water volume must have no rendered faces".into());
-    }
     let mut occupied = Vec::new();
     for index in model.tree.preorder() {
         let node = &model.tree.nodes[index];
@@ -501,11 +519,35 @@ fn check_model(map: &Map, carrier: Carrier, models: &[Model]) -> Result<(), Stri
         if node.contents == contents::SOLID && node.brushes == [carrier.brush] {
             occupied.push(index);
         } else if node.contents != contents::EMPTY || !node.brushes.is_empty() {
-            return Err("stationary water volume requires uniquely owned ordinary solid interior and empty exterior leaves".into());
+            return Err("water volume requires uniquely owned ordinary solid interior and empty exterior leaves".into());
         }
     }
     if occupied.len() != 1 {
-        return Err("stationary water volume requires exactly one occupied inline leaf".into());
+        return Err("water volume requires exactly one occupied inline leaf".into());
+    }
+    match (carrier.rendered_top(map), model.faces.as_slice()) {
+        (None, []) => {}
+        (Some(side), [a, b]) => {
+            let (upper, lower) = if a.plane == side.plane {
+                (a, b)
+            } else {
+                (b, a)
+            };
+            if upper.plane != side.plane
+                || upper.texinfo != side.texinfo
+                || lower.plane != (side.plane ^ 1)
+                || map.water_bottom_texinfos.get(&side.texinfo) != Some(&lower.texinfo)
+                || upper.node.is_none()
+                || upper.node != lower.node
+                || lower.leaves != occupied
+            {
+                return Err(
+                    "water faces must share one split and face opposite sides of the top plane"
+                        .into(),
+                );
+            }
+        }
+        _ => return Err("water volume requires exactly one face pair for each visible top".into()),
     }
     if model
         .tree
@@ -513,19 +555,14 @@ fn check_model(map: &Map, carrier: Carrier, models: &[Model]) -> Result<(), Stri
         != occupied
     {
         return Err(
-            "stationary water brush references must belong only to its occupied inline leaf".into(),
+            "water box brush references must belong only to its occupied inline leaf".into(),
         );
     }
     Ok(())
 }
 
 pub(crate) fn leaf_contents(map: &Map, entity: usize, contents: i32) -> i32 {
-    if map
-        .water_analogs
-        .iter()
-        .any(|carrier| carrier.entity == entity)
-        && contents == contents::SOLID
-    {
+    if map.water_analogs.contains_key(&entity) && contents == contents::SOLID {
         contents::WATER
     } else {
         contents
@@ -533,11 +570,7 @@ pub(crate) fn leaf_contents(map: &Map, entity: usize, contents: i32) -> i32 {
 }
 
 pub(crate) fn brush_contents(map: &Map, brush: usize, contents: i32) -> i32 {
-    if map
-        .water_analogs
-        .iter()
-        .any(|carrier| carrier.brush == brush)
-    {
+    if map.water_analogs.contains_key(&map.brushes[brush].entity) {
         contents::WATER
     } else {
         contents

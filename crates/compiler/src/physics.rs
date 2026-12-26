@@ -273,13 +273,10 @@ fn plan(
         for &index in &map.entities[model.entity].brushes {
             control.checkpoint()?;
             let brush = &map.brushes[index];
-            if brush.contents & (contents::WATER | contents::SLIME) != 0 {
-                if model_index != 0 || !brush.structural() {
-                    report.diagnostics.push(Diagnostic::warning("Engine fluid physics requires structural world water regions; this detail or brush-model liquid is omitted", Some(format!("solid:{}", brush.id)), None));
-                }
-                continue;
-            }
             if model_index == 0 {
+                if brush.contents & crate::water::LIQUID_CONTENTS != 0 {
+                    continue;
+                }
                 for mask in WORLD_MASKS {
                     if brush.contents & mask != 0 {
                         groups.entry(mask).or_default().push(shape(
@@ -291,7 +288,11 @@ fn plan(
                         )?);
                     }
                 }
-            } else if brush.contents & (MASK_SOLID | contents::PLAYERCLIP | contents::MONSTERCLIP)
+            } else if brush.contents
+                & (MASK_SOLID
+                    | contents::PLAYERCLIP
+                    | contents::MONSTERCLIP
+                    | crate::water::LIQUID_CONTENTS)
                 != 0
             {
                 for side in brush.sides.iter().filter(|side| !side.bevel) {
@@ -481,7 +482,7 @@ fn plan(
     if request.surface_data.is_empty() && request.models.iter().any(|model| model.index > 0) {
         request.surface_data = surface_data::load(settings.fs, settings.sources, control)?;
     }
-    for &carrier in &map.water_analogs {
+    for &carrier in map.water_analogs.values() {
         let index = crate::water_analog::model_index(carrier, models).inspect_err(|message| {
             report
                 .diagnostics
@@ -504,7 +505,7 @@ fn plan(
                 carrier,
                 "one ordinary inline physics body and convex are required",
             ));
-            return Err("Stationary water physics body prerequisite failed".into());
+            return Err("Water box physics body prerequisite failed".into());
         }
     }
     if map.liquid.authored() && water.fluids.is_empty() {
@@ -1022,10 +1023,7 @@ pub(crate) fn bake(
                     .ok_or_else(|| format!("Physics worker solid is missing {key}"))
             };
             let property = field("surfaceprop")?;
-            if let Some(&carrier) = map
-                .water_analogs
-                .iter()
-                .find(|carrier| carrier.entity == models[actual.index].entity)
+            if let Some(&carrier) = map.water_analogs.get(&models[actual.index].entity)
                 && (fields
                     .iter()
                     .filter(|field| field.key.eq_ignore_ascii_case("index"))
@@ -1038,7 +1036,7 @@ pub(crate) fn bake(
                     carrier,
                     "the ordinary physics solid requires one index-zero key",
                 ));
-                return Err("Stationary water physics solid index is invalid".into());
+                return Err("Water box physics solid index is invalid".into());
             }
             let mass = field("mass")?
                 .parse::<f32>()

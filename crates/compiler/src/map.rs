@@ -135,6 +135,16 @@ impl MapBrush {
                 != 0
     }
 
+    pub(crate) fn liquid_pool(&self) -> bool {
+        self.entity == 0 && self.structural() && self.contents & crate::water::LIQUID_CONTENTS != 0
+    }
+
+    pub(crate) fn liquid_detail(&self) -> bool {
+        self.entity == 0
+            && self.contents & contents::DETAIL != 0
+            && self.contents & crate::water::LIQUID_CONTENTS != 0
+    }
+
     pub fn points(&self) -> impl Iterator<Item = DVec3> + '_ {
         self.sides
             .iter()
@@ -246,7 +256,7 @@ pub struct Map<'a> {
     pub(crate) water_bottom_texinfos: HashMap<usize, usize>,
     pub(crate) split_liquid_sides: BTreeMap<u32, (u32, DVec3)>,
     pub(crate) liquid: crate::physics::liquid::Controls,
-    pub(crate) water_analogs: Vec<crate::water_analog::Carrier>,
+    pub(crate) water_analogs: BTreeMap<usize, crate::water_analog::Carrier>,
     pub brushes: Vec<MapBrush>,
     /// Entity 0 is worldspawn.
     pub entities: Vec<MapEntity>,
@@ -345,7 +355,7 @@ impl<'a> Map<'a> {
             water_bottom_texinfos: HashMap::new(),
             split_liquid_sides: BTreeMap::new(),
             liquid: Default::default(),
-            water_analogs: Vec::new(),
+            water_analogs: BTreeMap::new(),
             brushes: Vec::new(),
             entities: Vec::new(),
             cubemaps: Vec::new(),
@@ -662,12 +672,14 @@ impl<'a> Map<'a> {
                 ));
                 continue;
             }
-            let stationary_water = crate::water_analog::declared(entity);
-            if let Some(kind) = stationary_water
-                && !crate::water_analog::admit_source(entity, kind, report)
-            {
-                continue;
-            }
+            let water_travel = if let Some(kind) = crate::water_analog::declared(entity) {
+                let Some(travel) = crate::water_analog::admit_source(entity, kind, report) else {
+                    continue;
+                };
+                Some(travel)
+            } else {
+                None
+            };
             let mut origins = map.prepare_origins(entity, report, control)?;
             if let Some(custody) = origin_custody.get(&entity.id) {
                 let pivot = crate::instances::validate_origin_custody(entity, &origins, custody)
@@ -711,10 +723,13 @@ impl<'a> Map<'a> {
                     Diagnostic::info("Consumed origin brush; remaining geometry uses the entity pivot", Some(format!("entity:{}", entity.id)), entity.origin)
                 });
             }
-            if stationary_water.is_some() {
-                crate::water_analog::admit_carrier(&mut map, index, report);
+            if let Some(travel) = water_travel {
+                crate::water_analog::admit_carrier(&mut map, index, travel, report);
+            } else {
+                crate::water::admit_model(&map, index, report);
             }
         }
+        crate::water_analog::check_inputs(&map, vmf, report, control)?;
         map.finalize_occluders(occluders, report, control)?;
         crate::areas::windows::validate(&map, report, control)?;
         crate::water::prepare_materials(&mut map, report, control)?;

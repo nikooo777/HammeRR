@@ -366,6 +366,17 @@ pub(in crate::mcp) fn skybox_state(session: &mut Session) -> Value {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerCurrentArgs {
+    /// One to 16 distinct world water or slime brushes ('solid:<n>'). Omit to use the selection.
+    pub ids: Option<Vec<String>>,
+    /// Horizontal push speed in whole HU/s, 1 to 128.
+    pub speed: u32,
+    /// World yaw in degrees, -360 to 360. 0 pushes along +X and 90 along +Y.
+    pub yaw: f64,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct TieArgs {
     /// World brushes ('solid:<n>'); defaults to the selection.
     pub ids: Option<Vec<String>>,

@@ -312,6 +312,7 @@ impl Ui {
         hide_raw!(
             game_log_window,
             entity_window,
+            player_current_window,
             connection_window,
             connection_batch_window,
             properties_window,

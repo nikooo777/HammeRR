@@ -67,6 +67,7 @@ fn search_terms(id: &str) -> &'static str {
         "preferences" => "settings options",
         "world-settings" => "map properties skybox worldspawn",
         "pool-settings" => "water slime liquid current pressure damping physics brush",
+        "create-player-current" => "water slime pool flow trigger_push speed yaw swim",
         "textures" => "uv offset scale rotation align justify fit lightmap material",
         "face-textures" => "wrap connected sample paint random offsets uv atlas pack",
         "place-overlay" => "decal poster sign graffiti picture stain",

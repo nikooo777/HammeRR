@@ -65,8 +65,18 @@ impl RegionSummary {
             .copied()
             .zip(self.scope.shell())
             .collect::<BTreeMap<_, _>>();
+        let mut poses = BTreeMap::new();
         for brush in &map.brushes {
             control.checkpoint()?;
+            if brush.contents & crate::water::LIQUID_CONTENTS != 0 && !brush.liquid_pool() {
+                let (low, high) = crate::water_analog::brush_bounds(map, brush, &mut poses)?;
+                if !self.scope.covers(low, high) {
+                    return Err(format!(
+                        "Include the entire detail or brush-model liquid on solid:{} in the region",
+                        brush.id
+                    ));
+                }
+            }
             let Some(slab) = expected.remove(&brush.id) else {
                 continue;
             };
@@ -598,7 +608,7 @@ pub(super) fn prepare_with_material_sources<'a>(
             report,
             control,
         )? {
-            liquid_cuts.prepare(solid, Some((&scope, &geometry)), &mut materials, control)?;
+            liquid_cuts.prepare_world(solid, &scope, &geometry, &mut materials, control)?;
             selected.solids.insert(solid.id);
         }
     }
@@ -624,7 +634,6 @@ pub(super) fn prepare_with_material_sources<'a>(
                 )?
                 .is_some()
                 {
-                    liquid_cuts.prepare(solid, None, &mut materials, control)?;
                     selected.solids.insert(solid.id);
                     selected.entities.insert(entity.id);
                 }
@@ -637,18 +646,14 @@ pub(super) fn prepare_with_material_sources<'a>(
             let pivot = plan.position.unwrap_or(DVec3::ZERO);
             let include = scope.contains(pivot);
             let analog = crate::water_analog::declared(entity);
-            if include || analog.is_some() {
+            if let Some(kind) = analog {
                 for solid in entity
                     .solids
                     .iter()
                     .filter(|solid| !solid.hidden && !plan.volumes.contains(&solid.id))
                 {
-                    if let Some(kind) = analog {
-                        control.checkpoint()?;
-                        liquid_cuts.prepare_analog(entity, kind, solid, pivot, &scope, report)?;
-                    } else {
-                        liquid_cuts.prepare(solid, None, &mut materials, control)?;
-                    }
+                    control.checkpoint()?;
+                    liquid_cuts.prepare_analog(entity, kind, solid, pivot, &scope, report)?;
                 }
             }
             if include {

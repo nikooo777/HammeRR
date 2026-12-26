@@ -10,9 +10,12 @@ use source_formats::vtf::Vtf;
 
 pub(crate) mod detail;
 mod flat_terrain;
+mod fog;
 pub(crate) mod metrics;
 mod read_budget;
 pub use flat_terrain::{FlatTerrainMappings, FlatTerrainMaterial, capture_flat_terrain_materials};
+pub use fog::LiquidFog;
+pub(crate) use fog::fog_color;
 use metrics::{
     DimensionProvider, MetricPlan, NATIVE_NO_PREVIEW_DIMENSION, ReflectivityProvider, TextureHeader,
 };
@@ -95,10 +98,35 @@ pub struct MaterialInfo {
     pub metrics: MetricState,
     pub found: bool,
     pub(crate) water: bool,
+    generic_water: Option<Box<GenericWater>>,
     pub unsupported_flags: Vec<String>,
     pub warnings: Vec<String>,
     pub(crate) bottom_material: Option<String>,
     pub(crate) detail_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct GenericWater {
+    paired: Result<(), String>,
+    standalone: Result<(), String>,
+}
+
+impl GenericWater {
+    fn read(name: &str, material: &Material) -> Self {
+        let water = crate::water_dependencies::GenericLiquid::Water;
+        let get = |key: &str| material.get(key);
+        let paired = water.opacity(name, get).and_then(|()| {
+            if get("$bottommaterial").is_some() {
+                water.top(name, get).map(|_| ())
+            } else {
+                water.bottom(get)
+            }
+        });
+        Self {
+            paired,
+            standalone: water.standalone(name, get),
+        }
+    }
 }
 
 impl MaterialInfo {
@@ -115,6 +143,34 @@ impl MaterialInfo {
 
     pub fn lit(&self) -> bool {
         self.draws && self.surface & (surf::NOLIGHT | surf::SKY | surf::SKY2D) == 0
+    }
+
+    fn generic_water(&self) -> Result<&GenericWater, String> {
+        self.generic_water.as_deref().ok_or_else(|| {
+            format!("{} requires a visible %compilewater 1 LightmappedGeneric or UnlitGeneric material with face culling", self.name)
+        })
+    }
+
+    pub(crate) fn check_inline_water(&self) -> Result<(), String> {
+        self.generic_water()?
+            .standalone
+            .clone()
+            .map_err(|error| format!("{}: {error}", self.name))
+    }
+
+    pub(crate) fn check_generic_water(&self, top: bool) -> Result<(), String> {
+        let water = self.generic_water()?;
+        if self.bottom_material.is_some() != top {
+            return Err(if top {
+                format!("{} requires a distinct $bottommaterial", self.name)
+            } else {
+                format!("{} cannot reference another $bottommaterial", self.name)
+            });
+        }
+        water
+            .paired
+            .clone()
+            .map_err(|error| format!("{}: {error}", self.name))
     }
 
     fn from_material(name: &str, material: Option<&Material>) -> Result<Self, String> {
@@ -136,6 +192,7 @@ impl MaterialInfo {
             }),
             found: material.is_some(),
             water: false,
+            generic_water: None,
             unsupported_flags: Vec::new(),
             warnings: Vec::new(),
             bottom_material: None,
@@ -168,6 +225,17 @@ impl MaterialInfo {
             .filter(|value| !value.is_empty())
             .map(str::to_ascii_lowercase);
         info.unsupported_flags = semantics.unsupported_flags;
+        if matches!(m.shader.as_str(), "lightmappedgeneric" | "unlitgeneric")
+            && info.contents & !contents::TRANSLUCENT == contents::WATER
+            && info.surface & !surf::TRANS == (surf::WARP | surf::NOLIGHT)
+            && m.get("$nocull").is_none_or(|value| value.trim() == "0")
+            && info.draws
+            && !info.hint
+            && !info.skip
+            && info.unsupported_flags.is_empty()
+        {
+            info.generic_water = Some(Box::new(GenericWater::read(name, m)));
+        }
         Ok(info)
     }
 }

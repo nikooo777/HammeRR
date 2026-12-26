@@ -1137,7 +1137,7 @@ impl<'a> Expansion<'a> {
         let classname = brush_models::classname(original).ok_or_else(|| {
             EditError::Invalid("Child brush model has no admitted classname".into())
         })?;
-        if crate::water_analog::StationaryWater::for_class(classname).is_some()
+        if crate::water_analog::WaterBox::for_class(classname).is_some()
             && transforms.iter().any(|transform| {
                 let r = transform.rotation;
                 r.x % 360.0 != 0.0 || r.y % 360.0 != 0.0 || r.z % 90.0 != 0.0

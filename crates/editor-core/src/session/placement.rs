@@ -21,7 +21,7 @@ use super::{
 pub mod magnetic;
 
 const MAX_POINTS: usize = 1_000_000;
-const TRIGGER_MATERIAL: &str = "tools/toolstrigger";
+pub(super) const TRIGGER_MATERIAL: &str = "tools/toolstrigger";
 pub const MAX_SOURCE_BRUSHES: usize = super::components::MAX_SOURCE_PAGE_SIZE;
 pub const MAX_SOURCE_CORNERS: usize = 4096;
 

@@ -333,7 +333,7 @@ fn is_checked(reference: &Reference) -> bool {
 fn findable<'a>(map: &'a CompiledMap<'_>) -> Result<Findable<'a>, EditError> {
     let document = map.document();
     let entities = instance_order::compiled_entities(document)?;
-    Ok(Findable::in_order(document, entities))
+    Ok(Findable::in_order(document.vmf(), entities))
 }
 
 fn too_many(_: String) -> EditError {

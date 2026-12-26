@@ -20,13 +20,7 @@ pub(crate) fn has_horizontal_surface(map: &Map, brush: &MapBrush) -> bool {
 }
 
 pub(crate) fn horizontal_surface<'a>(map: &Map, brush: &'a MapBrush) -> Option<&'a MapSide> {
-    if brush.entity != 0
-        || !brush.structural()
-        || !matches!(
-            brush.contents & LIQUID_CONTENTS,
-            contents::WATER | contents::SLIME
-        )
-    {
+    if !brush.liquid_pool() || brush.contents & LIQUID_CONTENTS == LIQUID_CONTENTS {
         return None;
     }
     brush.material_sides().find(|side| {
@@ -52,7 +46,20 @@ pub(crate) fn inward_material(
     brush: &MapBrush,
     side: &MapSide,
 ) -> Option<InwardSurface> {
-    if brush.entity != 0 || !brush.structural() || !side.visible || side.bevel {
+    if brush.entity != 0
+        && side.visible
+        && !side.bevel
+        && map.water_analogs.contains_key(&brush.entity)
+    {
+        return map
+            .water_bottom_texinfos
+            .get(&side.texinfo)
+            .map(|&texinfo| InwardSurface {
+                texinfo,
+                paired: false,
+            });
+    }
+    if !brush.liquid_pool() || !side.visible || side.bevel {
         return None;
     }
     if brush.contents & LIQUID_CONTENTS == contents::SLIME {
@@ -64,26 +71,51 @@ pub(crate) fn inward_material(
             });
     }
     let normal = map.planes.get(side.plane).normal;
-    (brush.contents & LIQUID_CONTENTS == contents::WATER
-        && inward_surface(normal, has_horizontal_surface(map, brush)))
-    .then(|| map.water_bottom_texinfos.get(&side.texinfo).copied())
-    .flatten()
-    .map(|texinfo| InwardSurface {
-        texinfo,
-        paired: paired_surface(normal),
+    if !has_horizontal_surface(map, brush) {
+        return None;
+    }
+    Some(InwardSurface {
+        texinfo: *map.water_bottom_texinfos.get(&side.texinfo)?,
+        paired: !normal.abs_diff_eq(DVec3::Z, NORMAL_EPSILON),
     })
 }
 
-fn paired_surface(normal: DVec3) -> bool {
-    normal.z <= NORMAL_EPSILON
-}
+fn validate_slime_pair(
+    name: &str,
+    structural: bool,
+    materials: &mut crate::materials::Materials<'_>,
+    sources: &crate::asset_sources::BuildMaterialSources,
+    control: &Control,
+) -> Result<(), String> {
+    use crate::water_dependencies::GenericLiquid::Slime;
 
-fn inward_surface(normal: DVec3, horizontal_pool: bool) -> bool {
-    normal.abs_diff_eq(DVec3::Z, NORMAL_EPSILON) || (horizontal_pool && paired_surface(normal))
+    let surface = crate::brush_shadow_casters::validate_material(name, sources, control, false)?;
+    if !structural {
+        return Slime.standalone(name, |key| surface.get(key));
+    }
+    let Some(bottom) = Slime.top(name, |key| surface.get(key))? else {
+        return Ok(());
+    };
+    let index = materials.load(&bottom)?;
+    let info = materials.get(index);
+    if !info.found {
+        return Err(format!("Slime $bottommaterial {bottom} was not found"));
+    }
+    if let crate::materials::MetricState::Unavailable(reason) = &info.metrics {
+        return Err(format!("Slime $bottommaterial {bottom}: {reason}"));
+    }
+    if !info.draws || info.contents != contents::WATER || !info.unsupported_flags.is_empty() {
+        return Err(format!(
+            "Slime $bottommaterial {bottom} requires visible WATER contents without unsupported compile flags"
+        ));
+    }
+    crate::brush_shadow_casters::validate_material(&bottom, sources, control, false)
+        .and_then(|resolved| Slime.bottom(|key| resolved.get(key)))
+        .map_err(|error| format!("Slime $bottommaterial {bottom}: {error}"))
 }
 
 pub(crate) fn validate_static_slime_materials(
-    map: &Map,
+    map: &mut Map,
     sources: &crate::asset_sources::BuildMaterialSources,
     report: &mut Report,
     control: &Control,
@@ -91,33 +123,26 @@ pub(crate) fn validate_static_slime_materials(
     let mut checked = BTreeSet::new();
     for brush in &map.brushes {
         control.checkpoint()?;
-        if brush.entity != 0 || !brush.structural() || brush.contents & contents::SLIME == 0 {
+        if brush.contents & contents::SLIME == 0 {
             continue;
         }
         if !map.materials.uses_build_sources(sources) {
             return Err("Static slime requires the original compiler material source owner".into());
         }
+        let structural = brush.liquid_pool();
         for side in brush.material_sides() {
             let material = map.materials.get(side.material);
-            if material.contents & contents::SLIME == 0 || !checked.insert(side.material) {
+            if material.contents & contents::SLIME == 0
+                || !checked.insert((side.material, structural))
+            {
                 continue;
             }
-            let result = crate::brush_shadow_casters::validate_material(
-                &material.name.to_ascii_lowercase(),
-                sources,
-                control,
-                false,
-            )
-            .and_then(|resolved| {
-                resolved
-                    .get("$bottommaterial")
-                    .filter(|bottom| crate::water_dependencies::native_self_bottom(&material.name, "$bottommaterial", bottom))
-                    .map(|_| ())
-                    .ok_or_else(|| format!("{} requires an explicit $bottommaterial equal to its own native material name; missing, different and compiler-normalized target spellings are unsupported", material.name))
-            });
-            if let Err(error) = result {
+            let name = material.name.to_ascii_lowercase();
+            if let Err(error) =
+                validate_slime_pair(&name, structural, &mut map.materials, sources, control)
+            {
                 report.diagnostics.push(Diagnostic::error(
-                    format!("Static slime requires opaque static LightmappedGeneric, UnlitGeneric or scalar Patch materials; {}: {error}", material.name),
+                    format!("Static slime requires opaque static LightmappedGeneric, UnlitGeneric or scalar Patch materials; {name}: {error}"),
                     Some(format!("solid:{}", brush.id)),
                     Some((brush.mins + brush.maxs) * 0.5),
                 ));
@@ -125,6 +150,105 @@ pub(crate) fn validate_static_slime_materials(
         }
     }
     Ok(())
+}
+
+fn check_standalone(map: &Map, brush: &MapBrush) -> Result<(), String> {
+    if !matches!(
+        brush.contents & !contents::DETAIL,
+        contents::WATER | contents::SLIME
+    ) {
+        return Err("Keep WATER, SLIME and other collision contents on separate brushes".into());
+    }
+    for side in brush.material_sides() {
+        let info = map.materials.get(side.material);
+        check_standalone_material(info, side.visible, brush.entity == 0)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn check_standalone_material(
+    info: &crate::materials::MaterialInfo,
+    visible: bool,
+    detail: bool,
+) -> Result<(), String> {
+    if !info.found || !info.unsupported_flags.is_empty() {
+        return Err(format!(
+            "Liquid brush material {} is missing or has unsupported compile flags",
+            info.name
+        ));
+    }
+    if info.contents & contents::WATER == 0 {
+        return Ok(());
+    }
+    if !visible {
+        if info.water
+            || info.surface != (surf::NODRAW | surf::NOLIGHT | surf::WARP)
+            || info.bottom_material.is_some()
+        {
+            return Err(format!(
+                "{} needs a plain nodraw %compilewater material without a bottom",
+                info.name
+            ));
+        }
+    } else if detail {
+        return Err(format!(
+            "{} needs the world water draw pass. Use a structural pool or put %compilewater on an invisible detail face",
+            info.name
+        ));
+    } else {
+        info.check_inline_water()?;
+    }
+
+    Ok(())
+}
+
+fn admit_detail(map: &Map, brush: &MapBrush, report: &mut Report) {
+    let object = Some(format!("solid:{}", brush.id));
+    let position = Some((brush.mins + brush.maxs) * 0.5);
+    report.diagnostics.push(match check_standalone(map, brush) {
+        Ok(()) => Diagnostic::info(
+            "Detail liquid supplies point contents and outward faces only. Use a structural pool for water depth, fog or buoyancy",
+            object,
+            position,
+        ),
+        Err(message) => Diagnostic::error(message, object, position),
+    });
+}
+
+pub(crate) fn admit_model(map: &Map, index: usize, report: &mut Report) {
+    let owner = &map.entities[index];
+    let Some(liquid) = owner
+        .brushes
+        .iter()
+        .map(|&id| map.brushes[id].contents & LIQUID_CONTENTS)
+        .find(|&contents| contents != 0)
+    else {
+        return;
+    };
+    for &id in &owner.brushes {
+        let brush = &map.brushes[id];
+        let result = if brush.contents & LIQUID_CONTENTS != liquid {
+            Err(format!(
+                "{} combines different liquid or dry brushes in one model. Split the entity by contents",
+                owner.classname
+            ))
+        } else {
+            check_standalone(map, brush)
+        };
+        if let Err(message) = result {
+            report.diagnostics.push(Diagnostic::error(
+                message,
+                Some(format!("solid:{}", brush.id)),
+                Some((brush.mins + brush.maxs) * 0.5 + owner.origin.unwrap_or(DVec3::ZERO)),
+            ));
+            return;
+        }
+    }
+    report.diagnostics.push(Diagnostic::warning(
+        format!("{} draws outward liquid faces. The entity class controls collision. Use func_water_analog for moving water or a structural pool for swimming, buoyancy and fog", owner.classname),
+        Some(format!("entity:{}", owner.id)),
+        owner.origin,
+    ));
 }
 
 pub(crate) fn prepare_materials(
@@ -135,32 +259,33 @@ pub(crate) fn prepare_materials(
     let mut surfaces = HashMap::new();
     for brush in &map.brushes {
         control.checkpoint()?;
-        if brush.entity != 0 || !brush.structural() || brush.contents & contents::WATER == 0 {
+        if brush.liquid_detail() {
+            admit_detail(map, brush, report);
             continue;
         }
-        let horizontal_pool = has_horizontal_surface(map, brush);
+        if !has_horizontal_surface(map, brush) {
+            continue;
+        }
         for side in brush.material_sides() {
             if !side.visible || map.materials.get(side.material).contents & contents::WATER == 0 {
                 continue;
             }
-            if !inward_surface(map.planes.get(side.plane).normal, horizontal_pool) {
-                if horizontal_pool {
-                    report.diagnostics.push(Diagnostic::warning(
-                        "Sloped upper Water faces have no inward surface. Keep the water level horizontal",
-                        Some(format!("solid:{}", brush.id)),
-                        side.winding.as_ref().map(|winding| winding.center()),
-                    ));
-                }
-                continue;
-            }
             surfaces
                 .entry(side.texinfo)
-                .or_insert((side.material, brush.id));
+                .or_insert((side.material, brush.id, false));
+        }
+    }
+    for &carrier in map.water_analogs.values() {
+        if let Some(side) = carrier.rendered_top(map) {
+            surfaces.insert(
+                side.texinfo,
+                (side.material, map.brushes[carrier.brush].id, true),
+            );
         }
     }
     let mut surfaces: Vec<_> = surfaces.into_iter().collect();
     surfaces.sort_unstable_by_key(|&(texinfo, _)| texinfo);
-    for (texinfo, (material, brush)) in surfaces {
+    for (texinfo, (material, brush, moving)) in surfaces {
         control.checkpoint()?;
         let info = map.materials.get(material);
         let Some(name) = info.bottom_material.clone() else {
@@ -193,6 +318,14 @@ pub(crate) fn prepare_materials(
         if !map.materials.get(bottom).found {
             report.diagnostics.push(Diagnostic::error(
                 format!("Water $bottommaterial {name} was not found"),
+                Some(format!("solid:{brush}")),
+                None,
+            ));
+            continue;
+        }
+        if moving && let Err(error) = map.materials.get(bottom).check_generic_water(false) {
+            report.diagnostics.push(Diagnostic::error(
+                format!("Water $bottommaterial: {error}"),
                 Some(format!("solid:{brush}")),
                 None,
             ));
@@ -287,11 +420,7 @@ pub(crate) fn build(
         .collect::<BTreeSet<_>>();
     for (index, brush) in map.brushes.iter().enumerate() {
         control.checkpoint()?;
-        if brush.contents & LIQUID_CONTENTS == 0 {
-            continue;
-        }
-        if brush.entity != 0 || !brush.structural() {
-            report.diagnostics.push(Diagnostic::warning("Liquid leaf metadata currently requires structural world brushes; this detail or brush-model fluid has no native water region", Some(format!("solid:{}", brush.id)), Some((brush.mins + brush.maxs) * 0.5)));
+        if !brush.liquid_pool() {
             continue;
         }
         if brush.contents & LIQUID_CONTENTS == LIQUID_CONTENTS {
@@ -320,7 +449,11 @@ pub(crate) fn build(
         }
         let top = horizontal_surface(map, brush);
         let Some(top) = top else {
-            report.diagnostics.push(Diagnostic::error("Native liquid leaf metadata requires a visible horizontal top face; sloped or enclosed liquid volumes are not supported yet", Some(format!("solid:{}", brush.id)), Some((brush.mins + brush.maxs) * 0.5)));
+            report.diagnostics.push(Diagnostic::error(
+                "CS:S uses one height for liquid fog and view clipping. Keep a visible horizontal liquid top and slope the banks instead",
+                Some(format!("solid:{}", brush.id)),
+                Some((brush.mins + brush.maxs) * 0.5),
+            ));
             continue;
         };
         if map.liquid.has_override(brush.id)
@@ -347,17 +480,15 @@ pub(crate) fn build(
             contents: brush.contents & LIQUID_CONTENTS,
             bottom: brush.mins.z,
         });
-        let winding = top
-            .winding
-            .as_ref()
-            .ok_or("Liquid top has no surface winding")?;
-        let (mins, maxs) = winding
-            .0
-            .iter()
-            .fold((DVec3::MAX, DVec3::MIN), |(mins, maxs), &point| {
-                (mins.min(point), maxs.max(point))
-            });
-        water.surfaces.push((mins, maxs));
+        for side in brush.material_sides() {
+            if side.visible && map.materials.get(side.material).contents & LIQUID_CONTENTS != 0 {
+                let winding = side
+                    .winding
+                    .as_ref()
+                    .ok_or("Liquid face has no surface winding")?;
+                water.surfaces.push(winding.bounds());
+            }
+        }
     }
     if report.has_errors() || water.surfaces.is_empty() {
         return Ok(water);

@@ -8,7 +8,7 @@ use source_formats::vmf::format_vec3;
 use super::*;
 use crate::asset_sources::BuildMaterialSources;
 use crate::materials::{MaterialInfo, Materials, Requirements};
-use crate::water_analog::{self, StationaryWater};
+use crate::water_analog::{self, WaterBox};
 
 pub(crate) struct Shape {
     pub brushes: usize,
@@ -31,7 +31,7 @@ pub fn material_owners() -> impl Iterator<Item = &'static str> {
     ]
     .into_iter()
     .chain(PORTALS)
-    .chain(StationaryWater::KINDS.map(|kind| kind.classname))
+    .chain(WaterBox::KINDS.map(|kind| kind.classname))
     .chain(
         map_core::instance_parameters::RUNTIME_BRUSH_CLASSES
             .iter()
@@ -50,7 +50,7 @@ pub(super) fn classname(entity: &Entity) -> Option<&'static str> {
     let class = entity.classname()?;
     runtime_brush_class(class)
         .or_else(|| portal_class(entity))
-        .or_else(|| StationaryWater::for_class(class).map(|water| water.classname))
+        .or_else(|| WaterBox::for_class(class).map(|water| water.classname))
 }
 
 pub(crate) fn shape(entity: &Entity) -> Result<Option<Shape>, String> {
@@ -97,13 +97,16 @@ pub(crate) fn shape(entity: &Entity) -> Result<Option<Shape>, String> {
 
 pub(super) fn admit(entity: &Entity) -> Result<(), String> {
     let classname = classname(entity).ok_or("Unsupported child brush-model class")?;
-    if let Some(kind) = StationaryWater::for_class(classname) {
-        water_analog::source_fields(entity, kind)?;
+    if let Some(kind) = WaterBox::for_class(classname) {
+        let travel = water_analog::source_fields(entity, kind)?;
         for (key, value) in entity.properties.iter() {
             field(key)?;
             field(value)?;
-            if key.eq_ignore_ascii_case("targetname") && !value.is_empty() {
-                return Err("Child water volumes must be unnamed".into());
+            if matches!(travel, water_analog::Travel::Fixed)
+                && key.eq_ignore_ascii_case("targetname")
+                && !value.is_empty()
+            {
+                return Err("Stationary child water boxes must be unnamed".into());
             }
         }
         origin(entity)?;
@@ -436,6 +439,9 @@ pub(super) fn transform_motion(
         .parse::<u32>()
         .map_err(|_| format!("Child {class} needs nonnegative integer spawnflags"))?;
     match class {
+        water_analog::WATER_ANALOG_CLASSNAME if entity.properties.get("movedir").is_some() => {
+            return rotate_direction(entity, "movedir", rotation);
+        }
         "func_movelinear" | "momentary_door" | "func_door" | "func_button" => {
             let angles = vector(entity, "movedir")?;
             rotate_direction(entity, "movedir", rotation)?;
@@ -542,12 +548,12 @@ pub(crate) fn origin(entity: &Entity) -> Result<DVec3, String> {
 }
 
 fn model_geometry(
-    stationary_water: bool,
+    water_box: bool,
     solid: &Solid,
     control: &Control,
 ) -> Result<BrushGeometry, String> {
     let geometry = checked_solid_geometry_controlled(solid, control)?;
-    if stationary_water {
+    if water_box {
         water_analog::check_box(&geometry)?;
     }
     Ok(geometry)
@@ -557,10 +563,10 @@ pub(super) fn check_source(entity: &Entity, control: &Control) -> Result<(), Str
     if portal_class(entity).is_some() && entity.properties.get("origin").is_some() {
         origin(entity)?;
     }
-    let stationary_water = water_analog::declared(entity).is_some();
+    let water_box = water_analog::declared(entity).is_some();
     for solid in entity.solids.iter().filter(|solid| !solid.hidden) {
         control.checkpoint()?;
-        model_geometry(stationary_water, solid, control)?;
+        model_geometry(water_box, solid, control)?;
     }
     Ok(())
 }
@@ -619,10 +625,10 @@ pub(super) fn check_pose(entity: &Entity, control: &Control) -> Result<ModelBoun
     let native = crate::map::origins::native_position(pivot)?;
     let mut low = DVec3::MAX;
     let mut high = DVec3::MIN;
-    let stationary_water = water_analog::declared(entity).is_some();
+    let water_box = water_analog::declared(entity).is_some();
     for solid in entity.solids.iter().filter(|solid| !solid.hidden) {
         control.checkpoint()?;
-        let geometry = model_geometry(stationary_water, solid, control)?;
+        let geometry = model_geometry(water_box, solid, control)?;
         let mins = geometry.mins - pivot;
         let maxs = geometry.maxs - pivot;
         low = low.min(geometry.mins - native);
@@ -727,7 +733,9 @@ fn validate_solid_materials(
         let index = materials.load(&side.material)?;
         let info = materials.get(index);
         if policy.water {
-            water_analog::check_material(&mut water_material, index, info)?;
+            let plane = map_core::Plane::from_points(side.plane.0)
+                .ok_or_else(|| format!("degenerate plane on water side {}", side.id))?;
+            water_analog::check_material(&mut water_material, index, info, plane.normal)?;
             continue;
         }
         if policy.portal {
@@ -739,6 +747,10 @@ fn validate_solid_materials(
                     side.material
                 ));
             }
+            continue;
+        }
+        if !policy.caster && info.contents & crate::water::LIQUID_CONTENTS != 0 {
+            crate::water::check_standalone_material(info, info.draws, false)?;
             continue;
         }
         if !solid_surface(info, allowed) {
@@ -754,7 +766,7 @@ fn validate_solid_materials(
                 continue;
             }
             return Err(format!(
-                "{} requires SOLID body or trigger materials, or supported static LightmappedGeneric texture alpha on func_brush with Brush texture shadows enabled. Separate origin brushes and keep liquids and special surfaces out of the body",
+                "{} requires SOLID body or trigger materials, or supported static LightmappedGeneric texture alpha on func_brush with Brush texture shadows enabled. Separate origin brushes and keep unsupported special surfaces out of the body",
                 side.material,
             ));
         }

@@ -5,7 +5,7 @@
 Edit VMF maps with native game assets. Build playable BSPs with integrated visibility, lighting and engine physics.
 Humans and AI agents share the same editing operations, previews and Undo history.
 
-[![Estimated implementation: 97.42% across 107 equally weighted capability groups](docs/images/roadmap-progress.svg)](docs/status.md#group-completion)
+[![Estimated implementation: 97.75% across 107 equally weighted capability groups](docs/images/roadmap-progress.svg)](docs/status.md#group-completion)
 
 ![A HammeRR courtyard running in Counter-Strike: Source](docs/images/showcase-native-pool.png)
 
@@ -140,7 +140,7 @@ Tools open in the side panel, so the map stays visible while you work. Previews 
 | [Water and slime](docs/water.md) | [Ropes](docs/ropes.md) |
 | --- | --- |
 | ![A compiled reflecting pool](docs/images/water-native.png) | ![Ropes hung between lantern-lit posts](docs/images/rope-placement.png) |
-| Preview water reflections and refraction. Build water or slime with fluid physics. | Hang ropes between walls and models and preview their motion, materials and world contact. |
+| Build reflecting pools, move water, float props and push players. | Hang ropes between walls and models and preview their motion, materials and world contact. |
 
 | [Fog](docs/fog.md) | [Color correction](docs/color-correction.md) |
 | --- | --- |

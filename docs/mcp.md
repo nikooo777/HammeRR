@@ -2795,13 +2795,13 @@ face ID stays valid in `get_cubemap_bindings`. Keep the full overlay or
 water transition on each target. It can cross seams between terrain
 patches or exposed parts of a pool. A gap in the projection stops the build.
 Keep the ceiling clear of liquid surfaces.
-For [stationary water](water.md#stationary-invisible-water), use `tie_to_entity`
-on one nodraw box. Choose `func_water_analog` or `func_water`. Use
-`physics:"engine"`. Keep the pivot and one box. Cut only the sides or bottom.
-For [child water boxes](instances.md#include-an-invisible-water-box), keep
-the explicit origin and leave the name empty. Use zero pitch and roll and
-multiples of 90 degrees for yaw on each reference. The build can retain two
-boxes in total. `set_instance_collapse` keeps their classes and pivots.
+Keep the full path of each [moving water box](water.md#water-boxes) in the
+region or exclude it. For stationary water, keep the pivot and one box.
+Cut only the sides or bottom. Keep detail liquids and liquid brush models whole.
+For [child water boxes](instances.md#include-a-water-box), keep the explicit
+origin. Leave stationary boxes unnamed. Use zero pitch and roll and multiples
+of 90 degrees for yaw on each reference. `set_instance_collapse` keeps the
+class and rotates the motion direction with the box.
 Read `policy` for the exact cut limits.
 For repeated instances, query `inspect_baked_lightmaps` with the original
 child side and its `occurrence` path to find each retained piece.
@@ -3264,13 +3264,26 @@ To change [liquid physics](water.md#set-current-and-damping) for one pool:
    to set a current and inherit damping. Each update replaces the pending list.
 4. Call `commit_property_edit` with the token. Compile with engine physics.
 
-Keep at least one structural pool for world controls. Stationary water boxes
-use separate native controllers. A [compile region](compile-regions.md) can trim a structural
+Keep at least one structural pool for world controls. These controls affect
+physics objects. To [push players](water.md#push-players), call
+`create_player_current {"ids":["solid:10"],"speed":64,"yaw":0}`.
+Use 1 to 16 world liquid brushes or omit `ids` to use the selection.
+Use whole speeds from 1 to 128 and world yaw from −360 to 360 degrees.
+The new player-only `trigger_push` is independent of the pool.
+
+For [moving water](water.md#water-boxes), start with a nodraw box. To show
+the surface, apply `nature/water_movingplane` to its top with `edit_faces`.
+Call `tie_to_entity {"ids":["solid:12"],"classname":"func_water_analog","properties":{"targetname":"lift_pool","movedir":"-90 0 0","movedistance":"96","speed":"24","StartPosition":"0.5"}}`.
+Compile with `physics:"engine"`. Keep the full travel path clear.
+Omit all motion fields for a stationary box. Each box has its own controller.
+
+A [compile region](compile-regions.md) can trim a structural
 world liquid on all six sides. A submerged region keeps the original level
 for fog and buoyancy. Use the original top side ID for cubemap bindings.
 Use `edit_faces` to apply a Water material with a `$bottommaterial` to a
-vertical or downward-facing bank. The compiler builds the wet side from it.
-See [Water and slime](water.md) for material and volume limits.
+vertical or sloping bank. The compiler builds the wet side from it.
+For an [inclined liquid](water.md#inclined-liquids), use `tie_to_entity`
+with `func_detail` for a swimming volume or `func_brush` for a visible model.
 Set `pack_water_assets:true` for **Pack liquid assets**. Static slime can use
 [`$detail` modes 0 and 1](water.md#opaque-slime). Check
 `get_compile_settings.water_packing_description` for the limits and
@@ -3835,7 +3848,7 @@ These groups locate the available operations.
 | [Brush components](components.md) | `begin_component_drag`, `cancel_component_drag`, `cancel_component_edit`, `cancel_component_move`, `commit_component_drag`, `commit_component_edit`, `commit_component_move`, `get_brush_components`, `get_component_handles`, `get_component_sources`, `pick_brush_components`, `preview_component_crease`, `preview_component_move`, `preview_component_rotate`, `preview_component_scale`, `preview_component_split`, `preview_component_weld`, `select_brush_components`, `set_component_move_options`, `set_component_picking`, `set_entity_component`, `update_component_drag`, `update_component_scope` |
 | [Map design notes](map-tools.md) | `apply_context_edit`, `begin_context_edit`, `cancel_context_edit`, `delete_context_note`, `focus_context`, `get_context`, `get_context_note`, `get_context_state`, `list_context_notes`, `set_context_view`, `update_context_edit` |
 | [Reflection bindings](cubemap-faces.md) | `get_cubemap_bindings`, `set_cubemap_bindings` |
-| [Entity properties and connections](entities.md) | `begin_connection_edit`, `begin_entity_rename`, `begin_property_edit`, `cancel_connection_edit`, `cancel_entity_rename`, `cancel_property_edit`, `commit_connection_edit`, `commit_entity_rename`, `commit_property_edit`, `convert_color`, `create_entity`, `delete_entity_connection`, `get_connection_choices`, `get_entity_class`, `get_entity_connections`, `inspect_entity_graph`, `inspect_entity_graph_diagram`, `layout_entity_graph`, `update_entity_graph_diagram`, `reset_entity_graph_diagram`, `select_entity_graph`, `frame_entity_graph`, `get_entity_definitions`, `get_entity_inspector`, `get_entity_references`, `get_property_edit`, `get_property_inspector`, `load_entity_definitions`, `move_to_world`, `search_entity_classes`, `set_entity_color`, `set_entity_color_space`, `set_entity_properties`, `tie_to_entity`, `update_connection_draft`, `update_entity_rename`, `update_property_edit` |
+| [Entity properties and connections](entities.md) | `begin_connection_edit`, `begin_entity_rename`, `begin_property_edit`, `cancel_connection_edit`, `cancel_entity_rename`, `cancel_property_edit`, `commit_connection_edit`, `commit_entity_rename`, `commit_property_edit`, `convert_color`, `create_entity`, `create_player_current`, `delete_entity_connection`, `get_connection_choices`, `get_entity_class`, `get_entity_connections`, `inspect_entity_graph`, `inspect_entity_graph_diagram`, `layout_entity_graph`, `update_entity_graph_diagram`, `reset_entity_graph_diagram`, `select_entity_graph`, `frame_entity_graph`, `get_entity_definitions`, `get_entity_inspector`, `get_entity_references`, `get_property_edit`, `get_property_inspector`, `load_entity_definitions`, `move_to_world`, `search_entity_classes`, `set_entity_color`, `set_entity_color_space`, `set_entity_properties`, `tie_to_entity`, `update_connection_draft`, `update_entity_rename`, `update_property_edit` |
 | [Bulk entity workflows](bulk-entities.md) | `apply_bulk_entities`, `begin_connection_batch`, `begin_entity_rename_batch`, `cancel_bulk_entities`, `cancel_entity_rename_batch`, `commit_connection_batch`, `commit_entity_rename_batch`, `get_bulk_entities`, `get_connection_batch_state`, `get_entity_rename_batch`, `preview_entity_class_change`, `preview_move_entities_to_world`, `update_connection_batch`, `update_entity_rename_batch` |
 | [Entity placement](entities.md) | `apply_entity_placement`, `begin_entity_placement`, `cancel_entity_placement`, `get_entity_placement`, `pick_entity_placement`, `review_entity_placement` |
 | [Rope placement](ropes.md#place-a-rope) | `apply_rope_placement`, `begin_rope_placement`, `begin_rope_placement_pick`, `cancel_rope_placement`, `cancel_rope_placement_pick`, `get_rope_placement`, `pick_rope_placement_pixel`, `pick_rope_placement_ray`, `review_rope_placement`, `update_rope_placement` |

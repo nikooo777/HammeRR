@@ -86,13 +86,13 @@ Q03,Pointfile controls,100
 Q04,Compiler-owned visibility inspection,100
 Q05,External map comparison,100
 C01,Visibility compilation,100
-C02,Lighting compilation,81
+C02,Lighting compilation,87.5
 C03,Production collision,75
 C04,Static props,80
 C05,Displacements,76.470588
 C06,Water and related spatial data,60
 C07,Overlay compilation,100
-C08,Cubemaps and lighting origins,90
+C08,Cubemaps and lighting origins,100
 C09,Visibility controls and areas,100
 C10,Brush entity origins and behavior,60
 C11,Detail prop generation,100

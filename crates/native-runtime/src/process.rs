@@ -16,7 +16,7 @@ use crate::guard::{self, Baseline};
 use crate::util::{self, invalid};
 use crate::{CaptureEnvironment, CaptureObserver, CaptureReceipt, CaptureRequest, CaptureSample};
 
-pub(crate) const WORKER_VERSION: u32 = 4;
+pub(crate) const WORKER_VERSION: u32 = 5;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -838,7 +838,7 @@ fn run_owned(
                     return Err(invalid(
                         report
                             .and_then(|report| report.error)
-                            .unwrap_or_else(|| format!("Native supervisor exited with {status}")),
+                            .unwrap_or_else(|| format!("Native supervisor exited with {status} without a failure report. Check supervisor.log and use the hammerr-native-runtime shipped with this build.")),
                     ));
                 }
                 break;

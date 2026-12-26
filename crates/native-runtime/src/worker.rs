@@ -23,6 +23,9 @@ const RETURNED: &str = "HAMMERR_CUBEMAP_CAPTURE_RETURNED";
 const DISCONNECTED: &str = "HAMMERR_CUBEMAP_DISCONNECTED";
 const PRIVATE_PROFILE: &str = "hammerr_private_launch.cfg";
 const SAMPLE_CVAR: &str = "mat_envmaptgasize";
+// CS:S snaps to unity at zero. A negative rate clamps the blend to zero
+// so each draw uses the exposure buildcubemaps divides by on readback.
+const HDR_CAPTURE_RATE: (&str, i32) = ("mat_hdr_manual_tonemap_rate", -1);
 
 fn capture_controls(channel: crate::CaptureChannel) -> [(&'static str, u16); 4] {
     [
@@ -165,21 +168,39 @@ pub(crate) fn game_directory(directory: &Path, request: &WorkerRequest) -> io::R
     Ok(game)
 }
 
-fn verify_controls(text: &str, channel: crate::CaptureChannel) -> io::Result<()> {
-    for (name, expected) in capture_controls(channel) {
-        let pattern = Regex::new(&format!(r#""{name}" = "([^"]+)""#)).map_err(io::Error::other)?;
-        let actual = pattern
-            .captures_iter(text)
-            .last()
-            .and_then(|capture| capture.get(1))
-            .and_then(|value| value.as_str().parse::<f64>().ok());
-        if actual != Some(f64::from(expected)) {
-            return Err(invalid(format!(
-                "Native capture did not prove {name}={expected}"
-            )));
-        }
+fn verify_control(text: &str, name: &str, expected: i32) -> io::Result<()> {
+    let pattern = Regex::new(&format!(r#""{name}" = "([^"]+)""#)).map_err(io::Error::other)?;
+    let actual = pattern
+        .captures_iter(text)
+        .last()
+        .and_then(|capture| capture.get(1))
+        .and_then(|value| value.as_str().parse::<f64>().ok());
+    if actual != Some(f64::from(expected)) {
+        return Err(invalid(format!(
+            "Native capture did not prove {name}={expected}"
+        )));
     }
     Ok(())
+}
+
+fn verify_controls(text: &str, channel: crate::CaptureChannel) -> io::Result<()> {
+    for (name, expected) in capture_controls(channel) {
+        verify_control(text, name, expected.into())?;
+    }
+    Ok(())
+}
+
+fn capture_commands(channel: crate::CaptureChannel, passes: usize) -> String {
+    let mut help = control_help(channel, "\n");
+    let mut cfg = String::new();
+    if channel == crate::CaptureChannel::Hdr {
+        let (name, rate) = HDR_CAPTURE_RATE;
+        cfg = format!("toggle {name} {rate}\nhelp {name}\n");
+        help.push_str(&format!("\nhelp {name}"));
+    }
+    format!(
+        "{cfg}echo {BEGIN}\nbuildcubemaps {passes}\necho {RETURNED}\n{help}\ndisconnect\necho {DISCONNECTED}\nquit\n"
+    )
 }
 
 fn verify_markers(text: &str, channel: crate::CaptureChannel) -> io::Result<()> {
@@ -195,8 +216,14 @@ fn verify_markers(text: &str, channel: crate::CaptureChannel) -> io::Result<()> 
         let offset = text
             .find(marker)
             .ok_or_else(|| invalid(format!("Missing native capture marker {marker}")))?;
-        if previous.is_some_and(|previous| offset <= previous) {
-            return Err(invalid("Native capture handshake is out of order"));
+        if let Some(start) = previous {
+            if offset <= start {
+                return Err(invalid("Native capture handshake is out of order"));
+            }
+            if channel == crate::CaptureChannel::Hdr && matches!(marker, BEGIN | DISCONNECTED) {
+                let (name, rate) = HDR_CAPTURE_RATE;
+                verify_control(&text[start..offset], name, rate)?;
+            }
         }
         previous = Some(offset);
     }
@@ -726,10 +753,7 @@ fn execute(directory: &Path, request: &WorkerRequest) -> io::Result<()> {
                 verify_controls(&text, profile.channel)?;
                 viewport(directory, request, selected_viewport, largest)?;
                 check_sample_loads(&text, profile)?;
-                let help = control_help(profile.channel, "\n");
-                let cfg = format!(
-                    "echo {BEGIN}\nbuildcubemaps {passes}\necho {RETURNED}\n{help}\ndisconnect\necho {DISCONNECTED}\nquit\n"
-                );
+                let cfg = capture_commands(profile.channel, passes);
                 util::atomic_write(&game.join("cfg/hammerr_capture_once.cfg"), cfg.as_bytes())?;
                 armed = true;
             }

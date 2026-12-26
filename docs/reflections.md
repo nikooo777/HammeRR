@@ -36,6 +36,7 @@ spawn and lights. The private client joins this team before capture.
 All patches of one cut terrain face use the same sample.
 
 LDR builds capture LDR. Dual-channel builds capture LDR, then HDR.
+HammeRR holds the requested exposure for each HDR pass, even if frame time changes.
 The BSP is published only after all required captures and verification succeed.
 For **Cubemap Size**, HammeRR captures **Default** at 128×128. You can set a size up to **256x256**.
 256×256 capture also requires `wlr-randr`.
@@ -104,8 +105,7 @@ This warning alone does not identify an unbound drawn surface.
 - Authored scripts and console-command entities cannot run in private capture.
 - Incomplete records and replaced or rewritten Cloud logs stop capture. Audit limits are 64 MiB total and 8 MiB added during capture.
 - **Cancel build** waits for owned capture cleanup.
-- Extra bounces feed the previous capture to bound surfaces. Moving objects
-  can change between captures. HDR values can vary between runs.
+- Moving objects, animation and map events can change the scene between captures.
 - Root-face binding inspection and drafts include assembled sample choices. Edit child faces and helpers in their source map.
 
 <!-- page-nav -->

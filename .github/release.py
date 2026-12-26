@@ -71,6 +71,22 @@ def checksums(paths, destination):
     destination.write_text("".join(lines), encoding="utf-8", newline="\n")
 
 
+def build():
+    platform = PLATFORMS[os.environ["RELEASE_PLATFORM"]]
+    args = [
+        "cargo",
+        "build",
+        "--release",
+        "--locked",
+        "--workspace",
+        "--features",
+        "editor-core/mcp",
+    ]
+    for binary in platform.binaries:
+        args.extend(["--bin", binary.removesuffix(".exe")])
+    subprocess.run(args, check=True)
+
+
 def stage(tag):
     platform = os.environ["RELEASE_PLATFORM"]
     STAGE.mkdir(parents=True)
@@ -242,10 +258,14 @@ def main():
     parser = argparse.ArgumentParser(
         description="Build and publish HammeRR's tagged release packages."
     )
-    parser.add_argument("command", choices=("check", "stage", "archive", "publish"))
+    parser.add_argument(
+        "command", choices=("check", "build", "stage", "archive", "publish")
+    )
     command = parser.parse_args().command
     tag = checked_tag()
-    if command == "stage":
+    if command == "build":
+        build()
+    elif command == "stage":
         stage(tag)
     elif command == "archive":
         archive(tag)

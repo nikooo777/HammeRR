@@ -18,11 +18,12 @@ env:
 
 jobs:
   build:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.os }} / ${{ matrix.task }}
     strategy:
-      fail-fast: false
-      max-parallel: 1
+      fail-fast: true
       matrix:
+        os: [ubuntu-24.04, windows-2025]
+        task: [lint, build]
         include:
           - os: ubuntu-24.04
             platform: linux-x86_64
@@ -34,59 +35,91 @@ jobs:
       RELEASE_PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .cargo
+            .github
+            assets
+            crates
       - name: Check release version
         run: python .github/release.py check
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        id: toolchain
         with:
-          components: clippy, rustfmt
+          components: ${{ matrix.task == 'lint' && 'clippy, rustfmt' || '' }}
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libudev-dev libssl-dev
-      - name: Cache Cargo dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target/release/deps
-            target/release/build
-            target/release/.fingerprint
-          key: ${{ runner.os }}-${{ steps.toolchain.outputs.cachekey }}-release-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
-          restore-keys: ${{ runner.os }}-${{ steps.toolchain.outputs.cachekey }}-release-
       - name: Check formatting
-        if: runner.os == 'Linux'
+        if: matrix.task == 'lint' && runner.os == 'Linux'
         run: cargo fmt --all --check
       - name: Lint production targets
+        if: matrix.task == 'lint'
         run: cargo clippy --release --locked --workspace --lib --bins --features editor-core/mcp -- -D warnings
-      - name: Build release files
-        run: cargo build --release --locked --workspace --lib --bins --features editor-core/mcp
-      - name: Stage package
+      - name: Build package binaries
+        if: matrix.task == 'build'
+        run: python .github/release.py build
+      - name: Stage Linux package
+        if: matrix.task == 'build' && runner.os == 'Linux'
+        run: python .github/release.py stage
+      - name: Archive Linux package
+        if: matrix.task == 'build' && runner.os == 'Linux'
+        run: python .github/release.py archive
+      - name: Upload Linux package
+        if: matrix.task == 'build' && runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: &package-upload
+          name: package-${{ env.RELEASE_PLATFORM }}
+          path: dist/packages/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Transfer Windows executables for signing
+        if: matrix.task == 'build' && runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-windows
+          path: target/release/*.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  sign:
+    name: Sign Windows package
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      RELEASE_PLATFORM: windows-x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github
+            crates/editor/ui/icons
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-windows
+          path: target/release
+      - name: Stage Windows package
         run: python .github/release.py stage
       - name: Sign Windows executables
-        if: runner.os == 'Windows'
         shell: pwsh
         timeout-minutes: 10
         env:
           WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
           WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
         run: ./.github/sign-windows.ps1 -Directory dist/stage
-      - name: Archive package
+      - name: Archive Windows package
         run: python .github/release.py archive
-      - name: Upload package
+      - name: Upload Windows package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: package-${{ matrix.platform }}
-          path: dist/packages/*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
+        with: *package-upload
 
   release:
     name: Publish release
-    needs: build
+    needs: sign
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -95,6 +128,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          sparse-checkout: .github
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: package-*

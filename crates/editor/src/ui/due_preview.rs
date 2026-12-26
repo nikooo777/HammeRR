@@ -344,7 +344,8 @@ pub(crate) fn needs_face_reload(app: &AppWindow, session: &mut Session, draft: &
         draft.lost_preview(session)
     };
     with_docked_tool!(app, (tool, _kinds) => {
-        if waits.is_some() || tool.get_message() == WAITS_TO_START {
+        let message = tool.get_message();
+        if waits.is_some() || message == WAITS_TO_START || reload && draft.refused_with(&message) {
             tool.set_message(waits.unwrap_or_default().into());
         }
         if let Some(lost) = lost {

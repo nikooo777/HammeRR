@@ -146,6 +146,10 @@ impl FaceDraft {
         )
     }
 
+    pub(crate) fn refused_with(&self, message: &str) -> bool {
+        matches!(&*self.preview.borrow(), Preview::Refused(error) if error == message)
+    }
+
     pub(crate) fn record_preview(
         &self,
         session: &mut Session,

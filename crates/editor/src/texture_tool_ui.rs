@@ -124,6 +124,7 @@ fn follow_changed_faces(
     let checked = draft.check(session);
     if checked.is_err() {
         load(tool, session, draft);
+        tool.set_message("".into());
     }
     checked
 }
@@ -160,6 +161,9 @@ fn preview(
         return Err(error);
     }
     tool.set_preview_due(false);
+    if draft.refused_with(&tool.get_shuffle_error()) {
+        tool.set_shuffle_error("".into());
+    }
     let result = draft.record_preview(session, result);
     tool.set_ready(result.is_ok());
     tool.set_summary("".into());

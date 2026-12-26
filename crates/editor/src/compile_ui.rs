@@ -372,6 +372,7 @@ fn refresh_current_settings(window: &CompileWindow, session: &Session) {
             .into(),
     );
     window.set_generate_reflections(settings["generate_reflections"] == true);
+    window.set_reflection_bounces(session.compile_options().reflection_bounces.into());
     let choices = settings["choices"].as_array().cloned().unwrap_or_default();
     let choice = choices
         .iter()
@@ -1335,8 +1336,12 @@ impl Controller {
             })
             .unwrap_or_default();
         let reflections = if job["settings"]["generate_reflections"] == true {
+            let bounces = job["settings"]["reflection_bounces"]
+                .as_u64()
+                .map(|n| crate::count::count(n as usize, "bounce", "bounces"))
+                .unwrap_or_else(|| "Bounce count unavailable".into());
             format!(
-                "\n{} reflection capture: {} / {} samples",
+                "\n{} reflection capture · {bounces} · Sample visits {} / {}",
                 if job["settings"]["lighting"] == "direct_ldr_hdr" {
                     "LDR + HDR"
                 } else {

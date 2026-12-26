@@ -38,6 +38,10 @@ pub const MAX_MATERIAL_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_GENERATED_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_ASSIGNMENT_WORK: usize = 4_000_000;
 
+pub(crate) fn capture_passes(bounces: u8) -> usize {
+    1 + usize::from(bounces - 1) * native_runtime::FEEDBACK_PASSES
+}
+
 fn sample_edge(size: u8) -> Option<u16> {
     match size {
         0 => Some(native_runtime::DEFAULT_SAMPLE_EDGE),

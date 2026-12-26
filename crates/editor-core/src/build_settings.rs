@@ -20,6 +20,9 @@ pub struct BuildSettings {
     pub lighting_work_limit: u64,
     #[serde(default)]
     pub generate_reflections: bool,
+    #[serde(default = "default_reflection_bounces")]
+    #[schemars(range(min = 1, max = compiler::MAX_REFLECTION_BOUNCES))]
+    pub reflection_bounces: u8,
     #[serde(
         default = "default_radar_overview",
         skip_serializing_if = "is_radar_off"
@@ -45,6 +48,10 @@ pub struct BuildSettings {
 
 fn default_terrain_lighting_normals() -> String {
     compiler::TerrainLightingNormals::Authored.name().into()
+}
+
+fn default_reflection_bounces() -> u8 {
+    compiler::Options::default().reflection_bounces
 }
 
 fn default_radar_overview() -> String {
@@ -88,6 +95,7 @@ impl BuildSettings {
             smoothing_angle: options.smoothing_angle,
             lighting_work_limit: options.lighting_work_limit,
             generate_reflections: options.generate_reflections,
+            reflection_bounces: options.reflection_bounces,
             radar_overview: options.radar_overview.setting(),
             pack_sky_assets: options.pack_sky_assets,
             pack_water_assets: options.pack_water_assets,
@@ -114,6 +122,7 @@ impl BuildSettings {
             smoothing_angle: self.smoothing_angle,
             lighting_work_limit: self.lighting_work_limit,
             generate_reflections: self.generate_reflections,
+            reflection_bounces: self.reflection_bounces,
             radar_overview: compiler::radar::Mode::parse(&self.radar_overview)?,
             pack_sky_assets: self.pack_sky_assets,
             pack_water_assets: self.pack_water_assets,
@@ -151,7 +160,6 @@ impl BuildSettings {
                 "static-prop vertex lighting",
             ),
             (options.reflect_static_props, "reflected static-prop light"),
-            (options.generate_reflections, "reflection capture"),
             (options.radar_overview.enabled(), "radar overview"),
             (options.pack_sky_assets, "sky packing"),
             (options.pack_water_assets, "liquid packing"),
@@ -177,6 +185,14 @@ impl BuildSettings {
                 options.lighting_work_limit
             ));
         }
+        if options.generate_reflections {
+            description.push_str(" · ");
+            description.push_str(&crate::count::count(
+                options.reflection_bounces.into(),
+                "reflection bounce",
+                "reflection bounces",
+            ));
+        }
         if !enabled.is_empty() {
             description.push_str(" · ");
             description.push_str(&enabled.join(", "));
@@ -200,6 +216,7 @@ impl BuildSettings {
             smoothing_angle: Some(self.smoothing_angle),
             lighting_work_limit: Some(self.lighting_work_limit),
             generate_reflections: Some(self.generate_reflections),
+            reflection_bounces: Some(self.reflection_bounces),
             radar_overview: Some(&self.radar_overview),
             pack_sky_assets: Some(self.pack_sky_assets),
             pack_water_assets: Some(self.pack_water_assets),

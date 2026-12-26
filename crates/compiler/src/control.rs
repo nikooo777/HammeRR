@@ -118,7 +118,10 @@ impl Default for Control {
 
 impl Control {
     pub fn reflection_sample_progress(&self, current: usize, total: usize) {
-        if total > crate::cubemap_assets::MAX_SAMPLES * native_runtime::CaptureChannel::ALL.len()
+        if total
+            > crate::cubemap_assets::MAX_SAMPLES
+                * native_runtime::CaptureChannel::ALL.len()
+                * crate::cubemap_assets::capture_passes(crate::MAX_REFLECTION_BOUNCES)
             || current > total
         {
             return;

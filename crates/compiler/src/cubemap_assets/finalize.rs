@@ -49,7 +49,7 @@ pub fn finalize_reflections(
 }
 
 pub fn finalize_reflections_with_capture(
-    output: Output,
+    mut output: Output,
     context: &CompileContext,
     game: &GameFs,
     environment: &CaptureEnvironment,
@@ -88,21 +88,22 @@ pub fn finalize_reflections_with_capture(
         return Ok(output);
     }
     ensure_default_unmounted(game, context.namespace()).map_err(invalid)?;
-    let private_name = format!(
-        "hammerr_capture_{}",
-        tempfile::Builder::new()
-            .prefix("c")
-            .tempfile()?
-            .path()
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .replace('.', "_")
-    );
-    let private = CompileContext::new(private_name).map_err(invalid)?;
+    let nonce = tempfile::Builder::new()
+        .prefix("c")
+        .tempfile()?
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .replace('.', "_");
+    let private = CompileContext::new(format!("hammerr_capture_{nonce}")).map_err(invalid)?;
     ensure_default_unmounted(game, private.namespace()).map_err(invalid)?;
-    let (request_bsp, private_manifest) =
-        rebase(&original.to_bytes(), &manifest, &private, control)?;
+    let bounces = output.reflection_bounces;
+    let feedback = CompileContext::new(format!("hammerr_input_{nonce}")).map_err(invalid)?;
+    let mut check = || control.checkpoint().map_err(io::Error::other);
+    let pending = original.pak_data_controlled(PakLimits::default(), &mut check)?;
+    let (mut request_bsp, targets) = rebase(&original.to_bytes(), &manifest, &private, control)?;
+    let mut scene = targets.clone();
     let channels = if manifest.hdr_samples.is_empty() {
         &CaptureChannel::ALL[..1]
     } else {
@@ -112,152 +113,107 @@ pub fn finalize_reflections_with_capture(
             .map_err(invalid)?;
         &CaptureChannel::ALL[..]
     };
-    control
-        .advance(Stage::CaptureReflections)
-        .map_err(io::Error::other)?;
-    let mut captures = Vec::with_capacity(channels.len());
-    let total = manifest.samples.len() * channels.len();
-    for (index, &channel) in channels.iter().enumerate() {
-        let expected_staging =
-            native_runtime::capture_staging_bsp_for_channel(&request_bsp, channel)?;
-        let samples = if channel == CaptureChannel::Hdr {
-            &private_manifest.hdr_samples
-        } else {
-            &private_manifest.samples
-        };
-        let request = CaptureRequest {
-            channel,
-            environment: environment.clone(),
-            bsp: request_bsp.clone(),
-            map_name: private.namespace().into(),
-            samples: samples
-                .iter()
-                .map(|sample| CaptureSample {
-                    origin: sample.origin,
-                    dimension: sample.edge,
-                    texture: sample.texture.clone(),
-                    bootstrap_sha256: sample.bootstrap_sha256.clone(),
-                })
-                .collect(),
-        };
-        if let Some(dependencies) = &output.instance_dependencies {
-            dependencies.verify(control)?;
-        }
-        let receipt = capture(
-            request,
-            &mut Observer {
-                control,
-                offset: index * manifest.samples.len(),
-                total,
-            },
-        )?;
-        if let Some(dependencies) = &output.instance_dependencies {
-            dependencies.verify(control)?;
-        }
-        if receipt.channel != channel {
-            return Err(invalid(
-                "Native reflection receipt has the wrong capture channel",
-            ));
-        }
-        source_guard.verify_metadata()?;
-        captures.push(CapturedChannel {
-            expected_staging,
-            receipt,
-        });
-    }
-    merge_captures(
-        output,
-        &manifest,
-        &private_manifest,
-        captures,
-        game,
-        control,
-    )
-}
-
-pub(super) struct CapturedChannel {
-    pub expected_staging: Vec<u8>,
-    pub receipt: CaptureReceipt,
-}
-
-pub(super) fn merge_captures(
-    mut output: Output,
-    manifest: &CubemapAssetManifest,
-    private_manifest: &CubemapAssetManifest,
-    captures: Vec<CapturedChannel>,
-    game: &GameFs,
-    control: &Control,
-) -> io::Result<Output> {
-    let expected = if manifest.hdr_samples.is_empty() {
-        1
-    } else {
-        2
-    };
-    verify_generated_cubemaps(
-        output
-            .bsp
-            .as_ref()
-            .ok_or_else(|| invalid("Reflection merge has no original compiler BSP"))?,
-        manifest,
-        control,
-    )?;
-    if captures.len() != expected
-        || captures
-            .first()
-            .is_none_or(|capture| capture.receipt.channel != CaptureChannel::Ldr)
-        || captures
-            .iter()
-            .filter(|capture| capture.receipt.channel == CaptureChannel::Ldr)
-            .count()
-            != 1
-        || captures
-            .iter()
-            .filter(|capture| capture.receipt.channel == CaptureChannel::Hdr)
-            .count()
-            != expected - 1
-    {
-        return Err(invalid(
-            "Reflection finalization requires exactly one verified capture for every registered channel",
-        ));
-    }
-    control
-        .advance(Stage::VerifyReflections)
-        .map_err(io::Error::other)?;
-    let mut check = || control.checkpoint().map_err(io::Error::other);
-    let mut archive = output
-        .bsp
-        .as_ref()
-        .ok_or_else(|| invalid("Reflection merge has no original compiler BSP"))?
-        .pak_data_controlled(PakLimits::default(), &mut check)?;
-    let mut verified = manifest.clone();
+    let mut artifacts = Vec::with_capacity(usize::from(bounces) * channels.len());
     let mut elapsed_ms = 0u64;
-    let mut artifacts = std::path::PathBuf::new();
-    let mut capture_artifacts = Vec::new();
-    for capture in captures {
-        elapsed_ms = elapsed_ms.saturating_add(capture.receipt.elapsed_ms);
-        if artifacts.as_os_str().is_empty() {
-            artifacts = capture.receipt.artifacts.clone();
+    let mut verified = manifest.clone();
+    let mut observer = Observer {
+        control,
+        offset: 0,
+        total: manifest.samples.len() * channels.len() * capture_passes(bounces),
+    };
+    let bsp = output.bsp.as_mut().unwrap();
+    for bounce in 1..=bounces {
+        control
+            .advance(Stage::CaptureReflections)
+            .map_err(io::Error::other)?;
+        let mut archive = pending.clone();
+        verified = manifest.clone();
+        for &channel in channels {
+            if let Some(dependencies) = &output.instance_dependencies {
+                dependencies.verify(control)?;
+            }
+            source_guard.verify_metadata()?;
+            let expected_staging =
+                native_runtime::capture_staging_bsp_for_channel(&request_bsp, channel)?;
+            let samples = if channel == CaptureChannel::Hdr {
+                &targets.hdr_samples
+            } else {
+                &targets.samples
+            };
+            let request = CaptureRequest {
+                channel,
+                feedback_namespace: (bounce > 1).then(|| scene.namespace.clone()),
+                environment: environment.clone(),
+                bsp: request_bsp.clone(),
+                map_name: targets.namespace.clone(),
+                samples: samples
+                    .iter()
+                    .map(|sample| CaptureSample {
+                        origin: sample.origin,
+                        dimension: sample.edge,
+                        texture: sample.texture.clone(),
+                        bootstrap_sha256: sample.bootstrap_sha256.clone(),
+                    })
+                    .collect(),
+            };
+            let receipt = capture(request, &mut observer).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("Reflection bounce {bounce}/{bounces} ({channel:?}): {error}"),
+                )
+            })?;
+            if let Some(dependencies) = &output.instance_dependencies {
+                dependencies.verify(control)?;
+            }
+            source_guard.verify_metadata()?;
+            if receipt.channel != channel
+                || receipt.feedback_namespace.as_deref()
+                    != (bounce > 1).then_some(scene.namespace.as_str())
+                || !receipt.verified_controls
+                || !receipt.preservation_passed
+                || receipt.staged_bsp != expected_staging
+            {
+                return Err(invalid(
+                    "Native reflection capture did not verify the requested channel, inputs, staging, controls and preservation",
+                ));
+            }
+            drop(expected_staging);
+            elapsed_ms = elapsed_ms.saturating_add(receipt.elapsed_ms);
+            artifacts.push(receipt.artifacts.clone());
+            let side_effect = merge_channel(
+                &mut archive,
+                &mut verified,
+                &targets,
+                &scene,
+                receipt,
+                game,
+                control,
+            )?;
+            if let Some(asset) = side_effect {
+                output.report.diagnostics.push(Diagnostic::info(format!("HDR capture emitted an additional validated LDR default {} (SHA-256 {}); the published default comes from the LDR capture", asset.path, asset.sha256), None, None));
+            }
+            observer.offset += samples.len()
+                * if bounce == 1 {
+                    1
+                } else {
+                    native_runtime::FEEDBACK_PASSES
+                };
+            control.reflection_sample_progress(observer.offset, observer.total);
         }
-        if expected > 1 {
-            capture_artifacts.push(capture.receipt.artifacts.clone());
-        }
-        let side_effect = merge_channel(
-            &mut archive,
-            &mut verified,
-            private_manifest,
-            capture,
-            game,
-            control,
-        )?;
-        if let Some(asset) = side_effect {
-            output.report.diagnostics.push(Diagnostic::info(format!("HDR capture emitted an additional validated LDR default {} (SHA-256 {}); its raw bytes remain in the HDR capture receipt and the published default comes from the LDR capture", asset.path, asset.sha256), None, None));
+        control
+            .advance(Stage::VerifyReflections)
+            .map_err(io::Error::other)?;
+        verified.phase = CubemapAssetPhase::Verified;
+        persist_manifest(&mut archive, &verified)?;
+        bsp.set_pak_data_controlled(&archive, PakLimits::default(), &mut check)?;
+        drop(archive);
+        verify_generated_cubemaps(bsp, &verified, control)?;
+        if bounce < bounces {
+            drop(request_bsp);
+            (request_bsp, scene) =
+                feedback_scene(bsp, &verified, &targets, &feedback, game, control)?;
         }
     }
-    verified.phase = CubemapAssetPhase::Verified;
-    persist_manifest(&mut archive, &verified)?;
-    let bsp = output.bsp.as_mut().unwrap();
-    bsp.set_pak_data_controlled(&archive, PakLimits::default(), &mut check)?;
-    verify_generated_cubemaps(bsp, &verified, control)?;
     if let Some(plan) = &output.water_assets {
         crate::water_assets::verify_packed_water(bsp, &plan.manifest(), control)?;
         plan.verify_sources(game, control)?;
@@ -272,42 +228,94 @@ pub(super) fn merge_captures(
     } else {
         "ldr_hdr"
     };
-    let channel_label = if expected == 1 { "LDR" } else { "LDR + HDR" };
-    output.report.diagnostics.push(Diagnostic::info(format!("Verified {} native {channel_label} reflection samples, {} material aliases and {} packed bytes in {elapsed_ms} ms; capture evidence: {}", verified.samples.len(), verified.aliases.len(), bsp.lump(bsp::lump::PAKFILE).data.len(), artifacts.display()), None, None));
+    let first = artifacts[0].clone();
+    let channel_label = if channels.len() == 1 {
+        "LDR"
+    } else {
+        "LDR + HDR"
+    };
+    output.report.diagnostics.push(Diagnostic::info(format!("Verified {} native {channel_label} reflection samples (bounces: {bounces}), {} material aliases and {} packed bytes in {elapsed_ms} ms; first capture: {}", verified.samples.len(), verified.aliases.len(), bsp.lump(bsp::lump::PAKFILE).data.len(), first.display()), None, None));
     output.stats.reflections = Some(crate::ReflectionStats {
         channel,
+        bounces,
         verified_samples: verified.samples.len(),
         material_aliases: verified.aliases.len(),
         packed_bytes: bsp.lump(bsp::lump::PAKFILE).data.len(),
         capture_ms: elapsed_ms,
-        artifacts,
-        capture_artifacts,
+        artifacts: first,
+        capture_artifacts: if artifacts.len() > 1 {
+            artifacts
+        } else {
+            Vec::new()
+        },
     });
     output.cubemap_assets = Some(verified);
     Ok(output)
+}
+
+// Keep the materials bound to a read-only namespace. The native warm-up pass
+// rewrites all samples named after the running map before enabling specular.
+fn feedback_scene(
+    previous: &Bsp,
+    verified: &CubemapAssetManifest,
+    targets: &CubemapAssetManifest,
+    feedback: &CompileContext,
+    game: &GameFs,
+    control: &Control,
+) -> io::Result<(Vec<u8>, CubemapAssetManifest)> {
+    let (bytes, scene) = rebase(&previous.to_bytes(), verified, feedback, control)?;
+    let mut check = || control.checkpoint().map_err(io::Error::other);
+    let mut staged = Bsp::parse(&bytes)?;
+    drop(bytes);
+    let mut archive = staged.pak_data_controlled(PakLimits::default(), &mut check)?;
+    let input_prefix = format!("materials/maps/{}/", scene.namespace);
+    for entry in &archive.entries {
+        check()?;
+        if entry.name.starts_with(&input_prefix) && game.contains(&entry.name)? {
+            return Err(invalid(format!(
+                "Reflection input collides with mounted content: {}",
+                entry.name
+            )));
+        }
+    }
+    for (samples, hdr) in [(&targets.samples, false), (&targets.hdr_samples, true)] {
+        for sample in samples {
+            check()?;
+            let data = if hdr {
+                super::hdr::bootstrap_cube(sample.edge)
+            } else {
+                manifest::bootstrap_cube(sample.edge)
+            }
+            .map_err(invalid)?;
+            if hash(&data) != sample.bootstrap_sha256 || game.contains(&sample.texture)? {
+                return Err(invalid(format!(
+                    "Cannot stage reflection output {}",
+                    sample.texture
+                )));
+            }
+            archive.entries.push(bsp::PakEntry {
+                name: sample.texture.clone(),
+                data,
+            });
+        }
+    }
+    staged.set_pak_data_controlled(&archive, PakLimits::default(), &mut check)?;
+    drop(archive);
+    verify_generated_cubemaps(&staged, &scene, control)?;
+    Ok((staged.to_bytes(), scene))
 }
 
 fn merge_channel(
     archive: &mut bsp::PakArchive,
     verified: &mut CubemapAssetManifest,
     private_manifest: &CubemapAssetManifest,
-    capture: CapturedChannel,
+    scene: &CubemapAssetManifest,
+    receipt: CaptureReceipt,
     game: &GameFs,
     control: &Control,
 ) -> io::Result<Option<CubemapSourceAsset>> {
-    let receipt = capture.receipt;
-    if !receipt.verified_controls || !receipt.preservation_passed {
-        return Err(invalid(
-            "Native reflection capture did not verify its controls and settings preservation",
-        ));
-    }
-    if receipt.staged_bsp != capture.expected_staging {
-        return Err(invalid(
-            "Native capture staged a BSP outside the registered compatibility/controller adapter",
-        ));
-    }
     let baseline = Bsp::parse(&receipt.staged_bsp)?;
-    verify_generated_cubemaps(&baseline, private_manifest, control)?;
+    verify_generated_cubemaps(&baseline, scene, control)?;
     let captured_pak = verify_non_pak(&receipt.staged_bsp, &receipt.bsp, &baseline, control)?;
     let mut check = || control.checkpoint().map_err(io::Error::other);
     let staged_archive = baseline.pak_data_controlled(PakLimits::default(), &mut check)?;

@@ -150,6 +150,30 @@ pub(super) fn bind(
             });
         }
     });
+    window.on_change_reflection_bounces({
+        let (window, target, recipes) = (window.as_weak(), access.downgrade(), recipes.clone());
+        move |bounces| {
+            super::admitted(&window, &target, |window, shared| {
+                let mut session = lock(shared);
+                let result = u8::try_from(bounces)
+                    .map_err(|_| "Choose a valid reflection bounce count".to_string())
+                    .and_then(|bounces| {
+                        session.update_build_settings(
+                            Actor::User,
+                            super::BuildSettingsUpdate {
+                                reflection_bounces: Some(bounces),
+                                ..Default::default()
+                            },
+                        )
+                    });
+                super::refresh_recipes(&window, &session, &recipes);
+                window.set_message(match result {
+                    Ok(_) => "Reflection bounces updated for the next build.".into(),
+                    Err(error) => error.into(),
+                });
+            });
+        }
+    });
     window.on_begin_capture_edit({
         let (window, target, baseline, serial) = (window.as_weak(), access.downgrade(), form.baseline.clone(), form.serial.clone());
         move || {

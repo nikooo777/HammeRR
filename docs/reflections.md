@@ -17,13 +17,19 @@ Capture scene cubemaps and pack them into the published BSP.
 3. Save the map.
 4. Open **Build settings…**.
 5. Choose **Direct LDR** or **Direct LDR + HDR**.
-6. Enable **Generate reflections**.
-7. Check the capture runtime readiness message.
+6. Enable **Generate reflections**. Set **Reflection bounces** to **1** through **4**.
+7. Check that the capture runtime is ready.
 8. Close settings, then click **Compile** or **Run map**.
-9. Read capture and verification progress in **Build results…**.
+9. Follow the sample visits in **Build results…**.
 
-Progress counts each sample once per channel: up to 32 visits for LDR,
-or 64 visits for paired LDR/HDR capture.
+Keep **1** for a single capture. Choose **2** to show a reflection inside
+another reflection. Each extra bounce needs a rendered face bound to a
+cubemap. It starts a new CS:S client per channel with the previous verified
+cubemaps. **Indirect light** controls diffuse light separately.
+
+The first bounce visits each sample once per channel. Each extra bounce
+visits it twice, for warmup and capture. For example, two samples with
+two bounces and both channels need 12 visits.
 
 For a [compile region](compile-regions.md), include a clear Terrorist
 spawn and lights. The private client joins this team before capture.
@@ -98,7 +104,8 @@ This warning alone does not identify an unbound drawn surface.
 - Authored scripts and console-command entities cannot run in private capture.
 - Incomplete records and replaced or rewritten Cloud logs stop capture. Audit limits are 64 MiB total and 8 MiB added during capture.
 - **Cancel build** waits for owned capture cleanup.
-- Generation captures one reflection bounce, not repeated recursive reflection builds.
+- Extra bounces feed the previous capture to bound surfaces. Moving objects
+  can change between captures. HDR values can vary between runs.
 - Root-face binding inspection and drafts include assembled sample choices. Edit child faces and helpers in their source map.
 
 <!-- page-nav -->

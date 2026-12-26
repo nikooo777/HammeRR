@@ -34,6 +34,7 @@ pub(super) fn describe(before: Options, after: Options) -> String {
             ("visibility", options.visibility.label().to_owned()),
             ("physics", options.physics.label().to_owned()),
             ("reflections", switch(options.generate_reflections)),
+            ("reflection bounces", options.reflection_bounces.to_string()),
             ("radar", options.radar_overview.setting()),
             ("sky packing", switch(options.pack_sky_assets)),
             ("liquid packing", switch(options.pack_water_assets)),

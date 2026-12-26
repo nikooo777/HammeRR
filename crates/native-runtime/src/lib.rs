@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_SAMPLE_EDGE: u16 = 128;
 pub const MAX_CUBE_EDGE: u16 = 256;
+pub const FEEDBACK_PASSES: usize = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,6 +59,7 @@ impl CaptureChannel {
 
 pub struct CaptureRequest {
     pub channel: CaptureChannel,
+    pub feedback_namespace: Option<String>,
     pub environment: CaptureEnvironment,
     pub bsp: Vec<u8>,
     pub map_name: String,
@@ -66,6 +68,7 @@ pub struct CaptureRequest {
 
 pub struct CaptureReceipt {
     pub channel: CaptureChannel,
+    pub feedback_namespace: Option<String>,
     pub bsp: Vec<u8>,
     pub staged_bsp: Vec<u8>,
     pub artifacts: PathBuf,

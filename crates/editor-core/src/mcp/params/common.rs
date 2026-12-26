@@ -733,8 +733,11 @@ pub struct CompileSettingsArgs {
     pub pack_water_assets: Option<bool>,
     /// Pack original bounded static MDL 44/48, VVD, DX90 VTX, every declared admitted opaque or cutout VertexLitGeneric material and basetexture VTF, plus matching PHY only for emitted VPhysics props. Patch chains allow eight include edges with one basetexture insert or replace per Patch; all declared textures, including overridden ones, stay packed. Deeper edits win within each type; replacements apply after all inserts. Default false; independent of vertex lighting and available in every lighting mode. Missing or unsupported inputs stop publication. Runtime requires standard CS:S shaders and surface/prop-data definitions with DX90 or newer.
     pub pack_static_prop_assets: Option<bool>,
-    /// Generate one native reflection bounce per selected lighting channel; default false. Requires direct_ldr or direct_ldr_hdr; incompatible combinations reject atomically.
+    /// Capture native cubemaps for each selected lighting channel. Default false. Requires direct_ldr or direct_ldr_hdr.
     pub generate_reflections: Option<bool>,
+    /// Total cubemap bounces per channel, independent of diffuse bounces. Defaults to 1 and stays saved when generation is off. Values above 1 require a bound reflective surface.
+    #[schemars(range(min = 1, max = compiler::MAX_REFLECTION_BOUNCES))]
+    pub reflection_bounces: Option<u8>,
     /// Radar overview baked and packed on Compile. "off" (default), "auto"
     /// (highest compiled team spawn + 64) or a whole-number ceiling Z as a string.
     pub radar_overview: Option<String>,

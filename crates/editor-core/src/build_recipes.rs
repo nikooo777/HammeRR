@@ -115,6 +115,7 @@ pub(crate) fn builtins() -> [Recipe; 2] {
                 smoothing_angle: 45,
                 lighting_work_limit: compiler::MAX_LIGHTING_WORK_LIMIT,
                 generate_reflections: false,
+                reflection_bounces: compiler::Options::default().reflection_bounces,
                 radar_overview: compiler::radar::Mode::Off,
                 pack_sky_assets: false,
                 pack_water_assets: false,

@@ -227,8 +227,12 @@ pub(crate) fn verify_native_diagnostics(text: &str) -> io::Result<()> {
         "Can't load vtex_dll",
         "Can't load bsppack",
         "Cube map buffer size",
+        "Can't resample",
         "Host_WriteConfiguration: Wrote",
         "trying a fall back to a non-HDR version.",
+        "Couldn't get HDR '",
+        "Trying non HDR '",
+        "Failed, using default cubemap '",
     ] {
         if text.contains(message) {
             return Err(invalid(format!(
@@ -544,6 +548,53 @@ pub(crate) fn cancelled(directory: &Path, request: &WorkerRequest) -> bool {
             != Some(&request.supervisor_start)
 }
 
+fn sample_progress(text: &str, passes: usize, samples: usize) -> io::Result<usize> {
+    let Some((_, body)) = text.split_once(BEGIN) else {
+        return Ok(0);
+    };
+    let mut current = 0;
+    for line in body
+        .split_inclusive('\n')
+        .take_while(|line| !line.contains(RETURNED))
+    {
+        if !line.ends_with('\n') || !line.starts_with("bounce:") {
+            continue;
+        }
+        let pass = current / samples + 1;
+        let sample = current % samples + 1;
+        if pass > passes
+            || line.trim_end() != format!("bounce: {pass}/{passes} sample: {sample}/{samples}")
+        {
+            return Err(invalid(format!(
+                "Unexpected native reflection progress: {}",
+                line.trim_end()
+            )));
+        }
+        current += 1;
+    }
+    Ok(current)
+}
+
+fn check_sample_loads(text: &str, profile: &crate::process::ReflectionProfile) -> io::Result<()> {
+    for sample in &profile.samples {
+        let name = sample
+            .texture
+            .trim_start_matches("materials/")
+            .trim_end_matches(".vtf");
+        for namespace in std::iter::once(&profile.map_name).chain(&profile.feedback_namespace) {
+            let path = name.replacen(&profile.map_name, namespace, 1);
+            if text.contains(&format!("Error reading texture data \"{path}\""))
+                || text.contains(&format!("couldn't find {path}"))
+            {
+                return Err(invalid(format!(
+                    "Native engine rejected reflection texture {path}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn execute(directory: &Path, request: &WorkerRequest) -> io::Result<()> {
     if request.version != crate::process::WORKER_VERSION
         || directory.file_name().and_then(|n| n.to_str()) != Some(&request.nonce)
@@ -559,6 +610,15 @@ fn execute(directory: &Path, request: &WorkerRequest) -> io::Result<()> {
     }
     guard::validate_environment(&request.environment)?;
     let WorkerProfile::Reflection(profile) = &request.profile;
+    let passes = if profile.feedback_namespace.is_some() {
+        crate::FEEDBACK_PASSES
+    } else {
+        1
+    };
+    let samples = profile.samples.len();
+    if !(1..=32).contains(&samples) {
+        return Err(invalid("Invalid native reflection sample count"));
+    }
     let largest = profile
         .samples
         .iter()
@@ -623,9 +683,7 @@ fn execute(directory: &Path, request: &WorkerRequest) -> io::Result<()> {
     let console = game.join("hammerr-capture.log");
     let mut armed = false;
     let mut disarmed = false;
-    let mut current = 0;
     let mut native = None;
-    let progress = Regex::new(r"bounce: 1/1 sample: (\d+)/(\d+)").map_err(io::Error::other)?;
     let result = (|| {
         loop {
             if cancelled(directory, request) {
@@ -667,20 +725,10 @@ fn execute(directory: &Path, request: &WorkerRequest) -> io::Result<()> {
                 }
                 verify_controls(&text, profile.channel)?;
                 viewport(directory, request, selected_viewport, largest)?;
-                for sample in &profile.samples {
-                    let name = sample
-                        .texture
-                        .trim_start_matches("materials/")
-                        .trim_end_matches(".vtf");
-                    if text.contains(&format!("Error reading texture data \"{name}\""))
-                        || text.contains(&format!("couldn't find {name}"))
-                    {
-                        return Err(invalid(format!("Native engine rejected bootstrap {name}")));
-                    }
-                }
+                check_sample_loads(&text, profile)?;
                 let help = control_help(profile.channel, "\n");
                 let cfg = format!(
-                    "echo {BEGIN}\nbuildcubemaps 1\necho {RETURNED}\n{help}\ndisconnect\necho {DISCONNECTED}\nquit\n"
+                    "echo {BEGIN}\nbuildcubemaps {passes}\necho {RETURNED}\n{help}\ndisconnect\necho {DISCONNECTED}\nquit\n"
                 );
                 util::atomic_write(&game.join("cfg/hammerr_capture_once.cfg"), cfg.as_bytes())?;
                 armed = true;
@@ -692,17 +740,10 @@ fn execute(directory: &Path, request: &WorkerRequest) -> io::Result<()> {
                 )?;
                 disarmed = true;
             }
-            for capture in progress.captures_iter(&text) {
-                let count = capture[1].parse::<usize>().map_err(io::Error::other)?;
-                let total = capture[2].parse::<usize>().map_err(io::Error::other)?;
-                if total != profile.samples.len() || count == 0 || count > total {
-                    return Err(invalid("Native sample progress differs from the manifest"));
-                }
-                current = current.max(count);
-            }
+            let current = sample_progress(&text, passes, samples)?;
             util::json_write(
                 &directory.join("progress.json"),
-                &[current, profile.samples.len()],
+                &[current, passes * samples],
             )?;
             if let Some(status) = child.try_wait()? {
                 if !status.success() {
@@ -726,13 +767,11 @@ fn execute(directory: &Path, request: &WorkerRequest) -> io::Result<()> {
         let text = util::diagnostic_text(&console, util::MAX_LOG)?;
         verify_native_diagnostics(&text)?;
         verify_markers(&text, profile.channel)?;
-        for index in 1..=profile.samples.len() {
-            if !text.contains(&format!(
-                "bounce: 1/1 sample: {index}/{}",
-                profile.samples.len()
-            )) {
-                return Err(invalid("Native capture did not report every sample"));
-            }
+        check_sample_loads(&text, profile)?;
+        if sample_progress(&text, passes, samples)? != passes * samples {
+            return Err(invalid(
+                "Native capture did not report every pass and sample",
+            ));
         }
         let native =
             native.ok_or_else(|| invalid("Native capture has no isolated process receipt"))?;

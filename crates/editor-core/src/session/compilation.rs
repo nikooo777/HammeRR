@@ -759,6 +759,7 @@ pub struct BuildSettingsUpdate<'a> {
     pub smoothing_angle: Option<u8>,
     pub lighting_work_limit: Option<u64>,
     pub generate_reflections: Option<bool>,
+    pub reflection_bounces: Option<u8>,
     pub radar_overview: Option<&'a str>,
     pub pack_sky_assets: Option<bool>,
     pub pack_water_assets: Option<bool>,
@@ -956,7 +957,12 @@ impl Session {
             .enumerate()
             .map(|(count, label)| json!({"bounces": count, "label": label}))
             .collect::<Vec<_>>();
-        let mut settings = json!({"pack_sky_assets":self.compilation.options.pack_sky_assets,"sky_packing_description":"Pack the complete exact authored sky family, original materials, Patch dependencies and supported LDR/HDR textures during Compile or Run Map. Default off. Incomplete or unsupported families fail without publication or automatic family fallback. Does not pack unrelated assets or select the game's rendering channel.","generate_reflections":self.compilation.options.generate_reflections,"reflection_description":"Capture one reflection bounce after native scene startup and warmup. Authored physics, animation and map I/O stay active. Direct LDR captures LDR; Direct LDR + HDR verifies both channels before publication. Requires a verified CS:S capture runtime; Fullbright is unsupported.","smoothing_angle":self.compilation.options.smoothing_angle,"smoothing_angle_range":{"min":0,"max":90,"unit":"degrees","disabled":0},"bounces":self.compilation.options.bounces,"bounce_choices":bounce_choices,"visibility":self.compilation.options.visibility.name(), "visibility_choices":visibility_choices, "sky_quality":self.compilation.options.sky_quality.name(),"sky_choices":sky_choices,"lighting":self.compilation.options.lighting.name(),"physics":self.compilation.options.physics.name(),
+        let mut settings = json!({"pack_sky_assets":self.compilation.options.pack_sky_assets,"sky_packing_description":"Pack the complete exact authored sky family, original materials, Patch dependencies and supported LDR/HDR textures during Compile or Run Map. Default off. Incomplete or unsupported families fail without publication or automatic family fallback. Does not pack unrelated assets or select the game's rendering channel.",
+            "generate_reflections":self.compilation.options.generate_reflections,
+            "reflection_bounces":self.compilation.options.reflection_bounces,
+            "reflection_bounces_range":{"min":1,"max":compiler::MAX_REFLECTION_BOUNCES,"default":compiler::Options::default().reflection_bounces},
+            "reflection_description":"Capture cubemaps in a verified CS:S runtime. Direct LDR captures LDR alone. Direct LDR + HDR verifies both channels before publication. Fullbright is unsupported. reflection_bounces counts total generations per channel independently of diffuse bounces. Each extra bounce requires a bound reflective surface and starts a fresh client using the previous verified cubemaps. Physics, animation and map I/O stay active. The count remains saved when generation is off.",
+            "smoothing_angle":self.compilation.options.smoothing_angle,"smoothing_angle_range":{"min":0,"max":90,"unit":"degrees","disabled":0},"bounces":self.compilation.options.bounces,"bounce_choices":bounce_choices,"visibility":self.compilation.options.visibility.name(), "visibility_choices":visibility_choices, "sky_quality":self.compilation.options.sky_quality.name(),"sky_choices":sky_choices,"lighting":self.compilation.options.lighting.name(),"physics":self.compilation.options.physics.name(),
             "recipe":self.active_build_recipe(),"editable":!self.compiling() && !self.closing,"choices":choices,"physics_choices":physics_choices});
         settings["radar_overview"] = self.compilation.options.radar_overview.setting().into();
         let unavailable_reason = if !self.compilation.options.lighting.performs_lighting() {
@@ -1374,6 +1380,7 @@ impl Session {
             smoothing_angle,
             lighting_work_limit,
             generate_reflections,
+            reflection_bounces,
             radar_overview,
             pack_sky_assets,
             pack_water_assets,
@@ -1407,6 +1414,8 @@ impl Session {
                 .unwrap_or(self.compilation.options.pack_static_prop_assets),
             generate_reflections: generate_reflections
                 .unwrap_or(self.compilation.options.generate_reflections),
+            reflection_bounces: reflection_bounces
+                .unwrap_or(self.compilation.options.reflection_bounces),
             radar_overview: radar_overview
                 .map(compiler::radar::Mode::parse)
                 .transpose()?
@@ -2183,6 +2192,7 @@ impl Session {
                 "compile_region":job.region,"recipe":job.recipe,"native_runtime":job.native_runtime,"reflections":{"channel":if job.options.lighting==compiler::LightingMode::DirectLdrHdr {"ldr_hdr"} else {"ldr"},"samples_complete":progress.reflection_samples_complete,"samples_total":progress.reflection_samples_total},"settings":{"bake_static_prop_vertices":job.options.bake_static_prop_vertices,"pack_sky_assets":job.options.pack_sky_assets,"pack_water_assets":job.options.pack_water_assets,"pack_static_prop_assets":job.options.pack_static_prop_assets,"generate_reflections":job.options.generate_reflections,"smoothing_angle":job.options.smoothing_angle,"bounces":job.options.bounces,"lighting":job.options.lighting.name(),"physics":job.options.physics.name(),"sky_quality":job.options.sky_quality.name(),"visibility":job.options.visibility.name()},
                 "stale":!self.current_snapshot(&job.snapshot) || job.options != self.compilation.options || (job.guarded && job.content_epoch != self.content_epoch) || dependency_issue.is_some() || static_prop_source_issue.is_some() || material_source_issue.is_some(),"static_prop_source_issue":static_prop_source_issue,"material_source_issue":material_source_issue,"result":job.result()});
             status["settings"]["lighting_work_limit"] = job.options.lighting_work_limit.into();
+            status["settings"]["reflection_bounces"] = job.options.reflection_bounces.into();
             status["settings"]["terrain_lighting_normals"] = job.options.terrain_lighting_normals.name().into();
             status["settings"]["postprocess_order"] = job.options.postprocess_order.name().into();
             status["postprocess_plan"] = json!(job.options.postprocess_plan());

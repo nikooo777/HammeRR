@@ -209,6 +209,7 @@ pub struct Options {
     pub bounces: u8,
     pub smoothing_angle: u8,
     pub generate_reflections: bool,
+    pub reflection_bounces: u8,
     pub radar_overview: radar::Mode,
     pub pack_sky_assets: bool,
     pub pack_water_assets: bool,
@@ -259,6 +260,7 @@ impl Default for Options {
             bounces: 0,
             smoothing_angle: 0,
             generate_reflections: false,
+            reflection_bounces: 1,
             radar_overview: radar::Mode::Off,
             pack_sky_assets: false,
             pack_water_assets: false,
@@ -273,6 +275,7 @@ impl Default for Options {
 }
 
 pub const MAX_LIGHT_BOUNCES: u8 = 4;
+pub const MAX_REFLECTION_BOUNCES: u8 = 4;
 pub const BOUNCE_LABELS: [&str; MAX_LIGHT_BOUNCES as usize + 1] = [
     "Direct only",
     "One diffuse bounce",
@@ -360,6 +363,11 @@ impl Options {
             return Err(
                 "Generate reflections requires Direct LDR or Direct LDR + HDR lighting".into(),
             );
+        }
+        if !(1..=MAX_REFLECTION_BOUNCES).contains(&self.reflection_bounces) {
+            return Err(format!(
+                "Reflection bounces must be between 1 and {MAX_REFLECTION_BOUNCES}"
+            ));
         }
         if self.bounces > MAX_LIGHT_BOUNCES {
             return Err(format!(
@@ -743,6 +751,7 @@ pub struct Stats {
 #[derive(Debug, serde::Serialize)]
 pub struct ReflectionStats {
     pub channel: &'static str,
+    pub bounces: u8,
     pub verified_samples: usize,
     pub material_aliases: usize,
     pub packed_bytes: usize,
@@ -809,6 +818,7 @@ pub struct Output {
     pub leak: Option<Leak>,
     pub stats: Stats,
     pub cubemap_assets: Option<CubemapAssetManifest>,
+    reflection_bounces: u8,
     pub sky_assets: Option<SkyAssetPlan>,
     pub water_assets: Option<water_assets::WaterAssetPlan>,
     pub static_prop_assets: Option<static_prop_assets::StaticPropAssetPlan>,
@@ -2126,6 +2136,14 @@ fn build(
     if let Some((mut manifest, entries)) = reflection_plan {
         cubemap_assets::pack(&mut bsp, &mut manifest, entries, control)
             .map_err(|error| error.to_string())?;
+        if options.reflection_bounces > 1
+            && !manifest
+                .face_bindings
+                .iter()
+                .any(|face| face.lump == bsp::lump::FACES)
+        {
+            return Err("More than one reflection bounce requires a rendered face bound to a cubemap. Use an env_cubemap material or set Reflection bounces to 1".into());
+        }
         output.cubemap_assets = Some(manifest);
     }
     if let Some(plan) = sky_plan {
@@ -2301,6 +2319,7 @@ pub fn compile_with_resources_controlled(
         leak: None,
         stats: Stats::default(),
         cubemap_assets: None,
+        reflection_bounces: options.reflection_bounces,
         sky_assets: None,
         water_assets: None,
         static_prop_assets: None,

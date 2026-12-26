@@ -96,6 +96,7 @@ what it does. A greyed-out option says what it needs.
 | **Colored texture shadows** | Tint baked light through admitted fractional textures; requires **Brush texture shadows** and lit mode. Default off. |
 | **Bake static-prop vertex lighting** | Write supported per-vertex prop lighting. |
 | **Generate reflections** | Capture and pack scene cubemaps with private CS:S clients. |
+| **Reflection bounces** | Choose 1–4. Extra bounces let reflective faces show other reflections. |
 | **Generate radar overview** | Draw a top-down cutaway and pack the CS:S overview into the BSP. |
 | **Pack sky assets**, **Pack liquid assets**, **Pack static prop assets** | Pack supported material and model dependencies. |
 

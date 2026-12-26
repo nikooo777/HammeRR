@@ -109,6 +109,8 @@ export component CompileWindow inherits Window {
     callback change-pack-static-prop-assets(bool);
     in property <bool> generate-reflections;
     callback change-reflections(bool);
+    in property <int> reflection-bounces: 1;
+    callback change-reflection-bounces(int);
     in property <string> capture-summary;
     in property <string> capture-details;
     in property <bool> capture-editable;
@@ -316,11 +318,24 @@ export component CompileWindow inherits Window {
                     if root.open-reflections: VerticalLayout {
                         spacing: Theme.space;
                         OptionRow {
-                            help: "Starts a private CS:S client after lighting, captures the cubemaps and packs them into the map. Needs Direct LDR or Direct LDR + HDR.";
-                            note: root.generate-reflections || root.capture-editing ? root.capture-summary : "";
-                            CheckBox { text: "Generate reflections"; checked: root.generate-reflections; enabled: root.lighting-enabled; toggled => { root.change-reflections(self.checked); } }
+                            help: "Captures cubemaps in private CS:S clients after lighting and packs them into the map. Direct LDR + HDR captures both channels.";
+                            note: root.generate-reflections || root.capture-editing ? root.capture-summary : root.lighting-choice == 0 ? "Choose Direct LDR or Direct LDR + HDR to generate reflections." : "";
+                            CheckBox { text: "Generate reflections"; checked: root.generate-reflections; enabled: root.sky-enabled; toggled => { root.change-reflections(self.checked); } }
                             Rectangle { horizontal-stretch: 1; }
                             if !root.capture-editing: Button { text: "Configure capture…"; enabled: root.capture-editable; clicked => { root.begin-capture-edit(); } }
+                        }
+                        if root.generate-reflections: OptionRow {
+                            label: "Reflection bounces";
+                            help: "One bounce captures the scene once per channel. Each extra bounce starts a fresh client with the previous cubemaps so reflections can appear in other reflections. Indirect light is separate.";
+                            note: root.reflection-bounces > 1 ? "Extra bounces need a reflective surface bound to a cubemap and increase build time." : "";
+                            Segmented {
+                                options: ["1", "2", "3", "4"];
+                                current: root.reflection-bounces - 1;
+                                label: "Reflection bounces";
+                                enabled: root.sky-enabled;
+                                activated(index) => { root.change-reflection-bounces(index + 1); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
                         }
                         if root.capture-editing: Rectangle {
                             background: Theme.base;

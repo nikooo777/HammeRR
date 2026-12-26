@@ -16,7 +16,7 @@ use crate::guard::{self, Baseline};
 use crate::util::{self, invalid};
 use crate::{CaptureEnvironment, CaptureObserver, CaptureReceipt, CaptureRequest, CaptureSample};
 
-pub(crate) const WORKER_VERSION: u32 = 3;
+pub(crate) const WORKER_VERSION: u32 = 4;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,6 +44,7 @@ pub(crate) enum WorkerProfile {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReflectionProfile {
     pub channel: crate::CaptureChannel,
+    pub feedback_namespace: Option<String>,
     pub map_name: String,
     pub samples: Vec<CaptureSample>,
 }
@@ -680,6 +681,14 @@ fn capture_inner(
     let directory = capture_directory_in(temporary_parent)?;
     let lease = lease()?;
     util::validate_name(&request.map_name)?;
+    if let Some(seed) = &request.feedback_namespace {
+        util::validate_name(seed)?;
+        if seed == &request.map_name {
+            return Err(invalid(
+                "The reflection input and output namespaces must differ",
+            ));
+        }
+    }
     if request.samples.is_empty() || request.samples.len() > 32 {
         return Err(invalid("Generate reflections requires 1–32 samples"));
     }
@@ -736,6 +745,7 @@ fn capture_inner(
         environment: request.environment,
         profile: WorkerProfile::Reflection(ReflectionProfile {
             channel: request.channel,
+            feedback_namespace: request.feedback_namespace.clone(),
             map_name: request.map_name,
             samples: request.samples,
         }),
@@ -748,6 +758,7 @@ fn capture_inner(
     let bsp = util::read(&directory.join("captured.bsp"), util::MAX_BSP)?;
     Ok(CaptureReceipt {
         channel: request.channel,
+        feedback_namespace: request.feedback_namespace,
         bsp,
         staged_bsp: staged,
         artifacts: directory,

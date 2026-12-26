@@ -3060,6 +3060,16 @@ Compile checks the scaled vertical coordinates. The BSP keeps the original
 UVs. Procedural textures, render targets and animations are unavailable.
 See [material detail scattering](material-detail-scattering.md#capture-details-in-reflections).
 
+Use `set_compile_settings` with `generate_reflections:true` and
+`reflection_bounces:2` to capture reflections in other reflections.
+Choose 1–4 per channel. The default is 1. Extra bounces need a rendered
+face bound to a cubemap. Build recipes keep this value when capture is off.
+`bounces` controls diffuse light separately.
+
+`get_compile_status` counts sample visits, including warmup, in
+`job.reflections`. Read `job.result.stats.reflections.bounces` for the
+completed count. See [Generated reflections](reflections.md).
+
 For `env_cubemap`, set `cubemapsize` to `"9"` for **Cubemap Size → 256x256**; `"0"` requests 128×128 in HammeRR. Generated LDR and paired LDR/HDR captures support all authored sizes from 1×1 through 256×256.
 See [Compile and play](compile-and-play.md).
 
